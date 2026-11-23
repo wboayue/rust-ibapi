@@ -7,6 +7,7 @@ use thiserror::Error;
 
 use crate::accounts::types::AccountId;
 use crate::builder::ValidationError;
+use crate::market_data::historical::BarsBetweenError;
 use crate::market_data::historical::WhatToShow;
 use crate::messages::{Notice, ResponseMessage};
 use crate::subscriptions::Gap;
@@ -292,6 +293,11 @@ pub enum Error {
     /// `Display`; [`source`](std::error::Error::source) is `None`.
     #[error("protobuf decode error: {0}")]
     ProtobufDecode(ProtobufDecodeError),
+
+    /// A request after the first in a split `historical_data(..).between(..).fetch()` of
+    /// 1-second bars failed. Carries that request's error and the bars fetched before it.
+    #[error("{0}")]
+    BarsBetween(Box<BarsBetweenError>),
 }
 
 /// A protobuf message from TWS failed to decode. Payload of
@@ -583,7 +589,8 @@ impl Error {
             | Error::Notice(_)
             | Error::Gap(_)
             | Error::ProtobufDecode(_)
-            | Error::OrdersPartiallySent { .. } => false,
+            | Error::OrdersPartiallySent { .. }
+            | Error::BarsBetween(_) => false,
         }
     }
 
@@ -659,6 +666,7 @@ impl Clone for Error {
                 not_sent: not_sent.clone(),
                 source: source.clone(),
             },
+            Error::BarsBetween(e) => Error::BarsBetween(e.clone()),
         }
     }
 }
