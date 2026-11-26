@@ -522,15 +522,16 @@ for result in subscription {
 first item. Data from the outage is missing; depth books, `keep_up_to_date` bars and account
 snapshots start over. A `keep_up_to_date` bar stream that TWS ends with 10182 during an internet
 outage is reopened too, behind that 10182 notice (`SUBSCRIPTION_DISCONNECTED_CODE`) instead of a
-gap, so match it as well. Order streams are rejected at compile time. `filter_data` drops the gap
-and the notice, so match the items to see them.
+gap, and any wrapped stream is reopened after a 1101 ("connectivity restored, data lost") behind
+the 1101, so match both notices as well. Order streams are rejected at compile time. `filter_data`
+drops the gap and the notices, so match the items to see them.
 
 ```rust
 for item in client.resubscribing(|| client.realtime_bars(&contract).subscribe()) {
     match item {
         Ok(SubscriptionItem::Data(bar)) => process(bar),
         Ok(SubscriptionItem::Gap(_)) => mark_gap(),
-        Ok(SubscriptionItem::Notice(n)) if n.code == SUBSCRIPTION_DISCONNECTED_CODE => mark_gap(),
+        Ok(SubscriptionItem::Notice(n)) if matches!(n.code, SUBSCRIPTION_DISCONNECTED_CODE | 1101) => mark_gap(),
         Ok(SubscriptionItem::Notice(n)) => log::info!("{n}"),
         // Any other error, or the reconnect gave up
         Err(e) => return Err(e),
