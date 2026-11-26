@@ -2030,3 +2030,14 @@ The compiler finds every read, write and struct literal. It doesn't catch the se
 `null` or an object. Its `short_sale` is `"No"`, `"SlotUnset"`, `"Broker"`,
 `{"ThirdParty":{"designated_location":"XYZ"}}` or `{"Unknown":{..}}`. 5.x `Order` JSON as a
 whole already doesn't load (§46, §47).
+
+### 65. `TimeInForce` gains `Minutes`
+
+IB uses the time in force `Minutes` for cryptocurrency limit orders on PAXOS: an unfilled order
+is cancelled after 5 minutes. 5.x decoded it as `TimeInForce::Unknown("Minutes")`. It is now
+`TimeInForce::Minutes`, set by `OrderBuilder::minutes()`, and it encodes back to `Minutes`.
+
+The compiler finds an exhaustive `match` on `TimeInForce` that lacks the new arm. It doesn't catch
+a comparison or match against `Unknown("Minutes")`: that code still compiles and no longer
+matches. Serialized, `TimeInForce` is the wire string, so an `Order` with it writes `"Minutes"`
+and reads back as the new variant.
