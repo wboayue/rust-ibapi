@@ -551,6 +551,7 @@ impl Client {
     /// # Errors
     /// - [`Error::OrderIdInRequestRange`] if `order_id`, or a `parent_id` or preset attached-order id on `order`, is at or above 1,500,000,000 (reserved for request ids).
     /// - [`Error::Validation`], with nothing sent, for order id 0 (TWS rejects it with 10149), for `-1` here or as a `parent_id` or preset attached-order id (TWS sends its replies under its "no id" value), an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject, or an [`oca_group`](crate::orders::Order::oca_group) with [`OcaType::None`] (TWS echoes a group sent with no type as `ReduceWithoutBlock`).
+    /// - [`Error::Validation`], with nothing sent, if [`Order::order_id`](crate::orders::Order::order_id) is set (not `0`) and differs from `order_id`.
     ///
     /// # Examples
     ///
@@ -613,6 +614,7 @@ impl Client {
     /// # Errors
     /// - [`Error::OrderIdInRequestRange`] if `order_id`, or a `parent_id` or preset attached-order id on `order`, is at or above 1,500,000,000 (reserved for request ids).
     /// - [`Error::Validation`], with nothing sent, for order id 0 (TWS rejects it with 10149), for `-1` here or as a `parent_id` or preset attached-order id (TWS sends its replies under its "no id" value), an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject, or an [`oca_group`](crate::orders::Order::oca_group) with [`OcaType::None`] (TWS echoes a group sent with no type as `ReduceWithoutBlock`).
+    /// - [`Error::Validation`], with nothing sent, if [`Order::order_id`](crate::orders::Order::order_id) is set (not `0`) and differs from `order_id`.
     ///
     /// # Examples
     ///
@@ -676,6 +678,7 @@ impl Client {
     ///   an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject, or an
     ///   [`oca_group`](crate::orders::Order::oca_group) with [`OcaType::None`] (TWS echoes a group
     ///   sent with no type as `ReduceWithoutBlock`).
+    /// - [`Error::Validation`] if an order's [`Order::order_id`](crate::orders::Order::order_id) is set (not `0`) and differs from the id paired with it.
     /// - [`Error::OrderIdInRequestRange`] if an id, or a `parent_id` or preset attached-order id
     ///   on an order, is at or above 1,500,000,000 (reserved for request ids).
     /// - [`Error::ServerVersion`] if an order sets a field the connected server doesn't support.

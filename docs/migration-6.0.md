@@ -3418,3 +3418,45 @@ let trades = client.tick_by_tick(&contract).last()?;
 TWS doesn't replay exactly `n` ticks. Live, `n` of 1 to 10 drew from 0 to 38 ticks, `n` of 50
 to 1000 a few more than `n`, always whole seconds of ticks; once no replay came at all
 (`docs/wire-facts/market-data.md#tick-by-tick-history-arrives-as-a-historical-ticks-frame`).
+
+### 114. `place_order`, `submit_order` and `submit_orders` reject an `Order::order_id` that differs from the id the order is placed under
+
+`Order::order_id` is not sent: the request carries the order id passed with the order. 5.x
+ignored the field, so an order could be placed under another id than its own. `bracket_order`
+numbers the three orders through the field and `attach_adjustable_stop` takes the child's
+`parent_id` from the parent's, so the children then named a different order as their parent. In
+6.0 `place_order`, `submit_order` and `submit_orders` (async and blocking) return
+`Error::Validation(ValidationError::InvalidField { field: "Order::order_id", .. })`, with nothing
+sent, when the field is set and differs from that id. `0`, the `Order::default()` value, is
+unset and passes with any id the methods accept ([§67](#67-order-ids-0-and--1-are-rejected-before-sending)
+covers the ids they refuse).
+
+```rust,ignore
+let contract = Contract::stock("AAPL").build();
+let prices = BracketPrices { entry: 50.0, take_profit: 55.0, stop_loss: 45.0 };
+let orders = bracket_order(100, Action::Buy, 10.0, prices)?; // order_id 100, 101, 102
+
+// 5.x: accepted; the children's parent_id is 100, the parent is order 200
+client.place_order(200, &contract, &orders[0])?;
+
+// 6.0: Err(Validation(InvalidField { .. })). Place each order under its own id ...
+client.submit_orders(orders.iter().map(|order| (order.order_id, &contract, order)))?;
+
+// ... and set the field on an order that is sent again under a new id
+let open: OrderData = /* read from open_orders() */;
+let new_id = client.next_order_id();
+let mut copy = open.order.clone(); // carries the id it was placed under
+copy.order_id = new_id;
+client.place_order(new_id, &open.contract, &copy)?;
+```
+
+The orders the client numbers itself are unaffected: the order builder's `submit` and `analyze`
+leave the field `0`, and the bracket (`submit_all`), attached-order (`preset_stop_loss()` /
+`preset_profit_taker()` ... `submit()`) and OCA (`submit_oca_orders`) submits set it to the id
+they send. So is modifying an open order under its own id. The compiler catches none of this:
+the call compiles as before and fails when it runs. Search for `order_id:` and `.order_id =` on
+an `Order`, and for orders taken from `open_orders`, `all_open_orders`, `auto_open_orders` or
+`completed_orders` (the decoder copies `order_id` from the reply) that are placed again under a
+fresh id. Only a non-zero field can fail: a completed order's `order_id` can be `0`
+([§66](#66-orderdataorder_id-is-removed-completed_orders-returns-subscriptioncompletedorder)),
+and `0` passes.

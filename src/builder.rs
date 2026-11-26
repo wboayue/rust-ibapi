@@ -79,8 +79,9 @@ pub enum ValidationError {
         /// Maximum allowed value.
         max: f64,
     },
-    /// A caller-supplied value, or a field of one, that TWS would reject: `Order::ext_operator`,
-    /// or text parsed into a request parameter such as a `Duration`.
+    /// A caller-supplied value, or a field of one, that TWS would reject or the client refuses:
+    /// `Order::ext_operator`, an `Order::order_id` that differs from the id the order is placed
+    /// under, or text parsed into a request parameter such as a `Duration`.
     InvalidField {
         /// The field, as `Type::field`, or the type name when a whole value was parsed from text
         /// (`"Duration"`).

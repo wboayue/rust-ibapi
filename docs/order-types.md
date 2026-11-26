@@ -997,10 +997,11 @@ client.submit_orders([
 ])?;
 ```
 
-All orders are checked before any is sent: a repeated id, id 0 or an id in the request range
-sends none. A held order gets no status and isn't listed by `open_orders`, so keep the ids: if a
-send fails partway, `Error::OrdersPartiallySent` names the ids that may be at TWS, and you cancel
-them by id after reconnecting.
+All orders are checked before any is sent: a repeated id, id 0, an id in the request range or an
+`Order::order_id` that is set and differs from the id paired with the order sends none. A held
+order gets no status and isn't listed by `open_orders`, so keep the ids: if a send fails partway,
+`Error::OrdersPartiallySent` names the ids that may be at TWS, and you cancel them by id after
+reconnecting.
 
 **When to use:** When your framework assigns order ids, or the chain isn't a single bracket.
 
@@ -1559,7 +1560,7 @@ match result {
 }
 ```
 
-`build()`, `submit()` and `analyze()` return a bad value as `Error::Validation(ValidationError)`, as do `place_order`, `submit_order`, `cancel_order_with` and `global_cancel_with` for an `ext_operator` TWS would reject (`ValidationError::InvalidField`). A required input the type can't track is `Error::InvalidArgument`: `.order_type(..)` with a type whose price no earlier setter wrote (`.order_type(OrderType::Limit)` with no limit price), or `time_in_force(TimeInForce::GoodTillDate)` without a date.
+`build()`, `submit()` and `analyze()` return a bad value as `Error::Validation(ValidationError)`, as do `place_order`, `submit_order`, `cancel_order_with` and `global_cancel_with` for an `ext_operator` TWS would reject, and `place_order`, `submit_order` and `submit_orders` for an `Order::order_id` that is set and differs from the order id passed with the order (`ValidationError::InvalidField`). A required input the type can't track is `Error::InvalidArgument`: `.order_type(..)` with a type whose price no earlier setter wrote (`.order_type(OrderType::Limit)` with no limit price), or `time_in_force(TimeInForce::GoodTillDate)` without a date.
 
 ## Custom Order Construction
 

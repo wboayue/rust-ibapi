@@ -79,7 +79,14 @@ pub(crate) const COMPETE_AGAINST_BEST_OFFSET_UP_TO_MID: Option<f64> = Some(f64::
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 /// Order describes the order.
 pub struct Order {
-    /// The API client's order id.
+    /// The API client's order id. Not sent: `place_order`, `submit_order` and `submit_orders`
+    /// send the order id passed with the order. When set (not `0`, the default) it must equal
+    /// that id, or they return
+    /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField), in
+    /// `Error::Validation`, without sending.
+    /// [`bracket_order`](crate::orders::order_builder::bracket_order) sets it, and
+    /// [`attach_adjustable_stop`](crate::orders::order_builder::attach_adjustable_stop) reads
+    /// the parent's as the child's `parent_id`.
     pub order_id: i32,
     /// The Solicited field should be used for orders initiated or recommended by the broker or adviser that were approved by the client (by phone, email, chat, verbally, etc.) prior to entry. Please note that orders that the adviser or broker placed without specifically discussing with the client are discretionary orders, not solicited.
     pub solicited: bool,

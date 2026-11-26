@@ -222,6 +222,7 @@ fn verify_order_ids_rejects_minus_one() {
 #[test]
 fn number_oca_orders_numbers_and_groups_every_order() {
     let elsewhere = Order {
+        order_id: 7,
         oca_group: "Other".into(),
         oca_type: OcaType::ReduceWithBlock,
         ..Order::default()
@@ -236,7 +237,7 @@ fn number_oca_orders_numbers_and_groups_every_order() {
     .expect("non-empty group");
 
     for (i, (_, order)) in numbered.iter().enumerate() {
-        assert_eq!(order.order_id, 100 + i as i32);
+        assert_eq!(order.order_id, 100 + i as i32, "order {i}: the new id overwrites any set");
         assert_eq!(order.oca_group, "MyOCA", "order {i}: the given group overwrites any set");
         assert_eq!(order.oca_type, OcaType::CancelWithBlock);
     }
@@ -293,6 +294,39 @@ fn verify_order_ids_rejects_request_range() {
         ..Order::default()
     };
     assert_rejected(verify_order_ids(OrderId::from(1), &profit_taker), "preset_profit_taker_order_id");
+}
+
+/// `Order::order_id` is not sent: set, it must be the id the order goes out under, or its
+/// children's `parent_id` (taken from the field) names another order.
+#[test]
+fn verify_order_ids_checks_the_order_id_field() {
+    let cases = [
+        ("unset", 0, 7, true),
+        ("matching", 7, 7, true),
+        ("above the argument", 8, 7, false),
+        ("below the argument", 6, 7, false),
+        ("negative", -1, 7, false),
+        ("in the request range", REQUEST_ID_FLOOR, 7, false),
+    ];
+    for (label, order_id, argument, accepted) in cases {
+        let order = Order {
+            order_id,
+            ..Order::default()
+        };
+        match (verify_order_ids(OrderId::from(argument), &order), accepted) {
+            (Ok(checked), true) => assert_eq!(checked, OrderId::from(argument), "{label}"),
+            (Err(Error::Validation(ValidationError::InvalidField { field, value, reason })), false) => {
+                assert_eq!(field, "Order::order_id", "{label}");
+                assert_eq!(value, order_id.to_string(), "{label}");
+                assert_eq!(
+                    reason,
+                    format!("must be 0 (unset) or the id the order is placed under, {argument}"),
+                    "{label}"
+                );
+            }
+            (other, accepted) => panic!("{label}: got {other:?}, accepted {accepted}"),
+        }
+    }
 }
 
 /// Each field above the connection floor passes at its feature's minimum

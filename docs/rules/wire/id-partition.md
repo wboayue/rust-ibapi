@@ -10,7 +10,7 @@ triggers:
   - adding an Order field that carries another order's id
 symbols: [REQUEST_ID_FLOOR, RequestId, OrderId, WireId, WireId::classify, OrderId::checked, OrderId::checked_from_caller, verify_and_reserve_order_ids, prepare_place_order, prepare_place_orders, carried_order_ids, Client::mint_request_id]
 related: [proto-aware-accessors, id-parameters]
-precedents: ["#789", "#1069", "#1231", "#1335", "#1391", "#1392", "#1283", "#1407"]
+precedents: ["#789", "#1069", "#1231", "#1335", "#1391", "#1392", "#1283", "#1407", "#1484"]
 ---
 
 An error frame carries one integer for both requests and orders, so the two id domains must
@@ -37,7 +37,9 @@ TWS sends its replies for order -1 under `UNSPECIFIED_REQUEST_ID`, the same valu
 never route back. Other negative ids pass, since TWS creates hedge children under them. `checked()` alone is for ids TWS hands
 out (`nextValidId`). The place-order checks also return `Error::Validation` for order id 0, which
 TWS rejects with 10149, and `prepare_place_orders` returns it for an id repeated in the batch, preset ids
-included, before reserving anything: TWS would apply the repeat as a silent modify. Check where the id
+included, before reserving anything: TWS would apply the repeat as a silent modify. They return it too
+when `Order::order_id` is set (not 0) and differs from the id the order is placed under: the
+field is not sent, and helpers take children's `parent_id` from it. Check where the id
 enters the crate, never at `OrderId` construction. An `Order` field naming another order's id
 belongs in `carried_order_ids`, which checking and reserving both read.
 
@@ -89,3 +91,6 @@ only on user demand. The general form, for every id newtype, is [id parameters](
   route. #1283 also deduplicated commission reports by payload per route; #1407 kept the routing
   fix and passed only the first report after a live fill to the live streams, the one wire fact
   the probe established.
+- #1484 — the place paths never read `Order::order_id`, so a `bracket_order` parent sent under
+  another id was accepted and its children named the wrong parent. The place-order checks reject
+  a set field that differs from the id the order is placed under.

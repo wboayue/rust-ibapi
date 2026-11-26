@@ -517,9 +517,11 @@ pub fn pegged_to_midpoint(action: Action, quantity: f64, offset: f64, limit_pric
 /// Products: CFD, BAG, FOP, CASH, FUT, OPT, STK, WAR
 ///
 /// Returns the parent (LMT at `prices.entry`), take-profit (LMT) and stop-loss (STP) orders, with
-/// ids `parent_order_id`, `+1` and `+2`. Fails with [`ValidationError::InvalidPrice`] for a
-/// non-finite price, and [`ValidationError::InvalidBracketOrder`] when the take profit and stop
-/// loss are on the wrong side of the entry.
+/// ids `parent_order_id`, `+1` and `+2` in [`Order::order_id`]: place each under its own, since
+/// `place_order`, `submit_order` and `submit_orders` reject another id. Fails with
+/// [`ValidationError::InvalidPrice`] for a non-finite price, and
+/// [`ValidationError::InvalidBracketOrder`] when the take profit and stop loss are on the wrong
+/// side of the entry.
 ///
 /// # Examples
 ///
@@ -976,6 +978,9 @@ pub struct Adjustment {
 
 /// A STP order attached to `parent`, on the opposite side, that becomes another STP, a STP LMT
 /// or a TRAIL order once the market reaches the adjustment's trigger price.
+///
+/// Its `parent_id` is [`parent.order_id`](Order::order_id): set that to the id `parent` is placed
+/// under.
 ///
 /// # Examples
 ///

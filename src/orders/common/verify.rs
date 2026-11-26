@@ -142,16 +142,34 @@ fn carried_order_ids(order: &Order) -> impl Iterator<Item = i32> {
 /// [`OrderId::checked_from_caller`]: below the request-id range, and not `-1`, whose replies
 /// can't route back. Status and errors for the attached orders route by their ids. Order id 0
 /// is [`ValidationError::InvalidField`]: TWS answers it with 10149 "Invalid order id: 0" and
-/// places nothing (live 2026-11-30, `docs/wire-facts/orders.md`).
+/// places nothing (live 2026-11-30, `docs/wire-facts/orders.md`). `order.order_id` is checked
+/// against `order_id` ([`verify_order_id_field`]).
 fn verify_order_ids(order_id: OrderId, order: &Order) -> Result<OrderId, Error> {
     if order_id.value() == 0 {
         return Err(invalid_order_id(0, "TWS rejects order id 0"));
     }
     let order_id = order_id.checked_from_caller()?;
+    verify_order_id_field(order_id, order)?;
     for id in carried_order_ids(order) {
         OrderId::from(id).checked_from_caller()?;
     }
     Ok(order_id)
+}
+
+/// Rejects `order`, with [`ValidationError::InvalidField`], when its `order_id` field is set and
+/// is not `order_id`. The request carries `order_id` only, so a differing field is an order sent
+/// under another id than the one its children's `parent_id` was taken from. `0`, the
+/// `Order::default()` value, passes.
+fn verify_order_id_field(order_id: OrderId, order: &Order) -> Result<(), Error> {
+    if order.order_id == 0 || order.order_id == order_id.value() {
+        return Ok(());
+    }
+    Err(ValidationError::InvalidField {
+        field: "Order::order_id",
+        value: order.order_id.to_string(),
+        reason: format!("must be 0 (unset) or the id the order is placed under, {order_id}"),
+    }
+    .into())
 }
 
 /// One past the highest of `order_id` and [`carried_order_ids`]: the lowest id the client may

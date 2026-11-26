@@ -163,6 +163,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `AccountId`, `ModelCode` and `AccountGroup` are re-exported at `ibapi::accounts`, and `accounts::types` is crate-private; `use ibapi::accounts::types::X` becomes `use ibapi::accounts::X`. The prelude is unchanged. See `docs/migration-6.0.md` §96 (#1449).
 - `Client::account_summary` and `account_summary_snapshots` (async and blocking) take `group: impl Into<AccountGroup>` instead of `&AccountGroup`, so `client.account_summary("All", tags)` compiles; `&AccountGroup` and `&String` still do. See `docs/migration-6.0.md` §96 (#1449).
 - `Error::AccountUpdatesInUse { active, requested }` holds `String`s instead of `AccountId`s. See `docs/migration-6.0.md` §97 (#1449).
+- `place_order`, `submit_order` and `submit_orders` (async and blocking) return `Error::Validation(ValidationError::InvalidField { .. })`, sending nothing, when `Order::order_id` is set and differs from the order id the order is placed under. Previously the field was ignored, so a `bracket_order` parent placed under another id was accepted and its children's `parent_id` named a different order. `0`, the default, still passes. See `docs/migration-6.0.md` §114 (#1484).
 
 ### Removed
 

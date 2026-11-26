@@ -963,6 +963,85 @@ async fn oca_group_without_a_type_is_rejected_before_sending() {
     assert_eq!(request_message_count(&message_bus), 0);
 }
 
+// `Order::order_id` is not sent. An order placed under another id than its field would be
+// accepted, and children built from the field (`bracket_order`) would name the wrong parent.
+#[tokio::test]
+async fn mismatched_order_id_field_is_rejected_before_sending() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
+    let contract = Contract::stock("AAPL").build();
+    let prices = BracketPrices {
+        entry: 50.0,
+        take_profit: 55.0,
+        stop_loss: 45.0,
+    };
+    let parent = order_builder::bracket_order(100, Action::Buy, 10.0, prices).expect("bracket").remove(0);
+    assert_eq!(parent.order_id, 100);
+    let next_before = client.id_manager().current_order_id();
+
+    let rejected = |result: Result<(), Error>, what: &str| match result {
+        Err(Error::Validation(ValidationError::InvalidField { field, value, reason })) => {
+            assert_eq!(field, "Order::order_id", "{what}");
+            assert_eq!(value, "100", "{what}");
+            assert_eq!(reason, "must be 0 (unset) or the id the order is placed under, 200", "{what}");
+        }
+        other => panic!("{what}: expected InvalidField, got {other:?}"),
+    };
+    rejected(client.place_order(200, &contract, &parent).await.map(drop), "place_order");
+    rejected(client.submit_order(200, &contract, &parent).await, "submit_order");
+    assert_eq!(request_message_count(&message_bus), 0);
+    assert_eq!(client.id_manager().current_order_id(), next_before, "a rejected order reserves nothing");
+}
+
+/// A batch is checked whole: the mismatch on the last order keeps the first two back.
+#[tokio::test]
+async fn submit_orders_sends_nothing_for_a_mismatched_order_id_field() {
+    let (client, bus) = create_test_client();
+    let mut orders = linked_orders();
+    orders[2].2.order_id = LINKED_ORDER_IDS[0];
+
+    let err = client.submit_orders(as_batch(&orders)).await.expect_err("mismatched field");
+
+    match &err {
+        Error::Validation(ValidationError::InvalidField { field, value, reason }) => {
+            assert_eq!(*field, "Order::order_id");
+            assert_eq!(*value, LINKED_ORDER_IDS[0].to_string());
+            assert_eq!(
+                *reason,
+                format!("must be 0 (unset) or the id the order is placed under, {}", LINKED_ORDER_IDS[2])
+            );
+        }
+        other => panic!("expected InvalidField, got {other:?}"),
+    }
+    assert!(err.is_unsent());
+    assert_eq!(request_message_count(&bus), 0);
+}
+
+#[tokio::test]
+async fn matching_or_unset_order_id_field_is_sent() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
+    let contract = Contract::stock("AAPL").build();
+    let unset = order_builder::limit_order(Action::Buy, 1.0, 1.0);
+    assert_eq!(unset.order_id, 0);
+    let matching = Order {
+        order_id: 41,
+        ..unset.clone()
+    };
+
+    let _placed = client.place_order(41, &contract, &matching).await.expect("place_order, matching");
+    client.submit_order(41, &contract, &matching).await.expect("submit_order, matching");
+    let _placed_unset = client.place_order(42, &contract, &unset).await.expect("place_order, unset");
+    client.submit_order(43, &contract, &unset).await.expect("submit_order, unset");
+
+    let placed_id = |index| decode_request_proto::<crate::proto::PlaceOrderRequest>(&message_bus, index).order_id;
+    assert_eq!(request_message_count(&message_bus), 4);
+    assert_eq!(
+        [placed_id(0), placed_id(1), placed_id(2), placed_id(3)],
+        [Some(41), Some(41), Some(42), Some(43)]
+    );
+}
+
 #[tokio::test]
 async fn global_cancel_with_sends_operator_fields() {
     let message_bus = Arc::new(MessageBusStub::default());
@@ -1148,15 +1227,17 @@ async fn submit_oca_orders_numbers_each_order_and_sets_the_group() {
     let apple = Contract::stock("AAPL").build();
     let microsoft = Contract::stock("MSFT").build();
 
-    // No group on the first; a different one on the second, which the call overwrites.
+    // No group on the first; a different one on the second, which the call overwrites, as it
+    // does an id the order already carries.
     let first = client.order(&apple).buy(100).limit(50.0).build().expect("order should build");
-    let second = client
+    let mut second = client
         .order(&microsoft)
         .buy(100)
         .limit(45.0)
         .oca_group("Other", OcaType::ReduceWithBlock)
         .build()
         .expect("order should build");
+    second.order_id = 77;
 
     let ids = client
         .submit_oca_orders("TestOCA", OcaType::CancelWithBlock, vec![(apple, first), (microsoft, second)])
