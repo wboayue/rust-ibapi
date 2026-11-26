@@ -460,3 +460,41 @@ fn tick_frame_of_another_kind_keeps_its_done() {
         assert_eq!(frame.ends_request(), done, "done = {done}");
     }
 }
+
+#[test]
+fn what_to_show_trades_for_security_type() {
+    let cases = [
+        (SecurityType::Crypto, Some(WhatToShow::AggTrades)),
+        (SecurityType::ForexPair, None),
+        (SecurityType::Commodity, None),
+        (SecurityType::CFD, None),
+        (SecurityType::Stock, Some(WhatToShow::Trades)),
+        (SecurityType::Future, Some(WhatToShow::Trades)),
+        (SecurityType::Option, Some(WhatToShow::Trades)),
+        (SecurityType::FuturesOption, Some(WhatToShow::Trades)),
+        (SecurityType::Index, Some(WhatToShow::Trades)),
+        (SecurityType::Other("XYZ".into()), Some(WhatToShow::Trades)),
+    ];
+    for (security_type, expected) in cases {
+        assert_eq!(WhatToShow::trades_for(&security_type), expected, "{security_type:?}");
+    }
+}
+
+#[test]
+fn what_to_show_trades_for_updates_security_type() {
+    let cases = [
+        (SecurityType::Crypto, Some(WhatToShow::Trades)),
+        (SecurityType::ForexPair, None),
+        (SecurityType::Commodity, None),
+        (SecurityType::CFD, None),
+        (SecurityType::Stock, Some(WhatToShow::Trades)),
+        (SecurityType::Future, Some(WhatToShow::Trades)),
+        (SecurityType::Option, Some(WhatToShow::Trades)),
+        (SecurityType::FuturesOption, Some(WhatToShow::Trades)),
+        (SecurityType::Index, Some(WhatToShow::Trades)),
+        (SecurityType::Other("XYZ".into()), Some(WhatToShow::Trades)),
+    ];
+    for (security_type, expected) in cases {
+        assert_eq!(WhatToShow::trades_for_updates(&security_type), expected, "{security_type:?}");
+    }
+}
