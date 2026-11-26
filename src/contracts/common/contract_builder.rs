@@ -76,7 +76,7 @@ use crate::Error;
 /// - A security type is required unless a contract id or security id identifies the contract
 /// - Option contracts require strike, right, and expiration date, and futures contracts a
 ///   contract month, unless a contract id or local symbol identifies the contract
-/// - Strike prices cannot be negative
+/// - The strike price of an option must be positive and finite
 #[derive(Clone, Debug, Default)]
 #[must_use = "ContractBuilder does nothing until you call .build()"]
 pub struct ContractBuilder {
@@ -255,7 +255,11 @@ impl ContractBuilder {
 
     /// Sets the option's strike price
     ///
-    /// Required for option contracts. Must be a positive value.
+    /// Required for option contracts unless a [`contract_id`](Self::contract_id) or
+    /// [`local_symbol`](Self::local_symbol) identifies the contract. Must be a positive value:
+    /// [`build`](Self::build) rejects zero or a negative strike for an option. The query for
+    /// every strike of an expiry is a [`Contract`] with `strike: None`, which this builder does
+    /// not build from a symbol.
     ///
     /// # Examples
     ///
@@ -761,8 +765,8 @@ impl ContractBuilder {
     /// [`Error::Validation`] if:
     /// - An option's strike is not positive and finite ([`ValidationError::InvalidPrice`](crate::builder::ValidationError::InvalidPrice)),
     ///   as [`OptionBuilder::build`](crate::contracts::OptionBuilder::build) checks. A
-    ///   strike of `0.0` passes when a non-zero `contract_id` or a `local_symbol` identifies
-    ///   the contract: TWS reads it as unset
+    ///   strike of `0.0` is rejected with a `contract_id` or `local_symbol` too: leave the
+    ///   strike unset there, since `Some(0.0)` is sent as a present strike of 0
     /// - The [`last_trade_date_or_contract_month`](Self::last_trade_date_or_contract_month)
     ///   text is neither `YYYYMMDD` nor `YYYYMM` ([`ValidationError::InvalidDate`](crate::builder::ValidationError::InvalidDate))
     ///
@@ -808,8 +812,8 @@ impl ContractBuilder {
             match self.strike {
                 None if identified => {}
                 None => return Err(Error::InvalidArgument("Strike price is required for options".into())),
-                // Strike 0 is TWS's "unset" (docs/wire-facts/contracts.md, ZC futures option).
-                Some(strike) if strike == 0.0 && identified => {}
+                // A strike of 0 is not "unset": `Some(0.0)` is sent as a present field, so it
+                // is rejected for an identified contract too.
                 Some(strike) => {
                     Strike::new(strike)?;
                 }
@@ -845,7 +849,7 @@ impl ContractBuilder {
             symbol: Symbol::from(self.symbol.unwrap_or_default()),
             security_type,
             last_trade_date_or_contract_month: expiry,
-            strike: self.strike.unwrap_or(0.0),
+            strike: self.strike,
             right: self.right,
             multiplier: self.multiplier.unwrap_or_default(),
             exchange: Exchange::from(self.exchange.unwrap_or_default()),

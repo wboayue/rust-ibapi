@@ -193,7 +193,7 @@ pub fn decode_contract(proto: &proto::Contract) -> Result<Contract, Error> {
         symbol: Symbol::from(s(&proto.symbol)),
         security_type: parse_optional(proto.sec_type.as_deref(), "sec_type")?,
         last_trade_date_or_contract_month: proto.last_trade_date_or_contract_month.as_deref().and_then(Expiry::from_wire),
-        strike: proto.strike.unwrap_or_default(),
+        strike: proto.strike.filter(|strike| *strike != 0.0),
         right: parse_optional(proto.right.as_deref(), "right")?,
         multiplier: proto.multiplier.map(|m| m.to_string()).unwrap_or_default(),
         exchange: Exchange::from(s(&proto.exchange)),

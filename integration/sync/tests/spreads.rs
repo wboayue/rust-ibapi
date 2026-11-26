@@ -21,17 +21,25 @@ fn dollars(strike: StrikeCents) -> f64 {
     strike as f64 / 100.0
 }
 
-/// Strike → contract id for one expiry and right. Strike 0 asks TWS for every strike.
+/// Strike → contract id for one expiry and right. A contract with no strike asks TWS for every
+/// strike.
 ///
 /// Assumes one trading class per strike (true for AAPL); a second class would silently replace
 /// the first in the map.
 fn strikes(client: &Client, expiry: &str, right: OptionRight) -> BTreeMap<StrikeCents, i32> {
-    let details = client
-        .contract_details(&Contract::option(SYMBOL, expiry.parse().expect("YYYYMMDD expiry"), 0.0, right))
-        .expect("option contract details failed");
+    let every_strike = Contract {
+        symbol: SYMBOL.into(),
+        security_type: Some(SecurityType::Option),
+        exchange: "SMART".into(),
+        currency: "USD".into(),
+        last_trade_date_or_contract_month: Some(Expiry::Date(expiry.parse().expect("YYYYMMDD expiry"))),
+        right: Some(right),
+        ..Default::default()
+    };
+    let details = client.contract_details(&every_strike).expect("option contract details failed");
     details
         .iter()
-        .map(|d| ((d.contract.strike * 100.0).round() as i64, d.contract.contract_id))
+        .filter_map(|d| Some(((d.contract.strike? * 100.0).round() as i64, d.contract.contract_id)))
         .collect()
 }
 

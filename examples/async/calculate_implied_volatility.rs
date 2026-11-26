@@ -26,7 +26,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(ToString::to_string)
             .unwrap_or_default(),
         contract.right.map_or("", |r| r.as_str()),
-        contract.strike
+        contract.strike.unwrap_or_default()
     );
     println!("Option Price: ${option_price:.2}");
     println!("Underlying Price: ${underlying_price:.2}");

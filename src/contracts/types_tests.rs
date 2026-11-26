@@ -561,6 +561,44 @@ fn contract_deserializes_unset_expiry_as_none() {
 }
 
 #[test]
+fn contract_deserializes_unset_strike_as_none() {
+    let mut json = serde_json::to_value(crate::contracts::Contract::default()).expect("serialize");
+    assert_eq!(json["strike"], serde_json::Value::Null);
+
+    // (label, field value or None to drop the key, expected)
+    let cases = [
+        ("null", Some(serde_json::json!(null)), None),
+        ("5.x unset", Some(serde_json::json!(0.0)), None),
+        ("5.x unset as an integer", Some(serde_json::json!(0)), None),
+        ("absent", None, None),
+        ("strike", Some(serde_json::json!(150.0)), Some(150.0)),
+    ];
+    for (label, value, expected) in cases {
+        match value {
+            Some(value) => json["strike"] = value,
+            None => {
+                json.as_object_mut().unwrap().remove("strike");
+            }
+        }
+        let contract: crate::contracts::Contract = serde_json::from_value(json.clone()).expect(label);
+        assert_eq!(contract.strike, expected, "{label}");
+    }
+}
+
+#[test]
+fn contract_strike_round_trips_through_serde() {
+    for strike in [None, Some(150.0), Some(0.5)] {
+        let contract = crate::contracts::Contract {
+            strike,
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&contract).expect("serialize");
+        assert_eq!(json["strike"], serde_json::json!(strike), "{strike:?}");
+        assert_eq!(serde_json::from_value::<crate::contracts::Contract>(json).expect("deserialize"), contract);
+    }
+}
+
+#[test]
 fn expiration_date_and_contract_month_order_chronologically() {
     assert!(ExpirationDate::new(2026, 12, 18).unwrap() < ExpirationDate::new(2027, 1, 15).unwrap());
     assert!(ExpirationDate::new(2026, 3, 31).unwrap() < ExpirationDate::new(2026, 12, 1).unwrap());

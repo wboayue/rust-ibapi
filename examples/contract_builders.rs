@@ -30,7 +30,7 @@ fn main() {
         "Call option: {} {} strike {} exp {}",
         call.symbol,
         call.right.map_or("", |r| r.as_str()),
-        call.strike,
+        call.strike.unwrap_or_default(),
         call.last_trade_date_or_contract_month
             .as_ref()
             .map(ToString::to_string)
@@ -48,7 +48,7 @@ fn main() {
         "Put option: {} {} strike {}",
         put.symbol,
         put.right.map_or("", |r| r.as_str()),
-        put.strike
+        put.strike.unwrap_or_default()
     );
 
     // Futures contract with auto-calculated multiplier

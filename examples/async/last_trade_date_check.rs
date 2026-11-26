@@ -24,7 +24,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .unwrap_or_default()
         );
         println!("  last_trade_date:                   {:?}", d.contract.last_trade_date);
-        println!("  strike:                            {}", d.contract.strike);
+        println!("  strike:                            {:?}", d.contract.strike);
         println!("  right:                             {}", d.contract.right.map_or("", |r| r.as_str()));
         println!("  local_symbol:                      {}", d.contract.local_symbol);
     }

@@ -434,7 +434,7 @@ impl OptionBuilder<Symbol, f64, ExpirationDate> {
         Ok(Contract {
             symbol: self.symbol,
             security_type: Some(SecurityType::Option),
-            strike: strike.value(),
+            strike: Some(strike.value()),
             right: Some(self.right),
             last_trade_date_or_contract_month: Some(expiry.into()),
             exchange: self.exchange,

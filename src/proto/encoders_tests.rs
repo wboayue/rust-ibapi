@@ -35,6 +35,18 @@ fn encode_contract_omits_unset_or_empty_sec_type() {
 }
 
 #[test]
+fn encode_contract_sends_strike_as_set() {
+    // `Some(0.0)` is sent, not treated as unset.
+    for strike in [None, Some(150.0), Some(0.5), Some(0.0)] {
+        let contract = Contract {
+            strike,
+            ..Default::default()
+        };
+        assert_eq!(encode_contract(&contract).strike, strike, "{strike:?}");
+    }
+}
+
+#[test]
 fn encode_contract_basic() {
     let contract = Contract {
         contract_id: 265598,

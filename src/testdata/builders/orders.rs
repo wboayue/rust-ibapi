@@ -436,7 +436,7 @@ pub struct OpenOrderResponse {
     pub symbol: String,
     pub security_type: String,
     pub last_trade_date_or_contract_month: String,
-    pub strike: f64,
+    pub strike: Option<f64>,
     pub right: String,
     pub multiplier: String,
     pub exchange: String,
@@ -465,7 +465,7 @@ impl Default for OpenOrderResponse {
             symbol: "TSLA".to_string(),
             security_type: "STK".to_string(),
             last_trade_date_or_contract_month: String::new(),
-            strike: 0.0,
+            strike: None,
             right: String::new(),
             multiplier: String::new(),
             exchange: "SMART".to_string(),
@@ -513,7 +513,7 @@ impl OpenOrderResponse {
         self.last_trade_date_or_contract_month = v.into();
         self
     }
-    pub fn strike(mut self, v: f64) -> Self {
+    pub fn strike(mut self, v: Option<f64>) -> Self {
         self.strike = v;
         self
     }
@@ -586,7 +586,7 @@ impl ResponseProtoEncoder for OpenOrderResponse {
                 symbol: Some(self.symbol.clone()),
                 sec_type: Some(self.security_type.clone()),
                 last_trade_date_or_contract_month: some_str(&self.last_trade_date_or_contract_month),
-                strike: Some(self.strike),
+                strike: self.strike,
                 right: some_str(&self.right),
                 multiplier: self.multiplier.parse().ok(),
                 exchange: Some(self.exchange.clone()),
@@ -628,7 +628,7 @@ pub struct CompletedOrderResponse {
     pub symbol: String,
     pub security_type: String,
     pub last_trade_date_or_contract_month: String,
-    pub strike: f64,
+    pub strike: Option<f64>,
     pub right: String,
     pub multiplier: String,
     pub exchange: String,
@@ -660,7 +660,7 @@ impl Default for CompletedOrderResponse {
             symbol: "AAPL".to_string(),
             security_type: "STK".to_string(),
             last_trade_date_or_contract_month: String::new(),
-            strike: 0.0,
+            strike: None,
             right: String::new(),
             multiplier: String::new(),
             exchange: "SMART".to_string(),
@@ -776,7 +776,7 @@ impl ResponseProtoEncoder for CompletedOrderResponse {
                 symbol: Some(self.symbol.clone()),
                 sec_type: Some(self.security_type.clone()),
                 last_trade_date_or_contract_month: some_str(&self.last_trade_date_or_contract_month),
-                strike: Some(self.strike),
+                strike: self.strike,
                 right: some_str(&self.right),
                 multiplier: self.multiplier.parse().ok(),
                 exchange: Some(self.exchange.clone()),

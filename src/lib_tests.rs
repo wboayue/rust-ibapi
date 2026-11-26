@@ -109,4 +109,14 @@ fn utoipa_schemas_resolve() {
 
     let contract = to_json(contracts::Contract::schema());
     assert!(contract["properties"]["symbol"].is_object(), "derived Contract schema: {contract}");
+    // An unset strike serializes as `null`, so the property is nullable and not required.
+    assert_eq!(
+        contract["properties"]["strike"]["type"],
+        json!(["number", "null"]),
+        "Contract::strike schema"
+    );
+    assert!(
+        !contract["required"].as_array().unwrap().contains(&json!("strike")),
+        "Contract::strike is not required: {contract}"
+    );
 }

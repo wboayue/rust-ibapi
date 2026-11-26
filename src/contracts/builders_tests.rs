@@ -33,7 +33,7 @@ fn call_option_builder() {
 
     assert_eq!(call.symbol, Symbol::from("AAPL"));
     assert_eq!(call.security_type, Some(SecurityType::Option));
-    assert_eq!(call.strike, 150.0);
+    assert_eq!(call.strike, Some(150.0));
     assert_eq!(call.right, Some(OptionRight::Call));
     assert_eq!(call.last_trade_date_or_contract_month, Some("20241220".parse().unwrap()));
     assert_eq!(call.multiplier, "100");
@@ -54,7 +54,7 @@ fn put_option_builder() {
 
     assert_eq!(put.symbol, Symbol::from("SPY"));
     assert_eq!(put.security_type, Some(SecurityType::Option));
-    assert_eq!(put.strike, 450.0);
+    assert_eq!(put.strike, Some(450.0));
     assert_eq!(put.right, Some(OptionRight::Put));
     assert_eq!(put.last_trade_date_or_contract_month, Some("20240315".parse().unwrap()));
     assert_eq!(put.exchange, Exchange::from("CBOE"));

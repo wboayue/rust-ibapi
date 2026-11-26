@@ -178,11 +178,19 @@ pub struct Contract {
     /// unset (stocks, an open futures query).
     #[serde(default, deserialize_with = "types::deserialize_optional_expiry")]
     pub last_trade_date_or_contract_month: Option<Expiry>,
-    /// The option's strike price. For a contract whose
+    /// The option's strike price. `None` when unset: a non-option contract, or a query for
+    /// every strike. For a contract whose
     /// [`price_magnifier`](ContractDetails::price_magnifier) is above 1, TWS expects it in the
     /// market-data sub-unit (`450` cents for a corn option struck at $4.50) but reports it in
     /// contract details in the currency unit (`4.5`).
-    pub strike: f64,
+    ///
+    /// TWS sends `0.0` on a contract with no strike (live: 2026-11-15 and 2026-11-16, paper),
+    /// so `0.0` decodes to `None`, as a missing strike does. In a request, `None` sends no
+    /// strike and `Some(0.0)` sends `0.0`: `contract_details` with `Some(0.0)` drew error 200
+    /// (live: 2026-11-15, paper). [`ContractBuilder::build`] rejects a strike of `0.0` for an
+    /// option.
+    #[serde(default, deserialize_with = "types::deserialize_optional_strike")]
+    pub strike: Option<f64>,
     /// Option type (only meaningful when `security_type == Some(SecurityType::Option)`).
     /// `None` on non-option contracts. Wire values are `"C"` (Call) and `"P"` (Put).
     pub right: Option<OptionRight>,
@@ -236,7 +244,7 @@ impl Default for Contract {
             symbol: Symbol::default(),
             security_type: None,
             last_trade_date_or_contract_month: None,
-            strike: 0.0,
+            strike: None,
             right: None,
             multiplier: String::new(),
             exchange: Exchange::default(), // "SMART"
@@ -505,7 +513,9 @@ impl Contract {
     /// # Arguments
     /// * `symbol` - Symbol of the underlying asset
     /// * `expiration_date` - Expiration date of option contract (YYYYMMDD)
-    /// * `strike` - Strike price of the option contract
+    /// * `strike` - Strike price of the option contract. Stored as given, unchecked: `0.0` becomes
+    ///   `Some(0.0)` and is sent, and `contract_details` with it drew error 200 (live: 2026-11-15,
+    ///   paper). For every strike of an expiry, use a [`Contract`] with `strike: None`.
     /// * `right` - `OptionRight::Call` or `OptionRight::Put`
     ///
     /// # Examples
@@ -515,7 +525,7 @@ impl Contract {
     ///
     /// let call = Contract::option("AAPL", ExpirationDate::new(2024, 1, 19).expect("valid date"), 150.0, OptionRight::Call);
     /// assert_eq!(call.symbol, Symbol::from("AAPL"));
-    /// assert_eq!(call.strike, 150.0);
+    /// assert_eq!(call.strike, Some(150.0));
     /// assert_eq!(call.right, Some(OptionRight::Call));
     /// ```
     // Legacy all-required convenience kept flat; `call()` / `put()` are the builder path
@@ -527,7 +537,7 @@ impl Contract {
             exchange: "SMART".into(),
             currency: "USD".into(),
             last_trade_date_or_contract_month: Some(expiration_date.into()),
-            strike,
+            strike: Some(strike),
             right: Some(right),
             ..Default::default()
         }
@@ -650,8 +660,8 @@ pub struct ContractDetails {
     /// futures-option strikes. Of the strike values, only contract details report the currency
     /// unit: a ZC option requested with strike `4.5` draws error 200 and needs `450`, and
     /// `historical_data` rejects the contract details' own contract (strike `4.5` with its
-    /// contract id) the same way. Send the strike multiplied by the magnifier, or `0` with the contract id
-    /// (`docs/wire-facts/contracts.md#price-magnifier-units`).
+    /// contract id) the same way. Send the strike multiplied by the magnifier, or no strike (`None`)
+    /// with the contract id (`docs/wire-facts/contracts.md#price-magnifier-units`).
     pub price_magnifier: i32,
     /// Supported order types for this product.
     pub order_types: Vec<String>,

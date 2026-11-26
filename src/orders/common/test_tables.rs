@@ -120,7 +120,7 @@ fn exercise_open_order(order_id: i32, status: OrderStatusKind) -> ResponseMessag
             .symbol("SPY")
             .security_type("OPT")
             .last_trade_date_or_contract_month("20261120")
-            .strike(EXERCISE_STRIKE)
+            .strike(Some(EXERCISE_STRIKE))
             .right("C")
             .multiplier("100")
             .exchange("SMART")

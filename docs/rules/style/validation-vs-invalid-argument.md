@@ -9,7 +9,7 @@ triggers:
   - about to write Error::InvalidArgument(format!(..))
 symbols: [Error::Validation, Error::InvalidArgument, ValidationError, ibapi::builder]
 related: [builder-enum-coverage, param-budget, id-partition]
-precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428", "#1444", "#1467"]
+precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428", "#1444", "#1467", "#1486"]
 ---
 
 Classify by what the check rejects, not by where the value probably came from or who is likely
@@ -82,9 +82,10 @@ fields still pays for typestate only in the setters that change the state.
   parsing, `Strike::new`, and option / `ContractBuilder` strike and expiry checks moved to it.
   Required-field checks, `Contract::spread`, `historical_data` ranges and `ClientBuilder`
   stayed `InvalidArgument`. `ContractBuilder` now runs `Strike::new` too, so it rejects the
-  zero / NaN strikes it used to pass. Review caught that zero was over-reach: TWS reads
-  strike 0 as unset and resolves the contract from its id (`docs/wire-facts/contracts.md`),
-  so zero still passes with a `contract_id` or `local_symbol`.
+  zero / NaN strikes it used to pass. Review caught that zero was over-reach: the crate
+  omitted a strike of 0, so it was the query for every strike, and TWS resolves the contract
+  from its id (`docs/wire-facts/contracts.md`), so zero still passed with a `contract_id` or
+  `local_symbol`.
 - #1331 — `Duration`, `BarSize` and historical and realtime `WhatToShow` `FromStr` moved from
   `Error::Parse` to `ValidationError::InvalidField`: no decoder calls them, so the text is always
   caller input. Review caught realtime `WhatToShow`, which shares the wire-enum macro but is never
@@ -134,3 +135,7 @@ fields still pays for typestate only in the setters that change the state.
 - #1467 — `pegged_to_benchmark` took the reference contract as arguments, so the #1332 runtime
   check for it became reachable only through `order_type(..)`, as a `missing_input`
   `InvalidArgument` like the other inputs that path leaves unset.
+- #1486 — `Contract::strike` became `Option<f64>` (`docs/migration-6.0.md` §116), so the unset
+  strike is `None` and `Some(0.0)` is sent. `ContractBuilder` rejects zero with a
+  `contract_id` or `local_symbol` too: the strike stays unset there, which `build()` has
+  accepted since #1355.
