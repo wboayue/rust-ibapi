@@ -312,6 +312,29 @@ impl Client {
     /// before the new subscription's first item. Data from the outage is missing. A first `open` that
     /// fails with a lost connection is retried too, without a gap.
     ///
+    /// An internet outage leaves the socket up, and TWS resumes most streams on their own. It
+    /// ends a historical bar request with `keep_up_to_date` with error
+    /// [`SUBSCRIPTION_DISCONNECTED_CODE`](crate::SUBSCRIPTION_DISCONNECTED_CODE) (10182) when
+    /// its HMDS farm breaks. The wrapper yields that 10182 as a `SubscriptionItem::Notice`, the
+    /// gap marker, waits until no HMDS farm reports broken (or TWS reports connectivity restored
+    /// with 1101 or 1102, or 15 minutes pass), then calls `open` again. A 10182 that arrives
+    /// with no HMDS farm reported broken waits 30 seconds instead, so a TWS that kept answering
+    /// with 10182 would get one request every 30 seconds. A 10182 on the reopened request starts
+    /// another wait, and a reconnect during the wait reopens as above.
+    ///
+    /// TWS has confirmed the farms back when every HMDS farm that reported broken has reported
+    /// OK since, or a 1101 or 1102 arrived. The wait can also end unconfirmed: at the 15-minute
+    /// limit, after the 30-second wait, or when the broken farms went inactive (2107) instead of
+    /// reporting OK. TWS may hold a request sent while its farm is down and never answer it. So
+    /// after an unconfirmed reopen, if TWS later confirms the farms back before the reopened
+    /// request delivers a bar, the wrapper writes that request's cancel and calls `open` once
+    /// more, without a notice. This happens at most once per 10182. The outage runs exercised
+    /// the 15-minute limit and the second reopen; a farm going inactive and a 10182 with no farm
+    /// broken did not occur, and those paths rest on tests only. The wait can last minutes with
+    /// no bars. A consumer that completes a forming bar on a timer must treat the 10182 notice
+    /// as the signal to stop until the reopened stream's first bars arrive; a bar completed
+    /// during the wait rests on bars from before the outage.
+    ///
     /// It ends after yielding any other error, the error `wait_connected` returns when the
     /// reconnect gave up, or when the subscription itself ends (a snapshot that finished).
     ///
@@ -327,6 +350,7 @@ impl Client {
     /// | market depth | the book rebuilt from scratch: reset yours on the gap |
     /// | historical bars, `subscribe_with_updates` | the initial bars again (duplicates) |
     /// | historical bars, `subscribe` | the whole request again, `Bars` then `End`, if cut before `End`; the stream ends after `End` |
+    /// | historical bars, `subscribe_with_updates`, after a 10182 notice | the initial bars again once the HMDS farm is back |
     /// | account, position, PnL, account summary | the initial snapshot again |
     /// | scanner | a fresh scan |
     ///
@@ -334,6 +358,7 @@ impl Client {
     ///
     /// ```no_run
     /// use ibapi::client::blocking::Client;
+    /// use ibapi::SUBSCRIPTION_DISCONNECTED_CODE;
     /// use ibapi::prelude::*;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
@@ -344,6 +369,7 @@ impl Client {
     ///         Ok(SubscriptionItem::Data(bar)) => println!("{bar:?}"),
     ///         Ok(SubscriptionItem::Gap(Gap::Reconnected)) => println!("reconnected; bars from the outage are missing"),
     ///         Ok(SubscriptionItem::Gap(gap)) => println!("gap: {gap}"),
+    ///         Ok(SubscriptionItem::Notice(n)) if n.code == SUBSCRIPTION_DISCONNECTED_CODE => println!("farm outage, reopening later: {n}"),
     ///         Ok(SubscriptionItem::Notice(n)) => println!("notice: {n}"),
     ///         Err(e) => panic!("stream ended: {e}"),
     ///     }
