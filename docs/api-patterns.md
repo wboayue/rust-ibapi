@@ -526,6 +526,10 @@ gap, and any wrapped stream is reopened after a 1101 ("connectivity restored, da
 the 1101, so match both notices as well. Order streams are rejected at compile time. `filter_data`
 drops the gap and the notices, so match the items to see them.
 
+`account_summary_snapshots_resubscribing` reports a 1101 as `Err(Error::Notice(_))` and a
+reconnect as `Err(Error::Gap(Gap::Reconnected))` after opening its replacement request. The next snapshot starts fresh
+at the request's `End`. A 1102 leaves both the request and its accumulated rows in place.
+
 ```rust
 for item in client.resubscribing(|| client.realtime_bars(&contract).subscribe()) {
     match item {
