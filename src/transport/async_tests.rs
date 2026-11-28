@@ -3473,3 +3473,41 @@ async fn positions_unavailable_ends_only_pending_positions() {
     let notice = tokio::time::timeout(TICK, notice_stream.next()).await.unwrap().unwrap().expect_notice();
     assert_eq!(notice.code, POSITIONS_UNAVAILABLE_CODE);
 }
+
+/// A request-id or order route registered before a reset is refused with `Error::Reconnecting`
+/// if its write comes after it, as a write tried during the reset is: nothing was written. The
+/// reset already failed the route, so a request written into the new session would draw a
+/// reply no subscription reads, or place an order whose caller saw it fail. Here the
+/// write waits on the rate limiter while the reset runs.
+#[tokio::test(start_paused = true)]
+async fn route_registered_before_a_reset_is_not_written_after_it() {
+    const MARKER: &[u8] = b"request-across-reset";
+
+    for order in [false, true] {
+        let (stream, bus) = make_bus();
+        // Burst of 1, then one a second: the first send spends it.
+        bus.set_rate_limiter(crate::RateLimiter::per_second(1));
+        bus.send_message(b"spends-the-burst".to_vec()).await.unwrap();
+
+        let send: std::pin::Pin<Box<dyn std::future::Future<Output = Result<AsyncInternalSubscription, Error>> + Send>> = if order {
+            Box::pin(bus.send_order_request(OrderId::from(7), MARKER.to_vec()))
+        } else {
+            Box::pin(bus.send_request(RequestId::nth(100), MARKER.to_vec()))
+        };
+        let mut send = send;
+        tokio::select! {
+            biased;
+            result = &mut send => panic!("order={order}: the send should wait on the rate limiter, got {:?}", result.map(|_| ())),
+            () = tokio::task::yield_now() => {}
+        }
+        bus.reset_channels().await;
+        let sent = send.await.map(|_| ());
+
+        assert!(matches!(sent, Err(Error::Reconnecting)), "order={order}: got {sent:?}");
+        assert!(
+            sent.is_err_and(|e| e.is_unsent()),
+            "order={order}: a refusal before the write must read as unsent"
+        );
+        assert_eq!(count_frames(&stream.captured(), MARKER), 0, "order={order}");
+    }
+}

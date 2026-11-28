@@ -4855,3 +4855,46 @@ fn positions_unavailable_ends_only_pending_positions() -> Result<(), Error> {
     assert_eq!(notice.code, POSITIONS_UNAVAILABLE_CODE);
     Ok(())
 }
+
+/// A request-id or order route registered before a reset is refused with `Error::Reconnecting`
+/// if its write comes after it, as a write tried during the reset is: nothing was written. The
+/// reset already failed the route, so a request written into the new session would draw a
+/// reply no subscription reads, or place an order whose caller saw it fail. Here the
+/// write waits on the rate limiter (half a second) while the reset runs.
+#[test]
+fn route_registered_before_a_reset_is_not_written_after_it() {
+    const MARKER: &[u8] = b"request-across-reset";
+
+    for order in [false, true] {
+        // Burst of 1, then one every 500 ms: the first send spends it.
+        let limiter = crate::RateLimiter::per_second(2);
+        let (stream, bus) = rate_limited_bus(&limiter);
+        bus.send_message(b"spends-the-burst").unwrap();
+
+        let sent = std::thread::scope(|scope| {
+            let sender = scope.spawn(|| {
+                let mb: &dyn MessageBus = bus.as_ref();
+                let sent = if order {
+                    mb.send_order_request(OrderId::from(7), MARKER)
+                } else {
+                    mb.send_request(RequestId::nth(100), MARKER)
+                };
+                sent.map(|_| ())
+            });
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while bus.requests.len() + bus.orders.len() == 0 {
+                assert!(Instant::now() < deadline, "order={order}: the route was never registered");
+                std::thread::yield_now();
+            }
+            bus.reset();
+            sender.join().unwrap()
+        });
+
+        assert!(matches!(sent, Err(Error::Reconnecting)), "order={order}: got {sent:?}");
+        assert!(
+            sent.is_err_and(|e| e.is_unsent()),
+            "order={order}: a refusal before the write must read as unsent"
+        );
+        assert_eq!(count_frames(&stream.captured(), MARKER), 0, "order={order}");
+    }
+}

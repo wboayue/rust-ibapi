@@ -859,11 +859,27 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
     /// progress, whatever the state signal says yet, so the write is refused
     /// as `ensure_connected` would refuse it once the signal catches up.
     async fn write_now(&self, message: &[u8]) -> Result<(), Error> {
+        self.write_in_session(self.session_generation(), message).await
+    }
+
+    /// [`write_now`](Self::write_now) for a request whose route was registered in session
+    /// `generation`. Once a reset has started a later session, the write is refused with
+    /// `Error::Reconnecting`, as it is while the reset runs: nothing is written, and the reset
+    /// already failed the route, so TWS's reply on the new session would reach no subscription.
+    async fn write_in_session(&self, generation: u64, message: &[u8]) -> Result<(), Error> {
         let Ok(_session) = self.session.try_read() else {
             return Err(self.ended_reason(Error::Reconnecting));
         };
-        self.ensure_connected()?;
+        self.ensure_write_generation(generation)?;
         self.connection.write_message(message).await
+    }
+
+    fn ensure_write_generation(&self, generation: u64) -> Result<(), Error> {
+        self.ensure_connected()?;
+        if generation != self.session_generation() {
+            return Err(Error::Reconnecting);
+        }
+        Ok(())
     }
 
     /// Fail all registered channels with `Error::ConnectionReset`, before a
@@ -1129,7 +1145,8 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         // the registration back out on failure rather than leave a channel no
         // reset will clear. `remove_if_same` so a newer registration under the
         // same id survives.
-        if let Err(e) = self.write_message(&message).await {
+        self.throttle(&message).await;
+        if let Err(e) = self.write_in_session(session, &message).await {
             routes.remove_if_same(id, &lease_ref);
             return Err(e);
         }

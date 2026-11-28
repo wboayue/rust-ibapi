@@ -474,14 +474,30 @@ impl<S: Stream> TcpMessageBus<S> {
     /// progress, whatever the state signal says yet, so the write is refused
     /// as `ensure_connected` would refuse it once the signal catches up.
     fn write_now(&self, message: &[u8]) -> Result<(), Error> {
+        self.write_in_session(self.session_generation(), message)
+    }
+
+    /// [`write_now`](Self::write_now) for a request whose route was registered in session
+    /// `generation`. Once a reset has started a later session, the write is refused with
+    /// `Error::Reconnecting`, as it is while the reset runs: nothing is written, and the reset
+    /// already failed the route, so TWS's reply on the new session would reach no subscription.
+    fn write_in_session(&self, generation: u64, message: &[u8]) -> Result<(), Error> {
         let _session = match self.session.try_read() {
             Ok(guard) => guard,
             // Poison recovery, as `common::lock`: the guard holds nothing.
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(TryLockError::WouldBlock) => return Err(self.ended_reason(Error::Reconnecting)),
         };
-        self.ensure_connected()?;
+        self.ensure_write_generation(generation)?;
         self.connection.write_message(message)
+    }
+
+    fn ensure_write_generation(&self, generation: u64) -> Result<(), Error> {
+        self.ensure_connected()?;
+        if generation != self.session_generation() {
+            return Err(Error::Reconnecting);
+        }
+        Ok(())
     }
 
     fn reset(&self) {
@@ -848,7 +864,8 @@ impl<S: Stream> TcpMessageBus<S> {
         // the registration back out on failure rather than leave a channel no
         // reset will clear. `remove_if_same` so a newer registration under the
         // same id survives.
-        if let Err(e) = self.write_message(message) {
+        self.throttle(message);
+        if let Err(e) = self.write_in_session(session, message) {
             self.requests.remove_if_same(request_id, &lease_ref);
             return Err(e);
         }
@@ -1009,7 +1026,8 @@ impl<S: Stream> MessageBus for TcpMessageBus<S> {
         debug!("Registered order subscription for order_id={}", order_id);
 
         // See `send_request`: a failed write takes its registration with it.
-        if let Err(e) = self.write_message(message) {
+        self.throttle(message);
+        if let Err(e) = self.write_in_session(session, message) {
             self.orders.remove_if_same(order_id, &lease_ref);
             return Err(e);
         }
