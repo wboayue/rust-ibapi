@@ -228,22 +228,27 @@ let eth = Contract::crypto("ETH")
 
 ### Index
 
-Market indices with smart exchange and currency defaults.
+Market indices. The host exchange is required and differs by index (VIX on `SMART` drew
+error 200). The currency is optional: without it, contract details, historical bars and ticks,
+head timestamps and delayed market data matched the index's own currency, and a different
+currency drew error 200 in the two cases probed. See
+[wire facts](wire-facts/contracts.md#index-exchanges-that-resolve) for the indices and requests
+probed and what was not settled.
 
 ```rust
 use ibapi::contracts::Contract;
 
-// S&P 500 - automatically uses CBOE exchange and USD
-let spx = Contract::index("SPX");
+// S&P 500 on CBOE
+let spx = Contract::index("SPX").on_exchange("CBOE").build();
 
-// DAX - automatically uses EUREX exchange and EUR
-let dax = Contract::index("DAX");
+// Nasdaq-100 on NASDAQ (not CBOE)
+let ndx = Contract::index("NDX").on_exchange("NASDAQ").build();
 
-// FTSE - automatically uses FTSE exchange and GBP  
-let ftse = Contract::index("FTSE");
+// DAX on EUREX, currency stated
+let dax = Contract::index("DAX").on_exchange("EUREX").in_currency("EUR").build();
 
-// Custom index
-let custom = Contract::index("VIX");  // Defaults to SMART/USD
+// `build()` is not available until `on_exchange` is called
+// let vix = Contract::index("VIX").build();  // does not compile
 ```
 
 ### Bonds
@@ -419,6 +424,12 @@ use ibapi::contracts::{HasLegs, SpreadBuilder};
 let spread: SpreadBuilder<Missing> = Contract::spread("AAPL");
 let spread: SpreadBuilder<HasLegs> = spread.vertical(11111, 22222);
 let combo = spread.build()?;
+
+// An index needs its exchange; the type parameter holds it once set
+use ibapi::contracts::{Exchange, IndexBuilder};
+let index: IndexBuilder<Missing> = Contract::index("SPX");
+let index: IndexBuilder<Exchange> = index.on_exchange("CBOE");
+let spx = index.build();
 ```
 
 ## Error Handling

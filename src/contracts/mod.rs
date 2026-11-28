@@ -373,30 +373,28 @@ impl Contract {
         CryptoBuilder::new(symbol)
     }
 
-    /// Creates an index contract.
+    /// Creates an index contract builder.
+    ///
+    /// [`on_exchange`](IndexBuilder::on_exchange) is required before
+    /// [`build`](IndexBuilder::build). TWS resolves an index on its host exchange, which differs
+    /// by index. With the currency unset, `contract_details`, `historical_data`, `head_timestamp`,
+    /// `historical_ticks` and delayed `market_data` gave the same results as with the index's own
+    /// currency, and a different currency drew error 200 ("No security definition has been found
+    /// for the request") in the two cases probed. `realtime_bars` and live market data are not
+    /// settled; pass [`in_currency`](IndexBuilder::in_currency) with the index's own currency to
+    /// send what 5.x sent (live: 2026-11-29, paper;
+    /// `docs/wire-facts/contracts.md#index-exchanges-that-resolve`).
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::contracts::Contract;
     ///
-    /// let spx = Contract::index("SPX");
+    /// let spx = Contract::index("SPX").on_exchange("CBOE").build();
+    /// let dax = Contract::index("DAX").on_exchange("EUREX").in_currency("EUR").build();
     /// ```
-    pub fn index(symbol: &str) -> Contract {
-        let (exchange, currency): (Exchange, Currency) = match symbol {
-            "SPX" | "NDX" | "DJI" | "RUT" => ("CBOE".into(), "USD".into()),
-            "DAX" => ("EUREX".into(), "EUR".into()),
-            "FTSE" => ("LSE".into(), "GBP".into()),
-            _ => ("SMART".into(), "USD".into()),
-        };
-
-        Contract {
-            symbol: Symbol::new(symbol),
-            security_type: Some(SecurityType::Index),
-            exchange,
-            currency,
-            ..Default::default()
-        }
+    pub fn index(symbol: impl Into<Symbol>) -> IndexBuilder {
+        IndexBuilder::new(symbol)
     }
 
     /// Create a bond contract with CUSIP identifier
@@ -521,7 +519,7 @@ impl Contract {
     /// ```
     // Legacy all-required convenience kept flat; `call()` / `put()` are the builder path
     // (docs/rules/style/param-budget.md).
-    pub fn option(symbol: &str, expiration_date: ExpirationDate, strike: f64, right: OptionRight) -> Contract {
+    pub fn option(symbol: impl Into<Symbol>, expiration_date: ExpirationDate, strike: f64, right: OptionRight) -> Contract {
         Contract {
             symbol: symbol.into(),
             security_type: Some(SecurityType::Option),

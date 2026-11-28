@@ -9,7 +9,7 @@ triggers:
   - about to write Error::InvalidArgument(format!(..))
 symbols: [Error::Validation, Error::InvalidArgument, ValidationError, ibapi::builder]
 related: [builder-enum-coverage, param-budget]
-precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374"]
+precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379"]
 ---
 
 Ask who fixes it. A runtime value a caller may correct (a quantity, price or strike, a date from
@@ -95,3 +95,7 @@ fields still pays for typestate only in the setters that change the state.
   only before either. Inputs a call silently ignored became compile errors: a tick count on a
   paged request (`count` lives on the anchored states only), and an anchor set before
   `between`. The value checks (`end <= start`) stayed `InvalidArgument`.
+- #1379 — `Contract::index` returned a `Contract` with an exchange guessed from the symbol, and
+  most guesses drew 200. `IndexBuilder<E = Missing>` holds the exchange in its parameter and
+  gets `build()` only after `on_exchange`; with nothing left to check, `build()` returns
+  `Contract`, not a `Result`.
