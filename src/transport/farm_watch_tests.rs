@@ -182,6 +182,19 @@ mod sync_tests {
     }
 
     /// The new session starts with no farm broken.
+    /// A request sent before the farms were confirmed back is not confirmed by
+    /// the end of its session, although the end clears the broken farm.
+    #[test]
+    fn session_end_confirms_nothing() {
+        for end in [FarmWatch::reset as fn(&FarmWatch), FarmWatch::close] {
+            let watch = FarmWatch::default();
+            feed(|n| watch.observe(n), &[USHMDS_BROKEN]);
+            let mark = watch.mark();
+            end(&watch);
+            assert!(!watch.confirmed(mark));
+        }
+    }
+
     #[test]
     fn reset_clears_broken_farms() {
         let watch = FarmWatch::default();
@@ -257,6 +270,21 @@ mod async_tests {
             assert!(tokio::time::timeout(BLOCKED, &mut waiter).await.is_err());
             end(&watch);
             assert_eq!(waiter.await, FarmRecovery::SessionEnded);
+        }
+    }
+
+    /// A request sent before the farms were confirmed back is not confirmed by
+    /// the end of its session, although the end clears the broken farm.
+    #[tokio::test]
+    async fn session_end_confirms_nothing() {
+        use futures::FutureExt;
+
+        for end in [FarmWatch::reset as fn(&FarmWatch), FarmWatch::close] {
+            let watch = FarmWatch::default();
+            feed(|n| watch.observe(n), &[USHMDS_BROKEN]);
+            let mark = watch.mark();
+            end(&watch);
+            assert!(watch.confirmed(mark).now_or_never().is_none(), "resolved on the session end");
         }
     }
 

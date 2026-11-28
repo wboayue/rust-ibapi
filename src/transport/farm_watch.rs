@@ -108,18 +108,27 @@ impl FarmState {
         mark.down || self.breaks != mark.breaks
     }
 
-    /// Whether TWS has confirmed the historical-data farms back: a farm was
-    /// down at `mark` or broke since, and every one reported broken has
-    /// reported OK since; or a 1101 or 1102 arrived after `mark`.
+    /// Whether TWS has confirmed the historical-data farms back in `mark`'s
+    /// session: a farm was down at `mark` or broke since, and every one
+    /// reported broken has reported OK since; or a 1101 or 1102 arrived after
+    /// `mark`. A session end confirms nothing, although it clears the farms.
     fn confirmed(&self, mark: FarmMark) -> bool {
+        if self.session_ended(mark) {
+            return false;
+        }
         (self.farm_broke(mark) && self.broken.is_empty() && self.inactive.is_empty()) || self.restorations != mark.restorations
+    }
+
+    /// Whether the transport dropped or the client closed after `mark`.
+    fn session_ended(&self, mark: FarmMark) -> bool {
+        self.closed || self.sessions != mark.sessions
     }
 
     /// How a wait begun at `mark` ends now, or `None` to keep waiting. With
     /// no historical-data farm down at `mark` and none broken since, there is
     /// nothing to wait for, and only the caller's deadline ends the wait.
     fn recovery(&self, mark: FarmMark) -> Option<FarmRecovery> {
-        if self.closed || self.sessions != mark.sessions {
+        if self.session_ended(mark) {
             Some(FarmRecovery::SessionEnded)
         } else if self.confirmed(mark) {
             Some(FarmRecovery::Recovered)
