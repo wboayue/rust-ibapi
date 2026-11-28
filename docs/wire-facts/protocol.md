@@ -222,8 +222,28 @@ connectivity flaps; #1209 (`FARM_CODES`, `Notice::data_farm` in `src/messages/no
   `Notice::data_farm` parsed every notice above to the right kind, status and name.
 - TWS server 223 also sends the broken codes 2103, 2105 and 2157, seen in the 2026-11-25 outage
   runs (see [Internet outage: notices and timing](#internet-outage-notices-and-timing)).
-- **Not probed:** 2107 (HMDS inactive): `ushmds` stayed up through 30 min idle after one
-  head-timestamp request. Farms other than those named above.
+- **Not probed:** 2107 (HMDS inactive) after a break; idling brought none (see
+  [2107 on historical-data farms](#2107-on-historical-data-farms)). Farms other than those named
+  above.
+
+### 2107 on historical-data farms
+
+*Live 2026-11-28 weekend, paper TWS, server 223; one client, one EUR.USD historical request and one
+AAPL head timestamp, then 35 minutes idle.*
+
+- No HMDS farm reported 2107 (inactive) in 35 idle minutes. The connect burst had reported all
+  three OK:
+
+  ```text
+  16:06:56.699 code=2106 "HMDS data farm connection is OK:euhmds"
+  16:06:56.699 code=2106 "HMDS data farm connection is OK:cashhmds"
+  16:06:56.699 code=2106 "HMDS data farm connection is OK:ushmds"
+  ```
+
+- So the link state's rows for 2107 rest on a broken farm going inactive during an outage, which
+  is still not probed.
+- **Not probed:** 2107 after 2105 in an outage; IB Gateway; HMDS farms other than those the
+  requests used.
 
 ### Internet outage: notices and timing
 

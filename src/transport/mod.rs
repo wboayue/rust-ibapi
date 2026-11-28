@@ -29,6 +29,7 @@ pub mod sync;
 pub mod r#async;
 
 pub(crate) mod farm_watch;
+pub(crate) mod link_state;
 pub(crate) mod order_taps;
 pub(crate) mod rate_limiter;
 

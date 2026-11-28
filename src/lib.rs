@@ -230,6 +230,9 @@ pub use client::ClientBuilder;
 #[doc(inline)]
 pub use transport::rate_limiter::RateLimiter;
 
+#[doc(inline)]
+pub use transport::link_state::{LinkState, TwsLink};
+
 pub(crate) use messages::ToField;
 
 #[doc(inline)]

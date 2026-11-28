@@ -234,3 +234,44 @@ fn server_version_follows_reconnect_handshake() {
     assert_eq!(client.server_version(), server_versions::CONDITIONS_INCLUDE_OVERNIGHT);
     assert_eq!(client.decoder_context().server_version, server_versions::CONDITIONS_INCLUDE_OVERNIGHT);
 }
+
+/// A notice read from the notice stream is already applied to `link_state`.
+#[test]
+fn link_state_includes_the_notice_in_hand() {
+    use crate::common::test_utils::helpers::error_frame;
+    use crate::connection::sync::Connection;
+    use crate::messages::{ConnectivityStatus, DataFarm, DataFarmKind};
+    use crate::transport::sync::{MemoryStream, TcpMessageBus};
+    use crate::TwsLink;
+
+    let stream = MemoryStream::default();
+    let connection = Connection::stubbed(stream.clone(), 28);
+    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+    let bus = Arc::new(TcpMessageBus::new(connection));
+    bus.process_messages().unwrap();
+    let client = Client::stubbed(bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+    let notices = client.notice_stream();
+
+    let before = client.link_state().tws;
+    stream.push_inbound(error_frame(-1, 2105, "HMDS data farm connection is broken:ushmds"));
+    stream.push_inbound(error_frame(-1, 1100, "Connectivity between IBKR and Trader Workstation has been lost."));
+    let mut on_notice = Vec::new();
+    for _ in 0..2 {
+        let notice = notices.next_timeout(std::time::Duration::from_secs(5)).expect("a notice");
+        on_notice.push((notice.expect_notice().code, client.link_state()));
+    }
+    client.disconnect();
+
+    let ushmds_broken = vec![DataFarm {
+        kind: DataFarmKind::HistoricalData,
+        status: ConnectivityStatus::Broken,
+        name: Some("ushmds".to_string()),
+    }];
+    assert!(matches!(before, TwsLink::Unknown { .. }), "{before:?}");
+    assert_eq!(on_notice[0].0, 2105);
+    assert_eq!(on_notice[0].1.farms, ushmds_broken);
+    assert_eq!(on_notice[1].0, 1100);
+    assert!(matches!(on_notice[1].1.tws, TwsLink::Lost { .. }), "{:?}", on_notice[1].1.tws);
+    assert_eq!(on_notice[1].1.farms, ushmds_broken);
+    assert_eq!((on_notice[1].1.epoch, on_notice[1].1.data_losses, on_notice[1].1.session), (0, 0, 0));
+}

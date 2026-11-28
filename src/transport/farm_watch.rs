@@ -1,17 +1,16 @@
-//! Historical-data farm state from the global notices, for the wait in
+//! Waits on the [`LinkMachine`]: for the historical-data farms in
 //! `Client::resubscribing` after a 10182 ended a keep-up-to-date bar request.
 //!
 //! Each bus's notice broadcaster owns one and feeds it every notice before
 //! fanning it out, so the state is current before any caller sees the notice
 //! and an OK that arrives before a caller starts waiting is not missed. The
 //! bus resets it when the transport drops, before the reconnect's handshake
-//! notices arrive.
+//! notices arrive. Every change to the state wakes the waiters.
 
-use std::collections::HashSet;
+use super::link_state::LinkMachine;
+use crate::messages::{ConnectivityStatus, DataFarmKind};
 
-use crate::messages::{ConnectivityStatus, DataFarmKind, Notice, CONNECTIVITY_RESTORED_DATA_LOST_CODE, CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE};
-
-/// What the farms looked like when a wait began; see [`FarmState::mark`].
+/// What the farms looked like when a wait began; see `LinkMachine::mark`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FarmMark {
     restorations: u64,
@@ -59,83 +58,44 @@ pub(crate) enum FarmRecovery {
     TimedOut,
 }
 
-#[derive(Debug, Default)]
-struct FarmState {
-    /// Historical-data farms whose last notice reported them broken, by name.
-    /// A farm that went inactive (2107) instead of reporting OK leaves it.
-    broken: HashSet<Option<String>>,
-    /// Historical-data farms that went inactive after reporting broken, with
-    /// no OK since. A 1101 or 1102 clears it.
-    inactive: HashSet<Option<String>>,
-    /// 1101 and 1102 notices seen.
-    restorations: u64,
-    /// Historical-data farms that reported broken while not broken before.
-    breaks: u64,
-    /// Transport resets seen.
-    sessions: u64,
-    closed: bool,
-}
-
-impl FarmState {
-    /// Record `notice`; `true` when it changed the state.
-    fn observe(&mut self, notice: &Notice) -> bool {
-        if matches!(
-            notice.code,
-            CONNECTIVITY_RESTORED_DATA_LOST_CODE | CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE
-        ) {
-            self.restorations += 1;
-            self.inactive.clear();
-            return true;
-        }
-        match notice.data_farm() {
-            Some(farm) if farm.kind == DataFarmKind::HistoricalData => match farm.status {
-                ConnectivityStatus::Broken => {
-                    let was_inactive = self.inactive.remove(&farm.name);
-                    let broke = self.broken.insert(farm.name);
-                    self.breaks += u64::from(broke);
-                    was_inactive || broke
-                }
-                ConnectivityStatus::Ok => self.inactive.remove(&farm.name) | self.broken.remove(&farm.name),
-                ConnectivityStatus::Inactive | ConnectivityStatus::Connecting => self.broken.remove(&farm.name) && self.inactive.insert(farm.name),
-            },
-            _ => false,
-        }
-    }
-
-    fn reset(&mut self) {
-        self.broken.clear();
-        self.inactive.clear();
-        self.sessions += 1;
-    }
-
+impl LinkMachine {
     fn mark(&self) -> FarmMark {
         FarmMark {
-            restorations: self.restorations,
-            sessions: self.sessions,
-            breaks: self.breaks,
-            down: !self.broken.is_empty() || !self.inactive.is_empty(),
+            restorations: self.state.epoch,
+            sessions: self.state.session,
+            breaks: self.hmds_breaks,
+            down: self.hmds_broken() || !self.unconfirmed.is_empty(),
         }
+    }
+
+    /// Whether a historical-data farm's last notice reported it broken.
+    fn hmds_broken(&self) -> bool {
+        self.state
+            .farms
+            .iter()
+            .any(|farm| farm.kind == DataFarmKind::HistoricalData && farm.status == ConnectivityStatus::Broken)
     }
 
     /// Whether a historical-data farm was down at `mark` or broke after it.
     fn farm_broke(&self, mark: FarmMark) -> bool {
-        mark.down || self.breaks != mark.breaks
+        mark.down || self.hmds_breaks != mark.breaks
     }
 
     /// Whether TWS has confirmed the historical-data farms back in `mark`'s
     /// session: a farm was down at `mark` or broke since, and every one
     /// reported broken has reported OK since; or a 1101 or 1102 arrived after
-    /// `mark`. A session end confirms nothing, although it clears the farms.
+    /// `mark`. Never once the session ended: a transport loss forgets the
+    /// farms without any reporting OK, and the request is gone with it.
     fn confirmed(&self, mark: FarmMark) -> bool {
         if self.session_ended(mark) {
             return false;
         }
-        (self.farm_broke(mark) && self.broken.is_empty() && self.inactive.is_empty()) || self.restorations != mark.restorations
+        (self.farm_broke(mark) && !self.hmds_broken() && self.unconfirmed.is_empty()) || self.state.epoch != mark.restorations
     }
 
     /// Whether the transport dropped or the client closed after `mark`.
     fn session_ended(&self, mark: FarmMark) -> bool {
-        self.closed || self.sessions != mark.sessions
+        self.closed || self.state.session != mark.sessions
     }
 
     /// How a wait begun at `mark` ends now, or `None` to keep waiting. With
@@ -146,7 +106,7 @@ impl FarmState {
             Some(FarmRecovery::SessionEnded)
         } else if self.confirmed(mark) {
             Some(FarmRecovery::Recovered)
-        } else if self.farm_broke(mark) && self.broken.is_empty() {
+        } else if self.farm_broke(mark) && !self.hmds_broken() {
             Some(FarmRecovery::Unconfirmed)
         } else {
             None
@@ -161,16 +121,18 @@ pub(crate) mod sync_impl {
 
     use crossbeam::channel::{self, Receiver, Sender};
 
-    use super::{FarmMark, FarmRecovery, FarmState};
+    use super::{FarmMark, FarmRecovery, LinkMachine};
     use crate::messages::Notice;
     use crate::transport::common::lock;
+    use crate::transport::link_state::LinkEvent;
+    use crate::transport::link_state::LinkState;
 
     /// Blocking farm watch: waiters park on a `Condvar` woken by every change.
     /// A reader blocked on a subscription can't park there too, so it selects
     /// on a [`FarmSignal`] instead, which every change wakes as well.
-    #[derive(Debug, Default)]
+    #[derive(Debug)]
     pub(crate) struct FarmWatch {
-        state: Mutex<FarmState>,
+        state: Mutex<LinkMachine>,
         changed: Condvar,
         /// One per live [`FarmSignal`]; a dropped signal's entry no longer upgrades.
         signals: Mutex<Vec<Weak<Sender<()>>>>,
@@ -190,9 +152,23 @@ pub(crate) mod sync_impl {
         }
     }
 
+    impl Default for FarmWatch {
+        fn default() -> Self {
+            Self {
+                state: Mutex::new(LinkMachine::new(Instant::now())),
+                changed: Condvar::default(),
+                signals: Mutex::default(),
+            }
+        }
+    }
+
     impl FarmWatch {
         pub(crate) fn observe(&self, notice: &Notice) {
-            if !lock(&self.state).observe(notice) {
+            self.step(LinkEvent::Notice(notice));
+        }
+
+        fn step(&self, event: LinkEvent) {
+            if lock(&self.state).step(event, Instant::now()).is_none() {
                 return;
             }
             self.changed.notify_all();
@@ -221,18 +197,25 @@ pub(crate) mod sync_impl {
             lock(&self.state).confirmed(mark)
         }
 
+        /// A socket to TWS is open, before the handshake: a session begins.
+        pub(crate) fn transport_up(&self) {
+            self.step(LinkEvent::TransportUp);
+        }
+
         pub(crate) fn reset(&self) {
-            lock(&self.state).reset();
-            self.changed.notify_all();
+            self.step(LinkEvent::TransportLost);
         }
 
         pub(crate) fn close(&self) {
-            lock(&self.state).closed = true;
-            self.changed.notify_all();
+            self.step(LinkEvent::Closed);
         }
 
         pub(crate) fn mark(&self) -> FarmMark {
             lock(&self.state).mark()
+        }
+
+        pub(crate) fn link_state(&self) -> LinkState {
+            lock(&self.state).state.clone()
         }
 
         /// Block until the historical-data farms recover after `mark`, the
@@ -257,39 +240,55 @@ pub(crate) mod async_impl {
     use tokio::sync::watch;
     use tokio::time::Instant;
 
-    use super::{FarmMark, FarmRecovery, FarmState};
+    use super::{FarmMark, FarmRecovery, LinkMachine};
     use crate::messages::Notice;
+    use crate::transport::link_state::LinkEvent;
+    use crate::transport::link_state::LinkState;
 
     /// Async farm watch: a `watch` channel, so a waiter dropped mid-wait
     /// leaves nothing behind and the dispatcher needs no runtime to update it.
     #[derive(Debug)]
     pub(crate) struct FarmWatch {
-        sender: watch::Sender<FarmState>,
+        sender: watch::Sender<LinkMachine>,
     }
 
     impl Default for FarmWatch {
         fn default() -> Self {
             Self {
-                sender: watch::channel(FarmState::default()).0,
+                sender: watch::channel(LinkMachine::new(std::time::Instant::now())).0,
             }
         }
     }
 
     impl FarmWatch {
         pub(crate) fn observe(&self, notice: &Notice) {
-            self.sender.send_if_modified(|state| state.observe(notice));
+            self.step(LinkEvent::Notice(notice));
+        }
+
+        fn step(&self, event: LinkEvent) {
+            self.sender
+                .send_if_modified(|state| state.step(event, std::time::Instant::now()).is_some());
+        }
+
+        /// A socket to TWS is open, before the handshake: a session begins.
+        pub(crate) fn transport_up(&self) {
+            self.step(LinkEvent::TransportUp);
         }
 
         pub(crate) fn reset(&self) {
-            self.sender.send_modify(FarmState::reset);
+            self.step(LinkEvent::TransportLost);
         }
 
         pub(crate) fn close(&self) {
-            self.sender.send_modify(|state| state.closed = true);
+            self.step(LinkEvent::Closed);
         }
 
         pub(crate) fn mark(&self) -> FarmMark {
             self.sender.borrow().mark()
+        }
+
+        pub(crate) fn link_state(&self) -> LinkState {
+            self.sender.borrow().state.clone()
         }
 
         /// Resolve once TWS has confirmed the historical-data farms back

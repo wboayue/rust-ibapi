@@ -89,17 +89,73 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
   Also cancel a working order from another client id: 10147, as for a held order?
 - **When:** needs FX open.
 
+### An outage that ends in 1101
+
+- **Rows:** link state: `Lost` or `Unknown` and a 1101.
+- **Run on paper TWS:** cut the network long enough for TWS to drop the farms (longer than 20
+  minutes, or across IB's server reset), then restore it. Record whether TWS sends 1101 rather than
+  1102.
+- **When:** needs an outage, on a weekday.
+
 ### A 10182 with no historical-data farm reported down
 
-- **Rows:** resubscribe: wait 30 s after such a 10182.
+- **Rows:** resubscribe: wait 30 s after such a 10182; farm wait: with no farm down at the mark
+  and none broken since, nothing confirms the farms.
 - **Run on paper TWS:** during the outage runs, record each 10182 with the HMDS farm notices
   before it.
 - **When:** needs an outage.
 
 ### 2107 on a historical-data farm that reported broken
 
-- **Rows:** resubscribe: reopen unconfirmed after an inactive farm.
+- **Rows:** resubscribe: reopen unconfirmed after an inactive farm; link state: a historical-data
+  farm inactive after broken; farm wait: such a farm is not confirmed back.
 - **Run on paper TWS:** make one historical request so an HMDS farm is active, cut the network
-  until 2105 arrives, restore it, and record whether the farm reports 2106 or 2107. Separately,
-  idle 30 minutes after one historical request and watch for 2107.
+  until 2105 arrives, restore it, and record whether the farm reports 2106 or 2107. Idling does
+  not bring 2107: none came in 35 minutes
+  ([2107 on historical-data farms](wire-facts/protocol.md#2107-on-historical-data-farms)).
+- **When:** needs an outage; a weekend is fine.
+
+### Connect a client during an outage and record its notices up to the restore
+
+- **Rows:** link state: `Unknown` and a 1100, 1101 or 1102.
+- **Run on paper TWS:** with one client connected, cut the network and wait for its 1100. Connect
+  a second client and record every notice it gets in the handshake and after (does it get 1100?),
+  then restore the network and record which of 1101 or 1102 each client gets.
+- **When:** needs an outage; a weekend is fine.
+
+### A 1101 or 1102 with no 1100 before it on the session
+
+- **Rows:** link state: `Up` and a 1101 or 1102, counted as a gap.
+- **Run on paper TWS:** cut the network for 5 s and 10 s, shorter than the 17 to 36 s TWS took to
+  send 1100, and record whether a 1102 comes with no 1100 before it.
+- **When:** needs an outage; a weekend is fine.
+
+### An outage that drops the API socket
+
+- **Rows:** link state: `Lost` and a lost connection go to `Unknown`.
+- **Run on paper TWS:** during an outage, end the API socket (restart TWS, or close the client's
+  socket from TWS) and record whether the next session's handshake brings a 1100.
+- **When:** needs an outage; a weekend is fine.
+
+### Record every data-farm notice through outages and TWS restarts
+
+- **Rows:** link state: farm transitions never seen (a repeated status, a farm going inactive or
+  connecting, and what follows an inactive farm that never reported broken).
+- **Run on paper TWS:** log every farm notice with the farm's previous status through the outage
+  and restart runs, and add each new pair to
+  [data-farm notices](wire-facts/protocol.md#data-farm-notices).
+- **When:** a weekend is fine.
+
+### A 1300 or 2110 during an outage or a TWS restart
+
+- **Rows:** link state: 1300 and 2110 change nothing.
+- **Run on paper TWS:** record whether TWS sends 2110 (link between TWS and its server broken) or
+  1300 (socket port reset) in the outage and restart runs, and what follows.
+- **When:** needs an outage; a weekend is fine.
+
+### A 1101 or 1102 while a historical-data farm still reports broken
+
+- **Rows:** farm wait: a 1101 or 1102 confirms the farms back and ends a wait.
+- **Run on paper TWS:** in the outage runs, record whether a 1101 or 1102 ever comes before every
+  HMDS farm has reported OK. In seven runs both HMDS OKs came before the 1102.
 - **When:** needs an outage; a weekend is fine.

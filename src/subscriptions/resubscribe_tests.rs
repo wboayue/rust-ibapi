@@ -518,6 +518,24 @@ fn timeout_then_ok_reopens_again() -> Vec<Step> {
     steps
 }
 
+/// The transport drops while the request reopened at the limit waits for the
+/// farms: the old session's farms are gone, which confirms nothing, so the
+/// reconnect path reopens behind the gap notice and cancels nothing.
+fn timeout_then_transport_loss_reconnects() -> Vec<Step> {
+    let mut steps = broken_with_10182(&[CASHHMDS_BROKEN]);
+    steps.extend([
+        Step::Opens(2),
+        Step::Wire("RR"),
+        Step::TransportLost,
+        Step::Item("gap"),
+        Step::Opens(3),
+        Step::Wire("RRR"),
+        bars(2),
+        Step::Item("data"),
+    ]);
+    steps
+}
+
 /// The request reopened at the limit delivers before the OK: the OK reopens
 /// nothing.
 fn timeout_then_data_keeps_request() -> Vec<Step> {
@@ -601,6 +619,11 @@ const SCRIPTS: &[(&str, Duration, Script)] = &[
     ),
     ("timeout then OK reopens again", SHORT_LIMIT, timeout_then_ok_reopens_again),
     ("timeout then data keeps the request", SHORT_LIMIT, timeout_then_data_keeps_request),
+    (
+        "timeout then transport loss reconnects",
+        SHORT_LIMIT,
+        timeout_then_transport_loss_reconnects,
+    ),
     (
         "timeout then staggered OKs reopen once",
         SHORT_LIMIT,

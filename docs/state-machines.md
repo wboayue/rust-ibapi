@@ -149,9 +149,7 @@ client's own, such as a shutdown.
 keep-up-to-date bar request. A 1102 reopens only a request sent before TWS confirmed the
 historical-data farms back; other streams resumed on their own request ids across it
 ([streams across an internet outage](wire-facts/market-data.md#streams-across-an-internet-outage)).
-TWS has confirmed the farms back when every historical-data farm that was down at the mark has
-reported OK since, or a 1101 or 1102 arrived after it (`FarmWatch` in
-`src/transport/farm_watch.rs`).
+The [farm wait](#farm-wait) tables say when the farms count as confirmed.
 
 **Left to the drivers:** a confirmation is reported before an item already queued. Sorting what a
 subscription returned into an event is `Read::new`.
@@ -251,3 +249,123 @@ code and text.
 | 10189 | error: ends the stream | [Cancel after a request-bound terminal error](wire-facts/protocol.md#cancel-after-a-request-bound-terminal-error) |
 | 10314 | error: ends the stream | [Cancel after a request-bound terminal error](wire-facts/protocol.md#cancel-after-a-request-bound-terminal-error) |
 | any warning or data advisory (`Notice::category()`) | notice: yielded | LIBRARY: the crate classifies the code as a warning or a data advisory, after which TWS goes on with the request |
+
+## Farm wait
+
+`Client::resubscribing` compares the link state when the stream's request went out (or a 10182
+ended it) with now, and asks two questions, one table each: has TWS confirmed the historical-data
+farms back; how does a farm wait end. The answers are `confirmed` and `recovery` in
+`src/transport/farm_watch.rs`, and the tables live in `farm_watch_tests.rs`. A test runs all 108
+reachable combinations through the two functions: every combination is exactly one row of each
+table, and the answer is compared.
+
+The columns: the historical-data farm at the mark (not down, broken, or inactive after broken);
+whether one broke since; the farm now; whether a 1101 or 1102 came since; and whether the session
+ended, by a lost connection or by the client closing. A farm is inactive after broken when it went
+inactive (2107) after reporting broken, with no OK, 1101 or 1102 since; nothing says it serves
+again, so it counts as down. A lost connection forgets every farm, so after one the farm is never
+down.
+
+A session that ended confirms nothing: its requests are gone, so the stream reopens behind
+`Gap::Reconnected`, and nothing is cancelled.
+
+| Historical farm at the mark | Broke since | Now | Restored since | Session ended | Confirmed | Evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| any | any | any | any | connection lost | no | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect) |
+| any | any | any | any | client closed | no | LIBRARY: the client shut down; its requests are gone |
+| any | any | any | 1102, 1101 | no | yes | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing)<br>ASSUMED: [a 1101 or 1102 while a historical-data farm still reports broken](block-issues.md#a-1101-or-1102-while-a-historical-data-farm-still-reports-broken) |
+| broken, inactive after broken | any | not down | no | no | yes | [Streams across an internet outage](wire-facts/market-data.md#streams-across-an-internet-outage) |
+| not down | yes | not down | no | no | yes | [Streams across an internet outage](wire-facts/market-data.md#streams-across-an-internet-outage) |
+| not down | no | not down | no | no | no | ASSUMED: [a 10182 with no historical-data farm reported down](block-issues.md#a-10182-with-no-historical-data-farm-reported-down) |
+| any | any | broken | no | no | no | [Streams across an internet outage](wire-facts/market-data.md#streams-across-an-internet-outage) |
+| any | any | inactive after broken | no | no | no | ASSUMED: [2107 on a historical-data farm that reported broken](block-issues.md#2107-on-a-historical-data-farm-that-reported-broken) |
+
+| Historical farm at the mark | Broke since | Now | Restored since | Session ended | Farm wait ends | Evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| any | any | any | any | connection lost | session ended | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect) |
+| any | any | any | any | client closed | session ended | LIBRARY: the client shut down |
+| any | any | any | 1102, 1101 | no | confirmed | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing)<br>ASSUMED: [a 1101 or 1102 while a historical-data farm still reports broken](block-issues.md#a-1101-or-1102-while-a-historical-data-farm-still-reports-broken) |
+| broken, inactive after broken | any | not down | no | no | confirmed | [Streams across an internet outage](wire-facts/market-data.md#streams-across-an-internet-outage) |
+| not down | yes | not down | no | no | confirmed | [Streams across an internet outage](wire-facts/market-data.md#streams-across-an-internet-outage) |
+| any | any | inactive after broken | no | no | farm inactive | ASSUMED: [2107 on a historical-data farm that reported broken](block-issues.md#2107-on-a-historical-data-farm-that-reported-broken) |
+| any | any | broken | no | no | keeps waiting until its deadline | [Streams across an internet outage](wire-facts/market-data.md#streams-across-an-internet-outage) |
+| not down | no | not down | no | no | keeps waiting until its deadline | ASSUMED: [a 10182 with no historical-data farm reported down](block-issues.md#a-10182-with-no-historical-data-farm-reported-down) |
+
+## Link state
+
+[`Client::link_state()`](https://docs.rs/ibapi/latest/ibapi/client/struct.Client.html#method.link_state)
+returns a [`LinkState`](https://docs.rs/ibapi/latest/ibapi/struct.LinkState.html): TWS's link to
+IB as a [`TwsLink`](https://docs.rs/ibapi/latest/ibapi/enum.TwsLink.html) (`Up`, `Lost { since }`
+or `Unknown { since }`), the last status of each data farm this session, and three counters:
+`epoch` (1101s and 1102s seen), `data_losses` (1101s seen) and `session` (connections lost). TWS
+sends 1100 when its link to IB is lost, 1101 or 1102 when it is back, and a farm notice when a data
+farm breaks, recovers, connects or goes idle. It sends nothing while the link is up, so a healthy
+session stays `Unknown`. The client applies each notice before the notice stream delivers it, and
+the farm wait above reads the same state.
+
+The machine is `LinkMachine::step` in `src/transport/link_state.rs`, and its table lives in
+`link_state_tests.rs`. A test runs all 3792 reachable inputs through `step`: every input is
+exactly one row, and the whole state after the step is compared, including what the farm wait
+reads.
+
+The columns: `tws` before the event; the kind and last status of the farm a farm notice reports on;
+whether the client was closed; the event: a notice, the client opening a socket to TWS before the
+handshake (on the connect and on every reconnect), a lost connection, or the client closing. Which
+statuses a farm kind can have comes from its notice codes. Whether the farm is named, and other
+farms, are not columns: no row depends on them. Then gives what changes, in `LinkState` fields;
+"historical breaks" counts the historical-data farms that reported broken, which the farm wait
+reads.
+
+A 1101 or 1102 while the link is up means the 1100 was missed or never sent. The machine logs a
+spec gap and still applies the notice: the link is up, and a 1101 still counts as data lost.
+
+| Link | Farm kind | Farm before | Client closed | Event | Then | Evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| Up | any | any | any | 1100 (link lost) | `tws` Lost since now | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing) |
+| Unknown | any | any | any | 1100 (link lost) | `tws` Lost since now | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing)<br>ASSUMED: [connect a client during an outage and record its notices up to the restore](block-issues.md#connect-a-client-during-an-outage-and-record-its-notices-up-to-the-restore) |
+| Lost | any | any | any | 1100 (link lost) | nothing changes | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing) |
+| Lost | any | any | any | 1102 (restored, data kept) | `tws` Up; no farm inactive after broken; `epoch` + 1 | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing) |
+| Unknown | any | any | any | 1102 (restored, data kept) | `tws` Up; no farm inactive after broken; `epoch` + 1 | ASSUMED: [connect a client during an outage and record its notices up to the restore](block-issues.md#connect-a-client-during-an-outage-and-record-its-notices-up-to-the-restore) |
+| Up | any | any | any | 1102 (restored, data kept) | no farm inactive after broken; `epoch` + 1; logs a spec gap | ASSUMED: [a 1101 or 1102 with no 1100 before it on the session](block-issues.md#a-1101-or-1102-with-no-1100-before-it-on-the-session) |
+| Lost | any | any | any | 1101 (restored, data lost) | `tws` Up; no farm inactive after broken; `epoch` + 1; `data_losses` + 1 | ASSUMED: [an outage that ends in 1101](block-issues.md#an-outage-that-ends-in-1101) |
+| Unknown | any | any | any | 1101 (restored, data lost) | `tws` Up; no farm inactive after broken; `epoch` + 1; `data_losses` + 1 | ASSUMED: [an outage that ends in 1101](block-issues.md#an-outage-that-ends-in-1101)<br>ASSUMED: [connect a client during an outage and record its notices up to the restore](block-issues.md#connect-a-client-during-an-outage-and-record-its-notices-up-to-the-restore) |
+| Up | any | any | any | 1101 (restored, data lost) | no farm inactive after broken; `epoch` + 1; `data_losses` + 1; logs a spec gap | ASSUMED: [an outage that ends in 1101](block-issues.md#an-outage-that-ends-in-1101)<br>ASSUMED: [a 1101 or 1102 with no 1100 before it on the session](block-issues.md#a-1101-or-1102-with-no-1100-before-it-on-the-session) |
+| any | any | any | any | 1300, 2110 | nothing changes | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing)<br>ASSUMED: [a 1300 or 2110 during an outage or a TWS restart](block-issues.md#a-1300-or-2110-during-an-outage-or-a-tws-restart) |
+| any | any | any | any | any other notice | nothing changes | LIBRARY: the machine reads 1100, 1101, 1102 and the farm codes only |
+| Up, Unknown | any | any | any | connection lost | `tws` Unknown since now; every farm forgotten; no farm inactive after broken; `session` + 1 | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect) |
+| Lost | any | any | any | connection lost | `tws` Unknown since now; every farm forgotten; no farm inactive after broken; `session` + 1 | ASSUMED: [an outage that drops the API socket](block-issues.md#an-outage-that-drops-the-api-socket) |
+| Unknown | any | any | any | socket opened | `tws` Unknown since now; every farm forgotten; no farm inactive after broken | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect) |
+| Up, Lost | any | any | any | socket opened | `tws` Unknown since now; every farm forgotten; no farm inactive after broken | LIBRARY: a connect or reconnect attempt failed in its handshake after TWS sent notices, and the next attempt opens a socket |
+| any | any | any | no | client closed | the client is closed | LIBRARY: the client shut down |
+| any | any | any | yes | client closed | nothing changes | LIBRARY: the client shut down already |
+| any | market data, sec-def | not reported | any | farm OK | the farm takes the notice's status | [Data-farm notices](wire-facts/protocol.md#data-farm-notices) |
+| any | market data, sec-def | not reported | any | farm broken | the farm takes the notice's status | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect) |
+| any | market data | not reported | any | farm inactive | the farm takes the notice's status | ASSUMED: [record every data-farm notice through outages and TWS restarts](block-issues.md#record-every-data-farm-notice-through-outages-and-tws-restarts) |
+| any | market data | not reported | any | farm connecting | the farm takes the notice's status | [Data-farm notices](wire-facts/protocol.md#data-farm-notices) |
+| any | market data, sec-def | OK | any | farm broken | the farm takes the notice's status | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing) |
+| any | market data | OK | any | farm inactive | the farm takes the notice's status | [Data-farm notices](wire-facts/protocol.md#data-farm-notices) |
+| any | market data | OK | any | farm connecting | the farm takes the notice's status | ASSUMED: [record every data-farm notice through outages and TWS restarts](block-issues.md#record-every-data-farm-notice-through-outages-and-tws-restarts) |
+| any | market data, sec-def | broken | any | farm OK | the farm takes the notice's status | [Data-farm notices](wire-facts/protocol.md#data-farm-notices)<br>[Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing) |
+| any | market data | broken | any | farm inactive | the farm takes the notice's status | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing) |
+| any | market data | broken | any | farm connecting | the farm takes the notice's status | ASSUMED: [record every data-farm notice through outages and TWS restarts](block-issues.md#record-every-data-farm-notice-through-outages-and-tws-restarts) |
+| any | market data | inactive | any | farm OK, farm broken, farm connecting | the farm takes the notice's status | ASSUMED: [record every data-farm notice through outages and TWS restarts](block-issues.md#record-every-data-farm-notice-through-outages-and-tws-restarts) |
+| any | market data | connecting | any | farm OK | the farm takes the notice's status | [Data-farm notices](wire-facts/protocol.md#data-farm-notices) |
+| any | market data | connecting | any | farm broken, farm inactive | the farm takes the notice's status | ASSUMED: [record every data-farm notice through outages and TWS restarts](block-issues.md#record-every-data-farm-notice-through-outages-and-tws-restarts) |
+| any | market data | inactive | any | farm inactive | nothing changes | [Data-farm notices](wire-facts/protocol.md#data-farm-notices) |
+| any | market data, sec-def | OK | any | farm OK | nothing changes | ASSUMED: [record every data-farm notice through outages and TWS restarts](block-issues.md#record-every-data-farm-notice-through-outages-and-tws-restarts) |
+| any | market data, sec-def | broken | any | farm broken | nothing changes | ASSUMED: [record every data-farm notice through outages and TWS restarts](block-issues.md#record-every-data-farm-notice-through-outages-and-tws-restarts) |
+| any | market data | connecting | any | farm connecting | nothing changes | ASSUMED: [record every data-farm notice through outages and TWS restarts](block-issues.md#record-every-data-farm-notice-through-outages-and-tws-restarts) |
+| any | historical data | not reported | any | farm OK | the farm takes the notice's status | [Data-farm notices](wire-facts/protocol.md#data-farm-notices) |
+| any | historical data | not reported | any | farm broken | the farm takes the notice's status; historical breaks + 1 | ASSUMED: [record every data-farm notice through outages and TWS restarts](block-issues.md#record-every-data-farm-notice-through-outages-and-tws-restarts) |
+| any | historical data | OK | any | farm broken | the farm takes the notice's status; historical breaks + 1 | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing) |
+| any | historical data | not reported, OK | any | farm inactive | the farm takes the notice's status | ASSUMED: [record every data-farm notice through outages and TWS restarts](block-issues.md#record-every-data-farm-notice-through-outages-and-tws-restarts) |
+| any | historical data | OK | any | farm OK | nothing changes | ASSUMED: [record every data-farm notice through outages and TWS restarts](block-issues.md#record-every-data-farm-notice-through-outages-and-tws-restarts) |
+| any | historical data | broken | any | farm OK | the farm takes the notice's status | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing) |
+| any | historical data | broken | any | farm broken | nothing changes | ASSUMED: [record every data-farm notice through outages and TWS restarts](block-issues.md#record-every-data-farm-notice-through-outages-and-tws-restarts) |
+| any | historical data | broken | any | farm inactive | the farm takes the notice's status; the farm is inactive after broken | ASSUMED: [2107 on a historical-data farm that reported broken](block-issues.md#2107-on-a-historical-data-farm-that-reported-broken) |
+| any | historical data | inactive | any | farm broken | the farm takes the notice's status; historical breaks + 1 | ASSUMED: [record every data-farm notice through outages and TWS restarts](block-issues.md#record-every-data-farm-notice-through-outages-and-tws-restarts) |
+| any | historical data | inactive | any | farm OK | the farm takes the notice's status | ASSUMED: [record every data-farm notice through outages and TWS restarts](block-issues.md#record-every-data-farm-notice-through-outages-and-tws-restarts) |
+| any | historical data | inactive | any | farm inactive | nothing changes | ASSUMED: [record every data-farm notice through outages and TWS restarts](block-issues.md#record-every-data-farm-notice-through-outages-and-tws-restarts) |
+| any | historical data | inactive after broken | any | farm broken | the farm takes the notice's status; no longer inactive after broken; historical breaks + 1 | ASSUMED: [2107 on a historical-data farm that reported broken](block-issues.md#2107-on-a-historical-data-farm-that-reported-broken) |
+| any | historical data | inactive after broken | any | farm OK | the farm takes the notice's status; no longer inactive after broken | ASSUMED: [2107 on a historical-data farm that reported broken](block-issues.md#2107-on-a-historical-data-farm-that-reported-broken) |
+| any | historical data | inactive after broken | any | farm inactive | nothing changes | ASSUMED: [2107 on a historical-data farm that reported broken](block-issues.md#2107-on-a-historical-data-farm-that-reported-broken) |

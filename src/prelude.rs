@@ -41,7 +41,7 @@
 pub use crate::Client;
 pub use crate::ClientBuilder;
 pub use crate::Error;
-pub use crate::{CancelReply, ConnectivityStatus, DataFarm, DataFarmKind, Notice, NoticeCategory};
+pub use crate::{CancelReply, ConnectivityStatus, DataFarm, DataFarmKind, LinkState, Notice, NoticeCategory, TwsLink};
 
 // Contract types
 pub use crate::contracts::{
