@@ -503,6 +503,22 @@ match client.market_data(contract).subscribe() {
 }
 ```
 
+The automatic reconnect does not cover the first connect. A client that may start while TWS is
+restarting (a scheduled restart, a supervisor bringing both up) can let the builder retry it:
+
+```rust
+let client = Client::builder()
+    .address("127.0.0.1:7497")
+    .client_id(100)
+    // Retries a refused port, a handshake TWS resets, and any failure after notice 10141 (the
+    // paper disclaimer, sent while a paper TWS restarts), paced like the reconnect, starting
+    // attempts for up to 60 s. A refused port looks the same when TWS is not running or its API
+    // is disabled. A handshake TWS closes without a 10141, and a client id in use, fail at once.
+    // If the budget ends after a 10141, the error is that notice: accept the disclaimer in TWS.
+    .connect_retry_for(Duration::from_secs(60))
+    .connect()?;
+```
+
 ### Subscription Errors
 ```rust
 for result in subscription {

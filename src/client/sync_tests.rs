@@ -13,7 +13,7 @@ use crate::messages::{encode_raw_length, IncomingMessages, OutgoingMessages};
 use crate::server_versions;
 use crate::stubs::MessageBusStub;
 use crate::transport::raw_capture::test_support;
-use crate::transport::sync::test_listener::spawn_handshake_listener;
+use crate::transport::sync::test_listener::{spawn_handshake_listener, spawn_handshake_listener_after, TurnAway};
 
 const SERVER_VERSION: i32 = server_versions::PROTOBUF_REST_MESSAGES_3;
 
@@ -318,4 +318,105 @@ fn link_state_reads_2110_as_link_lost() {
     );
     assert_eq!(on_notice[1].1.tws, TwsLink::Up);
     assert_eq!((on_notice[1].1.epoch, on_notice[1].1.data_losses, on_notice[1].1.session), (1, 0, 0));
+}
+
+/// The reset a restarting TWS gives after notice 10141 reaches the retry policy
+/// as an error it retries; the retry loop itself is tested in `connection`.
+#[test]
+fn connect_meets_a_reset_handshake_as_a_startup_refusal() {
+    use crate::connection::common::ConnectRetry;
+
+    let (addr, _h) = spawn_handshake_listener_after(&[TurnAway::Reset], default_handshake_frames());
+    let error = Client::connect(&addr.to_string(), 100).expect_err("the reset fails the connect");
+
+    let shown = format!("{error:?}");
+    let delay = ConnectRetry::new(std::time::Duration::from_secs(10)).delay(error, None, std::time::Duration::ZERO);
+    assert_eq!(delay.ok(), Some(std::time::Duration::from_secs(1)), "{shown}");
+}
+
+/// A restarting paper TWS answers the handshake, sends notice 10141, then
+/// closes: the attempt delivers the 10141, which makes its failure one the
+/// retry policy retries, whatever the close looks like.
+#[test]
+fn connect_meets_notice_10141_as_a_paper_disclaimer() {
+    use crate::connection::common::{ConnectRetry, ConnectionConfig, Endpoint, PAPER_DISCLAIMER_CODE};
+    use crate::connection::sync::Connection;
+    use crate::transport::sync::NoticeBroadcaster;
+
+    let (addr, _h) = spawn_handshake_listener_after(&[TurnAway::Disclaimer], default_handshake_frames());
+    let broadcaster = Arc::new(NoticeBroadcaster::new());
+    let notices = broadcaster.subscribe();
+    let config = ConnectionConfig {
+        endpoint: Endpoint::Tcp {
+            address: addr.to_string(),
+            tcp_no_delay: true,
+        },
+        client_id: 100,
+        startup_callback: None,
+        max_reconnect_attempts: Some(0),
+    };
+    let error = Connection::connect(config, broadcaster).err().map(|e| e.to_string());
+    let disclaimer = notices
+        .try_iter()
+        .filter_map(|event| match event {
+            crate::subscriptions::NoticeEvent::Notice(notice) => Some(notice),
+            _ => None,
+        })
+        .find(|notice| notice.code == PAPER_DISCLAIMER_CODE);
+
+    assert!(error.is_some(), "the close fails the connect");
+    assert!(disclaimer.is_some(), "the attempt delivered the 10141");
+    let failure = Error::Io(std::io::Error::from(std::io::ErrorKind::UnexpectedEof));
+    let delay = ConnectRetry::new(std::time::Duration::from_secs(10)).delay(failure, disclaimer, std::time::Duration::ZERO);
+    assert_eq!(delay.ok(), Some(std::time::Duration::from_secs(1)));
+}
+
+/// A handshake TWS closes, as for a host it does not trust, is not retried:
+/// the listener would serve a second connection.
+#[test]
+fn connect_retry_for_leaves_a_closed_handshake() {
+    let (addr, _h) = spawn_handshake_listener_after(&[TurnAway::Close], default_handshake_frames());
+    let result = Client::builder()
+        .address(addr.to_string())
+        .client_id(100)
+        .connect_retry_for(std::time::Duration::from_secs(10))
+        .connect();
+
+    assert!(matches!(result, Err(Error::ConnectionRejected(_))), "{:?}", result.err());
+}
+
+/// An error TWS gives once the handshake is through is not retried: the
+/// next valid order id check still fails the connect at once.
+#[test]
+fn connect_retry_for_leaves_other_errors() {
+    let mut frames = default_handshake_frames();
+    frames[1] = next_valid_id_frame(crate::client::ids::REQUEST_ID_FLOOR);
+    let (addr, _h) = spawn_handshake_listener(frames);
+
+    let result = Client::builder()
+        .address(addr.to_string())
+        .client_id(100)
+        .connect_retry_for(std::time::Duration::from_secs(10))
+        .connect();
+
+    match result {
+        Err(Error::ConnectionRejected(message)) => assert!(message.contains("next valid order id"), "{message}"),
+        Err(other) => panic!("expected ConnectionRejected, got {other:?}"),
+        Ok(_) => panic!("connect accepted a next valid order id in the request range"),
+    }
+}
+
+#[test]
+fn connect_retry_for_rejects_a_zero_budget() {
+    let result = Client::builder()
+        .address("127.0.0.1:4002")
+        .client_id(100)
+        .connect_retry_for(std::time::Duration::ZERO)
+        .connect();
+
+    assert!(
+        matches!(&result, Err(Error::InvalidArgument(message)) if message.contains("connect_retry_for")),
+        "{:?}",
+        result.err()
+    );
 }

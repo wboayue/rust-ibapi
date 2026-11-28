@@ -1,17 +1,19 @@
 //! Synchronous connection implementation
 
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use log::{debug, info};
 
 use super::common::{
-    parse_handshake_ack, parse_raw_message, require_protobuf_support, startup_stall_error, AccountInfo, ConnectionConfig, ConnectionHandler,
-    ConnectionProtocol, Endpoint, StartupCallback, StartupHandshakeContext, MAX_ACCOUNT_INFO_ATTEMPTS,
+    parse_handshake_ack, parse_raw_message, require_protobuf_support, startup_stall_error, AccountInfo, ConnectRetry, ConnectionConfig,
+    ConnectionHandler, ConnectionProtocol, Endpoint, StartupCallback, StartupHandshakeContext, MAX_ACCOUNT_INFO_ATTEMPTS, PAPER_DISCLAIMER_CODE,
 };
 use super::ConnectionMetadata;
 use crate::errors::Error;
-use crate::messages::{encode_raw_length, ResponseMessage};
-use crate::transport::common::{lock, FibonacciBackoff, MAX_RECONNECT_ATTEMPTS};
+use crate::messages::{encode_raw_length, Notice, ResponseMessage};
+use crate::subscriptions::NoticeEvent;
+use crate::transport::common::{lock, FibonacciBackoff, MAX_RECONNECT_ATTEMPTS, RECONNECT_BACKOFF_MAX_SECS};
 use crate::transport::recorder::MessageRecorder;
 use crate::transport::sync::{NoticeBroadcaster, ShutdownSignal, Stream, TcpSocket, STARTUP_TIMEOUT_LIMIT};
 
@@ -71,6 +73,59 @@ impl Connection<TcpSocket> {
         connection.max_reconnect_attempts = config.max_reconnect_attempts;
         connection.establish_connection()?;
         Ok(connection)
+    }
+
+    /// [`connect`](Self::connect), tried again while TWS turns it away as it
+    /// does while starting up, with attempts starting for up to `retry_for`;
+    /// see [`ConnectRetry`]. Each attempt runs to its own limits.
+    pub(crate) fn connect_retrying(
+        config: ConnectionConfig,
+        notice_broadcaster: Arc<NoticeBroadcaster>,
+        retry_for: Option<Duration>,
+    ) -> Result<Self, Error> {
+        let Some(budget) = retry_for else {
+            return Self::connect(config, notice_broadcaster);
+        };
+        let notices = notice_broadcaster.subscribe();
+        let started = Instant::now();
+        retry_connect(
+            budget,
+            || Self::connect(config.clone(), notice_broadcaster.clone()),
+            || {
+                notices
+                    .try_iter()
+                    .filter_map(|event| match event {
+                        NoticeEvent::Notice(notice) if notice.code == PAPER_DISCLAIMER_CODE => Some(notice),
+                        _ => None,
+                    })
+                    .last()
+            },
+            std::thread::sleep,
+            || started.elapsed(),
+        )
+    }
+}
+
+/// The first connect's retry loop, with the sleep and the clock passed in:
+/// connect, and after an error [`ConnectRetry`] allows, sleep and connect
+/// again. `disclaimer` returns the 10141 the last attempt delivered, if any.
+fn retry_connect<C>(
+    budget: Duration,
+    mut connect: impl FnMut() -> Result<C, Error>,
+    mut disclaimer: impl FnMut() -> Option<Notice>,
+    mut sleep: impl FnMut(Duration),
+    elapsed: impl Fn() -> Duration,
+) -> Result<C, Error> {
+    let mut retry = ConnectRetry::new(budget);
+    loop {
+        let error = match connect() {
+            Ok(connection) => return Ok(connection),
+            Err(e) => e,
+        };
+        let message = error.to_string();
+        let delay = retry.delay(error, disclaimer(), elapsed())?;
+        info!("connect failed: {message}; retrying in {delay:?}");
+        sleep(delay);
     }
 }
 
@@ -141,7 +196,7 @@ impl<S: Stream> Connection<S> {
     /// wait ends immediately on the request; a connect already in flight is
     /// not interrupted, so the check runs again as soon as it returns.
     pub fn reconnect(&self) -> Result<(), Error> {
-        let mut backoff = FibonacciBackoff::new(30);
+        let mut backoff = FibonacciBackoff::new(RECONNECT_BACKOFF_MAX_SECS);
         let mut last_error = None;
 
         let mut attempt: u32 = 0;

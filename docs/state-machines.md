@@ -379,3 +379,48 @@ and `Up` goes to `Lost` with a spec gap.
 | any | historical data | inactive after broken | any | farm broken | the farm takes the notice's status; no longer inactive after broken; historical breaks + 1 | ASSUMED: [2107 on a historical-data farm that reported broken](block-issues.md#2107-on-a-historical-data-farm-that-reported-broken) |
 | any | historical data | inactive after broken | any | farm OK | the farm takes the notice's status; no longer inactive after broken | ASSUMED: [2107 on a historical-data farm that reported broken](block-issues.md#2107-on-a-historical-data-farm-that-reported-broken) |
 | any | historical data | inactive after broken | any | farm inactive | nothing changes | ASSUMED: [2107 on a historical-data farm that reported broken](block-issues.md#2107-on-a-historical-data-farm-that-reported-broken) |
+
+## First connect while TWS restarts
+
+[`ClientBuilder::connect_retry_for`](https://docs.rs/ibapi/latest/ibapi/client/struct.ClientBuilder.html#method.connect_retry_for)
+(and the [blocking builder's](https://docs.rs/ibapi/latest/ibapi/client/blocking/struct.ClientBuilder.html#method.connect_retry_for))
+retries the first connect while TWS turns it away as a restarting TWS did: a refused port, then a
+reset handshake after notice 10141 ("Paper trading disclaimer must first be accepted for API
+connection."), with no disclaimer dialog shown. A caller gets a connected client, or the error
+that ended the retry. This is a policy rather than a machine: after each failed attempt,
+`ConnectRetry::delay` in `src/connection/common.rs` gives the wait before the next attempt, or the
+error to fail with. Waits follow the reconnect's backoff (1, 2, 3, 5 s ... up to 30 s), the last
+cut so the last attempt starts as the budget ends; each attempt runs to its own limits, and both
+clients return the same error.
+
+Only a paper account sends 10141. Any failure of an attempt that delivered it is retried, whatever
+the close looks like. A paper TWS truly waiting at its disclaimer would send it on every attempt
+and spend the whole budget; when the budget ends after any attempt delivered a 10141, the error is
+that notice, not the reset or end of file after it. A live account never sends 10141, so there
+only a refused port and a reset are retried.
+
+Unlike the machines above, this table does not cover every input: its rows are samples of the
+policy (each kind of error, and the budget's edges), and a test runs each row through `delay`
+(table in `common_tests.rs`). The retry loops are tested on a fake clock (blocking) and a paused
+clock (async).
+
+| Attempt failed with | Notice 10141 | Seconds since the first attempt (budget 10 s) | Then | Evidence |
+| --- | --- | --- | --- | --- |
+| port refused (also TWS not running, or its API disabled) | none | 0 | wait 1 s, try again | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect)<br>ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error)<br>ASSUMED: [connect to TWS with its API disabled, and from a host it does not trust, and record each error](block-issues.md#connect-to-tws-with-its-api-disabled-and-from-a-host-it-does-not-trust-and-record-each-error) |
+| reset in the handshake | none | 0 | wait 1 s, try again | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect)<br>ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
+| the reset met on a write | none | 0 | wait 1 s, try again | ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
+| a broken socket (the async socket after a write the reset cut off) | none | 0 | wait 1 s, try again | ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
+| end of file | this attempt | 0 | wait 1 s, try again | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect)<br>ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
+| handshake closed | this attempt | 0 | wait 1 s, try again | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect)<br>ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
+| handshake closed | none | 0 | fail with the error | ASSUMED: [connect to TWS with its API disabled, and from a host it does not trust, and record each error](block-issues.md#connect-to-tws-with-its-api-disabled-and-from-a-host-it-does-not-trust-and-record-each-error) |
+| end of file after the handshake ack | none | 0 | fail with the error | ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
+| connection aborted | none | 0 | fail with the error | ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
+| client id in use (326) | none | 0 | fail with the error | [Duplicate client id (326)](wire-facts/protocol.md#duplicate-client-id-326) |
+| client id in use (326) | an earlier attempt | 0 | fail with the error | [Duplicate client id (326)](wire-facts/protocol.md#duplicate-client-id-326)<br>LIBRARY: an error not retried is this attempt's, whatever came before |
+| bad address | none | 0 | fail with the error | LIBRARY: waiting does not fix it |
+| no startup reply in time | none | 0 | fail with the error | ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
+| port refused, wait ends at the budget | none | 9 | wait 1 s, try again | LIBRARY: the budget bounds when attempts start |
+| port refused, last wait cut to the budget | none | 9.5 | wait 0.5 s, try again | LIBRARY: the last attempt starts as the budget ends, and runs to its own limits |
+| port refused, no budget left | none | 10 | fail with the error | LIBRARY: the budget is spent; the error is the last attempt's |
+| end of file, no budget left | this attempt | 10 | fail with notice 10141 | LIBRARY: a reset or end of file after notice 10141 says less than the notice<br>ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
+| port refused, no budget left | an earlier attempt | 10 | fail with notice 10141 | LIBRARY: a reset or end of file after notice 10141 says less than the notice |

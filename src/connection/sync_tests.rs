@@ -767,3 +767,98 @@ fn reconnect_gives_up_with_client_id_in_use() {
     let err = connection.reconnect().expect_err("every attempt met a held id");
     assert!(matches!(err, Error::ClientIdInUse { client_id: CLIENT_ID }), "got {err:?}");
 }
+
+/// The retry loop on a fake clock: each attempt's outcome and whether it
+/// delivered notice 10141, the budget, then the result and the sleeps taken.
+#[test]
+fn retry_connect_paces_startup_refusals_within_the_budget() {
+    use std::cell::{Cell, RefCell};
+    use std::io::ErrorKind;
+
+    let secs = Duration::from_secs_f64;
+    type Outcome = (fn() -> Result<u8, Error>, bool);
+    type Case = (&'static str, Vec<Outcome>, Duration, &'static str, Vec<Duration>);
+    let refused: Outcome = (|| Err(Error::Io(std::io::Error::from(ErrorKind::ConnectionRefused))), false);
+    let disclaimer: Outcome = (|| Err(Error::Io(std::io::Error::from(ErrorKind::UnexpectedEof))), true);
+    let cases: [Case; 7] = [
+        (
+            "refused, reset, then connected",
+            vec![
+                refused,
+                (|| Err(Error::Io(std::io::Error::from(ErrorKind::ConnectionReset))), false),
+                (|| Ok(1), false),
+            ],
+            secs(60.0),
+            "Ok(1)",
+            vec![secs(1.0), secs(2.0)],
+        ),
+        (
+            "refused until the budget ends: the last wait is cut, the last attempt still runs",
+            vec![refused; 4],
+            secs(2.5),
+            "connection refused",
+            vec![secs(1.0), secs(1.5)],
+        ),
+        (
+            "a handshake closed after notice 10141, then connected",
+            vec![(|| Err(Error::ConnectionRejected("eof".into())), true), (|| Ok(2), false)],
+            secs(60.0),
+            "Ok(2)",
+            vec![secs(1.0)],
+        ),
+        (
+            "notice 10141 on every attempt until the budget ends: the error is the notice",
+            vec![disclaimer; 4],
+            secs(2.5),
+            "[10141] Paper trading disclaimer must first be accepted for API connection.",
+            vec![secs(1.0), secs(1.5)],
+        ),
+        (
+            "notice 10141, then refused until the budget ends: the error is the notice",
+            vec![disclaimer, refused, refused, refused],
+            secs(2.5),
+            "[10141] Paper trading disclaimer must first be accepted for API connection.",
+            vec![secs(1.0), secs(1.5)],
+        ),
+        (
+            "client id in use",
+            vec![(|| Err(Error::ClientIdInUse { client_id: 100 }), false)],
+            secs(60.0),
+            "client id 100",
+            vec![],
+        ),
+        (
+            "closed handshake",
+            vec![(|| Err(Error::ConnectionRejected("eof".into())), false)],
+            secs(60.0),
+            "connection rejected",
+            vec![],
+        ),
+    ];
+    for (name, outcomes, budget, expected, expected_sleeps) in cases {
+        let attempt = Cell::new(0);
+        let slept = RefCell::new(Vec::new());
+        let result = retry_connect(
+            budget,
+            || {
+                let (outcome, _) = outcomes[attempt.get()];
+                attempt.set(attempt.get() + 1);
+                outcome()
+            },
+            || {
+                outcomes[attempt.get() - 1].1.then(|| {
+                    crate::common::test_utils::helpers::test_notice(10141, "Paper trading disclaimer must first be accepted for API connection.")
+                })
+            },
+            |delay| slept.borrow_mut().push(delay),
+            || slept.borrow().iter().sum(),
+        );
+        let shown = match result {
+            Ok(value) => format!("Ok({value})"),
+            Err(e) => e.to_string(),
+        };
+        assert!(shown.to_lowercase().contains(&expected.to_lowercase()), "{name}: {shown}");
+        assert_eq!(*slept.borrow(), expected_sleeps, "{name}: sleeps");
+        assert_eq!(attempt.get(), expected_sleeps.len() + 1, "{name}: attempts");
+    }
+}

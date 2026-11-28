@@ -170,3 +170,26 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
 - **Run on paper TWS:** in the outage runs, record whether a 1101 or 1102 ever comes before every
   HMDS farm has reported OK. In seven runs both HMDS OKs came before the 1102.
 - **When:** needs an outage; a weekend is fine.
+
+### Start a client with connect_retry_for while TWS restarts, and record each attempt's error
+
+- **Rows:** connect retry: a refused port and a reset handshake are retried, any failure after a
+  10141 is retried, and how other failures of a restarting TWS present.
+- **Run on paper TWS:** restart TWS (auto-restart, or quit and relaunch with auto-login), start a
+  client with `connect_retry_for(60 s)` during it, and log each attempt's error and notice. Does a
+  first connect meet the refusals and the 10141 reset the reconnect met, how long does the 10141
+  phase last, and does the close after 10141 surface as a reset or as end of file? Repeat on Linux
+  or Windows.
+- **Run, disclaimer waiting:** log in to paper TWS by hand and leave the paper trading disclaimer
+  unaccepted, then connect with `connect_retry_for(30 s)`. Record whether every attempt draws
+  10141, and that the connect returns notice 10141 when the budget ends.
+- **Run, live account:** connect to a live TWS while it restarts, and record that no 10141
+  arrives, so only the refused port and the reset are retried there.
+- **When:** a weekend is fine.
+
+### Connect to TWS with its API disabled, and from a host it does not trust, and record each error
+
+- **Rows:** connect retry: a refused port is retried, a closed handshake is not.
+- **Run on paper TWS:** disable "Enable ActiveX and Socket Clients" and connect; then connect from
+  a host missing from "Trusted IPs" (TWS asks, or refuses); record the error each gives.
+- **When:** a weekend is fine.

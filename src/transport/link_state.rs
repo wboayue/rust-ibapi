@@ -41,7 +41,8 @@ pub enum TwsLink {
     /// in its handshake.
     Unknown {
         /// When the session began: the client opened its socket to TWS, on the
-        /// connect or a reconnect, before the handshake. Between a transport
+        /// connect (its last attempt, with `ClientBuilder::connect_retry_for`)
+        /// or a reconnect, before the handshake. Between a transport
         /// loss and the next socket, when the transport dropped; `farms` is
         /// then empty and `session` already counts the lost one.
         since: Instant,

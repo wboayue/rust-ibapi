@@ -19,7 +19,7 @@ use crate::messages::{
 use crate::orders::{CommissionAndFeesReport, CompletedOrder, ExecutionData, OrderData, OrderStatus};
 use crate::server_versions;
 use crate::subscriptions::DroppedFrame;
-use crate::transport::common::NoticeSink;
+use crate::transport::common::{FibonacciBackoff, NoticeSink, RECONNECT_BACKOFF_MAX_SECS};
 
 /// Domain-typed messages delivered to the startup callback during the
 /// connection handshake (initial connect *and* auto-reconnect).
@@ -106,6 +106,7 @@ pub(crate) type StartupCallback = Arc<dyn Fn(StartupMessage) + Send + Sync>;
 
 /// Validated connection settings shared by both transports. Each side passes
 /// its notice sink alongside.
+#[derive(Clone)]
 pub(crate) struct ConnectionConfig {
     pub(crate) endpoint: Endpoint,
     pub(crate) client_id: i32,
@@ -117,6 +118,7 @@ pub(crate) struct ConnectionConfig {
 /// Where a connection reaches TWS: exactly one of the builder's `address` or
 /// `connector`. The async client turns it into a socket connector with
 /// `Endpoint::into_connector`, in `transport/async/io.rs`, beside the TCP one.
+#[derive(Clone)]
 pub(crate) enum Endpoint {
     /// The built-in TCP socket.
     Tcp {
@@ -129,6 +131,80 @@ pub(crate) enum Endpoint {
     /// the blocking builder has no `connector`.
     #[cfg(feature = "async")]
     Stream(crate::transport::r#async::Connector),
+}
+
+/// Notice 10141, "Paper trading disclaimer must first be accepted for API
+/// connection.". A restarting paper TWS sent it during the handshake, with no
+/// disclaimer dialog shown, reset the connection, and accepted the next attempt
+/// (`docs/wire-facts/protocol.md#tws-restart-and-reconnect`). A paper TWS truly
+/// waiting at its disclaimer would send it on every attempt; a live account
+/// has no paper disclaimer and never sends it.
+pub(crate) const PAPER_DISCLAIMER_CODE: i32 = 10141;
+
+/// The first connect's retry while TWS restarts, for
+/// `ClientBuilder::connect_retry_for`. Live, a restarting TWS refused the port
+/// for 11 to 19 s, then accepted one connection, sent notice 10141 during the
+/// handshake and reset it, then accepted the next attempt
+/// (`docs/wire-facts/protocol.md#tws-restart-and-reconnect`). Paced like the
+/// reconnect, within a budget. The table in `common_tests.rs`, mirrored in
+/// `docs/state-machines.md`, gives each rule its evidence.
+pub(crate) struct ConnectRetry {
+    budget: Duration,
+    backoff: FibonacciBackoff,
+    /// The last [`PAPER_DISCLAIMER_CODE`] notice an attempt delivered.
+    disclaimer: Option<Notice>,
+}
+
+impl ConnectRetry {
+    pub(crate) fn new(budget: Duration) -> Self {
+        Self {
+            budget,
+            backoff: FibonacciBackoff::new(RECONNECT_BACKOFF_MAX_SECS),
+            disclaimer: None,
+        }
+    }
+
+    /// After an attempt failed with `error`, `elapsed` after the first attempt
+    /// began, having delivered `disclaimer` (a [`PAPER_DISCLAIMER_CODE`]
+    /// notice, if any): `Ok` with the wait before the next attempt, the
+    /// reconnect's next delay cut to what is left of the budget, so the last
+    /// attempt starts as the budget ends; `Err` with the error to fail with.
+    /// That is `error` when a restarting TWS was not seen to fail that way,
+    /// and also when the budget is spent, unless an attempt delivered a 10141:
+    /// then it is the notice, which says more than the reset or end of file
+    /// after it.
+    pub(crate) fn delay(&mut self, error: Error, disclaimer: Option<Notice>, elapsed: Duration) -> Result<Duration, Error> {
+        let retried = disclaimer.is_some() || is_startup_refusal(&error);
+        if disclaimer.is_some() {
+            self.disclaimer = disclaimer;
+        }
+        if !retried {
+            return Err(error);
+        }
+        let left = self.budget.saturating_sub(elapsed);
+        if left.is_zero() {
+            return Err(self.disclaimer.take().map_or(error, Error::Notice));
+        }
+        Ok(self.backoff.next_delay().min(left))
+    }
+}
+
+/// Whether the connect failed the way it did against a restarting TWS: the port
+/// refused, or the connection reset (seen on the read on macOS; a broken pipe
+/// or a broken socket is the same reset met on a write). A refused port looks
+/// the same when TWS is not running or its API is disabled. A handshake TWS
+/// closes (`ConnectionRejected`, as for a host it does not trust) and a client
+/// id in use (326) are not retried, unless the attempt saw a 10141.
+fn is_startup_refusal(error: &Error) -> bool {
+    use std::io::ErrorKind;
+    match error {
+        Error::Io(e) => matches!(
+            e.kind(),
+            ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset | ErrorKind::BrokenPipe
+        ),
+        Error::ConnectionReset => true,
+        _ => false,
+    }
 }
 
 /// How long connect, and each reconnect attempt, waits for each startup frame
