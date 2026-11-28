@@ -246,6 +246,9 @@ pub trait AsyncMessageBus: Send + Sync {
     /// `deadline` passes first.
     async fn wait_connected(&self, deadline: Option<tokio::time::Instant>) -> Result<(), Error>;
 
+    /// Sleep for `duration`, or until shutdown is requested: then [`Error::Shutdown`].
+    async fn sleep(&self, duration: std::time::Duration) -> Result<(), Error>;
+
     fn is_connected(&self) -> bool;
 
     /// Counts sessions: 0 at connect, bumped each time a reconnect resets
@@ -1283,6 +1286,14 @@ impl<S: AsyncStream> AsyncMessageBus for AsyncTcpMessageBus<S> {
 
     async fn wait_connected(&self, deadline: Option<tokio::time::Instant>) -> Result<(), Error> {
         self.connection_state.wait_connected(deadline).await
+    }
+
+    async fn sleep(&self, duration: std::time::Duration) -> Result<(), Error> {
+        self.shutdown.sleep(duration).await;
+        if self.shutdown.is_requested() {
+            return Err(Error::Shutdown);
+        }
+        Ok(())
     }
 
     fn is_connected(&self) -> bool {

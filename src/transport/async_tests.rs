@@ -3473,3 +3473,23 @@ async fn positions_unavailable_ends_only_pending_positions() {
     let notice = tokio::time::timeout(TICK, notice_stream.next()).await.unwrap().unwrap().expect_notice();
     assert_eq!(notice.code, POSITIONS_UNAVAILABLE_CODE);
 }
+
+/// `sleep` waits out its duration while the bus runs, and ends with `Error::Shutdown` as soon
+/// as shutdown is requested, however long it was asked to wait.
+#[tokio::test]
+async fn sleep_ends_at_shutdown() {
+    let (_stream, bus) = make_bus();
+    assert!(bus.sleep(Duration::ZERO).await.is_ok());
+
+    let sleeping = tokio::spawn({
+        let bus = bus.clone();
+        async move { bus.sleep(Duration::from_secs(3600)).await }
+    });
+    bus.request_shutdown();
+    let result = tokio::time::timeout(TEST_SOCKET_WAIT, sleeping)
+        .await
+        .expect("sleep outlived the shutdown")
+        .expect("sleep task panicked");
+
+    assert!(matches!(result, Err(Error::Shutdown)), "got {result:?}");
+}

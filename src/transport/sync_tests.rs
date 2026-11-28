@@ -4855,3 +4855,21 @@ fn positions_unavailable_ends_only_pending_positions() -> Result<(), Error> {
     assert_eq!(notice.code, POSITIONS_UNAVAILABLE_CODE);
     Ok(())
 }
+
+/// `sleep` waits out its duration while the bus runs, and ends with `Error::Shutdown` as soon
+/// as shutdown is requested, however long it was asked to wait.
+#[test]
+fn sleep_ends_at_shutdown() {
+    let (_stream, bus) = make_bus();
+    let mb: &dyn MessageBus = bus.as_ref();
+    assert!(mb.sleep(Duration::ZERO).is_ok());
+
+    let (done, finished) = std::sync::mpsc::channel();
+    let result = std::thread::scope(|scope| {
+        scope.spawn(move || done.send(mb.sleep(Duration::from_secs(3600))).unwrap());
+        bus.request_shutdown();
+        finished.recv_timeout(Duration::from_secs(5)).expect("sleep outlived the shutdown")
+    });
+
+    assert!(matches!(result, Err(Error::Shutdown)), "got {result:?}");
+}

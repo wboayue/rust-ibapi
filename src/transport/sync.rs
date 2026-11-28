@@ -1097,6 +1097,14 @@ impl<S: Stream> MessageBus for TcpMessageBus<S> {
         self.connection_state.wait_connected(deadline)
     }
 
+    fn sleep(&self, duration: std::time::Duration) -> Result<(), Error> {
+        self.shutdown.wait_timeout(duration);
+        if self.is_shutting_down() {
+            return Err(Error::Shutdown);
+        }
+        Ok(())
+    }
+
     fn is_connected(&self) -> bool {
         self.connection_state.is_connected() && !self.is_shutting_down()
     }

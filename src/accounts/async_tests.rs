@@ -1287,6 +1287,58 @@ async fn account_summary_snapshots_resubscribing_retries_failed_reopen_send() {
     }
 }
 
+/// The reopen sent after the reconnect goes at once. Each one lost to another reset is
+/// retried after the transport reconnect's next delay: 1 s, then 2 s, then 3 s.
+#[tokio::test]
+async fn account_summary_snapshots_resubscribing_backs_off_between_repeated_reopen_failures() {
+    let (client, message_bus) = resubscribing_bus(net_liquidation_dump());
+    let group = AccountGroup("All".to_string());
+    let tags = &[AccountSummaryTags::NET_LIQUIDATION];
+    let mut snapshots = client
+        .account_summary_snapshots_resubscribing(&group, tags, Duration::from_millis(50))
+        .await
+        .unwrap();
+    snapshots.next().await.unwrap().unwrap();
+
+    message_bus.fail_next_request_sends(3);
+    drop_connection(&message_bus);
+    let gap = snapshots.next().await;
+    let fresh = snapshots.next().await.unwrap().unwrap();
+
+    assert!(
+        matches!(&gap, Some(Err(Error::Notice(n))) if n.code == crate::TRANSPORT_RECONNECT_CODE),
+        "got {gap:?}"
+    );
+    assert_eq!(values(&fresh), vec![("NetLiquidation", "USD", "100.0")]);
+    assert_eq!(message_bus.sleeps(), [1, 2, 3].map(Duration::from_secs));
+    assert_eq!(request_message_count(&message_bus), 5);
+}
+
+/// A client shutdown ends the backoff wait in the reopen task: the stream yields
+/// `Error::Shutdown` and ends without sending another reopen.
+#[tokio::test]
+async fn account_summary_snapshots_resubscribing_shutdown_ends_the_backoff() {
+    let (client, message_bus) = resubscribing_bus(net_liquidation_dump());
+    let group = AccountGroup("All".to_string());
+    let tags = &[AccountSummaryTags::NET_LIQUIDATION];
+    let mut snapshots = client
+        .account_summary_snapshots_resubscribing(&group, tags, Duration::from_millis(50))
+        .await
+        .unwrap();
+    snapshots.next().await.unwrap().unwrap();
+
+    message_bus.fail_next_request_send();
+    crate::transport::AsyncMessageBus::request_shutdown_sync(message_bus.as_ref());
+    drop_connection(&message_bus);
+    let ended = snapshots.next().await;
+    let after = snapshots.next().await;
+
+    assert!(matches!(ended, Some(Err(Error::Shutdown))), "got {ended:?}");
+    assert!(after.is_none(), "got {after:?}");
+    assert_eq!(message_bus.sleeps(), [Duration::from_secs(1)]);
+    assert_eq!(request_message_count(&message_bus), 2);
+}
+
 /// A reopened stream that loses its connection yields another gap notice and a fresh snapshot.
 #[tokio::test]
 async fn account_summary_snapshots_resubscribing_reopens_again_after_a_reopen_is_reset() {
