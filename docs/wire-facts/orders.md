@@ -249,12 +249,15 @@ second client with 1, other clients' orders resting too.*
   when its request was written (`ChannelMapping::reply_end`). Without that, a second
   `open_orders` made mid-reply read 4 of 6 frames and ended, and `all_open_orders` written
   after `open_orders` read the 3 own orders instead of all of them.
-- A request can go unanswered: during the farm outage runs of #1315, a `reqPositions` sent
-  after a 1100 got no `PositionEnd` for 1554 s and 348 s.
+- A request can go unanswered or be held: during the farm outage runs of #1315, a
+  `reqPositions` sent after a 1100 got no `PositionEnd` for 1554 s and 348 s, and a
+  `reqOpenOrders` sent 1 s after the 1100 was held 1196.9 s and 103.2 s. In the TWS stall of
+  #1299, `reqCompletedOrders` got nothing in 10 s, three times, and 8 orders once after the
+  restart.
 - **Not probed:** whether a busier account ever interleaves two replies, an unsolicited
   `OpenOrderEnd` while a request is outstanding; whether `cancelPositions` sent mid-dump
-  suppresses the `PositionEnd`; whether `reqOpenOrders` or `reqCompletedOrders` sent during a
-  connectivity loss are answered. `reqAutoOpenOrders`: see
+  suppresses the `PositionEnd`; whether a held `reqOpenOrders` reply arrives before or after
+  the reply to one sent later. `reqAutoOpenOrders`: see
   [`auto_open_orders` draws no reply](#auto_open_orders-draws-no-reply).
 
 ### `auto_open_orders` draws no reply

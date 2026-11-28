@@ -1248,10 +1248,11 @@ async fn ending_without_a_cancel_keeps_the_request_counted() {
     bus.cancel_shared_subscription(ticket, None).await.unwrap();
     drop(dropped);
     let mut after = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, vec![]).await.unwrap();
-    for _ in 0..2 {
-        stream.push_inbound(binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}));
-        bus.read_and_route_message().await.unwrap();
-    }
+    stream.push_inbound(binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}));
+    bus.read_and_route_message().await.unwrap();
+    assert!(after.try_next_routed().is_none(), "read the dropped request's reply");
+    stream.push_inbound(binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}));
+    bus.read_and_route_message().await.unwrap();
 
     assert_eq!(next_message(&mut after).await.message_type(), M::OpenOrderEnd);
     assert_eq!(bus.shared_channels.unanswered(M::OpenOrderEnd), 0, "both replies answered");

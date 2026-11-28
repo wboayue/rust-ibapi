@@ -267,7 +267,10 @@ impl SharedCounts {
 /// loss (1100) never ended, and every later `positions()` would otherwise pass
 /// over its own reply waiting for that one. Requests without a cancel
 /// (`reqOpenOrders`, `reqAllOpenOrders`, `reqCompletedOrders`) stay counted
-/// after their subscription is dropped, since TWS still sends the reply.
+/// after their subscription is dropped: replies carry no request id and
+/// `OpenOrder` frames also arrive unsolicited, so uncounting a late reply
+/// would hand it to the next request as its own. If TWS never sends it, later
+/// requests of the kind wait until a session reset.
 /// Account dumps can also arrive after the last unsubscribe. A fresh account
 /// subscription is refused until those replies have ended or the session resets.
 #[cfg(any(feature = "sync", feature = "async"))]
