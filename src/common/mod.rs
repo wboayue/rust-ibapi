@@ -3,6 +3,7 @@
 pub mod error_helpers;
 pub mod request_helpers;
 pub mod retry;
+pub(crate) mod state_machine;
 pub mod timezone;
 
 #[cfg(test)]

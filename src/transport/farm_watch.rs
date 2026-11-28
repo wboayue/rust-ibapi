@@ -29,6 +29,20 @@ impl FarmMark {
     }
 }
 
+#[cfg(test)]
+impl FarmMark {
+    /// A mark that differs from any other `sessions` value's, with a
+    /// historical-data farm down at it when `down` is set.
+    pub(crate) fn at_session(sessions: u64, down: bool) -> Self {
+        Self {
+            restorations: 0,
+            sessions,
+            breaks: 0,
+            down,
+        }
+    }
+}
+
 /// Why a wait for the historical-data farms ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FarmRecovery {

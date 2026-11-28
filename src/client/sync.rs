@@ -344,6 +344,11 @@ impl Client {
     /// It ends after yielding any other error, the error `wait_connected` returns when the
     /// reconnect gave up, or when the subscription itself ends (a snapshot that finished).
     ///
+    /// A notice or error from TWS that no recording describes is passed on the same way, and
+    /// also logged at `warn` with the prefix `spec gap`, its code and its text. Warnings and data
+    /// advisories ([`Notice::category`](crate::Notice::category)) are not logged;
+    /// `docs/state-machines.md` lists the other codes that are not, and the transitions.
+    ///
     /// [`filter_data`](crate::subscriptions::SubscriptionItemIterExt::filter_data) drops notices and the gap; match the
     /// items to see it.
     ///

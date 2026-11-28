@@ -932,3 +932,903 @@ fn historical_wire(captured: &[u8]) -> String {
     }
     written
 }
+
+/// The transition table of [`super::step`]: every pair of state and event is
+/// one row, with its outcome and evidence, or one declared gap.
+mod step_table {
+    use super::super::{step, Action, Event, Opened, Read, Reopen, State, FARM_RECOVERY_LIMIT, FARM_REOPEN_MINIMUM, STREAM_ERRORS, STREAM_NOTICES};
+    use crate::common::state_machine::take_gaps;
+    use crate::common::test_utils::helpers::test_notice;
+    use crate::common::test_utils::spec_evidence;
+    use crate::messages::{Notice, DATA_ADVISORY_CODES, WARNING_CODE_RANGE};
+    use crate::subscriptions::{Gap, SubscriptionItem};
+    use crate::transport::farm_watch::{FarmMark, FarmRecovery};
+    use crate::Error;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum K {
+        OpeningNormal,
+        OpeningTransport,
+        OpeningUnconfirmed,
+        Reading,
+        ReadingUnconfirmed,
+        Awaiting,
+        AwaitingUnconfirmed,
+        WaitingFarmDown,
+        WaitingNoFarmDown,
+        Done,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum E {
+        Polled,
+        Subscribed,
+        OpenLost,
+        OpenFailed,
+        Data,
+        SnapshotEnd,
+        ListedNotice,
+        UnlistedNotice,
+        LagGap,
+        Reconnect,
+        FarmEndedMarked,
+        FarmEndedUnmarked,
+        ListedError,
+        UnlistedError,
+        LibraryError,
+        End,
+        WokenConfirmed,
+        WokenNothing,
+        Cancelled,
+        Recovered,
+        Unconfirmed,
+        TimedOut,
+        SessionEnded,
+        Connected,
+        ConnectFailed,
+    }
+
+    use E::*;
+    use K::*;
+
+    const STATES: &[K] = &[
+        OpeningNormal,
+        OpeningTransport,
+        OpeningUnconfirmed,
+        Reading,
+        ReadingUnconfirmed,
+        Awaiting,
+        AwaitingUnconfirmed,
+        WaitingFarmDown,
+        WaitingNoFarmDown,
+        Done,
+    ];
+    const EVENTS: &[E] = &[
+        Polled,
+        Subscribed,
+        OpenLost,
+        OpenFailed,
+        Data,
+        SnapshotEnd,
+        ListedNotice,
+        UnlistedNotice,
+        LagGap,
+        Reconnect,
+        FarmEndedMarked,
+        FarmEndedUnmarked,
+        ListedError,
+        UnlistedError,
+        LibraryError,
+        End,
+        WokenConfirmed,
+        WokenNothing,
+        Cancelled,
+        Recovered,
+        Unconfirmed,
+        TimedOut,
+        SessionEnded,
+        Connected,
+        ConnectFailed,
+    ];
+    const OPENING: &[K] = &[OpeningNormal, OpeningTransport, OpeningUnconfirmed];
+    const READING: &[K] = &[Reading, ReadingUnconfirmed];
+    const AWAITING: &[K] = &[Awaiting, AwaitingUnconfirmed];
+    const WAITING: &[K] = &[WaitingFarmDown, WaitingNoFarmDown];
+    const ITEMS: &[E] = &[
+        Data,
+        SnapshotEnd,
+        ListedNotice,
+        UnlistedNotice,
+        LagGap,
+        Reconnect,
+        FarmEndedMarked,
+        FarmEndedUnmarked,
+        ListedError,
+        UnlistedError,
+        LibraryError,
+        End,
+    ];
+    const WAKES: &[E] = &[WokenConfirmed, WokenNothing];
+    const CANCELS: &[E] = &[Cancelled];
+    const FARM_WAITS: &[E] = &[Recovered, Unconfirmed, TimedOut, SessionEnded];
+    const OPENS: &[E] = &[Subscribed, OpenLost, OpenFailed];
+    const CONNECTS: &[E] = &[Connected, ConnectFailed];
+
+    const OUTAGE_STREAMS: &str = "market-data.md#streams-across-an-internet-outage";
+    const RESTART: &str = "protocol.md#tws-restart-and-reconnect";
+    const TERMINAL_ERRORS: &str = "protocol.md#cancel-after-a-request-bound-terminal-error";
+    const ADVISORY_10089: &str = "protocol.md#10089-ends-the-request-without-an-end-marker";
+    const WHAT_TO_SHOW_10299: &str = "market-data.md#10299-whattoshow-substitution";
+    const POSITIONS_2151: &str = "accounts.md#a-positions-request-during-an-internet-outage-gets-2151-then-nothing";
+    const OUTAGE: &str = "protocol.md#internet-outage-notices-and-timing";
+    const HMDS_INACTIVE_AFTER_BREAK: &str = "ASSUMED: 2107 on a historical-data farm that reported broken";
+    const NO_FARM_DOWN_AT_10182: &str = "ASSUMED: a 10182 with no historical-data farm reported down";
+    const STREAM_CODE_TABLE: &str = "LIBRARY: the code is in the stream code table below, with its evidence";
+    const ROUTINE: &str = "LIBRARY: the crate classifies the code as a warning or a data advisory, after which TWS goes on with the request";
+
+    /// The codes a stream reads that the wire facts describe: whether each is
+    /// yielded as a notice or ends the stream as an error, and the evidence.
+    const STREAM_CODES: &[(i32, Reply, &[&str])] = &[
+        (165, Reply::Notice, &[OUTAGE_STREAMS]),
+        (2151, Reply::Notice, &[POSITIONS_2151]),
+        (10089, Reply::Notice, &[ADVISORY_10089]),
+        (10167, Reply::Notice, &[ADVISORY_10089]),
+        (10197, Reply::Notice, &[OUTAGE_STREAMS]),
+        (10299, Reply::Notice, &[WHAT_TO_SHOW_10299]),
+        (162, Reply::Error, &[TERMINAL_ERRORS]),
+        (200, Reply::Error, &[TERMINAL_ERRORS, OUTAGE]),
+        (321, Reply::Error, &[TERMINAL_ERRORS]),
+        (354, Reply::Error, &[TERMINAL_ERRORS]),
+        (420, Reply::Error, &[TERMINAL_ERRORS]),
+        (2151, Reply::Error, &[POSITIONS_2151]),
+        (10092, Reply::Error, &[TERMINAL_ERRORS]),
+        (10168, Reply::Error, &[TERMINAL_ERRORS]),
+        (10189, Reply::Error, &[TERMINAL_ERRORS]),
+        (10314, Reply::Error, &[TERMINAL_ERRORS]),
+    ];
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Reply {
+        Notice,
+        Error,
+    }
+
+    type St = State<&'static str>;
+    type Ev = Event<&'static str, i32>;
+    type Ac = Action<&'static str, i32>;
+
+    const SUB: &str = "subscription";
+
+    fn opened() -> FarmMark {
+        FarmMark::at_session(1, false)
+    }
+
+    fn disconnected() -> FarmMark {
+        FarmMark::at_session(2, true)
+    }
+
+    fn now() -> FarmMark {
+        FarmMark::at_session(3, false)
+    }
+
+    fn hmds_ended() -> Notice {
+        test_notice(10182, "Failed to request live updates (disconnected).")
+    }
+
+    fn unconfirmed(kind: K) -> bool {
+        matches!(kind, OpeningUnconfirmed | ReadingUnconfirmed | AwaitingUnconfirmed)
+    }
+
+    fn state(kind: K) -> St {
+        match kind {
+            OpeningNormal => State::Opening(Reopen::Normal),
+            OpeningTransport => State::Opening(Reopen::Transport),
+            OpeningUnconfirmed => State::Opening(Reopen::BeforeFarmConfirmation),
+            Reading | ReadingUnconfirmed => State::Reading(SUB, opened(), unconfirmed(kind)),
+            Awaiting | AwaitingUnconfirmed => State::Awaiting(opened(), unconfirmed(kind)),
+            WaitingFarmDown => State::Waiting(disconnected()),
+            WaitingNoFarmDown => State::Waiting(now()),
+            Done => State::Done,
+        }
+    }
+
+    /// The item a read event carries.
+    fn item(kind: E) -> SubscriptionItem<i32> {
+        match kind {
+            ListedNotice => SubscriptionItem::Notice(test_notice(10197, "No market data during competing live session")),
+            UnlistedNotice => SubscriptionItem::Notice(test_notice(2999, "a notice no wire fact describes")),
+            LagGap => SubscriptionItem::Gap(Gap::Lagged { skipped: 3 }),
+            _ => SubscriptionItem::Data(7),
+        }
+    }
+
+    /// The error a read or open event carries.
+    fn error(kind: E) -> Error {
+        match kind {
+            ListedError => Error::Notice(test_notice(200, "No security definition has been found for the request")),
+            UnlistedError => Error::Notice(test_notice(9999, "an error no wire fact describes")),
+            LibraryError => Error::Shutdown,
+            OpenFailed => Error::AlreadySubscribed,
+            _ => Error::ConnectionFailed,
+        }
+    }
+
+    fn event(kind: E) -> Ev {
+        let farm_ended = |at_disconnect| {
+            Event::Read(
+                SUB,
+                Read::WaitForFarm {
+                    notice: hmds_ended(),
+                    at_disconnect,
+                    now: now(),
+                },
+            )
+        };
+        match kind {
+            Polled => Event::Polled,
+            Subscribed => Event::Opened(Opened::Subscribed(SUB), opened()),
+            OpenLost => Event::Opened(Opened::Lost, opened()),
+            OpenFailed => Event::Opened(Opened::Failed(error(kind)), opened()),
+            Data | ListedNotice | UnlistedNotice | LagGap => Event::Read(SUB, Read::Item(item(kind), false)),
+            SnapshotEnd => Event::Read(SUB, Read::Item(item(kind), true)),
+            Reconnect => Event::Read(SUB, Read::Reconnect),
+            FarmEndedMarked => farm_ended(Some(disconnected())),
+            FarmEndedUnmarked => farm_ended(None),
+            ListedError | UnlistedError | LibraryError => Event::Read(SUB, Read::Failed(error(kind))),
+            End => Event::Read(SUB, Read::End),
+            WokenConfirmed => Event::Woken(SUB, true),
+            WokenNothing => Event::Woken(SUB, false),
+            Cancelled => Event::Cancelled,
+            Recovered => Event::FarmWaited(FarmRecovery::Recovered),
+            Unconfirmed => Event::FarmWaited(FarmRecovery::Unconfirmed),
+            TimedOut => Event::FarmWaited(FarmRecovery::TimedOut),
+            SessionEnded => Event::FarmWaited(FarmRecovery::SessionEnded),
+            Connected => Event::Connected(Ok(())),
+            ConnectFailed => Event::Connected(Err(error(kind))),
+        }
+    }
+
+    /// Whether the request is unconfirmed after a step: as before, or set.
+    #[derive(Clone, Copy, Debug)]
+    enum Unc {
+        AsBefore,
+        Confirmed,
+        Unconfirmed,
+    }
+
+    /// Where a farm wait starts: the mark the subscription took when the 10182
+    /// was routed, or the farm watch's at the read.
+    #[derive(Clone, Copy, Debug)]
+    enum At {
+        Disconnect,
+        Read,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Next {
+        Same,
+        Opening(Reopen),
+        Reading(Unc),
+        Awaiting(Unc),
+        Waiting(At),
+        Done,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Wait {
+        RecoveryLimit,
+        ReopenMinimum,
+    }
+
+    /// What a `Yield` hands the caller.
+    #[derive(Clone, Copy, Debug)]
+    enum Out {
+        Gap,
+        TheItem,
+        The10182,
+        TheError,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Act {
+        Open,
+        Read(Unc),
+        Cancel,
+        WaitConnected,
+        /// Wait from the state's mark.
+        WaitFarm(Wait),
+        Yield(Out),
+        End,
+    }
+
+    struct Row {
+        states: &'static [K],
+        events: &'static [E],
+        next: Next,
+        act: Act,
+        /// The step also logs a spec gap.
+        logs_gap: bool,
+        evidence: &'static [&'static str],
+    }
+
+    const fn row(states: &'static [K], events: &'static [E], next: Next, act: Act, evidence: &'static [&'static str]) -> Row {
+        Row {
+            states,
+            events,
+            next,
+            act,
+            logs_gap: false,
+            evidence,
+        }
+    }
+
+    const ROWS: &[Row] = &[
+        row(OPENING, &[Polled], Next::Same, Act::Open, &["LIBRARY: the caller asks for the next item"]),
+        row(
+            READING,
+            &[Polled],
+            Next::Awaiting(Unc::AsBefore),
+            Act::Read(Unc::AsBefore),
+            &["LIBRARY: the caller asks for the next item"],
+        ),
+        row(
+            &[WaitingFarmDown],
+            &[Polled],
+            Next::Same,
+            Act::WaitFarm(Wait::RecoveryLimit),
+            &[
+                OUTAGE_STREAMS,
+                "LIBRARY: a bound on a wait no notice may end; a reopen sent before the farms return is reopened again at their OK",
+            ],
+        ),
+        row(
+            &[WaitingNoFarmDown],
+            &[Polled],
+            Next::Same,
+            Act::WaitFarm(Wait::ReopenMinimum),
+            &[NO_FARM_DOWN_AT_10182],
+        ),
+        row(&[Done], &[Polled], Next::Done, Act::End, &["LIBRARY: the stream has ended"]),
+        row(
+            &[OpeningNormal],
+            &[Subscribed],
+            Next::Awaiting(Unc::Confirmed),
+            Act::Read(Unc::Confirmed),
+            &["LIBRARY: a first open, or a reopen after a cancel"],
+        ),
+        row(
+            &[OpeningUnconfirmed],
+            &[Subscribed],
+            Next::Awaiting(Unc::Unconfirmed),
+            Act::Read(Unc::Unconfirmed),
+            &[OUTAGE_STREAMS],
+        ),
+        row(
+            &[OpeningTransport],
+            &[Subscribed],
+            Next::Reading(Unc::Confirmed),
+            Act::Yield(Out::Gap),
+            &[RESTART],
+        ),
+        row(
+            OPENING,
+            &[OpenLost],
+            Next::Same,
+            Act::WaitConnected,
+            &["LIBRARY: a request refused or cut off by a lost connection reached no live session"],
+        ),
+        row(
+            OPENING,
+            &[OpenFailed],
+            Next::Done,
+            Act::Yield(Out::TheError),
+            &["LIBRARY: an error opening the request is the caller's"],
+        ),
+        row(OPENING, &[Connected], Next::Same, Act::Open, &["LIBRARY: the connection is back"]),
+        row(
+            OPENING,
+            &[ConnectFailed],
+            Next::Done,
+            Act::Yield(Out::TheError),
+            &["LIBRARY: the reconnect gave up"],
+        ),
+        row(
+            &[OpeningNormal],
+            &[Cancelled],
+            Next::Same,
+            Act::Open,
+            &["LIBRARY: the cancel is written before the reopen's request"],
+        ),
+        row(
+            &[AwaitingUnconfirmed],
+            &[WokenConfirmed],
+            Next::Opening(Reopen::Normal),
+            Act::Cancel,
+            &[OUTAGE_STREAMS],
+        ),
+        Row {
+            states: &[Awaiting],
+            events: &[WokenConfirmed],
+            next: Next::Awaiting(Unc::Confirmed),
+            act: Act::Read(Unc::Confirmed),
+            logs_gap: true,
+            evidence: &["LIBRARY: a confirmation the read did not watch for; the subscription comes back, so the read goes on"],
+        },
+        row(
+            AWAITING,
+            &[WokenNothing],
+            Next::Awaiting(Unc::AsBefore),
+            Act::Read(Unc::AsBefore),
+            &["LIBRARY: a farm change that concerns no wake-up of this request"],
+        ),
+        row(
+            AWAITING,
+            &[Data],
+            Next::Reading(Unc::Confirmed),
+            Act::Yield(Out::TheItem),
+            &[OUTAGE_STREAMS],
+        ),
+        row(
+            AWAITING,
+            &[ListedNotice],
+            Next::Reading(Unc::AsBefore),
+            Act::Yield(Out::TheItem),
+            &[STREAM_CODE_TABLE],
+        ),
+        Row {
+            states: AWAITING,
+            events: &[UnlistedNotice],
+            next: Next::Reading(Unc::AsBefore),
+            act: Act::Yield(Out::TheItem),
+            logs_gap: true,
+            evidence: &["LIBRARY: no wire fact describes the code, so it is passed on and reported"],
+        },
+        row(
+            AWAITING,
+            &[LagGap],
+            Next::Reading(Unc::AsBefore),
+            Act::Yield(Out::TheItem),
+            &["LIBRARY: a gap the library itself reports (`Gap::Lagged`)"],
+        ),
+        row(
+            AWAITING,
+            &[SnapshotEnd],
+            Next::Done,
+            Act::Yield(Out::TheItem),
+            &["LIBRARY: nothing follows a snapshot's last item"],
+        ),
+        row(AWAITING, &[Reconnect], Next::Opening(Reopen::Transport), Act::WaitConnected, &[RESTART]),
+        row(
+            AWAITING,
+            &[FarmEndedMarked],
+            Next::Waiting(At::Disconnect),
+            Act::Yield(Out::The10182),
+            &[OUTAGE_STREAMS],
+        ),
+        row(
+            AWAITING,
+            &[FarmEndedUnmarked],
+            Next::Waiting(At::Read),
+            Act::Yield(Out::The10182),
+            &["LIBRARY: a subscription routed no mark, so the wait starts at the read"],
+        ),
+        row(AWAITING, &[ListedError], Next::Done, Act::Yield(Out::TheError), &[STREAM_CODE_TABLE]),
+        Row {
+            states: AWAITING,
+            events: &[UnlistedError],
+            next: Next::Done,
+            act: Act::Yield(Out::TheError),
+            logs_gap: true,
+            evidence: &["LIBRARY: no wire fact describes the code, so it ends the stream for the caller to see, and is reported"],
+        },
+        row(
+            AWAITING,
+            &[LibraryError],
+            Next::Done,
+            Act::Yield(Out::TheError),
+            &["LIBRARY: the library's own error (a shutdown, a parse failure) ends the stream"],
+        ),
+        row(AWAITING, &[End], Next::Done, Act::End, &["LIBRARY: the subscription ended"]),
+        row(WAITING, &[Recovered], Next::Opening(Reopen::Normal), Act::Open, &[OUTAGE_STREAMS]),
+        row(
+            WAITING,
+            &[Unconfirmed],
+            Next::Opening(Reopen::BeforeFarmConfirmation),
+            Act::Open,
+            &[HMDS_INACTIVE_AFTER_BREAK],
+        ),
+        row(
+            WAITING,
+            &[TimedOut],
+            Next::Opening(Reopen::BeforeFarmConfirmation),
+            Act::Open,
+            &[OUTAGE_STREAMS],
+        ),
+        row(WAITING, &[SessionEnded], Next::Opening(Reopen::Transport), Act::WaitConnected, &[RESTART]),
+    ];
+
+    /// Pairs no driver produces. Each logs a spec gap; the outcome is the
+    /// poll's in that state, except while the driver holds the subscription,
+    /// where the loop cannot go on and ends.
+    const GAPS: &[(&[K], &[E], &str)] = &[
+        (OPENING, ITEMS, "no subscription is open"),
+        (OPENING, WAKES, "no subscription is open"),
+        (OPENING, FARM_WAITS, "no farm wait runs"),
+        (
+            &[OpeningTransport, OpeningUnconfirmed],
+            CANCELS,
+            "only a reopen after a confirmation cancels",
+        ),
+        (READING, OPENS, "the subscription is held between items; only a poll goes on"),
+        (READING, ITEMS, "the subscription is held between items; only a poll goes on"),
+        (READING, WAKES, "the subscription is held between items; only a poll goes on"),
+        (READING, CANCELS, "the subscription is held between items; only a poll goes on"),
+        (READING, FARM_WAITS, "the subscription is held between items; only a poll goes on"),
+        (READING, CONNECTS, "the subscription is held between items; only a poll goes on"),
+        (AWAITING, &[Polled], "the driver holds the subscription"),
+        (AWAITING, OPENS, "the driver holds the subscription"),
+        (AWAITING, CANCELS, "the driver holds the subscription"),
+        (AWAITING, FARM_WAITS, "the driver holds the subscription"),
+        (AWAITING, CONNECTS, "the driver holds the subscription"),
+        (WAITING, OPENS, "no request is open"),
+        (WAITING, ITEMS, "no request is open"),
+        (WAITING, WAKES, "no request is open"),
+        (WAITING, CANCELS, "no request is open"),
+        (WAITING, CONNECTS, "no reconnect wait runs"),
+        (&[Done], OPENS, "the stream has ended"),
+        (&[Done], ITEMS, "the stream has ended"),
+        (&[Done], WAKES, "the stream has ended"),
+        (&[Done], CANCELS, "the stream has ended"),
+        (&[Done], FARM_WAITS, "the stream has ended"),
+        (&[Done], CONNECTS, "the stream has ended"),
+    ];
+
+    fn resolve(unc: Unc, kind: K) -> bool {
+        match unc {
+            Unc::AsBefore => unconfirmed(kind),
+            Unc::Confirmed => false,
+            Unc::Unconfirmed => true,
+        }
+    }
+
+    fn wait(wait: Wait) -> std::time::Duration {
+        match wait {
+            Wait::RecoveryLimit => FARM_RECOVERY_LIMIT,
+            Wait::ReopenMinimum => FARM_REOPEN_MINIMUM,
+        }
+    }
+
+    /// The state and action `row` says follow from a state of `kind` and event `on`.
+    fn expected(row: &Row, kind: K, on: E) -> (St, Ac) {
+        let next = match row.next {
+            Next::Same => state(kind),
+            Next::Opening(reopen) => State::Opening(reopen),
+            Next::Reading(unc) => State::Reading(SUB, opened(), resolve(unc, kind)),
+            Next::Awaiting(unc) => State::Awaiting(opened(), resolve(unc, kind)),
+            Next::Waiting(At::Disconnect) => State::Waiting(disconnected()),
+            Next::Waiting(At::Read) => State::Waiting(now()),
+            Next::Done => State::Done,
+        };
+        let act = match row.act {
+            Act::Open => Action::Open,
+            Act::Read(unc) => Action::Read {
+                subscription: SUB,
+                mark: opened(),
+                confirmation: resolve(unc, kind),
+            },
+            Act::Cancel => Action::Cancel(SUB),
+            Act::WaitConnected => Action::WaitConnected,
+            Act::WaitFarm(w) => match state(kind) {
+                State::Waiting(mark) => Action::WaitFarm(mark, wait(w)),
+                other => panic!("a farm wait from {other:?}"),
+            },
+            Act::Yield(Out::Gap) => Action::Yield(Ok(SubscriptionItem::Gap(Gap::Reconnected))),
+            Act::Yield(Out::TheItem) => Action::Yield(Ok(item(on))),
+            Act::Yield(Out::The10182) => Action::Yield(Ok(SubscriptionItem::Notice(hmds_ended()))),
+            Act::Yield(Out::TheError) => Action::Yield(Err(error(on))),
+            Act::End => Action::End,
+        };
+        (next, act)
+    }
+
+    fn gap_outcome(kind: K) -> String {
+        match kind {
+            Awaiting | AwaitingUnconfirmed => format!("{:?}", (St::Done, Ac::End)),
+            _ => {
+                let outcome = format!("{:?}", step(state(kind), Ev::Polled, FARM_RECOVERY_LIMIT));
+                take_gaps();
+                outcome
+            }
+        }
+    }
+
+    #[test]
+    fn every_state_and_event_is_one_row_or_one_gap() {
+        for &kind in STATES {
+            for &on in EVENTS {
+                let rows: Vec<&Row> = ROWS.iter().filter(|row| row.states.contains(&kind) && row.events.contains(&on)).collect();
+                let gaps = GAPS
+                    .iter()
+                    .filter(|(states, events, _)| states.contains(&kind) && events.contains(&on))
+                    .count();
+                assert_eq!(rows.len() + gaps, 1, "{kind:?} + {on:?}: {} rows, {gaps} gaps", rows.len());
+
+                take_gaps();
+                let actual = format!("{:?}", step(state(kind), event(on), FARM_RECOVERY_LIMIT));
+                let logged = take_gaps();
+                let (expected, gaps_expected) = match rows.first() {
+                    Some(row) => (format!("{:?}", expected(row, kind, on)), usize::from(row.logs_gap)),
+                    None => (gap_outcome(kind), 1),
+                };
+                // `Error` is not `PartialEq`; its `Debug` form names the variant.
+                assert_eq!(actual, expected, "{kind:?} + {on:?}");
+                assert_eq!(logged.len(), gaps_expected, "{kind:?} + {on:?}: gaps logged {logged:?}");
+                assert!(logged.iter().all(|gap| gap.starts_with("spec gap: resubscribe: state ")), "{logged:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn rows_cite_evidence() {
+        for row in ROWS {
+            spec_evidence::check(&format!("{:?} {:?}", row.states, row.events), row.evidence);
+        }
+        for (code, reply, evidence) in STREAM_CODES {
+            spec_evidence::check(&format!("{code} {reply:?}"), evidence);
+        }
+    }
+
+    #[test]
+    fn stream_codes_are_the_listed_ones() {
+        let listed = |wanted: Reply| {
+            STREAM_CODES
+                .iter()
+                .filter(|(_, reply, _)| *reply == wanted)
+                .map(|(code, _, _)| *code)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(listed(Reply::Notice), STREAM_NOTICES);
+        assert_eq!(listed(Reply::Error), STREAM_ERRORS);
+    }
+
+    /// Each listed code is read without a gap, as a notice or as an error.
+    #[test]
+    fn listed_codes_log_no_gap() {
+        for (code, reply, _) in STREAM_CODES {
+            let notice = test_notice(*code, "listed");
+            let read = match reply {
+                Reply::Notice => Read::Item(SubscriptionItem::Notice(notice), false),
+                Reply::Error => Read::Failed(Error::Notice(notice)),
+            };
+            take_gaps();
+            let _ = step(State::Awaiting(opened(), false), Ev::Read(SUB, read), FARM_RECOVERY_LIMIT);
+            assert_eq!(take_gaps(), Vec::<String>::new(), "{code} {reply:?}");
+        }
+    }
+
+    fn state_name(kind: K) -> &'static str {
+        match kind {
+            OpeningNormal => "opening",
+            OpeningTransport => "reopening after a reconnect",
+            OpeningUnconfirmed => "reopening unconfirmed",
+            Reading => "holding",
+            ReadingUnconfirmed => "holding unconfirmed",
+            Awaiting => "reading",
+            AwaitingUnconfirmed => "reading unconfirmed",
+            WaitingFarmDown => "waiting (farm down)",
+            WaitingNoFarmDown => "waiting (no farm down)",
+            Done => "ended",
+        }
+    }
+
+    fn event_name(on: E) -> &'static str {
+        match on {
+            Polled => "caller polls",
+            Subscribed => "request sent",
+            OpenLost => "connection lost while sending",
+            OpenFailed => "send failed",
+            Data => "data",
+            SnapshotEnd => "a snapshot's last item",
+            ListedNotice => "listed notice",
+            UnlistedNotice => "unlisted notice",
+            LagGap => "lag gap",
+            Reconnect => "connection lost",
+            FarmEndedMarked => "10182",
+            FarmEndedUnmarked => "10182 with no mark",
+            ListedError => "listed error",
+            UnlistedError => "unlisted error",
+            LibraryError => "library error",
+            End => "subscription ended",
+            WokenConfirmed => "woken by a confirmation",
+            WokenNothing => "woken for nothing",
+            Cancelled => "cancel written",
+            Recovered => "wait ends: confirmed",
+            Unconfirmed => "wait ends: farm inactive",
+            TimedOut => "wait ends: timed out",
+            SessionEnded => "wait ends: session ended",
+            Connected => "reconnected",
+            ConnectFailed => "reconnect failed",
+        }
+    }
+
+    fn reopen_name(reopen: Reopen) -> &'static str {
+        match reopen {
+            Reopen::Normal => state_name(OpeningNormal),
+            Reopen::Transport => state_name(OpeningTransport),
+            Reopen::BeforeFarmConfirmation => state_name(OpeningUnconfirmed),
+        }
+    }
+
+    /// A state name with the request's confirmation as a step sets it.
+    fn with_unc(confirmed: K, unc: Unc) -> String {
+        match unc {
+            Unc::Confirmed => state_name(confirmed).to_string(),
+            Unc::Unconfirmed => format!("{} unconfirmed", state_name(confirmed)),
+            Unc::AsBefore => format!("{} (unconfirmed kept)", state_name(confirmed)),
+        }
+    }
+
+    fn next_name(next: Next) -> String {
+        match next {
+            Next::Same => "same".to_string(),
+            Next::Opening(reopen) => reopen_name(reopen).to_string(),
+            Next::Reading(unc) => with_unc(Reading, unc),
+            Next::Awaiting(unc) => with_unc(Awaiting, unc),
+            Next::Waiting(At::Disconnect) => "waiting (marked at the 10182)".to_string(),
+            Next::Waiting(At::Read) => "waiting (marked at the read)".to_string(),
+            Next::Done => state_name(Done).to_string(),
+        }
+    }
+
+    fn act_name(act: Act) -> String {
+        match act {
+            Act::Open => "send the request".to_string(),
+            Act::Read(Unc::Confirmed) => "read".to_string(),
+            Act::Read(Unc::Unconfirmed) => "read; wake on a confirmation".to_string(),
+            Act::Read(Unc::AsBefore) => "read; wake on a confirmation if unconfirmed".to_string(),
+            Act::Cancel => "cancel".to_string(),
+            Act::WaitConnected => "wait for the reconnect".to_string(),
+            Act::WaitFarm(w) => {
+                let secs = wait(w).as_secs();
+                if secs.is_multiple_of(60) {
+                    format!("wait for the farms, up to {} min", secs / 60)
+                } else {
+                    format!("wait for the farms, up to {secs} s")
+                }
+            }
+            Act::Yield(Out::Gap) => "yield `Gap::Reconnected`".to_string(),
+            Act::Yield(Out::TheItem) => "yield the item".to_string(),
+            Act::Yield(Out::The10182) => "yield the 10182".to_string(),
+            Act::Yield(Out::TheError) => "yield the error".to_string(),
+            Act::End => "end the stream".to_string(),
+        }
+    }
+
+    fn joined<T: Copy>(items: &[T], name: impl Fn(T) -> &'static str) -> String {
+        items.iter().map(|&item| name(item)).collect::<Vec<_>>().join(", ")
+    }
+
+    /// The transition table, from the data the test compares.
+    fn render_rows() -> String {
+        let mut table = String::from("| In states | On event | Next state | Action | Evidence |\n| --- | --- | --- | --- | --- |\n");
+        for row in ROWS {
+            let gap = if row.logs_gap { "; log a spec gap" } else { "" };
+            table += &format!(
+                "| {} | {} | {} | {}{gap} | {} |\n",
+                joined(row.states, state_name),
+                joined(row.events, event_name),
+                next_name(row.next),
+                act_name(row.act),
+                spec_evidence::cell(row.evidence)
+            );
+        }
+        table
+    }
+
+    fn render_gaps() -> String {
+        let mut table = format!(
+            "<details>\n<summary>The {} groups of pairs no driver produces</summary>\n\n| In states | On events | Why no driver produces it |\n| --- | --- | --- |\n",
+            GAPS.len()
+        );
+        for (states, events, why) in GAPS {
+            table += &format!("| {} | {} | {why} |\n", joined(states, state_name), joined(events, event_name));
+        }
+        table + "\n</details>\n"
+    }
+
+    fn render_codes() -> String {
+        let read_as = |reply| match reply {
+            Reply::Notice => "notice: yielded",
+            Reply::Error => "error: ends the stream",
+        };
+        let mut table = String::from("| Code from TWS | Read as | Evidence |\n| --- | --- | --- |\n");
+        for (code, reply, evidence) in STREAM_CODES {
+            table += &format!("| {code} | {} | {} |\n", read_as(*reply), spec_evidence::cell(evidence));
+        }
+        table += &format!(
+            "| any warning or data advisory (`Notice::category()`) | {} | {} |\n",
+            read_as(Reply::Notice),
+            spec_evidence::cell(&[ROUTINE])
+        );
+        table
+    }
+
+    #[test]
+    fn docs_mirror_the_table() {
+        spec_evidence::assert_mirrored("resubscribe", &render_rows());
+        spec_evidence::assert_mirrored("resubscribe gap", &render_gaps());
+        spec_evidence::assert_mirrored("stream code", &render_codes());
+    }
+
+    #[test]
+    fn read_sorts_what_the_subscription_returned() {
+        let read = |next: Option<Result<SubscriptionItem<i32>, Error>>, at_disconnect| format!("{:?}", Read::new(next, true, at_disconnect, now));
+        let refused = test_notice(420, "Invalid Real-time Query");
+
+        assert_eq!(
+            read(Some(Ok(SubscriptionItem::Data(1))), None),
+            format!("{:?}", Read::Item(SubscriptionItem::Data(1), true))
+        );
+        assert_eq!(read(Some(Err(Error::ConnectionReset)), None), format!("{:?}", Read::<i32>::Reconnect));
+        assert_eq!(
+            read(Some(Err(Error::Notice(hmds_ended()))), Some(disconnected())),
+            format!(
+                "{:?}",
+                Read::<i32>::WaitForFarm {
+                    notice: hmds_ended(),
+                    at_disconnect: Some(disconnected()),
+                    now: now()
+                }
+            )
+        );
+        assert_eq!(
+            read(Some(Err(Error::Notice(refused.clone()))), None),
+            format!("{:?}", Read::<i32>::Failed(Error::Notice(refused)))
+        );
+        assert_eq!(read(None, None), format!("{:?}", Read::<i32>::End));
+    }
+
+    /// A stream that reads only routine notices logs no gap: every data
+    /// advisory, and warnings across the band, including codes above IB's
+    /// published table.
+    #[test]
+    fn routine_notices_log_no_gap() {
+        let warnings = [*WARNING_CODE_RANGE.start(), 2150, 2169, 2176, *WARNING_CODE_RANGE.end()];
+        for code in DATA_ADVISORY_CODES.iter().copied().chain(warnings) {
+            let notice = test_notice(code, "routine");
+            let read = Read::Item(SubscriptionItem::Notice(notice), false);
+            take_gaps();
+            let _ = step(State::Awaiting(opened(), false), Ev::Read(SUB, read), FARM_RECOVERY_LIMIT);
+            assert_eq!(take_gaps(), Vec::<String>::new(), "{code}");
+        }
+    }
+
+    /// The TWS texts the table's events carry are as the wire facts record them.
+    #[test]
+    fn sample_texts_are_recorded() {
+        let texts = [
+            (item(ListedNotice), OUTAGE_STREAMS),
+            (SubscriptionItem::Notice(hmds_ended()), OUTAGE_STREAMS),
+        ];
+        for (text, evidence) in texts {
+            let SubscriptionItem::Notice(notice) = text else {
+                panic!("a notice");
+            };
+            spec_evidence::check_recorded(&notice.code.to_string(), &notice.message, &[evidence]);
+        }
+    }
+
+    /// The gap for an unlisted code names the code and its text.
+    #[test]
+    fn unlisted_code_gap_names_the_code_and_text() {
+        take_gaps();
+        let _ = step(state(AwaitingUnconfirmed), event(UnlistedError), FARM_RECOVERY_LIMIT);
+        assert_eq!(
+            take_gaps(),
+            [format!(
+                "spec gap: resubscribe: state Awaiting({:?}, unconfirmed: true), event Read(Failed(notice 9999 \"an error no wire fact describes\"))",
+                opened()
+            )]
+        );
+    }
+}

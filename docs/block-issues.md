@@ -88,3 +88,18 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
   ([cancel from a new connection](wire-facts/orders.md#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one)).
   Also cancel a working order from another client id: 10147, as for a held order?
 - **When:** needs FX open.
+
+### A 10182 with no historical-data farm reported down
+
+- **Rows:** resubscribe: wait 30 s after such a 10182.
+- **Run on paper TWS:** during the outage runs, record each 10182 with the HMDS farm notices
+  before it.
+- **When:** needs an outage.
+
+### 2107 on a historical-data farm that reported broken
+
+- **Rows:** resubscribe: reopen unconfirmed after an inactive farm.
+- **Run on paper TWS:** make one historical request so an HMDS farm is active, cut the network
+  until 2105 arrives, restore it, and record whether the farm reports 2106 or 2107. Separately,
+  idle 30 minutes after one historical request and watch for 2107.
+- **When:** needs an outage; a weekend is fine.
