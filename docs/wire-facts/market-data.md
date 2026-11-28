@@ -226,10 +226,19 @@ Z6, all three types, extended hours), paper TWS, server 223.*
   2026-11-21 15:00 to 15:02 UTC (RTH) paged to `start` with no ticks in the range. A request
   ending before TWS's tick history returns no ticks: AAPL trades over 2005-01-03 15:00 to
   15:02 UTC (extended hours) got an empty first page. *Live 2026-11-23, paper TWS.*
+- A quote page holds every tick of its latest second even when that second holds more than
+  the count asked for, plus one tick of the second before it, so it always spans two seconds.
+  AAPL quotes ending 2026-11-25 15:00:10 UTC (RTH): with 1 and with 10 ticks asked, midpoint
+  pages held 13 ticks of 15:00:09 and 1 of 15:00:08, and bid/ask pages held 41 and 1; with
+  100, midpoint held 13, 111 and 1 tick of 15:00:09, :08 and :07, and bid/ask 41, 192 and 1.
+  `between(15:00:00, 15:00:10)` returned the same 463 midpoints and 821 bid/asks, the same
+  per second, with 1-, 10- and 1000-tick pages, all `ReachedStart`. *Live 2026-11-28 Sat,
+  paper Gateway, server 226; #1262.*
 - Settles the paging rules of `HistoricalTicksBuilder::between` and `latest`, and when they
-  report `PagingStop::ReachedStart` or `PagingStop::EmptyPage`.
-- **Not probed:** stock bid/ask pages, `IgnoreSize::Yes` pages, whether the single tick is the
-  first or the last of its second.
+  report `PagingStop::ReachedStart` or `PagingStop::EmptyPage`. A quote page whose ticks all
+  fall in one second can only be a single tick, as at the start of TWS's history.
+- **Not probed:** `IgnoreSize::Yes` pages, trade pages smaller than one second's trades,
+  whether the single tick is the first or the last of its second.
 
 ### Size fields are always sent
 
