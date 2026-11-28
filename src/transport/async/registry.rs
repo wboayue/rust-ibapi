@@ -318,6 +318,7 @@ impl SharedReplySkip {
                 skip = ReplySkip {
                     end: Some(end),
                     remaining: cursor.skip_through.saturating_sub(dispatched),
+                    reply: self.skip.reply,
                 };
             }
         }
@@ -468,7 +469,7 @@ impl SharedChannels {
             return Err(Error::ConnectionReset);
         }
         std::mem::forget(pending);
-        Ok((receiver, counts.subscribe(message_type, account), skip))
+        Ok((receiver, counts.subscribe(message_type, account, skip.skip.reply), skip))
     }
 
     /// Uncounts `ticket`'s subscription; runs `write` (the cancel) only when
@@ -480,16 +481,25 @@ impl SharedChannels {
         write: impl FnOnce() -> F,
     ) -> Result<(), Error> {
         let mut counts = self.counts_for(ticket.message_type).lock().await;
-        if lock(&self.replies).resetting || !counts.unsubscribe(ticket) {
+        let resetting = {
+            let mut replies = lock(&self.replies);
+            replies.unanswered.abandon(ticket);
+            replies.resetting
+        };
+        if resetting || !counts.unsubscribe(ticket) {
             return Ok(());
         }
         write().await
     }
 
-    /// Retires one outstanding reply of `request`, which TWS refused and does
-    /// not send; see [`UnansweredReplies::refused`].
-    pub(super) fn refused(&self, request: OutgoingMessages) {
-        lock(&self.replies).unanswered.refused(request);
+    /// Delivers `item()`, a request-less refusal of `request`, to its channel
+    /// and retires the replies it refuses (see [`UnansweredReplies::refused`]),
+    /// under one lock: a subscription made meanwhile neither gets the refusal
+    /// nor loses its reply to it.
+    pub(super) fn refuse(&self, request: OutgoingMessages, item: impl Fn() -> RoutedItem) {
+        let mut replies = lock(&self.replies);
+        self.send_to_request(request, item);
+        replies.unanswered.refused(request);
     }
 
     fn channels(&self) -> RwLockReadGuard<'_, HashMap<OutgoingMessages, SharedChannel>> {

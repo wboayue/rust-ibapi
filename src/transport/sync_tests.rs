@@ -1103,6 +1103,7 @@ fn cancel_shared_subscription_writes_through() -> Result<(), Error> {
     let ticket = SharedTicket {
         message_type: OutgoingMessages::RequestCurrentTime,
         generation: 0,
+        reply: None,
     };
     mb.cancel_shared_subscription(ticket, Some(b"cancel-bytes"))?;
 
@@ -2150,16 +2151,19 @@ fn cancelled_positions_request_stays_counted() -> Result<(), Error> {
     Ok(())
 }
 
-/// TWS answers a positions request it cannot serve during an outage with one request-less
-/// 2151 and then nothing (no `PositionEnd` in 1554 s). Each 2151 retires one outstanding
-/// positions reply, so a request made after it reads the first `PositionEnd` that arrives
-/// instead of waiting for a reply that never comes.
+/// A request-less 2151 retires one outstanding positions reply even when no subscription still
+/// waits for it: the first request here was cancelled, so the first 2151 ends only the second
+/// and retires one reply, and the second 2151 retires the other. A request made after them
+/// reads the first `PositionEnd` that arrives instead of waiting for a reply that never comes.
 #[test]
 fn positions_unavailable_retires_one_outstanding_reply() -> Result<(), Error> {
     use crate::messages::{IncomingMessages as M, POSITIONS_UNAVAILABLE_CODE};
     let (stream, bus) = make_bus();
+    let mb: &dyn MessageBus = bus.as_ref();
 
-    let _first = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
+    let cancelled = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
+    mb.cancel_shared_subscription(cancelled.shared.expect("a shared subscription carries its ticket"), None)?;
+    drop(cancelled);
     let _second = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
     let mut counts = Vec::new();
     for _ in 0..2 {
@@ -2172,6 +2176,35 @@ fn positions_unavailable_retires_one_outstanding_reply() -> Result<(), Error> {
     bus.dispatch()?;
 
     assert_eq!(counts, [1, 0]);
+    let message = after.next_timeout(TICK).expect("request after the 2151 passed over its reply")?;
+    assert_eq!(message.message_type(), M::PositionEnd);
+    Ok(())
+}
+
+/// One request-less 2151 ends every positions request still waiting for its `PositionEnd`
+/// (#1359), so it retires one outstanding reply for each request it ends. A request made after
+/// it reads the next `PositionEnd` even when TWS sends a single 2151 for several requests.
+#[test]
+fn one_positions_unavailable_retires_every_waiting_request() -> Result<(), Error> {
+    use crate::messages::{IncomingMessages as M, POSITIONS_UNAVAILABLE_CODE};
+    let (stream, bus) = make_bus();
+
+    let first = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
+    let second = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
+    stream.push_inbound(error_frame(-1, POSITIONS_UNAVAILABLE_CODE, POSITIONS_UNAVAILABLE_MSG));
+    bus.dispatch()?;
+    let count = unanswered(&bus, M::PositionEnd);
+    let after = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
+    stream.push_inbound(position_end_frame());
+    bus.dispatch()?;
+
+    assert_eq!(count, 0, "a reply of an ended request still counted");
+    for waiting in [&first, &second] {
+        assert!(
+            matches!(waiting.try_next_routed(), Some(RoutedItem::Notice(notice)) if notice.code == POSITIONS_UNAVAILABLE_CODE),
+            "a waiting request missed the 2151"
+        );
+    }
     let message = after.next_timeout(TICK).expect("request after the 2151 passed over its reply")?;
     assert_eq!(message.message_type(), M::PositionEnd);
     Ok(())

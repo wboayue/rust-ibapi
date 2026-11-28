@@ -163,8 +163,9 @@ impl SharedChannels {
     }
 
     // Registers `sender` for every response type of `request`, counting the
-    // request as unanswered. Panics if `request` has no mapping.
-    fn add(&self, request: OutgoingMessages, sender: Sender<RoutedItem>, lease: LeaseRef, account_live: bool) -> Result<(), Error> {
+    // request as unanswered, and returns its entry in `UnansweredReplies`.
+    // Panics if `request` has no mapping.
+    fn add(&self, request: OutgoingMessages, sender: Sender<RoutedItem>, lease: LeaseRef, account_live: bool) -> Result<Option<u64>, Error> {
         let responses = shared_channel_configuration::response_types(request)
             .unwrap_or_else(|| panic!("unsupported request message {request:?}. check mapping in messages::shared_channel_configuration"));
         let mut subscribers = self.subscribers();
@@ -177,7 +178,7 @@ impl SharedChannels {
             lease,
             skip,
         });
-        Ok(())
+        Ok(skip.reply)
     }
 
     // Removes the subscription holding `lease`, if still registered.
@@ -210,13 +211,13 @@ impl SharedChannels {
         let mut counts = lock(self.counts_for(message_type));
         counts.check_account_updates(account)?;
         let live = account.is_some_and(|account| counts.is_account_updates_live(account));
-        self.add(message_type, sender, lease.clone(), live)?;
+        let reply = self.add(message_type, sender, lease.clone(), live)?;
         if let Err(e) = write(live) {
             self.remove(&lease);
             self.subscribers().unanswered.withdraw(message_type);
             return Err(e);
         }
-        Ok(counts.subscribe(message_type, account))
+        Ok(counts.subscribe(message_type, account, reply))
     }
 
     // Uncounts `ticket`'s subscription; runs `write` (the cancel) only when
@@ -224,16 +225,23 @@ impl SharedChannels {
     // TWS still sends it after the cancel.
     fn unsubscribe(&self, ticket: SharedTicket, write: impl FnOnce() -> Result<(), Error>) -> Result<(), Error> {
         let mut counts = lock(self.counts_for(ticket.message_type));
+        self.subscribers().unanswered.abandon(ticket);
         if !counts.unsubscribe(ticket) {
             return Ok(());
         }
         write()
     }
 
-    // Retires one outstanding reply of `request`, which TWS refused and does
-    // not send; see `UnansweredReplies::refused`.
-    fn refused(&self, request: OutgoingMessages) {
-        self.subscribers().unanswered.refused(request);
+    // Delivers `item()`, a request-less refusal of `request`, to every live
+    // subscription of `request` and retires the replies it refuses (see
+    // `UnansweredReplies::refused`), under one lock: a subscription made
+    // meanwhile neither gets the refusal nor loses its reply to it.
+    fn refuse<I: Fn() -> RoutedItem>(&self, request: OutgoingMessages, item: I) {
+        let mut subscribers = self.subscribers();
+        subscribers
+            .live
+            .retain(|subscriber| subscriber.request != request || subscriber.deliver(item()));
+        subscribers.unanswered.refused(request);
     }
 
     // Every live shared subscription has just been failed: start a new
@@ -299,11 +307,6 @@ impl SharedChannels {
             let _ = subscriber.sender.send(message_fn());
         }
         subscribers.live.clear();
-    }
-
-    // Deliver `item()` to every live subscription of `request`.
-    fn send_to_request<I: Fn() -> RoutedItem>(&self, request: OutgoingMessages, item: I) {
-        self.send_to(|subscriber| subscriber.request == request, item);
     }
 
     // Fail in-flight one-shot requests fast by delivering an error to the
@@ -767,9 +770,8 @@ impl<S: Stream> TcpMessageBus<S> {
             }
             ErrorDisposition::NoticeAndPositions(notice) => {
                 notice.log();
-                self.shared_channels.refused(OutgoingMessages::RequestPositions);
                 self.shared_channels
-                    .send_to_request(OutgoingMessages::RequestPositions, || RoutedItem::Notice(notice.clone()));
+                    .refuse(OutgoingMessages::RequestPositions, || RoutedItem::Notice(notice.clone()));
                 self.connection.notice_broadcaster.broadcast(notice);
             }
             ErrorDisposition::Route(id, item) => {

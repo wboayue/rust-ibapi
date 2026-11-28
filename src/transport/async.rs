@@ -983,9 +983,8 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
             }
             ErrorDisposition::NoticeAndPositions(notice) => {
                 notice.log();
-                self.shared_channels.refused(OutgoingMessages::RequestPositions);
                 self.shared_channels
-                    .send_to_request(OutgoingMessages::RequestPositions, || RoutedItem::Notice(notice.clone()));
+                    .refuse(OutgoingMessages::RequestPositions, || RoutedItem::Notice(notice.clone()));
                 self.connection.notice_broadcaster.broadcast(notice);
             }
             ErrorDisposition::Route(id, item) => {
