@@ -103,7 +103,6 @@ Positions, PnL and account updates by model. End-marker behavior for account str
 
 - `reqAccountUpdates` resumed on the same subscription 2.1 s before the 1102, positions 2.2 s
   before it, account summary 0.1 s after it.
-- A `reqPositions` sent after the 1100 never ended: one global 2151 "Positions info is not
-  available yet." and nothing more in 1554 s and 348 s, through the restore; see
-  [Requests held during an internet outage](protocol.md#requests-held-during-an-internet-outage).
+- A `reqPositions` sent after the 1100: see
+  [A positions request during an internet outage gets 2151, then nothing](#a-positions-request-during-an-internet-outage-gets-2151-then-nothing).
 - **Not probed:** model variants; a positions change during the outage.

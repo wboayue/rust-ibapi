@@ -277,21 +277,12 @@ four API clients connected; #1300.*
   (waits up to 146 s). Each reply ended at the minute the request was sent.
 - `reqOpenOrders` sent 65 s in (after the 1100) was answered 82.6 s later. Before TWS noticed the
   outage it was answered at once.
-- `reqPositions` sent 65 s in drew 2151 "Positions info is not available yet." with request id
-  -1 and then nothing, also after the restore (open 323 s). Sent 0.1 s after the network
-  returned, it got 4 positions and `PositionEnd` where other requests got 11 to 14.
-- 2026-11-26, requests sent 1 s after the 1100: `reqPositions` drew one 2151 with request id -1
-  and nothing more in 1554 s and 348 s, through the restore; `reqOpenOrders` was held 1196.9 s
-  and 103.2 s; contract details were answered 0.1 s after the 1102; completed orders were
-  answered once; historical bar requests 0.3 to 0.6 s after the 1102. `positions()` documents
-  the bound a caller needs.
-
-  ```text
-  12:01:43.831 code=2151 "Positions info is not available yet." (request id -1)
-  ```
-
-- **Not probed:** whether a positions request sent after the 1102 completes on a client whose
-  earlier request got 2151.
+- `reqPositions` sent during the outage: see
+  [A positions request during an internet outage gets 2151, then nothing](accounts.md#a-positions-request-during-an-internet-outage-gets-2151-then-nothing).
+- 2026-11-26, requests sent 1 s after the 1100: `reqOpenOrders` was held 1196.9 s and 103.2 s;
+  contract details were answered 0.1 s after the 1102; completed orders were answered once;
+  historical bar requests 0.3 to 0.6 s after the 1102.
+- **Not probed:** the positions items are listed in the accounts entry linked above.
 
 ### TWS restart and reconnect
 
