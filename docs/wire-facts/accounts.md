@@ -77,10 +77,35 @@ Positions, PnL and account updates by model. End-marker behavior for account str
 - `positions()` ends a subscription that is still waiting for its `PositionEnd` on a 2151, with
   `Err(Error::Notice)`. A subscription that already has its `PositionEnd` yields the 2151 as a
   `Notice` and stays open (`PositionUpdate::notice_fails_initial_batch`).
+- Each request-less 2151 retires one outstanding positions reply in the client's count, since
+  TWS sent nothing more for the request it answered (`UnansweredReplies::refused`).
 - **Not probed:** two positions requests pending at once (one 2151 or one each), including one
   still mid-dump when a newer request draws the 2151, which `positions()` also ends; whether a
-  request sent after the 1102 completes on a client whose earlier request got 2151;
-  `positions_multi` (which has a request id) during an outage.
+  `PositionEnd` for a request that drew 2151 can still arrive later than the 1554 s watched
+  (ASSUMED that none does; probe: `positions_cancel_and_outage --outage`); whether a request
+  sent after the 1102 completes on a client whose earlier request got 2151; `positions_multi`
+  (which has a request id) during an outage.
+
+### `cancelPositions` does not stop the reply it cancels
+
+*Live 2026-11-28 15:56-15:58 UTC weekend, paper TWS, server 223, one client, 4 open positions;
+two runs; #1312.*
+
+- `reqPositions`, then `cancelPositions` written 95 microseconds (first run) and 149 (second run) after
+  it: all 5 frames of the reply, 4 `Position` and `PositionEnd`, arrived after the cancel. A
+  baseline request on the same client got its 4 positions and `PositionEnd` within 1 ms.
+- A `reqPositions` written right after the cancel got 5 frames within 1 ms and ended. A client
+  that had uncounted the cancelled request handed it the cancelled request's 5 frames, and its
+  own 5 then arrived with no subscription to read them:
+
+  ```text
+  15:57:27.690 TRACE ibapi::transport::r#async::registry: no shared subscription for RequestPositions
+  ```
+
+- So a cancelled positions request stays counted until its `PositionEnd` (or a 2151, or a
+  reset), and the next request passes over its reply.
+- **Not probed:** a cancel sent after some `Position` frames arrived; a cancel with a busier
+  account whose reply takes longer than the cancel's round trip; IB Gateway.
 
 ### A second `reqAccountUpdates` for the subscribed account draws no reply unless unsubscribed first
 

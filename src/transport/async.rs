@@ -983,6 +983,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
             }
             ErrorDisposition::NoticeAndPositions(notice) => {
                 notice.log();
+                self.shared_channels.refused(OutgoingMessages::RequestPositions);
                 self.shared_channels
                     .send_to_request(OutgoingMessages::RequestPositions, || RoutedItem::Notice(notice.clone()));
                 self.connection.notice_broadcaster.broadcast(notice);
@@ -1345,7 +1346,7 @@ impl<S: AsyncStream> AsyncMessageBus for AsyncTcpMessageBus<S> {
 
     async fn cancel_shared_subscription(&self, ticket: SharedTicket, message: Option<Vec<u8>>) -> Result<(), Error> {
         self.shared_channels
-            .unsubscribe(ticket, message.is_some(), || async move {
+            .unsubscribe(ticket, || async move {
                 match message {
                     Some(message) => {
                         if ticket.message_type == OutgoingMessages::RequestAccountData {

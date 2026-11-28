@@ -262,15 +262,15 @@ impl SharedCounts {
 /// wire order; decremented under the lock that delivers the end marker, so a
 /// new subscription sees each end marker exactly when the count does.
 ///
-/// A request TWS stops answering is uncounted when its cancel goes out
-/// ([`cancelled`](Self::cancelled)): `reqPositions` sent during a connectivity
-/// loss (1100) never ended, and every later `positions()` would otherwise pass
-/// over its own reply waiting for that one. Requests without a cancel
-/// (`reqOpenOrders`, `reqAllOpenOrders`, `reqCompletedOrders`) stay counted
-/// after their subscription is dropped: replies carry no request id and
-/// `OpenOrder` frames also arrive unsolicited, so uncounting a late reply
-/// would hand it to the next request as its own. If TWS never sends it, later
-/// requests of the kind wait until a session reset.
+/// A request stays counted after its subscription is dropped or cancelled:
+/// replies carry no request id, so uncounting a late reply would hand it to
+/// the next request as its own. TWS still sent the whole reply of a
+/// `reqPositions` whose `cancelPositions` went out 95 microseconds after it,
+/// and `OpenOrder` frames also arrive unsolicited. If TWS never sends the
+/// reply, later requests of the kind wait until a session reset. A positions
+/// reply is retired by its `PositionEnd`, by a request-less 2151, which TWS
+/// sends in place of a reply it will not send ([`refused`](Self::refused)),
+/// or by a session reset; never by a cancel or a drop.
 /// Account dumps can also arrive after the last unsubscribe. A fresh account
 /// subscription is refused until those replies have ended or the session resets.
 #[cfg(any(feature = "sync", feature = "async"))]
@@ -319,12 +319,12 @@ impl UnansweredReplies {
         }
     }
 
-    /// Uncounts cancelled replies that TWS can stop sending. Keep abandoned
-    /// account dumps counted because TWS can still send their end markers.
-    pub(crate) fn cancelled(&mut self, request: OutgoingMessages) {
-        let end = crate::messages::shared_channel_configuration::reply_end(request);
-        if let Some(end) = end.filter(|end| *end != crate::messages::IncomingMessages::AccountDownloadEnd) {
-            self.pending.remove(&end);
+    /// Retires the oldest outstanding reply of `request` without its end
+    /// marker: TWS refused that request and sends nothing more for it. A
+    /// request-less 2151 refuses one positions request.
+    pub(crate) fn refused(&mut self, request: OutgoingMessages) {
+        if let Some(end) = crate::messages::shared_channel_configuration::reply_end(request) {
+            self.answered(end);
         }
     }
 

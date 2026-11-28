@@ -472,24 +472,24 @@ impl SharedChannels {
     }
 
     /// Uncounts `ticket`'s subscription; runs `write` (the cancel) only when
-    /// `SharedCounts::unsubscribe` says so.
-    /// `cancels` says whether `write` sends a cancel. Account dumps can still
-    /// arrive after the last cancel, so their replies stay counted.
+    /// `SharedCounts::unsubscribe` says so. The request's reply stays counted:
+    /// TWS still sends it after the cancel.
     pub(super) async fn unsubscribe<F: Future<Output = Result<(), Error>>>(
         &self,
         ticket: SharedTicket,
-        cancels: bool,
         write: impl FnOnce() -> F,
     ) -> Result<(), Error> {
         let mut counts = self.counts_for(ticket.message_type).lock().await;
         if lock(&self.replies).resetting || !counts.unsubscribe(ticket) {
             return Ok(());
         }
-        write().await?;
-        if cancels {
-            lock(&self.replies).unanswered.cancelled(ticket.message_type);
-        }
-        Ok(())
+        write().await
+    }
+
+    /// Retires one outstanding reply of `request`, which TWS refused and does
+    /// not send; see [`UnansweredReplies::refused`].
+    pub(super) fn refused(&self, request: OutgoingMessages) {
+        lock(&self.replies).unanswered.refused(request);
     }
 
     fn channels(&self) -> RwLockReadGuard<'_, HashMap<OutgoingMessages, SharedChannel>> {

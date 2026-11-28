@@ -255,8 +255,10 @@ second client with 1, other clients' orders resting too.*
   #1299, `reqCompletedOrders` got nothing in 10 s, three times, and 8 orders once after the
   restart.
 - **Not probed:** whether a busier account ever interleaves two replies, an unsolicited
-  `OpenOrderEnd` while a request is outstanding; whether `cancelPositions` sent mid-dump
-  suppresses the `PositionEnd`; whether a held `reqOpenOrders` reply arrives before or after
+  `OpenOrderEnd` while a request is outstanding; a `cancelPositions` sent mid-dump (one sent
+  before the first frame does not stop the reply: see
+  [accounts.md](accounts.md#cancelpositions-does-not-stop-the-reply-it-cancels)); whether a held
+  `reqOpenOrders` reply arrives before or after
   the reply to one sent later. `reqAutoOpenOrders`: see
   [`auto_open_orders` draws no reply](#auto_open_orders-draws-no-reply).
 

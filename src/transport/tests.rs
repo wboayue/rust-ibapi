@@ -142,8 +142,10 @@ fn unanswered_replies_count_by_end_marker() {
 
     unanswered.add(OutgoingMessages::RequestPositions);
     unanswered.add(OutgoingMessages::RequestPositions);
-    unanswered.cancelled(OutgoingMessages::RequestPositions);
-    assert_eq!(unanswered.pending(M::PositionEnd), 0, "a cancel kept a count");
+    unanswered.refused(OutgoingMessages::RequestPositions);
+    assert_eq!(unanswered.pending(M::PositionEnd), 1, "a refusal retires one reply");
+    unanswered.refused(OutgoingMessages::RequestPositions);
+    assert_eq!(unanswered.pending(M::PositionEnd), 0, "a refusal kept a count");
     unanswered.add(OutgoingMessages::RequestAccountData);
     assert_eq!(unanswered.pending(M::AccountDownloadEnd), 1, "account updates are counted");
 

@@ -1422,7 +1422,7 @@ fn account_updates_reopen_during_last_cancel_refuses_abandoned_reply() -> Result
         let (closing, close_started) = std::sync::mpsc::channel();
         let (finish_close, can_close) = std::sync::mpsc::channel();
         let cancel = scope.spawn(move || {
-            channels.unsubscribe(ticket, true, || {
+            channels.unsubscribe(ticket, || {
                 closing.send(()).unwrap();
                 can_close.recv_timeout(deadline).unwrap();
                 Ok(())
@@ -2114,24 +2114,65 @@ fn reset_forgets_unanswered_replies() -> Result<(), Error> {
     Ok(())
 }
 
-/// TWS never ended a `reqPositions` sent during a connectivity loss. The
-/// cancel written when its last subscription ends uncounts it, so the next
-/// `positions()` reads its own reply instead of passing over it.
+/// A `cancelPositions` written right after `reqPositions` does not stop the reply: live, all
+/// four positions and the `PositionEnd` arrived after it. The cancelled request stays counted,
+/// so a request written next passes over that reply and reads its own.
 #[test]
-fn positions_cancel_uncounts_an_unanswered_request() -> Result<(), Error> {
+fn cancelled_positions_request_stays_counted() -> Result<(), Error> {
     use crate::messages::IncomingMessages as M;
+    let ReplyFrames { data, end, .. } = reply_frames()
+        .into_iter()
+        .find(|frames| frames.request == OutgoingMessages::RequestPositions)
+        .expect("positions frames");
     let (stream, bus) = make_bus();
     let mb: &dyn MessageBus = bus.as_ref();
 
-    let unanswered = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
-    let ticket = unanswered.shared.expect("a shared subscription carries its ticket");
-    mb.cancel_shared_subscription(ticket, Some(b"cancel-positions"))?;
-    drop(unanswered);
+    let cancelled = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
+    let ticket = cancelled.shared.expect("a shared subscription carries its ticket");
+    mb.cancel_shared_subscription(ticket, Some(&positions_cancel()))?;
+    drop(cancelled);
     let after = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
-    stream.push_inbound(binary_proto(M::PositionEnd as i32, &crate::proto::PositionEnd {}));
+    for frame in [&data.1, &end.1] {
+        stream.push_inbound(frame.clone());
+        bus.dispatch()?;
+    }
+    assert!(after.try_next_routed().is_none(), "read the cancelled request's reply");
+    for frame in [&data.1, &end.1] {
+        stream.push_inbound(frame.clone());
+        bus.dispatch()?;
+    }
+
+    let first = after.next_timeout(TICK).expect("own position missing")?;
+    let second = after.next_timeout(TICK).expect("own end missing")?;
+    assert_eq!(first.message_type(), M::Position);
+    assert_eq!(second.message_type(), M::PositionEnd);
+    assert_eq!(unanswered(&bus, M::PositionEnd), 0, "both replies answered");
+    Ok(())
+}
+
+/// TWS answers a positions request it cannot serve during an outage with one request-less
+/// 2151 and then nothing (no `PositionEnd` in 1554 s). Each 2151 retires one outstanding
+/// positions reply, so a request made after it reads the first `PositionEnd` that arrives
+/// instead of waiting for a reply that never comes.
+#[test]
+fn positions_unavailable_retires_one_outstanding_reply() -> Result<(), Error> {
+    use crate::messages::{IncomingMessages as M, POSITIONS_UNAVAILABLE_CODE};
+    let (stream, bus) = make_bus();
+
+    let _first = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
+    let _second = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
+    let mut counts = Vec::new();
+    for _ in 0..2 {
+        stream.push_inbound(error_frame(-1, POSITIONS_UNAVAILABLE_CODE, POSITIONS_UNAVAILABLE_MSG));
+        bus.dispatch()?;
+        counts.push(unanswered(&bus, M::PositionEnd));
+    }
+    let after = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
+    stream.push_inbound(position_end_frame());
     bus.dispatch()?;
 
-    let message = after.next_timeout(TICK).expect("request after the cancel passed over its reply")?;
+    assert_eq!(counts, [1, 0]);
+    let message = after.next_timeout(TICK).expect("request after the 2151 passed over its reply")?;
     assert_eq!(message.message_type(), M::PositionEnd);
     Ok(())
 }
@@ -2160,6 +2201,11 @@ fn ending_without_a_cancel_keeps_the_request_counted() -> Result<(), Error> {
     let message = after.next_timeout(TICK).expect("own reply missing")?;
     assert_eq!(message.message_type(), M::OpenOrderEnd);
     Ok(())
+}
+
+/// Replies of `end` still counted as outstanding.
+fn unanswered<S: Stream>(bus: &TcpMessageBus<S>, end: IncomingMessages) -> usize {
+    bus.shared_channels.subscribers.lock().unwrap().unanswered.pending(end)
 }
 
 /// The registered shared subscriptions matching `predicate`.

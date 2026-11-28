@@ -220,19 +220,20 @@ impl SharedChannels {
     }
 
     // Uncounts `ticket`'s subscription; runs `write` (the cancel) only when
-    // `SharedCounts::unsubscribe` says so.
-    // `cancels` says whether `write` sends a cancel. Account dumps can still
-    // arrive after the last cancel, so their replies stay counted.
-    fn unsubscribe(&self, ticket: SharedTicket, cancels: bool, write: impl FnOnce() -> Result<(), Error>) -> Result<(), Error> {
+    // `SharedCounts::unsubscribe` says so. The request's reply stays counted:
+    // TWS still sends it after the cancel.
+    fn unsubscribe(&self, ticket: SharedTicket, write: impl FnOnce() -> Result<(), Error>) -> Result<(), Error> {
         let mut counts = lock(self.counts_for(ticket.message_type));
         if !counts.unsubscribe(ticket) {
             return Ok(());
         }
-        write()?;
-        if cancels {
-            self.subscribers().unanswered.cancelled(ticket.message_type);
-        }
-        Ok(())
+        write()
+    }
+
+    // Retires one outstanding reply of `request`, which TWS refused and does
+    // not send; see `UnansweredReplies::refused`.
+    fn refused(&self, request: OutgoingMessages) {
+        self.subscribers().unanswered.refused(request);
     }
 
     // Every live shared subscription has just been failed: start a new
@@ -766,6 +767,7 @@ impl<S: Stream> TcpMessageBus<S> {
             }
             ErrorDisposition::NoticeAndPositions(notice) => {
                 notice.log();
+                self.shared_channels.refused(OutgoingMessages::RequestPositions);
                 self.shared_channels
                     .send_to_request(OutgoingMessages::RequestPositions, || RoutedItem::Notice(notice.clone()));
                 self.connection.notice_broadcaster.broadcast(notice);
@@ -1187,7 +1189,7 @@ impl<S: Stream> MessageBus for TcpMessageBus<S> {
     }
 
     fn cancel_shared_subscription(&self, ticket: SharedTicket, message: Option<&[u8]>) -> Result<(), Error> {
-        self.shared_channels.unsubscribe(ticket, message.is_some(), || {
+        self.shared_channels.unsubscribe(ticket, || {
             let Some(message) = message else {
                 return Ok(());
             };

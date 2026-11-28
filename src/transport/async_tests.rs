@@ -1216,22 +1216,60 @@ async fn reset_forgets_unanswered_replies() {
     assert_eq!(next_message(&mut after).await.message_type(), M::OpenOrderEnd);
 }
 
-/// TWS never ended a `reqPositions` sent during a connectivity loss. The
-/// cancel written when its last subscription ends uncounts it, so the next
-/// `positions()` reads its own reply instead of passing over it.
+/// A `cancelPositions` written right after `reqPositions` does not stop the reply: live, all
+/// four positions and the `PositionEnd` arrived after it. The cancelled request stays counted,
+/// so a request written next passes over that reply and reads its own.
 #[tokio::test]
-async fn positions_cancel_uncounts_an_unanswered_request() {
+async fn cancelled_positions_request_stays_counted() {
     use crate::messages::IncomingMessages as M;
+    let ReplyFrames { data, end, .. } = reply_frames()
+        .into_iter()
+        .find(|frames| frames.request == OutgoingMessages::RequestPositions)
+        .expect("positions frames");
     let (stream, bus) = make_bus();
 
-    let unanswered = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
-    let ticket = unanswered.shared_ticket().expect("a shared subscription carries its ticket");
-    bus.cancel_shared_subscription(ticket, Some(b"cancel-positions".to_vec())).await.unwrap();
-    drop(unanswered);
+    let cancelled = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    let ticket = cancelled.shared_ticket().expect("a shared subscription carries its ticket");
+    bus.cancel_shared_subscription(ticket, Some(positions_cancel())).await.unwrap();
+    drop(cancelled);
     let mut after = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
-    stream.push_inbound(binary_proto(M::PositionEnd as i32, &crate::proto::PositionEnd {}));
+    for frame in [&data.1, &end.1] {
+        stream.push_inbound(frame.clone());
+        bus.read_and_route_message().await.unwrap();
+    }
+    assert!(after.try_next_routed().is_none(), "read the cancelled request's reply");
+    for frame in [&data.1, &end.1] {
+        stream.push_inbound(frame.clone());
+        bus.read_and_route_message().await.unwrap();
+    }
+
+    assert_eq!(next_message(&mut after).await.message_type(), M::Position);
+    assert_eq!(next_message(&mut after).await.message_type(), M::PositionEnd);
+    assert_eq!(bus.shared_channels.unanswered(M::PositionEnd), 0, "both replies answered");
+}
+
+/// TWS answers a positions request it cannot serve during an outage with one request-less
+/// 2151 and then nothing (no `PositionEnd` in 1554 s). Each 2151 retires one outstanding
+/// positions reply, so a request made after it reads the first `PositionEnd` that arrives
+/// instead of waiting for a reply that never comes.
+#[tokio::test]
+async fn positions_unavailable_retires_one_outstanding_reply() {
+    use crate::messages::{IncomingMessages as M, POSITIONS_UNAVAILABLE_CODE};
+    let (stream, bus) = make_bus();
+
+    let _first = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    let _second = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    let mut counts = Vec::new();
+    for _ in 0..2 {
+        stream.push_inbound(error_frame(-1, POSITIONS_UNAVAILABLE_CODE, POSITIONS_UNAVAILABLE_MSG));
+        bus.read_and_route_message().await.unwrap();
+        counts.push(bus.shared_channels.unanswered(M::PositionEnd));
+    }
+    let mut after = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    stream.push_inbound(position_end_frame());
     bus.read_and_route_message().await.unwrap();
 
+    assert_eq!(counts, [1, 0]);
     assert_eq!(next_message(&mut after).await.message_type(), M::PositionEnd);
 }
 
@@ -1465,7 +1503,7 @@ async fn account_updates_reopen_during_last_cancel_refuses_abandoned_reply() {
         .unwrap();
     let ticket = original.shared_ticket().expect("account updates use the shared channel");
     let (finish_close, can_close) = tokio::sync::oneshot::channel();
-    let mut cancel = std::pin::pin!(bus.shared_channels.unsubscribe(ticket, true, || async {
+    let mut cancel = std::pin::pin!(bus.shared_channels.unsubscribe(ticket, || async {
         can_close.await.unwrap();
         Ok(())
     }));
@@ -1739,7 +1777,11 @@ async fn dropped_positions_cancel_completes_exactly_once() {
         .collect();
     assert_eq!(kinds, expected.map(Some));
     assert_eq!(accepted.flushed, 3);
-    assert_eq!(bus.shared_channels.unanswered(IncomingMessages::PositionEnd), 1);
+    assert_eq!(
+        bus.shared_channels.unanswered(IncomingMessages::PositionEnd),
+        2,
+        "the cancelled request's reply stays counted ahead of the replacement's"
+    );
 }
 
 #[tokio::test]
