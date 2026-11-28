@@ -56,7 +56,9 @@ pub(crate) struct MessageBusStub {
     /// Requests still to be answered with [`Error::ConnectionReset`] before the
     /// configured responses are served. See [`MessageBusStub::with_connection_resets`].
     connection_resets: AtomicUsize,
-    fail_request_send: AtomicBool,
+    /// Request sends still to fail with [`Error::ConnectionReset`]; see
+    /// [`MessageBusStub::fail_next_request_sends`].
+    failing_request_sends: AtomicUsize,
     #[cfg(feature = "async")]
     request_send_stall: Mutex<Option<RequestSendStall>>,
     /// What `session_generation` reports; see [`MessageBusStub::start_new_session`].
@@ -79,6 +81,10 @@ pub(crate) struct MessageBusStub {
     keep_open: AtomicBool,
     /// How long `wait_connected` takes, unless its deadline comes first. See [`MessageBusStub::with_reconnect_delay`].
     reconnect_delay: Duration,
+    /// Every `sleep` asked of the bus, in order; none of them waits. See [`MessageBusStub::sleeps`].
+    sleeps: Mutex<Vec<Duration>>,
+    /// Set by the bus's shutdown request; `sleep` then returns [`Error::Shutdown`].
+    shutdown_requested: AtomicBool,
     /// `wait_connected` reports the reconnect gave up. See [`MessageBusStub::with_failed_reconnect`].
     reconnect_fails: bool,
     /// What `send_message` does after recording the message. See [`MessageBusStub::with_failing_sends`].
@@ -119,11 +125,21 @@ impl MessageBusStub {
     }
 
     pub(crate) fn fail_next_request_send(&self) {
-        self.fail_request_send.store(true, Ordering::Relaxed);
+        self.fail_next_request_sends(1);
+    }
+
+    /// Fail the next `count` request sends with [`Error::ConnectionReset`], each after
+    /// recording its message.
+    pub(crate) fn fail_next_request_sends(&self, count: usize) {
+        self.failing_request_sends.store(count, Ordering::Relaxed);
     }
 
     fn check_request_send(&self, message: &[u8]) -> Result<(), Error> {
-        if self.fail_request_send.swap(false, Ordering::Relaxed) {
+        if self
+            .failing_request_sends
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .is_ok()
+        {
             self.request_messages.write().unwrap().push(message.to_vec());
             return Err(Error::ConnectionReset);
         }
@@ -134,6 +150,19 @@ impl MessageBusStub {
     /// to an earlier session.
     pub(crate) fn start_new_session(&self) {
         self.session_generation.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The durations `sleep` was asked for, in order.
+    pub(crate) fn sleeps(&self) -> Vec<Duration> {
+        self.sleeps.lock().unwrap().clone()
+    }
+
+    fn record_sleep(&self, duration: Duration) -> Result<(), Error> {
+        self.sleeps.lock().unwrap().push(duration);
+        if self.shutdown_requested.load(Ordering::Relaxed) {
+            return Err(Error::Shutdown);
+        }
+        Ok(())
     }
 }
 
@@ -147,7 +176,7 @@ impl Default for MessageBusStub {
             #[cfg(feature = "async")]
             executions_requests: RwLock::new(vec![]),
             connection_resets: AtomicUsize::new(0),
-            fail_request_send: AtomicBool::new(false),
+            failing_request_sends: AtomicUsize::new(0),
             #[cfg(feature = "async")]
             request_send_stall: Mutex::default(),
             session_generation: AtomicU64::new(0),
@@ -159,6 +188,8 @@ impl Default for MessageBusStub {
             status_senders: Mutex::default(),
             keep_open: AtomicBool::new(false),
             reconnect_delay: Duration::ZERO,
+            sleeps: Mutex::default(),
+            shutdown_requested: AtomicBool::new(false),
             reconnect_fails: false,
             send_mode: SendMode::Succeed,
             #[cfg(feature = "sync")]
@@ -482,7 +513,9 @@ impl MessageBus for MessageBusStub {
         crate::subscriptions::notice_stream::sync_impl::NoticeStream::new(receiver)
     }
 
-    fn ensure_shutdown(&self) {}
+    fn ensure_shutdown(&self) {
+        self.shutdown_requested.store(true, Ordering::Relaxed);
+    }
 
     fn wait_connected(&self, deadline: Option<std::time::Instant>) -> Result<(), Error> {
         if !self.reconnect_delay.is_zero() {
@@ -494,6 +527,10 @@ impl MessageBus for MessageBusStub {
             std::thread::sleep(self.reconnect_delay);
         }
         self.reconnect_outcome()
+    }
+
+    fn sleep(&self, duration: Duration) -> Result<(), Error> {
+        self.record_sleep(duration)
     }
 
     fn is_connected(&self) -> bool {
@@ -662,7 +699,7 @@ impl AsyncMessageBus for MessageBusStub {
     }
 
     fn request_shutdown_sync(&self) {
-        // No-op for test stub
+        self.shutdown_requested.store(true, Ordering::Relaxed);
     }
 
     async fn wait_connected(&self, deadline: Option<tokio::time::Instant>) -> Result<(), Error> {
@@ -677,6 +714,10 @@ impl AsyncMessageBus for MessageBusStub {
             tokio::time::sleep_until(reconnected).await;
         }
         self.reconnect_outcome()
+    }
+
+    async fn sleep(&self, duration: Duration) -> Result<(), Error> {
+        self.record_sleep(duration)
     }
 
     fn is_connected(&self) -> bool {

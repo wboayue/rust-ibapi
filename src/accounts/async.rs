@@ -2,7 +2,7 @@
 
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use time::OffsetDateTime;
@@ -13,6 +13,7 @@ use crate::client::SubscriptionBuilderExt;
 use crate::common::request_helpers::{self, empty_on_end_of_stream, expect_proto};
 use crate::messages::{resubscribed_notice, OutgoingMessages};
 use crate::subscriptions::Subscription;
+use crate::transport::common::{lock, FibonacciBackoff};
 use crate::{Client, Error};
 
 use super::common::snapshots::SnapshotBuilder;
@@ -298,6 +299,10 @@ impl Client {
     /// A broadcast lag notice, a failed reconnect, or another request error ends the stream
     /// after yielding the error. See [`cancel`](AccountSummarySnapshotsResubscribing::cancel)
     /// for the terminal items from explicit cancellation.
+    ///
+    /// The request sent after a reconnect goes at once. If another reset loses it, each retry
+    /// first waits out the transport reconnect's next delay: 1, 2, 3, 5 seconds and so on, up
+    /// to 30. A client shutdown ends that wait, and the stream after yielding [`Error::Shutdown`].
     ///
     /// The stream borrows the client. To move it into a spawned task, open it from an
     /// `Arc<Client>` with [`AccountSummarySnapshotsResubscribing::subscribe`].
@@ -795,6 +800,8 @@ pub struct AccountSummarySnapshotsResubscribing<C> {
     reconnecting: bool,
     reconnect_cancelled: Arc<AtomicBool>,
     reopen: Mutex<Option<JoinHandle<Result<AccountSummarySnapshots, Error>>>>,
+    /// Set once a reopen is lost to a reset; each later reopen waits out its next delay.
+    reopen_backoff: Option<FibonacciBackoff>,
 }
 
 impl<C> std::fmt::Debug for AccountSummarySnapshotsResubscribing<C> {
@@ -859,6 +866,7 @@ impl<C: Deref<Target = Client>> AccountSummarySnapshotsResubscribing<C> {
             reconnecting: false,
             reconnect_cancelled: Arc::default(),
             reopen: Mutex::default(),
+            reopen_backoff: None,
         })
     }
 
@@ -871,7 +879,7 @@ impl<C: Deref<Target = Client>> AccountSummarySnapshotsResubscribing<C> {
             snapshots.cancel().await;
         } else if self.reconnecting {
             self.reconnect_cancelled.store(true, Ordering::Relaxed);
-            let reopen = self.reopen.lock().unwrap().take();
+            let reopen = lock(&self.reopen).take();
             drop(reopen);
         }
     }
@@ -908,33 +916,41 @@ impl<C: Deref<Target = Client>> AccountSummarySnapshotsResubscribing<C> {
     /// Waits for the reconnect and requests the summary again. Returns the gap notice, or the
     /// error that ends the stream.
     async fn resubscribe(&mut self) -> Error {
-        let reopen = self.reopen.get_mut().unwrap();
+        let reopen = self.reopen.get_mut().unwrap_or_else(PoisonError::into_inner);
         loop {
-            if reopen.is_none() {
-                if let Err(e) = self.client.wait_connected().await {
-                    self.reconnecting = false;
-                    return e;
-                }
-                let tags: Vec<&str> = self.tags.iter().map(String::as_str).collect();
-                let request = match self.client.account_summary_send(&self.group, &tags) {
-                    Ok(request) => request,
-                    Err(e) => {
+            let task = match reopen {
+                Some(task) => task,
+                None => {
+                    if let Err(e) = self.client.wait_connected().await {
                         self.reconnecting = false;
                         return e;
                     }
-                };
-                let cancelled = Arc::downgrade(&self.reconnect_cancelled);
-                let quiet = self.quiet;
-                // The write may have reached TWS while its flush is still pending. If the
-                // wrapper is dropped, finish that send so dropping its output can cancel it.
-                *reopen = Some(self.client.message_bus.runtime_handle().spawn(async move {
-                    if cancelled.upgrade().is_none_or(|cancelled| cancelled.load(Ordering::Relaxed)) {
-                        return Err(Error::Cancelled);
-                    }
-                    request.await.map(|subscription| AccountSummarySnapshots::new(subscription, quiet))
-                }));
-            }
-            let result = reopen.as_mut().unwrap().await;
+                    let tags: Vec<&str> = self.tags.iter().map(String::as_str).collect();
+                    let request = match self.client.account_summary_send(&self.group, &tags) {
+                        Ok(request) => request,
+                        Err(e) => {
+                            self.reconnecting = false;
+                            return e;
+                        }
+                    };
+                    let cancelled = Arc::downgrade(&self.reconnect_cancelled);
+                    let quiet = self.quiet;
+                    let delay = self.reopen_backoff.as_mut().map(FibonacciBackoff::next_delay);
+                    let message_bus = Arc::clone(&self.client.message_bus);
+                    // The write may have reached TWS while its flush is still pending. If the
+                    // wrapper is dropped, finish that send so dropping its output can cancel it.
+                    reopen.insert(self.client.message_bus.runtime_handle().spawn(async move {
+                        if let Some(delay) = delay {
+                            message_bus.sleep(delay).await?;
+                        }
+                        if cancelled.upgrade().is_none_or(|cancelled| cancelled.load(Ordering::Relaxed)) {
+                            return Err(Error::Cancelled);
+                        }
+                        request.await.map(|subscription| AccountSummarySnapshots::new(subscription, quiet))
+                    }))
+                }
+            };
+            let result = task.await;
             *reopen = None;
             let result = match result {
                 Ok(result) => result,
@@ -945,9 +961,13 @@ impl<C: Deref<Target = Client>> AccountSummarySnapshotsResubscribing<C> {
                 Ok(snapshots) => {
                     self.snapshots = Some(snapshots);
                     self.reconnecting = false;
+                    self.reopen_backoff = None;
                     return Error::Notice(resubscribed_notice());
                 }
-                Err(e) if e.is_connection_lost() => {}
+                Err(e) if e.is_connection_lost() => {
+                    // The same schedule as the transport's reconnect, from its first step.
+                    self.reopen_backoff.get_or_insert_with(|| FibonacciBackoff::new(30));
+                }
                 Err(e) => {
                     self.reconnecting = false;
                     return e;

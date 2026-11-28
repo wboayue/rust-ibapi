@@ -1122,6 +1122,56 @@ fn account_summary_snapshots_resubscribing_retries_failed_reopen_send() {
     }
 }
 
+/// The reopen sent after the reconnect goes at once. Each one lost to another reset is
+/// retried after the transport reconnect's next delay: 1 s, then 2 s, then 3 s.
+#[test]
+fn account_summary_snapshots_resubscribing_backs_off_between_repeated_reopen_failures() {
+    let (client, message_bus) = resubscribing_bus(net_liquidation_dump());
+    let group = AccountGroup("All".to_string());
+    let tags = &[AccountSummaryTags::NET_LIQUIDATION];
+    let mut snapshots = client
+        .account_summary_snapshots_resubscribing(&group, tags, Duration::from_millis(50))
+        .unwrap();
+    snapshots.next().unwrap().unwrap();
+
+    message_bus.fail_next_request_sends(3);
+    drop_connection(&message_bus);
+    let gap = snapshots.next();
+    let fresh = snapshots.next().unwrap().unwrap();
+
+    assert!(
+        matches!(&gap, Some(Err(Error::Notice(n))) if n.code == crate::TRANSPORT_RECONNECT_CODE),
+        "got {gap:?}"
+    );
+    assert_eq!(values(&fresh), vec![("NetLiquidation", "USD", "100.0")]);
+    assert_eq!(message_bus.sleeps(), [1, 2, 3].map(Duration::from_secs));
+    assert_eq!(request_message_count(&message_bus), 5);
+}
+
+/// A client shutdown ends the backoff wait: the stream yields `Error::Shutdown` and ends
+/// without sending another reopen.
+#[test]
+fn account_summary_snapshots_resubscribing_shutdown_ends_the_backoff() {
+    let (client, message_bus) = resubscribing_bus(net_liquidation_dump());
+    let group = AccountGroup("All".to_string());
+    let tags = &[AccountSummaryTags::NET_LIQUIDATION];
+    let mut snapshots = client
+        .account_summary_snapshots_resubscribing(&group, tags, Duration::from_millis(50))
+        .unwrap();
+    snapshots.next().unwrap().unwrap();
+
+    message_bus.fail_next_request_send();
+    crate::transport::MessageBus::ensure_shutdown(message_bus.as_ref());
+    drop_connection(&message_bus);
+    let ended = snapshots.next();
+    let after = snapshots.next();
+
+    assert!(matches!(ended, Some(Err(Error::Shutdown))), "got {ended:?}");
+    assert!(after.is_none(), "got {after:?}");
+    assert_eq!(message_bus.sleeps(), [Duration::from_secs(1)]);
+    assert_eq!(request_message_count(&message_bus), 2);
+}
+
 #[test]
 fn account_summary_snapshots_resubscribing_cancel_sends_cancel_and_ends() {
     // Not kept open: the stub would hold the channel open after the cancel, where the real bus closes it.

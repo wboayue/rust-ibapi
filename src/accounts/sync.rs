@@ -9,6 +9,7 @@ use time::OffsetDateTime;
 use crate::client::blocking::{ClientRequestBuilders, Subscription, SubscriptionBuilderExt};
 use crate::common::request_helpers::{self, empty_on_end_of_stream, expect_proto};
 use crate::messages::{resubscribed_notice, OutgoingMessages};
+use crate::transport::common::FibonacciBackoff;
 use crate::{client::sync::Client, Error};
 
 use super::common::snapshots::SnapshotBuilder;
@@ -273,6 +274,10 @@ impl Client {
     ///
     /// It ends after yielding any other error, the error [`wait_connected`](Self::wait_connected)
     /// returns when the reconnect gave up, or once the subscription ends.
+    ///
+    /// The request sent after a reconnect goes at once. If another reset loses it, each retry
+    /// first waits out the transport reconnect's next delay: 1, 2, 3, 5 seconds and so on, up
+    /// to 30. A client shutdown ends that wait, and the stream after yielding [`Error::Shutdown`].
     ///
     /// The iterator borrows the client. To move it into a spawned thread, open it from an
     /// `Arc<Client>` with [`AccountSummarySnapshotsResubscribing::subscribe`].
@@ -742,7 +747,14 @@ impl<C: Deref<Target = Client>> AccountSummarySnapshotsResubscribing<C> {
     /// error that ends the stream.
     fn resubscribe(&mut self) -> Error {
         let tags: Vec<&str> = self.tags.iter().map(String::as_str).collect();
+        // Set once a reopen is lost to a reset; each later reopen waits out its next delay.
+        let mut backoff: Option<FibonacciBackoff> = None;
         loop {
+            if let Some(backoff) = backoff.as_mut() {
+                if let Err(e) = self.client.message_bus.sleep(backoff.next_delay()) {
+                    return e;
+                }
+            }
             if let Err(e) = self.client.wait_connected() {
                 return e;
             }
@@ -751,7 +763,10 @@ impl<C: Deref<Target = Client>> AccountSummarySnapshotsResubscribing<C> {
                     self.snapshots = Some(snapshots);
                     return Error::Notice(resubscribed_notice());
                 }
-                Err(e) if e.is_connection_lost() => {}
+                Err(e) if e.is_connection_lost() => {
+                    // The same schedule as the transport's reconnect, from its first step.
+                    backoff.get_or_insert_with(|| FibonacciBackoff::new(30));
+                }
                 Err(e) => return e,
             }
         }

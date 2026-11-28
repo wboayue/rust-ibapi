@@ -316,6 +316,9 @@ pub(crate) trait MessageBus: Send + Sync {
     /// `deadline` passes first.
     fn wait_connected(&self, deadline: Option<std::time::Instant>) -> Result<(), Error>;
 
+    /// Block for `duration`, or until shutdown is requested: then [`Error::Shutdown`].
+    fn sleep(&self, duration: std::time::Duration) -> Result<(), Error>;
+
     fn is_connected(&self) -> bool;
 
     /// Counts sessions: 0 at connect, bumped each time a reconnect resets
