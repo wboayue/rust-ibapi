@@ -429,7 +429,7 @@ impl SharedChannels {
         let (receiver, skip) = {
             let mut replies = lock(&self.replies);
             if replies.resetting {
-                return Err(Error::ConnectionReset);
+                return Err(Error::Reconnecting);
             }
             replies.unanswered.check_account_updates(message_type, live)?;
             let receiver = self

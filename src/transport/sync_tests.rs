@@ -5422,3 +5422,19 @@ fn positions_unavailable_ends_only_pending_positions() -> Result<(), Error> {
     assert_eq!(notice.code, POSITIONS_UNAVAILABLE_CODE);
     Ok(())
 }
+
+/// An account-updates write whose session ended after its subscription was registered is
+/// refused with `Error::Reconnecting`, as a write tried during the reset is: nothing is written.
+#[test]
+fn account_request_from_an_ended_session_is_refused_unsent() {
+    const MARKER: &[u8] = b"account-request-across-reset";
+    let (stream, bus) = make_bus();
+    let session = bus.session_generation();
+    bus.reset();
+
+    let refused = bus.write_account_request(session, MARKER, None);
+
+    assert!(matches!(refused, Err(Error::Reconnecting)), "got {refused:?}");
+    assert!(refused.is_err_and(|e| e.is_unsent()), "a refusal before the write must read as unsent");
+    assert_eq!(count_frames(&stream.captured(), MARKER), 0);
+}

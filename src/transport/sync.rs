@@ -1071,7 +1071,7 @@ impl<S: Stream> TcpMessageBus<S> {
         };
         self.ensure_connected()?;
         if session != self.session_generation() {
-            return Err(Error::ConnectionReset);
+            return Err(Error::Reconnecting);
         }
         let permit = self.throttle_account_request()?;
         if let Some(unsubscribe) = unsubscribe {

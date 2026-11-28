@@ -1233,7 +1233,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         };
         self.ensure_connected()?;
         if session != self.session_generation() {
-            return Err(Error::ConnectionReset);
+            return Err(Error::Reconnecting);
         }
         if let Some((unsubscribe, admission)) = replay {
             admission.check()?;

@@ -359,7 +359,7 @@ impl Client {
             .runtime_handle()
             .spawn(async move {
                 if session != bus.session_generation() {
-                    return Err(Error::ConnectionReset);
+                    return Err(Error::Reconnecting);
                 }
                 let subscription = bus.send_account_updates_request(&account, request, unsubscribe, &admission).await?;
                 Ok(Subscription::new_from_internal(subscription, bus, None, None, context))

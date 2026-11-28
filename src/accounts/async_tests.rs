@@ -344,6 +344,26 @@ async fn account_updates() {
     assert_request(&message_bus, 0, &request_account_updates().account(TEST_ACCOUNT));
 }
 
+/// `account_updates` is refused with `Error::Reconnecting`, before anything is written, when the
+/// session ends between the call and the request's write.
+#[tokio::test]
+async fn account_updates_from_an_ended_session_is_refused_unsent() {
+    use futures::FutureExt;
+
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
+    let account = AccountId(TEST_ACCOUNT.to_string());
+
+    let mut call = std::pin::pin!(client.account_updates(&account));
+    assert!(call.as_mut().now_or_never().is_none(), "the request task should still be queued");
+    message_bus.start_new_session();
+    let refused = call.await.map(|_| ());
+
+    assert!(matches!(refused, Err(Error::Reconnecting)), "got {refused:?}");
+    assert!(refused.is_err_and(|e| e.is_unsent()), "a refusal before the write must read as unsent");
+    assert!(message_bus.request_messages().is_empty(), "the request was written");
+}
+
 #[tokio::test]
 async fn account_updates_multi() {
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
