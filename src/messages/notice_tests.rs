@@ -530,6 +530,166 @@ fn pending_order_ids_reads_1104() {
     assert_eq!(helpers::test_notice(1100, "Pending to create 1 orders: 55").pending_order_ids(), None);
 }
 
+const CANCEL_REFUSALS: &str = "orders.md#cancel-refusals";
+const EXT_OPERATOR: &str = "orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels";
+const HELD: &str = "orders.md#held-orders-listings-cancel-sequence-other-clients-release";
+const CANCEL_IN_FLIGHT: &str = "orders.md#161-after-a-discard-and-a-cancel-while-one-is-in-flight";
+const NEW_CONNECTION: &str = "orders.md#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one";
+const NOT_FOUND_FOR_FINISHED: &str =
+    "ASSUMED: cancel from a new connection an order filled on an earlier one (TWS and Gateway), and on Gateway one cancelled on an earlier one";
+
+/// One row of [`cancel_reply_rows`]: code, text, whether the text is as TWS
+/// sent it (then a cited wire fact records it), the reply, and the evidence.
+type CancelReplyRow = (i32, &'static str, bool, Option<CancelReply>, &'static [&'static str]);
+
+fn cancel_reply_rows() -> Vec<CancelReplyRow> {
+    use crate::orders::OrderStatusKind;
+
+    let in_state = |state| Some(CancelReply::InState { state });
+    vec![
+        (
+            202,
+            "Order Canceled - reason:Order was discarded.",
+            true,
+            Some(CancelReply::Cancelled { discarded: true }),
+            &[
+                HELD,
+                "orders.md#transmit-absent-means-held",
+                "orders.md#orders-tws-discards-461-and-10311",
+            ],
+        ),
+        (
+            202,
+            "Order Canceled - reason:",
+            true,
+            Some(CancelReply::Cancelled { discarded: false }),
+            &[CANCEL_IN_FLIGHT],
+        ),
+        (
+            10147,
+            "OrderId 52 that needs to be cancelled is not found.",
+            true,
+            Some(CancelReply::NotFound),
+            &[CANCEL_REFUSALS, "orders.md#orders-tws-names-in-1104", NOT_FOUND_FOR_FINISHED],
+        ),
+        (
+            10147,
+            "OrderId 3 that needs to be cancelled is not found.",
+            true,
+            Some(CancelReply::NotFound),
+            &[HELD],
+        ),
+        (
+            10148,
+            "OrderId 1 that needs to be cancelled cannot be cancelled, state: Filled.",
+            true,
+            in_state(Some(OrderStatusKind::Filled)),
+            &[CANCEL_REFUSALS],
+        ),
+        (
+            10148,
+            "OrderId 1 that needs to be cancelled cannot be cancelled, state: Cancelled.",
+            true,
+            in_state(Some(OrderStatusKind::Cancelled)),
+            &[HELD, NEW_CONNECTION],
+        ),
+        (
+            10148,
+            "OrderId 5 that needs to be cancelled cannot be cancelled, state: PendingCancel.",
+            true,
+            in_state(Some(OrderStatusKind::PendingCancel)),
+            &[CANCEL_IN_FLIGHT, EXT_OPERATOR],
+        ),
+        (
+            161,
+            "Cancel attempted when order is not in a cancellable state.  Order permId =1567012359",
+            true,
+            Some(CancelReply::Inconclusive),
+            &[HELD, CANCEL_IN_FLIGHT, EXT_OPERATOR],
+        ),
+        (
+            10363,
+            "Non-ASCII symbol in field CancelOrderRequest.orderCancel.extOperator",
+            false,
+            Some(CancelReply::Refused),
+            &[EXT_OPERATOR],
+        ),
+        (
+            10363,
+            "Non-ASCII symbol in field PlaceOrderRequest.order.extOperator",
+            true,
+            None,
+            &[EXT_OPERATOR],
+        ),
+        (
+            10242,
+            "Fractional-sized order cannot be modified via API.",
+            false,
+            None,
+            &["orders.md#refused-modifies-leave-the-order-working"],
+        ),
+        (
+            10148,
+            "OrderId 1 that needs to be cancelled cannot be cancelled, state: Filled. Order permId =1",
+            false,
+            in_state(Some(OrderStatusKind::Filled)),
+            &["LIBRARY: the state is the word after \"state:\""],
+        ),
+        (
+            10148,
+            "OrderId 1 that needs to be cancelled cannot be cancelled, state: Frozen.",
+            false,
+            in_state(Some(OrderStatusKind::Unknown("Frozen".to_string()))),
+            &["LIBRARY: a state the crate does not know is kept as Unknown"],
+        ),
+        (
+            10148,
+            "Order 1 cannot be cancelled.",
+            false,
+            in_state(None),
+            &["LIBRARY: a text with no state"],
+        ),
+    ]
+}
+
+#[test]
+fn cancel_reply_reads_what_a_notice_says_about_a_cancel() {
+    for (code, message, _, expected, _) in cancel_reply_rows() {
+        assert_eq!(helpers::test_notice(code, message).cancel_reply(), expected, "{code} {message:?}");
+    }
+}
+
+/// Each row cites evidence, and a text marked as TWS sent it is recorded
+/// under one of its cited headings.
+#[test]
+fn cancel_reply_rows_cite_evidence() {
+    use crate::common::test_utils::spec_evidence;
+
+    for (code, message, recorded, _, evidence) in cancel_reply_rows() {
+        let row = format!("{code} {message}");
+        spec_evidence::check(&row, evidence);
+        if recorded {
+            spec_evidence::check_recorded(&row, message, evidence);
+        }
+    }
+}
+
+#[test]
+fn docs_mirror_the_cancel_reply_table() {
+    use crate::common::test_utils::spec_evidence;
+
+    let mut table = String::from("| Code | Text | As TWS sent it | Reply | Evidence |\n| --- | --- | --- | --- | --- |\n");
+    for (code, message, recorded, reply, evidence) in cancel_reply_rows() {
+        let reply = reply.map_or("none: not a cancel reply".to_string(), |reply| format!("`{reply:?}`"));
+        table += &format!(
+            "| {code} | {message} | {} | {reply} | {} |\n",
+            if recorded { "yes" } else { "no" },
+            spec_evidence::cell(evidence)
+        );
+    }
+    spec_evidence::assert_mirrored("cancel reply", &table);
+}
+
 #[test]
 fn connectivity_status_delegates() {
     // The accessor is a thin wrapper over from_code; assert delegation without

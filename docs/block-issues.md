@@ -10,6 +10,7 @@ links from commits, PRs and code comments still lead somewhere.
 
 - [HistoricalDataEnd timestamp renderings](#historicaldataend-timestamp-renderings-904) (#904): needs a raw capture of a new rendering
 - [Preset attached orders: child lifecycle](#preset-attached-orders-child-lifecycle-905) (#905): needs order presets defined on the paper account
+- [State machines: open assumptions](#state-machines-open-assumptions): needs live runs of the probes below
 
 ## HistoricalDataEnd timestamp renderings (#904)
 
@@ -69,3 +70,21 @@ Define stock presets with an attached stop-loss and profit-taker in TWS (Global 
 ### Harness
 
 Rebuild the probe as a temporary `#[ignore]`d in-crate async test: open `order_update_stream()`, place a far-from-market parent via `.preset_stop_loss().preset_profit_taker().submit()`, print every item for ~6 s, cancel the parent, print again, then cancel the child ids.
+
+## State machines: open assumptions
+
+**Unblocked by:** a live run of each probe below, recorded in `docs/wire-facts/`.
+
+A row of a table in [`docs/state-machines.md`](state-machines.md) that rests on an assumption
+carries `ASSUMED:` and links to its probe here, and a test fails when the probe has no heading
+here. When a probe runs, record the wire fact, point the rows at its heading, and delete the probe.
+
+### Cancel from a new connection an order filled on an earlier one (TWS and Gateway), and on Gateway one cancelled on an earlier one
+
+- **Rows:** cancel replies: 10147 is `NotFound`, not "never created".
+- **Run on paper TWS and IB Gateway:** fill 20,000 EUR.USD, flatten it, reconnect with the same
+  client id, and cancel the filled order: 10148 "state: Filled" or 10147? On IB Gateway, also
+  cancel a cancelled order from a new connection; on TWS that drew 10148
+  ([cancel from a new connection](wire-facts/orders.md#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one)).
+  Also cancel a working order from another client id: 10147, as for a held order?
+- **When:** needs FX open.

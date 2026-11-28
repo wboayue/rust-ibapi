@@ -744,6 +744,91 @@ subscription (which ended on it) and `order_update_stream`, and came with no sta
   [`ext_operator`](#ext_operator-and-manual_order_indicator-on-orders-and-cancels).
 - A filled or cancelled order drew 10148, never 161, on the connection that had seen it. A
   contributor reports 10147 instead on paper Gateway (server 226, 2026-11-15) for an order
-  cancelled or filled on an earlier connection and cancelled from a new one; not checked on TWS.
+  cancelled or filled on an earlier connection and cancelled from a new one. On TWS a cancelled
+  one draws 10148 from a new connection too; see
+  [Cancel from a new connection of an order finished on an earlier one](#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one).
 - **Not probed:** a cancel of a partly filled order, or one sent while a fill is in flight; a
-  cancel from a new connection on TWS.
+  filled order cancelled from a new connection.
+
+### Cancel from a new connection of an order finished on an earlier one
+
+*Live 2026-11-28 weekend, paper TWS, server 223; AAPL BUY 1 LMT 1.00 cancelled, disconnect,
+reconnect with the same client id after 3 s, cancel again.*
+
+- The cancel on the first connection drew OrderStatus Cancelled and 202. The cancel from the new
+  connection drew 10148, not 10147, and ended the `cancel_order` subscription:
+
+  ```text
+  15:55:34.290 code=10148 req=1 "OrderId 1 that needs to be cancelled cannot be cancelled, state: Cancelled."
+  ```
+
+- So on TWS, 10147 still means TWS does not know the order for this client id. The paper
+  Gateway report of 10147 for an order finished on an earlier connection (see
+  [Cancel refusals](#cancel-refusals)) holds for Gateway only.
+- **Not probed:** an order filled on the earlier connection (needs a trading day); another client
+  id; a longer gap or a TWS restart between the connections; IB Gateway.
+
+### Held orders: listings, cancel sequence, other clients, release
+
+*Live 2026-11-28 weekend, paper TWS, server 223; AAPL BUY 1 LMT 1.00 with `transmit` false, one
+client id and a second one.*
+
+- A held order gets no status or `openOrder` frame, and is absent from the open, all-open and
+  completed order listings.
+- Its cancel draws OrderStatus Cancelled, then 202, then 161, all in the same millisecond. The 161
+  ends the `cancel_order` subscription:
+
+  ```text
+  15:54:35.974 status Cancelled filled=0 remaining=1 perm=1567012359
+  15:54:35.974 code=202 req=1 "Order Canceled - reason:Order was discarded."
+  15:54:35.974 code=161 req=1 "Cancel attempted when order is not in a cancellable state.  Order permId =1567012359"
+  ```
+
+- A second cancel of the discarded order draws 10148:
+
+  ```text
+  15:54:35.975 code=10148 req=1 "OrderId 1 that needs to be cancelled cannot be cancelled, state: Cancelled."
+  ```
+
+- A held order survives a disconnect and reconnect (3 s, same client id): still unlisted, and its
+  cancel draws Cancelled, 202 and 161.
+- Another client id's cancel of the same id draws 10147, and the owner's later cancel still
+  discards it (202):
+
+  ```text
+  15:54:43.008 code=10147 req=3 "OrderId 3 that needs to be cancelled is not found."
+  ```
+
+- A later, unrelated order with `transmit` true does not release a held order. Re-sending the held
+  order's own id with `transmit` true does: it went PreSubmitted.
+- **Not probed:** a TWS restart; IB Gateway; client id 0.
+
+### 161 after a discard, and a cancel while one is in flight
+
+*Live 2026-11-28 weekend, paper TWS, server 223; AAPL BUY 1 LMT 1.00, held and working, one
+client id.*
+
+- After the discard of a held order, 161 follows Cancelled and 202 on the same order id, 0 ms
+  apart, and the order is gone: not listed, and a second cancel draws 10148. There, 161 is not a
+  refusal.
+- A working order's cancel draws Cancelled and 202 with an empty reason, and no 161:
+
+  ```text
+  15:55:41.894 status Cancelled filled=0 remaining=1 perm=1567012366
+  15:55:41.894 code=202 req=4 "Order Canceled - reason:"
+  ```
+
+- A second cancel sent 1 ms after the first, while the first is in flight, draws 10148 with the
+  state PendingCancel. It reaches the first cancel's subscription too, as a notice, before that
+  cancel's Cancelled and 202:
+
+  ```text
+  first  15:55:51.812 code=10148 req=5 "OrderId 5 that needs to be cancelled cannot be cancelled, state: PendingCancel."
+  first  15:55:51.893 status Cancelled filled=0 remaining=1 perm=1567012367
+  first  15:55:51.893 code=202 req=5 "Order Canceled - reason:"
+  second 15:55:51.812 code=10148 req=5 "OrderId 5 that needs to be cancelled cannot be cancelled, state: PendingCancel."
+  ```
+
+- **Not probed:** a filled order's cancel (needs a trading day); a global cancel of a
+  PendingCancel order (the earlier 161 there left the order unchanged); a partly filled order;
+  IB Gateway.
