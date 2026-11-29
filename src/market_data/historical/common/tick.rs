@@ -12,6 +12,7 @@ use log::debug;
 use crate::market_data::historical::TickDecoder;
 use crate::messages::Notice;
 use crate::subscriptions::common::{is_undeclared, RoutedItem};
+use crate::subscriptions::Gap;
 use crate::Error;
 
 /// The decoded outcome of a single routed item for a tick subscription.
@@ -22,6 +23,8 @@ pub(crate) enum TickAction<T> {
     Skip,
     /// A non-fatal IB notice bound to this subscription; the stream stays open.
     Notice(Notice),
+    /// Items are missing from this subscription; the stream stays open.
+    Gap(Gap),
     /// A terminal error; the stream is over.
     Error(Error),
 }
@@ -42,6 +45,7 @@ pub(crate) fn classify<T: TickDecoder<T>>(item: RoutedItem) -> TickAction<T> {
             Err(e) => TickAction::Error(e),
         },
         RoutedItem::Notice(notice) => TickAction::Notice(notice),
+        RoutedItem::Gap(gap) => TickAction::Gap(gap),
         RoutedItem::Error(e) => TickAction::Error(e),
     }
 }

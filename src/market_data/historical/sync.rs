@@ -477,6 +477,7 @@ impl<T: TickDecoder<T>> TickSubscription<T> {
     ///     match item {
     ///         Ok(SubscriptionItem::Data(tick))   => println!("tick: {tick:?}"),
     ///         Ok(SubscriptionItem::Notice(note)) => eprintln!("notice: {note}"),
+    ///         Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///         Err(e)                             => { eprintln!("error: {e}"); break; }
     ///     }
     /// }
@@ -579,6 +580,7 @@ impl<T: TickDecoder<T>> TickSubscription<T> {
     ///     match item {
     ///         Ok(SubscriptionItem::Data(tick))   => println!("tick: {tick:?}"),
     ///         Ok(SubscriptionItem::Notice(note)) => eprintln!("notice: {note}"),
+    ///         Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///         Err(e)                             => { eprintln!("error: {e}"); break; }
     ///     }
     /// }
@@ -682,6 +684,7 @@ impl<T: TickDecoder<T>> TickSubscription<T> {
                 }
                 TickAction::Skip => {}
                 TickAction::Notice(notice) => return Some(Ok(SubscriptionItem::Notice(notice))),
+                TickAction::Gap(gap) => return Some(Ok(SubscriptionItem::Gap(gap))),
                 TickAction::Error(e) => {
                     self.stream_ended.store(true, Ordering::Relaxed);
                     return Some(Err(e));

@@ -23,6 +23,7 @@ use crate::connection::common::ConnectionProtocol;
 use crate::connection::r#async::AsyncConnection;
 use crate::messages::{encode_raw_length, OutgoingMessages, TRANSPORT_RECONNECT_CODE};
 use crate::server_versions;
+use crate::subscriptions::Gap;
 use crate::testdata::builders::contracts::contract_data;
 use crate::testdata::builders::orders::order_bound;
 use crate::testdata::builders::ResponseProtoEncoder;
@@ -63,19 +64,16 @@ async fn with_channel_capacity_bounds_request_channels() {
 }
 
 /// Send `capacity + 1` items through `send`, then expect `subscription` to
-/// report exactly one dropped frame with `class`'s lag notice: proof that its
-/// channel holds `capacity` and that the subscription carries `class`.
+/// report exactly one dropped frame: proof that its channel holds `capacity`.
+/// The class, which picks the lag's log level, is checked on the subscription.
 async fn assert_capacity_and_class(name: &str, subscription: &mut AsyncInternalSubscription, send: impl Fn(), capacity: usize, class: ChannelClass) {
+    assert_eq!(subscription.class, class, "{name}");
     for _ in 0..=capacity {
         send();
     }
-    let expected = match class {
-        ChannelClass::MarketData => crate::messages::subscription_lag_notice(1),
-        ChannelClass::Order | ChannelClass::OrderStream => crate::messages::order_lag_notice(1),
-    };
     match subscription.next_routed().await {
-        Some(RoutedItem::Notice(notice)) => assert_eq!(notice, expected, "{name}"),
-        other => panic!("{name}: expected a one-frame lag notice, got {other:?}"),
+        Some(RoutedItem::Gap(Gap::Lagged { skipped: 1 })) => {}
+        other => panic!("{name}: expected a one-frame lag gap, got {other:?}"),
     }
 }
 
@@ -150,10 +148,10 @@ fn shared_order_channels_are_order_class() {
     assert_eq!(ChannelClass::of_shared(OutgoingMessages::RequestPositions), ChannelClass::MarketData);
 }
 
-/// A lag on an order-class subscription surfaces the order lag notice, and
-/// clones keep the class.
+/// A lag on an order-class subscription surfaces a lag gap, and clones keep
+/// the class.
 #[tokio::test]
-async fn order_class_lag_surfaces_order_lag_notice() {
+async fn order_class_lag_surfaces_gap() {
     let (sender, receiver) = broadcast::channel(1);
     let mut subscription = AsyncInternalSubscription::new(receiver).class(ChannelClass::Order);
     let mut clone = subscription.clone();
@@ -162,9 +160,10 @@ async fn order_class_lag_surfaces_order_lag_notice() {
     }
 
     for sub in [&mut subscription, &mut clone] {
+        assert_eq!(sub.class, ChannelClass::Order);
         match sub.next_routed().await {
-            Some(RoutedItem::Notice(notice)) => assert_eq!(notice, crate::messages::order_lag_notice(3)),
-            other => panic!("expected order lag notice, got {other:?}"),
+            Some(RoutedItem::Gap(Gap::Lagged { skipped: 3 })) => {}
+            other => panic!("expected order lag gap, got {other:?}"),
         }
     }
 }
@@ -2624,7 +2623,7 @@ async fn bounded_request_fails_after_limit_unread() {
     ));
     assert!(
         try_next_routed(&mut sub).await.is_none(),
-        "no lag notice, and frames after the overflow are discarded"
+        "no lag gap, and frames after the overflow are discarded"
     );
 }
 

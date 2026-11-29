@@ -1778,3 +1778,59 @@ for update in subscription.iter_data() {
 
 A loop that treated every `Err` from `positions()` as a lost connection now also sees the 2151.
 Check `notice.code` to tell them apart.
+
+### 58. Stream gaps are `SubscriptionItem::Gap`, not negative-code notices
+
+In 5.x the client reported two of its own events on a subscription as a `SubscriptionItem::Notice`
+with a negative code:
+
+- the consumer fell behind its channel and frames were dropped (`SUBSCRIPTION_LAG_CODE`, -6,
+  async only)
+- `Client::resubscribing` reopened the stream after a reconnect (`TRANSPORT_RECONNECT_CODE`, -8)
+
+These shared a type with TWS's notices and classified as `NoticeCategory::Error`, so an
+`is_error()` arm took them for a TWS rejection. In 6.0 they are a new variant,
+`SubscriptionItem::Gap(Gap)`, where `Gap` is `Lagged { skipped }` or `Reconnected`. A
+`Notice` on a subscription now always comes from TWS (#1370).
+
+```rust,ignore
+// 5.x
+match item {
+    Ok(SubscriptionItem::Data(bar)) => process(bar),
+    Ok(SubscriptionItem::Notice(n)) if n.code == TRANSPORT_RECONNECT_CODE => resync(),
+    Ok(SubscriptionItem::Notice(n)) if n.code == SUBSCRIPTION_LAG_CODE => resync(),
+    Ok(SubscriptionItem::Notice(n)) => log::info!("{n}"),
+    Err(e) => return Err(e),
+}
+
+// 6.0
+use ibapi::subscriptions::Gap; // also in the prelude
+match item {
+    Ok(SubscriptionItem::Data(bar)) => process(bar),
+    Ok(SubscriptionItem::Gap(Gap::Reconnected)) => resync(),
+    Ok(SubscriptionItem::Gap(Gap::Lagged { .. })) => resync(),
+    Ok(SubscriptionItem::Notice(n)) => log::info!("{n}"),
+    Err(e) => return Err(e),
+}
+```
+
+`SubscriptionItem` is not `#[non_exhaustive]`, so a match without a wildcard arm stops compiling
+until it handles `Gap`. A match with a wildcard arm compiles and sends gaps there.
+
+Readers that assemble a complete result (`collect_to_end_within`, `next_batch` and what is built
+on them, such as `contract_details` and account-summary snapshots) returned
+`Err(Error::Notice(n))` with `n.code == SUBSCRIPTION_LAG_CODE`. They now return
+`Err(Error::Gap(gap))`:
+
+```rust,ignore
+// 5.x
+Err(Error::Notice(n)) if n.code == SUBSCRIPTION_LAG_CODE => retry(),
+// 6.0
+Err(Error::Gap(_)) => retry(),
+```
+
+Data-only readers (`iter_data`, `next_data`, `filter_data`, `into_data`) drop a gap and log it
+at `warn!`, as they dropped the lag and reconnect notices.
+
+`SUBSCRIPTION_LAG_CODE` is removed. `TRANSPORT_RECONNECT_CODE` remains for the notice stream,
+which still receives the reconnect as a `Notice`.

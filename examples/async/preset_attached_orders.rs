@@ -56,6 +56,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     break;
                 }
                 SubscriptionItem::Notice(n) => println!("notice: {n}"),
+                SubscriptionItem::Gap(gap) => println!("order updates missing: {gap}"),
                 SubscriptionItem::Data(_) => {}
             }
         }

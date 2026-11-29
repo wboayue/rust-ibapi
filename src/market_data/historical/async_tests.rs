@@ -1383,16 +1383,16 @@ async fn next_frame_fails_on_lag() {
     );
 
     match request_helpers::next_frame(&mut subscription, None).await {
-        Err(Error::Notice(n)) => assert_eq!(n.code, crate::messages::SUBSCRIPTION_LAG_CODE),
+        Err(Error::Gap(gap)) => assert_eq!(gap, crate::subscriptions::Gap::Lagged { skipped: 1 }),
         other => panic!("expected lag error, got {other:?}"),
     }
 }
 
 #[tokio::test]
-async fn tick_subscription_lag_yields_gap_notice_then_data() {
+async fn tick_subscription_lag_yields_gap_then_data() {
     // Regression test for #779: a consumer that falls behind the broadcast
-    // channel receives a synthesized gap notice naming the dropped count,
-    // then the retained frames — not a silent resume.
+    // channel receives a gap naming the dropped count, then the retained
+    // frames — not a silent resume.
     let (tx, rx) = tokio::sync::broadcast::channel(2);
     for code in [2100, 2101, 2102] {
         tx.send(RoutedItem::Notice(test_notice(code, "n"))).unwrap();
@@ -1412,8 +1412,8 @@ async fn tick_subscription_lag_yields_gap_notice_then_data() {
         TickSubscription::new(AsyncInternalSubscription::new(rx), 9300, Arc::new(MessageBusStub::default()));
 
     match subscription.next().await {
-        Some(Ok(SubscriptionItem::Notice(n))) => assert_eq!(n, crate::messages::subscription_lag_notice(2)),
-        other => panic!("expected gap notice, got {other:?}"),
+        Some(Ok(SubscriptionItem::Gap(gap))) => assert_eq!(gap, crate::subscriptions::Gap::Lagged { skipped: 2 }),
+        other => panic!("expected lag gap, got {other:?}"),
     }
     match subscription.next().await {
         Some(Ok(SubscriptionItem::Notice(n))) => assert_eq!(n.code, 2102, "retained notice after the gap"),
