@@ -942,7 +942,7 @@ async fn collect_to_end_without_end_marker_is_unexpected_end() {
 
 /// A request-id subscription over a broadcast channel of `capacity`, with
 /// `items` already sent: more items than `capacity` evicts the oldest, so the
-/// first read is a lag notice.
+/// first read is a lag gap.
 fn lagged_subscription<T: StreamDecoder<T>>(capacity: usize, items: Vec<RoutedItem>) -> Fixture<T> {
     let f = subscription_with_capacity(capacity, Some(1), None, DecoderContext::default());
     for item in items {

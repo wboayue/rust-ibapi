@@ -1808,7 +1808,7 @@ use ibapi::subscriptions::Gap; // also in the prelude
 match item {
     Ok(SubscriptionItem::Data(bar)) => process(bar),
     Ok(SubscriptionItem::Gap(Gap::Reconnected)) => resync(),
-    Ok(SubscriptionItem::Gap(Gap::Lagged { skipped })) => resync(),
+    Ok(SubscriptionItem::Gap(Gap::Lagged { .. })) => resync(),
     Ok(SubscriptionItem::Notice(n)) => log::info!("{n}"),
     Err(e) => return Err(e),
 }

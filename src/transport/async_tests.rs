@@ -2623,7 +2623,7 @@ async fn bounded_request_fails_after_limit_unread() {
     ));
     assert!(
         try_next_routed(&mut sub).await.is_none(),
-        "no lag notice, and frames after the overflow are discarded"
+        "no lag gap, and frames after the overflow are discarded"
     );
 }
 

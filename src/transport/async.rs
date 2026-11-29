@@ -286,7 +286,7 @@ pub struct AsyncInternalSubscription {
     /// `template_receiver` never reads. Only the original handle counts;
     /// clones start at the tail with `None`.
     reads: Option<Arc<AtomicUsize>>,
-    /// The class of the channel read, which picks the lag notice: on an
+    /// The class of the channel read, which picks how a lag is logged: on an
     /// order channel a lag means lost order state and is logged as an error.
     class: ChannelClass,
 }
@@ -419,7 +419,7 @@ impl AsyncInternalSubscription {
     pub async fn next(&mut self) -> Option<Result<ResponseMessage, Error>> {
         loop {
             let item = std::future::poll_fn(|cx| self.poll_next_routed(cx)).await?;
-            // A lag notice maps to `None` here (`into_legacy` drops notices);
+            // A lag gap maps to `None` here (`into_legacy` drops gaps and notices);
             // its `warn!` already fired inside `poll_next_routed`. Only
             // single-frame one-shots read through here: a request-id channel
             // holding one frame can't lag, and a shared one-shot whose frame
@@ -431,7 +431,7 @@ impl AsyncInternalSubscription {
         }
     }
 
-    /// Receive the next typed envelope (Response / Notice / Error) without
+    /// Receive the next typed envelope (Response / Notice / Gap / Error) without
     /// the legacy projection. Kept because `src/transport/async_tests.rs`
     /// stub fixtures drive the channel directly via this helper.
     #[cfg(test)]

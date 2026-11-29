@@ -206,12 +206,15 @@ pub enum Error {
     Notice(Notice),
 
     /// Items are missing from a result this client was assembling, so it
-    /// cannot return the result complete: the consumer fell behind its channel
-    /// ([`Gap::Lagged`]) or the transport reconnected ([`Gap::Reconnected`]).
-    /// Returned by readers that assemble a complete result
-    /// (`collect_to_end_within`, `next_batch` and what is built on them);
-    /// streams yield [`SubscriptionItem::Gap`](crate::subscriptions::SubscriptionItem::Gap)
+    /// cannot return the result complete. Returned by readers that assemble a
+    /// complete result (`collect_to_end_within`, `next_batch` and what is built
+    /// on them); streams yield
+    /// [`SubscriptionItem::Gap`](crate::subscriptions::SubscriptionItem::Gap)
     /// in-band instead. Raised by this client, never by TWS.
+    ///
+    /// These readers see only [`Gap::Lagged`]: the consumer fell behind its
+    /// channel (async only). A reconnect ends a request's subscription with
+    /// [`Error::ConnectionReset`] instead.
     #[error("stream gap: {0}")]
     Gap(Gap),
 
@@ -503,8 +506,8 @@ impl Error {
     ///   pending write with `Shutdown`, and a one-shot request retried after a reset returns
     ///   them once its first attempt was written.
     /// - [`Io`](Error::Io) is a failed socket write.
-    /// - [`Notice`](Error::Notice) and the decode, parse and stream variants report what TWS
-    ///   sent back, so the request was sent.
+    /// - [`Notice`](Error::Notice) and the decode, parse and stream variants (including
+    ///   [`Gap`](Error::Gap)) report what came back after the request was sent.
     /// - [`OrdersPartiallySent`](Error::OrdersPartiallySent) reports a multi-order submit that
     ///   stopped partway; its `sent` orders may be at TWS. It is `false` whatever its `source`
     ///   is, since `sent` is never empty: a submit whose first send is refused before writing

@@ -83,8 +83,9 @@ pub enum Gap {
     /// On market data and other non-order streams this is lossy by design
     /// (freshness beats completeness, and the next tick corrects it); raise
     /// `ClientBuilder::channel_capacity` or consume faster. On order streams
-    /// (`place_order`, `order_update_stream`, the open/completed-order
-    /// streams, `executions`) order state was lost and the client logs it as
+    /// (`place_order`, `cancel_order`, `exercise_options`, `executions`,
+    /// `order_update_stream`, the open/completed-order streams) order state
+    /// was lost and the client logs it as
     /// an error: resync with `open_orders()` / `executions()` before acting
     /// on recorded state.
     Lagged {

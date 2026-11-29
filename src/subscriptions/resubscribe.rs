@@ -75,11 +75,6 @@ impl<S> From<Result<S, Error>> for Opened<S> {
     }
 }
 
-/// Marks where a resubscribe replaced a subscription the reconnect killed.
-fn gap_item<T>() -> SubscriptionItem<T> {
-    SubscriptionItem::Gap(Gap::Reconnected)
-}
-
 #[cfg(feature = "sync")]
 pub use sync_impl::Resubscribing;
 
@@ -124,7 +119,7 @@ mod sync_impl {
                         Opened::Subscribed(subscription) => {
                             self.state = State::Reading(subscription);
                             if gap {
-                                return Some(Ok(gap_item()));
+                                return Some(Ok(SubscriptionItem::Gap(Gap::Reconnected)));
                             }
                         }
                         Opened::Lost => {
@@ -190,7 +185,7 @@ mod async_impl {
                         Opened::Subscribed(subscription) => {
                             state = State::Reading(subscription);
                             if gap {
-                                return Some((Ok(gap_item()), (state, open)));
+                                return Some((Ok(SubscriptionItem::Gap(Gap::Reconnected)), (state, open)));
                             }
                         }
                         Opened::Lost => {

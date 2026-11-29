@@ -504,7 +504,7 @@ async fn preset_attached_orders_accepted() {
 
 /// A `channel_capacity` of 1 sizes market data only: an unread order update
 /// stream still keeps every frame of several placed-then-cancelled orders,
-/// with no lag notice (#896). Before the order-class floor, the burst evicted
+/// with no lag gap (#896). Before the order-class floor, the burst evicted
 /// all but the newest frame.
 #[tokio::test]
 #[serial(orders)]

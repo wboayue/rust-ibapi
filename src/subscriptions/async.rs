@@ -301,7 +301,7 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// |---|---|
     /// | End marker (or snapshot end) | `Ok(rows)` |
     /// | Terminal error, such as a TWS rejection ([`Error::Notice`]) | that error |
-    /// | Frames went missing: the consumer fell behind, or the transport reconnected | [`Error::Gap`] |
+    /// | Consumer fell behind and frames were dropped | [`Error::Gap`] with [`Gap::Lagged`](crate::subscriptions::Gap::Lagged) |
     /// | Stream closed without the end marker | [`Error::UnexpectedEndOfStream`] |
     /// | `timeout` passed | [`Error::Timeout`]; rows read so far are dropped |
     ///
@@ -359,7 +359,7 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// | `quiet` passed after a row | `Some(Ok(rows))` |
     /// | Stream ended | `Some(Ok(rows))` if any were read, else `None` |
     /// | Terminal error | `Some(Err(_))`; rows of the partial batch are dropped |
-    /// | Frames went missing: the consumer fell behind, or the transport reconnected | `Some(Err(`[`Error::Gap`]`))`; the stream stays open for the next batch |
+    /// | Consumer fell behind and frames were dropped | `Some(Err(`[`Error::Gap`]`))` with [`Gap::Lagged`](crate::subscriptions::Gap::Lagged); the stream stays open for the next batch |
     ///
     /// Notices are logged at `warn!`.
     ///

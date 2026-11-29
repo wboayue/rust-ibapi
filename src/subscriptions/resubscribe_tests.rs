@@ -30,7 +30,7 @@ struct Case {
 
 const CASES: &[Case] = &[
     Case {
-        name: "streams items, no gap notice on the first open",
+        name: "streams items, no gap on the first open",
         resets: 0,
         open_fails: &[],
         reconnect_fails: false,
@@ -39,7 +39,7 @@ const CASES: &[Case] = &[
         open_calls: 1,
     },
     Case {
-        name: "resubscribes after a reset, gap notice first",
+        name: "resubscribes after a reset, gap first",
         resets: 1,
         open_fails: &[],
         reconnect_fails: false,
@@ -48,7 +48,7 @@ const CASES: &[Case] = &[
         open_calls: 2,
     },
     Case {
-        name: "lost again while reopening, still one gap notice",
+        name: "lost again while reopening, still one gap",
         resets: 1,
         open_fails: &[(1, || Error::ConnectionReset)],
         reconnect_fails: false,
@@ -57,7 +57,7 @@ const CASES: &[Case] = &[
         open_calls: 3,
     },
     Case {
-        name: "first open lost, retried without a gap notice",
+        name: "first open lost, retried without a gap",
         resets: 0,
         open_fails: &[(0, || Error::ConnectionReset)],
         reconnect_fails: false,

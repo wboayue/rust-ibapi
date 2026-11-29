@@ -631,6 +631,9 @@ impl Client {
     ///         SubscriptionItem::Notice(notice) if notice.is_order_rejection() => {
     ///             eprintln!("order {:?} rejected: {}", notice.request_id, notice.message);
     ///         }
+    ///         SubscriptionItem::Notice(notice) if notice.is_error() => {
+    ///             eprintln!("order {:?} error: {}", notice.request_id, notice.message);
+    ///         }
     ///         SubscriptionItem::Notice(notice) => println!("notice: {}", notice.message),
     ///         SubscriptionItem::Gap(gap) => eprintln!("updates missing ({gap}): resync with open_orders()"),
     ///     }
