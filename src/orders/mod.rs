@@ -1452,6 +1452,29 @@ pub struct CommissionAndFeesReport {
     pub yield_redemption_date: String,
 }
 
+impl CommissionAndFeesReport {
+    /// Whether the fee is the placeholder for a fee TWS has not computed yet: exactly `-1.0`.
+    ///
+    /// Users of NautilusTrader report that TWS sends such a report first and the real report
+    /// later; this crate has not recorded one on the wire. [`FillMatcher`] does not pair a
+    /// pending report (see [`ReportMatch::Pending`]). A real rebate of exactly 1.00 has the same
+    /// fee, so it reads as pending too.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::CommissionAndFeesReport;
+    ///
+    /// let pending = CommissionAndFeesReport { commission_and_fees: -1.0, ..Default::default() };
+    /// let real = CommissionAndFeesReport { commission_and_fees: 1.25, ..Default::default() };
+    /// assert!(pending.is_pending());
+    /// assert!(!real.is_pending());
+    /// ```
+    pub fn is_pending(&self) -> bool {
+        self.commission_and_fees.to_bits() == (-1.0_f64).to_bits()
+    }
+}
+
 /// Liquidity types for executions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Liquidity {

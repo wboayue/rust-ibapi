@@ -556,3 +556,24 @@ fn order_type_fields_serde_unset_is_null_and_reads_legacy_strings() {
     assert_eq!(order.order_type, Some(OrderType::StopLimit));
     assert_eq!(order.adjusted_order_type, Some(OrderType::TrailingStop));
 }
+
+#[test]
+fn is_pending_is_exactly_a_fee_of_minus_one() {
+    let fees = [
+        (-1.0, true),
+        (-1.0000000000000002, false),
+        (-0.9999999999999999, false),
+        (1.0, false),
+        (0.0, false),
+        (-0.0, false),
+        (f64::NAN, false),
+        (f64::MIN, false),
+    ];
+    for (commission_and_fees, expected) in fees {
+        let report = CommissionAndFeesReport {
+            commission_and_fees,
+            ..Default::default()
+        };
+        assert_eq!(report.is_pending(), expected, "{commission_and_fees}");
+    }
+}

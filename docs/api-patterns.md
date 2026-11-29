@@ -590,7 +590,9 @@ execution its rule expects no report for (by default an option exercise; set you
 `FillMatcher::DEFAULT_MEMORY` handed-out execution IDs, configurable with `memory`. While
 it retains an ID, a first report after `take_expired` is `ReportMatch::Late` and a
 repeated one is `ReportMatch::Duplicate`. The matcher drops duplicate executions while it
-holds them or remembers their IDs.
+holds them or remembers their IDs. A report whose fee is exactly `-1.0`
+(`CommissionAndFeesReport::is_pending`) is `ReportMatch::Pending`: the matcher keeps nothing, and
+the real report pairs when it comes.
 
 ```rust
 use ibapi::orders::{FillMatcher, OrderUpdate, ReportMatch};
@@ -618,7 +620,7 @@ loop {
         SubscriptionItem::Data(OrderUpdate::CommissionAndFeesReport(report)) => match matcher.push_report(report) {
             ReportMatch::Paired(fill) => println!("fill: {fill:?}"),
             ReportMatch::Late(report) => println!("late commission: {report:?}"),
-            ReportMatch::Waiting | ReportMatch::ComboPending | ReportMatch::Duplicate(_) => {}
+            ReportMatch::Waiting | ReportMatch::ComboPending | ReportMatch::Pending(_) | ReportMatch::Duplicate(_) => {}
         },
         _ => {}
     }
