@@ -5,7 +5,8 @@
 mod sync_tests {
     use time::macros::datetime;
 
-    use crate::common::test_utils::helpers::{assert_request, create_blocking_test_client_with_version, TEST_REQ_ID_FIRST};
+    use crate::builder::ValidationError;
+    use crate::common::test_utils::helpers::{assert_request, create_blocking_test_client_with_version, request_message_count, TEST_REQ_ID_FIRST};
     use crate::contracts::Contract;
     use crate::market_data::historical::WhatToShow;
     use crate::market_data::{IgnoreSize, TradingHours};
@@ -107,13 +108,42 @@ mod sync_tests {
                 .ignore_size(false),
         );
     }
+
+    /// TWS rejects 0 ticks (321) and more than 1000 (10187), so the terminal fails first and
+    /// sends nothing.
+    #[test]
+    fn count_outside_one_to_a_thousand_is_rejected_before_sending() {
+        for count in [0, -1, 1001] {
+            let (client, bus) = create_blocking_test_client_with_version(server_versions::HISTORICAL_TICKS);
+            let contract = Contract::stock("AAPL").build();
+
+            let result = client
+                .historical_ticks(&contract)
+                .ending(datetime!(2026-04-15 16:00:00 UTC))
+                .count(count)
+                .last();
+
+            assert!(
+                matches!(
+                    result,
+                    Err(crate::Error::Validation(ValidationError::InvalidField {
+                        field: "HistoricalTicksBuilder::count",
+                        ..
+                    }))
+                ),
+                "count {count}: {result:?}"
+            );
+            assert_eq!(request_message_count(&bus), 0, "count {count}");
+        }
+    }
 }
 
 #[cfg(feature = "async")]
 mod async_tests {
     use time::macros::datetime;
 
-    use crate::common::test_utils::helpers::{assert_request, create_test_client_with_version, TEST_REQ_ID_FIRST};
+    use crate::builder::ValidationError;
+    use crate::common::test_utils::helpers::{assert_request, create_test_client_with_version, request_message_count, TEST_REQ_ID_FIRST};
     use crate::contracts::Contract;
     use crate::market_data::historical::WhatToShow;
     use crate::market_data::{IgnoreSize, TradingHours};
@@ -196,6 +226,58 @@ mod async_tests {
                 .use_rth(true)
                 .ignore_size(true),
         );
+    }
+
+    /// No `count`: a single request asks for 1000 ticks.
+    #[tokio::test]
+    async fn default_count_is_a_thousand() {
+        let (client, bus) = create_test_client_with_version(server_versions::HISTORICAL_TICKS);
+        let contract = Contract::stock("AAPL").build();
+        let end = datetime!(2026-04-15 16:00:00 UTC);
+
+        let result = client.historical_ticks(&contract).ending(end).last().await;
+        assert!(matches!(result, Err(crate::Error::UnexpectedEndOfStream)), "{result:?}");
+
+        assert_request(
+            &bus,
+            0,
+            &historical_ticks_request()
+                .request_id(TEST_REQ_ID_FIRST)
+                .contract(&contract)
+                .end(Some(end))
+                .number_of_ticks(1000)
+                .what_to_show(WhatToShow::Trades)
+                .use_rth(true),
+        );
+    }
+
+    /// TWS rejects 0 ticks (321) and more than 1000 (10187), so the terminal fails first and
+    /// sends nothing.
+    #[tokio::test]
+    async fn count_outside_one_to_a_thousand_is_rejected_before_sending() {
+        for count in [0, -1, 1001] {
+            let (client, bus) = create_test_client_with_version(server_versions::HISTORICAL_TICKS);
+            let contract = Contract::stock("AAPL").build();
+
+            let result = client
+                .historical_ticks(&contract)
+                .starting(datetime!(2026-04-15 9:30:00 UTC))
+                .count(count)
+                .mid_point()
+                .await;
+
+            assert!(
+                matches!(
+                    result,
+                    Err(crate::Error::Validation(ValidationError::InvalidField {
+                        field: "HistoricalTicksBuilder::count",
+                        ..
+                    }))
+                ),
+                "count {count}: {result:?}"
+            );
+            assert_eq!(request_message_count(&bus), 0, "count {count}");
+        }
     }
 }
 

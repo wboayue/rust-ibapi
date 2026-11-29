@@ -7,7 +7,7 @@ use crate::market_data::{IgnoreSize, TradingHours};
 use crate::Error;
 
 use super::tick_anchor::{Ending, Starting, TickAnchor};
-use crate::builder::Missing;
+use crate::builder::{Missing, ValidationError};
 
 #[cfg(test)]
 #[path = "ticks_tests.rs"]
@@ -40,6 +40,7 @@ mod tests;
 /// # Errors
 ///
 /// Each terminal returns:
+/// - [`Error::Validation`] if [`count`](Self::count) is outside 1 to 1000; nothing is sent.
 /// - the TWS rejection, as [`Error::Notice`], if TWS refuses the request.
 /// - [`Error::UnexpectedEndOfStream`] if the connection closes before TWS
 ///   marks the reply complete.
@@ -54,7 +55,7 @@ mod tests;
 ///
 /// Without a `one_shot_timeout`, a terminal waits without a time limit. Any
 /// error before the reply is complete cancels the request at TWS.
-#[must_use = "HistoricalTicksBuilder does nothing until you call .last(), .mid_point(), or .bid_ask(...)"]
+#[must_use = "HistoricalTicksBuilder does nothing until you anchor it with .starting()/.ending() (or page with .between()/.latest()) and call a terminal"]
 pub struct HistoricalTicksBuilder<'a, C, A = Missing> {
     client: &'a C,
     contract: &'a Contract,
@@ -80,7 +81,9 @@ impl<'a, C> HistoricalTicksBuilder<'a, C> {
 
     /// Anchor the query at the start date (fetch forward in time).
     ///
-    /// The anchor is the request's only one: TWS takes a start or an end, not both.
+    /// The anchor is the request's only one. TWS takes a start or an end: given both, it
+    /// ignores the end and answers from the start (live: 2026-11-29), so `ending` is not
+    /// available after `starting`.
     ///
     /// ```compile_fail,E0599
     /// # use ibapi::market_data::historical::HistoricalTicksBuilder;
@@ -282,8 +285,9 @@ impl<'a, C, A> HistoricalTicksBuilder<'a, C, A> {
 }
 
 impl<C, A: TickAnchor> HistoricalTicksBuilder<'_, C, A> {
-    /// The number of ticks to ask for (defaults to 1000, the most TWS serves; it rejects more
-    /// with error 10187). TWS returns whole seconds, so the reply can hold more.
+    /// The number of ticks to ask for, 1 to 1000 (defaults to 1000, the most TWS serves). TWS
+    /// returns whole seconds, so the reply can hold more. A count outside that range fails the
+    /// terminal with [`Error::Validation`] and nothing is sent.
     ///
     /// Only a single request takes a count: [`between`](HistoricalTicksBuilder::between) and
     /// [`latest`](HistoricalTicksBuilder::latest) always page in 1000-tick requests, so `count`
@@ -348,6 +352,19 @@ async fn main() {
     pub fn count(mut self, number_of_ticks: i32) -> Self {
         self.number_of_ticks = number_of_ticks;
         self
+    }
+
+    /// The count, checked before anything is sent: TWS rejects 0 (error 321) and more than
+    /// 1000 (error 10187).
+    fn checked_count(&self) -> Result<i32, Error> {
+        if (1..=DEFAULT_NUMBER_OF_TICKS).contains(&self.number_of_ticks) {
+            return Ok(self.number_of_ticks);
+        }
+        Err(Error::Validation(ValidationError::InvalidField {
+            field: "HistoricalTicksBuilder::count",
+            value: self.number_of_ticks.to_string(),
+            reason: "TWS serves 1 to 1000 ticks a request".to_owned(),
+        }))
     }
 }
 
@@ -719,16 +736,7 @@ impl<A: TickAnchor> HistoricalTicksBuilder<'_, crate::client::sync::Client, A> {
     /// }
     /// ```
     pub fn last(self) -> Result<Vec<TickLast>, Error> {
-        let (start, end) = self.anchor.bounds();
-        crate::market_data::historical::sync::historical_ticks::<TickLast>(
-            self.client,
-            self.contract,
-            start,
-            end,
-            self.number_of_ticks,
-            self.trading_hours,
-            false,
-        )
+        self.fetch::<TickLast>(false)
     }
 
     /// Submit the request and return midpoint ticks.
@@ -759,16 +767,7 @@ impl<A: TickAnchor> HistoricalTicksBuilder<'_, crate::client::sync::Client, A> {
     /// }
     /// ```
     pub fn mid_point(self) -> Result<Vec<TickMidpoint>, Error> {
-        let (start, end) = self.anchor.bounds();
-        crate::market_data::historical::sync::historical_ticks::<TickMidpoint>(
-            self.client,
-            self.contract,
-            start,
-            end,
-            self.number_of_ticks,
-            self.trading_hours,
-            false,
-        )
+        self.fetch::<TickMidpoint>(false)
     }
 
     /// Submit the request and return bid/ask ticks. Pass [`IgnoreSize::Yes`]
@@ -801,15 +800,20 @@ impl<A: TickAnchor> HistoricalTicksBuilder<'_, crate::client::sync::Client, A> {
     /// }
     /// ```
     pub fn bid_ask(self, ignore_size: IgnoreSize) -> Result<Vec<TickBidAsk>, Error> {
+        self.fetch::<TickBidAsk>(matches!(ignore_size, IgnoreSize::Yes))
+    }
+
+    fn fetch<T: TickDecoder<T>>(self, ignore_size: bool) -> Result<Vec<T>, Error> {
+        let number_of_ticks = self.checked_count()?;
         let (start, end) = self.anchor.bounds();
-        crate::market_data::historical::sync::historical_ticks::<TickBidAsk>(
+        crate::market_data::historical::sync::historical_ticks::<T>(
             self.client,
             self.contract,
             start,
             end,
-            self.number_of_ticks,
+            number_of_ticks,
             self.trading_hours,
-            matches!(ignore_size, IgnoreSize::Yes),
+            ignore_size,
         )
     }
 }
@@ -847,17 +851,7 @@ impl<A: TickAnchor> HistoricalTicksBuilder<'_, crate::client::r#async::Client, A
     /// }
     /// ```
     pub async fn last(self) -> Result<Vec<TickLast>, Error> {
-        let (start, end) = self.anchor.bounds();
-        crate::market_data::historical::r#async::historical_ticks::<TickLast>(
-            self.client,
-            self.contract,
-            start,
-            end,
-            self.number_of_ticks,
-            self.trading_hours,
-            false,
-        )
-        .await
+        self.fetch::<TickLast>(false).await
     }
 
     /// Submit the request and return midpoint ticks.
@@ -891,17 +885,7 @@ impl<A: TickAnchor> HistoricalTicksBuilder<'_, crate::client::r#async::Client, A
     /// }
     /// ```
     pub async fn mid_point(self) -> Result<Vec<TickMidpoint>, Error> {
-        let (start, end) = self.anchor.bounds();
-        crate::market_data::historical::r#async::historical_ticks::<TickMidpoint>(
-            self.client,
-            self.contract,
-            start,
-            end,
-            self.number_of_ticks,
-            self.trading_hours,
-            false,
-        )
-        .await
+        self.fetch::<TickMidpoint>(false).await
     }
 
     /// Submit the request and return bid/ask ticks. Pass [`IgnoreSize::Yes`]
@@ -937,15 +921,20 @@ impl<A: TickAnchor> HistoricalTicksBuilder<'_, crate::client::r#async::Client, A
     /// }
     /// ```
     pub async fn bid_ask(self, ignore_size: IgnoreSize) -> Result<Vec<TickBidAsk>, Error> {
+        self.fetch::<TickBidAsk>(matches!(ignore_size, IgnoreSize::Yes)).await
+    }
+
+    async fn fetch<T: TickDecoder<T> + Send + 'static>(self, ignore_size: bool) -> Result<Vec<T>, Error> {
+        let number_of_ticks = self.checked_count()?;
         let (start, end) = self.anchor.bounds();
-        crate::market_data::historical::r#async::historical_ticks::<TickBidAsk>(
+        crate::market_data::historical::r#async::historical_ticks::<T>(
             self.client,
             self.contract,
             start,
             end,
-            self.number_of_ticks,
+            number_of_ticks,
             self.trading_hours,
-            matches!(ignore_size, IgnoreSize::Yes),
+            ignore_size,
         )
         .await
     }

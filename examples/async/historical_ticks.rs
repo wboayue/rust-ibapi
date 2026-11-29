@@ -64,8 +64,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let end_time = OffsetDateTime::now_utc();
     let start_time = end_time - Duration::minutes(30); // Last 30 minutes
 
-    // `between` pages until it has every tick in the range
-    let ticks = client.historical_ticks(&contract).between(start_time, end_time).last().await?.ticks;
+    // `between` pages until it has every tick in the range. A long range on a busy contract
+    // takes many back-to-back requests, so this can take a while.
+    let result = client.historical_ticks(&contract).between(start_time, end_time).last().await?;
+    println!("Paging stopped: {:?}, complete from {:?}", result.stop, result.from);
+    let ticks = result.ticks;
 
     let mut period_trades = 0;
     let mut total_volume = 0.0;

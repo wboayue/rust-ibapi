@@ -1038,7 +1038,7 @@ for trade in trades.iter_data() {
 }
 let quotes = client.tick_by_tick(&contract, 0).bid_ask(IgnoreSize::No)?;
 // quote.bid_price, quote.ask_size, quote.bid_ask_attribute
-let history = client.historical_ticks(&contract, 100).trade()?;
+let history = client.historical_ticks(&contract, 100).ending(end).trade()?;
 // tick.timestamp, tick.tick_attribute_last, tick.size.unwrap_or(0.0)
 
 // 6.0
@@ -1055,7 +1055,7 @@ let history = client.historical_ticks(&contract).ending(end).count(100).last()?;
 // tick.time, tick.attributes, tick.size
 ```
 
-(`client` is a connected `Client`, `contract` a `Contract`.)
+(`client` is a connected `Client`, `contract` a `Contract`, `end` an `OffsetDateTime`.)
 
 The compiler finds every use of a removed type, a renamed field or `trade()`, and every
 historical size used as an `Option` or read from a midpoint. It does not catch three runtime changes:
@@ -1854,7 +1854,8 @@ iterate.
 | `HistoricalTicksBuilder::starting` / `ending` | either, both or neither | exactly one, before any terminal |
 
 ```rust,ignore
-// client: ibapi::client::blocking::Client (the async terminals add `.await`), contract: Contract
+// client: ibapi::client::blocking::Client (the async terminals add `.await`), contract: Contract,
+// end: OffsetDateTime
 
 // 5.x
 let ticks = client.historical_ticks(&contract, 100).ending(end).trade()?;
@@ -1881,11 +1882,13 @@ subscription. What it does not show:
   skipped, as `fetch()` skips them; they were `SubscriptionItem::Notice` items before.
 - **The request is resent after a connection reset**, as the crate's other one-shots are.
 - **The count follows the anchor.** `historical_ticks` takes only the contract. `.count(n)`
-  comes after `starting` or `ending`, and defaults to 1000, the most TWS serves. The new paging
-  entry points, `between(start, end)` and `latest(limit, end)`, take no count: they always ask
-  for 1000 a request.
-- **Exactly one anchor.** TWS takes a start or an end, not both, and rejects a request with
-  neither. The terminals now exist only after `starting` or `ending`, which can't both be
+  comes after `starting` or `ending`, and defaults to 1000, the most TWS serves. A count outside
+  1 to 1000 now fails the terminal with `Error::Validation` and nothing is sent, where TWS
+  rejected it before (321 for 0, 10187 above 1000). The new paging
+  entry points, `between(start, end)` and `latest(limit, end)`, take no count: they page in
+  1000-tick requests.
+- **Exactly one anchor.** TWS rejects a request with neither a start nor an end (10187), and
+  given both it ignores the end and answers from the start (live: 2026-11-29). The terminals now exist only after `starting` or `ending`, which can't both be
   called, so the compiler flags both mistakes.
 - **There is no handle to cancel.** The blocking terminal returns when the reply is complete
   and cannot be cancelled from another thread; a `one_shot_timeout` bounds it and cancels the

@@ -1,11 +1,12 @@
 //! Typestate for the anchor of a
 //! [`HistoricalTicksBuilder`](super::HistoricalTicksBuilder).
 //!
-//! TWS takes exactly one of a start and an end for a historical ticks request. The builder's
-//! third type parameter records which was given: the single-request terminals and
-//! [`count`](super::HistoricalTicksBuilder::count) exist only once it is anchored, and the
-//! paging entry points only before, so a request with no anchor, with both, or with a
-//! count that paging would ignore fails to compile:
+//! A historical ticks request takes exactly one of a start and an end. TWS rejects one with
+//! neither (error 10187), and given both it ignores the end and answers from the start (live:
+//! 2026-11-29). The builder's third type parameter records which was given: the
+//! single-request terminals and [`count`](super::HistoricalTicksBuilder::count) exist only
+//! once it is anchored, and the paging entry points only before. So a request with no anchor
+//! or with both, or a count on a paged request, fails to compile:
 //!
 //! | State | Reached by | Methods |
 //! |---|---|---|
