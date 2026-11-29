@@ -8,7 +8,7 @@ triggers:
   - adding a StreamDecoder or TickDecoder impl
   - a subscription terminates on an unexpected message
   - adding a decode arm for a new message type
-symbols: [require_proto, ResponseMessage::proto, StreamDecoder, TickDecoder, RESPONSE_MESSAGE_IDS, END_MESSAGES, expect_type, Error::UnexpectedResponse, Error::UnexpectedWireFormat]
+symbols: [require_proto, ResponseMessage::proto, StreamDecoder, TickDecoder, TickFrame, Error::UnexpectedTickKind, RESPONSE_MESSAGE_IDS, END_MESSAGES, expect_type, Error::UnexpectedResponse, Error::UnexpectedWireFormat]
 related: [proto-aware-accessors, enum-typing, fixture-builders, one-shot-narrowing]
 precedents: ["#508", "#731", "#732", "#733", "#734", "#735", "#738", "#739", "#740", "#1324", "#1287"]
 ---
@@ -32,9 +32,10 @@ path is a text decoder or a signature copied from one.
 **`RESPONSE_MESSAGE_IDS` must list every type the `decode` match handles.** It is the skip
 filter: both drivers (`StreamDecoder` sync and async) drop anything not listed, via
 `is_undeclared`, *before* calling `decode`. `TickDecoder` reaches them through `TickFrame`,
-whose `StreamDecoder` impl lists all three historical tick kinds rather than the tick type's
-one, and ends the request with `Error::UnexpectedTickKind` on a frame of another kind: TWS
-sends that frame instead of the requested kind and nothing after it
+whose `StreamDecoder` impl lists all three historical tick kinds, not just the one its tick
+type's `WHAT_TO_SHOW` names. A frame of another kind decodes to its `done` flag and the kind
+TWS sent, and the terminal returns `Error::UnexpectedTickKind`: TWS sends that frame instead
+of the requested kind and nothing after it
 ([wire fact](../../wire-facts/market-data.md#historical-ticks-of-another-kind)). An arm for an
 unlisted type is dead code. The const stays a slice even for single-type decoders.
 
@@ -130,5 +131,8 @@ Proto framing must be respected in three places; when fixing one, audit the othe
   the "never `NotImplemented` or `Simple`" backstop rule had to forbid; it's now a compile error.
 - #1287 — a counter-example to "drop anything undeclared": `TickFrame` declares all three
   historical tick kinds, not its tick type's one, because TWS answers a TRADES request for a
-  contract without trades with one midpoint frame and nothing more. Skipped, it hung the call;
-  declared, `decode` reports it as `Error::UnexpectedTickKind`.
+  contract without trades with one midpoint frame and nothing more. Skipped, it hung the call.
+  Declared, it decodes to the kind TWS sent and the terminal returns
+  `Error::UnexpectedTickKind`. The kind is carried in the frame rather than returned as a decode
+  error, because a decode error counts as an unended request: drop would cancel a request the
+  `done` substitute had already finished, and the driver would log an expected answer as an error.

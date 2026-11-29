@@ -389,7 +389,8 @@ fn bar_default_is_zero_at_epoch_with_no_trade_data() {
 /// own kind, the requested and received kinds for another.
 fn tick_frame_kind<T: TickDecoder<T>>(message_type: IncomingMessages) -> Result<(), (WhatToShow, WhatToShow)> {
     let message = crate::common::test_utils::helpers::proto_response(message_type, vec![]);
-    match TickFrame::<T>::decode(&DecoderContext::default(), &message) {
+    let frame = TickFrame::<T>::decode(&DecoderContext::default(), &message).unwrap_or_else(|e| panic!("{message_type:?}: {e:?}"));
+    match frame.into_ticks() {
         Ok(_) => Ok(()),
         Err(Error::UnexpectedTickKind { requested, received }) => Err((requested, received)),
         Err(other) => panic!("{message_type:?}: {other:?}"),
@@ -437,5 +438,25 @@ fn tick_frame_reports_a_frame_of_another_kind() {
     ];
     for (name, actual, expected) in cases {
         assert_eq!(actual, expected, "{name}");
+    }
+}
+
+/// A frame of another kind keeps its own `done`: the live substitute finishes
+/// the request, so dropping the subscription after it writes no cancel.
+#[test]
+fn tick_frame_of_another_kind_keeps_its_done() {
+    use crate::testdata::builders::market_data::{historical_ticks_response, tick_midpoint};
+    use crate::testdata::builders::ResponseProtoEncoder;
+
+    for done in [true, false] {
+        let message = crate::common::test_utils::helpers::proto_response(
+            IncomingMessages::HistoricalTick,
+            historical_ticks_response()
+                .tick(tick_midpoint(1_795_463_984, 1.09043))
+                .done(done)
+                .encode_proto(),
+        );
+        let frame = TickFrame::<TickLast>::decode(&DecoderContext::default(), &message).expect("a frame of another kind decodes");
+        assert_eq!(frame.ends_request(), done, "done = {done}");
     }
 }

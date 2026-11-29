@@ -350,8 +350,9 @@ close (17:58-18:05 ET), paper Gateway, server 226; the first two runs AAPL with 
   (interactivebrokers.com/docs/tws-api/doc/md/historical-ticks.md) reads "Max is 1000 per
   request".
 - Trades asked for a forex pair (EUR.USD): no error, and the reply is a `HistoricalTick`
-  (midpoint) frame, not `HistoricalTickLast`. `last()` does not decode that frame, so the call
-  waits until `one_shot_timeout`; use `mid_point()` or `bid_ask(..)` for forex. BTC/PAXOS trades
+  (midpoint) frame, not `HistoricalTickLast`, so `last()` fails with
+  `Error::UnexpectedTickKind`; see [Historical ticks of another kind](#historical-ticks-of-another-kind).
+  Use `mid_point()` or `bid_ask(..)` for forex. BTC/PAXOS trades
   → 10299 "Expected what to show is AGGTRADES".
 - The reply is finite and one frame here, which is why `historical_ticks` returns a `Vec`; the
   crate still reads frames until `is_done`, so a reply TWS split would be returned whole.

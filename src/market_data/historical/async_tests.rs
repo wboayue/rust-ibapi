@@ -1291,7 +1291,7 @@ async fn historical_ticks_retries_a_connection_reset() {
 /// A TRADES request for a contract without trades (EUR.USD, XAUUSD, an index
 /// CFD) is answered with one midpoint frame, `done` set, and nothing more on a
 /// channel that stays open. The call ends with `UnexpectedTickKind` rather than
-/// waiting, and is not resent.
+/// waiting, is not resent, and writes no cancel for the finished request.
 #[tokio::test]
 async fn historical_ticks_last_answered_with_midpoints_fails() {
     let midpoints = proto_response(
@@ -1304,7 +1304,7 @@ async fn historical_ticks_last_answered_with_midpoints_fails() {
     let bus = Arc::new(MessageBusStub::with_ordered_responses(vec![midpoints]).keeping_channels_open());
     let client = Client::stubbed(bus.clone(), server_versions::CANCEL_CONTRACT_DATA).with_one_shot_timeout(std::time::Duration::from_secs(5));
 
-    let result = client.historical_ticks(&test_contract(), 10).last().await;
+    let result = client.historical_ticks(&Contract::stock("MSFT").build(), 10).last().await;
 
     assert!(
         matches!(
@@ -1316,7 +1316,11 @@ async fn historical_ticks_last_answered_with_midpoints_fails() {
         ),
         "{result:?}"
     );
-    assert_eq!(tick_requests_and_cancels(&bus).await.0, 1, "the request must not be resent");
+    assert_eq!(
+        tick_requests_and_cancels(&bus).await,
+        (1, 0),
+        "sent once, and not cancelled: the frame finished the request"
+    );
 }
 
 /// `one_shot_timeout` bounds every read: a frame, then silence, times out and
