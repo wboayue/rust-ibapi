@@ -5,7 +5,9 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use ibapi::contracts::{ButterflyLegs, CollarLegs, Contract, ExpirationDate, Expiry, IronCondorLegs, OptionRight, SecurityType, SpreadBuilder};
+use ibapi::contracts::{
+    ButterflyLegs, CollarLegs, Contract, ExpirationDate, Expiry, HasLegs, IronCondorLegs, OptionRight, SecurityType, SpreadBuilder,
+};
 use ibapi::Client;
 use ibapi_integration_async::connect;
 use ibapi_test::{yyyymmdd_from_now, ClientId};
@@ -84,7 +86,7 @@ async fn spread_presets_accepted_by_what_if() {
 
     const SHARES: i32 = 100;
     let spread = || Contract::spread(SYMBOL);
-    let cases: Vec<(&str, SpreadBuilder, f64)> = vec![
+    let cases: Vec<(&str, SpreadBuilder<HasLegs>, f64)> = vec![
         ("vertical", spread().vertical(calls[&k[2]], calls[&k[3]]), price),
         ("long_calendar", spread().long_calendar(calls[&k[2]], far_calls[&k[2]]), price),
         // Buys the near leg, sells the dearer far one: a credit, bought at a negative price.
@@ -94,9 +96,9 @@ async fn spread_presets_accepted_by_what_if() {
         (
             "butterfly",
             spread().butterfly(ButterflyLegs {
-                lower: calls[&k[1]].into(),
-                middle: calls[&k[2]].into(),
-                upper: calls[&k[3]].into(),
+                lower: calls[&k[1]],
+                middle: calls[&k[2]],
+                upper: calls[&k[3]],
             }),
             price / 2.0,
         ),
@@ -104,10 +106,10 @@ async fn spread_presets_accepted_by_what_if() {
         (
             "iron_condor",
             spread().iron_condor(IronCondorLegs {
-                long_put: puts[&k[0]].into(),
-                short_put: puts[&k[1]].into(),
-                short_call: calls[&k[3]].into(),
-                long_call: calls[&k[4]].into(),
+                long_put: puts[&k[0]],
+                short_put: puts[&k[1]],
+                short_call: calls[&k[3]],
+                long_call: calls[&k[4]],
             }),
             -price,
         ),
@@ -116,9 +118,9 @@ async fn spread_presets_accepted_by_what_if() {
         (
             "collar",
             spread().collar(CollarLegs {
-                stock: stock.into(),
-                put: puts[&k[1]].into(),
-                call: calls[&k[3]].into(),
+                stock,
+                put: puts[&k[1]],
+                call: calls[&k[3]],
                 shares_per_contract: SHARES,
             }),
             f64::from(SHARES) * dollars(k[2]),

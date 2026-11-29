@@ -23,6 +23,7 @@ use crate::connection::common::ConnectionProtocol;
 use crate::connection::r#async::AsyncConnection;
 use crate::messages::{encode_raw_length, OutgoingMessages, TRANSPORT_RECONNECT_CODE};
 use crate::server_versions;
+use crate::subscriptions::Gap;
 use crate::testdata::builders::contracts::contract_data;
 use crate::testdata::builders::orders::order_bound;
 use crate::testdata::builders::ResponseProtoEncoder;
@@ -63,19 +64,16 @@ async fn with_channel_capacity_bounds_request_channels() {
 }
 
 /// Send `capacity + 1` items through `send`, then expect `subscription` to
-/// report exactly one dropped frame with `class`'s lag notice: proof that its
-/// channel holds `capacity` and that the subscription carries `class`.
+/// report exactly one dropped frame: proof that its channel holds `capacity`.
+/// The class, which picks the lag's log level, is checked on the subscription.
 async fn assert_capacity_and_class(name: &str, subscription: &mut AsyncInternalSubscription, send: impl Fn(), capacity: usize, class: ChannelClass) {
+    assert_eq!(subscription.class, class, "{name}");
     for _ in 0..=capacity {
         send();
     }
-    let expected = match class {
-        ChannelClass::MarketData => crate::messages::subscription_lag_notice(1),
-        ChannelClass::Order | ChannelClass::OrderStream => crate::messages::order_lag_notice(1),
-    };
     match subscription.next_routed().await {
-        Some(RoutedItem::Notice(notice)) => assert_eq!(notice, expected, "{name}"),
-        other => panic!("{name}: expected a one-frame lag notice, got {other:?}"),
+        Some(RoutedItem::Gap(Gap::Lagged { skipped: 1 })) => {}
+        other => panic!("{name}: expected a one-frame lag gap, got {other:?}"),
     }
 }
 
@@ -150,10 +148,10 @@ fn shared_order_channels_are_order_class() {
     assert_eq!(ChannelClass::of_shared(OutgoingMessages::RequestPositions), ChannelClass::MarketData);
 }
 
-/// A lag on an order-class subscription surfaces the order lag notice, and
-/// clones keep the class.
+/// A lag on an order-class subscription surfaces a lag gap, and clones keep
+/// the class.
 #[tokio::test]
-async fn order_class_lag_surfaces_order_lag_notice() {
+async fn order_class_lag_surfaces_gap() {
     let (sender, receiver) = broadcast::channel(1);
     let mut subscription = AsyncInternalSubscription::new(receiver).class(ChannelClass::Order);
     let mut clone = subscription.clone();
@@ -162,9 +160,10 @@ async fn order_class_lag_surfaces_order_lag_notice() {
     }
 
     for sub in [&mut subscription, &mut clone] {
+        assert_eq!(sub.class, ChannelClass::Order);
         match sub.next_routed().await {
-            Some(RoutedItem::Notice(notice)) => assert_eq!(notice, crate::messages::order_lag_notice(3)),
-            other => panic!("expected order lag notice, got {other:?}"),
+            Some(RoutedItem::Gap(Gap::Lagged { skipped: 3 })) => {}
+            other => panic!("expected order lag gap, got {other:?}"),
         }
     }
 }
@@ -2130,18 +2129,18 @@ async fn sends_are_refused_while_disconnected() {
 
     assert!(matches!(
         mb.send_request(RequestId::nth(100), b"req-bytes".to_vec()).await,
-        Err(Error::ConnectionReset)
+        Err(Error::Reconnecting)
     ));
     assert!(matches!(
         mb.send_order_request(OrderId::from(42), b"order-bytes".to_vec()).await,
-        Err(Error::ConnectionReset)
+        Err(Error::Reconnecting)
     ));
     assert!(matches!(
         mb.send_shared_request(OutgoingMessages::RequestManagedAccounts, b"shared-bytes".to_vec())
             .await,
-        Err(Error::ConnectionReset)
+        Err(Error::Reconnecting)
     ));
-    assert!(matches!(mb.send_message(b"message-bytes".to_vec()).await, Err(Error::ConnectionReset)));
+    assert!(matches!(mb.send_message(b"message-bytes".to_vec()).await, Err(Error::Reconnecting)));
 
     assert!(bus.requests.is_empty(), "a refused request must register nothing");
     assert!(bus.orders.is_empty(), "a refused order request must register nothing");
@@ -2175,7 +2174,7 @@ async fn sends_are_refused_during_the_reconnect_handshake() {
     bus.connection_state.set_connected();
     assert!(matches!(
         bus.send_request(RequestId::nth(100), b"req-bytes".to_vec()).await,
-        Err(Error::ConnectionReset)
+        Err(Error::Reconnecting)
     ));
     assert!(bus.requests.is_empty(), "a refused request must register nothing");
     assert_eq!(
@@ -2624,7 +2623,7 @@ async fn bounded_request_fails_after_limit_unread() {
     ));
     assert!(
         try_next_routed(&mut sub).await.is_none(),
-        "no lag notice, and frames after the overflow are discarded"
+        "no lag gap, and frames after the overflow are discarded"
     );
 }
 
@@ -3284,4 +3283,158 @@ async fn reset_channels_starts_new_session_generation() {
     bus.reset_channels().await;
 
     assert_eq!(bus.session_generation(), 2);
+}
+
+// ---- 1104: orders TWS has not created after a 1100 (#1322) ----
+
+const PENDING_ORDERS_MSG: &str = "Pending to create 2 orders: 55, 57";
+
+/// A request-less 1104 reaches the subscription and status streams of each
+/// order it names, one copy reaches the order-update stream, and the notice
+/// stream gets it. It is
+/// a system message, so an in-flight one-shot is not failed.
+#[tokio::test]
+async fn pending_orders_notice_reaches_named_orders() {
+    use crate::messages::ORDER_CREATION_PENDING_CODE;
+
+    let (stream, bus) = make_bus();
+    let mut notice_stream = bus.notice_subscribe();
+    let mut updates = bus.create_order_update_subscription().await.unwrap();
+    let mut one_shot = bus.send_shared_request(OutgoingMessages::RequestIds, vec![]).await.unwrap();
+    let mut order_55 = bus.send_order_request(OrderId::from(55), vec![]).await.unwrap();
+    let mut order_57 = bus.send_order_request(OrderId::from(57), vec![]).await.unwrap();
+    let mut order_60 = bus.send_order_request(OrderId::from(60), vec![]).await.unwrap();
+    let mut statuses_57 = bus.create_order_status_subscription(OrderId::from(57)).await.unwrap();
+
+    stream.push_inbound(error_frame(-1, ORDER_CREATION_PENDING_CODE, PENDING_ORDERS_MSG));
+    bus.read_and_route_message().await.unwrap();
+
+    for (id, sub) in [(55, &mut order_55), (57, &mut order_57)] {
+        match next_routed(sub).await {
+            RoutedItem::Notice(notice) => assert_eq!(notice.code, ORDER_CREATION_PENDING_CODE, "order {id}"),
+            other => panic!("order {id}: expected RoutedItem::Notice, got {other:?}"),
+        }
+    }
+    assert!(try_next_routed(&mut order_60).await.is_none(), "an order the 1104 doesn't name got it");
+    assert!(
+        matches!(next_routed(&mut statuses_57).await, RoutedItem::Notice(n) if n.code == ORDER_CREATION_PENDING_CODE),
+        "status stream missed the 1104"
+    );
+
+    match next_routed(&mut updates).await {
+        RoutedItem::Notice(notice) => assert_eq!(notice.pending_order_ids(), Some(vec![55, 57])),
+        other => panic!("order-update stream: expected RoutedItem::Notice, got {other:?}"),
+    }
+    assert!(
+        try_next_routed(&mut updates).await.is_none(),
+        "order-update stream got more than one copy"
+    );
+
+    assert!(one_shot.try_next_routed().is_none(), "1104 must not fail a one-shot shared request");
+    let notice = tokio::time::timeout(TICK, notice_stream.next()).await.unwrap().unwrap();
+    assert!(notice.is_system_message());
+}
+
+/// A 1104 whose text names no readable id reaches the notice stream only.
+#[tokio::test]
+async fn unreadable_pending_orders_notice_is_notice_only() {
+    use crate::messages::ORDER_CREATION_PENDING_CODE;
+
+    let (stream, bus) = make_bus();
+    let mut notice_stream = bus.notice_subscribe();
+    let mut updates = bus.create_order_update_subscription().await.unwrap();
+    let mut order_55 = bus.send_order_request(OrderId::from(55), vec![]).await.unwrap();
+
+    stream.push_inbound(error_frame(-1, ORDER_CREATION_PENDING_CODE, "Ordres en attente de création"));
+    bus.read_and_route_message().await.unwrap();
+
+    assert!(try_next_routed(&mut order_55).await.is_none(), "order got an unreadable 1104");
+    assert!(
+        try_next_routed(&mut updates).await.is_none(),
+        "order-update stream got an unreadable 1104"
+    );
+    assert!(
+        tokio::time::timeout(TICK, notice_stream.next()).await.unwrap().is_some(),
+        "notice stream missed the 1104"
+    );
+}
+
+/// On the public subscription the 1104 is a notice, not the end: a later
+/// rejection on the order's own id (200, as TWS sent for order 57 in the
+/// paper probe) still arrives and ends it.
+#[tokio::test]
+async fn pending_orders_notice_does_not_end_order_subscription() {
+    use crate::messages::ORDER_CREATION_PENDING_CODE;
+
+    let (stream, bus, mut subscription) = make_order_subscription(OrderId::from(57)).await;
+
+    stream.push_inbound(error_frame(-1, ORDER_CREATION_PENDING_CODE, PENDING_ORDERS_MSG));
+    stream.push_inbound(error_frame(57, 200, "No security definition has been found for the request"));
+    bus.read_and_route_message().await.unwrap();
+    bus.read_and_route_message().await.unwrap();
+
+    match next_item(&mut subscription).await {
+        Some(Ok(SubscriptionItem::Notice(notice))) => assert_eq!(notice.code, ORDER_CREATION_PENDING_CODE),
+        other => panic!("expected the 1104 notice, got {other:?}"),
+    }
+    match next_item(&mut subscription).await {
+        Some(Err(Error::Notice(notice))) => assert_eq!(notice.code, 200),
+        other => panic!("expected the 200 rejection, got {other:?}"),
+    }
+}
+
+// ---- 2151: positions info not available yet (#1323) ----
+
+const POSITIONS_UNAVAILABLE_MSG: &str = "Positions info is not available yet.";
+
+fn position_end_frame() -> Vec<u8> {
+    binary_proto(crate::messages::IncomingMessages::PositionEnd as i32, &crate::proto::PositionEnd {})
+}
+
+/// A request-less 2151 ends a positions subscription still waiting for its
+/// `PositionEnd` and reaches a live one as a notice that leaves it open. The
+/// notice stream gets it; other shared requests don't.
+#[tokio::test]
+async fn positions_unavailable_ends_only_pending_positions() {
+    use crate::accounts::PositionUpdate;
+    use crate::messages::POSITIONS_UNAVAILABLE_CODE;
+
+    let (stream, bus) = make_bus();
+    let mut notice_stream = bus.notice_subscribe();
+    let mut live = positions_subscription(&bus).await;
+    stream.push_inbound(position_end_frame());
+    bus.read_and_route_message().await.unwrap();
+    assert!(matches!(
+        next_item(&mut live).await,
+        Some(Ok(SubscriptionItem::Data(PositionUpdate::PositionEnd)))
+    ));
+
+    let mut pending = positions_subscription(&bus).await;
+    let mut one_shot = bus.send_shared_request(OutgoingMessages::RequestIds, vec![]).await.unwrap();
+    let mut open_orders = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, vec![]).await.unwrap();
+
+    stream.push_inbound(error_frame(-1, POSITIONS_UNAVAILABLE_CODE, POSITIONS_UNAVAILABLE_MSG));
+    bus.read_and_route_message().await.unwrap();
+
+    match next_item(&mut pending).await {
+        Some(Err(Error::Notice(notice))) => assert_eq!(notice.code, POSITIONS_UNAVAILABLE_CODE),
+        other => panic!("pending: expected Err(Notice(2151)), got {other:?}"),
+    }
+    assert!(next_item(&mut pending).await.is_none(), "pending subscription did not end");
+
+    match next_item(&mut live).await {
+        Some(Ok(SubscriptionItem::Notice(notice))) => assert_eq!(notice.code, POSITIONS_UNAVAILABLE_CODE),
+        other => panic!("live: expected the 2151 notice, got {other:?}"),
+    }
+    stream.push_inbound(position_end_frame());
+    bus.read_and_route_message().await.unwrap();
+    assert!(
+        matches!(next_item(&mut live).await, Some(Ok(SubscriptionItem::Data(PositionUpdate::PositionEnd)))),
+        "live subscription did not stay open"
+    );
+
+    assert!(try_next_routed(&mut one_shot).await.is_none(), "2151 reached a one-shot");
+    assert!(try_next_routed(&mut open_orders).await.is_none(), "2151 reached open orders");
+    let notice = tokio::time::timeout(TICK, notice_stream.next()).await.unwrap().unwrap();
+    assert_eq!(notice.code, POSITIONS_UNAVAILABLE_CODE);
 }

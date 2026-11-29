@@ -50,7 +50,7 @@ use super::{BufferBound, RoutedItem, SharedTicket};
 /// per-client override from `ClientBuilder::channel_capacity`; the notice
 /// fan-out channels always use this default. When a consumer falls behind by
 /// more than the capacity, the channel evicts the oldest frames and a data
-/// subscription receives a `SUBSCRIPTION_LAG_CODE` notice naming the count.
+/// subscription receives a `Gap::Lagged` naming the count.
 pub(crate) const BROADCAST_CHANNEL_CAPACITY: usize = 1024;
 
 /// Capacity floor for order-class request routes: one per order
@@ -286,7 +286,7 @@ pub struct AsyncInternalSubscription {
     /// `template_receiver` never reads. Only the original handle counts;
     /// clones start at the tail with `None`.
     reads: Option<Arc<AtomicUsize>>,
-    /// The class of the channel read, which picks the lag notice: on an
+    /// The class of the channel read, which picks how a lag is logged: on an
     /// order channel a lag means lost order state and is logged as an error.
     class: ChannelClass,
 }
@@ -385,10 +385,10 @@ impl AsyncInternalSubscription {
     }
 
     /// Poll the underlying broadcast stream, converting a `Lagged` error into
-    /// an in-band [`SUBSCRIPTION_LAG_CODE`](crate::messages::SUBSCRIPTION_LAG_CODE)
-    /// notice (which also logs: `error!` on an order-class channel, else
-    /// `warn!`). The single place lag is handled — every
-    /// consumer polls through here, so none can reintroduce a silent swallow.
+    /// an in-band [`Gap::Lagged`](crate::subscriptions::Gap::Lagged) (and
+    /// logging it: `error!` on an order-class channel, else `warn!`). The
+    /// single place lag is handled — every consumer polls through here, so
+    /// none can reintroduce a silent swallow.
     pub(crate) fn poll_next_routed(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<Option<RoutedItem>> {
         use std::task::Poll;
         match std::pin::Pin::new(&mut self.stream).poll_next(cx) {
@@ -399,11 +399,11 @@ impl AsyncInternalSubscription {
                 Poll::Ready(Some(item))
             }
             Poll::Ready(Some(Err(BroadcastStreamRecvError::Lagged(skipped)))) => {
-                let notice = match self.class {
-                    ChannelClass::MarketData => crate::messages::subscription_lag_notice(skipped),
-                    ChannelClass::Order | ChannelClass::OrderStream => crate::messages::order_lag_notice(skipped),
-                };
-                Poll::Ready(Some(RoutedItem::Notice(notice)))
+                match self.class {
+                    ChannelClass::MarketData => crate::messages::log_subscription_lag(skipped),
+                    ChannelClass::Order | ChannelClass::OrderStream => crate::messages::log_order_lag(skipped),
+                }
+                Poll::Ready(Some(RoutedItem::Gap(crate::subscriptions::Gap::Lagged { skipped })))
             }
             Poll::Ready(None) => Poll::Ready(None),
             Poll::Pending => Poll::Pending,
@@ -419,7 +419,7 @@ impl AsyncInternalSubscription {
     pub async fn next(&mut self) -> Option<Result<ResponseMessage, Error>> {
         loop {
             let item = std::future::poll_fn(|cx| self.poll_next_routed(cx)).await?;
-            // A lag notice maps to `None` here (`into_legacy` drops notices);
+            // A lag gap maps to `None` here (`into_legacy` drops gaps and notices);
             // its `warn!` already fired inside `poll_next_routed`. Only
             // single-frame one-shots read through here: a request-id channel
             // holding one frame can't lag, and a shared one-shot whose frame
@@ -431,7 +431,7 @@ impl AsyncInternalSubscription {
         }
     }
 
-    /// Receive the next typed envelope (Response / Notice / Error) without
+    /// Receive the next typed envelope (Response / Notice / Gap / Error) without
     /// the legacy projection. Kept because `src/transport/async_tests.rs`
     /// stub fixtures drive the channel directly via this helper.
     #[cfg(test)]
@@ -803,7 +803,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
 
     /// The send gate: every bus-originated write checks here first, and is
     /// refused unless the session is live and not shutting down - with
-    /// `Error::ConnectionReset` while a reconnect may still bring it back,
+    /// `Error::Reconnecting` while a reconnect may still bring it back,
     /// `Error::ConnectionFailed` once the reconnect gave up, and
     /// `Error::Shutdown` after a shutdown, so a caller can tell "wait" from
     /// "stop".
@@ -859,7 +859,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
     /// as `ensure_connected` would refuse it once the signal catches up.
     async fn write_now(&self, message: &[u8]) -> Result<(), Error> {
         let Ok(_session) = self.session.try_read() else {
-            return Err(self.ended_reason(Error::ConnectionReset));
+            return Err(self.ended_reason(Error::Reconnecting));
         };
         self.ensure_connected()?;
         self.connection.write_message(message).await
@@ -933,6 +933,23 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
                 notice.log();
                 self.connection.notice_broadcaster.broadcast(notice);
                 self.shared_channels.fail_one_shot_channels(|| RoutedItem::Error(error.clone()));
+            }
+            ErrorDisposition::NoticeAndOrders(notice, orders) => {
+                notice.log();
+                self.send_order_update_item(RoutedItem::Notice(notice.clone()));
+                // An id with no live subscription (dropped, or placed by an
+                // earlier session) has nothing to tell; the broadcast covers it.
+                for order_id in &orders {
+                    self.order_taps.publish_pending(*order_id, &notice);
+                    let _ = self.orders.deliver(order_id, RoutedItem::Notice(notice.clone()));
+                }
+                self.connection.notice_broadcaster.broadcast(notice);
+            }
+            ErrorDisposition::NoticeAndPositions(notice) => {
+                notice.log();
+                self.shared_channels
+                    .send_to_request(OutgoingMessages::RequestPositions, || RoutedItem::Notice(notice.clone()));
+                self.connection.notice_broadcaster.broadcast(notice);
             }
             ErrorDisposition::Route(id, item) => {
                 self.order_taps.publish_rejection(id, &item);

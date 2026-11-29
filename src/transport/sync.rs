@@ -238,6 +238,11 @@ impl SharedChannels {
         subscribers.clear();
     }
 
+    // Deliver `item()` to every live subscription of `request`.
+    fn send_to_request<I: Fn() -> RoutedItem>(&self, request: OutgoingMessages, item: I) {
+        self.send_to(|subscriber| subscriber.request == request, item);
+    }
+
     // Fail in-flight one-shot requests fast by delivering an error to the
     // one-shot subscriptions only. Used for request-less errors, which carry
     // no id to correlate. Streaming subscriptions are excluded so an
@@ -414,7 +419,7 @@ impl<S: Stream> TcpMessageBus<S> {
 
     /// The send gate: every bus-originated write checks here first, and is
     /// refused unless the session is live and not shutting down - with
-    /// `Error::ConnectionReset` while a reconnect may still bring it back,
+    /// `Error::Reconnecting` while a reconnect may still bring it back,
     /// `Error::ConnectionFailed` once the reconnect gave up, and
     /// `Error::Shutdown` after a shutdown, so a caller can tell "wait" from
     /// "stop".
@@ -473,7 +478,7 @@ impl<S: Stream> TcpMessageBus<S> {
             Ok(guard) => guard,
             // Poison recovery, as `common::lock`: the guard holds nothing.
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-            Err(TryLockError::WouldBlock) => return Err(self.ended_reason(Error::ConnectionReset)),
+            Err(TryLockError::WouldBlock) => return Err(self.ended_reason(Error::Reconnecting)),
         };
         self.ensure_connected()?;
         self.connection.write_message(message)
@@ -687,6 +692,23 @@ impl<S: Stream> TcpMessageBus<S> {
                 notice.log();
                 self.connection.notice_broadcaster.broadcast(notice);
                 self.shared_channels.fail_one_shot_channels(|| RoutedItem::Error(error.clone()));
+            }
+            ErrorDisposition::NoticeAndOrders(notice, orders) => {
+                notice.log();
+                self.send_order_update_item(RoutedItem::Notice(notice.clone()));
+                // An id with no live subscription (dropped, or placed by an
+                // earlier session) has nothing to tell; the broadcast covers it.
+                for order_id in &orders {
+                    self.order_taps.publish_pending(*order_id, &notice);
+                    let _ = self.orders.deliver(order_id, RoutedItem::Notice(notice.clone()));
+                }
+                self.connection.notice_broadcaster.broadcast(notice);
+            }
+            ErrorDisposition::NoticeAndPositions(notice) => {
+                notice.log();
+                self.shared_channels
+                    .send_to_request(OutgoingMessages::RequestPositions, || RoutedItem::Notice(notice.clone()));
+                self.connection.notice_broadcaster.broadcast(notice);
             }
             ErrorDisposition::Route(id, item) => {
                 self.order_taps.publish_rejection(id, &item);

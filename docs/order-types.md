@@ -919,7 +919,7 @@ let ids = client.order(&contract)
     .submit()?;
 
 println!("Parent order: {}", ids.parent);
-println!("Stop loss: {:?}", ids.stop_loss);      // Option<OrderId>
+println!("Stop loss: {:?}", ids.stop_loss);      // Option<i32>
 println!("Profit taker: {:?}", ids.profit_taker);
 ```
 
@@ -939,25 +939,25 @@ Groups orders where execution of one cancels all others.
 ```rust
 use ibapi::orders::OcaType;
 
-// Build individual orders with OCA group
 let order1 = client.order(&contract1)
     .buy(100)
     .limit(50.00)
-    .oca_group("MyOCA", OcaType::CancelWithBlock)
-    .build()?;
+    .build_order()?;
 
 let order2 = client.order(&contract2)
     .buy(100)
     .limit(45.00)
-    .oca_group("MyOCA", OcaType::CancelWithBlock)
-    .build()?;
+    .build_order()?;
 
-// Submit as OCA group (requires contract-order pairs)
-let order_ids = client.submit_oca_orders(vec![
+// Puts every order in "MyOCA" with the given type, overwriting any group already set.
+let order_ids = client.submit_oca_orders("MyOCA", OcaType::CancelWithBlock, vec![
     (contract1.clone(), order1),
-    (contract2.clone(), order2)
+    (contract2.clone(), order2),
 ])?;
 ```
+
+All orders are checked before any is sent: if one fails (an empty group, an id in the request
+range), none goes out.
 
 **When to use:** When you want multiple entry strategies but only one execution.
 
@@ -1493,9 +1493,14 @@ println!("Commission: {}", analysis.commission_and_fees);
 
 ## Error Handling
 
-The fluent API validates orders at build time:
+An order needs a side (`buy`, `sell`, ...) and an order type (`market`, `limit`, ...). The builder tracks both in its type, so `build()`, `submit()` and `analyze()` without either don't compile; the same goes for a bracket without its entry, take-profit or stop-loss, and `exercise_options` without `exercise` or `lapse`.
+
+Values are checked at build time:
 
 ```rust
+use ibapi::builder::ValidationError;
+use ibapi::Error;
+
 // This will return an error - invalid price (NaN)
 let result = client.order(&contract)
     .buy(100)
@@ -1503,14 +1508,14 @@ let result = client.order(&contract)
     .build();
 
 match result {
-    Err(ValidationError::InvalidPrice(price)) => {
+    Err(Error::Validation(ValidationError::InvalidPrice(price))) => {
         println!("Invalid price: {}", price);
     }
     _ => {}
 }
 ```
 
-`ValidationError` is `ibapi::builder::ValidationError`. `submit()`, `analyze()` and `build_order()` return it wrapped in `Error::Validation`, as do `place_order`, `submit_order`, `cancel_order_with` and `global_cancel_with` for an `ext_operator` TWS would reject (`ValidationError::InvalidField`).
+`build()`, `submit()`, `analyze()` and `build_order()` return a bad value as `Error::Validation(ValidationError)`, as do `place_order`, `submit_order`, `cancel_order_with` and `global_cancel_with` for an `ext_operator` TWS would reject (`ValidationError::InvalidField`). A required input the type can't track is `Error::InvalidArgument`: `.order_type(..)` with a type whose price no earlier setter wrote (`.order_type(OrderType::Limit)` with no limit price), `pegged_to_benchmark` without `reference_contract`, or `time_in_force(TimeInForce::GoodTillDate)` without a date.
 
 ## Custom Order Construction
 

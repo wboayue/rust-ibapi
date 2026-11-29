@@ -15,6 +15,40 @@ Placement, echoes, status, executions and completed orders. Format: [README](REA
 - An untransmitted order gets no open-order or status frames, so a TWS-derived value (e.g. a
   VOL order's limit) is only visible once transmitted.
 
+### Held orders survive a reconnect
+
+*Live 2026-11-27, paper Gateway, server 226; #1335.*
+
+- A held order (`transmit` false) placed before a disconnect is still there after reconnecting
+  with the same client id 5s later: `cancel_order` draws OrderStatus Cancelled + 202 "Order was
+  discarded" + 161, the same as cancelling it in the session that placed it. A never-used id
+  draws 10147 "OrderId … that needs to be cancelled is not found" instead.
+- `all_open_orders` doesn't list it, before or after the reconnect.
+- `nextValidId` after the reconnect is past the held order's id.
+- So after a bracket submit stops partway, the held parent and take-profit are reachable only by
+  their ids.
+- **Not probed:** a longer gap, a different client id, a gateway restart, TWS (vs Gateway), and
+  whether re-sending with `transmit=true` releases a held order.
+
+### Bracket children get an OCA group; echoed `ocaType` defaults to 3
+
+*Live 2026-11-27 RTH, paper Gateway, server 226; smoke test of #1347.*
+
+- `submit_all` sends no OCA group on any leg. TWS echoes the take-profit and stop-loss in an
+  OCA group named after the parent's permId (parent perm 1427568395 → children
+  `ocaGroup` `"1427568395"`), `ocaType` 3 (reduce without block). The parent's echo has an
+  empty group.
+- An order sent with no `ocaType` (`OcaType::None` is left off the wire) echoes `ocaType` 3, with
+  or without a group: a plain limit order and the bracket parent both came back as 3. So an
+  echoed `ReduceWithoutBlock` with an empty group means "no OCA group", not that the type was
+  set.
+- A caller-set group comes back as sent: `submit_oca_orders("SMOKE1347-…", CancelWithBlock, ..)`
+  echoed that group and `ocaType` 1 on both orders, and cancelling one cancelled the other
+  (10148 "state: Cancelled" on cancelling the second). Cancelling the bracket parent cancelled
+  both children.
+- **Not probed:** a bracket child filling (whether TWS reduces or cancels its sibling), a
+  caller-set group on a bracket leg, and TWS (vs Gateway).
+
 ### Attached orders (`attached_orders`)
 
 *Live 2026-09-27, paper Gateway, server 220; #842.*
@@ -93,6 +127,20 @@ Placement, echoes, status, executions and completed orders. Format: [README](REA
   → 321 "The combo details for leg '1' are invalid. -  conid, ratio, side: 692807836, 0, 2";
   both ratios 0 → the same for leg '0'. Ratios 1/1 gave a normal what-if reply. TWS does not
   read a missing ratio as 1.
+- *Live 2026-11-26 off-hours (Thursday 23:40 ET, Thanksgiving), paper Gateway, server 226;
+  what-if stock combo, legs SPY (conid 756733) Buy 1 then QQQ (320227571) Sell 1, Buy 1 @ LMT
+  -1000:*
+  - Symbol `"SPY,QQQ"` → 478 "Parameters in request conflicts with contract parameters received
+    by contract id:Requested symbol SPY,QQQ, in legs QQQ,SPY". A multi-underlying combo's symbol
+    must list the leg symbols in TWS's order: `QQQ,SPY` here, alphabetical, not leg or conid
+    order.
+  - Symbol `"QQQ,SPY"` → 10043 "Missing or invalid NonGuaranteed value. REL+MKT, LMT+MKT, and
+    REL+LMT order of two legs can only be set as non-guaranteed." Adding `.non_guaranteed()`
+    (`smart_combo_routing_params` `NonGuaranteed=1`) → PreSubmitted. The AAPL option combos
+    above needed no such flag.
+  - **Not probed:** whether the order is alphabetical in general (one pair, which also
+    sorts alphabetically); three or more legs; other order types (MKT, REL) on a stock combo;
+    whether a single-underlying stock combo needs `NonGuaranteed`.
 
 ### `use_price_mgmt_algo` / `route_marketable_to_bbo` echo and acceptance
 
@@ -383,6 +431,40 @@ with `override_natural_action`.*
   repeat the id.
 - **Not probed:** whether a plain order (not an exercise) shows the same, whether it depends on
   the client id, and whether TWS rejects the reused id later.
+
+### Orders TWS names in 1104
+
+*Live 2026-11-25 and 2026-11-26 (US pre-market, FX open), paper TWS, server 223; internet cut
+for 15 s, 2 min, 20 min (Wi-Fi) and 2 min (router uplink); AAPL BUY 1 LMT 1.00; #1300.*
+
+- With the 1100, TWS sent 1104 with request id -1, listing the orders it had not created, and a
+  second 1104 1 s later as the list grew. Run of 2026-11-26, 20 minutes:
+
+  ```text
+  12:00:53.861 status order 55 ApiPending filled 0 remaining 1
+  12:01:12.622 NOTICE code=1104 req=None msg="Pending to create 1 orders: 55"
+  12:01:13.627 NOTICE code=1104 req=None msg="Pending to create 2 orders: 55, 57"
+  12:01:14.621 NOTICE code=200 req=Some(57) msg="No security definition has been found for the request"
+  12:27:13.069 [10147] OrderId 55 that needs to be cancelled is not found.
+  ```
+
+- An order placed after the cut and before the 1100 (55, 60) was never created, also after
+  the 1102: no status after ApiPending, no error, absent from every open-orders reply (25 in
+  the 20-minute run), and a cancel at the end drew 10147. 4 of 4 runs.
+- An order placed 1.0 s after the 1100 (57, 62) was named in the second 1104, then rejected
+  with 200 on its order id, 1.0 s and 21.0 s after it was placed.
+- The ids follow `": "` and are separated by `", "`, in English message text; the frame carries
+  them nowhere else.
+- `Notice::pending_order_ids` reads the ids from that text. The client delivers the 1104 to
+  each named order's `place_order` subscription and status streams and once to
+  `order_update_stream`, as a notice that ends none of them; `wait_for_fill` returns
+  `OrderOutcome::PendingCreation`. It fails no in-flight request (#1322).
+- The 10147 is the probe's own cancel at the end, not part of the loss. Nothing else arrives
+  for a never-created order, so a caller learns of it only from the 1104.
+- **Not probed:** a 1104 without a 1100; an outage that ends in 1101; a named order TWS creates
+  later; TWS set to another language; IB Gateway; live accounts; several API clients during one
+  outage, i.e. whether a client's 1104 lists only its own orders (order ids are per client id,
+  so another client's id would reach a same-numbered local order).
 
 ### `reqAllOpenOrders` raises the caller's next valid order id
 

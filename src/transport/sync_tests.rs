@@ -3291,16 +3291,16 @@ fn sends_are_refused_while_disconnected() {
 
     bus.connection_state.set_disconnected();
 
-    assert!(matches!(mb.send_request(RequestId::nth(100), b"req-bytes"), Err(Error::ConnectionReset)));
+    assert!(matches!(mb.send_request(RequestId::nth(100), b"req-bytes"), Err(Error::Reconnecting)));
     assert!(matches!(
         mb.send_order_request(OrderId::from(42), b"order-bytes"),
-        Err(Error::ConnectionReset)
+        Err(Error::Reconnecting)
     ));
     assert!(matches!(
         mb.send_shared_request(OutgoingMessages::RequestManagedAccounts, b"shared-bytes"),
-        Err(Error::ConnectionReset)
+        Err(Error::Reconnecting)
     ));
-    assert!(matches!(mb.send_message(b"message-bytes"), Err(Error::ConnectionReset)));
+    assert!(matches!(mb.send_message(b"message-bytes"), Err(Error::Reconnecting)));
 
     assert_eq!(bus.requests.len(), 0, "a refused request must register nothing");
     assert_eq!(bus.orders.len(), 0, "a refused order request must register nothing");
@@ -3340,7 +3340,7 @@ fn sends_are_refused_during_the_reconnect_handshake() -> Result<(), Error> {
     // Stands in for a sender whose check passed before the dispatcher flipped
     // the state: with the signal saying live, only the gate refuses the write.
     bus.connection_state.set_connected();
-    assert!(matches!(bus.send_request(RequestId::nth(100), b"req-bytes"), Err(Error::ConnectionReset)));
+    assert!(matches!(bus.send_request(RequestId::nth(100), b"req-bytes"), Err(Error::Reconnecting)));
     assert_eq!(bus.requests.len(), 0, "a refused request must register nothing");
     assert_eq!(
         stream.captured(),
@@ -4670,4 +4670,155 @@ fn reset_starts_new_session_generation() {
     bus.reset();
 
     assert_eq!(bus.session_generation(), 2);
+}
+
+// ---- 1104: orders TWS has not created after a 1100 (#1322) ----
+
+const PENDING_ORDERS_MSG: &str = "Pending to create 2 orders: 55, 57";
+
+/// A request-less 1104 reaches the subscription and status streams of each
+/// order it names, one copy reaches the order-update stream, and the notice
+/// stream gets it. It is
+/// a system message, so an in-flight one-shot is not failed.
+#[test]
+fn pending_orders_notice_reaches_named_orders() -> Result<(), Error> {
+    use crate::messages::ORDER_CREATION_PENDING_CODE;
+
+    let (stream, bus) = make_bus();
+    let notice_stream = bus.notice_subscribe();
+    let updates = bus.create_order_update_subscription()?;
+    let one_shot = bus.send_shared_request(OutgoingMessages::RequestIds, &[])?;
+    let order_55 = bus.send_order_request(OrderId::from(55), &[])?;
+    let order_57 = bus.send_order_request(OrderId::from(57), &[])?;
+    let order_60 = bus.send_order_request(OrderId::from(60), &[])?;
+    let statuses_57 = bus.create_order_status_subscription(OrderId::from(57))?;
+
+    stream.push_inbound(error_frame(-1, ORDER_CREATION_PENDING_CODE, PENDING_ORDERS_MSG));
+    bus.dispatch()?;
+
+    for (id, sub) in [(55, &order_55), (57, &order_57)] {
+        match sub.next_timeout_routed(TICK) {
+            Some(RoutedItem::Notice(notice)) => assert_eq!(notice.code, ORDER_CREATION_PENDING_CODE, "order {id}"),
+            other => panic!("order {id}: expected RoutedItem::Notice, got {other:?}"),
+        }
+    }
+    assert!(order_60.try_next_routed().is_none(), "an order the 1104 doesn't name got it");
+    assert!(
+        matches!(statuses_57.next_timeout_routed(TICK), Some(RoutedItem::Notice(n)) if n.code == ORDER_CREATION_PENDING_CODE),
+        "status stream missed the 1104"
+    );
+
+    match updates.next_timeout_routed(TICK) {
+        Some(RoutedItem::Notice(notice)) => assert_eq!(notice.pending_order_ids(), Some(vec![55, 57])),
+        other => panic!("order-update stream: expected RoutedItem::Notice, got {other:?}"),
+    }
+    assert!(updates.try_next_routed().is_none(), "order-update stream got more than one copy");
+
+    assert!(one_shot.try_next_routed().is_none(), "1104 must not fail a one-shot shared request");
+    let notice = notice_stream.next_timeout(TICK).expect("notice stream missed the 1104");
+    assert!(notice.is_system_message());
+    Ok(())
+}
+
+/// A 1104 whose text names no readable id reaches the notice stream only.
+#[test]
+fn unreadable_pending_orders_notice_is_notice_only() -> Result<(), Error> {
+    use crate::messages::ORDER_CREATION_PENDING_CODE;
+
+    let (stream, bus) = make_bus();
+    let notice_stream = bus.notice_subscribe();
+    let updates = bus.create_order_update_subscription()?;
+    let order_55 = bus.send_order_request(OrderId::from(55), &[])?;
+
+    stream.push_inbound(error_frame(-1, ORDER_CREATION_PENDING_CODE, "Ordres en attente de création"));
+    bus.dispatch()?;
+
+    assert!(order_55.try_next_routed().is_none(), "order got an unreadable 1104");
+    assert!(updates.try_next_routed().is_none(), "order-update stream got an unreadable 1104");
+    assert!(notice_stream.next_timeout(TICK).is_some(), "notice stream missed the 1104");
+    Ok(())
+}
+
+/// On the public subscription the 1104 is a notice, not the end: a later
+/// rejection on the order's own id (200, as TWS sent for order 57 in the
+/// paper probe) still arrives and ends it.
+#[test]
+fn pending_orders_notice_does_not_end_order_subscription() -> Result<(), Error> {
+    use crate::messages::ORDER_CREATION_PENDING_CODE;
+    use crate::subscriptions::SubscriptionItem;
+
+    let (stream, bus, subscription) = make_order_subscription(OrderId::from(57))?;
+
+    stream.push_inbound(error_frame(-1, ORDER_CREATION_PENDING_CODE, PENDING_ORDERS_MSG));
+    stream.push_inbound(error_frame(57, 200, "No security definition has been found for the request"));
+    bus.dispatch()?;
+    bus.dispatch()?;
+
+    match subscription.next_timeout(TICK) {
+        Some(Ok(SubscriptionItem::Notice(notice))) => assert_eq!(notice.code, ORDER_CREATION_PENDING_CODE),
+        other => panic!("expected the 1104 notice, got {other:?}"),
+    }
+    match subscription.next_timeout(TICK) {
+        Some(Err(Error::Notice(notice))) => assert_eq!(notice.code, 200),
+        other => panic!("expected the 200 rejection, got {other:?}"),
+    }
+    Ok(())
+}
+
+// ---- 2151: positions info not available yet (#1323) ----
+
+const POSITIONS_UNAVAILABLE_MSG: &str = "Positions info is not available yet.";
+
+fn position_end_frame() -> Vec<u8> {
+    binary_proto(crate::messages::IncomingMessages::PositionEnd as i32, &crate::proto::PositionEnd {})
+}
+
+/// A request-less 2151 ends a positions subscription still waiting for its
+/// `PositionEnd` and reaches a live one as a notice that leaves it open. The
+/// notice stream gets it; other shared requests don't.
+#[test]
+fn positions_unavailable_ends_only_pending_positions() -> Result<(), Error> {
+    use crate::accounts::PositionUpdate;
+    use crate::messages::POSITIONS_UNAVAILABLE_CODE;
+    use crate::subscriptions::SubscriptionItem;
+
+    let (stream, bus) = make_bus();
+    let notice_stream = bus.notice_subscribe();
+    let live = positions_subscription(&bus)?;
+    stream.push_inbound(position_end_frame());
+    bus.dispatch()?;
+    assert!(matches!(
+        live.next_timeout(TICK),
+        Some(Ok(SubscriptionItem::Data(PositionUpdate::PositionEnd)))
+    ));
+
+    let pending = positions_subscription(&bus)?;
+    let one_shot = bus.send_shared_request(OutgoingMessages::RequestIds, &[])?;
+    let open_orders = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, &[])?;
+
+    stream.push_inbound(error_frame(-1, POSITIONS_UNAVAILABLE_CODE, POSITIONS_UNAVAILABLE_MSG));
+    bus.dispatch()?;
+
+    match pending.next_timeout(TICK) {
+        Some(Err(Error::Notice(notice))) => assert_eq!(notice.code, POSITIONS_UNAVAILABLE_CODE),
+        other => panic!("pending: expected Err(Notice(2151)), got {other:?}"),
+    }
+    assert!(pending.next_timeout(TICK).is_none(), "pending subscription did not end");
+
+    match live.next_timeout(TICK) {
+        Some(Ok(SubscriptionItem::Notice(notice))) => assert_eq!(notice.code, POSITIONS_UNAVAILABLE_CODE),
+        other => panic!("live: expected the 2151 notice, got {other:?}"),
+    }
+    stream.push_inbound(position_end_frame());
+    bus.dispatch()?;
+    assert!(
+        matches!(live.next_timeout(TICK), Some(Ok(SubscriptionItem::Data(PositionUpdate::PositionEnd)))),
+        "live subscription did not stay open"
+    );
+
+    assert!(one_shot.try_next_routed().is_none(), "2151 reached a one-shot");
+    assert!(open_orders.try_next_routed().is_none(), "2151 reached open orders");
+    let notice = notice_stream.next_timeout(TICK).expect("notice stream missed the 2151");
+    assert_eq!(notice.code, POSITIONS_UNAVAILABLE_CODE);
+    Ok(())
 }

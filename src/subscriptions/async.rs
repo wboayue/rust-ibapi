@@ -13,7 +13,7 @@ use futures::StreamExt;
 use log::{debug, warn};
 
 use super::common::{
-    cancel_frame, collect_step, drain_outcome, filter_notice, is_undeclared, notice_item, Bound, CollectStop, DecoderContext, Drained, RoutedItem,
+    cancel_frame, collect_step, drain_outcome, filter_notice, is_undeclared, notice_outcome, Bound, CollectStop, DecoderContext, Drained, RoutedItem,
     SubscriptionItem,
 };
 use super::{log_cancel_error, StreamDecoder};
@@ -51,6 +51,7 @@ use crate::Error;
 ///     match item {
 ///         Ok(SubscriptionItem::Data(tick))   => println!("tick: {tick:?}"),
 ///         Ok(SubscriptionItem::Notice(n))    => eprintln!("notice: {n}"),
+///         Ok(SubscriptionItem::Gap(gap))    => eprintln!("gap: {gap}"),
 ///         Err(e)                             => { eprintln!("error: {e}"); break; }
 ///     }
 /// }
@@ -127,6 +128,9 @@ struct RequestState<T: StreamDecoder<T>> {
     /// Set once a snapshot-end sentinel is observed, so drop/cancel skips the
     /// redundant cancel for an already-completed snapshot (mirrors the sync side).
     snapshot_ended: AtomicBool,
+    /// Set once any clone decodes an `is_batch_end` item: the initial batch is
+    /// in, so `notice_fails_initial_batch` no longer applies.
+    batch_ended: AtomicBool,
     /// Set only by the native end marker or an item that ends the request
     /// (`StreamDecoder::ends_request`), not by errors: once any clone has
     /// seen it, TWS has finished the request and there is nothing left to cancel.
@@ -179,6 +183,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
             cancelled: AtomicBool::new(false),
             stop: StopSignal::default(),
             snapshot_ended: AtomicBool::new(false),
+            batch_ended: AtomicBool::new(false),
             ended_natively: AtomicBool::new(false),
             rejected: OnceLock::new(),
             phantom: PhantomData,
@@ -217,8 +222,8 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// or a terminal error occurs. Notices are filtered (logged at `warn!`); the
     /// snapshot-end sentinel is not included in the returned `Vec`. On a terminal
     /// error the items collected so far are returned (the error is logged at
-    /// `warn!`). A broadcast lag ([`SUBSCRIPTION_LAG_CODE`](crate::SUBSCRIPTION_LAG_CODE))
-    /// counts as one: collection stops at the gap, so the rows have no hole.
+    /// `warn!`). A [`SubscriptionItem::Gap`] counts as one: collection stops at
+    /// the gap, so the rows have no hole.
     ///
     /// This is the one-shot snapshot terminal: combined with
     /// [`MarketDataBuilder::snapshot`](crate::market_data::realtime::MarketDataBuilder::snapshot),
@@ -296,7 +301,7 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// |---|---|
     /// | End marker (or snapshot end) | `Ok(rows)` |
     /// | Terminal error, such as a TWS rejection ([`Error::Notice`]) | that error |
-    /// | Consumer fell behind and frames were dropped | [`Error::Notice`] with [`SUBSCRIPTION_LAG_CODE`](crate::SUBSCRIPTION_LAG_CODE) |
+    /// | Consumer fell behind and frames were dropped | [`Error::Gap`] with [`Gap::Lagged`](crate::subscriptions::Gap::Lagged) |
     /// | Stream closed without the end marker | [`Error::UnexpectedEndOfStream`] |
     /// | `timeout` passed | [`Error::Timeout`]; rows read so far are dropped |
     ///
@@ -354,7 +359,7 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// | `quiet` passed after a row | `Some(Ok(rows))` |
     /// | Stream ended | `Some(Ok(rows))` if any were read, else `None` |
     /// | Terminal error | `Some(Err(_))`; rows of the partial batch are dropped |
-    /// | Consumer fell behind and frames were dropped | `Some(Err(`[`Error::Notice`]`))` with [`SUBSCRIPTION_LAG_CODE`](crate::SUBSCRIPTION_LAG_CODE); the stream stays open for the next batch |
+    /// | Consumer fell behind and frames were dropped | `Some(Err(`[`Error::Gap`]`))` with [`Gap::Lagged`](crate::subscriptions::Gap::Lagged); the stream stays open for the next batch |
     ///
     /// Notices are logged at `warn!`.
     ///
@@ -601,14 +606,15 @@ impl<T: StreamDecoder<T> + Send + 'static> Stream for Subscription<T> {
         let RequestState {
             context,
             snapshot_ended,
+            batch_ended,
             ended_natively,
             ..
         } = &**request;
         // Drain the BroadcastStream synchronously while items are ready, so
         // skipped frames don't re-yield to the executor between
         // immediately-available items.
-        // Lag is converted to an in-band gap notice inside `poll_next_routed`
-        // (#779); the Notice arm below delivers it.
+        // Lag is converted to an in-band `RoutedItem::Gap` inside
+        // `poll_next_routed` (#779); the Gap arm below delivers it.
         loop {
             let routed = match subscription.poll_next_routed(cx) {
                 Poll::Ready(Some(item)) => item,
@@ -632,6 +638,9 @@ impl<T: StreamDecoder<T> + Send + 'static> Stream for Subscription<T> {
                             if val.is_snapshot_end(context) {
                                 snapshot_ended.store(true, Ordering::Relaxed);
                             }
+                            if val.is_batch_end() {
+                                batch_ended.store(true, Ordering::Relaxed);
+                            }
                             if val.ends_request() {
                                 stream_ended.store(true, Ordering::Relaxed);
                                 ended_natively.store(true, Ordering::Relaxed);
@@ -645,7 +654,16 @@ impl<T: StreamDecoder<T> + Send + 'static> Stream for Subscription<T> {
                         }
                     }
                 }
-                RoutedItem::Notice(notice) => return Poll::Ready(Some(Ok(notice_item(notice)))),
+                RoutedItem::Notice(notice) => {
+                    let item = notice_outcome(notice, batch_ended.load(Ordering::Relaxed));
+                    // No `note_rejection`: that TWS ended the request is unverified,
+                    // so drop still writes the cancel.
+                    if item.is_err() {
+                        stream_ended.store(true, Ordering::Relaxed);
+                    }
+                    return Poll::Ready(Some(item));
+                }
+                RoutedItem::Gap(gap) => return Poll::Ready(Some(Ok(SubscriptionItem::Gap(gap)))),
                 RoutedItem::Error(e) => {
                     stream_ended.store(true, Ordering::Relaxed);
                     request.note_rejection(&e);

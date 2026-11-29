@@ -44,6 +44,7 @@ async fn invalid_contract_terminates_with_error() {
                 saw_error = true;
                 break;
             }
+            Ok(SubscriptionItem::Gap(gap)) => panic!("unexpected gap: {gap}"),
             Ok(SubscriptionItem::Notice(notice)) => {
                 println!("notice (ignored for this test): code={} message={}", notice.code, notice.message);
             }
@@ -75,6 +76,7 @@ async fn outside_rth_order_subscription_smoke() {
             break;
         };
         match item {
+            Ok(SubscriptionItem::Gap(gap)) => panic!("unexpected gap: {gap}"),
             Ok(SubscriptionItem::Notice(notice)) => {
                 println!("order notice: code={} message={}", notice.code, notice.message);
                 saw_notice = true;

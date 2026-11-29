@@ -295,28 +295,28 @@ let straddle = Contract::spread("AAPL")
 // Butterfly: buy 1 lower, sell 2 middle, buy 1 upper
 let butterfly = Contract::spread("AAPL")
     .butterfly(ButterflyLegs {
-        lower: 30001.into(),
-        middle: 30002.into(),
-        upper: 30003.into(),
+        lower: 30001,
+        middle: 30002,
+        upper: 30003,
     })
     .build()?;
 
 // Iron condor: a put vertical plus a call vertical, legs named
 let iron_condor = Contract::spread("AAPL")
     .iron_condor(IronCondorLegs {
-        long_put: 10001.into(),
-        short_put: 10002.into(),
-        short_call: 10003.into(),
-        long_call: 10004.into(),
+        long_put: 10001,
+        short_put: 10002,
+        short_call: 10003,
+        long_call: 10004,
     })
     .build()?;
 
 // Collar: buy the stock, buy a put floor, sell a call cap
 let collar = Contract::spread("AAPL")
     .collar(CollarLegs {
-        stock: 265598.into(),
-        put: 10005.into(),
-        call: 10006.into(),
+        stock: 265598,
+        put: 10005,
+        call: 10006,
         shares_per_contract: 100,  // the option's deliverable; not always 100
     })
     .build()?;
@@ -413,14 +413,21 @@ let builder1: OptionBuilder<Symbol, Missing, Missing> = Contract::call("AAPL");
 let builder2: OptionBuilder<Symbol, f64, Missing> = builder1.strike(150.0);
 let builder3: OptionBuilder<Symbol, f64, ExpirationDate> = builder2.expires_on(2024, 12, 20);
 let contract = builder3.build()?;  // Build only available when all required fields are set
+
+// A spread tracks whether it has a leg yet
+use ibapi::contracts::{HasLegs, SpreadBuilder};
+let spread: SpreadBuilder<Missing> = Contract::spread("AAPL");
+let spread: SpreadBuilder<HasLegs> = spread.vertical(11111, 22222);
+let combo = spread.build()?;
 ```
 
 ## Error Handling
 
 The API validates inputs and returns errors for invalid data. A bad value a caller can
 correct at runtime (a strike, a date) is an `ibapi::builder::ValidationError`, wrapped in
-`Error::Validation` when a `build()` returns it; a missing required field (no legs, no symbol)
-is `Error::InvalidArgument`:
+`Error::Validation` when a `build()` returns it. A missing required field (an option strike,
+a spread's legs) is caught at compile time where a typed builder can, and is
+`Error::InvalidArgument` where it can't (`ContractBuilder` without a symbol):
 
 ```rust
 use ibapi::builder::ValidationError;
@@ -431,9 +438,9 @@ use ibapi::Error;
 let result = Strike::new(-10.0);
 assert_eq!(result, Err(ValidationError::InvalidPrice(-10.0)));  // Negative strikes are invalid
 
-// Spread validation
-let empty_spread = Contract::spread("AAPL").build();
-assert!(empty_spread.is_err());  // Spreads need at least one leg
+// Spread validation: `build()` exists only after a leg; an empty symbol is a bad value
+let unnamed = Contract::spread("").vertical(11111, 22222).build();
+assert!(matches!(unnamed, Err(ValidationError::InvalidField { field: "Contract::symbol", .. })));
 
 // Option strike validation happens in build()
 let bad_strike = Contract::call("AAPL").strike(-10.0).expires_on(2024, 12, 20).build();

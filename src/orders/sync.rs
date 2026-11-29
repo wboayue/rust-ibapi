@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 use super::common::fill::{completed_status, lists_order, lookup_wait, FillTracker};
 use super::common::{decoders, encoders, verify};
 use super::{
-    ApiOnly, AutoBind, CancelOrder, ClientBound, ExecutionFilter, Executions, ExerciseOptionsBuilder, OrderBuilder, OrderCancel, OrderOutcome,
-    OrderStatus, OrderUpdate, Orders, PlaceOrder,
+    ApiOnly, AutoBind, CancelOrder, ClientBound, ExecutionFilter, Executions, ExerciseOptionsBuilder, OcaType, OrderBuilder, OrderCancel,
+    OrderOutcome, OrderStatus, OrderUpdate, Orders, PlaceOrder,
 };
 use crate::client::blocking::Subscription;
 use crate::common::request_helpers::{self, expect_proto};
@@ -127,6 +127,7 @@ impl Client {
     ///             break;
     ///         }
     ///         Ok(SubscriptionItem::Notice(n)) => println!("notice: {n}"),
+    ///         Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///         Err(e) => { eprintln!("cancel err: {e:?}"); break; }
     ///     }
     /// }
@@ -379,6 +380,23 @@ impl Client {
     /// Submits an [`crate::orders::Order`] using [Client] for the given [Contract].
     /// Upon successful submission, the client will start receiving events related to the order's activity via the subscription, including order status updates and execution reports.
     ///
+    /// # Orders placed during an outage
+    ///
+    /// When TWS loses its connection to IB (notice 1100) the API socket stays up, and an order
+    /// placed around then can stop at `ApiPending` with no further status, even after
+    /// connectivity returns. TWS then sends notice 1104, "Pending to create N orders: …", and
+    /// the subscription of each order it names yields that notice as a
+    /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem);
+    /// [`wait_for_fill`](Self::wait_for_fill) returns
+    /// [`OrderOutcome::PendingCreation`]. It does
+    /// not end the subscription: TWS has neither created nor refused the order, and in the
+    /// probes an order placed just after the 1100 was later rejected with 200 on its own id.
+    /// Nor is the order unsent
+    /// ([`Error::is_unsent`]): it was written. After connectivity returns (1101 or 1102),
+    /// look the order up in `open_orders`, `completed_orders` and `executions` before
+    /// re-sending it. In the paper probes, an order placed before the 1100 never appeared
+    /// in them, and cancelling it drew 10147 (live: 2026-11-26).
+    ///
     /// # Arguments
     /// * `order_id` - ID for [`crate::orders::Order`]. Get next valid ID using [Client::next_order_id].
     ///   The client's order-ID generator moves past this ID and every ID the order carries
@@ -424,9 +442,7 @@ impl Client {
     /// # Ok::<(), ibapi::Error>(())
     /// ```
     pub fn place_order(&self, order_id: impl Into<OrderId>, contract: &Contract, order: &super::Order) -> Result<Subscription<PlaceOrder>, Error> {
-        let checked_id = verify::verify_and_reserve_order_ids(self.id_manager(), self.server_version(), order_id.into(), order)?;
-
-        let request = encoders::encode_place_order(checked_id.value(), contract, order)?;
+        let (checked_id, request) = verify::prepare_place_order(self.id_manager(), self.server_version(), order_id.into(), contract, order)?;
         let subscription = self.send_order(checked_id, request)?;
 
         Ok(Subscription::new(Arc::clone(&self.message_bus), subscription, self.decoder_context()))
@@ -493,17 +509,48 @@ impl Client {
     /// # }
     /// ```
     pub fn submit_order(&self, order_id: impl Into<OrderId>, contract: &Contract, order: &super::Order) -> Result<(), Error> {
-        let checked_id = verify::verify_and_reserve_order_ids(self.id_manager(), self.server_version(), order_id.into(), order)?;
+        let (_, request) = verify::prepare_place_order(self.id_manager(), self.server_version(), order_id.into(), contract, order)?;
+        self.send_message(request)
+    }
 
-        let request = encoders::encode_place_order(checked_id.value(), contract, order)?;
-        self.send_message(request)?;
-
+    /// Sends a batch of orders, each under the id paired with it, after
+    /// [`verify::prepare_place_orders`] has checked and encoded all of them. A failed send stops
+    /// the loop and returns [`Error::OrdersPartiallySent`] with the ids that may be at TWS.
+    pub(crate) fn submit_orders<'a>(&self, orders: impl IntoIterator<Item = (OrderId, &'a Contract, &'a super::Order)>) -> Result<(), Error> {
+        let orders: Vec<_> = orders.into_iter().collect();
+        let requests = verify::prepare_place_orders(self.id_manager(), self.server_version(), orders.iter().copied())?;
+        for (i, request) in requests.into_iter().enumerate() {
+            if let Err(source) = self.send_message(request) {
+                return Err(Error::orders_partially_sent(
+                    orders.iter().map(|(order_id, _, _)| order_id.value()),
+                    i,
+                    source,
+                ));
+            }
+        }
         Ok(())
     }
 
-    /// Submit multiple OCA (One-Cancels-All) orders
+    /// Submits orders as one OCA (One-Cancels-All) group.
     ///
-    /// When one order in the group is filled, all others are automatically cancelled.
+    /// Each order gets the next client order id and is put in `group` with `oca_type`, so a fill
+    /// on one cancels or reduces the others. A group already set on an order, with
+    /// [`oca_group`](OrderBuilder::oca_group) or directly, is overwritten. Returns the ids in
+    /// the order of `orders`.
+    ///
+    /// # Errors
+    /// Nothing is sent when one of these fails, for any order:
+    /// - [`Error::Validation`] if `group` is empty, before any id is allocated, or for an
+    ///   order's [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
+    /// - [`Error::OrderIdInRequestRange`] if an allocated id, or a `parent_id` or preset
+    ///   attached-order id on an order, is at or above 1,500,000,000 (reserved for request ids).
+    /// - [`Error::ServerVersion`] if an order sets a field the connected server doesn't support.
+    ///
+    /// Every order is checked and encoded before the first is sent, so only a transport error
+    /// stops partway. That returns [`Error::OrdersPartiallySent`]: its `sent` ids may be at TWS
+    /// (cancel them by id after reconnecting with the same client id), and its `not_sent` ids were
+    /// never written. If the first send is refused while the client reconnects, nothing was
+    /// sent, and the error is [`Error::Reconnecting`].
     ///
     /// # Examples
     ///
@@ -517,33 +564,17 @@ impl Client {
     /// let contract1 = Contract::stock("AAPL").build();
     /// let contract2 = Contract::stock("MSFT").build();
     ///
-    /// let order1 = client.order(&contract1)
-    ///     .buy(100)
-    ///     .limit(50.0)
-    ///     .oca_group("MyOCA", OcaType::CancelWithBlock)
-    ///     .build_order().expect("order build failed");
-    ///     
-    /// let order2 = client.order(&contract2)
-    ///     .buy(100)
-    ///     .limit(45.0)
-    ///     .oca_group("MyOCA", OcaType::CancelWithBlock)
-    ///     .build_order().expect("order build failed");
+    /// let order1 = client.order(&contract1).buy(100).limit(50.0).build_order().expect("order build failed");
+    /// let order2 = client.order(&contract2).buy(100).limit(45.0).build_order().expect("order build failed");
     ///
-    /// let order_ids = client.submit_oca_orders(
-    ///     vec![(contract1, order1), (contract2, order2)]
-    /// ).expect("OCA submission failed");
+    /// let order_ids = client
+    ///     .submit_oca_orders("MyOCA", OcaType::CancelWithBlock, vec![(contract1, order1), (contract2, order2)])
+    ///     .expect("OCA submission failed");
     /// ```
-    pub fn submit_oca_orders(&self, orders: Vec<(Contract, crate::orders::Order)>) -> Result<Vec<OrderId>, Error> {
-        let mut order_ids = Vec::new();
-
-        for (contract, mut order) in orders.into_iter() {
-            let order_id = self.next_order_id();
-            order.order_id = order_id;
-            order_ids.push(OrderId::new(order_id));
-            self.submit_order(order_id, &contract, &order)?;
-        }
-
-        Ok(order_ids)
+    pub fn submit_oca_orders(&self, group: impl Into<String>, oca_type: OcaType, orders: Vec<(Contract, super::Order)>) -> Result<Vec<i32>, Error> {
+        let orders = verify::number_oca_orders(group.into(), oca_type, orders, || self.next_order_id())?;
+        self.submit_orders(orders.iter().map(|(contract, order)| (OrderId::from(order.order_id), contract, order)))?;
+        Ok(orders.iter().map(|(_, order)| order.order_id).collect())
     }
 
     /// Creates a subscription stream for receiving real-time order updates.
@@ -597,10 +628,14 @@ impl Client {
     ///                 status.order_id, status.status, status.filled, status.remaining);
     ///         }
     ///         SubscriptionItem::Data(update) => println!("update: {update:?}"),
-    ///         SubscriptionItem::Notice(notice) if notice.is_error() => {
+    ///         SubscriptionItem::Notice(notice) if notice.is_order_rejection() => {
     ///             eprintln!("order {:?} rejected: {}", notice.request_id, notice.message);
     ///         }
+    ///         SubscriptionItem::Notice(notice) if notice.is_error() => {
+    ///             eprintln!("order {:?} error: {}", notice.request_id, notice.message);
+    ///         }
     ///         SubscriptionItem::Notice(notice) => println!("notice: {}", notice.message),
+    ///         SubscriptionItem::Gap(gap) => eprintln!("updates missing ({gap}): resync with open_orders()"),
     ///     }
     /// }
     /// # Ok::<(), ibapi::Error>(())
@@ -627,6 +662,10 @@ impl Client {
     ///   appears in the stream. Watch [`Self::notice_stream`] for the
     ///   connectivity notices (codes 1100 connectivity lost, 1101 restored
     ///   with data lost, 1102 restored with data maintained, 1300 socket reset).
+    ///   During an IB outage the socket stays up, and a 1104 naming orders
+    ///   TWS has not created yet also arrives on `order_update_stream` itself,
+    ///   one copy per 1104 frame;
+    ///   [`Notice::pending_order_ids`](crate::Notice::pending_order_ids) reads its ids.
     /// - **Error.** An `Err` item ends the stream; every later call returns
     ///   `None`. A frame that fails to decode is a bug in TWS or this crate,
     ///   so it is surfaced rather than skipped.
@@ -672,8 +711,12 @@ impl Client {
     /// status. If TWS refuses the
     /// order with an error before any status (e.g. 110, a price off the
     /// minimum tick), the stream yields that error as [`Error::Notice`] and
-    /// ends; a stream opened later starts with it. Otherwise the stream does
-    /// not end on its own when the order does; stop reading, or see
+    /// ends; a stream opened later starts with it. A 1104 naming the order
+    /// (TWS lost its connection to IB and has not created it yet) arrives as
+    /// a [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem)
+    /// and ends nothing; a stream opened later starts with it, until the
+    /// order's next status.
+    /// Otherwise the stream does not end on its own when the order does; stop reading, or see
     /// [`wait_for_fill`](Self::wait_for_fill) for the common case.
     ///
     /// Takes nothing from [`order_update_stream`](Self::order_update_stream) or
@@ -713,7 +756,9 @@ impl Client {
     /// Returns [`OrderOutcome::Filled`] when the order filled completely,
     /// [`OrderOutcome::Ended`] when it was cancelled or became inactive first,
     /// [`OrderOutcome::Rejected`] with TWS's error when TWS refused the order
-    /// without a status (e.g. 110, a price off the minimum tick), and
+    /// without a status (e.g. 110, a price off the minimum tick),
+    /// [`OrderOutcome::PendingCreation`] with the 1104 notice when TWS, having
+    /// lost its connection to IB, names the order as not created yet, and
     /// [`OrderOutcome::TimedOut`] with the last status seen when time runs
     /// out. A timeout leaves the order working; cancel it yourself if needed.
     ///
@@ -734,8 +779,9 @@ impl Client {
     /// # Errors
     ///
     /// [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000
-    /// (reserved for request ids), [`Error::ConnectionReset`] if the connection is
-    /// down or drops during the wait, [`Error::Shutdown`] if the client shuts down.
+    /// (reserved for request ids), [`Error::Reconnecting`] if the connection is down,
+    /// [`Error::ConnectionReset`] if it drops during the wait, [`Error::Shutdown`] if the
+    /// client shuts down.
     ///
     /// # Examples
     ///
@@ -756,6 +802,7 @@ impl Client {
     ///     OrderOutcome::Ended(status) => println!("ended {:?} after {} filled", status.status, status.filled),
     ///     OrderOutcome::TimedOut(status) => println!("still working: {status:?}"),
     ///     OrderOutcome::Rejected(notice) => println!("rejected: {notice}"),
+    ///     OrderOutcome::PendingCreation(notice) => println!("not created yet: {notice}"),
     /// }
     /// ```
     pub fn wait_for_fill(&self, order_id: impl Into<OrderId>, timeout: Duration) -> Result<OrderOutcome, Error> {
@@ -786,7 +833,12 @@ impl Client {
                         return Ok(outcome);
                     }
                 }
-                Some(Ok(SubscriptionItem::Notice(_))) => {}
+                Some(Ok(SubscriptionItem::Notice(notice))) => {
+                    if let Some(outcome) = FillTracker::notice(notice) {
+                        return Ok(outcome);
+                    }
+                }
+                Some(Ok(SubscriptionItem::Gap(gap))) => log::warn!("order {order_id} status stream: {gap}"),
                 Some(Err(error)) => return FillTracker::error(error),
                 // `next_timeout` gives `None` at the deadline; before it, the
                 // stream ended.

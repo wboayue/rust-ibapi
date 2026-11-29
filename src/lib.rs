@@ -230,7 +230,7 @@ pub use client::ClientBuilder;
 #[doc(inline)]
 pub use transport::rate_limiter::RateLimiter;
 
-pub(crate) use messages::{encode_option_field, ToField};
+pub(crate) use messages::ToField;
 
 #[doc(inline)]
 pub use messages::{ConnectivityStatus, DataFarm, DataFarmKind, IncomingMessages, Notice, NoticeCategory, OutgoingMessages};
@@ -238,8 +238,8 @@ pub use messages::{ConnectivityStatus, DataFarm, DataFarmKind, IncomingMessages,
 #[doc(inline)]
 pub use messages::{
     DATA_ADVISORY_CODES, HANDSHAKE_DECODE_FAILURE_CODE, HANDSHAKE_UNKNOWN_FRAME_CODE, NOTICE_STREAM_LAG_CODE, ORDER_CANCELLED_CODE,
-    ORDER_MESSAGE_CODE, ORDER_REJECTION_CODE_RANGE, REQUEST_ERROR_CODES, SUBSCRIPTION_LAG_CODE, SYSTEM_MESSAGE_CODES, TRANSPORT_RECONNECT_CODE,
-    UNKNOWN_MESSAGE_TYPE_CODE, WARNING_CODE_RANGE,
+    ORDER_CREATION_PENDING_CODE, ORDER_MESSAGE_CODE, ORDER_REJECTION_CODE_RANGE, POSITIONS_UNAVAILABLE_CODE, REQUEST_ERROR_CODES,
+    SYSTEM_MESSAGE_CODES, TRANSPORT_RECONNECT_CODE, UNKNOWN_MESSAGE_TYPE_CODE, WARNING_CODE_RANGE,
 };
 
 #[cfg(test)]

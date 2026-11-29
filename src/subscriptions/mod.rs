@@ -30,7 +30,7 @@ use crate::errors::Error;
 /// this is not worth a warning. The local registration is cleared either way.
 pub(crate) fn log_cancel_error(what: &str, error: &Error) {
     match error {
-        Error::ConnectionReset | Error::Shutdown => debug!("{what} cancel not sent, session is down: {error}"),
+        e if e.is_session_interrupted() || matches!(e, Error::Shutdown) => debug!("{what} cancel not sent, session is down: {error}"),
         _ => warn!("error cancelling {what}: {error}"),
     }
 }
@@ -38,7 +38,7 @@ pub(crate) fn log_cancel_error(what: &str, error: &Error) {
 pub(crate) mod common;
 pub use crate::transport::MAX_BUFFER_LIMIT;
 pub(crate) use common::{DecoderContext, StreamDecoder};
-pub use common::{Drained, SubscriptionItem};
+pub use common::{Drained, Gap, SubscriptionItem};
 
 #[doc(hidden)]
 #[cfg(feature = "sync")]

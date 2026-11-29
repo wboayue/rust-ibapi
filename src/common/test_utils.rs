@@ -212,20 +212,20 @@ pub mod helpers {
 
     /// Connect-time frames a server sends: [`handshake_response_frame`], then
     /// `NextValidId` and `ManagedAccounts` (for [`TEST_ACCOUNT`]).
-    /// Assert `err` is the startup-stall timeout: `Error::Io` of kind `TimedOut`.
-    pub fn assert_startup_stall(err: &crate::Error) {
-        match err {
-            crate::Error::Io(io_err) => assert_eq!(io_err.kind(), std::io::ErrorKind::TimedOut, "unexpected error: {err:?}"),
-            other => panic!("expected Error::Io(TimedOut), got {other:?}"),
-        }
-    }
-
     pub fn handshake_frames(server_version: i32, zone: &str, next_order_id: i32) -> Vec<Vec<u8>> {
         vec![
             handshake_response_frame(server_version, zone),
             next_valid_id_frame(next_order_id),
             managed_accounts_frame(TEST_ACCOUNT),
         ]
+    }
+
+    /// Assert `err` is the startup-stall timeout: `Error::Io` of kind `TimedOut`.
+    pub fn assert_startup_stall(err: &crate::Error) {
+        match err {
+            crate::Error::Io(io_err) => assert_eq!(io_err.kind(), std::io::ErrorKind::TimedOut, "unexpected error: {err:?}"),
+            other => panic!("expected Error::Io(TimedOut), got {other:?}"),
+        }
     }
 
     /// Message text of the farm-OK informational notice (code 2104).
@@ -493,13 +493,8 @@ pub mod wire_enum {
     /// Serde is the bare wire string both ways.
     pub fn check_wire_enum_round_trip<T>(table: &[(T, &'static str)])
     where
-        T: std::fmt::Display
-            + std::fmt::Debug
-            + PartialEq
-            + std::str::FromStr<Err = crate::Error>
-            + crate::ToField
-            + serde::Serialize
-            + serde::de::DeserializeOwned,
+        T: std::fmt::Display + std::fmt::Debug + PartialEq + std::str::FromStr + crate::ToField + serde::Serialize + serde::de::DeserializeOwned,
+        T::Err: std::fmt::Debug,
     {
         for (variant, wire) in table {
             assert_eq!(variant.to_string(), *wire, "Display for {variant:?}");

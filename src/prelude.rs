@@ -69,17 +69,23 @@ pub use crate::orders::{
 };
 
 // Account types
-pub use crate::accounts::types::{AccountGroup, AccountId, ContractId, ModelCode};
+pub use crate::accounts::types::{AccountGroup, AccountId, ModelCode};
 pub use crate::accounts::{
     AccountSummaryResult, AccountSummaryTags, AccountUpdate, AccountUpdateMulti, FamilyCode, LedgerOnly, PnL, PnLSingle, PositionUpdate,
     PositionUpdateMulti,
 };
+pub use crate::contracts::ContractId;
+pub use crate::orders::OrderId;
 
 // Subscription types (canonical home: crate::subscriptions)
 #[cfg(feature = "async")]
 pub use crate::subscriptions::SubscriptionItemStreamExt;
-pub use crate::subscriptions::{Drained, NoticeStream, Subscription, SubscriptionItem};
+pub use crate::subscriptions::{Drained, Gap, NoticeStream, Subscription, SubscriptionItem};
 
 // Async-specific imports
 #[cfg(feature = "async")]
 pub use futures::StreamExt;
+
+#[cfg(test)]
+#[path = "prelude_tests.rs"]
+mod tests;

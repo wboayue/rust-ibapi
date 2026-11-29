@@ -199,20 +199,45 @@ fn collect_stop_into_result() {
 }
 
 #[test]
-fn lag_as_error_fails_only_lag_notices() {
-    let lag = Notice::synthesized(SUBSCRIPTION_LAG_CODE, "fell behind".into());
-    assert!(matches!(
-        lag_as_error::<i32>(Ok(SubscriptionItem::Notice(lag.clone()))),
-        Err(Error::Notice(n)) if n == lag
-    ));
+fn gap_as_error_fails_only_gaps() {
+    for gap in [Gap::Lagged { skipped: 2 }, Gap::Reconnected] {
+        assert!(matches!(
+            gap_as_error::<i32>(Ok(SubscriptionItem::Gap(gap))),
+            Err(Error::Gap(g)) if g == gap
+        ));
+    }
 
     let warning = Notice::synthesized(2104, "Market data farm OK".into());
     assert!(matches!(
-        lag_as_error::<i32>(Ok(SubscriptionItem::Notice(warning.clone()))),
+        gap_as_error::<i32>(Ok(SubscriptionItem::Notice(warning.clone()))),
         Ok(SubscriptionItem::Notice(n)) if n == warning
     ));
-    assert!(matches!(lag_as_error(Ok(SubscriptionItem::Data(7))), Ok(SubscriptionItem::Data(7))));
-    assert!(matches!(lag_as_error::<i32>(Err(Error::ConnectionReset)), Err(Error::ConnectionReset)));
+    assert!(matches!(gap_as_error(Ok(SubscriptionItem::Data(7))), Ok(SubscriptionItem::Data(7))));
+    assert!(matches!(gap_as_error::<i32>(Err(Error::ConnectionReset)), Err(Error::ConnectionReset)));
+}
+
+#[test]
+fn filter_notice_drops_gaps() {
+    for gap in [Gap::Lagged { skipped: 2 }, Gap::Reconnected] {
+        assert!(filter_notice::<i32>(Ok(SubscriptionItem::Gap(gap))).is_none());
+        assert_eq!(SubscriptionItem::<i32>::Gap(gap).into_data(), None);
+    }
+}
+
+#[test]
+fn drain_keeps_reading_past_a_gap() {
+    assert!(drain_outcome::<i32>(Ok(SubscriptionItem::Gap(Gap::Reconnected))).is_none());
+}
+
+#[test]
+fn gap_serde_round_trip() {
+    for item in [
+        SubscriptionItem::<i32>::Gap(Gap::Lagged { skipped: 5 }),
+        SubscriptionItem::Gap(Gap::Reconnected),
+    ] {
+        let json = serde_json::to_string(&item).unwrap();
+        assert_eq!(serde_json::from_str::<SubscriptionItem<i32>>(&json).unwrap(), item, "{json}");
+    }
 }
 
 /// Whether `T` skips its cancel after a terminal error with `code`, on a
@@ -305,4 +330,44 @@ fn cancel_frame_covers_each_cancel_outcome() {
     assert!(cancel_frame::<PnL>(&context, None).is_none());
     // The type has no cancel (the `StreamDecoder` default).
     assert!(cancel_frame::<OptionChain>(&context, Some(9000)).is_none());
+}
+
+/// Draining stops on a session that is down: a reset ended the request with the session, and a
+/// cancel refused while reconnecting, or after a shutdown, never reached TWS.
+#[test]
+fn drain_outcome_stops_on_a_session_that_is_down() {
+    for error in [Error::ConnectionReset, Error::Reconnecting, Error::Shutdown] {
+        let expected = error.to_string();
+        match drain_outcome::<()>(Err(error)) {
+            Some(Err(e)) => assert_eq!(e.to_string(), expected),
+            other => panic!("{expected}: expected the error back, got {other:?}"),
+        }
+    }
+}
+
+/// `notice_outcome`: only an opted-in notice before the batch end becomes a
+/// terminal error; everything else stays a `Notice`.
+#[test]
+fn notice_outcome_fails_only_an_opted_in_notice_before_batch_end() {
+    use crate::accounts::{PositionUpdate, PositionUpdateMulti};
+    use crate::common::test_utils::helpers::test_notice;
+    use crate::messages::POSITIONS_UNAVAILABLE_CODE;
+
+    let notice = |code| test_notice(code, "Positions info is not available yet.");
+
+    // (label, opted-in decoder, batch_ended, code, expect error)
+    let cases = [
+        ("positions, pending, 2151", true, false, POSITIONS_UNAVAILABLE_CODE, true),
+        ("positions, live, 2151", true, true, POSITIONS_UNAVAILABLE_CODE, false),
+        ("positions, pending, other warning", true, false, 2150, false),
+        ("positions_multi, pending, 2151", false, false, POSITIONS_UNAVAILABLE_CODE, false),
+    ];
+    for (label, opted_in, batch_ended, code, expect_error) in cases {
+        let is_error = if opted_in {
+            notice_outcome::<PositionUpdate>(notice(code), batch_ended).is_err()
+        } else {
+            notice_outcome::<PositionUpdateMulti>(notice(code), batch_ended).is_err()
+        };
+        assert_eq!(is_error, expect_error, "{label}");
+    }
 }

@@ -28,7 +28,7 @@ use time::macros::{date, datetime};
 fn test_contract() -> Contract {
     Contract {
         symbol: Symbol::from("GBL"),
-        security_type: SecurityType::Future,
+        security_type: Some(SecurityType::Future),
         exchange: Exchange::from("EUREX"),
         currency: Currency::from("EUR"),
         last_trade_date_or_contract_month: Some("202303".parse().unwrap()),
@@ -917,7 +917,7 @@ async fn next_frame_fails_on_lag() {
     );
 
     match request_helpers::next_frame(&mut subscription, None).await {
-        Err(Error::Notice(n)) => assert_eq!(n.code, crate::messages::SUBSCRIPTION_LAG_CODE),
+        Err(Error::Gap(gap)) => assert_eq!(gap, crate::subscriptions::Gap::Lagged { skipped: 1 }),
         other => panic!("expected lag error, got {other:?}"),
     }
 }

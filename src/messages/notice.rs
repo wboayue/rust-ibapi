@@ -40,6 +40,16 @@ pub const ORDER_CANCELLED_CODE: i32 = 202;
 /// Generic order-message code whose text determines whether TWS reports a warning or an error.
 pub const ORDER_MESSAGE_CODE: i32 = 399;
 
+/// "Pending to create N orders: 55, 57": after a 1100 (connectivity lost), the orders TWS has
+/// not created. [`Notice::pending_order_ids`] reads the ids.
+pub const ORDER_CREATION_PENDING_CODE: i32 = 1104;
+
+/// "Positions info is not available yet.": sent with no request id in answer to a positions
+/// request TWS can't serve (seen live after a 1100); TWS sends nothing more for that request.
+/// A [`WARNING_CODE_RANGE`] code; a `positions()` subscription still waiting for its first
+/// `PositionEnd` ends with it as `Err(Error::Notice)`.
+pub const POSITIONS_UNAVAILABLE_CODE: i32 = 2151;
+
 /// "Market depth data has been RESET". A [`DATA_ADVISORY_CODES`] entry; a
 /// depth subscription yields it as [`MarketDepths::Reset`](crate::market_data::realtime::MarketDepths::Reset).
 pub(crate) const MARKET_DEPTH_RESET_CODE: i32 = 317;
@@ -145,15 +155,17 @@ pub(crate) const CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE: i32 = 1102;
 /// Socket port was reset during an active connection; the connection is dropped.
 pub(crate) const SOCKET_PORT_RESET_CODE: i32 = 1300;
 
-/// System message codes indicating connectivity status.
+/// System message codes: connectivity status, and the orders an outage leaves pending.
 /// - 1100: Connectivity lost
 /// - 1101: Connectivity restored, market data lost (resubscribe needed)
 /// - 1102: Connectivity restored, market data maintained
+/// - 1104: Orders TWS has not created yet, sent with 1100 ([`ORDER_CREATION_PENDING_CODE`])
 /// - 1300: Socket port reset during active connection
-pub const SYSTEM_MESSAGE_CODES: [i32; 4] = [
+pub const SYSTEM_MESSAGE_CODES: [i32; 5] = [
     CONNECTIVITY_LOST_CODE,
     CONNECTIVITY_RESTORED_DATA_LOST_CODE,
     CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE,
+    ORDER_CREATION_PENDING_CODE,
     SOCKET_PORT_RESET_CODE,
 ];
 
@@ -246,8 +258,7 @@ pub const ORDER_REJECTION_CODE_RANGE: std::ops::RangeInclusive<i32> = 200..=399;
 /// instead, as it does after the handshake. Negative
 /// (TWS uses 0+); the other client-synthesized codes are
 /// [`HANDSHAKE_DECODE_FAILURE_CODE`], [`UNKNOWN_MESSAGE_TYPE_CODE`],
-/// [`SUBSCRIPTION_LAG_CODE`], [`NOTICE_STREAM_LAG_CODE`], and
-/// [`TRANSPORT_RECONNECT_CODE`]. See
+/// [`NOTICE_STREAM_LAG_CODE`], and [`TRANSPORT_RECONNECT_CODE`]. See
 /// [`Notice::is_handshake_synthetic`].
 pub const HANDSHAKE_UNKNOWN_FRAME_CODE: i32 = -3;
 
@@ -265,8 +276,7 @@ pub const HANDSHAKE_DECODE_FAILURE_CODE: i32 = -4;
 ///
 /// Negative, like the other client-synthesized notice codes
 /// ([`HANDSHAKE_UNKNOWN_FRAME_CODE`], [`HANDSHAKE_DECODE_FAILURE_CODE`],
-/// [`SUBSCRIPTION_LAG_CODE`], [`NOTICE_STREAM_LAG_CODE`],
-/// [`TRANSPORT_RECONNECT_CODE`]); TWS itself only
+/// [`NOTICE_STREAM_LAG_CODE`], [`TRANSPORT_RECONNECT_CODE`]); TWS itself only
 /// uses codes 0 and up.
 ///
 /// This is the observable form of a framing desynchronization: the length
@@ -302,59 +312,21 @@ pub(crate) fn unknown_message_type_notice(message: &ResponseMessage) -> Notice {
     )
 }
 
-/// Synthesized notice code emitted in-band on an async subscription whose
-/// consumer fell behind its broadcast channel: the channel evicted the oldest
-/// frames, and this notice — carrying the dropped count in its message — is
-/// what the consumer sees in their place.
-///
-/// Negative, like the other client-synthesized notice codes; TWS itself only
-/// uses codes 0 and up.
-///
-/// On receiving this notice the stream is still live, but frames are gone:
-/// reconcile the same way as after a reconnect gap.
-///
-/// Readers that assemble a complete result fail instead of returning rows
-/// with a gap: `collect_to_end_within`, `next_batch` and what is built on
-/// them (`contract_details`, account-summary snapshots) return
-/// `Error::Notice` carrying this code. `collect_for` and `collect_until`
-/// stop at the gap and return the rows read before it.
-///
-/// - **Market data and other non-order streams** (ticks, bars, depth,
-///   positions, account updates, PnL, news, contract details): bounded and
-///   lossy by design — freshness beats completeness, and a feed
-///   self-corrects with the next tick. Channels hold
-///   `ClientBuilder::channel_capacity` frames; a consumer that lags
-///   persistently should raise it or consume faster.
-/// - **Orders** (`place_order`, `cancel_order`, `exercise_options`,
-///   `executions`, `order_update_stream`, the open/completed-order streams):
-///   `channel_capacity` can raise these channels but not shrink them, so
-///   this notice there means order state was lost and the client logs it as
-///   an error. Resynchronize with `open_orders()` / `executions()` before
-///   acting on recorded state.
-///
-/// The sync client never drops: its queues are unbounded and log a warning
-/// at every 10,000 unread messages instead. Both transports surface falling
-/// behind; only async trades completeness for bounded memory.
-pub const SUBSCRIPTION_LAG_CODE: i32 = -6;
-
-/// Build the in-band notice for a subscription that fell behind its broadcast
-/// channel and had `skipped` frames evicted, and emit the matching `warn!`.
-/// The single owner of the non-order lag wording; see [`SUBSCRIPTION_LAG_CODE`].
+/// Log a subscription that fell behind its broadcast channel and had
+/// `skipped` frames evicted. The subscription yields
+/// [`Gap::Lagged`](crate::subscriptions::Gap::Lagged) in their place. The
+/// single owner of the non-order lag wording.
 #[cfg(feature = "async")]
-pub(crate) fn subscription_lag_notice(skipped: u64) -> Notice {
-    let message = format!("subscription fell behind; {skipped} frames dropped (consumer lagged broadcast channel)");
-    log::warn!("{message}");
-    Notice::synthesized(SUBSCRIPTION_LAG_CODE, message)
+pub(crate) fn log_subscription_lag(skipped: u64) {
+    log::warn!("subscription fell behind; {skipped} frames dropped (consumer lagged broadcast channel)");
 }
 
-/// [`subscription_lag_notice`] for an order-class channel, where a gap means
+/// [`log_subscription_lag`] for an order-class channel, where a gap means
 /// lost order state: logged as an error, and the message says to resync.
 /// The single owner of the order lag wording.
 #[cfg(feature = "async")]
-pub(crate) fn order_lag_notice(skipped: u64) -> Notice {
-    let message = format!("order stream fell behind; {skipped} frames dropped — order state unknown, resync with open_orders() / executions()");
-    log::error!("{message}");
-    Notice::synthesized(SUBSCRIPTION_LAG_CODE, message)
+pub(crate) fn log_order_lag(skipped: u64) {
+    log::error!("order stream fell behind; {skipped} frames dropped — order state unknown, resync with open_orders() / executions()");
 }
 
 /// Synthesized notice code delivered in-band on the notice stream when its
@@ -376,7 +348,8 @@ pub(crate) fn order_lag_notice(skipped: u64) -> Notice {
 /// than resume: treat recorded state as describing an unknown moment between
 /// the eviction and now, and re-derive it (a connection-state authority
 /// re-baselines its link state and re-establishes subscriptions). This is
-/// the notice-stream instance of [`SUBSCRIPTION_LAG_CODE`], closing the
+/// the notice-stream counterpart of
+/// [`Gap::Lagged`](crate::subscriptions::Gap::Lagged), closing the
 /// step-1 leftover of #779. The sync
 /// notice fan-out is unbounded and cannot lag; it logs a warning at every
 /// 10,000 unread notices instead.
@@ -416,9 +389,9 @@ pub(crate) fn notice_stream_lag_notice(skipped: u64) -> Notice {
 /// set with `switch_market_data_type` needs no action: the reconnect re-sends
 /// it before this notice.
 ///
-/// `Client::resubscribing` also delivers it in-band, as a
-/// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice) before the first item
-/// of each subscription it reopens.
+/// On a subscription, `Client::resubscribing` yields
+/// [`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected) instead,
+/// before the first item of each subscription it reopens.
 ///
 /// Published once the reconnected session is live: the channel reset runs
 /// before the reconnect, so a consumer may resubscribe from inside its handler
@@ -437,15 +410,6 @@ pub(crate) fn transport_reconnect_notice() -> Notice {
     )
 }
 
-/// Build the in-band [`TRANSPORT_RECONNECT_CODE`] notice `Client::resubscribing`
-/// yields before a resubscribed stream's first item.
-pub(crate) fn resubscribed_notice() -> Notice {
-    Notice::synthesized(
-        TRANSPORT_RECONNECT_CODE,
-        "resubscribed after a transport reconnect; data from the outage is missing and the new subscription may repeat its initial state".to_string(),
-    )
-}
-
 /// Typed classification of a [`Notice`] by TWS error-code range.
 ///
 /// Returned by [`Notice::category`]. Forms a disjoint partition over all
@@ -459,7 +423,8 @@ pub(crate) fn resubscribed_notice() -> Notice {
 /// 3. [`Warning`](Self::Warning) — [`WARNING_CODE_RANGE`], code 399 with a `Warning:`
 ///    line, code 10349 (order TIF set from the order preset), or code 0 (a frame
 ///    whose `error_code` field was absent on the wire).
-/// 4. [`SystemMessage`](Self::SystemMessage) — 1100, 1101, 1102, 1300.
+/// 4. [`SystemMessage`](Self::SystemMessage) — [`SYSTEM_MESSAGE_CODES`]: 1100, 1101, 1102,
+///    1104, 1300.
 /// 5. [`RequestError`](Self::RequestError) — [`REQUEST_ERROR_CODES`]. Ahead of
 ///    [`ORDER_REJECTION_CODE_RANGE`], which they sit inside.
 /// 6. [`OrderRejection`](Self::OrderRejection) — [`ORDER_REJECTION_CODE_RANGE`],
@@ -495,7 +460,7 @@ pub enum NoticeCategory {
     /// line, code 165 "Historical Market Data Service query message", code 10349 "Order
     /// TIF was set to DAY based on order preset", or code 0 — a code-less frame).
     Warning,
-    /// Connectivity / system status (codes 1100, 1101, 1102, 1300).
+    /// Connectivity / system status (codes 1100, 1101, 1102, 1104, 1300).
     SystemMessage,
     /// Order rejection ([`ORDER_REJECTION_CODE_RANGE`], excluding the cases
     /// above it in the precedence chain).
@@ -652,8 +617,7 @@ impl Notice {
     /// advanced-order-reject JSON. Used by the client-side observability
     /// codes (see [`HANDSHAKE_UNKNOWN_FRAME_CODE`],
     /// [`HANDSHAKE_DECODE_FAILURE_CODE`], [`UNKNOWN_MESSAGE_TYPE_CODE`],
-    /// [`SUBSCRIPTION_LAG_CODE`], [`NOTICE_STREAM_LAG_CODE`],
-    /// [`TRANSPORT_RECONNECT_CODE`]).
+    /// [`NOTICE_STREAM_LAG_CODE`], [`TRANSPORT_RECONNECT_CODE`]).
     pub(crate) fn synthesized(code: i32, message: String) -> Notice {
         Notice {
             request_id: None,
@@ -683,12 +647,13 @@ impl Notice {
         self.category() == NoticeCategory::Warning
     }
 
-    /// Returns `true` if this is a system/connectivity message (codes 1100-1102, 1300).
+    /// Returns `true` if this is a system/connectivity message (codes 1100-1102, 1104, 1300).
     ///
     /// System messages indicate connectivity status changes:
     /// - 1100: Connectivity between IB and TWS lost
     /// - 1101: Connectivity restored, market data lost (resubscribe needed)
     /// - 1102: Connectivity restored, market data maintained
+    /// - 1104: Orders TWS has not created yet, sent with 1100; see [`Notice::pending_order_ids`]
     /// - 1300: Socket port reset during active connection
     pub fn is_system_message(&self) -> bool {
         self.category() == NoticeCategory::SystemMessage
@@ -779,8 +744,8 @@ impl Notice {
     /// receiving it from TWS: any negative code. TWS uses codes 0 and up.
     ///
     /// Covers [`HANDSHAKE_UNKNOWN_FRAME_CODE`], [`HANDSHAKE_DECODE_FAILURE_CODE`],
-    /// [`UNKNOWN_MESSAGE_TYPE_CODE`], [`SUBSCRIPTION_LAG_CODE`],
-    /// [`NOTICE_STREAM_LAG_CODE`] and [`TRANSPORT_RECONNECT_CODE`], and any
+    /// [`UNKNOWN_MESSAGE_TYPE_CODE`], [`NOTICE_STREAM_LAG_CODE`] and
+    /// [`TRANSPORT_RECONNECT_CODE`], and any
     /// code added later. These all classify as [`NoticeCategory::Error`], so
     /// use this predicate or the constants, not [`Notice::category`], to tell
     /// them apart from TWS errors.
@@ -865,6 +830,53 @@ impl Notice {
             .filter(|name| !name.is_empty())
             .map(str::to_owned);
         Some(DataFarm { kind, status, name })
+    }
+
+    /// Returns the order ids a 1104 notice names, as in "Pending to create 2 orders: 55, 57".
+    /// Returns `None` for another notice, an empty list, or an invalid entry.
+    ///
+    /// TWS sends 1104 with request id -1 alongside a 1100 (connectivity lost), and again as
+    /// the list grows. In paper-account probes, named orders placed before 1100 received
+    /// no further status, were absent from open orders, and returned 10147 on cancellation.
+    /// An order placed just after the 1100 was later rejected with 200 on its own id
+    /// (`docs/wire-facts/orders.md#orders-tws-names-in-1104`).
+    ///
+    /// After connectivity returns, reconcile each named order with open orders, completed
+    /// orders, executions, and order status updates before deciding whether it is safe to retry.
+    ///
+    /// Besides the notice stream, the client delivers a request-less 1104 to the `place_order`
+    /// subscription and `order_status_stream`s of each order it names, and once to
+    /// `order_update_stream`, as a
+    /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem) that ends none of
+    /// them; `wait_for_fill` returns
+    /// [`OrderOutcome::PendingCreation`](crate::orders::OrderOutcome::PendingCreation). It is a [`NoticeCategory::SystemMessage`], so it does not fail requests in
+    /// flight.
+    ///
+    /// The ids come from the message text, which TWS writes in English on the paper account
+    /// probed. A TWS set to another language was not probed; a message this method cannot read
+    /// gives `None`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::{Notice, ORDER_CREATION_PENDING_CODE};
+    ///
+    /// let notice = Notice {
+    ///     request_id: None,
+    ///     code: ORDER_CREATION_PENDING_CODE,
+    ///     message: "Pending to create 2 orders: 55, 57".into(),
+    ///     error_time: None,
+    ///     advanced_order_reject_json: String::new(),
+    /// };
+    /// assert_eq!(notice.pending_order_ids(), Some(vec![55, 57]));
+    /// ```
+    pub fn pending_order_ids(&self) -> Option<Vec<i32>> {
+        if self.code != ORDER_CREATION_PENDING_CODE {
+            return None;
+        }
+        let (_, ids) = self.message.rsplit_once(':')?;
+        let ids = ids.trim();
+        ids.strip_suffix(',').unwrap_or(ids).split(',').map(|id| id.trim().parse().ok()).collect()
     }
 
     /// Log severity for this notice, derived from [`Notice::category`] so that
