@@ -5,9 +5,9 @@
 //! for `n` ticks holds whole seconds, so it can exceed `n`, except at its earliest second: a trade
 //! page holds every trade of that second, but a bid/ask or midpoint page holds only one of its
 //! ticks. [`TickPages`] pages backward under those rules: each request ends where the previous
-//! page's complete seconds begin, which neither skips nor repeats a tick. Paging stops at `start`,
-//! at an empty page, or once a limit of ticks is collected. See the wire facts in
-//! `docs/wire-facts/market-data.md`.
+//! page's complete seconds begin, which neither skips nor repeats a tick. The range is
+//! `[start, end)`. Paging stops at `start`, at an empty page, or once a limit of ticks is
+//! collected. See the wire facts in `docs/wire-facts/market-data.md`.
 
 use std::ops::ControlFlow;
 
@@ -16,6 +16,10 @@ use time::{Duration, OffsetDateTime};
 use crate::market_data::historical::{PagingStop, TicksBetween, TicksBetweenError};
 use crate::market_data::{TickBidAsk, TickLast, TickMidpoint};
 use crate::Error;
+
+/// The ticks asked for per page: the most TWS serves. A request for more is rejected with 10187
+/// (paper, 2026-11), and smaller pages return the same ticks in more requests.
+pub(crate) const TICKS_PER_PAGE: i32 = 1000;
 
 /// A historical tick type, as [`TickPages`] pages it.
 pub(crate) trait PagedTick {
@@ -33,6 +37,8 @@ impl PagedTick for TickLast {
     }
 }
 
+// Probed with sizes; `IgnoreSize::Yes` pages were not, but refetching the earliest second never
+// loses a tick if TWS sends it whole.
 impl PagedTick for TickBidAsk {
     const PAGE_HOLDS_EARLIEST_SECOND: bool = false;
 
@@ -63,8 +69,9 @@ pub(crate) struct TickPages<T> {
 
 impl<T: PagedTick> TickPages<T> {
     /// Starts paging backward from `end`, back to `start` when given, until `limit` ticks are
-    /// collected when given. The first request ends one second after `end`'s whole second, as TWS
-    /// excludes the end second.
+    /// collected when given. TWS excludes a request's end second and reads its end to the whole
+    /// second, so the first request ends at `end` rounded up to a whole second: that keeps the
+    /// ticks of a fractional `end`'s own second, which are before `end`.
     pub(crate) fn new(start: Option<OffsetDateTime>, end: OffsetDateTime, limit: Option<usize>) -> Result<Self, TicksBetweenError<T>> {
         if start.is_some_and(|start| end <= start) {
             return Err(TicksBetweenError {
@@ -78,7 +85,11 @@ impl<T: PagedTick> TickPages<T> {
             start,
             end,
             limit,
-            request_end: whole_second(end) + Duration::SECOND,
+            request_end: if end == whole_second(end) {
+                end
+            } else {
+                whole_second(end) + Duration::SECOND
+            },
             pages: Vec::new(),
             collected: 0,
         })
@@ -111,7 +122,10 @@ impl<T: PagedTick> TickPages<T> {
         } else {
             earliest_second + Duration::SECOND
         };
-        // A page whose only second is partial cannot move the end back; keep it as it is
+        // A quote page always holds its latest second whole plus one tick of the second before
+        // (live, even at 1 tick a page), so only a single-tick page, as at the start of TWS's
+        // history, has no complete second. Keep it, so the next request moves back past it and
+        // paging ends at an empty page.
         if complete_from >= self.request_end {
             complete_from = earliest_second;
         }
@@ -182,8 +196,9 @@ impl<T: PagedTick> TickPages<T> {
     }
 }
 
+/// Whether `time` is in `[start, end)`, with no lower bound when there is no start.
 fn in_range(start: Option<OffsetDateTime>, end: OffsetDateTime, time: OffsetDateTime) -> bool {
-    time <= end && start.is_none_or(|start| time >= start)
+    time < end && start.is_none_or(|start| time >= start)
 }
 
 fn whole_second(time: OffsetDateTime) -> OffsetDateTime {

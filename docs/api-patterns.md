@@ -518,16 +518,16 @@ for result in subscription {
 ```
 
 `client.resubscribing(open)` packages that loop for streams: it waits out the reconnect, calls
-`open` again, and yields a `TRANSPORT_RECONNECT_CODE` notice before the new subscription's first
-item. Data from the outage is missing; depth books, `keep_up_to_date` bars and account snapshots
-start over. Order streams are rejected at compile time. `filter_data` drops the gap notice, so match
-the items to see it.
+`open` again, and yields `SubscriptionItem::Gap(Gap::Reconnected)` before the new subscription's
+first item. Data from the outage is missing; depth books, `keep_up_to_date` bars and account
+snapshots start over. Order streams are rejected at compile time. `filter_data` drops the gap, so
+match the items to see it.
 
 ```rust
 for item in client.resubscribing(|| client.realtime_bars(&contract).subscribe()) {
     match item {
         Ok(SubscriptionItem::Data(bar)) => process(bar),
-        Ok(SubscriptionItem::Notice(n)) if n.code == TRANSPORT_RECONNECT_CODE => mark_gap(),
+        Ok(SubscriptionItem::Gap(_)) => mark_gap(),
         Ok(SubscriptionItem::Notice(n)) => log::info!("{n}"),
         // Any other error, or the reconnect gave up
         Err(e) => return Err(e),
@@ -544,12 +544,20 @@ itself, so a quiet stream is indistinguishable from missed activity. Detect
 the gap on the notice stream and reconcile:
 
 ```rust
+use ibapi::subscriptions::{Gap, NoticeEvent};
+
 let notices = client.notice_stream();
 
-for notice in notices.iter() {
-    // 1100: connectivity lost; 1101/1102: restored (data lost / maintained);
-    // 1300: socket port reset.
-    if matches!(notice.code, 1101 | 1102) {
+for event in notices.iter() {
+    let outage_ended = match &event {
+        // 1100: connectivity lost; 1101/1102: restored (data lost / maintained);
+        // 1300: socket port reset.
+        NoticeEvent::Notice(notice) => matches!(notice.code, 1101 | 1102),
+        // The client reconnected its socket to TWS.
+        NoticeEvent::Gap(Gap::Reconnected) => true,
+        _ => false,
+    };
+    if outage_ended {
         // The order update stream did not replay the outage window:
         // rebuild open-order state and diff against your book.
         let snapshot = client.open_orders()?;

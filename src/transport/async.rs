@@ -34,7 +34,8 @@ use crate::accounts::types::AccountId;
 use crate::client::handshake_state::HandshakeState;
 use crate::client::ids::{OrderId, RequestId, WireId};
 use crate::connection::r#async::AsyncConnection;
-use crate::messages::{is_cancel_frame, transport_reconnect_notice, IncomingMessages, Notice, OutgoingMessages, ResponseMessage};
+use crate::messages::{is_cancel_frame, IncomingMessages, OutgoingMessages, ResponseMessage};
+use crate::subscriptions::{Gap, NoticeEvent};
 use crate::Error;
 
 use super::common::{lock, log_orphan, report_unroutable_frame, Lease, LeaseRef};
@@ -50,7 +51,7 @@ use super::{BufferBound, RoutedItem, SharedTicket};
 /// per-client override from `ClientBuilder::channel_capacity`; the notice
 /// fan-out channels always use this default. When a consumer falls behind by
 /// more than the capacity, the channel evicts the oldest frames and a data
-/// subscription receives a `SUBSCRIPTION_LAG_CODE` notice naming the count.
+/// subscription receives a `Gap::Lagged` naming the count.
 pub(crate) const BROADCAST_CHANNEL_CAPACITY: usize = 1024;
 
 /// Capacity floor for order-class request routes: one per order
@@ -111,17 +112,17 @@ impl ChannelClass {
 #[derive(Debug)]
 pub(crate) struct NoticeBroadcaster {
     /// `None` once closed.
-    sender: std::sync::Mutex<Option<broadcast::Sender<Notice>>>,
+    sender: std::sync::Mutex<Option<broadcast::Sender<NoticeEvent>>>,
 }
 
 impl super::common::NoticeSink for NoticeBroadcaster {
-    fn deliver(&self, notice: Notice) {
-        self.broadcast(notice);
+    fn deliver(&self, event: NoticeEvent) {
+        self.broadcast(event);
     }
 }
 
 impl NoticeBroadcaster {
-    pub(crate) fn new(sender: broadcast::Sender<Notice>) -> Self {
+    pub(crate) fn new(sender: broadcast::Sender<NoticeEvent>) -> Self {
         Self {
             sender: std::sync::Mutex::new(Some(sender)),
         }
@@ -129,16 +130,16 @@ impl NoticeBroadcaster {
 
     /// After `close`, the returned receiver is already at end-of-stream,
     /// like the ones `close` ended.
-    pub(crate) fn subscribe(&self) -> broadcast::Receiver<Notice> {
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<NoticeEvent> {
         match lock(&self.sender).as_ref() {
             Some(sender) => sender.subscribe(),
             None => broadcast::channel(1).1,
         }
     }
 
-    pub(crate) fn broadcast(&self, notice: Notice) {
+    pub(crate) fn broadcast(&self, event: impl Into<NoticeEvent>) {
         if let Some(sender) = lock(&self.sender).as_ref() {
-            let _ = sender.send(notice);
+            let _ = sender.send(event.into());
         }
     }
 
@@ -286,7 +287,7 @@ pub struct AsyncInternalSubscription {
     /// `template_receiver` never reads. Only the original handle counts;
     /// clones start at the tail with `None`.
     reads: Option<Arc<AtomicUsize>>,
-    /// The class of the channel read, which picks the lag notice: on an
+    /// The class of the channel read, which picks how a lag is logged: on an
     /// order channel a lag means lost order state and is logged as an error.
     class: ChannelClass,
 }
@@ -385,10 +386,10 @@ impl AsyncInternalSubscription {
     }
 
     /// Poll the underlying broadcast stream, converting a `Lagged` error into
-    /// an in-band [`SUBSCRIPTION_LAG_CODE`](crate::messages::SUBSCRIPTION_LAG_CODE)
-    /// notice (which also logs: `error!` on an order-class channel, else
-    /// `warn!`). The single place lag is handled — every
-    /// consumer polls through here, so none can reintroduce a silent swallow.
+    /// an in-band [`Gap::Lagged`](crate::subscriptions::Gap::Lagged) (and
+    /// logging it: `error!` on an order-class channel, else `warn!`). The
+    /// single place lag is handled — every consumer polls through here, so
+    /// none can reintroduce a silent swallow.
     pub(crate) fn poll_next_routed(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<Option<RoutedItem>> {
         use std::task::Poll;
         match std::pin::Pin::new(&mut self.stream).poll_next(cx) {
@@ -399,11 +400,11 @@ impl AsyncInternalSubscription {
                 Poll::Ready(Some(item))
             }
             Poll::Ready(Some(Err(BroadcastStreamRecvError::Lagged(skipped)))) => {
-                let notice = match self.class {
-                    ChannelClass::MarketData => crate::messages::subscription_lag_notice(skipped),
-                    ChannelClass::Order | ChannelClass::OrderStream => crate::messages::order_lag_notice(skipped),
-                };
-                Poll::Ready(Some(RoutedItem::Notice(notice)))
+                match self.class {
+                    ChannelClass::MarketData => crate::messages::log_subscription_lag(skipped),
+                    ChannelClass::Order | ChannelClass::OrderStream => crate::messages::log_order_lag(skipped),
+                }
+                Poll::Ready(Some(RoutedItem::Gap(crate::subscriptions::Gap::Lagged { skipped })))
             }
             Poll::Ready(None) => Poll::Ready(None),
             Poll::Pending => Poll::Pending,
@@ -419,7 +420,7 @@ impl AsyncInternalSubscription {
     pub async fn next(&mut self) -> Option<Result<ResponseMessage, Error>> {
         loop {
             let item = std::future::poll_fn(|cx| self.poll_next_routed(cx)).await?;
-            // A lag notice maps to `None` here (`into_legacy` drops notices);
+            // A lag gap maps to `None` here (`into_legacy` drops gaps and notices);
             // its `warn!` already fired inside `poll_next_routed`. Only
             // single-frame one-shots read through here: a request-id channel
             // holding one frame can't lag, and a shared one-shot whose frame
@@ -431,7 +432,7 @@ impl AsyncInternalSubscription {
         }
     }
 
-    /// Receive the next typed envelope (Response / Notice / Error) without
+    /// Receive the next typed envelope (Response / Notice / Gap / Error) without
     /// the legacy projection. Kept because `src/transport/async_tests.rs`
     /// stub fixtures drive the channel directly via this helper.
     #[cfg(test)]
@@ -728,12 +729,11 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
                                         // land there), but TWS never sends socket reconnect
                                         // notices itself and does not replay restoration
                                         // notices on the new connection — so publish the
-                                        // reconnect there the same way `report_unroutable_frame`
-                                        // publishes decode failures: as a synthesized notice.
+                                        // reconnect there as `Gap::Reconnected`.
                                         // Published after the session is live so a consumer
                                         // that resubscribes on it lands on the new session,
                                         // into maps the reset above can no longer wipe.
-                                        message_bus.connection.notice_broadcaster.broadcast(transport_reconnect_notice());
+                                        message_bus.connection.notice_broadcaster.broadcast(Gap::Reconnected);
                                     }
                                     // Shutdown was requested while reconnecting:
                                     // not a failure, and the flag is already

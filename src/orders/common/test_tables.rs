@@ -182,6 +182,7 @@ pub(crate) fn assert_exercise_live_items(items: &[SubscriptionItem<PlaceOrder>],
         .iter()
         .map(|item| match item {
             SubscriptionItem::Notice(_) => "notice",
+            SubscriptionItem::Gap(gap) => panic!("unexpected gap {gap:?}"),
             SubscriptionItem::Data(PlaceOrder::OpenOrder(_)) => "open order",
             SubscriptionItem::Data(PlaceOrder::OrderStatus(_)) => "status",
             SubscriptionItem::Data(PlaceOrder::ExecutionData(_)) => "execution",

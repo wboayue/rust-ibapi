@@ -351,6 +351,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     ///     match result {
     ///         Ok(SubscriptionItem::Data(tick))   => println!("tick: {tick:?}"),
     ///         Ok(SubscriptionItem::Notice(n))    => eprintln!("notice: {n}"),
+    ///         Ok(SubscriptionItem::Gap(gap))    => eprintln!("gap: {gap}"),
     ///         Err(e)                             => { eprintln!("error: {e}"); break; }
     ///     }
     /// }
@@ -412,6 +413,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
                 }
                 NextAction::Return(Some(item))
             }
+            Some(RoutedItem::Gap(gap)) => NextAction::Return(Some(Ok(SubscriptionItem::Gap(gap)))),
             Some(RoutedItem::Error(e)) => {
                 self.stream_ended.store(true, Ordering::Relaxed);
                 self.note_rejection(&e);

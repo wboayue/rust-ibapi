@@ -1778,3 +1778,161 @@ for update in subscription.iter_data() {
 
 A loop that treated every `Err` from `positions()` as a lost connection now also sees the 2151.
 Check `notice.code` to tell them apart.
+
+### 58. Stream gaps are `SubscriptionItem::Gap`, not negative-code notices
+
+In 5.x the client reported two of its own events on a subscription as a `SubscriptionItem::Notice`
+with a negative code:
+
+- the consumer fell behind its channel and frames were dropped (`SUBSCRIPTION_LAG_CODE`, -6,
+  async only)
+- `Client::resubscribing` reopened the stream after a reconnect (`TRANSPORT_RECONNECT_CODE`, -8)
+
+These shared a type with TWS's notices and classified as `NoticeCategory::Error`, so an
+`is_error()` arm took them for a TWS rejection. In 6.0 they are a new variant,
+`SubscriptionItem::Gap(Gap)`, where `Gap` is `Lagged { skipped }` or `Reconnected`. A
+`Notice` on a subscription now always comes from TWS (#1370).
+
+```rust,ignore
+// 5.x
+match item {
+    Ok(SubscriptionItem::Data(bar)) => process(bar),
+    Ok(SubscriptionItem::Notice(n)) if n.code == TRANSPORT_RECONNECT_CODE => resync(),
+    Ok(SubscriptionItem::Notice(n)) if n.code == SUBSCRIPTION_LAG_CODE => resync(),
+    Ok(SubscriptionItem::Notice(n)) => log::info!("{n}"),
+    Err(e) => return Err(e),
+}
+
+// 6.0
+use ibapi::subscriptions::Gap; // also in the prelude
+match item {
+    Ok(SubscriptionItem::Data(bar)) => process(bar),
+    Ok(SubscriptionItem::Gap(Gap::Reconnected)) => resync(),
+    Ok(SubscriptionItem::Gap(Gap::Lagged { .. })) => resync(),
+    Ok(SubscriptionItem::Notice(n)) => log::info!("{n}"),
+    Err(e) => return Err(e),
+}
+```
+
+`SubscriptionItem` is not `#[non_exhaustive]`, so a match without a wildcard arm stops compiling
+until it handles `Gap`. A match with a wildcard arm compiles and sends gaps there.
+
+Readers that assemble a complete result (`collect_to_end_within`, `next_batch` and what is built
+on them, such as `contract_details` and account-summary snapshots) returned
+`Err(Error::Notice(n))` with `n.code == SUBSCRIPTION_LAG_CODE`. They now return
+`Err(Error::Gap(gap))`:
+
+```rust,ignore
+// 5.x
+Err(Error::Notice(n)) if n.code == SUBSCRIPTION_LAG_CODE => retry(),
+// 6.0
+Err(Error::Gap(_)) => retry(),
+```
+
+Data-only readers (`iter_data`, `next_data`, `filter_data`, `into_data`) drop a gap and log it
+at `warn!`, as they dropped the lag and reconnect notices.
+
+`SUBSCRIPTION_LAG_CODE` is removed. The notice stream's reconnect moved to a typed event too; see
+§60.
+
+### 59. `historical_ticks` returns the ticks; `TickSubscription` is removed
+
+A historical ticks reply is finite: TWS sends the ticks and marks the reply complete, in one
+frame in every capture taken ([wire facts](wire-facts/market-data.md#historical-ticks-reply)).
+The builder terminals now wait for the complete reply and return it, as
+`historical_data(..).fetch()` does for bars, instead of handing back a `TickSubscription` to
+iterate.
+
+| Item (sync and async) | 5.x | 6.0 |
+|---|---|---|
+| `HistoricalTicksBuilder::last()` (5.x `trade()`, §39) | `TickSubscription<TickLast>` | `Vec<TickLast>` |
+| `HistoricalTicksBuilder::mid_point()` | `TickSubscription<TickMidpoint>` | `Vec<TickMidpoint>` |
+| `HistoricalTicksBuilder::bid_ask(..)` | `TickSubscription<TickBidAsk>` | `Vec<TickBidAsk>` |
+| `TickSubscription`, `TickSubscriptionIter`, `TickSubscriptionOwnedIter`, `TickSubscriptionTryIter`, `TickSubscriptionTimeoutIter`, `TickDecoder` | public | removed |
+| `Client::cancel_historical_ticks(request_id)` | public | removed |
+
+```rust,ignore
+// client: ibapi::client::blocking::Client (the async terminals add `.await`), contract: Contract
+
+// 5.x
+let ticks = client.historical_ticks(&contract, 100).trade()?;
+for tick in ticks.iter_data() {
+    let tick = tick?; // a TWS rejection or a dropped connection surfaced here
+    println!("{tick:?}");
+}
+
+// 6.0
+let ticks = client.historical_ticks(&contract, 100).last()?; // ... and surfaces here now
+for tick in &ticks {
+    println!("{tick:?}");
+}
+```
+
+The compiler finds every use of the removed types and every loop that treated the result as a
+subscription. What it does not show:
+
+- **Errors move to the terminal.** A TWS rejection (`Error::Notice`), a connection that closes
+  before the reply is complete (`Error::UnexpectedEndOfStream`) and a `one_shot_timeout`
+  (`Error::Timeout`) are returned by `last()` / `mid_point()` / `bid_ask(..)`. A reply that
+  stops part-way is an error, never a shorter `Vec`.
+- **Notices are not delivered.** The informational notices TWS sends with the reply (2188) are
+  skipped, as `fetch()` skips them; they were `SubscriptionItem::Notice` items before.
+- **The request is resent after a connection reset**, as the crate's other one-shots are.
+- **There is no handle to cancel.** The blocking terminal returns when the reply is complete
+  and cannot be cancelled from another thread; a `one_shot_timeout` bounds it and cancels the
+  request at TWS. Dropping the async terminal's future before the reply is complete cancels
+  the request at TWS. The cancel is written from server 215, the version
+  `cancel_historical_ticks` required. That is why `cancel_historical_ticks` and
+  `TickSubscription::request_id()` are gone.
+
+### 60. `notice_stream` yields `NoticeEvent`; the negative notice codes are removed
+
+`NoticeStream` (`next`, `try_next`, `next_timeout`, `iter`, `stream`) and the stream from
+`ClientBuilder::connect_with_notice_stream` now yield `NoticeEvent` instead of `Notice`. TWS's
+notices arrive as `NoticeEvent::Notice`. The client's own events, which 5.x sent as notices with
+negative codes, have their own variants (#1370):
+
+| 5.x notice code | 6.0 event |
+|---|---|
+| `HANDSHAKE_UNKNOWN_FRAME_CODE` (-3) | `NoticeEvent::DroppedFrame(DroppedFrame::UnexpectedInHandshake { kind })` |
+| `HANDSHAKE_DECODE_FAILURE_CODE` (-4) | `NoticeEvent::DroppedFrame(DroppedFrame::DecodeFailed { kind, error })` |
+| `UNKNOWN_MESSAGE_TYPE_CODE` (-5) | `NoticeEvent::DroppedFrame(DroppedFrame::UnknownType { message_id })` |
+| `NOTICE_STREAM_LAG_CODE` (-7, async) | `NoticeEvent::Gap(Gap::Lagged { skipped })` |
+| `TRANSPORT_RECONNECT_CODE` (-8) | `NoticeEvent::Gap(Gap::Reconnected)` |
+
+The constants are removed, along with `Notice::is_client_synthesized` and
+`Notice::is_handshake_synthetic`: every `Notice` now comes from TWS. Delivery is unchanged:
+the same conditions are reported at the same points. Each `DroppedFrame` is logged at `warn!`,
+including a handshake `DecodeFailed`, which 5.x did not log. The message id in `UnknownType`,
+which 5.x put in the notice text, is now a field.
+
+`NoticeEvent` and `DroppedFrame` are not `Serialize`. To serialize the stream, serialize the
+`Notice` inside `NoticeEvent::Notice`.
+
+```rust,ignore
+// 5.x
+for notice in notices.iter() {
+    match notice.code {
+        TRANSPORT_RECONNECT_CODE => resubscribe(),
+        c if c < 0 => log::warn!("client event: {notice}"),
+        1101 | 1102 => resync(),
+        _ => {}
+    }
+}
+
+// 6.0
+use ibapi::subscriptions::{Gap, NoticeEvent};
+
+for event in notices.iter() {
+    match event {
+        NoticeEvent::Gap(Gap::Reconnected) => resubscribe(),
+        // 5.x sent this to the `c < 0` arm; resyncing is the safe handling (async only).
+        NoticeEvent::Gap(Gap::Lagged { .. }) => resync(),
+        NoticeEvent::DroppedFrame(frame) => log::warn!("client event: {frame}"),
+        NoticeEvent::Notice(n) if matches!(n.code, 1101 | 1102) => resync(),
+        NoticeEvent::Notice(_) => {}
+    }
+}
+```
+
+`NoticeEvent` and `DroppedFrame` are in `ibapi::subscriptions` and the prelude.

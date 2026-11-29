@@ -13,11 +13,12 @@ use crate::accounts::AccountUpdate;
 use crate::common::timezone::{find_timezone, resolve_local};
 use crate::errors::Error;
 use crate::messages::{
-    encode_length, encode_protobuf_message, split_message_id, unknown_message_type_notice, IncomingMessages, Notice, OutgoingMessages,
-    ResponseMessage, CLIENT_ID_IN_USE_CODE, HANDSHAKE_DECODE_FAILURE_CODE, HANDSHAKE_UNKNOWN_FRAME_CODE, PROTOBUF_MSG_ID,
+    encode_length, encode_protobuf_message, split_message_id, IncomingMessages, Notice, OutgoingMessages, ResponseMessage, CLIENT_ID_IN_USE_CODE,
+    PROTOBUF_MSG_ID,
 };
 use crate::orders::{CommissionAndFeesReport, ExecutionData, OrderData, OrderStatus};
 use crate::server_versions;
+use crate::subscriptions::DroppedFrame;
 use crate::transport::common::NoticeSink;
 
 /// Domain-typed messages delivered to the startup callback during the
@@ -28,12 +29,11 @@ use crate::transport::common::NoticeSink;
 /// replays), or when the previous session left outstanding orders / account
 /// state worth resending. Frame kinds with no typed variant — and frames whose
 /// typed decoder fails — are routed to the notice stream
-/// ([`Client::notice_stream`](crate::Client::notice_stream)) instead, using
-/// the synthesized codes
-/// [`HANDSHAKE_UNKNOWN_FRAME_CODE`](crate::HANDSHAKE_UNKNOWN_FRAME_CODE) and
-/// [`HANDSHAKE_DECODE_FAILURE_CODE`](crate::HANDSHAKE_DECODE_FAILURE_CODE). A
-/// frame whose message id maps to no kind raises
-/// [`UNKNOWN_MESSAGE_TYPE_CODE`](crate::UNKNOWN_MESSAGE_TYPE_CODE).
+/// ([`Client::notice_stream`](crate::Client::notice_stream)) instead, as
+/// [`DroppedFrame::UnexpectedInHandshake`](crate::subscriptions::DroppedFrame::UnexpectedInHandshake)
+/// and [`DroppedFrame::DecodeFailed`](crate::subscriptions::DroppedFrame::DecodeFailed).
+/// A frame whose message id maps to no kind raises
+/// [`DroppedFrame::UnknownType`](crate::subscriptions::DroppedFrame::UnknownType).
 #[derive(Debug)]
 #[non_exhaustive]
 #[allow(clippy::large_enum_variant)]
@@ -296,9 +296,7 @@ impl ConnectionProtocol for ConnectionHandler {
 /// commission / completed-order, plus the corresponding end markers) decode
 /// into typed [`StartupMessage`] values for the optional startup callback.
 /// Decode failures, recognized kinds with no typed variant, and unrecognized
-/// message ids route to the notice sink with synthesized codes
-/// ([`HANDSHAKE_DECODE_FAILURE_CODE`], [`HANDSHAKE_UNKNOWN_FRAME_CODE`] and
-/// [`UNKNOWN_MESSAGE_TYPE_CODE`](crate::UNKNOWN_MESSAGE_TYPE_CODE)) so observers via
+/// message ids route to the notice sink as a [`DroppedFrame`] so observers via
 /// [`Client::notice_stream`](crate::Client::notice_stream) can detect them.
 pub(crate) fn dispatch_unsolicited_message(message: &ResponseMessage, ctx: &StartupHandshakeContext<'_>) {
     use crate::accounts::common::decode_account_update_message;
@@ -307,8 +305,8 @@ pub(crate) fn dispatch_unsolicited_message(message: &ResponseMessage, ctx: &Star
     };
 
     /// Run a typed decoder; fire the callback with the typed payload on
-    /// success, or emit a synthesized decode-failure notice on error. The
-    /// decoder only runs when a callback is present, but the failure notice
+    /// success, or report a [`DroppedFrame::DecodeFailed`] on error. The
+    /// decoder only runs when a callback is present, but the failure event
     /// always fires when a decode is attempted.
     fn dispatch_typed<T>(
         ctx: &StartupHandshakeContext<'_>,
@@ -319,10 +317,7 @@ pub(crate) fn dispatch_unsolicited_message(message: &ResponseMessage, ctx: &Star
         let Some(cb) = ctx.startup else { return };
         match decode() {
             Ok(t) => cb(wrap(t)),
-            Err(e) => ctx.notice_sink.deliver(Notice::synthesized(
-                HANDSHAKE_DECODE_FAILURE_CODE,
-                format!("handshake decoder failed for {kind:?}: {e}"),
-            )),
+            Err(e) => DroppedFrame::DecodeFailed { kind, error: e.to_string() }.report(ctx.notice_sink),
         }
     }
 
@@ -339,7 +334,7 @@ pub(crate) fn dispatch_unsolicited_message(message: &ResponseMessage, ctx: &Star
         IncomingMessages::Error => {
             let notice = Notice::from(message);
             notice.log();
-            ctx.notice_sink.deliver(notice);
+            ctx.notice_sink.deliver(notice.into());
         }
         IncomingMessages::OpenOrder => dispatch_typed(ctx, kind, || decode_open_order(message), StartupMessage::OpenOrder),
         IncomingMessages::OrderStatus => dispatch_typed(ctx, kind, || decode_order_status(message), StartupMessage::OrderStatus),
@@ -359,18 +354,14 @@ pub(crate) fn dispatch_unsolicited_message(message: &ResponseMessage, ctx: &Star
         IncomingMessages::ExecutionDataEnd => dispatch_unit(ctx, StartupMessage::ExecutionDataEnd),
         IncomingMessages::CompletedOrdersEnd => dispatch_unit(ctx, StartupMessage::CompletedOrdersEnd),
         // An id that maps to no kind is the shape a framing slip takes; it
-        // raises the same code here as in steady-state routing, since a
+        // reports the same `DroppedFrame::UnknownType` here as in steady-state routing, since a
         // reconnect runs through this window.
-        IncomingMessages::NotValid => ctx.notice_sink.deliver(unknown_message_type_notice(message)),
+        IncomingMessages::NotValid => DroppedFrame::unknown_type(message).report(ctx.notice_sink),
         _ => {
-            // Recognized kind with no typed variant: log + emit synthesized
-            // notice. Fires regardless of callback presence (no typed variant
+            // Recognized kind with no typed variant: log + report the dropped
+            // frame. Fires regardless of callback presence (no typed variant
             // to receive).
-            warn!("unrouted handshake frame: {kind:?}");
-            ctx.notice_sink.deliver(Notice::synthesized(
-                HANDSHAKE_UNKNOWN_FRAME_CODE,
-                format!("unsolicited handshake frame with no typed variant: {kind:?}"),
-            ));
+            DroppedFrame::UnexpectedInHandshake { kind }.report(ctx.notice_sink);
         }
     }
 }

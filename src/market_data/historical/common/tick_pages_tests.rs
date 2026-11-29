@@ -14,16 +14,40 @@ fn prices(ticks: &[TickLast]) -> Vec<f64> {
     ticks.iter().map(|tick| tick.price).collect()
 }
 
+/// TWS excludes a request's end second, so a fractional end rounds up to keep its own second,
+/// and a whole-second end is sent as it is.
 #[test]
-fn first_request_ends_after_the_end_second() {
-    let pages = TickPages::<TickLast>::new(Some(datetime!(2026-11-13 14:26:44 UTC)), datetime!(2026-11-13 14:29:59.4 UTC), None).unwrap();
+fn first_request_ends_at_the_end_rounded_up_to_a_second() {
+    let start = Some(datetime!(2026-11-13 14:26:44 UTC));
+    let cases = [
+        ("fractional", datetime!(2026-11-13 14:29:59.4 UTC), datetime!(2026-11-13 14:30:00 UTC)),
+        ("whole", datetime!(2026-11-13 14:30:00 UTC), datetime!(2026-11-13 14:30:00 UTC)),
+    ];
+    for (name, end, request_end) in cases {
+        let pages = TickPages::<TickLast>::new(start, end, None).unwrap();
+        assert_eq!(pages.request_end(), request_end, "{name}");
+    }
+}
 
-    assert_eq!(pages.request_end(), datetime!(2026-11-13 14:30:00 UTC));
+/// The range is `[start, end)`: a tick at `end` is not in it, so a caller can page on with
+/// `between(start, from)` without fetching a tick twice.
+#[test]
+fn a_tick_at_the_end_is_excluded() {
+    let end = datetime!(2026-11-13 14:30:00.5 UTC);
+    let mut pages = TickPages::new(Some(datetime!(2026-11-13 14:00:00 UTC)), end, None).unwrap();
+
+    let _ = pages.push(vec![
+        tick(datetime!(2026-11-13 14:29:59 UTC), 1.0),
+        tick(datetime!(2026-11-13 14:30:00 UTC), 2.0),
+        tick(end, 3.0),
+    ]);
+
+    assert_eq!(prices(&pages.into_ticks()), vec![1.0, 2.0]);
 }
 
 #[test]
 fn next_request_ends_at_the_earliest_second() {
-    let mut pages = TickPages::new(Some(datetime!(2026-11-13 14:26:44 UTC)), datetime!(2026-11-13 14:29:59 UTC), None).unwrap();
+    let mut pages = TickPages::new(Some(datetime!(2026-11-13 14:26:44 UTC)), datetime!(2026-11-13 14:30:00 UTC), None).unwrap();
 
     let more = pages.push(vec![
         tick(datetime!(2026-11-13 14:28:35 UTC), 1.0),
@@ -38,7 +62,7 @@ fn next_request_ends_at_the_earliest_second() {
 #[test]
 fn pages_join_oldest_first_and_stop_at_the_start_second() {
     let start = datetime!(2026-11-13 14:26:44.5 UTC);
-    let end = datetime!(2026-11-13 14:29:59 UTC);
+    let end = datetime!(2026-11-13 14:30:00 UTC);
     let mut pages = TickPages::new(Some(start), end, None).unwrap();
 
     let first = pages.push(vec![
@@ -134,7 +158,7 @@ fn bids(ticks: &[TickBidAsk]) -> Vec<f64> {
 
 #[test]
 fn quote_page_refetches_its_partial_earliest_second() {
-    let mut pages = TickPages::new(Some(datetime!(2026-11-23 09:16:00 UTC)), datetime!(2026-11-23 09:17:01 UTC), None).unwrap();
+    let mut pages = TickPages::new(Some(datetime!(2026-11-23 09:16:00 UTC)), datetime!(2026-11-23 09:17:02 UTC), None).unwrap();
 
     // TWS sends one tick of the earliest second of a bid/ask page
     let more = pages.push(vec![
@@ -163,7 +187,7 @@ fn quote_page_refetches_its_partial_earliest_second() {
 
 #[test]
 fn quote_page_holding_only_a_partial_second_keeps_it() {
-    let mut pages = TickPages::new(Some(datetime!(2026-11-23 09:00:00 UTC)), datetime!(2026-11-23 09:17:00 UTC), None).unwrap();
+    let mut pages = TickPages::new(Some(datetime!(2026-11-23 09:00:00 UTC)), datetime!(2026-11-23 09:17:01 UTC), None).unwrap();
 
     let more = pages.push(vec![quote(datetime!(2026-11-23 09:17:00 UTC), 1.0)]);
 
@@ -174,7 +198,7 @@ fn quote_page_holding_only_a_partial_second_keeps_it() {
 
 #[test]
 fn failure_keeps_the_complete_seconds_fetched() {
-    let mut pages = TickPages::new(Some(datetime!(2026-11-23 09:00:00 UTC)), datetime!(2026-11-23 09:17:01 UTC), None).unwrap();
+    let mut pages = TickPages::new(Some(datetime!(2026-11-23 09:00:00 UTC)), datetime!(2026-11-23 09:17:02 UTC), None).unwrap();
     let more = pages.push(vec![
         quote(datetime!(2026-11-23 09:16:59 UTC), 1.0),
         quote(datetime!(2026-11-23 09:17:00 UTC), 2.0),
@@ -215,7 +239,7 @@ fn trade_page() -> Vec<TickLast> {
 
 #[test]
 fn limit_keeps_the_latest_whole_seconds() {
-    let mut pages = TickPages::new(None, datetime!(2026-11-13 14:29:59 UTC), Some(3)).unwrap();
+    let mut pages = TickPages::new(None, datetime!(2026-11-13 14:30:00 UTC), Some(3)).unwrap();
     assert!(!pages.limit_reached());
 
     assert_eq!(pages.push(trade_page()), ControlFlow::Continue(()));
@@ -270,7 +294,7 @@ fn limit_of_zero_is_reached_before_any_request() {
 
 #[test]
 fn limit_dropping_ticks_after_the_start_reports_the_limit() {
-    let mut pages = TickPages::new(Some(datetime!(2026-11-13 14:28:34 UTC)), datetime!(2026-11-13 14:29:59 UTC), Some(3)).unwrap();
+    let mut pages = TickPages::new(Some(datetime!(2026-11-13 14:28:34 UTC)), datetime!(2026-11-13 14:30:00 UTC), Some(3)).unwrap();
 
     let more = pages.push(trade_page());
     let result = pages.finish(PagingStop::ReachedStart);
@@ -284,7 +308,7 @@ fn limit_dropping_ticks_after_the_start_reports_the_limit() {
 #[test]
 fn limit_dropping_nothing_keeps_the_stop() {
     let start = datetime!(2026-11-13 14:28:34 UTC);
-    let mut pages = TickPages::new(Some(start), datetime!(2026-11-13 14:29:59 UTC), Some(6)).unwrap();
+    let mut pages = TickPages::new(Some(start), datetime!(2026-11-13 14:30:00 UTC), Some(6)).unwrap();
 
     let more = pages.push(trade_page());
     let result = pages.finish(PagingStop::ReachedStart);
@@ -297,7 +321,7 @@ fn limit_dropping_nothing_keeps_the_stop() {
 
 #[test]
 fn without_a_start_paging_goes_on_until_an_empty_page() {
-    let mut pages = TickPages::new(None, datetime!(2026-11-13 14:29:59 UTC), Some(100)).unwrap();
+    let mut pages = TickPages::new(None, datetime!(2026-11-13 14:30:00 UTC), Some(100)).unwrap();
 
     let first = pages.push(trade_page());
     let second = pages.push(Vec::new());

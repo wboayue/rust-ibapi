@@ -83,6 +83,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 break;
             }
             Some(Ok(SubscriptionItem::Notice(notice))) => println!("notice: {notice}"),
+            Some(Ok(SubscriptionItem::Gap(gap))) => return Err(format!("bars incomplete: {gap}").into()),
             Some(Err(e)) => return Err(e.into()),
             None if subscription.is_terminated() => return Err("stream closed before the window".into()),
             None => {

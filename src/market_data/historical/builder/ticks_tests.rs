@@ -1,5 +1,6 @@
 // The decoder is not exercised; each test asserts that the right wire request
-// is sent, so the stub needs no responses.
+// is sent. The stub sends no reply, so the terminal ends with
+// `UnexpectedEndOfStream`.
 #[cfg(feature = "sync")]
 mod sync_tests {
     use time::macros::datetime;
@@ -17,11 +18,8 @@ mod sync_tests {
         let contract = Contract::stock("AAPL").build();
         let start = datetime!(2026-04-15 9:30:00 UTC);
 
-        let _sub = client
-            .historical_ticks(&contract, 100)
-            .starting(start)
-            .last()
-            .expect("last terminal failed");
+        let result = client.historical_ticks(&contract, 100).starting(start).last();
+        assert!(matches!(result, Err(crate::Error::UnexpectedEndOfStream)), "{result:?}");
 
         assert_request(
             &bus,
@@ -42,12 +40,12 @@ mod sync_tests {
         let contract = Contract::stock("AAPL").build();
         let end = datetime!(2026-04-15 16:00:00 UTC);
 
-        let _sub = client
+        let result = client
             .historical_ticks(&contract, 50)
             .ending(end)
             .trading_hours(TradingHours::Extended)
-            .mid_point()
-            .expect("mid_point terminal failed");
+            .mid_point();
+        assert!(matches!(result, Err(crate::Error::UnexpectedEndOfStream)), "{result:?}");
 
         assert_request(
             &bus,
@@ -68,11 +66,8 @@ mod sync_tests {
         let contract = Contract::stock("AAPL").build();
         let start = datetime!(2026-04-15 9:30:00 UTC);
 
-        let _sub = client
-            .historical_ticks(&contract, 25)
-            .starting(start)
-            .bid_ask(IgnoreSize::Yes)
-            .expect("bid_ask terminal failed");
+        let result = client.historical_ticks(&contract, 25).starting(start).bid_ask(IgnoreSize::Yes);
+        assert!(matches!(result, Err(crate::Error::UnexpectedEndOfStream)), "{result:?}");
 
         assert_request(
             &bus,
@@ -93,10 +88,8 @@ mod sync_tests {
         let (client, bus) = create_blocking_test_client_with_version(server_versions::HISTORICAL_TICKS);
         let contract = Contract::stock("AAPL").build();
 
-        let _sub = client
-            .historical_ticks(&contract, 10)
-            .bid_ask(IgnoreSize::No)
-            .expect("bid_ask terminal failed");
+        let result = client.historical_ticks(&contract, 10).bid_ask(IgnoreSize::No);
+        assert!(matches!(result, Err(crate::Error::UnexpectedEndOfStream)), "{result:?}");
 
         assert_request(
             &bus,
@@ -129,12 +122,8 @@ mod async_tests {
         let contract = Contract::stock("AAPL").build();
         let start = datetime!(2026-04-15 9:30:00 UTC);
 
-        let _sub = client
-            .historical_ticks(&contract, 100)
-            .starting(start)
-            .last()
-            .await
-            .expect("last terminal failed");
+        let result = client.historical_ticks(&contract, 100).starting(start).last().await;
+        assert!(matches!(result, Err(crate::Error::UnexpectedEndOfStream)), "{result:?}");
 
         assert_request(
             &bus,
@@ -155,13 +144,13 @@ mod async_tests {
         let contract = Contract::stock("AAPL").build();
         let end = datetime!(2026-04-15 16:00:00 UTC);
 
-        let _sub = client
+        let result = client
             .historical_ticks(&contract, 50)
             .ending(end)
             .trading_hours(TradingHours::Extended)
             .mid_point()
-            .await
-            .expect("mid_point terminal failed");
+            .await;
+        assert!(matches!(result, Err(crate::Error::UnexpectedEndOfStream)), "{result:?}");
 
         assert_request(
             &bus,
@@ -182,12 +171,8 @@ mod async_tests {
         let contract = Contract::stock("AAPL").build();
         let start = datetime!(2026-04-15 9:30:00 UTC);
 
-        let _sub = client
-            .historical_ticks(&contract, 25)
-            .starting(start)
-            .bid_ask(IgnoreSize::Yes)
-            .await
-            .expect("bid_ask terminal failed");
+        let result = client.historical_ticks(&contract, 25).starting(start).bid_ask(IgnoreSize::Yes).await;
+        assert!(matches!(result, Err(crate::Error::UnexpectedEndOfStream)), "{result:?}");
 
         assert_request(
             &bus,
@@ -324,7 +309,8 @@ mod sync_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            .historical_ticks(&contract, 1000)
+            // The tick count is not used: every page asks for 1000
+            .historical_ticks(&contract, 10)
             .between(START, END)
             .trading_hours(TradingHours::Extended)
             .last()
@@ -401,11 +387,33 @@ mod sync_between_tests {
         assert_request_ends(&bus, &contract, &[datetime!(2026-11-13 14:30:00 UTC), datetime!(2026-11-13 14:28:35 UTC)]);
     }
 
+    // A page is one `historical_ticks` call, so a connection reset resends it
+    #[test]
+    fn between_resends_a_page_after_a_connection_reset() {
+        let bus = std::sync::Arc::new(MessageBusStub::with_ordered_responses(vec![empty_page()]).with_connection_resets(1));
+        let client = crate::client::blocking::Client::stubbed(bus.clone(), server_versions::CANCEL_CONTRACT_DATA);
+        let contract = Contract::stock("AAPL").build();
+
+        let result = client
+            .historical_ticks(&contract, 1000)
+            .between(START, END)
+            .trading_hours(TradingHours::Extended)
+            .last()
+            .expect("the reset must be retried, not surfaced");
+
+        assert_eq!(result.stop, PagingStop::EmptyPage);
+        assert_eq!(
+            count_proto_msgs(&bus.request_messages(), OutgoingMessages::RequestHistoricalTicks),
+            2,
+            "the page is sent again after the reset"
+        );
+    }
+
     // TWS can leave a historical request unanswered for hours with no error
     #[test]
     fn between_times_out_an_unanswered_page_and_keeps_the_ticks_before_it() {
         let bus = std::sync::Arc::new(MessageBusStub::with_responses_per_request(vec![vec![page()], vec![]]).keeping_channels_open());
-        let client = crate::client::blocking::Client::stubbed(bus.clone(), server_versions::SIZE_RULES)
+        let client = crate::client::blocking::Client::stubbed(bus.clone(), server_versions::CANCEL_CONTRACT_DATA)
             .with_one_shot_timeout(std::time::Duration::from_millis(50));
         let contract = Contract::stock("AAPL").build();
 
@@ -619,7 +627,7 @@ mod async_between_tests {
     use crate::Error;
 
     const START: OffsetDateTime = datetime!(2026-11-23 09:16:00 UTC);
-    const END: OffsetDateTime = datetime!(2026-11-23 09:17:01 UTC);
+    const END: OffsetDateTime = datetime!(2026-11-23 09:17:01.5 UTC);
 
     // Midpoints at 09:16:59, 09:17:00 and 09:17:01 UTC. TWS sends one tick of a midpoint page's
     // earliest second, so the page is complete from 09:17:00.
@@ -745,7 +753,8 @@ mod async_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            .historical_ticks(&contract, 1000)
+            // The tick count is not used: every page asks for 1000
+            .historical_ticks(&contract, 10)
             .between(START, END)
             .mid_point()
             .await
@@ -822,12 +831,34 @@ mod async_between_tests {
         assert_request_ends(&bus, &contract, &[datetime!(2026-11-23 09:17:02 UTC), datetime!(2026-11-23 09:17:00 UTC)]);
     }
 
+    // A page is one `historical_ticks` call, so a connection reset resends it
+    #[tokio::test]
+    async fn between_resends_a_page_after_a_connection_reset() {
+        let bus = std::sync::Arc::new(MessageBusStub::with_ordered_responses(vec![empty_page()]).with_connection_resets(1));
+        let client = crate::Client::stubbed(bus.clone(), crate::server_versions::CANCEL_CONTRACT_DATA);
+        let contract = Contract::stock("AAPL").build();
+
+        let result = client
+            .historical_ticks(&contract, 1000)
+            .between(START, END)
+            .mid_point()
+            .await
+            .expect("the reset must be retried, not surfaced");
+
+        assert_eq!(result.stop, PagingStop::EmptyPage);
+        assert_eq!(
+            count_proto_msgs(&bus.request_messages(), OutgoingMessages::RequestHistoricalTicks),
+            2,
+            "the page is sent again after the reset"
+        );
+    }
+
     // TWS can leave a historical request unanswered for hours with no error
     #[tokio::test]
     async fn between_times_out_an_unanswered_page_and_keeps_the_ticks_before_it() {
         let bus = std::sync::Arc::new(MessageBusStub::with_responses_per_request(vec![vec![page()], vec![]]).keeping_channels_open());
-        let client =
-            crate::Client::stubbed(bus.clone(), crate::server_versions::SIZE_RULES).with_one_shot_timeout(std::time::Duration::from_millis(50));
+        let client = crate::Client::stubbed(bus.clone(), crate::server_versions::CANCEL_CONTRACT_DATA)
+            .with_one_shot_timeout(std::time::Duration::from_millis(50));
         let contract = Contract::stock("AAPL").build();
 
         let error = client

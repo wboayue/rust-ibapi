@@ -1,6 +1,5 @@
 use super::*;
 use crate::common::test_utils::helpers::CapturingSink;
-use crate::messages::UNKNOWN_MESSAGE_TYPE_CODE;
 
 #[test]
 fn validate_frame_length_accepts_the_legal_range() {
@@ -29,7 +28,7 @@ fn validate_frame_length_rejects_out_of_range_lengths() {
 }
 
 #[test]
-fn report_unroutable_frame_raises_a_notice_for_an_unknown_kind() {
+fn report_unroutable_frame_raises_a_dropped_frame_for_an_unknown_kind() {
     // Message id 9999 maps to no IncomingMessages variant, which is what a
     // desynchronized read produces: garbage where the id should be.
     let message = ResponseMessage::from("9999\01\0");
@@ -38,16 +37,13 @@ fn report_unroutable_frame_raises_a_notice_for_an_unknown_kind() {
     let sink = CapturingSink::default();
     report_unroutable_frame(&message, &sink);
 
-    let notices = sink.notices();
-    assert_eq!(notices.len(), 1, "an unknown kind must be observable, not just logged");
-    assert_eq!(notices[0].code, UNKNOWN_MESSAGE_TYPE_CODE);
     // Naming the id is the whole point: scattered ids mean the framing slipped,
-    // one repeated id means IBKR added a message type. Without it the notice
+    // one repeated id means IBKR added a message type. Without it the event
     // cannot tell those apart.
-    assert!(
-        notices[0].message.contains("9999"),
-        "notice must name the offending id, got {:?}",
-        notices[0].message
+    assert_eq!(
+        sink.events(),
+        vec![NoticeEvent::DroppedFrame(DroppedFrame::UnknownType { message_id: Some(9999) })],
+        "an unknown kind must be observable, not just logged"
     );
 }
 
@@ -62,8 +58,8 @@ fn report_unroutable_frame_stays_quiet_for_a_known_kind() {
     report_unroutable_frame(&message, &sink);
 
     assert!(
-        sink.notices().is_empty(),
-        "a known kind with no listener is routine and must raise no notice"
+        sink.events().is_empty(),
+        "a known kind with no listener is routine and must raise no event"
     );
 }
 

@@ -17,8 +17,8 @@ impl Client {
     ///
     /// TWS does not keep the type across reconnects. The client re-sends the
     /// last type after every automatic reconnect, before the
-    /// [`TRANSPORT_RECONNECT_CODE`](crate::messages::TRANSPORT_RECONNECT_CODE)
-    /// notice, so a reconnect does not revert it to realtime.
+    /// [`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected) event on
+    /// the notice stream, so a reconnect does not revert it to realtime.
     ///
     /// The type is kept even when this call returns `Err` (say, a write
     /// refused while the session is down) and is sent on the next reconnect.
@@ -76,6 +76,7 @@ impl Client {
     ///             Ok(SubscriptionItem::Data(TickTypes::Size(size))) => println!("Size: {size:?}"),
     ///             Ok(SubscriptionItem::Data(_)) => {}
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => { eprintln!("error: {e}"); break; }
     ///         }
     ///     }
@@ -105,6 +106,7 @@ impl Client {
     ///             Ok(SubscriptionItem::Data(TickTypes::SnapshotEnd)) => { println!("Snapshot complete"); break; }
     ///             Ok(SubscriptionItem::Data(tick)) => println!("tick: {tick:?}"),
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => { eprintln!("error: {e}"); break; }
     ///         }
     ///     }
@@ -141,6 +143,7 @@ impl Client {
     ///         match item {
     ///             Ok(SubscriptionItem::Data(bar)) => println!("{bar:?}"),
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => { eprintln!("error: {e}"); break; }
     ///         }
     ///     }
@@ -175,6 +178,7 @@ impl Client {
     ///         match item {
     ///             Ok(SubscriptionItem::Data(q)) => println!("{q:?}"),
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => { eprintln!("error: {e}"); break; }
     ///         }
     ///     }
@@ -211,6 +215,7 @@ impl Client {
     ///         match item {
     ///             Ok(SubscriptionItem::Data(row)) => println!("{row:?}"),
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => { eprintln!("error: {e}"); break; }
     ///         }
     ///     }

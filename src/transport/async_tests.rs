@@ -21,8 +21,9 @@ use crate::common::test_utils::helpers::{
 };
 use crate::connection::common::ConnectionProtocol;
 use crate::connection::r#async::AsyncConnection;
-use crate::messages::{encode_raw_length, OutgoingMessages, TRANSPORT_RECONNECT_CODE};
+use crate::messages::{encode_raw_length, OutgoingMessages};
 use crate::server_versions;
+use crate::subscriptions::Gap;
 use crate::testdata::builders::contracts::contract_data;
 use crate::testdata::builders::orders::order_bound;
 use crate::testdata::builders::ResponseProtoEncoder;
@@ -63,19 +64,16 @@ async fn with_channel_capacity_bounds_request_channels() {
 }
 
 /// Send `capacity + 1` items through `send`, then expect `subscription` to
-/// report exactly one dropped frame with `class`'s lag notice: proof that its
-/// channel holds `capacity` and that the subscription carries `class`.
+/// report exactly one dropped frame: proof that its channel holds `capacity`.
+/// The class, which picks the lag's log level, is checked on the subscription.
 async fn assert_capacity_and_class(name: &str, subscription: &mut AsyncInternalSubscription, send: impl Fn(), capacity: usize, class: ChannelClass) {
+    assert_eq!(subscription.class, class, "{name}");
     for _ in 0..=capacity {
         send();
     }
-    let expected = match class {
-        ChannelClass::MarketData => crate::messages::subscription_lag_notice(1),
-        ChannelClass::Order | ChannelClass::OrderStream => crate::messages::order_lag_notice(1),
-    };
     match subscription.next_routed().await {
-        Some(RoutedItem::Notice(notice)) => assert_eq!(notice, expected, "{name}"),
-        other => panic!("{name}: expected a one-frame lag notice, got {other:?}"),
+        Some(RoutedItem::Gap(Gap::Lagged { skipped: 1 })) => {}
+        other => panic!("{name}: expected a one-frame lag gap, got {other:?}"),
     }
 }
 
@@ -150,10 +148,10 @@ fn shared_order_channels_are_order_class() {
     assert_eq!(ChannelClass::of_shared(OutgoingMessages::RequestPositions), ChannelClass::MarketData);
 }
 
-/// A lag on an order-class subscription surfaces the order lag notice, and
-/// clones keep the class.
+/// A lag on an order-class subscription surfaces a lag gap, and clones keep
+/// the class.
 #[tokio::test]
-async fn order_class_lag_surfaces_order_lag_notice() {
+async fn order_class_lag_surfaces_gap() {
     let (sender, receiver) = broadcast::channel(1);
     let mut subscription = AsyncInternalSubscription::new(receiver).class(ChannelClass::Order);
     let mut clone = subscription.clone();
@@ -162,9 +160,10 @@ async fn order_class_lag_surfaces_order_lag_notice() {
     }
 
     for sub in [&mut subscription, &mut clone] {
+        assert_eq!(sub.class, ChannelClass::Order);
         match sub.next_routed().await {
-            Some(RoutedItem::Notice(notice)) => assert_eq!(notice, crate::messages::order_lag_notice(3)),
-            other => panic!("expected order lag notice, got {other:?}"),
+            Some(RoutedItem::Gap(Gap::Lagged { skipped: 3 })) => {}
+            other => panic!("expected order lag gap, got {other:?}"),
         }
     }
 }
@@ -399,7 +398,9 @@ async fn notice_stream_ends_on_shutdown() {
     assert!(matches!(ended, Ok(None)), "live stream: {ended:?}");
 
     let mut late = mb.notice_subscribe();
-    bus.connection.notice_broadcaster.broadcast(Notice::synthesized(-1, "late".into()));
+    bus.connection
+        .notice_broadcaster
+        .broadcast(crate::messages::Notice::synthesized(-1, "late".into()));
     let ended = tokio::time::timeout(Duration::from_millis(500), late.next()).await;
     assert!(matches!(ended, Ok(None)), "late stream: {ended:?}");
 }
@@ -693,7 +694,7 @@ async fn request_less_hard_error_fails_one_shot_and_spares_stream() {
         "streaming shared sub must not receive the request-less error"
     );
     // Global notice stream still observes it.
-    let notice = tokio::time::timeout(TICK, notice_stream.next()).await.unwrap().unwrap();
+    let notice = tokio::time::timeout(TICK, notice_stream.next()).await.unwrap().unwrap().expect_notice();
     assert_eq!(notice.request_id, None);
     assert_eq!(notice.code, 321);
 }
@@ -730,7 +731,7 @@ async fn request_less_system_message_does_not_fail_one_shot() {
         "system message must not fail a one-shot shared request"
     );
 
-    let notice = tokio::time::timeout(TICK, notice_stream.next()).await.unwrap().unwrap();
+    let notice = tokio::time::timeout(TICK, notice_stream.next()).await.unwrap().unwrap().expect_notice();
     assert_eq!(notice.code, code);
     assert!(notice.is_system_message());
 }
@@ -1368,7 +1369,8 @@ async fn notice_stream_receives_unrouted_warning() {
     let notice = tokio::time::timeout(TICK, notice_stream.next())
         .await
         .expect("notice not delivered before timeout")
-        .expect("stream closed early");
+        .expect("stream closed early")
+        .expect_notice();
     assert_eq!(notice.code, 2104);
     assert_eq!(notice.message, FARM_OK_MSG);
 }
@@ -1383,8 +1385,8 @@ async fn notice_stream_fans_out_to_multiple_subscribers() {
     stream.push_inbound(farm_ok_frame_unrouted());
     bus.read_and_route_message().await.unwrap();
 
-    let n1 = tokio::time::timeout(TICK, s1.next()).await.unwrap().unwrap();
-    let n2 = tokio::time::timeout(TICK, s2.next()).await.unwrap().unwrap();
+    let n1 = tokio::time::timeout(TICK, s1.next()).await.unwrap().unwrap().expect_notice();
+    let n2 = tokio::time::timeout(TICK, s2.next()).await.unwrap().unwrap().expect_notice();
     assert_eq!(n1.code, 2104);
     assert_eq!(n2.code, 2104);
 }
@@ -1398,7 +1400,7 @@ async fn notice_stream_receives_unrouted_hard_error() {
     stream.push_inbound(error_frame(-1, 504, "Not connected"));
     bus.read_and_route_message().await.unwrap();
 
-    let notice = tokio::time::timeout(TICK, notice_stream.next()).await.unwrap().unwrap();
+    let notice = tokio::time::timeout(TICK, notice_stream.next()).await.unwrap().unwrap().expect_notice();
     assert_eq!(notice.code, 504);
 }
 
@@ -1949,7 +1951,7 @@ async fn reset_channels_notifies_in_flight_subscriptions() {
     assert!(late.try_next_routed().is_none(), "post-reset shared subscription read a stale reset");
 }
 
-/// A finished reconnect publishes the reconnect notice to the notice stream:
+/// A finished reconnect publishes `Gap::Reconnected` to the notice stream:
 /// a connection-state consumer subscribed there learns the socket generation
 /// changed even with no live subscription to carry a `ConnectionReset`. TWS
 /// never replays 1101/1102 on the new connection, so this notice is the only
@@ -1979,14 +1981,14 @@ async fn reconnect_publishes_reconnect_notice_to_notice_stream() {
 
     let notice = tokio::time::timeout(Duration::from_secs(2), notices.recv())
         .await
-        .expect("no reconnect notice on the notice stream")
+        .expect("no reconnect gap on the notice stream")
         .expect("notice stream closed");
-    assert_eq!(notice.code, TRANSPORT_RECONNECT_CODE, "{notice:?}");
+    assert_eq!(notice, NoticeEvent::Gap(Gap::Reconnected));
     assert!(bus.is_connected(), "the notice must follow the session going live");
 }
 
 /// A market data type sent through the bus is re-sent by the reconnect, on
-/// the wire before the reconnect notice: a consumer acting on the notice
+/// the wire before the reconnect gap: a consumer acting on the gap
 /// already sees the new session with the type applied.
 #[tokio::test]
 async fn reconnect_replays_market_data_type_before_notice() {
@@ -2005,9 +2007,9 @@ async fn reconnect_replays_market_data_type_before_notice() {
 
     let notice = tokio::time::timeout(Duration::from_secs(2), notices.recv())
         .await
-        .expect("no reconnect notice on the notice stream")
+        .expect("no reconnect gap on the notice stream")
         .expect("notice stream closed");
-    assert_eq!(notice.code, TRANSPORT_RECONNECT_CODE, "{notice:?}");
+    assert_eq!(notice, NoticeEvent::Gap(Gap::Reconnected));
 
     let handler = &bus.connection.connection_handler;
     let expected = [
@@ -2109,12 +2111,12 @@ async fn unknown_message_id_reaches_the_notice_stream() {
         .await
         .expect("unknown frame must raise a notice")
         .expect("notice stream closed");
-    assert_eq!(notice.code, crate::messages::UNKNOWN_MESSAGE_TYPE_CODE);
     // The id survives the protobuf path, where `kind` alone would have lost it.
-    assert!(
-        notice.message.contains(&helpers::UNKNOWN_MESSAGE_ID.to_string()),
-        "notice must name the offending id, got {:?}",
-        notice.message
+    assert_eq!(
+        notice,
+        NoticeEvent::DroppedFrame(crate::subscriptions::DroppedFrame::UnknownType {
+            message_id: Some(helpers::UNKNOWN_MESSAGE_ID)
+        })
     );
 }
 
@@ -2189,9 +2191,9 @@ async fn sends_are_refused_during_the_reconnect_handshake() {
     }
     let notice = tokio::time::timeout(Duration::from_secs(2), notices.recv())
         .await
-        .expect("no reconnect notice on the notice stream")
+        .expect("no reconnect gap on the notice stream")
         .expect("notice stream closed");
-    assert_eq!(notice.code, TRANSPORT_RECONNECT_CODE, "{notice:?}");
+    assert_eq!(notice, NoticeEvent::Gap(Gap::Reconnected));
 
     // The gate is open again once the session is live.
     assert!(bus.send_request(RequestId::nth(100), b"req-bytes".to_vec()).await.is_ok());
@@ -2350,9 +2352,9 @@ async fn queued_send_is_not_written_into_the_reconnect_handshake() {
 
     let notice = tokio::time::timeout(TEST_SOCKET_WAIT, notices.recv())
         .await
-        .expect("no reconnect notice on the notice stream")
+        .expect("no reconnect gap on the notice stream")
         .expect("notice stream closed");
-    assert_eq!(notice.code, TRANSPORT_RECONNECT_CODE, "{notice:?}");
+    assert_eq!(notice, NoticeEvent::Gap(Gap::Reconnected));
     let sent = sender.await.expect("sender task panicked");
 
     let generations = socket.sender_generations();
@@ -2468,7 +2470,7 @@ async fn reconnect_does_not_wait_behind_a_stuck_write() {
         .await
         .expect("the reconnect waited behind the stuck write")
         .expect("notice stream closed");
-    assert_eq!(notice.code, TRANSPORT_RECONNECT_CODE, "{notice:?}");
+    assert_eq!(notice, NoticeEvent::Gap(Gap::Reconnected));
 
     let sent = sender.await.expect("sender task panicked");
     assert!(
@@ -2624,7 +2626,7 @@ async fn bounded_request_fails_after_limit_unread() {
     ));
     assert!(
         try_next_routed(&mut sub).await.is_none(),
-        "no lag notice, and frames after the overflow are discarded"
+        "no lag gap, and frames after the overflow are discarded"
     );
 }
 
@@ -3211,10 +3213,10 @@ async fn notice_broadcaster_recovers_from_a_poisoned_lock() {
     assert!(broadcaster.sender.is_poisoned());
 
     let mut receiver = broadcaster.subscribe();
-    broadcaster.broadcast(Notice::synthesized(1, "after poison".into()));
+    broadcaster.broadcast(crate::messages::Notice::synthesized(1, "after poison".into()));
     broadcaster.close();
 
-    assert_eq!(receiver.recv().await.unwrap().message, "after poison");
+    assert_eq!(receiver.recv().await.unwrap().expect_notice().message, "after poison");
     assert!(matches!(receiver.recv().await, Err(broadcast::error::RecvError::Closed)));
 }
 
@@ -3332,7 +3334,7 @@ async fn pending_orders_notice_reaches_named_orders() {
     );
 
     assert!(one_shot.try_next_routed().is_none(), "1104 must not fail a one-shot shared request");
-    let notice = tokio::time::timeout(TICK, notice_stream.next()).await.unwrap().unwrap();
+    let notice = tokio::time::timeout(TICK, notice_stream.next()).await.unwrap().unwrap().expect_notice();
     assert!(notice.is_system_message());
 }
 
@@ -3436,6 +3438,6 @@ async fn positions_unavailable_ends_only_pending_positions() {
 
     assert!(try_next_routed(&mut one_shot).await.is_none(), "2151 reached a one-shot");
     assert!(try_next_routed(&mut open_orders).await.is_none(), "2151 reached open orders");
-    let notice = tokio::time::timeout(TICK, notice_stream.next()).await.unwrap().unwrap();
+    let notice = tokio::time::timeout(TICK, notice_stream.next()).await.unwrap().unwrap().expect_notice();
     assert_eq!(notice.code, POSITIONS_UNAVAILABLE_CODE);
 }
