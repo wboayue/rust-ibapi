@@ -1,3 +1,5 @@
+use std::ops::ControlFlow;
+
 use time::OffsetDateTime;
 
 use crate::client::blocking::ClientRequestBuilders;
@@ -8,10 +10,11 @@ use crate::contracts::Contract;
 use crate::subscriptions::sync::Subscription;
 use crate::{client::sync::Client, Error};
 
+use super::common::tick_pages::{PagedTick, TickPages, TICKS_PER_PAGE};
 use super::common::{self, encoders};
 use super::{
-    BarRequest, BarSize, Duration, HeadTimestampRequest, HistogramEntry, HistogramRequest, HistoricalData, HistoricalDataFrame, Schedule,
-    ScheduleRequest, TickDecoder, TickFrame, WhatToShow,
+    BarRequest, BarSize, Duration, HeadTimestampRequest, HistogramEntry, HistogramRequest, HistoricalData, HistoricalDataFrame, PagingStop, Schedule,
+    ScheduleRequest, TickDecoder, TickFrame, TicksBetween, TicksBetweenError, WhatToShow,
 };
 use crate::market_data::TradingHours;
 
@@ -319,6 +322,46 @@ pub(crate) fn historical_ticks<T: TickDecoder<T>>(
             }
         }
     })
+}
+
+// Pages `historical_ticks` backward from `end`, back to `start` or until `limit` ticks; see
+// `TickPages` for the rules. Each page is one `historical_ticks` call, so it takes its own
+// `one_shot_timeout` deadline and is resent after a connection reset. Same builder-to-encoder
+// seam as `historical_ticks`.
+pub(crate) fn historical_ticks_between<T: TickDecoder<T> + PagedTick>(
+    client: &Client,
+    contract: &Contract,
+    start: Option<OffsetDateTime>,
+    end: OffsetDateTime,
+    limit: Option<usize>,
+    trading_hours: TradingHours,
+    ignore_size: bool,
+) -> Result<TicksBetween<T>, TicksBetweenError<T>> {
+    let mut pages = TickPages::new(start, end, limit)?;
+
+    loop {
+        if pages.limit_reached() {
+            return Ok(pages.finish(PagingStop::LimitReached));
+        }
+
+        let page = historical_ticks::<T>(
+            client,
+            contract,
+            None,
+            Some(pages.request_end()),
+            TICKS_PER_PAGE,
+            trading_hours,
+            ignore_size,
+        );
+        match page {
+            Ok(page) => {
+                if let ControlFlow::Break(stop) = pages.push(page) {
+                    return Ok(pages.finish(stop));
+                }
+            }
+            Err(error) => return Err(pages.fail(error)),
+        }
+    }
 }
 
 pub(crate) fn historical_schedule(
