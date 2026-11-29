@@ -1824,8 +1824,11 @@ compiles unchanged; an `i32` variable needs `i64::from(..)`. What it does not ca
 
 - A maturity date is sent as `YYYYMMDD`, the one form TWS applied. In 5.x any text was sent as
   written, and TWS answered another form with error 162 "Invalid Maturity Date Filter".
+- An empty or blank `instrument` or `scan_code` compiles, and `scanner_subscription` now
+  returns `Error::Validation` (`ValidationError::InvalidField`) for it instead of sending a scan
+  TWS answers with 162.
 - `ScannerSubscription` derives `Serialize` / `Deserialize`. JSON written by 5.x still
-  deserializes unless `instrument` or `scan_code` is `null` or a maturity date is set: a date is
-  now an array of year and day of year (`[2030, 1]` for 2030-01-01) where it was `"20300101"`.
+  deserializes unless `instrument` or `scan_code` is `null`, or a maturity date is in a form other
+  than `YYYYMMDD`: dates serialize as `"20300101"`, as before, but are now parsed.
   `filter_options` is a new key, empty when missing.
 - `location_code` stays optional: TWS accepts a scan without one.

@@ -69,3 +69,20 @@ fn encode_subscription_params_formats_maturity_dates_as_yyyymmdd() {
     assert_eq!(proto.maturity_date_above.as_deref(), Some("20300101"));
     assert_eq!(proto.maturity_date_below.as_deref(), Some("20351231"));
 }
+
+#[test]
+fn encode_scanner_subscription_rejects_a_blank_instrument_or_scan_code() {
+    use crate::builder::ValidationError;
+
+    let cases = [
+        (ScannerSubscription::new("", "TOP_PERC_GAIN"), "ScannerSubscription::instrument"),
+        (ScannerSubscription::new("STK", " "), "ScannerSubscription::scan_code"),
+    ];
+    for (subscription, expected) in cases {
+        match encode_scanner_subscription(9000, &subscription) {
+            Err(Error::Validation(ValidationError::InvalidField { field, .. })) => assert_eq!(field, expected),
+            other => panic!("{expected}: expected InvalidField, got {other:?}"),
+        }
+    }
+    assert!(encode_scanner_subscription(9000, &ScannerSubscription::new("STK", "TOP_PERC_GAIN")).is_ok());
+}

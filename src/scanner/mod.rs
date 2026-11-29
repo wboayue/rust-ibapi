@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::contracts::TagValue;
 
+// Maturity dates serialize as the `YYYYMMDD` text sent on the wire, which is also how 5.x stored
+// them, rather than as `time`'s default `[year, ordinal]` array.
+time::serde::format_description!(yyyymmdd, Date, "[year][month][day]");
+
 // Common implementation modules
 mod common;
 // Test fixtures encode the request body with the production encoder.
@@ -47,12 +51,14 @@ pub struct ScannerSubscription {
     /// The number of rows to be returned for the query
     pub number_of_rows: i32,
     /// The instrument's type for the scan. I.e. STK, FUT.HK, etc. Required: TWS rejects a scan
-    /// without one with error 162 (`docs/wire-facts/scanner.md#scanner-required-fields-and-maturity-filters`).
+    /// without one with error 162, so `scanner_subscription` rejects an empty one with
+    /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) (`docs/wire-facts/scanner.md#scanner-required-fields-and-maturity-filters`).
     pub instrument: String,
     /// The request's location (STK.US, STK.US.MAJOR, etc). TWS accepts a scan without one.
     pub location_code: Option<String>,
     /// Same as TWS Market Scanner's "parameters" field, for example: TOP_PERC_GAIN. Required:
-    /// TWS rejects a scan without one with error 162.
+    /// TWS rejects a scan without one with error 162, so `scanner_subscription` rejects an empty
+    /// one with [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField).
     pub scan_code: String,
     /// Filters out Contracts which price is below this value
     pub above_price: Option<f64>,
@@ -75,9 +81,15 @@ pub struct ScannerSubscription {
     /// Filters out Contracts with a S&P rating above this value.
     pub sp_rating_below: Option<String>,
     /// Filter out Contracts with a maturity date earlier than this value. Sent as `YYYYMMDD`,
-    /// the form TWS applies (live: 2026-11-15, paper).
+    /// the form TWS applies (live: 2026-11-15, paper), and serialized the same way
+    /// (`"20300101"`).
+    #[serde(default, with = "yyyymmdd::option")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>, example = "20300101"))]
     pub maturity_date_above: Option<time::Date>,
-    /// Filter out Contracts with a maturity date older than this value. Sent as `YYYYMMDD`.
+    /// Filter out Contracts with a maturity date older than this value. Sent and serialized as
+    /// `YYYYMMDD`.
+    #[serde(default, with = "yyyymmdd::option")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>, example = "20351231"))]
     pub maturity_date_below: Option<time::Date>,
     /// Filter out Contracts with a coupon rate lower than this value.
     pub coupon_rate_above: Option<f64>,

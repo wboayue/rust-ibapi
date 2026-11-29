@@ -38,6 +38,11 @@ impl Client {
 
     /// Starts a subscription to market scan results based on the provided parameters.
     ///
+    /// # Errors
+    /// [`Error::Validation`] with [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField)
+    /// if `subscription.instrument` or `subscription.scan_code` is blank, which TWS would reject
+    /// with error 162.
+    ///
     /// # Examples
     ///
     /// ```no_run

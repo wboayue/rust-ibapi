@@ -1,3 +1,4 @@
+use crate::builder::ValidationError;
 use crate::messages::OutgoingMessages;
 use crate::proto;
 use crate::proto::encoders::{some_bool, some_i32_ne, tag_values_to_map};
@@ -11,6 +12,8 @@ pub(in crate::scanner) fn encode_scanner_parameters() -> Result<Vec<u8>, Error> 
 
 pub(in crate::scanner) fn encode_scanner_subscription(request_id: i32, subscription: &ScannerSubscription) -> Result<Vec<u8>, Error> {
     use crate::messages::encode_protobuf_message;
+    verify_required("ScannerSubscription::instrument", &subscription.instrument)?;
+    verify_required("ScannerSubscription::scan_code", &subscription.scan_code)?;
     use prost::Message;
     let request = crate::proto::ScannerSubscriptionRequest {
         req_id: Some(request_id),
@@ -24,6 +27,20 @@ pub(in crate::scanner) fn encode_scanner_subscription(request_id: i32, subscript
 
 pub(in crate::scanner) fn encode_cancel_scanner_subscription(request_id: i32) -> Result<Vec<u8>, Error> {
     crate::proto::encoders::encode_cancel_by_id!(request_id, CancelScannerSubscription, OutgoingMessages::CancelScannerSubscription)
+}
+
+/// Rejects a blank required field: TWS answers a scan without an instrument or a scan code with
+/// error 162 (`docs/wire-facts/scanner.md#scanner-required-fields-and-maturity-filters`).
+fn verify_required(field: &'static str, value: &str) -> Result<(), Error> {
+    if !value.trim().is_empty() {
+        return Ok(());
+    }
+    Err(ValidationError::InvalidField {
+        field,
+        value: value.to_owned(),
+        reason: "required; TWS rejects a scan without it (error 162)".to_owned(),
+    }
+    .into())
 }
 
 // === Sub-message encoders (used by the frame encoders above) ===
