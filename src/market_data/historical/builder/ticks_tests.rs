@@ -109,6 +109,29 @@ mod sync_tests {
         );
     }
 
+    /// No `count`: a single request asks for 1000 ticks.
+    #[test]
+    fn default_count_is_a_thousand() {
+        let (client, bus) = create_blocking_test_client_with_version(server_versions::HISTORICAL_TICKS);
+        let contract = Contract::stock("AAPL").build();
+        let end = datetime!(2026-04-15 16:00:00 UTC);
+
+        let result = client.historical_ticks(&contract).ending(end).last();
+        assert!(matches!(result, Err(crate::Error::UnexpectedEndOfStream)), "{result:?}");
+
+        assert_request(
+            &bus,
+            0,
+            &historical_ticks_request()
+                .request_id(TEST_REQ_ID_FIRST)
+                .contract(&contract)
+                .end(Some(end))
+                .number_of_ticks(1000)
+                .what_to_show(WhatToShow::Trades)
+                .use_rth(true),
+        );
+    }
+
     /// TWS rejects 0 ticks (321) and more than 1000 (10187), so the terminal fails first and
     /// sends nothing.
     #[test]

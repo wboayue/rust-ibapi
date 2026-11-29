@@ -62,7 +62,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Example 2: Get trades from specific time period
     println!("\n=== Historical Trades (time range) ===");
     let end_time = OffsetDateTime::now_utc();
-    let start_time = end_time - Duration::minutes(30); // Last 30 minutes
+    let start_time = end_time - Duration::minutes(2); // Last 2 minutes
 
     // `between` pages until it has every tick in the range. A long range on a busy contract
     // takes many back-to-back requests, so this can take a while.

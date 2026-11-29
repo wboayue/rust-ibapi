@@ -1888,8 +1888,9 @@ subscription. What it does not show:
   entry points, `between(start, end)` and `latest(limit, end)`, take no count: they page in
   1000-tick requests.
 - **Exactly one anchor.** TWS rejects a request with neither a start nor an end (10187), and
-  given both it ignores the end and answers from the start (live: 2026-11-29). The terminals now exist only after `starting` or `ending`, which can't both be
-  called, so the compiler flags both mistakes.
+  given both it ignores the end and answers from the start (live: 2026-11-28). The terminals now
+  exist only after `starting` or `ending`, which can't both be called, so the compiler flags
+  both mistakes.
 - **There is no handle to cancel.** The blocking terminal returns when the reply is complete
   and cannot be cancelled from another thread; a `one_shot_timeout` bounds it and cancels the
   request at TWS. Dropping the async terminal's future before the reply is complete cancels

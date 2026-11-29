@@ -1,7 +1,7 @@
 use time::OffsetDateTime;
 
 use crate::contracts::Contract;
-use crate::market_data::historical::common::tick_pages::PagedTick;
+use crate::market_data::historical::common::tick_pages::{PagedTick, MAX_TICKS_PER_REQUEST};
 use crate::market_data::historical::{TickBidAsk, TickDecoder, TickLast, TickMidpoint};
 use crate::market_data::{IgnoreSize, TradingHours};
 use crate::Error;
@@ -27,8 +27,8 @@ mod tests;
 /// the `Vec` can be much longer than asked for. A
 /// [`mid_point`](Self::mid_point) or [`bid_ask`](Self::bid_ask) reply holds
 /// only one tick of its earliest second; with [`starting`](Self::starting) that
-/// tick is stamped before the start. TWS rejects a request for more than
-/// 1000 (paper, 2026-11). For a contract without trade ticks (forex pairs,
+/// tick is stamped before the start. TWS serves at most 1000 ticks a request
+/// (paper, 2026-11); [`count`](Self::count) is checked against that before sending. For a contract without trade ticks (forex pairs,
 /// metals, index CFDs) TWS answers a trades request with midpoint ticks, so
 /// [`last`](Self::last) fails with [`Error::UnexpectedTickKind`]. Use
 /// [`mid_point`](Self::mid_point) or [`bid_ask`](Self::bid_ask) there (live
@@ -64,17 +64,13 @@ pub struct HistoricalTicksBuilder<'a, C, A = Missing> {
     trading_hours: TradingHours,
 }
 
-/// The ticks a single request asks for when [`count`](HistoricalTicksBuilder::count) is not
-/// set: the most TWS serves. A request for more is rejected with 10187 (paper, 2026-11).
-const DEFAULT_NUMBER_OF_TICKS: i32 = 1000;
-
 impl<'a, C> HistoricalTicksBuilder<'a, C> {
     pub(crate) fn new(client: &'a C, contract: &'a Contract) -> Self {
         Self {
             client,
             contract,
             anchor: Missing,
-            number_of_ticks: DEFAULT_NUMBER_OF_TICKS,
+            number_of_ticks: MAX_TICKS_PER_REQUEST,
             trading_hours: TradingHours::Regular,
         }
     }
@@ -82,7 +78,7 @@ impl<'a, C> HistoricalTicksBuilder<'a, C> {
     /// Anchor the query at the start date (fetch forward in time).
     ///
     /// The anchor is the request's only one. TWS takes a start or an end: given both, it
-    /// ignores the end and answers from the start (live: 2026-11-29), so `ending` is not
+    /// ignores the end and answers from the start (live: 2026-11-28), so `ending` is not
     /// available after `starting`.
     ///
     /// ```compile_fail,E0599
@@ -357,7 +353,7 @@ async fn main() {
     /// The count, checked before anything is sent: TWS rejects 0 (error 321) and more than
     /// 1000 (error 10187).
     fn checked_count(&self) -> Result<i32, Error> {
-        if (1..=DEFAULT_NUMBER_OF_TICKS).contains(&self.number_of_ticks) {
+        if (1..=MAX_TICKS_PER_REQUEST).contains(&self.number_of_ticks) {
             return Ok(self.number_of_ticks);
         }
         Err(Error::Validation(ValidationError::InvalidField {

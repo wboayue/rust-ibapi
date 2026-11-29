@@ -3,7 +3,7 @@
 //!
 //! A historical ticks request takes exactly one of a start and an end. TWS rejects one with
 //! neither (error 10187), and given both it ignores the end and answers from the start (live:
-//! 2026-11-29). The builder's third type parameter records which was given: the
+//! 2026-11-28). The builder's third type parameter records which was given: the
 //! single-request terminals and [`count`](super::HistoricalTicksBuilder::count) exist only
 //! once it is anchored, and the paging entry points only before. So a request with no anchor
 //! or with both, or a count on a paged request, fails to compile:

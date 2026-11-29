@@ -10,7 +10,7 @@ use crate::contracts::Contract;
 use crate::subscriptions::r#async::Subscription;
 use crate::{Client, Error};
 
-use super::common::tick_pages::{PagedTick, TickPages, TICKS_PER_PAGE};
+use super::common::tick_pages::{PagedTick, TickPages, MAX_TICKS_PER_REQUEST};
 use super::common::{self, encoders};
 use super::{
     BarRequest, BarSize, Duration, HeadTimestampRequest, HistogramEntry, HistogramRequest, HistoricalData, HistoricalDataFrame, PagingStop, Schedule,
@@ -380,7 +380,7 @@ pub(crate) async fn historical_ticks_between<T: TickDecoder<T> + PagedTick + Sen
             contract,
             None,
             Some(pages.request_end()),
-            TICKS_PER_PAGE,
+            MAX_TICKS_PER_REQUEST,
             trading_hours,
             ignore_size,
         )
