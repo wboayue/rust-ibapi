@@ -378,7 +378,7 @@ clients with the library's reconnect, one adapter client with `max_reconnect_att
   during the restart were not back-filled (4 slots lost).
 - The library retries a refused or reset connection only in its reconnect loop; the first
   connect fails on it.
-- 2026-11-28 (weekend, automatic restart at 00:30:00 UTC): TWS closed the socket with EOF, and every
+- 2026-11-29 (weekend, automatic restart at 00:30:00 UTC): TWS closed the socket with EOF, and every
   client's `LinkState` went to `Unknown` with no farms and `session` 1:
 
   ```text
