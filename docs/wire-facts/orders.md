@@ -922,6 +922,60 @@ orders placed 5 s after the cut, before TWS reported the loss, and 1.0 s after t
   22:32:16.110 [updates/placer] notice code=10147 req=71000024 "OrderId 71000024 that needs to be cancelled is not found."
   ```
 - Resting orders survived two TWS restarts; see
-  [TWS restart and reconnect](protocol.md#tws-restart-and-reconnect).
+  [TWS restart and reconnect](protocol.md#tws-restart-and-reconnect). A held order did not survive a
+  third; see [Held and resting orders across a TWS restart](#held-and-resting-orders-across-a-tws-restart).
 - **Not probed:** a fill during the outage; whether held and resting orders survive a restart
   that waits at the paper disclaimer; IB Gateway.
+
+### Held and resting orders across a TWS restart
+
+*Live 2026-11-29 07:04-07:07 UTC (Sunday, markets closed), paper TWS, server 223; automatic
+restart at 07:07:00 UTC; AAPL BUY 1 LMT 1.00; #1315.*
+
+- Before the restart, client 9873 held order 71000037 (`transmit` false) and one resting order,
+  71000038 (`transmit` true, PreSubmitted, permanent id 779390452). TWS closed the socket and
+  refused the port for 12 s; client 9873 connected again at 07:07:16.395 with the same client id,
+  and its farms were back by 07:07:21.410:
+
+  ```text
+  07:04:42.193 [order] place order 71000037: AAPL Buy 1 LMT Some(1.0) transmit=false
+  07:04:44.364 [order] order 71000038 place reply: openOrder status PreSubmitted perm=779390452 transmit=true
+  07:07:00.750 [step] socket dropped at 07:07:00.750; reconnecting with a fresh client
+  07:07:16.395 [tws] client 9873 connected to 127.0.0.1:7497, server version 223, paper account verified
+  ```
+
+- The resting order survived with the same order id and permanent id, still PreSubmitted, in the
+  open-orders and all-open-orders replies, and a cancel afterwards ended it:
+
+  ```text
+  07:07:21.866 [list] Open: 1 rows in 469 ms; probe order client 9873 id 71000038 perm 779390452 PreSubmitted
+  07:07:21.873 [list] AllOpen: 4 rows in 7 ms; probe order client 9873 id 71000038 perm 779390452 PreSubmitted
+  07:07:22.223 [order] order 71000038 cancel reply: status Cancelled filled=0 remaining=1 perm=779390452
+  ```
+
+- The held order did **not** survive. Its cancel after the restart drew 10147, not the Cancelled,
+  202 and 161 a live held order draws. A held order is in no list either way, so the lists do not
+  tell the two cases apart; the cancel reply does:
+
+  ```text
+  07:07:21.894 [order] cancel order 71000037
+  07:07:21.902 [order] order 71000037 cancel reply: error code=10147 req=71000037 "OrderId 71000037 that needs to be cancelled is not found." (ends the subscription)
+  ```
+
+- With TWS up, a held order survived a client disconnect and reconnect (3 s, same client id) in
+  the same run, as [Held orders survive a reconnect](#held-orders-survive-a-reconnect) records for
+  the Gateway: its cancel drew Cancelled, 202 and 161.
+
+  ```text
+  07:04:15.153 [order] order 71000033 cancel reply: status Cancelled filled=0 remaining=1 perm=779390446
+  07:04:15.153 [order] order 71000033 cancel reply: notice code=202 req=71000033 "Order Canceled - reason:Order was discarded."
+  07:04:15.153 [order] order 71000033 cancel reply: error code=161 req=71000033 "Cancel attempted when order is not in a cancellable state.  Order permId =779390446" (ends the subscription)
+  ```
+
+- This restart showed no paper disclaimer dialog (see
+  [TWS restart and reconnect](protocol.md#tws-restart-and-reconnect)). The run settles that the
+  held order is gone after a restart; the 10147 shows TWS no longer has the id, and the run does
+  not show why.
+- **Not probed:** a held order across a restart that waits at the paper disclaimer or needs a
+  login; a restart on IB Gateway; whether re-sending the held order's id after the restart is
+  accepted as a new order.
