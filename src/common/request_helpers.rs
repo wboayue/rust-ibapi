@@ -304,7 +304,7 @@ mod async_impl {
     use super::{CancellableOneShot, OneShot};
     use crate::client::{Client, ClientRequestBuilders};
     use crate::messages::{OutgoingMessages, ResponseMessage};
-    use crate::subscriptions::common::{filter_notice, lag_as_error};
+    use crate::subscriptions::common::{filter_notice, gap_as_error};
     use crate::subscriptions::r#async::Subscription;
     use crate::subscriptions::StreamDecoder;
     use crate::Error;
@@ -427,7 +427,7 @@ mod async_impl {
                     .await
                     .map_err(|_elapsed| Error::Timeout)?,
             };
-            if let Some(frame) = filter_notice(lag_as_error(item.ok_or(Error::UnexpectedEndOfStream)?)) {
+            if let Some(frame) = filter_notice(gap_as_error(item.ok_or(Error::UnexpectedEndOfStream)?)) {
                 return frame;
             }
         }

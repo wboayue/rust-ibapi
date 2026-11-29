@@ -80,6 +80,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 break;
             }
             Ok(Some(Ok(SubscriptionItem::Notice(notice)))) => println!("notice: {notice}"),
+            Ok(Some(Ok(SubscriptionItem::Gap(gap)))) => return Err(format!("bars incomplete: {gap}").into()),
             Ok(Some(Err(e))) => return Err(e.into()),
             Ok(None) => return Err("stream closed before the window".into()),
             Err(_elapsed) => {

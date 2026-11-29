@@ -1,9 +1,7 @@
 use time::OffsetDateTime;
 
 use crate::contracts::Contract;
-#[cfg(feature = "async")]
-use crate::market_data::historical::r#async::TickSubscription;
-use crate::market_data::historical::{TickBidAsk, TickLast, TickMidpoint, WhatToShow};
+use crate::market_data::historical::{TickBidAsk, TickLast, TickMidpoint};
 use crate::market_data::{IgnoreSize, TradingHours};
 use crate::Error;
 
@@ -17,6 +15,37 @@ mod tests;
 /// [`ending`](Self::ending) to anchor the query. The builder does not
 /// pre-flight this — the wire encoder accepts both unset, and IBKR
 /// surfaces its own error if neither is provided.
+///
+/// The terminals ([`last`](Self::last), [`mid_point`](Self::mid_point),
+/// [`bid_ask`](Self::bid_ask)) send the request and return the whole reply as
+/// a `Vec`, oldest tick first as TWS sends them. TWS returns whole seconds, so
+/// the `Vec` can be much longer than asked for. A
+/// [`mid_point`](Self::mid_point) or [`bid_ask`](Self::bid_ask) reply holds
+/// only one tick of its earliest second; with [`starting`](Self::starting) that
+/// tick is stamped before the start. TWS rejects a request for more than
+/// 1000 (paper, 2026-11). For a contract without trade ticks (forex pairs,
+/// metals, index CFDs) TWS answers a trades request with midpoint ticks, so
+/// [`last`](Self::last) fails with [`Error::UnexpectedTickKind`]. Use
+/// [`mid_point`](Self::mid_point) or [`bid_ask`](Self::bid_ask) there (live
+/// 2026-11-24, paper; `docs/wire-facts/market-data.md#historical-ticks-of-another-kind`).
+///
+/// # Errors
+///
+/// Each terminal returns:
+/// - the TWS rejection, as [`Error::Notice`], if TWS refuses the request.
+/// - [`Error::UnexpectedEndOfStream`] if the connection closes before TWS
+///   marks the reply complete.
+/// - [`Error::UnexpectedTickKind`] if TWS answers with ticks of another kind,
+///   as it does when the contract has none of the requested kind.
+/// - [`Error::Timeout`] if the reply isn't complete within the client's
+///   `one_shot_timeout`.
+/// - [`Error::ConnectionReset`] or [`Error::Reconnecting`] if the connection
+///   is still down after the request is resent.
+/// - [`Error::Gap`] (async only) if the client fell behind and lost a frame of
+///   the reply.
+///
+/// Without a `one_shot_timeout`, a terminal waits without a time limit. Any
+/// error before the reply is complete cancels the request at TWS.
 #[must_use = "HistoricalTicksBuilder does nothing until you call .last(), .mid_point(), or .bid_ask(...)"]
 pub struct HistoricalTicksBuilder<'a, C> {
     client: &'a C,
@@ -62,6 +91,10 @@ impl<'a, C> HistoricalTicksBuilder<'a, C> {
 impl<'a> HistoricalTicksBuilder<'a, crate::client::sync::Client> {
     /// Submit the request and return trade ticks.
     ///
+    /// # Errors
+    ///
+    /// See [the builder's errors](HistoricalTicksBuilder#errors).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -78,24 +111,27 @@ impl<'a> HistoricalTicksBuilder<'a, crate::client::sync::Client> {
     ///     .last()
     ///     .expect("historical ticks request failed");
     ///
-    /// for tick in ticks.iter_data() {
-    ///     println!("{:?}", tick.expect("decode error"));
+    /// for tick in &ticks {
+    ///     println!("{tick:?}");
     /// }
     /// ```
-    pub fn last(self) -> Result<crate::market_data::historical::sync::TickSubscription<TickLast>, Error> {
+    pub fn last(self) -> Result<Vec<TickLast>, Error> {
         crate::market_data::historical::sync::historical_ticks::<TickLast>(
             self.client,
             self.contract,
             self.start,
             self.end,
             self.number_of_ticks,
-            WhatToShow::Trades,
             self.trading_hours,
             false,
         )
     }
 
     /// Submit the request and return midpoint ticks.
+    ///
+    /// # Errors
+    ///
+    /// See [the builder's errors](HistoricalTicksBuilder#errors).
     ///
     /// # Examples
     ///
@@ -113,18 +149,17 @@ impl<'a> HistoricalTicksBuilder<'a, crate::client::sync::Client> {
     ///     .mid_point()
     ///     .expect("historical ticks request failed");
     ///
-    /// for tick in ticks.iter_data() {
-    ///     println!("{:?}", tick.expect("decode error"));
+    /// for tick in &ticks {
+    ///     println!("{tick:?}");
     /// }
     /// ```
-    pub fn mid_point(self) -> Result<crate::market_data::historical::sync::TickSubscription<TickMidpoint>, Error> {
+    pub fn mid_point(self) -> Result<Vec<TickMidpoint>, Error> {
         crate::market_data::historical::sync::historical_ticks::<TickMidpoint>(
             self.client,
             self.contract,
             self.start,
             self.end,
             self.number_of_ticks,
-            WhatToShow::MidPoint,
             self.trading_hours,
             false,
         )
@@ -132,6 +167,10 @@ impl<'a> HistoricalTicksBuilder<'a, crate::client::sync::Client> {
 
     /// Submit the request and return bid/ask ticks. Pass [`IgnoreSize::Yes`]
     /// to skip updates that change only a size; see [`IgnoreSize`].
+    ///
+    /// # Errors
+    ///
+    /// See [the builder's errors](HistoricalTicksBuilder#errors).
     ///
     /// # Examples
     ///
@@ -150,18 +189,17 @@ impl<'a> HistoricalTicksBuilder<'a, crate::client::sync::Client> {
     ///     .bid_ask(IgnoreSize::No)
     ///     .expect("historical ticks request failed");
     ///
-    /// for tick in ticks.iter_data() {
-    ///     println!("{:?}", tick.expect("decode error"));
+    /// for tick in &ticks {
+    ///     println!("{tick:?}");
     /// }
     /// ```
-    pub fn bid_ask(self, ignore_size: IgnoreSize) -> Result<crate::market_data::historical::sync::TickSubscription<TickBidAsk>, Error> {
+    pub fn bid_ask(self, ignore_size: IgnoreSize) -> Result<Vec<TickBidAsk>, Error> {
         crate::market_data::historical::sync::historical_ticks::<TickBidAsk>(
             self.client,
             self.contract,
             self.start,
             self.end,
             self.number_of_ticks,
-            WhatToShow::BidAsk,
             self.trading_hours,
             matches!(ignore_size, IgnoreSize::Yes),
         )
@@ -172,6 +210,10 @@ impl<'a> HistoricalTicksBuilder<'a, crate::client::sync::Client> {
 impl<'a> HistoricalTicksBuilder<'a, crate::client::r#async::Client> {
     /// Submit the request and return trade ticks.
     ///
+    /// # Errors
+    ///
+    /// See [the builder's errors](HistoricalTicksBuilder#errors).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -183,27 +225,25 @@ impl<'a> HistoricalTicksBuilder<'a, crate::client::r#async::Client> {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///     let contract = Contract::stock("TSLA").build();
     ///
-    ///     let mut ticks = client
+    ///     let ticks = client
     ///         .historical_ticks(&contract, 100)
     ///         .starting(datetime!(2023-04-15 0:00 UTC))
     ///         .last()
     ///         .await
-    ///         .expect("historical ticks request failed")
-    ///         .filter_data();
+    ///         .expect("historical ticks request failed");
     ///
-    ///     while let Some(tick) = ticks.next().await {
-    ///         println!("{:?}", tick.expect("decode error"));
+    ///     for tick in &ticks {
+    ///         println!("{tick:?}");
     ///     }
     /// }
     /// ```
-    pub async fn last(self) -> Result<TickSubscription<TickLast>, Error> {
+    pub async fn last(self) -> Result<Vec<TickLast>, Error> {
         crate::market_data::historical::r#async::historical_ticks::<TickLast>(
             self.client,
             self.contract,
             self.start,
             self.end,
             self.number_of_ticks,
-            WhatToShow::Trades,
             self.trading_hours,
             false,
         )
@@ -212,6 +252,10 @@ impl<'a> HistoricalTicksBuilder<'a, crate::client::r#async::Client> {
 
     /// Submit the request and return midpoint ticks.
     ///
+    /// # Errors
+    ///
+    /// See [the builder's errors](HistoricalTicksBuilder#errors).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -223,27 +267,25 @@ impl<'a> HistoricalTicksBuilder<'a, crate::client::r#async::Client> {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///     let contract = Contract::stock("TSLA").build();
     ///
-    ///     let mut ticks = client
+    ///     let ticks = client
     ///         .historical_ticks(&contract, 100)
     ///         .ending(datetime!(2023-04-15 0:00 UTC))
     ///         .mid_point()
     ///         .await
-    ///         .expect("historical ticks request failed")
-    ///         .filter_data();
+    ///         .expect("historical ticks request failed");
     ///
-    ///     while let Some(tick) = ticks.next().await {
-    ///         println!("{:?}", tick.expect("decode error"));
+    ///     for tick in &ticks {
+    ///         println!("{tick:?}");
     ///     }
     /// }
     /// ```
-    pub async fn mid_point(self) -> Result<TickSubscription<TickMidpoint>, Error> {
+    pub async fn mid_point(self) -> Result<Vec<TickMidpoint>, Error> {
         crate::market_data::historical::r#async::historical_ticks::<TickMidpoint>(
             self.client,
             self.contract,
             self.start,
             self.end,
             self.number_of_ticks,
-            WhatToShow::MidPoint,
             self.trading_hours,
             false,
         )
@@ -252,6 +294,10 @@ impl<'a> HistoricalTicksBuilder<'a, crate::client::r#async::Client> {
 
     /// Submit the request and return bid/ask ticks. Pass [`IgnoreSize::Yes`]
     /// to skip updates that change only a size; see [`IgnoreSize`].
+    ///
+    /// # Errors
+    ///
+    /// See [the builder's errors](HistoricalTicksBuilder#errors).
     ///
     /// # Examples
     ///
@@ -265,27 +311,25 @@ impl<'a> HistoricalTicksBuilder<'a, crate::client::r#async::Client> {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///     let contract = Contract::stock("TSLA").build();
     ///
-    ///     let mut ticks = client
+    ///     let ticks = client
     ///         .historical_ticks(&contract, 100)
     ///         .starting(datetime!(2023-04-15 0:00 UTC))
     ///         .bid_ask(IgnoreSize::No)
     ///         .await
-    ///         .expect("historical ticks request failed")
-    ///         .filter_data();
+    ///         .expect("historical ticks request failed");
     ///
-    ///     while let Some(tick) = ticks.next().await {
-    ///         println!("{:?}", tick.expect("decode error"));
+    ///     for tick in &ticks {
+    ///         println!("{tick:?}");
     ///     }
     /// }
     /// ```
-    pub async fn bid_ask(self, ignore_size: IgnoreSize) -> Result<TickSubscription<TickBidAsk>, Error> {
+    pub async fn bid_ask(self, ignore_size: IgnoreSize) -> Result<Vec<TickBidAsk>, Error> {
         crate::market_data::historical::r#async::historical_ticks::<TickBidAsk>(
             self.client,
             self.contract,
             self.start,
             self.end,
             self.number_of_ticks,
-            WhatToShow::BidAsk,
             self.trading_hours,
             matches!(ignore_size, IgnoreSize::Yes),
         )

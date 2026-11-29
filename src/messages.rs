@@ -984,7 +984,7 @@ pub(crate) struct ResponseMessage {
     kind: IncomingMessages,
     /// The numeric id `kind` was resolved from, retained because that mapping
     /// is lossy: every unrecognized id collapses to
-    /// [`IncomingMessages::NotValid`]. See [`UNKNOWN_MESSAGE_TYPE_CODE`] for
+    /// [`IncomingMessages::NotValid`]. See [`DroppedFrame::UnknownType`](crate::subscriptions::DroppedFrame::UnknownType) for
     /// what the id buys a reader that the kind alone cannot. `None` when the
     /// message carried no id at all (a text payload with a missing or
     /// unparsable `fields[0]`, or `Default`); no `i32` can stand in for that,

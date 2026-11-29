@@ -223,7 +223,10 @@ fn handshake_callbacks_and_notice_stream_survive_reconnect() {
 
     connection.establish_connection().expect("first establish_connection failed");
     assert_eq!(*startup_count.lock().unwrap(), 1, "startup callback should fire on first handshake");
-    let n1 = notice_rx.try_recv().expect("first farm-status notice should be on the stream");
+    let n1 = notice_rx
+        .try_recv()
+        .expect("first farm-status notice should be on the stream")
+        .expect_notice();
     assert_eq!(n1.code, 2104);
 
     // Second handshake (simulating post-reconnect): same shape.
@@ -235,7 +238,10 @@ fn handshake_callbacks_and_notice_stream_survive_reconnect() {
 
     connection.establish_connection().expect("second establish_connection failed");
     assert_eq!(*startup_count.lock().unwrap(), 2, "startup callback should fire on reconnect handshake");
-    let n2 = notice_rx.try_recv().expect("second farm-status notice should be on the same stream");
+    let n2 = notice_rx
+        .try_recv()
+        .expect("second farm-status notice should be on the same stream")
+        .expect_notice();
     assert_eq!(n2.code, 2106);
 }
 

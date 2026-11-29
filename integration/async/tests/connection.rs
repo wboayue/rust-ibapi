@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ibapi::subscriptions::NoticeEvent;
 use ibapi::{Error, StartupMessage};
 use ibapi_integration_async::{client_builder, connect};
 use ibapi_test::ClientId;
@@ -58,8 +59,10 @@ async fn builder_notice_stream_receives_handshake_notices() {
 
     let mut codes: Vec<i32> = Vec::new();
     let collect = async {
-        while let Some(n) = notices.next().await {
-            codes.push(n.code);
+        while let Some(event) = notices.next().await {
+            if let NoticeEvent::Notice(n) = event {
+                codes.push(n.code);
+            }
         }
     };
     let _ = tokio::time::timeout(Duration::from_millis(250), collect).await;
@@ -90,9 +93,11 @@ async fn builder_notice_stream_survives_reconnect() {
     // Drain on a background task — broadcaster lives on Connection, so the
     // stream survives gateway flaps.
     tokio::spawn(async move {
-        while let Some(n) = notices.next().await {
-            eprintln!("[notice] code={} {}", n.code, n.message);
-            captured_clone.lock().unwrap().push(n.code);
+        while let Some(event) = notices.next().await {
+            eprintln!("[event] {event}");
+            if let NoticeEvent::Notice(n) = event {
+                captured_clone.lock().unwrap().push(n.code);
+            }
         }
     });
 

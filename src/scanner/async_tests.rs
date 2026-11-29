@@ -142,6 +142,7 @@ async fn scanner_subscription() {
     let scanner_data = match subscription.next().await {
         Some(Ok(SubscriptionItem::Data(data))) => data,
         Some(Ok(SubscriptionItem::Notice(n))) => panic!("Unexpected notice: {n}"),
+        Some(Ok(SubscriptionItem::Gap(gap))) => panic!("Unexpected gap: {gap}"),
         Some(Err(e)) => panic!("Error getting scanner results: {e}"),
         None => panic!("Unexpected end of stream"),
     };

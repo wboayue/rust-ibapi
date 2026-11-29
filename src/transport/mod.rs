@@ -113,7 +113,7 @@ impl BoundState {
         let terminal = match item {
             RoutedItem::Error(_) => true,
             RoutedItem::Response(message) => self.bound.end.contains(&message.message_type()),
-            RoutedItem::Notice(_) => false,
+            RoutedItem::Notice(_) | RoutedItem::Gap(_) => false,
         };
         if terminal {
             self.closed.store(true, Ordering::Relaxed);

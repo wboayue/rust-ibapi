@@ -239,6 +239,7 @@ fn cancel_bracket_order() {
                 }
                 // ignore transitional statuses (Submitted, PreSubmitted, PendingCancel, ...)
             }
+            SubscriptionItem::Gap(gap) => panic!("unexpected gap: {gap}"),
             SubscriptionItem::Notice(n) => {
                 // Only a cancellation confirmation (code 202) counts; an unrelated
                 // warning could otherwise mask a failed cancel.
@@ -320,6 +321,7 @@ fn place_pegged_to_benchmark() {
                 acknowledged = true;
                 break;
             }
+            Ok(SubscriptionItem::Gap(gap)) => panic!("unexpected gap: {gap}"),
             Ok(SubscriptionItem::Notice(notice)) => {
                 if notice.message.contains("rejected") {
                     panic!("TWS rejected pegged-to-benchmark order: {}", notice.message);

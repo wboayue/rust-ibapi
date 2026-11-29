@@ -36,6 +36,7 @@ async fn contract_details_stream_matches_collect() {
     while let Some(item) = subscription.next().await {
         match item.expect("stream item") {
             SubscriptionItem::Data(details) => streamed.push(details.contract.contract_id),
+            SubscriptionItem::Gap(gap) => panic!("unexpected gap: {gap}"),
             SubscriptionItem::Notice(notice) => eprintln!("notice: {notice}"),
         }
     }

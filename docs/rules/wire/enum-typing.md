@@ -188,3 +188,9 @@ Shipped-outcome ledger: `docs/migration-3.0.md` §5, §9–§12, §23, §29, §3
   `Default` (`Stock`), which had made a builder with no type send `STK`. The frame still decodes.
   Live: TWS resolves a `conId` without a `secType` and rejects a symbol lookup without one (321),
   so `None` on the wire replaces the default with a loud error.
+- #1364 — exception to the verify step: `Order::delta_neutral_open_close` became
+  `Option<OrderOpenClose>` on C#'s doc comment ("an Open or a Close order"; the field is a plain
+  `string`) and the typed sibling `open_close` alone. No capture shows a value: live TWS only
+  omitted the field (`docs/wire-facts/orders.md`). The open enum stood in for that evidence, since
+  an unmodeled code decodes as `Unknown(raw)` and is sent back unchanged. Weaker than a capture;
+  re-check if a live value ever disagrees.

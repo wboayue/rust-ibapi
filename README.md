@@ -599,6 +599,7 @@ fn main() {
         match item {
             Ok(SubscriptionItem::Data(bar))    => println!("bar: {bar:?}"),
             Ok(SubscriptionItem::Notice(note)) => eprintln!("notice: {note}"),
+            Ok(SubscriptionItem::Gap(gap))     => eprintln!("items missing: {gap}"),
             Err(e)                             => { eprintln!("error: {e}"); break; }
         }
     }
@@ -625,6 +626,7 @@ async fn main() {
         match item {
             Ok(SubscriptionItem::Data(bar))    => println!("bar: {bar:?}"),
             Ok(SubscriptionItem::Notice(note)) => eprintln!("notice: {note}"),
+            Ok(SubscriptionItem::Gap(gap))     => eprintln!("items missing: {gap}"),
             Err(e)                             => { eprintln!("error: {e}"); break; }
         }
     }
@@ -637,10 +639,10 @@ Pick the iterator/stream shape based on whether the call site cares about notice
 
 | Want                                  | Sync                            | Async                          |
 |---------------------------------------|---------------------------------|--------------------------------|
-| **Data only** (notices logged at warn) | `subscription.iter_data()` / `next_data()` | `subscription.filter_data()` (then `.next().await`) |
+| **Data only** (notices and gaps logged at warn) | `subscription.iter_data()` / `next_data()` | `subscription.filter_data()` (then `.next().await`) |
 | **Data + notices** (full visibility)   | `subscription.iter()` / `next()` | `subscription.next().await` (matches on `SubscriptionItem`) |
 
-Most call sites (downstream business logic, indicators, paper-trading loops) want `iter_data()` / `filter_data()` — notices are observability concerns and already log at `warn!`. UI status indicators, custom logging, and audit pipelines match on `SubscriptionItem::Data` vs `SubscriptionItem::Notice` directly.
+Most call sites (downstream business logic, indicators, paper-trading loops) want `iter_data()` / `filter_data()` — notices are observability concerns and already log at `warn!`. UI status indicators, custom logging, and audit pipelines match on `SubscriptionItem::Data` vs `SubscriptionItem::Notice` directly. A `SubscriptionItem::Gap` says the client lost items from the stream (the consumer fell behind, or the transport reconnected): resync any state built from earlier items.
 
 ### Handshake-time notices
 
@@ -648,6 +650,7 @@ Farm-status codes typically arrive *before* `Client::connect` returns, so a `not
 
 ```rust
 use ibapi::client::blocking::Client;
+use ibapi::subscriptions::NoticeEvent;
 use ibapi::ConnectivityStatus;
 
 fn main() {
@@ -657,7 +660,12 @@ fn main() {
         .connect_with_notice_stream()
         .expect("connection failed");
 
-    for n in notices.iter() {
+    for event in notices.iter() {
+        // The client's own events: a gap (reconnect) or a frame it could not deliver.
+        let NoticeEvent::Notice(n) = event else {
+            println!("client: {event}");
+            continue;
+        };
         match n.connectivity_status() {
             // Data-farm sub-state, refined from the 2100..=2199 warning band.
             Some(ConnectivityStatus::Ok) => println!("farm online: {n}"),
@@ -800,6 +808,7 @@ fn main() {
             match item {
                 Ok(SubscriptionItem::Data(bar)) => println!("bar: {bar:?}"),
                 Ok(SubscriptionItem::Notice(note)) => eprintln!("notice: {note}"),
+                Ok(SubscriptionItem::Gap(gap)) => eprintln!("items missing: {gap}"),
                 Err(e) if e.is_connection_lost() => {
                     eprintln!("Connection lost. Resubscribing after the reconnect...");
                     continue 'outer;

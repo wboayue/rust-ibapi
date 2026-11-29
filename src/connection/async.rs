@@ -12,7 +12,8 @@ use super::common::{
 };
 use super::ConnectionMetadata;
 use crate::errors::Error;
-use crate::messages::{encode_raw_length, Notice, ResponseMessage};
+use crate::messages::{encode_raw_length, ResponseMessage};
+use crate::subscriptions::NoticeEvent;
 use crate::transport::common::{FibonacciBackoff, MAX_RECONNECT_ATTEMPTS};
 use crate::transport::r#async::{AsyncSocket, AsyncStream, NoticeBroadcaster, ShutdownSignal};
 use crate::transport::recorder::MessageRecorder;
@@ -65,7 +66,7 @@ impl AsyncConnection<AsyncSocket> {
     /// `notice_sender` is shared with any pre-bound `NoticeStream`; the builder
     /// allocates the broadcast channel before calling here. Persists across
     /// reconnects.
-    pub(crate) async fn connect(config: ConnectionConfig, notice_sender: broadcast::Sender<Notice>) -> Result<Self, Error> {
+    pub(crate) async fn connect(config: ConnectionConfig, notice_sender: broadcast::Sender<NoticeEvent>) -> Result<Self, Error> {
         let socket = AsyncSocket::connect(config.endpoint.into_connector()?).await?;
         let mut connection = Self::with_socket(socket, config.client_id, config.startup_callback, notice_sender);
         connection.max_reconnect_attempts = config.max_reconnect_attempts;
@@ -79,7 +80,7 @@ impl<S: AsyncStream> AsyncConnection<S> {
         socket: S,
         client_id: i32,
         startup_callback: Option<StartupCallback>,
-        notice_sender: broadcast::Sender<Notice>,
+        notice_sender: broadcast::Sender<NoticeEvent>,
     ) -> Self {
         Self {
             client_id,

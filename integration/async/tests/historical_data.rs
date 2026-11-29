@@ -5,7 +5,7 @@ use ibapi::market_data::IgnoreSize;
 use ibapi::market_data::TradingHours;
 use ibapi::subscriptions::SubscriptionItem;
 use ibapi::Error;
-use ibapi_integration_async::{connect, read_to_terminal};
+use ibapi_integration_async::{client_builder, connect, read_to_terminal};
 use ibapi_test::ClientId;
 use serial_test::serial;
 use time::macros::datetime;
@@ -153,65 +153,69 @@ async fn historical_schedule() {
 #[serial(historical)]
 async fn historical_ticks_trade() {
     let client_id = ClientId::get();
-    let client = connect(&client_id).await;
+    // A stalled reply fails the test instead of hanging the run
+    let client = client_builder(&client_id)
+        .one_shot_timeout(std::time::Duration::from_secs(60))
+        .connect()
+        .await
+        .expect("connection failed");
 
     let contract = Contract::stock("AAPL").build();
     let end = time::OffsetDateTime::now_utc() - time::Duration::hours(1);
-    let mut subscription = client
+    let ticks = client
         .historical_ticks(&contract, 100)
         .ending(end)
         .last()
         .await
         .expect("historical_ticks_trade failed");
 
-    let _tick = tokio::time::timeout(std::time::Duration::from_secs(10), subscription.next()).await;
+    assert!(!ticks.is_empty(), "expected historical ticks");
 }
 
 #[tokio::test]
 #[serial(historical)]
 async fn historical_ticks_bid_ask() {
     let client_id = ClientId::get();
-    let client = connect(&client_id).await;
+    // A stalled reply fails the test instead of hanging the run
+    let client = client_builder(&client_id)
+        .one_shot_timeout(std::time::Duration::from_secs(60))
+        .connect()
+        .await
+        .expect("connection failed");
 
     let contract = Contract::stock("AAPL").build();
     let end = time::OffsetDateTime::now_utc() - time::Duration::hours(1);
-    let mut subscription = client
+    let ticks = client
         .historical_ticks(&contract, 100)
         .ending(end)
         .bid_ask(IgnoreSize::No)
         .await
         .expect("historical_ticks_bid_ask failed");
 
-    let _tick = tokio::time::timeout(std::time::Duration::from_secs(10), subscription.next()).await;
+    assert!(!ticks.is_empty(), "expected historical ticks");
 }
 
 #[tokio::test]
 #[serial(historical)]
 async fn historical_ticks_mid_point() {
     let client_id = ClientId::get();
-    let client = connect(&client_id).await;
+    // A stalled reply fails the test instead of hanging the run
+    let client = client_builder(&client_id)
+        .one_shot_timeout(std::time::Duration::from_secs(60))
+        .connect()
+        .await
+        .expect("connection failed");
 
     let contract = Contract::stock("AAPL").build();
     let end = time::OffsetDateTime::now_utc() - time::Duration::hours(1);
-    let mut subscription = client
+    let ticks = client
         .historical_ticks(&contract, 100)
         .ending(end)
         .mid_point()
         .await
         .expect("historical_ticks_mid_point failed");
 
-    let _tick = tokio::time::timeout(std::time::Duration::from_secs(10), subscription.next()).await;
-}
-
-#[tokio::test]
-#[serial(historical)]
-async fn cancel_historical_ticks_succeeds() {
-    let client_id = ClientId::get();
-    let client = connect(&client_id).await;
-
-    // Cancel with an arbitrary request_id - should not error even if no request is pending
-    let result = client.cancel_historical_ticks(99999).await;
-    assert!(result.is_ok(), "cancel_historical_ticks failed: {:?}", result.err());
+    assert!(!ticks.is_empty(), "expected historical ticks");
 }
 
 #[tokio::test]
