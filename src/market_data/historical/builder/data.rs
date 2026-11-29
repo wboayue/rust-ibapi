@@ -409,6 +409,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     ///         // Only `subscribe_with_updates` yields updates.
     ///         Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::Update(_)))) => {}
     ///         Some(Ok(SubscriptionItem::Notice(notice))) => eprintln!("notice: {notice}"),
+    ///         Some(Ok(SubscriptionItem::Gap(gap))) => eprintln!("gap: {gap}"),
     ///         Some(Err(e)) => {
     ///             eprintln!("error: {e}");
     ///             break;
@@ -620,6 +621,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     ///             // Only `subscribe_with_updates` yields updates.
     ///             Ok(Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::Update(_))))) => {}
     ///             Ok(Some(Ok(SubscriptionItem::Notice(notice)))) => eprintln!("notice: {notice}"),
+    ///             Ok(Some(Ok(SubscriptionItem::Gap(gap)))) => eprintln!("gap: {gap}"),
     ///             Ok(Some(Err(e))) => {
     ///                 eprintln!("error: {e}");
     ///                 break;

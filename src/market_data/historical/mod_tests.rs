@@ -384,3 +384,58 @@ fn bar_default_is_zero_at_epoch_with_no_trade_data() {
     assert_eq!((open, high, low, close), (0.0, 0.0, 0.0, 0.0));
     assert_eq!((volume, wap, count), (None, None, None));
 }
+
+/// Decodes an empty frame of `message_type` as a `TickFrame<T>`: `Ok` for `T`'s
+/// own kind, the requested and received kinds for another.
+fn tick_frame_kind<T: TickDecoder<T>>(message_type: IncomingMessages) -> Result<(), (WhatToShow, WhatToShow)> {
+    let message = crate::common::test_utils::helpers::proto_response(message_type, vec![]);
+    match TickFrame::<T>::decode(&DecoderContext::default(), &message) {
+        Ok(_) => Ok(()),
+        Err(Error::UnexpectedTickKind { requested, received }) => Err((requested, received)),
+        Err(other) => panic!("{message_type:?}: {other:?}"),
+    }
+}
+
+/// TWS answers a request for a contract without ticks of the requested kind
+/// with a frame of another kind and nothing after it, so `TickFrame` reads
+/// every kind and reports a mismatch rather than skipping it.
+#[test]
+fn tick_frame_reports_a_frame_of_another_kind() {
+    use IncomingMessages::{HistoricalTick, HistoricalTickBidAsk, HistoricalTickLast};
+    use WhatToShow::{BidAsk, MidPoint, Trades};
+
+    let cases = [
+        ("last <- last", tick_frame_kind::<TickLast>(HistoricalTickLast), Ok(())),
+        ("last <- midpoint", tick_frame_kind::<TickLast>(HistoricalTick), Err((Trades, MidPoint))),
+        (
+            "last <- bid/ask",
+            tick_frame_kind::<TickLast>(HistoricalTickBidAsk),
+            Err((Trades, BidAsk)),
+        ),
+        ("bid/ask <- bid/ask", tick_frame_kind::<TickBidAsk>(HistoricalTickBidAsk), Ok(())),
+        (
+            "bid/ask <- last",
+            tick_frame_kind::<TickBidAsk>(HistoricalTickLast),
+            Err((BidAsk, Trades)),
+        ),
+        (
+            "bid/ask <- midpoint",
+            tick_frame_kind::<TickBidAsk>(HistoricalTick),
+            Err((BidAsk, MidPoint)),
+        ),
+        ("midpoint <- midpoint", tick_frame_kind::<TickMidpoint>(HistoricalTick), Ok(())),
+        (
+            "midpoint <- last",
+            tick_frame_kind::<TickMidpoint>(HistoricalTickLast),
+            Err((MidPoint, Trades)),
+        ),
+        (
+            "midpoint <- bid/ask",
+            tick_frame_kind::<TickMidpoint>(HistoricalTickBidAsk),
+            Err((MidPoint, BidAsk)),
+        ),
+    ];
+    for (name, actual, expected) in cases {
+        assert_eq!(actual, expected, "{name}");
+    }
+}

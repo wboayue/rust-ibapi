@@ -48,6 +48,7 @@ where
         Ok(SubscriptionItem::Data(value)) if is_end(&value) => Kind::End,
         Ok(SubscriptionItem::Data(_)) => Kind::Row,
         Ok(SubscriptionItem::Notice(notice)) => Kind::Notice(notice.code),
+        Ok(SubscriptionItem::Gap(gap)) => Kind::Error(gap.to_string()),
         Err(e) => Kind::Error(e.to_string()),
     });
     // A closed stream is a finding too: it means the marker ended the subscription.
@@ -298,6 +299,7 @@ async fn account_summary_end_markers_by_tag_set() {
                     runs.push("End".to_string());
                 }
                 Ok(SubscriptionItem::Notice(notice)) => runs.push(format!("notice {}", notice.code)),
+                Ok(SubscriptionItem::Gap(gap)) => runs.push(format!("gap {gap}")),
                 Err(e) => runs.push(format!("error {e}")),
             }
         }

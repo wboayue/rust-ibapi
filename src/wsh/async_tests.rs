@@ -143,7 +143,7 @@ async fn wsh_event_data_by_filter_subscription_table() {
         while let Some(result) = subscription.next().await {
             match result {
                 Ok(SubscriptionItem::Data(event)) => received_events.push(event.data_json),
-                Ok(SubscriptionItem::Notice(_)) => continue,
+                Ok(SubscriptionItem::Notice(_) | SubscriptionItem::Gap(_)) => continue,
                 Err(e) => panic!("Test '{}' unexpected error: {e:?}", test_case.name),
             }
         }
@@ -256,7 +256,7 @@ async fn subscription_integration_table() {
         while let Some(event_result) = subscription.next().await {
             match event_result {
                 Ok(SubscriptionItem::Data(event)) => events.push(event.data_json),
-                Ok(SubscriptionItem::Notice(_)) => continue,
+                Ok(SubscriptionItem::Notice(_) | SubscriptionItem::Gap(_)) => continue,
                 Err(e) => panic!("Test '{}' unexpected error: {e:?}", test_case.name),
             }
         }

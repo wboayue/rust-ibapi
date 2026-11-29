@@ -3,9 +3,9 @@
 //! ## Canonical paths
 //!
 //! Historical-data methods are inherent methods on `ibapi::Client` — call
-//! `client.historical_data(...)`, `client.historical_ticks_mid_point(...)`,
-//! etc. The public types (`Bar`, `BarSize`, `WhatToShow`, `TickSubscription`,
-//! and the per-tick payload types) live at
+//! `client.historical_data(...)`, `client.historical_ticks(...)`,
+//! etc. The public types (`Bar`, `BarSize`, `WhatToShow`, and the per-tick
+//! payload types) live at
 //! `ibapi::market_data::historical::*` and via `ibapi::prelude::*`.
 //!
 //! The `historical::sync` and `historical::r#async` submodules where the impls
@@ -26,6 +26,7 @@ use crate::builder::ValidationError;
 use crate::common::error_helpers;
 use crate::common::request_helpers::CancellableOneShot;
 use crate::messages::{IncomingMessages, Notice, ResponseMessage, NO_SECURITY_DEFINITION_CODE};
+use crate::protocol::Features;
 use crate::subscriptions::{DecoderContext, StreamDecoder};
 use crate::{Error, ToField};
 
@@ -842,24 +843,12 @@ impl_wire_string_serde!(WhatToShow as "HistoricalWhatToShow" {
     AdjustedLast
 });
 
-// Re-export non-function items
-#[cfg(feature = "async")]
-pub use r#async::TickSubscription;
-
-/// Trait implemented by historical tick types that can decode IB messages.
-///
-/// External users can name the trait as a bound on [`TickSubscription<T>`], but
-/// cannot call [`decode`](Self::decode) themselves — the argument
-/// `ResponseMessage` is crate-private. Implementations are restricted to the
-/// three built-in tick types ([`TickBidAsk`], [`TickLast`], [`TickMidpoint`]);
-/// custom implementations are not supported.
-#[allow(private_interfaces)]
-pub trait TickDecoder<T> {
-    /// Message types this decoder consumes; everything else on the channel is
-    /// skipped. Named and shaped to match `StreamDecoder::RESPONSE_MESSAGE_IDS`
-    /// so the tick driver's skip filter is the same decision as the two
-    /// subscription drivers', not a third copy of it — a tick type happens to
-    /// declare exactly one entry.
+/// Implemented by the three historical tick types: how one reply frame decodes
+/// into ticks.
+pub(crate) trait TickDecoder<T> {
+    /// Message types this decoder consumes. A tick type declares exactly one;
+    /// [`TickFrame`] reads every historical tick kind, so it can report a frame
+    /// of another kind.
     const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages];
     /// The kind of tick this decoder reads, as the request names it.
     const WHAT_TO_SHOW: WhatToShow;
@@ -871,7 +860,6 @@ pub trait TickDecoder<T> {
     fn decode(message: &ResponseMessage) -> Result<(Vec<T>, bool), Error>;
 }
 
-#[allow(private_interfaces)]
 impl TickDecoder<TickBidAsk> for TickBidAsk {
     const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages] = &[IncomingMessages::HistoricalTickBidAsk];
     const WHAT_TO_SHOW: WhatToShow = WhatToShow::BidAsk;
@@ -881,7 +869,6 @@ impl TickDecoder<TickBidAsk> for TickBidAsk {
     }
 }
 
-#[allow(private_interfaces)]
 impl TickDecoder<TickLast> for TickLast {
     const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages] = &[IncomingMessages::HistoricalTickLast];
     const WHAT_TO_SHOW: WhatToShow = WhatToShow::Trades;
@@ -891,7 +878,6 @@ impl TickDecoder<TickLast> for TickLast {
     }
 }
 
-#[allow(private_interfaces)]
 impl TickDecoder<TickMidpoint> for TickMidpoint {
     const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages] = &[IncomingMessages::HistoricalTick];
     const WHAT_TO_SHOW: WhatToShow = WhatToShow::MidPoint;
@@ -901,9 +887,63 @@ impl TickDecoder<TickMidpoint> for TickMidpoint {
     }
 }
 
-// Re-export TickSubscription and iterator types based on active feature
-#[cfg(all(feature = "sync", not(feature = "async")))]
-pub use sync::{TickSubscription, TickSubscriptionIter, TickSubscriptionOwnedIter, TickSubscriptionTimeoutIter, TickSubscriptionTryIter};
+/// One frame of a historical ticks reply: its ticks, and whether TWS has
+/// finished the request with it.
+pub(crate) struct TickFrame<T> {
+    pub(crate) ticks: Vec<T>,
+    pub(crate) done: bool,
+}
+
+/// The kind of historical tick a frame carries, or `None` for any other message.
+fn tick_kind(message_type: IncomingMessages) -> Option<WhatToShow> {
+    match message_type {
+        IncomingMessages::HistoricalTickLast => Some(WhatToShow::Trades),
+        IncomingMessages::HistoricalTickBidAsk => Some(WhatToShow::BidAsk),
+        IncomingMessages::HistoricalTick => Some(WhatToShow::MidPoint),
+        _ => None,
+    }
+}
+
+impl<T: TickDecoder<T>> StreamDecoder<TickFrame<T>> for TickFrame<T> {
+    /// Every historical tick kind, not just `T`'s: TWS answers a request for a
+    /// contract without ticks of the requested kind with one frame of another
+    /// kind and nothing after it, so skipping that frame would wait forever.
+    /// See `docs/wire-facts/market-data.md#historical-ticks-of-another-kind`.
+    const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages] = &[
+        IncomingMessages::HistoricalTickLast,
+        IncomingMessages::HistoricalTickBidAsk,
+        IncomingMessages::HistoricalTick,
+    ];
+
+    fn decode(_context: &DecoderContext, message: &ResponseMessage) -> Result<Self, Error> {
+        if !T::RESPONSE_MESSAGE_IDS.contains(&message.message_type()) {
+            if let Some(received) = tick_kind(message.message_type()) {
+                return Err(Error::UnexpectedTickKind {
+                    requested: T::WHAT_TO_SHOW,
+                    received,
+                });
+            }
+        }
+        let (ticks, done) = T::decode(message)?;
+        Ok(Self { ticks, done })
+    }
+
+    /// Below server 215 TWS has no historical-ticks cancel, so dropping the
+    /// subscription writes nothing.
+    fn cancel_message(server_version: i32, request_id: Option<i32>, _context: Option<&DecoderContext>) -> Result<Option<Vec<u8>>, Error> {
+        if !Features::CANCEL_CONTRACT_DATA.is_supported_by(server_version) {
+            return Ok(None);
+        }
+        let request_id = error_helpers::require_request_id_for(request_id, "encode cancel historical ticks")?;
+        common::encoders::encode_cancel_historical_ticks(request_id).map(Some)
+    }
+
+    /// The `done` frame is the last: TWS has finished the request, so drop
+    /// writes no cancel.
+    fn ends_request(&self) -> bool {
+        self.done
+    }
+}
 
 #[cfg(test)]
 #[path = "mod_tests.rs"]

@@ -199,20 +199,45 @@ fn collect_stop_into_result() {
 }
 
 #[test]
-fn lag_as_error_fails_only_lag_notices() {
-    let lag = Notice::synthesized(SUBSCRIPTION_LAG_CODE, "fell behind".into());
-    assert!(matches!(
-        lag_as_error::<i32>(Ok(SubscriptionItem::Notice(lag.clone()))),
-        Err(Error::Notice(n)) if n == lag
-    ));
+fn gap_as_error_fails_only_gaps() {
+    for gap in [Gap::Lagged { skipped: 2 }, Gap::Reconnected] {
+        assert!(matches!(
+            gap_as_error::<i32>(Ok(SubscriptionItem::Gap(gap))),
+            Err(Error::Gap(g)) if g == gap
+        ));
+    }
 
     let warning = Notice::synthesized(2104, "Market data farm OK".into());
     assert!(matches!(
-        lag_as_error::<i32>(Ok(SubscriptionItem::Notice(warning.clone()))),
+        gap_as_error::<i32>(Ok(SubscriptionItem::Notice(warning.clone()))),
         Ok(SubscriptionItem::Notice(n)) if n == warning
     ));
-    assert!(matches!(lag_as_error(Ok(SubscriptionItem::Data(7))), Ok(SubscriptionItem::Data(7))));
-    assert!(matches!(lag_as_error::<i32>(Err(Error::ConnectionReset)), Err(Error::ConnectionReset)));
+    assert!(matches!(gap_as_error(Ok(SubscriptionItem::Data(7))), Ok(SubscriptionItem::Data(7))));
+    assert!(matches!(gap_as_error::<i32>(Err(Error::ConnectionReset)), Err(Error::ConnectionReset)));
+}
+
+#[test]
+fn filter_notice_drops_gaps() {
+    for gap in [Gap::Lagged { skipped: 2 }, Gap::Reconnected] {
+        assert!(filter_notice::<i32>(Ok(SubscriptionItem::Gap(gap))).is_none());
+        assert_eq!(SubscriptionItem::<i32>::Gap(gap).into_data(), None);
+    }
+}
+
+#[test]
+fn drain_keeps_reading_past_a_gap() {
+    assert!(drain_outcome::<i32>(Ok(SubscriptionItem::Gap(Gap::Reconnected))).is_none());
+}
+
+#[test]
+fn gap_serde_round_trip() {
+    for item in [
+        SubscriptionItem::<i32>::Gap(Gap::Lagged { skipped: 5 }),
+        SubscriptionItem::Gap(Gap::Reconnected),
+    ] {
+        let json = serde_json::to_string(&item).unwrap();
+        assert_eq!(serde_json::from_str::<SubscriptionItem<i32>>(&json).unwrap(), item, "{json}");
+    }
 }
 
 /// Whether `T` skips its cancel after a terminal error with `code`, on a

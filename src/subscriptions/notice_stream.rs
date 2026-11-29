@@ -121,7 +121,7 @@ pub mod async_impl {
     /// keep up), a [`NOTICE_STREAM_LAG_CODE`](crate::NOTICE_STREAM_LAG_CODE)
     /// notice naming the dropped count is delivered in place of the missed
     /// notices — the same treatment data subscriptions get from
-    /// `SUBSCRIPTION_LAG_CODE` — so a stateful consumer can resynchronize
+    /// [`Gap::Lagged`](crate::subscriptions::Gap::Lagged) — so a stateful consumer can resynchronize
     /// instead of resuming on silently-stale conclusions. The fan-out keeps
     /// the default capacity regardless of `ClientBuilder::channel_capacity`.
     #[must_use = "NoticeStream must be polled (.next().await / .stream()) to receive notices; dropping it releases the dispatcher slot"]

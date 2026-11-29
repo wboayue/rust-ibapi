@@ -47,6 +47,7 @@ fn main() -> anyhow::Result<()> {
                 }
             }
             SubscriptionItem::Notice(notice) => println!("notice: {notice}"),
+            SubscriptionItem::Gap(gap) => anyhow::bail!("rows missing: {gap}"),
         }
     }
 

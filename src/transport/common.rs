@@ -58,6 +58,7 @@ pub(crate) trait NoticeSink: Send + Sync {
 pub(crate) fn log_orphan(id: WireId, item: &RoutedItem) {
     match item {
         RoutedItem::Notice(n) => info!("no recipient for notice (id={id}): {n}"),
+        RoutedItem::Gap(gap) => info!("no recipient for gap (id={id}): {gap}"),
         RoutedItem::Error(e) => info!("no recipient for error (id={id}): {e}"),
         RoutedItem::Response(_) => {}
     }
