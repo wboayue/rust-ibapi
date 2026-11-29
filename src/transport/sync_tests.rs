@@ -3248,6 +3248,35 @@ fn short_frame_body_reconnects() -> Result<(), Error> {
     Ok(())
 }
 
+/// The order-update stream survives a reconnect and yields `Gap::Reconnected`
+/// once the session is live, ahead of the new session's first order frame:
+/// a consumer snapshots on the gap, so no update may land before it.
+#[test]
+fn reconnect_sends_gap_to_order_update_stream() -> Result<(), Error> {
+    let (stream, bus) = make_bus();
+    let updates = bus.create_order_update_subscription()?;
+
+    stream.push_inbound(b"xx".to_vec());
+    for frame in helpers::handshake_frames(crate::server_versions::PROTOBUF_REST_MESSAGES_3, "EST", 5000) {
+        stream.push_inbound(frame);
+    }
+    stream.push_inbound(helpers::order_status_frame(CLIENT_ID, 7, crate::orders::OrderStatusKind::Submitted));
+
+    bus.dispatch()?; // the reconnect
+    bus.dispatch()?; // the new session's order status
+
+    match updates.next_timeout_routed(TICK) {
+        Some(RoutedItem::Gap(Gap::Reconnected)) => {}
+        other => panic!("expected Gap::Reconnected, got {other:?}"),
+    }
+    match updates.next_timeout_routed(TICK) {
+        Some(RoutedItem::Response(message)) => assert_eq!(message.message_type(), IncomingMessages::OrderStatus),
+        other => panic!("expected the order status after the gap, got {other:?}"),
+    }
+    assert!(updates.next_timeout_routed(TICK).is_none(), "one gap per reconnect");
+    Ok(())
+}
+
 /// A market data type sent through the bus is re-sent by the reconnect, on
 /// the wire before the reconnect gap: a consumer acting on the gap
 /// already sees the new session with the type applied.

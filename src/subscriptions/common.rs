@@ -94,7 +94,8 @@ pub enum Gap {
     },
     /// The transport reconnected: a new session whose server-side state
     /// started empty. `Client::resubscribing` yields it before the first item
-    /// of each subscription it reopens.
+    /// of each subscription it reopens, and `order_update_stream`, which
+    /// survives the reconnect, yields it once the new session is live.
     Reconnected,
 }
 
@@ -240,8 +241,8 @@ pub(crate) fn collect_step<T: StreamDecoder<T>>(
 pub(crate) enum RoutedItem {
     Response(ResponseMessage),
     Notice(Notice),
-    /// Only the async transport lags; the sync one never builds this.
-    #[cfg_attr(not(feature = "async"), allow(dead_code))]
+    /// The async transport's lag, and the order-update stream's reconnect
+    /// on both transports.
     Gap(Gap),
     Error(Error),
 }
