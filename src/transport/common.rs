@@ -83,7 +83,7 @@ pub(crate) fn log_orphan(id: WireId, item: &RoutedItem) {
 /// decode error.
 pub(crate) fn report_unroutable_frame(message: &ResponseMessage, notice_sink: &dyn NoticeSink) {
     if message.message_type() == IncomingMessages::NotValid {
-        notice_sink.deliver(DroppedFrame::unknown_type(message).into());
+        DroppedFrame::unknown_type(message).report(notice_sink);
     } else {
         info!("no recipient found for: {message:?}");
     }

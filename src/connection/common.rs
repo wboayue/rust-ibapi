@@ -317,7 +317,7 @@ pub(crate) fn dispatch_unsolicited_message(message: &ResponseMessage, ctx: &Star
         let Some(cb) = ctx.startup else { return };
         match decode() {
             Ok(t) => cb(wrap(t)),
-            Err(e) => ctx.notice_sink.deliver(DroppedFrame::DecodeFailed { kind, error: e.to_string() }.into()),
+            Err(e) => DroppedFrame::DecodeFailed { kind, error: e.to_string() }.report(ctx.notice_sink),
         }
     }
 
@@ -354,15 +354,14 @@ pub(crate) fn dispatch_unsolicited_message(message: &ResponseMessage, ctx: &Star
         IncomingMessages::ExecutionDataEnd => dispatch_unit(ctx, StartupMessage::ExecutionDataEnd),
         IncomingMessages::CompletedOrdersEnd => dispatch_unit(ctx, StartupMessage::CompletedOrdersEnd),
         // An id that maps to no kind is the shape a framing slip takes; it
-        // raises the same code here as in steady-state routing, since a
+        // reports the same `DroppedFrame::UnknownType` here as in steady-state routing, since a
         // reconnect runs through this window.
-        IncomingMessages::NotValid => ctx.notice_sink.deliver(DroppedFrame::unknown_type(message).into()),
+        IncomingMessages::NotValid => DroppedFrame::unknown_type(message).report(ctx.notice_sink),
         _ => {
             // Recognized kind with no typed variant: log + report the dropped
             // frame. Fires regardless of callback presence (no typed variant
             // to receive).
-            warn!("unrouted handshake frame: {kind:?}");
-            ctx.notice_sink.deliver(DroppedFrame::UnexpectedInHandshake { kind }.into());
+            DroppedFrame::UnexpectedInHandshake { kind }.report(ctx.notice_sink);
         }
     }
 }

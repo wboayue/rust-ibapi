@@ -14,12 +14,20 @@ use std::fmt::{self, Display};
 
 use super::Gap;
 use crate::messages::{IncomingMessages, Notice, ResponseMessage};
+use crate::transport::common::NoticeSink;
 
 /// One item from a [`NoticeStream`](super::NoticeStream).
 ///
 /// TWS's own unrouted notices arrive as [`Notice`](Self::Notice). The other
 /// variants are client-side events, which earlier releases sent as notices
 /// with negative codes.
+///
+/// Exhaustive on purpose, like [`Gap`] and [`DroppedFrame`]: a new kind of
+/// client event should break a `match` at compile time rather than fall into
+/// a wildcard. [`Gap`] is shared with
+/// [`SubscriptionItem::Gap`](super::SubscriptionItem::Gap), so a variant added
+/// there for subscriptions reaches these matches too. Not `Serialize`;
+/// serialize the inner [`Notice`] instead.
 ///
 /// # Examples
 ///
@@ -106,13 +114,18 @@ pub enum DroppedFrame {
 }
 
 impl DroppedFrame {
-    /// The [`UnknownType`](Self::UnknownType) frame for `message`, logged at
-    /// `warn!`.
+    /// The [`UnknownType`](Self::UnknownType) frame for `message`.
     pub(crate) fn unknown_type(message: &ResponseMessage) -> Self {
-        log::warn!("unroutable frame: message id maps to no known type — the stream may be desynchronized: {message:?}");
         Self::UnknownType {
             message_id: message.message_id(),
         }
+    }
+
+    /// Log this frame at `warn!` and deliver it to `sink`. The single place a
+    /// dropped frame is reported, so none reaches the stream unlogged.
+    pub(crate) fn report(self, sink: &dyn NoticeSink) {
+        log::warn!("{self}");
+        sink.deliver(self.into());
     }
 }
 
@@ -140,7 +153,7 @@ impl Display for DroppedFrame {
                 write!(f, "dropped a frame with no message id; the stream may be desynchronized")
             }
             Self::UnexpectedInHandshake { kind } => write!(f, "dropped an unsolicited handshake frame with no typed variant: {kind:?}"),
-            Self::DecodeFailed { kind, error } => write!(f, "handshake decoder failed for {kind:?}: {error}"),
+            Self::DecodeFailed { kind, error } => write!(f, "dropped a handshake frame: decoder failed for {kind:?}: {error}"),
         }
     }
 }
@@ -149,6 +162,9 @@ impl Display for NoticeEvent {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Notice(notice) => notice.fmt(f),
+            // The evicted items here are notices, not the frames `Gap`'s own
+            // text names.
+            Self::Gap(Gap::Lagged { skipped }) => write!(f, "notice stream fell behind; {skipped} notices dropped"),
             Self::Gap(gap) => gap.fmt(f),
             Self::DroppedFrame(frame) => frame.fmt(f),
         }

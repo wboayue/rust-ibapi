@@ -1852,8 +1852,12 @@ negative codes, have their own variants (#1370):
 
 The constants are removed, along with `Notice::is_client_synthesized` and
 `Notice::is_handshake_synthetic`: every `Notice` now comes from TWS. Delivery is unchanged:
-the same conditions are reported at the same points, and each `DroppedFrame` is still logged at
-`warn!`. The message id in `UnknownType`, which 5.x put in the notice text, is now a field.
+the same conditions are reported at the same points. Each `DroppedFrame` is logged at `warn!`,
+including a handshake `DecodeFailed`, which 5.x did not log. The message id in `UnknownType`,
+which 5.x put in the notice text, is now a field.
+
+`NoticeEvent` and `DroppedFrame` are not `Serialize`. To serialize the stream, serialize the
+`Notice` inside `NoticeEvent::Notice`.
 
 ```rust,ignore
 // 5.x
@@ -1872,7 +1876,8 @@ use ibapi::subscriptions::{Gap, NoticeEvent};
 for event in notices.iter() {
     match event {
         NoticeEvent::Gap(Gap::Reconnected) => resubscribe(),
-        NoticeEvent::Gap(Gap::Lagged { .. }) => resync(), // async only
+        // 5.x sent this to the `c < 0` arm; resyncing is the safe handling (async only).
+        NoticeEvent::Gap(Gap::Lagged { .. }) => resync(),
         NoticeEvent::DroppedFrame(frame) => log::warn!("client event: {frame}"),
         NoticeEvent::Notice(n) if matches!(n.code, 1101 | 1102) => resync(),
         NoticeEvent::Notice(_) => {}

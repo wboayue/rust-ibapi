@@ -4,7 +4,7 @@ use crate::common::test_utils::helpers;
 use crate::subscriptions::{DroppedFrame, Gap, NoticeEvent};
 
 /// A TWS notice as the broadcaster carries it.
-fn test_notice(code: i32, message: &str) -> NoticeEvent {
+fn notice_event(code: i32, message: &str) -> NoticeEvent {
     helpers::test_notice(code, message).into()
 }
 
@@ -29,8 +29,9 @@ fn unknown_type_carries_the_id_or_its_absence() {
 #[test]
 fn display_forwards_to_the_payload() {
     let cases = [
-        (test_notice(2104, "farm OK"), "[2104] farm OK"),
+        (notice_event(2104, "farm OK"), "[2104] farm OK"),
         (Gap::Reconnected.into(), "transport reconnected; new session"),
+        (Gap::Lagged { skipped: 2 }.into(), "notice stream fell behind; 2 notices dropped"),
         (
             DroppedFrame::UnknownType { message_id: Some(999) }.into(),
             "dropped a frame with message id 999, which maps to no known type; the stream may be desynchronized",
@@ -52,7 +53,7 @@ fn display_forwards_to_the_payload() {
                 error: "bad".into(),
             }
             .into(),
-            "handshake decoder failed for OpenOrder: bad",
+            "dropped a handshake frame: decoder failed for OpenOrder: bad",
         ),
     ];
     for (event, expected) in cases {
@@ -72,7 +73,7 @@ mod sync_tests {
         let (sender, receiver) = channel::unbounded();
         let stream = NoticeStream::new(receiver);
 
-        sender.send(test_notice(2104, "farm OK")).unwrap();
+        sender.send(notice_event(2104, "farm OK")).unwrap();
         let notice = stream.next().expect("pending notice not received").expect_notice();
         assert_eq!(notice.code, 2104);
         assert_eq!(notice.message, "farm OK");
@@ -85,7 +86,7 @@ mod sync_tests {
 
         assert!(stream.try_next().is_none(), "empty channel should yield None");
 
-        sender.send(test_notice(1100, "lost")).unwrap();
+        sender.send(notice_event(1100, "lost")).unwrap();
         assert_eq!(code(stream.try_next().expect("notice")), 1100);
     }
 
@@ -129,7 +130,7 @@ mod sync_tests {
             let stream = NoticeStream::new(receiver);
             assert!(!stream.is_terminated());
 
-            sender.send(test_notice(2104, "farm OK")).unwrap();
+            sender.send(notice_event(2104, "farm OK")).unwrap();
             assert_eq!(code(read(&stream).expect("notice")), 2104);
             assert!(!stream.is_terminated(), "a delivered notice does not end the stream");
 
@@ -145,8 +146,8 @@ mod sync_tests {
         let (sender, receiver) = channel::unbounded();
         let stream = NoticeStream::new(receiver);
 
-        sender.send(test_notice(2104, "a")).unwrap();
-        sender.send(test_notice(2107, "b")).unwrap();
+        sender.send(notice_event(2104, "a")).unwrap();
+        sender.send(notice_event(2107, "b")).unwrap();
         drop(sender);
 
         let codes: Vec<i32> = stream.iter().map(code).collect();
@@ -166,7 +167,7 @@ mod async_tests {
         let (sender, receiver) = broadcast::channel(8);
         let mut stream = NoticeStream::new(receiver);
 
-        sender.send(test_notice(2104, "farm OK")).unwrap();
+        sender.send(notice_event(2104, "farm OK")).unwrap();
         assert_eq!(code(stream.next().await.expect("pending notice not received")), 2104);
     }
 
@@ -184,7 +185,7 @@ mod async_tests {
         let mut a = NoticeStream::new(sender.subscribe());
         let mut b = NoticeStream::new(sender.subscribe());
 
-        sender.send(test_notice(1100, "lost")).unwrap();
+        sender.send(notice_event(1100, "lost")).unwrap();
 
         assert_eq!(code(a.next().await.unwrap()), 1100);
         assert_eq!(code(b.next().await.unwrap()), 1100);
@@ -197,7 +198,7 @@ mod async_tests {
 
         // Overflow the channel; the two oldest notices are evicted.
         for code in 1..=4 {
-            sender.send(test_notice(code, "")).unwrap();
+            sender.send(notice_event(code, "")).unwrap();
         }
 
         // The lag surfaces in-band: a gap naming the dropped count...
@@ -215,7 +216,7 @@ mod async_tests {
         let mut s = NoticeStream::new(receiver);
 
         for code in [2104, 2107, 1102] {
-            sender.send(test_notice(code, "")).unwrap();
+            sender.send(notice_event(code, "")).unwrap();
         }
         drop(sender);
 
