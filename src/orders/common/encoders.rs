@@ -2,7 +2,7 @@ use time::OffsetDateTime;
 
 use crate::contracts::Contract;
 use crate::messages::OutgoingMessages;
-use crate::orders::{ApiOnly, AutoBind, ExecutionFilter, ExerciseAction, Order, OrderCancel, OrderCondition, SoftDollarTier};
+use crate::orders::{ApiOnly, AutoBind, ExecutionFilter, ExerciseAction, HedgeShortSale, Order, OrderCancel, OrderCondition, SoftDollarTier};
 use crate::proto;
 use crate::proto::encoders::{some_bool, some_display, some_f64_ne, some_i32_ne, some_i64_ne, some_str, tag_values_to_map};
 use crate::Error;
@@ -132,6 +132,8 @@ pub(crate) fn encode_exercise_options(
 // === Order ===
 
 pub(crate) fn encode_order(order: &Order) -> proto::Order {
+    let hedge = order.delta_neutral.as_ref();
+    let (hedge_short_sale, hedge_slot, hedge_location) = hedge.map_or(&HedgeShortSale::No, |h| &h.short_sale).to_wire();
     let proto_order = proto::Order {
         client_id: some_i32_ne(order.client_id, 0),
         perm_id: some_i64_ne(order.perm_id, 0),
@@ -176,13 +178,13 @@ pub(crate) fn encode_order(order: &Order) -> proto::Order {
         volatility_type: order.volatility_type.map(i32::from),
         continuous_update: some_bool(order.continuous_update),
         reference_price_type: order.reference_price_type.map(i32::from),
-        delta_neutral_order_type: order.delta_neutral_order_type.as_ref().and_then(|t| some_str(t.as_str())),
-        delta_neutral_aux_price: order.delta_neutral_aux_price,
-        delta_neutral_con_id: some_i32_ne(order.delta_neutral_con_id, 0),
-        delta_neutral_open_close: order.delta_neutral_open_close.as_ref().and_then(|oc| some_str(oc.as_str())),
-        delta_neutral_short_sale: some_bool(order.delta_neutral_short_sale),
-        delta_neutral_short_sale_slot: some_i32_ne(i32::from(order.delta_neutral_short_sale_slot), 0),
-        delta_neutral_designated_location: some_str(&order.delta_neutral_designated_location),
+        delta_neutral_order_type: hedge.and_then(|h| some_str(h.order_type.as_str())),
+        delta_neutral_aux_price: hedge.and_then(|h| h.aux_price),
+        delta_neutral_con_id: hedge.and_then(|h| some_i32_ne(h.con_id, 0)),
+        delta_neutral_open_close: hedge.and_then(|h| h.open_close.as_ref()).and_then(|oc| some_str(oc.as_str())),
+        delta_neutral_short_sale: some_bool(hedge_short_sale),
+        delta_neutral_short_sale_slot: some_i32_ne(i32::from(hedge_slot), 0),
+        delta_neutral_designated_location: some_str(hedge_location),
         scale_init_level_size: order.scale_init_level_size,
         scale_subs_level_size: order.scale_subs_level_size,
         scale_price_increment: order.scale_price_increment,
@@ -209,9 +211,9 @@ pub(crate) fn encode_order(order: &Order) -> proto::Order {
         short_sale_slot: some_i32_ne(i32::from(order.short_sale_slot), 0),
         designated_location: some_str(&order.designated_location),
         exempt_code: some_i32_ne(order.exempt_code, 0),
-        delta_neutral_settling_firm: some_str(&order.delta_neutral_settling_firm),
-        delta_neutral_clearing_account: some_str(&order.delta_neutral_clearing_account),
-        delta_neutral_clearing_intent: some_str(&order.delta_neutral_clearing_intent),
+        delta_neutral_settling_firm: hedge.and_then(|h| some_str(&h.settling_firm)),
+        delta_neutral_clearing_account: hedge.and_then(|h| some_str(&h.clearing_account)),
+        delta_neutral_clearing_intent: hedge.and_then(|h| some_str(&h.clearing_intent)),
         discretionary_amt: some_f64_ne(order.discretionary_amt, 0.0),
         opt_out_smart_routing: some_bool(order.opt_out_smart_routing),
         starting_price: order.starting_price,

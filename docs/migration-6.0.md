@@ -1950,29 +1950,83 @@ for event in notices.iter() {
 
 `NoticeEvent` and `DroppedFrame` are in `ibapi::subscriptions` and the prelude.
 
-### 61. `Order::delta_neutral_open_close` is `Option<OrderOpenClose>`
+### 61. The hedge's open/close is `Option<OrderOpenClose>`
 
-It was a `String` (`"O"`, `"C"`, or empty for unset) beside `Order::open_close`, which is an
-`Option<orders::OrderOpenClose>`. Both now have that type. `None` is unset and is sent as no
+5.x `Order::delta_neutral_open_close` was a `String` (`"O"`, `"C"`, or empty for unset) beside
+`Order::open_close`, which is an `Option<orders::OrderOpenClose>`. Both now have that type; the
+hedge's field is now `DeltaNeutralHedge::open_close` (§62). `None` is unset and is sent as no
 value; a value the crate doesn't model is `OrderOpenClose::Unknown(raw)` and is sent back
 unchanged.
 
 ```rust,ignore
 use ibapi::orders::OrderOpenClose;
 
-// order: ibapi::orders::Order
+// order: ibapi::orders::Order; hedge: ibapi::orders::DeltaNeutralHedge (§62)
 
 // 5.x
 order.delta_neutral_open_close = "O".to_string();
 if order.delta_neutral_open_close.is_empty() { /* unset */ }
 
 // 6.0
-order.delta_neutral_open_close = Some(OrderOpenClose::Open);
-if order.delta_neutral_open_close.is_none() { /* unset */ }
-let code = order.delta_neutral_open_close.as_ref().map(OrderOpenClose::as_str); // where "O" / "C" is wanted
+hedge.open_close = Some(OrderOpenClose::Open);
+if hedge.open_close.is_none() { /* unset */ }
+let code = hedge.open_close.as_ref().map(OrderOpenClose::as_str); // where "O" / "C" is wanted
 ```
 
 The compiler finds every assignment and comparison. It doesn't catch the serialized form:
 `Order` derives `Serialize` / `Deserialize`, and an unset field now serializes as `null` where
-it was `""`. A set field is the wire code (`"O"`, §47) as in 5.x. Read from 5.x JSON, the field
-accepts a code and fails on `""`; 5.x `Order` JSON as a whole already doesn't load (§46, §47).
+it was `""`. A set field is the wire code (`"O"`, §47) as in 5.x. The key moved under
+`delta_neutral` (§62); 5.x `Order` JSON as a whole already doesn't load (§46, §47).
+
+### 62. Delta-neutral hedge fields move into `Order::delta_neutral`
+
+The ten flat `delta_neutral_*` fields on `Order` are one `Option<orders::DeltaNeutralHedge>`.
+`None` is no hedge. A hedge always has an order type, so `DeltaNeutralHedge::order_type` is an
+`OrderType`, not an `Option`; the other fields keep their names without the prefix. TWS treats
+the hedge order type the same way: without one, it drops the hedge fields it is sent
+(`docs/wire-facts/orders.md`), and the C# client sends and reads every hedge field but the aux
+price only under a hedge order type. 5.x could send fields that TWS ignored.
+
+| 5.x `Order` field | 6.0 |
+|---|---|
+| `delta_neutral_order_type: Option<OrderType>` | `delta_neutral: Option<DeltaNeutralHedge>`; `None` for no hedge |
+| `delta_neutral_aux_price`, `delta_neutral_con_id`, `delta_neutral_settling_firm`, `delta_neutral_clearing_account`, `delta_neutral_clearing_intent` | `aux_price`, `con_id`, `settling_firm`, `clearing_account`, `clearing_intent` on `DeltaNeutralHedge`, same types |
+| `delta_neutral_open_close: String` | `open_close: Option<OrderOpenClose>` on `DeltaNeutralHedge` (§61) |
+| `delta_neutral_short_sale: bool`, `delta_neutral_short_sale_slot: ShortSaleSlot`, `delta_neutral_designated_location: String` | `short_sale: HedgeShortSale` on `DeltaNeutralHedge` |
+
+`HedgeShortSale` holds only the combinations that mean something: `No`, `SlotUnset` (a short
+sale with no slot), `Broker`, `ThirdParty { designated_location }`, and
+`Unknown { slot, designated_location }` for a slot code this version doesn't model. A slot or
+location set without `delta_neutral_short_sale` has no 6.0 form. TWS clears such a slot itself.
+
+```rust,ignore
+use ibapi::orders::{order_builder, Action, DeltaNeutralHedge, HedgeShortSale, OrderType, ShortSaleSlot, VolatilityType};
+
+let mut order = order_builder::volatility(Action::Buy, 1.0, 20.0, VolatilityType::Annual);
+
+// 5.x
+order.delta_neutral_order_type = Some(OrderType::Market);
+order.delta_neutral_con_id = 265598;
+order.delta_neutral_short_sale = true;
+order.delta_neutral_short_sale_slot = ShortSaleSlot::ThirdParty;
+order.delta_neutral_designated_location = "XYZ".into();
+if let Some(t) = &order.delta_neutral_order_type { /* hedged */ }
+
+// 6.0
+order.delta_neutral = Some(DeltaNeutralHedge {
+    con_id: 265598,
+    short_sale: HedgeShortSale::ThirdParty { designated_location: "XYZ".into() },
+    ..DeltaNeutralHedge::new(OrderType::Market)
+});
+if let Some(hedge) = &order.delta_neutral { /* hedged; hedge.order_type */ }
+```
+
+`Order::is_delta_neutral()` is unchanged and now returns `delta_neutral.is_some()`. Decoding an
+order that TWS sent with hedge fields but no hedge order type gives `delta_neutral: None`; TWS
+sends no such order (`docs/wire-facts/orders.md`).
+
+The compiler finds every read, write and struct literal. It doesn't catch the serialized form:
+`Order` derives `Serialize` / `Deserialize`, and the ten keys are now one `delta_neutral` key,
+`null` or an object. Its `short_sale` is `"No"`, `"SlotUnset"`, `"Broker"`,
+`{"ThirdParty":{"designated_location":"XYZ"}}` or `{"Unknown":{..}}`. 5.x `Order` JSON as a
+whole already doesn't load (§46, §47).
