@@ -397,5 +397,15 @@ close (17:58-18:05 ET), paper Gateway, server 226; the first two runs AAPL with 
   → 10299 "Expected what to show is AGGTRADES".
 - The reply is finite and one frame here, which is why `historical_ticks` returns a `Vec`; the
   crate still reads frames until `is_done`, so a reply TWS split would be returned whole.
+- Anchors (*live 2026-11-29 03:53Z (Saturday 22:53 ET), paper Gateway, server 226; #1374*),
+  AAPL trades of 2026-11-25 (UTC, RTH), 1000 asked:
+  - Neither a start nor an end → 10187 "Failed to request historical ticks:2 out of
+    startTime/endTime/timeLength parameters have to be specified".
+  - Start 15:00:00 alone → 1011 ticks, 15:00:00 to 15:00:16.
+  - Start 15:00:00 with an end of 15:00:02, or of 16:00:00 → the same 1011 ticks.
+  - Start 15:00:02 with end 15:00:00 (end before start) → answered from 15:00:02.
+  - So TWS ignores the end when a start is given, which is why `HistoricalTicksBuilder` takes
+    exactly one anchor.
 - **Not probed:** whether the 1000 cap depends on the account or its market data subscriptions
-  (one paper account); a reply of more than one frame, which was not seen; non-US stocks.
+  (one paper account); a reply of more than one frame, which was not seen; non-US stocks; both
+  anchors with bid/ask or midpoint ticks.

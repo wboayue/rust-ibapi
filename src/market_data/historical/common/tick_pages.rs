@@ -19,7 +19,7 @@ use crate::Error;
 
 /// The ticks asked for per page: the most TWS serves. A request for more is rejected with 10187
 /// (paper, 2026-11), and smaller pages return the same ticks in more requests.
-pub(crate) const TICKS_PER_PAGE: i32 = 1000;
+pub(crate) const MAX_TICKS_PER_REQUEST: i32 = 1000;
 
 /// A historical tick type, as [`TickPages`] pages it.
 pub(crate) trait PagedTick {

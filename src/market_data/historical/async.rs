@@ -10,7 +10,7 @@ use crate::contracts::Contract;
 use crate::subscriptions::r#async::Subscription;
 use crate::{Client, Error};
 
-use super::common::tick_pages::{PagedTick, TickPages, TICKS_PER_PAGE};
+use super::common::tick_pages::{PagedTick, TickPages, MAX_TICKS_PER_REQUEST};
 use super::common::{self, encoders};
 use super::{
     BarRequest, BarSize, Duration, HeadTimestampRequest, HistogramEntry, HistogramRequest, HistoricalData, HistoricalDataFrame, PagingStop, Schedule,
@@ -159,12 +159,14 @@ impl Client {
     /// [`HistoricalTicksBuilder::last`](super::HistoricalTicksBuilder::last) /
     /// `.mid_point()` / `.bid_ask(IgnoreSize)`. Use
     /// [`HistoricalTicksBuilder::starting`](super::HistoricalTicksBuilder::starting) /
-    /// `.ending()` to anchor the query (at least one is required per IBKR). The
-    /// terminal sends the request and returns the complete reply as a `Vec`.
+    /// `.ending()` to anchor the query: TWS takes exactly one, and the terminals
+    /// exist only once it is set. The terminal sends the request and returns the
+    /// complete reply as a `Vec`; `.count(n)` sets how many ticks it asks for
+    /// (default 1000, the most TWS serves). To fetch every tick in a range, use
+    /// `.between(start, end)` or `.latest(limit, end)`, which page.
     ///
     /// # Arguments
     /// * `contract` - [Contract] object that is subject of query
-    /// * `number_of_ticks` - Number of distinct data points. Max currently 1000 per request.
     ///
     /// # Examples
     ///
@@ -180,8 +182,9 @@ impl Client {
     ///
     ///     // Trade ticks anchored at a start date:
     ///     let trades = client
-    ///         .historical_ticks(&contract, 100)
+    ///         .historical_ticks(&contract)
     ///         .starting(datetime!(2023-04-15 0:00 UTC))
+    ///         .count(100)
     ///         .last()
     ///         .await
     ///         .expect("historical ticks request failed");
@@ -192,15 +195,16 @@ impl Client {
     ///
     ///     // Bid/ask ticks anchored at an end date, skipping size-only updates:
     ///     let _quotes = client
-    ///         .historical_ticks(&contract, 100)
+    ///         .historical_ticks(&contract)
     ///         .ending(datetime!(2023-04-15 0:00 UTC))
+    ///         .count(100)
     ///         .bid_ask(IgnoreSize::Yes)
     ///         .await
     ///         .expect("historical ticks request failed");
     /// }
     /// ```
-    pub fn historical_ticks<'a>(&'a self, contract: &'a Contract, number_of_ticks: i32) -> super::HistoricalTicksBuilder<'a, Self> {
-        super::HistoricalTicksBuilder::new(self, contract, number_of_ticks)
+    pub fn historical_ticks<'a>(&'a self, contract: &'a Contract) -> super::HistoricalTicksBuilder<'a, Self> {
+        super::HistoricalTicksBuilder::new(self, contract)
     }
 
     /// Requests data histogram of specified contract.
@@ -376,7 +380,7 @@ pub(crate) async fn historical_ticks_between<T: TickDecoder<T> + PagedTick + Sen
             contract,
             None,
             Some(pages.request_end()),
-            TICKS_PER_PAGE,
+            MAX_TICKS_PER_REQUEST,
             trading_hours,
             ignore_size,
         )

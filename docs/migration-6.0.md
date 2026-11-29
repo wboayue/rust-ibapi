@@ -1038,7 +1038,7 @@ for trade in trades.iter_data() {
 }
 let quotes = client.tick_by_tick(&contract, 0).bid_ask(IgnoreSize::No)?;
 // quote.bid_price, quote.ask_size, quote.bid_ask_attribute
-let history = client.historical_ticks(&contract, 100).trade()?;
+let history = client.historical_ticks(&contract, 100).ending(end).trade()?;
 // tick.timestamp, tick.tick_attribute_last, tick.size.unwrap_or(0.0)
 
 // 6.0
@@ -1051,11 +1051,11 @@ for trade in trades.iter_data() {
 }
 let quotes = client.tick_by_tick(&contract, 0).bid_ask(IgnoreSize::No)?;
 // quote.price_bid, quote.size_ask, quote.attributes
-let history = client.historical_ticks(&contract, 100).last()?;
+let history = client.historical_ticks(&contract).ending(end).count(100).last()?; // §59
 // tick.time, tick.attributes, tick.size
 ```
 
-(`client` is a connected `Client`, `contract` a `Contract`.)
+(`client` is a connected `Client`, `contract` a `Contract`, `end` an `OffsetDateTime`.)
 
 The compiler finds every use of a removed type, a renamed field or `trade()`, and every
 historical size used as an `Option` or read from a midpoint. It does not catch three runtime changes:
@@ -1850,19 +1850,22 @@ iterate.
 | `HistoricalTicksBuilder::bid_ask(..)` | `TickSubscription<TickBidAsk>` | `Vec<TickBidAsk>` |
 | `TickSubscription`, `TickSubscriptionIter`, `TickSubscriptionOwnedIter`, `TickSubscriptionTryIter`, `TickSubscriptionTimeoutIter`, `TickDecoder` | public | removed |
 | `Client::cancel_historical_ticks(request_id)` | public | removed |
+| `Client::historical_ticks(contract, number_of_ticks)` | count required | `historical_ticks(contract)`; `.count(n)` after the anchor, default 1000 |
+| `HistoricalTicksBuilder::starting` / `ending` | either, both or neither | exactly one, before any terminal |
 
 ```rust,ignore
-// client: ibapi::client::blocking::Client (the async terminals add `.await`), contract: Contract
+// client: ibapi::client::blocking::Client (the async terminals add `.await`), contract: Contract,
+// end: OffsetDateTime
 
 // 5.x
-let ticks = client.historical_ticks(&contract, 100).trade()?;
+let ticks = client.historical_ticks(&contract, 100).ending(end).trade()?;
 for tick in ticks.iter_data() {
     let tick = tick?; // a TWS rejection or a dropped connection surfaced here
     println!("{tick:?}");
 }
 
 // 6.0
-let ticks = client.historical_ticks(&contract, 100).last()?; // ... and surfaces here now
+let ticks = client.historical_ticks(&contract).ending(end).count(100).last()?; // ... and surfaces here now
 for tick in &ticks {
     println!("{tick:?}");
 }
@@ -1878,6 +1881,16 @@ subscription. What it does not show:
 - **Notices are not delivered.** The informational notices TWS sends with the reply (2188) are
   skipped, as `fetch()` skips them; they were `SubscriptionItem::Notice` items before.
 - **The request is resent after a connection reset**, as the crate's other one-shots are.
+- **The count follows the anchor.** `historical_ticks` takes only the contract. `.count(n)`
+  comes after `starting` or `ending`, and defaults to 1000, the most TWS serves. A count outside
+  1 to 1000 now fails the terminal with `Error::Validation` and nothing is sent, where TWS
+  rejected it before (321 for 0, 10187 above 1000). The new paging
+  entry points, `between(start, end)` and `latest(limit, end)`, take no count: they page in
+  1000-tick requests.
+- **Exactly one anchor.** TWS rejects a request with neither a start nor an end (10187), and
+  given both it ignores the end and answers from the start (live: 2026-11-28). The terminals now
+  exist only after `starting` or `ending`, which can't both be called, so the compiler flags
+  both mistakes.
 - **There is no handle to cancel.** The blocking terminal returns when the reply is complete
   and cannot be cancelled from another thread; a `one_shot_timeout` bounds it and cancels the
   request at TWS. Dropping the async terminal's future before the reply is complete cancels

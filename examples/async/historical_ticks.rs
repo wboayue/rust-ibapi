@@ -38,7 +38,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Example 1: Get last 100 trades
     println!("=== Historical Trades (last 100) ===");
-    let ticks = client.historical_ticks(&contract, 100).last().await?;
+    let now = OffsetDateTime::now_utc();
+    let ticks = client.historical_ticks(&contract).ending(now).count(100).last().await?;
 
     let mut trade_count = 0;
     for tick in &ticks {
@@ -61,14 +62,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Example 2: Get trades from specific time period
     println!("\n=== Historical Trades (time range) ===");
     let end_time = OffsetDateTime::now_utc();
-    let start_time = end_time - Duration::minutes(30); // Last 30 minutes
+    let start_time = end_time - Duration::minutes(2); // Last 2 minutes
 
-    let ticks = client
-        .historical_ticks(&contract, 0) // 0 = get all ticks in range
-        .starting(start_time)
-        .ending(end_time)
-        .last()
-        .await?;
+    // `between` pages until it has every tick in the range. A long range on a busy contract
+    // takes many back-to-back requests, so this can take a while.
+    let result = client.historical_ticks(&contract).between(start_time, end_time).last().await?;
+    println!("Paging stopped: {:?}, complete from {:?}", result.stop, result.from);
+    let ticks = result.ticks;
 
     let mut period_trades = 0;
     let mut total_volume = 0.0;
@@ -95,7 +95,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Example 3: Get historical bid/ask quotes
     println!("\n=== Historical Bid/Ask Quotes ===");
-    let ticks = client.historical_ticks(&contract, 50).bid_ask(IgnoreSize::No).await?;
+    let ticks = client.historical_ticks(&contract).ending(now).count(50).bid_ask(IgnoreSize::No).await?;
 
     let mut quote_count = 0;
     let mut total_spread = 0.0;
@@ -126,7 +126,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Example 4: Get historical midpoint data
     println!("\n=== Historical Midpoint Data ===");
-    let ticks = client.historical_ticks(&contract, 30).mid_point().await?;
+    let ticks = client.historical_ticks(&contract).ending(now).count(30).mid_point().await?;
 
     let mut midpoint_count = 0;
     for tick in &ticks {

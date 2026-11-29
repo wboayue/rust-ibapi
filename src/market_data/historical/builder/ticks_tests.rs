@@ -5,7 +5,8 @@
 mod sync_tests {
     use time::macros::datetime;
 
-    use crate::common::test_utils::helpers::{assert_request, create_blocking_test_client_with_version, TEST_REQ_ID_FIRST};
+    use crate::builder::ValidationError;
+    use crate::common::test_utils::helpers::{assert_request, create_blocking_test_client_with_version, request_message_count, TEST_REQ_ID_FIRST};
     use crate::contracts::Contract;
     use crate::market_data::historical::WhatToShow;
     use crate::market_data::{IgnoreSize, TradingHours};
@@ -18,7 +19,7 @@ mod sync_tests {
         let contract = Contract::stock("AAPL").build();
         let start = datetime!(2026-04-15 9:30:00 UTC);
 
-        let result = client.historical_ticks(&contract, 100).starting(start).last();
+        let result = client.historical_ticks(&contract).starting(start).count(100).last();
         assert!(matches!(result, Err(crate::Error::UnexpectedEndOfStream)), "{result:?}");
 
         assert_request(
@@ -41,9 +42,10 @@ mod sync_tests {
         let end = datetime!(2026-04-15 16:00:00 UTC);
 
         let result = client
-            .historical_ticks(&contract, 50)
+            .historical_ticks(&contract)
             .ending(end)
             .trading_hours(TradingHours::Extended)
+            .count(50)
             .mid_point();
         assert!(matches!(result, Err(crate::Error::UnexpectedEndOfStream)), "{result:?}");
 
@@ -66,7 +68,7 @@ mod sync_tests {
         let contract = Contract::stock("AAPL").build();
         let start = datetime!(2026-04-15 9:30:00 UTC);
 
-        let result = client.historical_ticks(&contract, 25).starting(start).bid_ask(IgnoreSize::Yes);
+        let result = client.historical_ticks(&contract).starting(start).count(25).bid_ask(IgnoreSize::Yes);
         assert!(matches!(result, Err(crate::Error::UnexpectedEndOfStream)), "{result:?}");
 
         assert_request(
@@ -87,8 +89,34 @@ mod sync_tests {
     fn bid_ask_terminal_passes_ignore_size_no() {
         let (client, bus) = create_blocking_test_client_with_version(server_versions::HISTORICAL_TICKS);
         let contract = Contract::stock("AAPL").build();
+        let end = datetime!(2026-04-15 16:00:00 UTC);
 
-        let result = client.historical_ticks(&contract, 10).bid_ask(IgnoreSize::No);
+        let result = client.historical_ticks(&contract).ending(end).bid_ask(IgnoreSize::No);
+        assert!(matches!(result, Err(crate::Error::UnexpectedEndOfStream)), "{result:?}");
+
+        // No `count`: a single request asks for 1000 ticks
+        assert_request(
+            &bus,
+            0,
+            &historical_ticks_request()
+                .request_id(TEST_REQ_ID_FIRST)
+                .contract(&contract)
+                .end(Some(end))
+                .number_of_ticks(1000)
+                .what_to_show(WhatToShow::BidAsk)
+                .use_rth(true)
+                .ignore_size(false),
+        );
+    }
+
+    /// No `count`: a single request asks for 1000 ticks.
+    #[test]
+    fn default_count_is_a_thousand() {
+        let (client, bus) = create_blocking_test_client_with_version(server_versions::HISTORICAL_TICKS);
+        let contract = Contract::stock("AAPL").build();
+        let end = datetime!(2026-04-15 16:00:00 UTC);
+
+        let result = client.historical_ticks(&contract).ending(end).last();
         assert!(matches!(result, Err(crate::Error::UnexpectedEndOfStream)), "{result:?}");
 
         assert_request(
@@ -97,11 +125,39 @@ mod sync_tests {
             &historical_ticks_request()
                 .request_id(TEST_REQ_ID_FIRST)
                 .contract(&contract)
-                .number_of_ticks(10)
-                .what_to_show(WhatToShow::BidAsk)
-                .use_rth(true)
-                .ignore_size(false),
+                .end(Some(end))
+                .number_of_ticks(1000)
+                .what_to_show(WhatToShow::Trades)
+                .use_rth(true),
         );
+    }
+
+    /// TWS rejects 0 ticks (321) and more than 1000 (10187), so the terminal fails first and
+    /// sends nothing.
+    #[test]
+    fn count_outside_one_to_a_thousand_is_rejected_before_sending() {
+        for count in [0, -1, 1001] {
+            let (client, bus) = create_blocking_test_client_with_version(server_versions::HISTORICAL_TICKS);
+            let contract = Contract::stock("AAPL").build();
+
+            let result = client
+                .historical_ticks(&contract)
+                .ending(datetime!(2026-04-15 16:00:00 UTC))
+                .count(count)
+                .last();
+
+            assert!(
+                matches!(
+                    result,
+                    Err(crate::Error::Validation(ValidationError::InvalidField {
+                        field: "HistoricalTicksBuilder::count",
+                        ..
+                    }))
+                ),
+                "count {count}: {result:?}"
+            );
+            assert_eq!(request_message_count(&bus), 0, "count {count}");
+        }
     }
 }
 
@@ -109,7 +165,8 @@ mod sync_tests {
 mod async_tests {
     use time::macros::datetime;
 
-    use crate::common::test_utils::helpers::{assert_request, create_test_client_with_version, TEST_REQ_ID_FIRST};
+    use crate::builder::ValidationError;
+    use crate::common::test_utils::helpers::{assert_request, create_test_client_with_version, request_message_count, TEST_REQ_ID_FIRST};
     use crate::contracts::Contract;
     use crate::market_data::historical::WhatToShow;
     use crate::market_data::{IgnoreSize, TradingHours};
@@ -122,7 +179,7 @@ mod async_tests {
         let contract = Contract::stock("AAPL").build();
         let start = datetime!(2026-04-15 9:30:00 UTC);
 
-        let result = client.historical_ticks(&contract, 100).starting(start).last().await;
+        let result = client.historical_ticks(&contract).starting(start).count(100).last().await;
         assert!(matches!(result, Err(crate::Error::UnexpectedEndOfStream)), "{result:?}");
 
         assert_request(
@@ -145,9 +202,10 @@ mod async_tests {
         let end = datetime!(2026-04-15 16:00:00 UTC);
 
         let result = client
-            .historical_ticks(&contract, 50)
+            .historical_ticks(&contract)
             .ending(end)
             .trading_hours(TradingHours::Extended)
+            .count(50)
             .mid_point()
             .await;
         assert!(matches!(result, Err(crate::Error::UnexpectedEndOfStream)), "{result:?}");
@@ -171,7 +229,12 @@ mod async_tests {
         let contract = Contract::stock("AAPL").build();
         let start = datetime!(2026-04-15 9:30:00 UTC);
 
-        let result = client.historical_ticks(&contract, 25).starting(start).bid_ask(IgnoreSize::Yes).await;
+        let result = client
+            .historical_ticks(&contract)
+            .starting(start)
+            .count(25)
+            .bid_ask(IgnoreSize::Yes)
+            .await;
         assert!(matches!(result, Err(crate::Error::UnexpectedEndOfStream)), "{result:?}");
 
         assert_request(
@@ -186,6 +249,58 @@ mod async_tests {
                 .use_rth(true)
                 .ignore_size(true),
         );
+    }
+
+    /// No `count`: a single request asks for 1000 ticks.
+    #[tokio::test]
+    async fn default_count_is_a_thousand() {
+        let (client, bus) = create_test_client_with_version(server_versions::HISTORICAL_TICKS);
+        let contract = Contract::stock("AAPL").build();
+        let end = datetime!(2026-04-15 16:00:00 UTC);
+
+        let result = client.historical_ticks(&contract).ending(end).last().await;
+        assert!(matches!(result, Err(crate::Error::UnexpectedEndOfStream)), "{result:?}");
+
+        assert_request(
+            &bus,
+            0,
+            &historical_ticks_request()
+                .request_id(TEST_REQ_ID_FIRST)
+                .contract(&contract)
+                .end(Some(end))
+                .number_of_ticks(1000)
+                .what_to_show(WhatToShow::Trades)
+                .use_rth(true),
+        );
+    }
+
+    /// TWS rejects 0 ticks (321) and more than 1000 (10187), so the terminal fails first and
+    /// sends nothing.
+    #[tokio::test]
+    async fn count_outside_one_to_a_thousand_is_rejected_before_sending() {
+        for count in [0, -1, 1001] {
+            let (client, bus) = create_test_client_with_version(server_versions::HISTORICAL_TICKS);
+            let contract = Contract::stock("AAPL").build();
+
+            let result = client
+                .historical_ticks(&contract)
+                .starting(datetime!(2026-04-15 9:30:00 UTC))
+                .count(count)
+                .mid_point()
+                .await;
+
+            assert!(
+                matches!(
+                    result,
+                    Err(crate::Error::Validation(ValidationError::InvalidField {
+                        field: "HistoricalTicksBuilder::count",
+                        ..
+                    }))
+                ),
+                "count {count}: {result:?}"
+            );
+            assert_eq!(request_message_count(&bus), 0, "count {count}");
+        }
     }
 }
 
@@ -265,7 +380,7 @@ mod sync_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(START, END)
             .trading_hours(TradingHours::Extended)
             .last()
@@ -291,7 +406,7 @@ mod sync_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(START, END)
             .trading_hours(TradingHours::Extended)
             .last()
@@ -309,8 +424,7 @@ mod sync_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            // The tick count is not used: every page asks for 1000
-            .historical_ticks(&contract, 10)
+            .historical_ticks(&contract)
             .between(START, END)
             .trading_hours(TradingHours::Extended)
             .last()
@@ -328,7 +442,7 @@ mod sync_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(START, END)
             .trading_hours(TradingHours::Extended)
             .last()
@@ -350,7 +464,7 @@ mod sync_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let error = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(START, END)
             .trading_hours(TradingHours::Extended)
             .last()
@@ -375,7 +489,7 @@ mod sync_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let error = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(START, END)
             .trading_hours(TradingHours::Extended)
             .last()
@@ -395,7 +509,7 @@ mod sync_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(START, END)
             .trading_hours(TradingHours::Extended)
             .last()
@@ -418,7 +532,7 @@ mod sync_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let error = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(START, END)
             .trading_hours(TradingHours::Extended)
             .last()
@@ -458,7 +572,7 @@ mod sync_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(START, END)
             .limit(2)
             .trading_hours(TradingHours::Extended)
@@ -477,7 +591,7 @@ mod sync_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(datetime!(2026-11-13 14:28:00 UTC), END)
             .limit(1000)
             .trading_hours(TradingHours::Extended)
@@ -500,7 +614,7 @@ mod sync_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let error = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(START, END)
             .limit(10)
             .trading_hours(TradingHours::Extended)
@@ -519,7 +633,7 @@ mod sync_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .latest(3, END)
             .trading_hours(TradingHours::Extended)
             .last()
@@ -537,7 +651,7 @@ mod sync_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .latest(10, END)
             .trading_hours(TradingHours::Extended)
             .last()
@@ -562,7 +676,7 @@ mod sync_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let error = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .latest(10, END)
             .trading_hours(TradingHours::Extended)
             .last()
@@ -579,7 +693,7 @@ mod sync_between_tests {
         let (client, bus) = create_blocking_test_client_with_version(server_versions::HISTORICAL_TICKS);
         let contract = Contract::stock("AAPL").build();
 
-        let result = client.historical_ticks(&contract, 1000).latest(0, END).last().expect("latest failed");
+        let result = client.historical_ticks(&contract).latest(0, END).last().expect("latest failed");
 
         assert!(result.ticks.is_empty());
         assert_eq!(result.from, None);
@@ -594,7 +708,7 @@ mod sync_between_tests {
         let time = datetime!(2026-11-13 14:30 UTC);
 
         let error = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(time, time)
             .mid_point()
             .expect_err("end == start was accepted");
@@ -686,7 +800,7 @@ mod async_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(datetime!(2026-11-13 14:26:44 UTC), datetime!(2026-11-13 14:29:59.5 UTC))
             .bid_ask(IgnoreSize::Yes)
             .await
@@ -735,7 +849,7 @@ mod async_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(START, END)
             .mid_point()
             .await
@@ -753,8 +867,7 @@ mod async_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            // The tick count is not used: every page asks for 1000
-            .historical_ticks(&contract, 10)
+            .historical_ticks(&contract)
             .between(START, END)
             .mid_point()
             .await
@@ -772,7 +885,7 @@ mod async_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(START, END)
             .mid_point()
             .await
@@ -794,7 +907,7 @@ mod async_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let error = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(START, END)
             .mid_point()
             .await
@@ -819,7 +932,7 @@ mod async_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let error = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(START, END)
             .mid_point()
             .await
@@ -839,7 +952,7 @@ mod async_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(START, END)
             .mid_point()
             .await
@@ -862,7 +975,7 @@ mod async_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let error = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(START, END)
             .mid_point()
             .await
@@ -896,7 +1009,7 @@ mod async_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(START, END)
             .limit(1)
             .mid_point()
@@ -915,7 +1028,7 @@ mod async_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(datetime!(2026-11-23 09:16:59 UTC), END)
             .limit(1000)
             .mid_point()
@@ -938,7 +1051,7 @@ mod async_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let error = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(START, END)
             .limit(10)
             .mid_point()
@@ -957,7 +1070,7 @@ mod async_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .latest(3, END)
             .mid_point()
             .await
@@ -976,7 +1089,7 @@ mod async_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .latest(10, END)
             .mid_point()
             .await
@@ -1001,7 +1114,7 @@ mod async_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let error = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .latest(10, END)
             .mid_point()
             .await
@@ -1019,7 +1132,7 @@ mod async_between_tests {
         let contract = Contract::stock("AAPL").build();
 
         let result = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .latest(0, END)
             .mid_point()
             .await
@@ -1038,7 +1151,7 @@ mod async_between_tests {
         let time = datetime!(2026-11-13 14:30 UTC);
 
         let error = client
-            .historical_ticks(&contract, 1000)
+            .historical_ticks(&contract)
             .between(time, time)
             .mid_point()
             .await

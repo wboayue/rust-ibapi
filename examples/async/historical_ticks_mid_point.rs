@@ -38,11 +38,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The first ticks after a start three days back: IBKR keeps limited tick
     // history, and three days back always reaches an open forex session.
     let start = OffsetDateTime::now_utc() - Duration::days(3);
-    let number_of_ticks = 1000; // Max 1000 ticks per request
     let trading_hours = TradingHours::Extended; // Include all hours for forex
 
     let ticks = client
-        .historical_ticks(&contract, number_of_ticks)
+        .historical_ticks(&contract)
         .starting(start)
         .trading_hours(trading_hours)
         .mid_point()
@@ -101,8 +100,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let contract2 = Contract::stock("AAPL").build();
 
     let recent_ticks = client
-        .historical_ticks(&contract2, 100)
+        .historical_ticks(&contract2)
         .ending(OffsetDateTime::now_utc())
+        .count(100)
         .mid_point()
         .await?;
 

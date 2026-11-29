@@ -44,8 +44,9 @@ fn main() {
     let contract = Contract::stock(stock_symbol.as_str()).build();
 
     let ticks = client
-        .historical_ticks(&contract, *number_of_ticks)
+        .historical_ticks(&contract)
         .starting(interval_start)
+        .count(*number_of_ticks)
         .mid_point()
         .expect("historical data request failed");
 

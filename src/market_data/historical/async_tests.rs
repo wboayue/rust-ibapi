@@ -1073,7 +1073,12 @@ async fn fetch_last(responses: Vec<crate::messages::ResponseMessage>) -> (Result
 async fn fetch_last_at(server_version: i32, responses: Vec<crate::messages::ResponseMessage>) -> (Result<Vec<TickLast>, Error>, Arc<MessageBusStub>) {
     let bus = Arc::new(MessageBusStub::with_ordered_responses(responses));
     let client = Client::stubbed(bus.clone(), server_version);
-    let result = client.historical_ticks(&test_contract(), 10).last().await;
+    let result = client
+        .historical_ticks(&test_contract())
+        .ending(datetime!(2023-04-01 16:00 UTC))
+        .count(10)
+        .last()
+        .await;
     (result, bus)
 }
 
@@ -1088,13 +1093,12 @@ async fn historical_ticks_last() {
 
     let contract = test_contract();
     let start = datetime!(2023-04-01 09:30:00 UTC);
-    let end = datetime!(2023-04-01 16:00:00 UTC);
 
     let ticks = client
-        .historical_ticks(&contract, 10)
+        .historical_ticks(&contract)
         .starting(start)
-        .ending(end)
         .trading_hours(TradingHours::Regular)
+        .count(10)
         .last()
         .await
         .expect("historical ticks request failed");
@@ -1110,7 +1114,6 @@ async fn historical_ticks_last() {
             .request_id(TEST_REQ_ID_FIRST)
             .contract(&contract)
             .start(Some(start))
-            .end(Some(end))
             .number_of_ticks(10)
             .what_to_show(WhatToShow::Trades)
             .use_rth(true),
@@ -1133,8 +1136,9 @@ async fn historical_ticks_mid_point() {
     let end = datetime!(2023-04-01 16:00:00 UTC);
 
     let ticks = client
-        .historical_ticks(&contract, 10)
+        .historical_ticks(&contract)
         .ending(end)
+        .count(10)
         .mid_point()
         .await
         .expect("historical ticks request failed");
@@ -1169,8 +1173,9 @@ async fn historical_ticks_bid_ask() {
     let start = datetime!(2023-04-01 09:30:00 UTC);
 
     let ticks = client
-        .historical_ticks(&contract, 10)
+        .historical_ticks(&contract)
         .starting(start)
+        .count(10)
         .bid_ask(IgnoreSize::Yes)
         .await
         .expect("historical ticks request failed");
@@ -1279,7 +1284,9 @@ async fn historical_ticks_retries_a_connection_reset() {
     let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
 
     let ticks = client
-        .historical_ticks(&test_contract(), 10)
+        .historical_ticks(&test_contract())
+        .ending(datetime!(2023-04-01 16:00 UTC))
+        .count(10)
         .last()
         .await
         .expect("the reset must be retried, not surfaced");
@@ -1304,7 +1311,12 @@ async fn historical_ticks_last_answered_with_midpoints_fails() {
     let bus = Arc::new(MessageBusStub::with_ordered_responses(vec![midpoints]).keeping_channels_open());
     let client = Client::stubbed(bus.clone(), server_versions::CANCEL_CONTRACT_DATA).with_one_shot_timeout(std::time::Duration::from_secs(5));
 
-    let result = client.historical_ticks(&Contract::stock("MSFT").build(), 10).last().await;
+    let result = client
+        .historical_ticks(&Contract::stock("MSFT").build())
+        .ending(datetime!(2023-04-01 16:00 UTC))
+        .count(10)
+        .last()
+        .await;
 
     assert!(
         matches!(
@@ -1330,7 +1342,12 @@ async fn historical_ticks_one_shot_timeout_cancels_between_frames() {
     let bus = Arc::new(MessageBusStub::with_ordered_responses(vec![last_frame(1.0, false)]).keeping_channels_open());
     let client = Client::stubbed(bus.clone(), server_versions::CANCEL_CONTRACT_DATA).with_one_shot_timeout(std::time::Duration::from_millis(20));
 
-    let result = client.historical_ticks(&test_contract(), 10).last().await;
+    let result = client
+        .historical_ticks(&test_contract())
+        .ending(datetime!(2023-04-01 16:00 UTC))
+        .count(10)
+        .last()
+        .await;
 
     assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
     assert_eq!(tick_requests_and_cancels(&bus).await, (1, 1));
@@ -1343,7 +1360,11 @@ async fn historical_ticks_dropped_future_cancels() {
     let client = Client::stubbed(bus.clone(), server_versions::CANCEL_CONTRACT_DATA);
 
     let contract = test_contract();
-    let request = client.historical_ticks(&contract, 10).last();
+    let request = client
+        .historical_ticks(&contract)
+        .ending(datetime!(2023-04-01 16:00 UTC))
+        .count(10)
+        .last();
     let elapsed = tokio::time::timeout(tokio::time::Duration::from_millis(20), request).await;
 
     assert!(elapsed.is_err(), "the stub never answers");
