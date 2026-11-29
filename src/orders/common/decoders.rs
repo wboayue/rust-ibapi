@@ -2,9 +2,9 @@ use crate::messages::ResponseMessage;
 use crate::orders::conditions::TriggerMethod;
 use crate::orders::order_type::is_unset_order_type;
 use crate::orders::{
-    Action, AdjustableTrailingUnit, Execution, ExecutionSide, Liquidity, OcaType, OptionExerciseType, Order, OrderAllocation, OrderComboLeg,
-    OrderCondition, OrderOpenClose, OrderOrigin, OrderState, OrderType, ReferencePriceType, Rule80A, ShortSaleSlot, TimeInForce, VolatilityType,
-    WhatIfType,
+    Action, AdjustableTrailingUnit, DeltaNeutralHedge, Execution, ExecutionSide, HedgeShortSale, Liquidity, OcaType, OptionExerciseType, Order,
+    OrderAllocation, OrderComboLeg, OrderCondition, OrderOpenClose, OrderOrigin, OrderState, OrderType, ReferencePriceType, Rule80A, ShortSaleSlot,
+    TimeInForce, VolatilityType, WhatIfType,
 };
 use crate::orders::{CommissionAndFeesReport, ExecutionData, OrderBound, OrderData, OrderStatus};
 use crate::proto;
@@ -15,7 +15,7 @@ use crate::proto::decoders::{
 use crate::Error;
 
 /// An order-type field as TWS sends it. Absent, empty and `"None"` in any case (how TWS
-/// echoes an unset `adjusted_order_type` or `delta_neutral_order_type`; `docs/wire-facts/orders.md`)
+/// echoes an unset adjusted or delta-neutral hedge order type; `docs/wire-facts/orders.md`)
 /// are `None`; a code this version does not list is `Some(OrderType::Unknown(code))`.
 fn parse_order_type(opt: Option<&str>, field: &'static str) -> Result<Option<OrderType>, Error> {
     parse_optional(opt.filter(|code| !is_unset_order_type(code)), field)
@@ -138,8 +138,33 @@ fn decode_order_combo_legs(contract: &proto::Contract) -> Vec<OrderComboLeg> {
 // Linted for the first time after leaving proto/'s blanket allow; struct-literal rewrite
 // tracked in #1084.
 #[allow(clippy::field_reassign_with_default)]
+/// The hedge order type decides whether the order has a hedge: TWS drops every other hedge
+/// field when no hedge order type is set (`docs/wire-facts/orders.md`).
+fn decode_delta_neutral_hedge(proto: &proto::Order) -> Result<Option<DeltaNeutralHedge>, Error> {
+    let Some(order_type) = parse_order_type(proto.delta_neutral_order_type.as_deref(), "delta_neutral_order_type")? else {
+        return Ok(None);
+    };
+    Ok(Some(DeltaNeutralHedge {
+        order_type,
+        aux_price: optional_f64(proto.delta_neutral_aux_price),
+        con_id: proto.delta_neutral_con_id.unwrap_or_default(),
+        settling_firm: s(&proto.delta_neutral_settling_firm),
+        clearing_account: s(&proto.delta_neutral_clearing_account),
+        clearing_intent: s(&proto.delta_neutral_clearing_intent),
+        open_close: parse_optional::<OrderOpenClose>(proto.delta_neutral_open_close.as_deref(), "delta_neutral_open_close")?,
+        short_sale: HedgeShortSale::from_wire(
+            proto.delta_neutral_short_sale.unwrap_or_default(),
+            ShortSaleSlot::from(proto.delta_neutral_short_sale_slot.unwrap_or_default()),
+            s(&proto.delta_neutral_designated_location),
+        ),
+    }))
+}
+
 pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
-    let mut order = Order::default();
+    let mut order = Order {
+        delta_neutral: decode_delta_neutral_hedge(proto)?,
+        ..Order::default()
+    };
 
     order.client_id = proto.client_id.unwrap_or_default();
     order.order_id = proto.order_id.unwrap_or_default();
@@ -200,13 +225,7 @@ pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     order.volatility_type = proto.volatility_type.map(VolatilityType::from);
     order.continuous_update = proto.continuous_update.unwrap_or_default();
     order.reference_price_type = proto.reference_price_type.map(ReferencePriceType::from);
-    order.delta_neutral_order_type = parse_order_type(proto.delta_neutral_order_type.as_deref(), "delta_neutral_order_type")?;
-    order.delta_neutral_aux_price = optional_f64(proto.delta_neutral_aux_price);
-    order.delta_neutral_con_id = proto.delta_neutral_con_id.unwrap_or_default();
-    order.delta_neutral_open_close = parse_optional::<OrderOpenClose>(proto.delta_neutral_open_close.as_deref(), "delta_neutral_open_close")?;
-    order.delta_neutral_short_sale = proto.delta_neutral_short_sale.unwrap_or_default();
-    order.delta_neutral_short_sale_slot = ShortSaleSlot::from(proto.delta_neutral_short_sale_slot.unwrap_or_default());
-    order.delta_neutral_designated_location = s(&proto.delta_neutral_designated_location);
+    // delta_neutral is decoded in the initializer above
 
     // scale orders
     order.scale_init_level_size = proto.scale_init_level_size;
@@ -250,9 +269,6 @@ pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     order.short_sale_slot = ShortSaleSlot::from(proto.short_sale_slot.unwrap_or_default());
     order.designated_location = s(&proto.designated_location);
     order.exempt_code = proto.exempt_code.unwrap_or(-1);
-    order.delta_neutral_settling_firm = s(&proto.delta_neutral_settling_firm);
-    order.delta_neutral_clearing_account = s(&proto.delta_neutral_clearing_account);
-    order.delta_neutral_clearing_intent = s(&proto.delta_neutral_clearing_intent);
 
     // SMART routing
     order.discretionary_amt = proto.discretionary_amt.unwrap_or_default();

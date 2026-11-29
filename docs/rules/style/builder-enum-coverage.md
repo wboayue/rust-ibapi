@@ -38,13 +38,14 @@ sed -n '/^pub struct Order {/,/^}/p' src/orders/mod.rs \
   | grep -vE ': (Option<)?(String|Vec)' | sed 's/^    pub //'
 ```
 
-That prints fifteen rows; drop `soft_dollar_tier` (a struct). Look each field up in
+That prints sixteen rows; drop the two structs, `soft_dollar_tier` and `delta_neutral` (a
+`DeltaNeutralHedge`, set by hand on a VOL order). Look each field up in
 `grep -oE 'pub fn [a-z_0-9]+' src/orders/builder/order_builder.rs`. Five misses are not gaps.
 Three have setters named for the variants or a neighboring field: `action`
 (`.buy()` / `.sell()` / `.sell_short()` / `.sell_long()`), `tif` (`.time_in_force()` and named
 siblings), `oca_type` (`.oca_group(group, OcaType)`). Two have no builder setter at all:
-`adjusted_order_type` is written by the free function `order_builder::attach_adjustable_stop`,
-and `delta_neutral_order_type` by hand on a VOL order. The `Vec` filter also hides
+`adjusted_order_type` and `adjustable_trailing_unit` are written by the free function
+`order_builder::attach_adjustable_stop`. The `Vec` filter also hides
 `conditions: Vec<OrderCondition>`, reachable through `.condition()`.
 
 `OrderType` is both the `order_type` field's type and what `.order_type(..)` takes. Cross-check

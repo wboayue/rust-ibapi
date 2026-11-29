@@ -1,0 +1,144 @@
+//! [`DeltaNeutralHedge`]: the hedge TWS submits on full or partial execution of a VOL order,
+//! held by [`Order::delta_neutral`](crate::orders::Order::delta_neutral).
+
+use serde::{Deserialize, Serialize};
+
+use crate::orders::{OrderOpenClose, OrderType, ShortSaleSlot};
+
+/// The delta-neutral hedge of a VOL order. VOL orders only.
+///
+/// The hedge order type is what makes an order hedged: TWS drops every other hedge field
+/// when no hedge order type is set (`docs/wire-facts/orders.md`), so the rest live here,
+/// under [`order_type`](Self::order_type).
+///
+/// # Examples
+///
+/// ```
+/// use ibapi::orders::{order_builder, Action, DeltaNeutralHedge, OrderType, VolatilityType};
+///
+/// let mut order = order_builder::volatility(Action::Buy, 1.0, 20.0, VolatilityType::Annual);
+/// order.delta_neutral = Some(DeltaNeutralHedge {
+///     con_id: 265598, // the underlying the hedge trades
+///     ..DeltaNeutralHedge::new(OrderType::Market)
+/// });
+/// assert!(order.is_delta_neutral());
+/// ```
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DeltaNeutralHedge {
+    /// Order type of the hedge.
+    pub order_type: OrderType,
+    /// Aux price of the hedge, for a hedge order type that takes one, such as REL. TWS rejects
+    /// it with 321 on a hedge type that doesn't.
+    pub aux_price: Option<f64>,
+    /// Contract id of the security the hedge trades; `0` is unset.
+    pub con_id: i32,
+    /// Firm that settles the hedge. Institutions only.
+    pub settling_firm: String,
+    /// Beneficiary of the hedge.
+    pub clearing_account: String,
+    /// Where the hedge's shares are cleared. Must be specified by execution-only clients.
+    ///
+    /// Valid values are:
+    /// - `IB`
+    /// - `Away`
+    /// - `PTA` (post trade allocation)
+    pub clearing_intent: String,
+    /// Whether the hedge is an open or a close order ([`OrderOpenClose`] `"O"` / `"C"`). Used
+    /// when the hedge involves a CFD and the order is clearing away. `None` is sent as no value.
+    pub open_close: Option<OrderOpenClose>,
+    /// Whether the hedge is a short sale, and where its shares come from. Used when the hedge
+    /// involves a stock.
+    pub short_sale: HedgeShortSale,
+}
+
+impl DeltaNeutralHedge {
+    /// A hedge of `order_type` with every other field unset.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{DeltaNeutralHedge, HedgeShortSale, OrderType};
+    ///
+    /// let hedge = DeltaNeutralHedge::new(OrderType::Limit);
+    /// assert_eq!(hedge.order_type, OrderType::Limit);
+    /// assert_eq!(hedge.short_sale, HedgeShortSale::No);
+    /// ```
+    pub fn new(order_type: OrderType) -> Self {
+        DeltaNeutralHedge {
+            order_type,
+            aux_price: None,
+            con_id: 0,
+            settling_firm: String::new(),
+            clearing_account: String::new(),
+            clearing_intent: String::new(),
+            open_close: None,
+            short_sale: HedgeShortSale::No,
+        }
+    }
+}
+
+/// Whether a [`DeltaNeutralHedge`] is a short sale, and where its shares come from.
+///
+/// On the wire this is three fields: a short-sale flag, a [`ShortSaleSlot`] and a designated
+/// location. A slot only means something on a short sale, and the location only with
+/// [`ThirdParty`](Self::ThirdParty), so the variants carry exactly those combinations. TWS
+/// agrees: it clears a slot sent without the short-sale flag (`docs/wire-facts/orders.md`).
+/// On decode, a location TWS sends with any other slot is dropped.
+///
+/// TWS accepts a short-sale hedge only from an institutional account or on an away-clearing
+/// order; otherwise it rejects the order with 321.
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HedgeShortSale {
+    /// Not a short sale.
+    #[default]
+    No,
+    /// A short sale with no slot given.
+    SlotUnset,
+    /// A short sale whose shares the clearing broker holds ([`ShortSaleSlot::Broker`]).
+    Broker,
+    /// A short sale whose shares are delivered from a third party ([`ShortSaleSlot::ThirdParty`]).
+    ThirdParty {
+        /// Identifies the third party the shares come from.
+        designated_location: String,
+    },
+    /// A short sale with a slot code this version of the API does not model.
+    Unknown {
+        /// The slot's wire code.
+        slot: i32,
+        /// The designated location, as sent.
+        designated_location: String,
+    },
+}
+
+impl HedgeShortSale {
+    /// The three wire fields: short-sale flag, slot, designated location.
+    pub(crate) fn to_wire(&self) -> (bool, ShortSaleSlot, &str) {
+        match self {
+            HedgeShortSale::No => (false, ShortSaleSlot::None, ""),
+            HedgeShortSale::SlotUnset => (true, ShortSaleSlot::None, ""),
+            HedgeShortSale::Broker => (true, ShortSaleSlot::Broker, ""),
+            HedgeShortSale::ThirdParty { designated_location } => (true, ShortSaleSlot::ThirdParty, designated_location),
+            HedgeShortSale::Unknown { slot, designated_location } => (true, ShortSaleSlot::from(*slot), designated_location),
+        }
+    }
+
+    /// Reads the three wire fields. Without the short-sale flag, the slot and location are
+    /// ignored, as TWS ignores them.
+    pub(crate) fn from_wire(short_sale: bool, slot: ShortSaleSlot, designated_location: String) -> Self {
+        if !short_sale {
+            return HedgeShortSale::No;
+        }
+        match slot {
+            ShortSaleSlot::None => HedgeShortSale::SlotUnset,
+            ShortSaleSlot::Broker => HedgeShortSale::Broker,
+            ShortSaleSlot::ThirdParty => HedgeShortSale::ThirdParty { designated_location },
+            ShortSaleSlot::Unknown(slot) => HedgeShortSale::Unknown { slot, designated_location },
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "delta_neutral_tests.rs"]
+mod tests;

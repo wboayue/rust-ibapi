@@ -1,6 +1,6 @@
 use super::*;
 use crate::orders::common::decoders::decode_order;
-use crate::orders::{self, Action, OrderOpenClose, OrderType, ShortSaleSlot, TimeInForce, WhatIfType};
+use crate::orders::{self, Action, DeltaNeutralHedge, HedgeShortSale, OrderOpenClose, OrderType, ShortSaleSlot, TimeInForce, WhatIfType};
 use crate::testdata::builders::orders::{auto_open_orders_request, completed_orders_request};
 use crate::testdata::builders::RequestEncoder;
 
@@ -62,14 +62,12 @@ fn encode_order_open_close_fields() {
     for (value, expected) in cases {
         let order = Order {
             open_close: value.clone(),
-            delta_neutral_open_close: value.clone(),
             ..Default::default()
         };
 
         let proto = encode_order(&order);
 
         assert_eq!(proto.open_close.as_deref(), expected, "open_close {value:?}");
-        assert_eq!(proto.delta_neutral_open_close.as_deref(), expected, "delta_neutral_open_close {value:?}");
     }
 }
 
@@ -84,15 +82,77 @@ fn encode_order_short_sale_slots() {
     for (slot, expected) in cases {
         let order = Order {
             short_sale_slot: slot,
-            delta_neutral_short_sale_slot: slot,
             ..Default::default()
         };
 
         let proto = encode_order(&order);
 
         assert_eq!(proto.short_sale_slot, expected, "short_sale_slot {slot:?}");
-        assert_eq!(proto.delta_neutral_short_sale_slot, expected, "delta_neutral_short_sale_slot {slot:?}");
     }
+}
+
+#[test]
+fn encode_order_without_hedge_sends_no_hedge_fields() {
+    let proto = encode_order(&Order::default());
+    assert_eq!(proto.delta_neutral_order_type, None);
+    assert_eq!(proto.delta_neutral_aux_price, None);
+    assert_eq!(proto.delta_neutral_con_id, None);
+    assert_eq!(proto.delta_neutral_settling_firm, None);
+    assert_eq!(proto.delta_neutral_clearing_account, None);
+    assert_eq!(proto.delta_neutral_clearing_intent, None);
+    assert_eq!(proto.delta_neutral_open_close, None);
+    assert_eq!(proto.delta_neutral_short_sale, None);
+    assert_eq!(proto.delta_neutral_short_sale_slot, None);
+    assert_eq!(proto.delta_neutral_designated_location, None);
+}
+
+#[test]
+fn encode_order_delta_neutral_hedge_fields() {
+    let order = Order {
+        delta_neutral: Some(DeltaNeutralHedge {
+            aux_price: Some(0.5),
+            con_id: 265598,
+            settling_firm: "FIRM".into(),
+            clearing_account: "ACCT".into(),
+            clearing_intent: "Away".into(),
+            open_close: Some(OrderOpenClose::Open),
+            short_sale: HedgeShortSale::ThirdParty {
+                designated_location: "XYZ".into(),
+            },
+            ..DeltaNeutralHedge::new(OrderType::Relative)
+        }),
+        ..Default::default()
+    };
+
+    let proto = encode_order(&order);
+
+    assert_eq!(proto.delta_neutral_order_type.as_deref(), Some("REL"));
+    assert_eq!(proto.delta_neutral_aux_price, Some(0.5));
+    assert_eq!(proto.delta_neutral_con_id, Some(265598));
+    assert_eq!(proto.delta_neutral_settling_firm.as_deref(), Some("FIRM"));
+    assert_eq!(proto.delta_neutral_clearing_account.as_deref(), Some("ACCT"));
+    assert_eq!(proto.delta_neutral_clearing_intent.as_deref(), Some("Away"));
+    assert_eq!(proto.delta_neutral_open_close.as_deref(), Some("O"));
+    assert_eq!(proto.delta_neutral_short_sale, Some(true));
+    assert_eq!(proto.delta_neutral_short_sale_slot, Some(2));
+    assert_eq!(proto.delta_neutral_designated_location.as_deref(), Some("XYZ"));
+}
+
+#[test]
+fn encode_order_bare_hedge_sends_only_its_type() {
+    let order = Order {
+        delta_neutral: Some(DeltaNeutralHedge::new(OrderType::Market)),
+        ..Default::default()
+    };
+
+    let proto = encode_order(&order);
+
+    assert_eq!(proto.delta_neutral_order_type.as_deref(), Some("MKT"));
+    assert_eq!(proto.delta_neutral_con_id, None);
+    assert_eq!(proto.delta_neutral_open_close, None);
+    assert_eq!(proto.delta_neutral_short_sale, None);
+    assert_eq!(proto.delta_neutral_short_sale_slot, None);
+    assert_eq!(proto.delta_neutral_designated_location, None);
 }
 
 /// The tri-state flags: unset is absent, explicit off is 0, on is 1.
