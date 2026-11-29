@@ -452,11 +452,12 @@ with `override_natural_action`.*
 
 ### Orders TWS names in 1104
 
-*Live 2026-11-25 and 2026-11-26 (US pre-market, FX open), paper TWS, server 223; internet cut
-for 15 s, 2 min, 20 min (Wi-Fi) and 2 min (router uplink); AAPL BUY 1 LMT 1.00; #1300.*
+*Live 2026-11-25 and 2026-11-26 (US pre-market, FX open) and 2026-11-28 (weekend), paper TWS,
+server 223; internet cut for 15 s, 2 min, 5 min, 20 min (Wi-Fi) and 2 min (router uplink); AAPL
+BUY 1 LMT 1.00; #1300.*
 
 - With the 1100, TWS sent 1104 with request id -1, listing the orders it had not created, and a
-  second 1104 1 s later as the list grew. Run of 2026-11-26, 20 minutes:
+  second 1104 1 s later naming the order placed since. Run of 2026-11-26, 20 minutes:
 
   ```text
   12:00:53.861 status order 55 ApiPending filled 0 remaining 1
@@ -466,11 +467,29 @@ for 15 s, 2 min, 20 min (Wi-Fi) and 2 min (router uplink); AAPL BUY 1 LMT 1.00; 
   12:27:13.069 [10147] OrderId 55 that needs to be cancelled is not found.
   ```
 
-- An order placed after the cut and before the 1100 (55, 60) was never created, also after
-  the 1102: no status after ApiPending, no error, absent from every open-orders reply (25 in
-  the 20-minute run), and a cancel at the end drew 10147. 4 of 4 runs.
+- An order placed after the cut and before the 1100 (55, 60, 71000009) was never created, also
+  after the 1102: no status after ApiPending, no error, absent from every open-orders reply (25
+  in the 20-minute run), and a cancel at the end drew 10147. 5 of 5 runs.
 - An order placed 1.0 s after the 1100 (57, 62) was named in the second 1104, then rejected
-  with 200 on its order id, 1.0 s and 21.0 s after it was placed.
+  with 200 on its order id, 1.0 s and 21.0 s after it was placed (2026-11-26, a weekday).
+- 2026-11-28 (weekend, 5-minute cut): orders placed 1 s and 30 s after the 1100 (71000010,
+  71000011) were each named at once in a 1104, and TWS created both at the restore: `openOrder`
+  and status PreSubmitted with permanent ids, and notice 399 (the closed-market warning), about
+  1.5 s before the 1102. So an order named after the 1100 can be rejected with 200 or created at
+  the restore; both outcomes exist.
+- The list is not cumulative: the 1104 for 71000010 did not repeat 71000009, and the next one
+  named two orders. No 1104 came after the 1102:
+
+  ```text
+  22:32:10.701 [notice/client] code=1104 req=- "Pending to create 1 orders: 71000009" pending_ids=[71000009]
+  22:32:11.706 [notice/client] code=1104 req=- "Pending to create 1 orders: 71000010" pending_ids=[71000010]
+  22:32:40.708 [notice/client] code=1104 req=- "Pending to create 2 orders: 71000011, 71000010" pending_ids=[71000011, 71000010]
+  22:37:06.568 [updates/client] openOrder order 71000011 PreSubmitted perm=177518169 client=9870
+  22:37:06.621 [updates/client] openOrder order 71000010 PreSubmitted perm=177518170 client=9870
+  22:37:08.130 [notice/client] code=1102 req=- "Connectivity between IBKR and Trader Workstation has been restored - data maintained. All data farms are connected: cashfarm; usopt; usfarm; cashhmds; ushmds; secdefnj."
+  22:39:08.137 [updates/client] notice code=10147 req=71000009 "OrderId 71000009 that needs to be cancelled is not found."
+  ```
+
 - The ids follow `": "` and are separated by `", "`, in English message text; the frame carries
   them nowhere else.
 - `Notice::pending_order_ids` reads the ids from that text. The client delivers the 1104 to
@@ -478,9 +497,10 @@ for 15 s, 2 min, 20 min (Wi-Fi) and 2 min (router uplink); AAPL BUY 1 LMT 1.00; 
   `order_update_stream`, as a notice that ends none of them; `wait_for_fill` returns
   `OrderOutcome::PendingCreation`. It fails no in-flight request (#1322).
 - The 10147 is the probe's own cancel at the end, not part of the loss. Nothing else arrives
-  for a never-created order, so a caller learns of it only from the 1104.
-- **Not probed:** a 1104 without a 1100; an outage that ends in 1101; a named order TWS creates
-  later; TWS set to another language; IB Gateway; live accounts; several API clients during one
+  for a never-created order, so a caller learns of it only from the 1104. A named order can
+  still be created at the restore, so a 1104 alone does not say the order will never exist.
+- **Not probed:** a 1104 without a 1100; an outage that ends in 1101; which of the two outcomes
+  an order named after the 1100 gets, and why; TWS set to another language; IB Gateway; live accounts; several API clients during one
   outage, i.e. whether a client's 1104 lists only its own orders (order ids are per client id,
   so another client's id would reach a same-numbered local order).
 
@@ -866,9 +886,9 @@ client id.*
   IB Gateway.
 ### Orders during an internet outage
 
-*Live 2026-11-25 and 2026-11-26, paper TWS, server 223; AAPL BUY 1 LMT 1.00 resting PreSubmitted;
-Wi-Fi off 15 s, 2 min and 20 min, router uplink unplugged 2 min; orders placed 5 s after the cut,
-before TWS reported the loss, and 1.0 s after the 1100; #1300.*
+*Live 2026-11-25 and 2026-11-26, and 2026-11-28 (weekend), paper TWS, server 223; AAPL BUY 1 LMT
+1.00 resting PreSubmitted; Wi-Fi off 15 s, 2 min, 5 min and 20 min, router uplink unplugged 2 min;
+orders placed 5 s after the cut, before TWS reported the loss, and 1.0 s after the 1100; #1300.*
 
 - A resting order stayed PreSubmitted. At the 6-minute restore TWS re-sent `openOrder` and
   `orderStatus` for every open order 2 s before the 1102, unrequested.
@@ -886,7 +906,22 @@ before TWS reported the loss, and 1.0 s after the 1100; #1300.*
   12:27:13.169 code=10147 req=Some(57) "OrderId 57 that needs to be cancelled is not found."
   ```
 
+- On 2026-11-28 two orders placed after the 1100 were created at the restore instead; see
+  [Orders TWS names in 1104](#orders-tws-names-in-1104).
 - A cancel sent 5 s later returned ApiCancelled within 1 ms.
+- Held orders (`transmit` false), 2026-11-28: one placed before the cut and cancelled 2 s after
+  the 1100 answered Cancelled, 202 and 161 at once, as with the link up. One placed after the
+  1100 was named in a 1104, and its cancel 3 s later drew 10147. After the 1102 neither was in an
+  open-orders, all-open-orders or completed-orders reply:
+
+  ```text
+  22:32:13.105 [updates/placer] status order 71000023 Cancelled perm=177518165 client=9873
+  22:32:13.105 [updates/placer] notice code=202 req=71000023 "Order Canceled - reason:Order was discarded."
+  22:32:13.105 [updates/placer] notice code=161 req=71000023 "Cancel attempted when order is not in a cancellable state.  Order permId =177518165"
+  22:32:13.107 [notice/placer] code=1104 req=- "Pending to create 1 orders: 71000024" pending_ids=[71000024]
+  22:32:16.110 [updates/placer] notice code=10147 req=71000024 "OrderId 71000024 that needs to be cancelled is not found."
+  ```
 - Resting orders survived two TWS restarts; see
   [TWS restart and reconnect](protocol.md#tws-restart-and-reconnect).
-- **Not probed:** a fill during the outage; IB Gateway.
+- **Not probed:** a fill during the outage; whether held and resting orders survive a restart
+  that waits at the paper disclaimer; IB Gateway.
