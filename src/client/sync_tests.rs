@@ -213,7 +213,8 @@ fn builder_connect_with_notice_stream_captures_handshake_notice() {
 
     let n = notices
         .next_timeout(std::time::Duration::from_secs(2))
-        .expect("timed out waiting for handshake notice");
+        .expect("timed out waiting for handshake notice")
+        .expect_notice();
     assert_eq!(n.code, 2104);
 }
 

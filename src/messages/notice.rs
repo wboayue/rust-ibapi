@@ -1,6 +1,5 @@
 //! TWS notices: the [`Notice`] type, its [`NoticeCategory`] classification,
-//! [`ConnectivityStatus`], the notice code constants and ranges, and the
-//! builders for client-synthesized notices.
+//! [`ConnectivityStatus`], and the notice code constants and ranges.
 
 use std::fmt::Display;
 
@@ -252,66 +251,6 @@ fn farm_entry(code: i32) -> Option<(DataFarmKind, ConnectivityStatus)> {
 /// [`NoticeCategory`] for the precedence chain.
 pub const ORDER_REJECTION_CODE_RANGE: std::ops::RangeInclusive<i32> = 200..=399;
 
-/// Synthesized notice code emitted when a handshake-time frame's recognized
-/// [`IncomingMessages`](super::IncomingMessages) kind has no typed `StartupMessage` variant. A frame
-/// whose id maps to no kind at all raises [`UNKNOWN_MESSAGE_TYPE_CODE`]
-/// instead, as it does after the handshake. Negative
-/// (TWS uses 0+); the other client-synthesized codes are
-/// [`HANDSHAKE_DECODE_FAILURE_CODE`], [`UNKNOWN_MESSAGE_TYPE_CODE`],
-/// [`NOTICE_STREAM_LAG_CODE`], and [`TRANSPORT_RECONNECT_CODE`]. See
-/// [`Notice::is_handshake_synthetic`].
-pub const HANDSHAKE_UNKNOWN_FRAME_CODE: i32 = -3;
-
-/// Synthesized notice code emitted when a typed handshake decoder fails for
-/// a known [`IncomingMessages`](super::IncomingMessages) kind (`OpenOrder`, `OrderStatus`,
-/// `AccountValue`/`PortfolioValue`/`AccountUpdateTime`/`AccountDownloadEnd`,
-/// `ExecutionData`, `CommissionsAndFeesReport`, `CompletedOrder`). Distinct from
-/// [`HANDSHAKE_UNKNOWN_FRAME_CODE`] so consumers can separate TWS schema
-/// drift from rust-ibapi decoder bugs. See
-/// [`Notice::is_handshake_synthetic`].
-pub const HANDSHAKE_DECODE_FAILURE_CODE: i32 = -4;
-
-/// Synthesized notice code emitted when a frame arrives whose 4-byte message
-/// id maps to no known [`IncomingMessages`](super::IncomingMessages) kind, so nothing can route it.
-///
-/// Negative, like the other client-synthesized notice codes
-/// ([`HANDSHAKE_UNKNOWN_FRAME_CODE`], [`HANDSHAKE_DECODE_FAILURE_CODE`],
-/// [`NOTICE_STREAM_LAG_CODE`], [`TRANSPORT_RECONNECT_CODE`]); TWS itself only
-/// uses codes 0 and up.
-///
-/// This is the observable form of a framing desynchronization: the length
-/// prefix is positional, so once a read starts at the wrong offset every
-/// subsequent message id is garbage — usually unrecognized (this notice), but
-/// occasionally colliding with a real kind, in which case the payload decodes
-/// without error into plausible-looking wrong values.
-///
-/// The notice text names the offending id, which is what separates the two
-/// explanations: a slipped stream yields *scattered* ids, while a message type
-/// IBKR has added repeats one. A burst of distinct ids on a previously healthy
-/// connection means the framing slipped.
-///
-/// Raised the same way during the connection handshake, which is the window a
-/// reconnect runs through; [`HANDSHAKE_UNKNOWN_FRAME_CODE`] is reserved for
-/// recognized kinds with no typed startup variant.
-pub const UNKNOWN_MESSAGE_TYPE_CODE: i32 = -5;
-
-/// Build the [`UNKNOWN_MESSAGE_TYPE_CODE`] notice for `message`, and emit the
-/// matching `warn!`. The single owner of the wording, shared by steady-state
-/// routing and the handshake.
-pub(crate) fn unknown_message_type_notice(message: &ResponseMessage) -> Notice {
-    // The Debug dump already carries the id; the notice has no such fallback,
-    // so it interpolates.
-    log::warn!("unroutable frame: message id maps to no known type — the stream may be desynchronized: {message:?}");
-    let id = match message.message_id() {
-        Some(id) => format!("message id {id}"),
-        None => "no message id".to_string(),
-    };
-    Notice::synthesized(
-        UNKNOWN_MESSAGE_TYPE_CODE,
-        format!("received a frame with {id}, which maps to no known type; the stream may be desynchronized"),
-    )
-}
-
 /// Log a subscription that fell behind its broadcast channel and had
 /// `skipped` frames evicted. The subscription yields
 /// [`Gap::Lagged`](crate::subscriptions::Gap::Lagged) in their place. The
@@ -327,87 +266,6 @@ pub(crate) fn log_subscription_lag(skipped: u64) {
 #[cfg(feature = "async")]
 pub(crate) fn log_order_lag(skipped: u64) {
     log::error!("order stream fell behind; {skipped} frames dropped — order state unknown, resync with open_orders() / executions()");
-}
-
-/// Synthesized notice code delivered in-band on the notice stream when its
-/// consumer fell behind the notice fan-out: the broadcast channel evicted the
-/// oldest notices, and this notice — carrying the dropped count in its
-/// message — is what the consumer sees in their place.
-///
-/// Negative, like the other client-synthesized notice codes; TWS itself only
-/// uses codes 0 and up.
-///
-/// The notice stream is how a stateful consumer receives the unrouted
-/// connection-status notices (1100 lost, 1101/1102 restored) it derives
-/// durable conclusions from, so a silent skip is not survivable: losing a
-/// 1101 voids every market-data request server-side yet leaves the client's
-/// subscriptions looking healthy forever, and losing a restoration notice
-/// after a recorded 1100 holds every pending reopen forever. On receiving
-/// this notice the stream's conclusions are unknown — any of them may rest
-/// on notices that were dropped — so the consumer must resynchronize rather
-/// than resume: treat recorded state as describing an unknown moment between
-/// the eviction and now, and re-derive it (a connection-state authority
-/// re-baselines its link state and re-establishes subscriptions). This is
-/// the notice-stream counterpart of
-/// [`Gap::Lagged`](crate::subscriptions::Gap::Lagged), closing the
-/// step-1 leftover of #779. The sync
-/// notice fan-out is unbounded and cannot lag; it logs a warning at every
-/// 10,000 unread notices instead.
-pub const NOTICE_STREAM_LAG_CODE: i32 = -7;
-
-/// Build the in-band notice delivered when the notice stream's consumer fell
-/// behind the notice fan-out and `skipped` notices were evicted, and emit the
-/// matching `warn!`. The single owner of the notice-stream lag wording; see
-/// [`NOTICE_STREAM_LAG_CODE`].
-#[cfg(feature = "async")]
-pub(crate) fn notice_stream_lag_notice(skipped: u64) -> Notice {
-    let message = format!("notice stream fell behind; {skipped} notices dropped (consumer lagged the notice fan-out)");
-    log::warn!("{message}");
-    Notice::synthesized(NOTICE_STREAM_LAG_CODE, message)
-}
-
-/// Synthesized notice code published to the notice stream (sync and async)
-/// after the transport finishes reconnecting its socket to TWS/Gateway: a new
-/// connection whose server-side state starts empty, so every request
-/// subscription made on the previous connection is gone, and unrouted-notice
-/// state — notably the 1100/1101/1102 connection-status sequence — describes
-/// the previous connection only.
-///
-/// Negative, like the other client-synthesized notice codes; TWS itself only
-/// uses codes 0 and up.
-///
-/// TWS never frames this event itself: 1101/1102 announce the restoration
-/// *transition* to clients connected at that moment and are not replayed to a
-/// client that connects afterwards, so a consumer that recorded 1100 ("TWS
-/// lost its IB-server link") before a socket drop cannot learn from the new
-/// connection that the link is back. On receiving this notice, treat every
-/// fact gathered from the previous connection as describing that connection
-/// alone: re-establish what the new session must provide (resubscribe
-/// requests), and reset connection-state conclusions — a recorded 1100 — to
-/// the fresh-connection baseline a new client starts from, then let the new
-/// connection's own notices re-derive the link state. The market data type
-/// set with `switch_market_data_type` needs no action: the reconnect re-sends
-/// it before this notice.
-///
-/// On a subscription, `Client::resubscribing` yields
-/// [`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected) instead,
-/// before the first item of each subscription it reopens.
-///
-/// Published once the reconnected session is live: the channel reset runs
-/// before the reconnect, so a consumer may resubscribe from inside its handler
-/// and land on the new session without racing either. Like the other
-/// client-synthesized codes this classifies as [`NoticeCategory::Error`]
-/// ("everything else"); consumers match the constant itself rather than the
-/// category.
-pub const TRANSPORT_RECONNECT_CODE: i32 = -8;
-
-/// Build the [`TRANSPORT_RECONNECT_CODE`] notice. Emits no log line: the
-/// transport already logs the reconnect. The single owner of the wording.
-pub(crate) fn transport_reconnect_notice() -> Notice {
-    Notice::synthesized(
-        TRANSPORT_RECONNECT_CODE,
-        "transport reconnected to TWS/Gateway; this is a new connection whose server-side state starts empty, so every request subscription from the previous connection is gone".to_string(),
-    )
 }
 
 /// Typed classification of a [`Notice`] by TWS error-code range.
@@ -613,11 +471,9 @@ impl From<&ResponseMessage> for Notice {
 }
 
 impl Notice {
-    /// Build a client-synthesized notice with no wire timestamp and no
-    /// advanced-order-reject JSON. Used by the client-side observability
-    /// codes (see [`HANDSHAKE_UNKNOWN_FRAME_CODE`],
-    /// [`HANDSHAKE_DECODE_FAILURE_CODE`], [`UNKNOWN_MESSAGE_TYPE_CODE`],
-    /// [`NOTICE_STREAM_LAG_CODE`], [`TRANSPORT_RECONNECT_CODE`]).
+    /// A request-less notice with no wire timestamp and no
+    /// advanced-order-reject JSON, for tests.
+    #[cfg(test)]
     pub(crate) fn synthesized(code: i32, message: String) -> Notice {
         Notice {
             request_id: None,
@@ -715,52 +571,6 @@ impl Notice {
     /// ```
     pub fn is_request_error(&self) -> bool {
         self.category() == NoticeCategory::RequestError
-    }
-
-    /// Returns `true` if this notice was synthesized client-side during the
-    /// connection handshake — i.e. carries either
-    /// [`HANDSHAKE_UNKNOWN_FRAME_CODE`] (a recognized `IncomingMessages` kind with no
-    /// typed `StartupMessage` variant) or [`HANDSHAKE_DECODE_FAILURE_CODE`]
-    /// (a typed decoder failed on a known kind).
-    ///
-    /// Subscribers to [`Client::notice_stream`](crate::Client::notice_stream)
-    /// can use this to log + investigate without conflating with TWS-emitted
-    /// notices.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::Notice;
-    /// # let notice: Notice = unimplemented!();
-    /// if notice.is_handshake_synthetic() {
-    ///     eprintln!("handshake observability: code={} {}", notice.code, notice);
-    /// }
-    /// ```
-    pub fn is_handshake_synthetic(&self) -> bool {
-        self.code == HANDSHAKE_UNKNOWN_FRAME_CODE || self.code == HANDSHAKE_DECODE_FAILURE_CODE
-    }
-
-    /// Returns `true` if rust-ibapi synthesized this notice rather than
-    /// receiving it from TWS: any negative code. TWS uses codes 0 and up.
-    ///
-    /// Covers [`HANDSHAKE_UNKNOWN_FRAME_CODE`], [`HANDSHAKE_DECODE_FAILURE_CODE`],
-    /// [`UNKNOWN_MESSAGE_TYPE_CODE`], [`NOTICE_STREAM_LAG_CODE`] and
-    /// [`TRANSPORT_RECONNECT_CODE`], and any
-    /// code added later. These all classify as [`NoticeCategory::Error`], so
-    /// use this predicate or the constants, not [`Notice::category`], to tell
-    /// them apart from TWS errors.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::Notice;
-    /// # let notice: Notice = unimplemented!();
-    /// if notice.is_client_synthesized() {
-    ///     eprintln!("client-side condition: code={} {}", notice.code, notice);
-    /// }
-    /// ```
-    pub fn is_client_synthesized(&self) -> bool {
-        self.code < 0
     }
 
     /// Classify this notice into a disjoint [`NoticeCategory`].

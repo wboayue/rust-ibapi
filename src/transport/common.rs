@@ -7,8 +7,9 @@ use log::info;
 
 use crate::client::ids::WireId;
 use crate::errors::Error;
-use crate::messages::{unknown_message_type_notice, IncomingMessages, Notice, ResponseMessage, MESSAGE_ID_LEN};
+use crate::messages::{IncomingMessages, ResponseMessage, MESSAGE_ID_LEN};
 use crate::subscriptions::common::RoutedItem;
+use crate::subscriptions::{DroppedFrame, NoticeEvent};
 
 // Poison recovery. Locks taken through these helpers guard state that each
 // critical section leaves whole (single map/vec operations, flag stores), so a
@@ -44,12 +45,12 @@ pub(crate) fn poison_with<G>(acquire: impl FnOnce() -> G + Send) {
     });
 }
 
-/// Sink for unrouted notices observed during the handshake. Production impls
-/// forward to the per-feature notice broadcaster owned by `Connection`, so
-/// handshake-time notices reach any pre-bound `NoticeStream` the user obtained
-/// from `ClientBuilder::connect_with_notice_stream`.
+/// Sink for unrouted notice-stream events observed during the handshake.
+/// Production impls forward to the per-feature notice broadcaster owned by
+/// `Connection`, so handshake-time events reach any pre-bound `NoticeStream`
+/// the user obtained from `ClientBuilder::connect_with_notice_stream`.
 pub(crate) trait NoticeSink: Send + Sync {
-    fn deliver(&self, notice: Notice);
+    fn deliver(&self, event: NoticeEvent);
 }
 
 /// Log a routed notice/error that arrived bound to an id with no matching
@@ -71,10 +72,10 @@ pub(crate) fn log_orphan(id: WireId, item: &RoutedItem) {
 ///
 /// - **Unknown message kind** ([`IncomingMessages::NotValid`]) — nothing can
 ///   ever route this, and it is the shape a framing slip takes. Published to
-///   the notice stream as [`UNKNOWN_MESSAGE_TYPE_CODE`](crate::messages::UNKNOWN_MESSAGE_TYPE_CODE) so a consumer can react
-///   programmatically rather than by reading logs.
+///   the notice stream as [`DroppedFrame::UnknownType`] so a consumer can
+///   react programmatically rather than by reading logs.
 /// - **Known kind, nobody listening** — an ordinary steady-state condition, so
-///   it stays at `info` and raises no notice.
+///   it stays at `info` and raises no event.
 ///
 /// The blocking transport logged both at `info` and the async transport logged
 /// neither, which is how the incident in
@@ -82,7 +83,7 @@ pub(crate) fn log_orphan(id: WireId, item: &RoutedItem) {
 /// decode error.
 pub(crate) fn report_unroutable_frame(message: &ResponseMessage, notice_sink: &dyn NoticeSink) {
     if message.message_type() == IncomingMessages::NotValid {
-        notice_sink.deliver(unknown_message_type_notice(message));
+        DroppedFrame::unknown_type(message).report(notice_sink);
     } else {
         info!("no recipient found for: {message:?}");
     }

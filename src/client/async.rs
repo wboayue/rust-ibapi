@@ -12,7 +12,8 @@ use crate::accounts::common::split_account_list;
 use crate::client::builders::client_builder::async_impl::ClientBuilder;
 use crate::client::builders::client_builder::ClientConfig;
 use crate::connection::{r#async::AsyncConnection, ConnectionMetadata};
-use crate::messages::{Notice, OutgoingMessages};
+use crate::messages::OutgoingMessages;
+use crate::subscriptions::NoticeEvent;
 use crate::transport::{
     r#async::{AsyncInternalSubscription, AsyncTcpMessageBus},
     AsyncMessageBus,
@@ -111,7 +112,7 @@ impl Client {
     /// kicks off the dispatcher task.
     pub(crate) async fn connect_with_config(
         config: ClientConfig,
-        notice_sender: broadcast::Sender<Notice>,
+        notice_sender: broadcast::Sender<NoticeEvent>,
         channel_capacity: usize,
     ) -> Result<Client, Error> {
         let connection = AsyncConnection::connect(config.connection, notice_sender).await?;
@@ -409,6 +410,10 @@ impl Client {
     /// late subscribers do not see prior notices. The stream ends when the client shuts
     /// down; one created after shutdown is already ended.
     ///
+    /// It yields [`NoticeEvent`]: TWS's notices, plus
+    /// the client's own events, a gap in the stream (reconnect, or async lag) and a
+    /// frame it could not deliver.
+    ///
     /// Per-subscription notices (codes carrying a real `request_id`) are not
     /// delivered here — they reach their owning subscription as
     /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice)
@@ -426,19 +431,20 @@ impl Client {
     /// # Examples
     ///
     /// ```no_run
+    /// use ibapi::subscriptions::NoticeEvent;
     /// use ibapi::Client;
     ///
     /// #[tokio::main]
     /// async fn main() {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///     let mut stream = client.notice_stream();
-    ///     while let Some(notice) = stream.next().await {
-    ///         if notice.is_system_message() {
-    ///             println!("system: {notice}");
-    ///         } else if notice.is_informational() {
-    ///             println!("info: {notice}");
-    ///         } else {
-    ///             eprintln!("error: {notice}");
+    ///     while let Some(event) = stream.next().await {
+    ///         match event {
+    ///             NoticeEvent::Notice(notice) if notice.is_system_message() => println!("system: {notice}"),
+    ///             NoticeEvent::Notice(notice) if notice.is_informational() => println!("info: {notice}"),
+    ///             NoticeEvent::Notice(notice) => eprintln!("error: {notice}"),
+    ///             NoticeEvent::Gap(gap) => println!("gap: {gap}"),
+    ///             NoticeEvent::DroppedFrame(frame) => eprintln!("dropped: {frame}"),
     ///         }
     ///     }
     /// }

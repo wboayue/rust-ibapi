@@ -110,8 +110,8 @@ async fn notice_stream_receives_global_notices() {
 
     let notice = tokio::time::timeout(Duration::from_secs(15), stream.next()).await;
     match notice {
-        Ok(Some(notice)) => {
-            println!("received global notice: code={} message={}", notice.code, notice.message);
+        Ok(Some(event)) => {
+            println!("received global notice-stream event: {event}");
         }
         Ok(None) => eprintln!("notice stream closed unexpectedly"),
         Err(_) => eprintln!("no global notice within 15s — quiet session, not a failure"),

@@ -1832,8 +1832,8 @@ Err(Error::Gap(_)) => retry(),
 Data-only readers (`iter_data`, `next_data`, `filter_data`, `into_data`) drop a gap and log it
 at `warn!`, as they dropped the lag and reconnect notices.
 
-`SUBSCRIPTION_LAG_CODE` is removed. `TRANSPORT_RECONNECT_CODE` remains for the notice stream,
-which still receives the reconnect as a `Notice`.
+`SUBSCRIPTION_LAG_CODE` is removed. The notice stream's reconnect moved to a typed event too; see
+§60.
 
 ### 59. `historical_ticks` returns the ticks; `TickSubscription` is removed
 
@@ -1884,3 +1884,55 @@ subscription. What it does not show:
   the request at TWS. The cancel is written from server 215, the version
   `cancel_historical_ticks` required. That is why `cancel_historical_ticks` and
   `TickSubscription::request_id()` are gone.
+
+### 60. `notice_stream` yields `NoticeEvent`; the negative notice codes are removed
+
+`NoticeStream` (`next`, `try_next`, `next_timeout`, `iter`, `stream`) and the stream from
+`ClientBuilder::connect_with_notice_stream` now yield `NoticeEvent` instead of `Notice`. TWS's
+notices arrive as `NoticeEvent::Notice`. The client's own events, which 5.x sent as notices with
+negative codes, have their own variants (#1370):
+
+| 5.x notice code | 6.0 event |
+|---|---|
+| `HANDSHAKE_UNKNOWN_FRAME_CODE` (-3) | `NoticeEvent::DroppedFrame(DroppedFrame::UnexpectedInHandshake { kind })` |
+| `HANDSHAKE_DECODE_FAILURE_CODE` (-4) | `NoticeEvent::DroppedFrame(DroppedFrame::DecodeFailed { kind, error })` |
+| `UNKNOWN_MESSAGE_TYPE_CODE` (-5) | `NoticeEvent::DroppedFrame(DroppedFrame::UnknownType { message_id })` |
+| `NOTICE_STREAM_LAG_CODE` (-7, async) | `NoticeEvent::Gap(Gap::Lagged { skipped })` |
+| `TRANSPORT_RECONNECT_CODE` (-8) | `NoticeEvent::Gap(Gap::Reconnected)` |
+
+The constants are removed, along with `Notice::is_client_synthesized` and
+`Notice::is_handshake_synthetic`: every `Notice` now comes from TWS. Delivery is unchanged:
+the same conditions are reported at the same points. Each `DroppedFrame` is logged at `warn!`,
+including a handshake `DecodeFailed`, which 5.x did not log. The message id in `UnknownType`,
+which 5.x put in the notice text, is now a field.
+
+`NoticeEvent` and `DroppedFrame` are not `Serialize`. To serialize the stream, serialize the
+`Notice` inside `NoticeEvent::Notice`.
+
+```rust,ignore
+// 5.x
+for notice in notices.iter() {
+    match notice.code {
+        TRANSPORT_RECONNECT_CODE => resubscribe(),
+        c if c < 0 => log::warn!("client event: {notice}"),
+        1101 | 1102 => resync(),
+        _ => {}
+    }
+}
+
+// 6.0
+use ibapi::subscriptions::{Gap, NoticeEvent};
+
+for event in notices.iter() {
+    match event {
+        NoticeEvent::Gap(Gap::Reconnected) => resubscribe(),
+        // 5.x sent this to the `c < 0` arm; resyncing is the safe handling (async only).
+        NoticeEvent::Gap(Gap::Lagged { .. }) => resync(),
+        NoticeEvent::DroppedFrame(frame) => log::warn!("client event: {frame}"),
+        NoticeEvent::Notice(n) if matches!(n.code, 1101 | 1102) => resync(),
+        NoticeEvent::Notice(_) => {}
+    }
+}
+```
+
+`NoticeEvent` and `DroppedFrame` are in `ibapi::subscriptions` and the prelude.

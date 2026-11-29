@@ -6,6 +6,188 @@
 //! farm-status (2104/2105/2106/2107/2108), and any error/warning that lacks a
 //! request owner. Each call to `Client::notice_stream` returns a fresh,
 //! independent notice stream; late subscribers do not see prior notices.
+//!
+//! The stream yields [`NoticeEvent`]: a TWS [`Notice`], or an event the client
+//! itself observed — a [`Gap`] in the stream, or a [`DroppedFrame`].
+
+use std::fmt::{self, Display};
+
+use super::Gap;
+use crate::messages::{IncomingMessages, Notice, ResponseMessage};
+use crate::transport::common::NoticeSink;
+
+/// One item from a [`NoticeStream`](super::NoticeStream).
+///
+/// TWS's own unrouted notices arrive as [`Notice`](Self::Notice). The other
+/// variants are client-side events, which earlier releases sent as notices
+/// with negative codes.
+///
+/// Exhaustive on purpose, like [`Gap`] and [`DroppedFrame`]: a new kind of
+/// client event should break a `match` at compile time rather than fall into
+/// a wildcard. [`Gap`] is shared with
+/// [`SubscriptionItem::Gap`](super::SubscriptionItem::Gap), so a variant added
+/// there for subscriptions reaches these matches too. Not `Serialize`;
+/// serialize the inner [`Notice`] instead.
+///
+/// # Examples
+///
+/// ```
+/// use ibapi::subscriptions::{Gap, NoticeEvent};
+///
+/// // Called for each event from `client.notice_stream()`.
+/// fn handle(event: NoticeEvent) {
+///     match event {
+///         NoticeEvent::Notice(notice) => println!("{notice}"),
+///         NoticeEvent::Gap(Gap::Lagged { skipped }) => println!("missed {skipped} notices; re-derive connection state"),
+///         NoticeEvent::Gap(Gap::Reconnected) => println!("new session; resubscribe"),
+///         NoticeEvent::DroppedFrame(frame) => eprintln!("{frame}"),
+///     }
+/// }
+/// # handle(Gap::Reconnected.into());
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub enum NoticeEvent {
+    /// An unrouted notice from TWS: connectivity (1100/1101/1102), farm
+    /// status, or an error or warning with no request owner.
+    Notice(Notice),
+    /// The stream is discontinuous.
+    ///
+    /// - [`Gap::Lagged`]: the consumer fell behind the async notice fan-out
+    ///   and `skipped` notices were evicted. Any conclusion drawn from earlier
+    ///   notices may rest on one that was dropped: losing a 1101 voids every
+    ///   market-data request server-side, and losing a 1101/1102 after a
+    ///   recorded 1100 leaves the link looking down forever. Re-derive
+    ///   connection state rather than resume. The sync fan-out is unbounded
+    ///   and never lags; it logs a warning at every 10,000 unread notices.
+    /// - [`Gap::Reconnected`]: the transport reconnected its socket. The new
+    ///   session's server-side state starts empty, so every request
+    ///   subscription from the previous session is gone, and a recorded 1100
+    ///   describes the old session only: TWS does not replay 1101/1102 to a
+    ///   client that connects later. Resubscribe and reset connection state to
+    ///   the fresh-connection baseline. Sent once the new session is live and
+    ///   after the subscription channels are reset, so a handler may
+    ///   resubscribe right away. The market data type set with
+    ///   `switch_market_data_type` is re-sent before this event.
+    Gap(Gap),
+    /// A frame from TWS that the client read but could not deliver.
+    DroppedFrame(DroppedFrame),
+}
+
+/// A frame the client read from TWS but could not deliver, carried by
+/// [`NoticeEvent::DroppedFrame`]. Each is also logged at `warn!`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DroppedFrame {
+    /// The frame's message id maps to no [`IncomingMessages`] kind, so nothing
+    /// can route it. `message_id` is `None` when the frame carried no
+    /// parsable id.
+    ///
+    /// This is how a framing desynchronization shows: the length prefix is
+    /// positional, so once a read starts at the wrong offset every later
+    /// message id is garbage, usually unrecognized (this event) but sometimes
+    /// colliding with a real kind and decoding into plausible wrong values.
+    /// A burst of *scattered* ids on a healthy connection means the framing
+    /// slipped; one id that repeats is more likely a message type IBKR added.
+    ///
+    /// Raised both in steady-state routing and during the handshake, the
+    /// window a reconnect runs through.
+    UnknownType {
+        /// The frame's 4-byte message id.
+        message_id: Option<i32>,
+    },
+    /// An unsolicited handshake frame of a recognized kind that has no typed
+    /// `StartupMessage` variant.
+    UnexpectedInHandshake {
+        /// The frame's message kind.
+        kind: IncomingMessages,
+    },
+    /// A typed handshake decoder failed (`OpenOrder`, `OrderStatus`, the
+    /// account-update kinds, `ExecutionData`, `CommissionsAndFeesReport`,
+    /// `CompletedOrder`). Separate from
+    /// [`UnexpectedInHandshake`](Self::UnexpectedInHandshake) so TWS schema
+    /// drift can be told apart from a decoder bug.
+    DecodeFailed {
+        /// The frame's message kind.
+        kind: IncomingMessages,
+        /// The decoder's error message.
+        error: String,
+    },
+}
+
+impl DroppedFrame {
+    /// The [`UnknownType`](Self::UnknownType) frame for `message`.
+    pub(crate) fn unknown_type(message: &ResponseMessage) -> Self {
+        Self::UnknownType {
+            message_id: message.message_id(),
+        }
+    }
+
+    /// Log this frame at `warn!` and deliver it to `sink`. The single place a
+    /// dropped frame is reported, so none reaches the stream unlogged.
+    pub(crate) fn report(self, sink: &dyn NoticeSink) {
+        log::warn!("{self}");
+        sink.deliver(self.into());
+    }
+}
+
+#[cfg(test)]
+impl NoticeEvent {
+    /// The notice this event carries; panics on any other event.
+    pub(crate) fn expect_notice(self) -> Notice {
+        match self {
+            Self::Notice(notice) => notice,
+            other => panic!("expected a notice, got {other}"),
+        }
+    }
+}
+
+impl Display for DroppedFrame {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownType { message_id: Some(id) } => {
+                write!(
+                    f,
+                    "dropped a frame with message id {id}, which maps to no known type; the stream may be desynchronized"
+                )
+            }
+            Self::UnknownType { message_id: None } => {
+                write!(f, "dropped a frame with no message id; the stream may be desynchronized")
+            }
+            Self::UnexpectedInHandshake { kind } => write!(f, "dropped an unsolicited handshake frame with no typed variant: {kind:?}"),
+            Self::DecodeFailed { kind, error } => write!(f, "dropped a handshake frame: decoder failed for {kind:?}: {error}"),
+        }
+    }
+}
+
+impl Display for NoticeEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Notice(notice) => notice.fmt(f),
+            // The evicted items here are notices, not the frames `Gap`'s own
+            // text names.
+            Self::Gap(Gap::Lagged { skipped }) => write!(f, "notice stream fell behind; {skipped} notices dropped"),
+            Self::Gap(gap) => gap.fmt(f),
+            Self::DroppedFrame(frame) => frame.fmt(f),
+        }
+    }
+}
+
+impl From<Notice> for NoticeEvent {
+    fn from(notice: Notice) -> Self {
+        Self::Notice(notice)
+    }
+}
+
+impl From<Gap> for NoticeEvent {
+    fn from(gap: Gap) -> Self {
+        Self::Gap(gap)
+    }
+}
+
+impl From<DroppedFrame> for NoticeEvent {
+    fn from(frame: DroppedFrame) -> Self {
+        Self::DroppedFrame(frame)
+    }
+}
 
 #[cfg(feature = "sync")]
 pub mod sync_impl {
@@ -16,7 +198,7 @@ pub mod sync_impl {
 
     use crossbeam::channel::{Receiver, RecvTimeoutError, TryRecvError};
 
-    use crate::messages::Notice;
+    use super::NoticeEvent;
 
     /// A handle for receiving globally routed notices on the sync transport.
     ///
@@ -24,12 +206,12 @@ pub mod sync_impl {
     /// the stream releases that slot at the next broadcast (lazy prune).
     #[must_use = "NoticeStream must be polled (.next() / .iter()) to receive notices; dropping it releases the dispatcher slot"]
     pub struct NoticeStream {
-        receiver: Receiver<Notice>,
+        receiver: Receiver<NoticeEvent>,
         ended: AtomicBool,
     }
 
     impl NoticeStream {
-        pub(crate) fn new(receiver: Receiver<Notice>) -> Self {
+        pub(crate) fn new(receiver: Receiver<NoticeEvent>) -> Self {
             Self {
                 receiver,
                 ended: AtomicBool::new(false),
@@ -46,8 +228,8 @@ pub mod sync_impl {
             self.ended.load(Ordering::Relaxed)
         }
 
-        /// Block until the next notice arrives, returning `None` when the bus shuts down.
-        pub fn next(&self) -> Option<Notice> {
+        /// Block until the next event arrives, returning `None` when the bus shuts down.
+        pub fn next(&self) -> Option<NoticeEvent> {
             let notice = self.receiver.recv().ok();
             if notice.is_none() {
                 self.ended.store(true, Ordering::Relaxed);
@@ -55,11 +237,11 @@ pub mod sync_impl {
             notice
         }
 
-        /// Return the next notice if one is queued right now. `None` means
+        /// Return the next event if one is queued right now. `None` means
         /// either that nothing is queued or that the bus has shut down;
         /// [`is_terminated`](Self::is_terminated) distinguishes between the
         /// two.
-        pub fn try_next(&self) -> Option<Notice> {
+        pub fn try_next(&self) -> Option<NoticeEvent> {
             match self.receiver.try_recv() {
                 Ok(notice) => Some(notice),
                 Err(TryRecvError::Empty) => None,
@@ -70,11 +252,11 @@ pub mod sync_impl {
             }
         }
 
-        /// Wait up to `timeout` for the next notice. `None` means either that
+        /// Wait up to `timeout` for the next event. `None` means either that
         /// `timeout` passed or that the bus has shut down;
         /// [`is_terminated`](Self::is_terminated) distinguishes between the
         /// two.
-        pub fn next_timeout(&self, timeout: Duration) -> Option<Notice> {
+        pub fn next_timeout(&self, timeout: Duration) -> Option<NoticeEvent> {
             match self.receiver.recv_timeout(timeout) {
                 Ok(notice) => Some(notice),
                 Err(RecvTimeoutError::Timeout) => None,
@@ -85,7 +267,7 @@ pub mod sync_impl {
             }
         }
 
-        /// Blocking iterator over notices. Ends when the bus shuts down.
+        /// Blocking iterator over events. Ends when the bus shuts down.
         pub fn iter(&self) -> NoticeStreamIter<'_> {
             NoticeStreamIter { stream: self }
         }
@@ -98,7 +280,7 @@ pub mod sync_impl {
     }
 
     impl Iterator for NoticeStreamIter<'_> {
-        type Item = Notice;
+        type Item = NoticeEvent;
 
         fn next(&mut self) -> Option<Self::Item> {
             self.stream.next()
@@ -113,38 +295,40 @@ pub mod async_impl {
     use futures::stream::{unfold, Stream};
     use tokio::sync::broadcast::{self, error::RecvError};
 
-    use crate::messages::{notice_stream_lag_notice, Notice};
+    use super::NoticeEvent;
+    use crate::subscriptions::Gap;
 
     /// A handle for receiving globally routed notices on the async transport.
     ///
-    /// If the channel lags (broadcaster wraps around because a subscriber didn't
-    /// keep up), a [`NOTICE_STREAM_LAG_CODE`](crate::NOTICE_STREAM_LAG_CODE)
-    /// notice naming the dropped count is delivered in place of the missed
-    /// notices — the same treatment data subscriptions get from
-    /// [`Gap::Lagged`](crate::subscriptions::Gap::Lagged) — so a stateful consumer can resynchronize
-    /// instead of resuming on silently-stale conclusions. The fan-out keeps
-    /// the default capacity regardless of `ClientBuilder::channel_capacity`.
+    /// If the consumer falls behind the fan-out, the evicted notices are
+    /// replaced by one [`Gap::Lagged`] naming the dropped count, so a stateful
+    /// consumer can resynchronize instead of resuming on stale conclusions.
+    /// The fan-out keeps the default capacity regardless of
+    /// `ClientBuilder::channel_capacity`.
     #[must_use = "NoticeStream must be polled (.next().await / .stream()) to receive notices; dropping it releases the dispatcher slot"]
     pub struct NoticeStream {
-        receiver: broadcast::Receiver<Notice>,
+        receiver: broadcast::Receiver<NoticeEvent>,
     }
 
     impl NoticeStream {
-        pub(crate) fn new(receiver: broadcast::Receiver<Notice>) -> Self {
+        pub(crate) fn new(receiver: broadcast::Receiver<NoticeEvent>) -> Self {
             Self { receiver }
         }
 
-        /// Wait for the next notice. Returns `None` when the bus shuts down.
-        pub async fn next(&mut self) -> Option<Notice> {
+        /// Wait for the next event. Returns `None` when the bus shuts down.
+        pub async fn next(&mut self) -> Option<NoticeEvent> {
             match self.receiver.recv().await {
-                Ok(notice) => Some(notice),
+                Ok(event) => Some(event),
                 Err(RecvError::Closed) => None,
-                Err(RecvError::Lagged(skipped)) => Some(notice_stream_lag_notice(skipped)),
+                Err(RecvError::Lagged(skipped)) => {
+                    log::warn!("notice stream fell behind; {skipped} notices dropped (consumer lagged the notice fan-out)");
+                    Some(NoticeEvent::Gap(Gap::Lagged { skipped }))
+                }
             }
         }
 
         /// `Stream` adapter for combinator-style consumption (`.take`, `.filter`, ...).
-        pub fn stream(&mut self) -> impl Stream<Item = Notice> + Unpin + '_ {
+        pub fn stream(&mut self) -> impl Stream<Item = NoticeEvent> + Unpin + '_ {
             Box::pin(unfold(self, |s| async move { s.next().await.map(|n| (n, s)) }))
         }
     }

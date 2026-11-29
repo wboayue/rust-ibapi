@@ -3,7 +3,8 @@ use crate::common::test_utils::helpers;
 use crate::common::test_utils::helpers::assert_rejects_text_framing;
 use crate::common::test_utils::helpers::{binary_text, proto_error_response, proto_response, CapturingSink};
 use crate::messages::IncomingMessages;
-use crate::messages::{HANDSHAKE_DECODE_FAILURE_CODE, HANDSHAKE_UNKNOWN_FRAME_CODE, MESSAGE_ID_LEN, UNKNOWN_MESSAGE_TYPE_CODE};
+use crate::messages::MESSAGE_ID_LEN;
+use crate::subscriptions::{DroppedFrame, NoticeEvent};
 use crate::testdata::builders::orders::next_valid_id;
 use crate::testdata::builders::ResponseProtoEncoder;
 use std::sync::{Arc, Mutex};
@@ -17,7 +18,7 @@ const CLIENT_ID: i32 = 100;
 #[derive(Default)]
 struct DiscardingSink;
 impl NoticeSink for DiscardingSink {
-    fn deliver(&self, _: Notice) {}
+    fn deliver(&self, _: NoticeEvent) {}
 }
 
 fn empty_ctx<'a>() -> StartupHandshakeContext<'a> {
@@ -48,7 +49,18 @@ fn notice_sink_ctx(sink: &CapturingSink) -> StartupHandshakeContext<'_> {
 
 /// Context with both a startup callback AND a capturing notice sink. Used to
 /// verify decode-failure routing (callback should NOT fire; sink should
-/// receive the synthesized notice).
+/// receive the dropped frame).
+/// The sink's most recent event is a [`DroppedFrame::DecodeFailed`] for `expected`.
+fn assert_decode_failed(sink: &CapturingSink, expected: IncomingMessages) {
+    match sink.last() {
+        Some(NoticeEvent::DroppedFrame(DroppedFrame::DecodeFailed { kind, error })) => {
+            assert_eq!(kind, expected);
+            assert!(!error.is_empty(), "the decoder's error must be carried");
+        }
+        other => panic!("expected DecodeFailed for {expected:?}, got {other:?}"),
+    }
+}
+
 fn full_ctx<'a>(cb: &'a (dyn Fn(StartupMessage) + Send + Sync), sink: &'a CapturingSink) -> StartupHandshakeContext<'a> {
     StartupHandshakeContext {
         client_id: CLIENT_ID,
@@ -58,7 +70,7 @@ fn full_ctx<'a>(cb: &'a (dyn Fn(StartupMessage) + Send + Sync), sink: &'a Captur
 }
 
 #[test]
-fn dispatch_unsolicited_open_order_decode_failure_emits_notice() {
+fn dispatch_unsolicited_open_order_decode_failure_emits_dropped_frame() {
     // Sparse text-framed OpenOrder — decoder calls proto() and rejects.
     let message = ResponseMessage::from("5\0123\0AAPL\0STK\0");
 
@@ -70,17 +82,11 @@ fn dispatch_unsolicited_open_order_decode_failure_emits_notice() {
     dispatch_unsolicited_message(&message, &full_ctx(&cb, &sink));
 
     assert!(!*cb_fired.lock().unwrap(), "callback must not fire on decode failure");
-    let notice = sink.last().expect("notice sink should receive decode-failure notice");
-    assert_eq!(notice.code, HANDSHAKE_DECODE_FAILURE_CODE);
-    assert!(
-        notice.message.contains("OpenOrder"),
-        "notice message should name the kind: {}",
-        notice.message
-    );
+    assert_decode_failed(&sink, IncomingMessages::OpenOrder);
 }
 
 #[test]
-fn dispatch_unsolicited_order_status_decode_failure_emits_notice() {
+fn dispatch_unsolicited_order_status_decode_failure_emits_dropped_frame() {
     let message = ResponseMessage::from("3\0456\0Filled\0100\0");
 
     let cb_fired = Arc::new(Mutex::new(false));
@@ -91,9 +97,7 @@ fn dispatch_unsolicited_order_status_decode_failure_emits_notice() {
     dispatch_unsolicited_message(&message, &full_ctx(&cb, &sink));
 
     assert!(!*cb_fired.lock().unwrap(), "callback must not fire on decode failure");
-    let notice = sink.last().expect("notice sink should receive decode-failure notice");
-    assert_eq!(notice.code, HANDSHAKE_DECODE_FAILURE_CODE);
-    assert!(notice.message.contains("OrderStatus"), "notice should name the kind: {}", notice.message);
+    assert_decode_failed(&sink, IncomingMessages::OrderStatus);
 }
 
 #[test]
@@ -167,9 +171,9 @@ fn dispatch_unsolicited_account_download_end_typed() {
 }
 
 #[test]
-fn dispatch_unsolicited_unknown_emits_notice() {
+fn dispatch_unsolicited_unknown_emits_dropped_frame() {
     // NewsBulletins (msg_type=14) — no typed variant in StartupMessage.
-    // Catch-all fires the notice sink with HANDSHAKE_UNKNOWN_FRAME_CODE.
+    // Catch-all reports DroppedFrame::UnexpectedInHandshake.
     let message = ResponseMessage::from("14\0\0");
 
     let cb_fired = Arc::new(Mutex::new(false));
@@ -180,14 +184,12 @@ fn dispatch_unsolicited_unknown_emits_notice() {
     dispatch_unsolicited_message(&message, &full_ctx(&cb, &sink));
 
     assert!(!*cb_fired.lock().unwrap(), "callback must not fire for unknown handshake frame");
-    let notice = sink.last().expect("notice sink should receive unknown-frame notice");
-    assert_eq!(notice.code, HANDSHAKE_UNKNOWN_FRAME_CODE);
-    assert!(
-        notice.message.contains("NewsBulletins"),
-        "notice should name the kind: {}",
-        notice.message
+    assert_eq!(
+        sink.last(),
+        Some(NoticeEvent::DroppedFrame(DroppedFrame::UnexpectedInHandshake {
+            kind: IncomingMessages::NewsBulletins
+        }))
     );
-    assert!(notice.is_handshake_synthetic());
 }
 
 #[test]
@@ -198,7 +200,7 @@ fn dispatch_unsolicited_notice_warning_invokes_notice_sink() {
     let sink = CapturingSink::default();
     dispatch_unsolicited_message(&message, &notice_sink_ctx(&sink));
 
-    let got = sink.last().expect("notice sink didn't receive notice");
+    let got = sink.last_notice().expect("notice sink didn't receive notice");
     assert_eq!(got.code, 2104);
     assert_eq!(got.message, "Market data farm OK");
 }
@@ -227,7 +229,7 @@ fn parse_account_info_error_frames() {
             }
             Err(e) => panic!("{name}: unexpected error {e:?}"),
         }
-        assert_eq!(sink.last().map(|n| n.code), Some(code), "{name}: notice still delivered");
+        assert_eq!(sink.last_notice().map(|n| n.code), Some(code), "{name}: notice still delivered");
     }
 }
 
@@ -239,7 +241,7 @@ fn dispatch_unsolicited_notice_hard_error_invokes_notice_sink() {
     let sink = CapturingSink::default();
     dispatch_unsolicited_message(&message, &notice_sink_ctx(&sink));
 
-    assert_eq!(sink.last().expect("sink missed").code, 504);
+    assert_eq!(sink.last_notice().expect("sink missed").code, 504);
 }
 
 #[test]
@@ -797,7 +799,7 @@ fn dispatch_unsolicited_account_update_no_callback_is_noop() {
 fn dispatch_unsolicited_account_value_decode_failure_emits_notice() {
     use crate::messages::IncomingMessages;
 
-    // Garbage proto bytes for AccountValue: Error::ProtobufDecode surfaces as a synthesized notice.
+    // Garbage proto bytes for AccountValue: Error::ProtobufDecode surfaces as DroppedFrame::DecodeFailed.
     let message = proto_response(IncomingMessages::AccountValue, vec![0xFF, 0xFF, 0xFF]);
 
     let cb_fired = Arc::new(Mutex::new(false));
@@ -808,9 +810,7 @@ fn dispatch_unsolicited_account_value_decode_failure_emits_notice() {
     dispatch_unsolicited_message(&message, &full_ctx(&cb, &sink));
 
     assert!(!*cb_fired.lock().unwrap(), "callback must not fire on decode failure");
-    let notice = sink.last().expect("notice sink should receive decode-failure notice");
-    assert_eq!(notice.code, HANDSHAKE_DECODE_FAILURE_CODE);
-    assert!(notice.message.contains("AccountValue"));
+    assert_decode_failed(&sink, IncomingMessages::AccountValue);
 }
 
 // =============================================================================
@@ -934,9 +934,7 @@ fn dispatch_unsolicited_execution_decode_failure_emits_notice() {
     dispatch_unsolicited_message(&message, &full_ctx(&cb, &sink));
 
     assert!(!*cb_fired.lock().unwrap(), "callback must not fire on decode failure");
-    let notice = sink.last().expect("notice sink should receive decode-failure notice");
-    assert_eq!(notice.code, HANDSHAKE_DECODE_FAILURE_CODE);
-    assert!(notice.message.contains("ExecutionData"));
+    assert_decode_failed(&sink, IncomingMessages::ExecutionData);
 }
 
 #[test]
@@ -951,9 +949,7 @@ fn dispatch_unsolicited_commission_and_fees_report_decode_failure_emits_notice()
     dispatch_unsolicited_message(&message, &full_ctx(&cb, &sink));
 
     assert!(!*cb_fired.lock().unwrap(), "callback must not fire on decode failure");
-    let notice = sink.last().expect("notice sink should receive decode-failure notice");
-    assert_eq!(notice.code, HANDSHAKE_DECODE_FAILURE_CODE);
-    assert!(notice.message.contains("CommissionsAndFeesReport"));
+    assert_decode_failed(&sink, IncomingMessages::CommissionsAndFeesReport);
 }
 
 #[test]
@@ -968,9 +964,7 @@ fn dispatch_unsolicited_completed_order_decode_failure_emits_notice() {
     dispatch_unsolicited_message(&message, &full_ctx(&cb, &sink));
 
     assert!(!*cb_fired.lock().unwrap(), "callback must not fire on decode failure");
-    let notice = sink.last().expect("notice sink should receive decode-failure notice");
-    assert_eq!(notice.code, HANDSHAKE_DECODE_FAILURE_CODE);
-    assert!(notice.message.contains("CompletedOrder"));
+    assert_decode_failed(&sink, IncomingMessages::CompletedOrder);
 }
 
 #[test]
@@ -1018,9 +1012,9 @@ fn dispatch_unsolicited_completed_orders_end_no_callback_is_noop() {
     assert_eq!(sink.count(), 0);
 }
 
-/// An id that maps to no kind raises UNKNOWN_MESSAGE_TYPE_CODE during the
-/// handshake too, not HANDSHAKE_UNKNOWN_FRAME_CODE: one condition, one code,
-/// whether or not a reconnect is in flight.
+/// An id that maps to no kind raises `UnknownType` during the handshake too,
+/// not `UnexpectedInHandshake`: one condition, one event, whether or not a
+/// reconnect is in flight.
 #[test]
 fn dispatch_unsolicited_unrecognized_id_raises_unknown_message_type() {
     let message = parse_raw_message(&helpers::unknown_message_frame()).expect("well-formed frame");
@@ -1028,28 +1022,29 @@ fn dispatch_unsolicited_unrecognized_id_raises_unknown_message_type() {
     let sink = CapturingSink::default();
     dispatch_unsolicited_message(&message, &notice_sink_ctx(&sink));
 
-    let notice = sink.last().expect("an unrecognized id must raise a notice");
-    assert_eq!(notice.code, UNKNOWN_MESSAGE_TYPE_CODE);
-    assert!(!notice.is_handshake_synthetic());
-    assert!(
-        notice.message.contains(&helpers::UNKNOWN_MESSAGE_ID.to_string()),
-        "notice must name the offending id, got {:?}",
-        notice.message
+    assert_eq!(
+        sink.last(),
+        Some(NoticeEvent::DroppedFrame(DroppedFrame::UnknownType {
+            message_id: Some(helpers::UNKNOWN_MESSAGE_ID)
+        }))
     );
 }
 
 #[test]
-fn dispatch_unsolicited_unknown_no_callback_still_notices() {
+fn dispatch_unsolicited_unknown_no_callback_still_reports() {
     // NewsBulletins (14). Unknown handshake kind always fires the notice
-    // sink regardless of callback presence — synthesized notices target
+    // sink regardless of callback presence — dropped frames target
     // `Client::notice_stream()`, decoupled from the typed startup callback.
     let message = ResponseMessage::from("14\0\0");
 
     let sink = CapturingSink::default();
     dispatch_unsolicited_message(&message, &notice_sink_ctx(&sink));
-    let notice = sink.last().expect("notice sink should receive unknown-frame notice");
-    assert_eq!(notice.code, HANDSHAKE_UNKNOWN_FRAME_CODE);
-    assert!(notice.is_handshake_synthetic());
+    assert_eq!(
+        sink.last(),
+        Some(NoticeEvent::DroppedFrame(DroppedFrame::UnexpectedInHandshake {
+            kind: IncomingMessages::NewsBulletins
+        }))
+    );
 }
 
 #[test]

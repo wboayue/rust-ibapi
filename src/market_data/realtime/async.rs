@@ -17,8 +17,8 @@ impl Client {
     ///
     /// TWS does not keep the type across reconnects. The client re-sends the
     /// last type after every automatic reconnect, before the
-    /// [`TRANSPORT_RECONNECT_CODE`](crate::messages::TRANSPORT_RECONNECT_CODE)
-    /// notice, so a reconnect does not revert it to realtime.
+    /// [`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected) event on
+    /// the notice stream, so a reconnect does not revert it to realtime.
     ///
     /// The type is kept even when this call returns `Err` (say, a write
     /// refused while the session is down) and is sent on the next reconnect.
