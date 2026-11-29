@@ -3,7 +3,7 @@
 //! ## Canonical paths
 //!
 //! Historical-data methods are inherent methods on `ibapi::Client` — call
-//! `client.historical_data(...)`, `client.historical_ticks_mid_point(...)`,
+//! `client.historical_data(...)`, `client.historical_ticks(...)`,
 //! etc. The public types (`Bar`, `BarSize`, `WhatToShow`, and the per-tick
 //! payload types) live at
 //! `ibapi::market_data::historical::*` and via `ibapi::prelude::*`.

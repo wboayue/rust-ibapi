@@ -19,11 +19,12 @@ mod tests;
 /// The terminals ([`last`](Self::last), [`mid_point`](Self::mid_point),
 /// [`bid_ask`](Self::bid_ask)) send the request and return the whole reply as
 /// a `Vec`, oldest tick first as TWS sends them. TWS returns whole seconds, so
-/// the `Vec` can be much longer than asked for, except that a
+/// the `Vec` can be much longer than asked for. A
 /// [`mid_point`](Self::mid_point) or [`bid_ask`](Self::bid_ask) reply holds
-/// one tick of its earliest second; with [`starting`](Self::starting) that
+/// only one tick of its earliest second; with [`starting`](Self::starting) that
 /// tick is stamped before the start. TWS rejects a request for more than
-/// 1000. For a forex pair TWS answers a trades request with midpoint
+/// 1000 (paper, 2026-11). For a contract without trade ticks (forex pairs,
+/// metals, index CFDs) TWS answers a trades request with midpoint
 /// ticks, which [`last`](Self::last) does not decode: the call then waits
 /// until `one_shot_timeout`, without a limit if it is unset. Use
 /// [`mid_point`](Self::mid_point) or [`bid_ask`](Self::bid_ask) (live
@@ -37,6 +38,10 @@ mod tests;
 ///   marks the reply complete.
 /// - [`Error::Timeout`] if the reply isn't complete within the client's
 ///   `one_shot_timeout`.
+/// - [`Error::ConnectionReset`] or [`Error::Reconnecting`] if the connection
+///   is still down after the request is resent.
+/// - [`Error::Gap`] (async only) if the client fell behind and lost a frame of
+///   the reply.
 ///
 /// Without a `one_shot_timeout`, a terminal waits without a time limit. Any
 /// error before the reply is complete cancels the request at TWS.
