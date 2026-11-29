@@ -254,12 +254,29 @@ second client with 1, other clients' orders resting too.*
   `reqOpenOrders` sent 1 s after the 1100 was held 1196.9 s and 103.2 s. In the TWS stall of
   #1299, `reqCompletedOrders` got nothing in 10 s, three times, and 8 orders once after the
   restart.
+- 2026-11-28 (weekend, 5-minute cut, one resting order): a `reqOpenOrders` sent 1 s after the
+  1100 was held and answered 2.0 s before the 1102, as the farms came back and before the first
+  farm OK. The reply listed the one resting order twice. A `reqCompletedOrders` sent at the same
+  moment was not held: its end marker came 1.03 s later, with no rows:
+
+  ```text
+  22:32:10.701 [notice/client] code=1100 req=- "Connectivity between IBKR and Trader Workstation has been lost."
+  22:32:11.774 [list] open orders: sent
+  22:32:11.774 [list] completed orders: sent
+  22:32:12.804 [list] completed orders: 0 rows, end (1030 ms after sending)
+  22:37:06.312 [list] open orders: 2 rows, end (294538 ms after sending)
+  22:37:06.370 [notice/client] code=2158 req=- "Sec-def data farm connection is OK:secdefnj" farm=SecurityDefinition/Ok/secdefnj
+  22:37:08.130 [notice/client] code=1102 req=- "Connectivity between IBKR and Trader Workstation has been restored - data maintained. All data farms are connected: cashfarm; usopt; usfarm; cashhmds; ushmds; secdefnj."
+  ```
+
+  The first row arrived at 22:37:06.111; both rows read `71000009 PreSubmitted client 9875`.
 - **Not probed:** whether a busier account ever interleaves two replies, an unsolicited
   `OpenOrderEnd` while a request is outstanding; a `cancelPositions` sent mid-dump (one sent
   before the first frame does not stop the reply: see
   [accounts.md](accounts.md#cancelpositions-does-not-stop-the-reply-it-cancels)); whether a held
-  `reqOpenOrders` reply arrives before or after
-  the reply to one sent later. `reqAutoOpenOrders`: see
+  `reqOpenOrders` reply arrives before or after the reply to one sent later (the 2026-11-28 run
+  sent no later one); whether a held reply lists the orders as they were when it was sent or
+  when it was answered. `reqAutoOpenOrders`: see
   [`auto_open_orders` draws no reply](#auto_open_orders-draws-no-reply).
 
 ### `auto_open_orders` draws no reply
