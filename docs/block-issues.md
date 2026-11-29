@@ -78,3 +78,34 @@ Rebuild the probe as a temporary `#[ignore]`d in-crate async test: open `order_u
 A row of a table in [`docs/state-machines.md`](state-machines.md) that rests on an assumption
 carries `ASSUMED:` and links to its probe here, and a test fails when the probe has no heading
 here. When a probe runs, record the wire fact, point the rows at its heading, and delete the probe.
+
+### Observe combo fills with a raw capture for corrections, a leg before its combo-level execution, and a combo-level report
+
+- **Rows:** fill matcher, combos: a leg's execution or report that arrives before the combo-level
+  execution, a report for the combo-level execution, a later revision of a leg execution (an id
+  ending in a suffix above `.01`) with its report, and a report for a superseded revision (it logs
+  a spec gap when no report for that revision came before).
+- **Observe on paper TWS:** over a trading day, let combo orders fill in several parts with
+  `IBAPI_RAW_CAPTURE_DIR` set to keep the raw inbound stream, and read `executions` after each
+  fill. For each fill record the order in which the combo-level execution, the leg executions and
+  their reports arrive, and whether any leg frame comes first or a report comes for the
+  combo-level execution. Look for execution ids that end in a revision above `.01`. Each fill of
+  a partly filled order gets a new second id field
+  ([Combo (BAG) executions and commissions](wire-facts/orders.md#combo-bag-executions-and-commissions)),
+  so partial fills are not revisions. Whether the later fills of a modified order carry a
+  revision is not recorded. No run causes a correction: it can be recorded only when IB issues one.
+- **When:** a trading day with combo fills. CME futures combos trade almost around the clock.
+
+### Record the commission reports of fills made during an internet outage or a degraded connection
+
+- **Rows:** fill matcher: a commission report whose fee is exactly `-1.0` (pending), and the real
+  report that follows it or does not. Users of NautilusTrader report such a report while TWS
+  has not computed the fee (nautechsystems/nautilus_trader#4230 and #5618). This project has not
+  recorded one: [Commission report timing and values](wire-facts/orders.md#commission-report-timing-and-values)
+  found no `-1` in any report.
+- **Observe on paper TWS:** with `IBAPI_RAW_CAPTURE_DIR` set to keep the raw inbound stream, fill
+  small orders (EUR.USD market orders fill around the clock) while the connection to IB is lost
+  and restored, or degraded. Record every commission report of each fill in order, with its
+  fee: whether a report with fee `-1.0` arrives, whether a real report follows it and how long
+  after, and whether a fill ever gets only the `-1.0` report.
+- **When:** a trading day with an outage or a degraded connection.

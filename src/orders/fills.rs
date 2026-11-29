@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::{CommissionAndFeesReport, ExecutionData, Executions};
+use crate::common::state_machine::warn_spec_gap;
 use crate::contracts::{ComboLeg, LegAction, SecurityType};
 
 /// An execution with its commission report, joined by `execution_id`; for a combo, the
@@ -37,8 +38,10 @@ pub struct Fill {
     /// from [`FillMatcher::take_expired`].
     pub commission: Option<CommissionAndFeesReport>,
     /// For a combo fill ([`FillMatcher::add_combo`], or any combo in a reply given to
-    /// [`FillMatcher::pair_executions`]), the fills of the combo's legs in arrival order, each
-    /// with its own commission report. `execution` is then the combo-level
+    /// [`FillMatcher::pair_executions`]), the fills of the combo's legs in the order they joined
+    /// the combo fill: the order of their reports when the legs waited for them. Read
+    /// [`Fill::combo_legs`] for which leg each is. Each leg has its own commission report.
+    /// `execution` is then the combo-level
     /// execution: security type [`Spread`](crate::contracts::SecurityType::Spread), the combo's
     /// quantity and net price, normally without a commission. When several revisions of a leg execution
     /// are available before assembly, only the latest contributes to this list. Empty for any
@@ -182,6 +185,8 @@ pub struct Unpaired {
 
 /// What [`FillMatcher::push_report`] did with a commission report.
 ///
+/// Each result is a row of the "Fill matcher" table in `docs/state-machines.md`.
+///
 /// # Examples
 ///
 /// ```
@@ -216,8 +221,9 @@ pub enum ReportMatch {
     /// remembers that it has now seen a report for the execution.
     Late(CommissionAndFeesReport),
     /// A report for an execution that already has one: paired, or answered as `Late` before.
-    /// Also a report for a superseded combo leg revision or a second copy of a waiting
-    /// report. The matcher does not keep it.
+    /// Also a report for a superseded combo leg revision (which logs a spec gap when no report
+    /// for that revision came before) or a second copy of a waiting report. The matcher does
+    /// not keep it.
     Duplicate(CommissionAndFeesReport),
 }
 
@@ -225,7 +231,7 @@ pub enum ReportMatch {
 enum Handout {
     Unreported { arrived: Instant },
     Reported,
-    Superseded,
+    Superseded { reported: bool },
 }
 
 /// An in-progress combo fill and its announced leg ratios. Parts waiting for commission stay
@@ -388,6 +394,13 @@ fn fill_key(execution_id: &str) -> &str {
 ///
 /// It is plain data: no I/O, no tasks, the same from sync and async code. Each method that
 /// reads the clock has an `_at` twin that takes the time instead, for deterministic tests.
+///
+/// # State table
+///
+/// The "Fill matcher" section of `docs/state-machines.md` has what the matcher does with one
+/// execution and its report, and with the parts of a combo, each row with its evidence. Tests
+/// run every row through the matcher. A report for a superseded combo leg revision whose own
+/// report never came logs a warning that starts with `spec gap:`.
 ///
 /// # Examples
 ///
@@ -783,9 +796,16 @@ impl FillMatcher {
             return ReportMatch::ComboPending;
         }
         if let Some((_, handout)) = self.handouts.get_mut(&report.execution_id) {
-            if let Handout::Unreported { .. } = handout {
-                *handout = Handout::Reported;
-                return ReportMatch::Late(report);
+            match handout {
+                Handout::Unreported { .. } => {
+                    *handout = Handout::Reported;
+                    return ReportMatch::Late(report);
+                }
+                Handout::Reported | Handout::Superseded { reported: true } => {}
+                Handout::Superseded { reported: false } => {
+                    *handout = Handout::Superseded { reported: true };
+                    warn_spec_gap("fill matcher", &"superseded, no report", &"report");
+                }
             }
             return ReportMatch::Duplicate(report);
         }
@@ -884,6 +904,11 @@ impl FillMatcher {
     /// without a report: a report for it has come since (as [`ReportMatch::Late`]; pair the
     /// two yourself), [`memory`](Self::memory) dropped the record, or the matcher never
     /// handed it out.
+    ///
+    /// A leg of a combo put back after the matcher handed it out with its combo waits alone:
+    /// its report is [`ReportMatch::ComboPending`], and the next [`take_expired`](Self::take_expired)
+    /// hands the leg out by itself, in [`Unpaired::fills`], with its fee. A caller that already
+    /// emitted that leg as part of the combo fill must not emit it again.
     ///
     /// # Examples
     ///
@@ -1128,7 +1153,8 @@ impl FillMatcher {
                         if latest {
                             fill.legs.push(leg);
                         } else {
-                            self.remember(leg.execution.execution.execution_id, Handout::Superseded);
+                            let reported = leg.commission.is_some();
+                            self.remember(leg.execution.execution.execution_id, Handout::Superseded { reported });
                         }
                     }
                 }
@@ -1235,7 +1261,7 @@ impl FillMatcher {
             })
             .collect();
         for (execution, _) in superseded {
-            self.remember(execution.execution.execution_id, Handout::Superseded);
+            self.remember(execution.execution.execution_id, Handout::Superseded { reported: false });
         }
         if let Some((fill, arrived)) = &parts.execution {
             self.remember_fill(fill, *arrived);
@@ -1245,7 +1271,8 @@ impl FillMatcher {
             if *latest {
                 self.remember_fill(leg, *arrived);
             } else {
-                self.remember(leg.execution.execution.execution_id.clone(), Handout::Superseded);
+                let reported = leg.commission.is_some();
+                self.remember(leg.execution.execution.execution_id.clone(), Handout::Superseded { reported });
             }
         }
         parts.into_fills(latest)
@@ -1296,3 +1323,7 @@ impl FillMatcher {
 #[cfg(test)]
 #[path = "fills_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "fills_table_tests.rs"]
+mod table_tests;
