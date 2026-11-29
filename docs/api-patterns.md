@@ -607,6 +607,40 @@ for update in updates.iter_data() {
 }
 ```
 
+### Reading what a frame means for an order
+
+A notice's code or a status does not always say what became of the order: a 201 rejects a new
+order and also refuses a change to a working one. `orders::order_meaning` reads a notice, an
+`OrderStatus`, or a row of an order list (`OrderFrame::Listed`) together with what the caller knows
+of the order, the last status TWS sent for it and the request of its own that is still open, and
+returns an `OrderMeaning`. An order has one pending slot, and `OrderContext::pending` says when a
+request is open: a `Place` ends at the first status or notice, a `Cancel` at a `Filled`,
+`Cancelled` or `ApiCancelled` status or a refusal, and a `Modify` at a refusal, a `Cancelled`,
+`ApiCancelled` or `Inactive` status, the first notice after `Filled`, or the next request. The
+function gives a definite meaning only for the contexts a recording shows; otherwise it returns
+`Unsettled`, and the caller reads the order lists. A completed row is final: it is `Finished` when
+no row reads how it ended. `docs/state-machines.md` lists each frame with its meaning and
+the recording behind it.
+
+```rust
+use ibapi::orders::{order_meaning, OrderContext, OrderFrame, OrderMeaning, OrderRequest};
+
+let context = OrderContext { last_status: last_status.as_ref(), pending: Some(OrderRequest::Modify) };
+match order_meaning(OrderFrame::Notice(&notice), &context) {
+    Some(OrderMeaning::ModifyRefused { .. }) => println!("TWS refused the change; the order is as it was"),
+    Some(OrderMeaning::Rejected { created }) => println!("TWS rejected the order (record at TWS: {created})"),
+    Some(OrderMeaning::Unsettled) => println!("read the order lists"),
+    Some(other) => println!("{other:?}"),
+    None => println!("not about an order"),
+}
+```
+
+The caller keeps `last_status`. A stale status gives a wrong meaning, and the function cannot check
+it. Pass a 1104 only for an order it names (`Notice::pending_order_ids`). A 355 or a 10242 arrives
+under request id 0 and names no order: pass it to an order only when the caller has exactly one
+request pending across all its orders and that request is a `Modify`; otherwise it cannot be
+attributed, so read the order lists.
+
 ### Concurrent Subscriptions
 ```rust
 use std::sync::Arc;

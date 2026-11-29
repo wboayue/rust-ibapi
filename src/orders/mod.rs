@@ -41,6 +41,7 @@ pub mod builder;
 pub mod conditions;
 mod delta_neutral;
 mod exercise_options_builder;
+mod meaning;
 mod order_type;
 
 /// Convenience re-export for low-level order builder helpers.
@@ -53,6 +54,7 @@ pub use builder::order_builder::{AttachedOrdersBuilder, BracketOrderBuilder, Cli
 pub use builder::types::{AttachedOrderIds, BracketOrderIds};
 pub use delta_neutral::{DeltaNeutralHedge, HedgeShortSale};
 pub use exercise_options_builder::ExerciseOptionsBuilder;
+pub use meaning::{order_meaning, Hold, OrderContext, OrderFrame, OrderMeaning, OrderRequest};
 pub use order_type::OrderType;
 
 // Re-export condition types and builders

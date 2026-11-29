@@ -88,3 +88,100 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
   ([cancel from a new connection](wire-facts/orders.md#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one)).
   Also cancel a working order from another client id: 10147, as for a held order?
 - **When:** needs FX open.
+
+### A 201 for a working order with no request of the caller pending
+
+- **Rows:** order frames: a 201 after a working status with no request pending is `Unsettled`.
+  The library logs a `spec gap: order frames` warning when it meets one.
+- **Run on paper TWS:** no run forces it. When the warning appears, record the notices and
+  statuses around the 201 and what the order lists show.
+- **When:** nothing to schedule; record it when it appears.
+
+### A 201 that arrives before any status for the order
+
+- **Rows:** order frames: a 201 with no status before it, and no request but a new order pending,
+  is a rejection TWS holds a record of.
+- **Run on paper TWS:** with `IBAPI_RAW_CAPTURE_DIR` set, place an order that TWS rejects with 201
+  (an `ext_operator` of 17 letters, as in
+  [`ext_operator` and `manual_order_indicator` on orders and cancels](wire-facts/orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels))
+  and record whether any OpenOrder or OrderStatus frame comes before the 201.
+- **When:** a weekend is fine.
+
+### A 404 and a locate hold on the short sale of a hard-to-borrow stock
+
+- **Rows:** order frames: a 404 means the order works, held for a locate; an `Inactive` status
+  with `why_held` "locate" works the same way.
+- **Run on paper TWS:** during US hours, sell short a stock IB lists as hard to borrow, record the
+  notices, the statuses and `why_held` while the order waits, and whether open orders list it;
+  then cancel it and record the reply.
+- **When:** needs a trading day, US regular hours.
+
+### A 135 for an order id TWS does not know
+
+- **Rows:** order frames: a 135 settles nothing about the order. The library logs a
+  `spec gap: order frames` warning when it meets one.
+- **Run on paper TWS:** none known: TWS answered every cancel of an unknown id with 10147
+  ([Cancel refusals](wire-facts/orders.md#cancel-refusals)). When the warning appears, record the
+  notices around the 135.
+- **When:** nothing to schedule; record it when it appears.
+
+### A 2109 for an order that outside_rth does not suit
+
+- **Rows:** order frames: a 2109 is an advisory: TWS goes on with the order.
+- **Run on paper TWS:** place a limit order with `outside_rth` set on a contract and in a session
+  where TWS ignores the attribute, and record the notices and statuses, including whether the
+  order works afterwards.
+- **When:** needs a session where the attribute does not apply; a weekday is fine.
+
+### An Inactive status after a refused modify of a working order
+
+- **Rows:** order frames: an `Inactive` status with a modify pending after a working status is
+  `Unsettled`.
+- **Run on paper TWS:** during US regular hours, modify a partly filled order and a resting order
+  with an off-tick price, a size below the filled quantity, and a margin it cannot meet, and
+  record every status after each refusal. Seven variants off-hours showed no `Inactive`
+  ([Refused modifies leave the order working](wire-facts/orders.md#refused-modifies-leave-the-order-working)).
+- **When:** needs a trading day and a fill.
+
+### A status after ApiPending for an order created at the restore of an outage
+
+- **Rows:** order frames: a `PreSubmitted` or `Submitted` status after `ApiPending`, with nothing
+  pending, is working.
+- **Run on paper TWS:** place an order after the loss of TWS's link to IB, with
+  `IBAPI_RAW_CAPTURE_DIR` set, and keep every status for it through the restore. Record whether an
+  `ApiPending` status comes first, and which status follows it. On 2026-11-28 TWS created two such
+  orders at the restore and sent `PreSubmitted`; the log shows no `ApiPending` before it
+  ([Orders TWS names in 1104](wire-facts/orders.md#orders-tws-names-in-1104)).
+- **When:** needs an outage; a weekend is fine.
+
+### Statuses and listed rows of an order with an accepted modify
+
+- **Rows:** order frames: a status or an open-orders row that arrives while a modify is still
+  pending, after TWS accepted it: `PreSubmitted` with `trigger` after a status, `PendingCancel`,
+  `Filled` or `Cancelled` after `PendingCancel`, and an open row. TWS answers an accepted modify
+  with no notice, so the caller's `Modify` stays pending until a status or the caller ends it.
+- **Run on paper TWS:** modify the price of a resting order and of a trigger-held trailing order,
+  keep each order, and record every status and the open-orders reply that follows. Then cancel one
+  order, and fill another, with its modify still pending, and record the statuses.
+- **When:** needs US regular hours to fill; the rest runs off-hours.
+
+### The delay between a modify's echoed status and its refusal
+
+- **Rows:** order frames: a 201 or 321 for a modify of a working order. Recorded refusals came
+  within a few milliseconds of the echoed status, and one after `Filled`.
+- **Run on paper TWS:** send modifies that TWS refuses (an off-tick price, a size below the filled
+  quantity, a margin the account cannot meet) for resting and partly filled orders, and record the
+  time from each echoed status to the notice. The longest delay shows how long a caller should
+  keep `Modify` pending before it stops waiting.
+- **When:** needs US regular hours for the partly filled orders; the rest runs off-hours.
+
+### A 355 or 10242 under request id 0 for a new order
+
+- **Rows:** order frames: a 355 or 10242 names no order, and is read as the refusal of the one
+  modify a caller has pending. If TWS sends one for another request, the rule that attributes it is
+  wrong.
+- **Run on paper TWS:** accept a modify of a resting order and keep it pending, then place a new
+  order whose size breaks the market rule (below the minimum size increment of a stock, or a size
+  that is not a multiple of the lot), and record the notice and its request id. This settles which
+  request an id-0 notice belongs to.
+- **When:** a weekday is fine; a limit order far from the market rests at any time.
