@@ -549,8 +549,9 @@ pub enum CancelReply {
     /// 10147 "OrderId 52 that needs to be cancelled is not found.": TWS does
     /// not know the order for this client id. On TWS it answered ids never
     /// sent, orders rejected at entry (110, 10244), orders TWS never created
-    /// during an outage, and, in one run, a held order that another client id
-    /// placed; another client id's working order is not probed. A cancelled order
+    /// during an outage, a held order that a TWS restart lost, and, in one
+    /// run, a held order that another client id placed; another client id's
+    /// working order is not probed. A cancelled order
     /// cancelled again from a new connection drew 10148 on TWS, not 10147; a
     /// contributor saw 10147 for that on paper Gateway, and the filled case is
     /// not probed (`#cancel-refusals`, `#orders-tws-names-in-1104`,

@@ -747,6 +747,16 @@ subscription (which ended on it) and `order_update_stream`, and came with no sta
   cancelled or filled on an earlier connection and cancelled from a new one. On TWS a cancelled
   one draws 10148 from a new connection too; see
   [Cancel from a new connection of an order finished on an earlier one](#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one).
+- A held order that TWS lost in a restart draws 10147 as well (live 2026-11-29 07:07 UTC, Sunday,
+  paper TWS, server 223; an automatic TWS restart at 07:07:00 UTC, the held order placed before it
+  and cancelled after it on the same client id; #1315 records the run). The same session's held
+  order that survived a 3 s client disconnect and reconnect drew Cancelled, 202 and 161 at
+  07:04:15.153:
+
+  ```text
+  07:07:21.902 [order] order 71000037 cancel reply: error code=10147 req=71000037 "OrderId 71000037 that needs to be cancelled is not found." (ends the subscription)
+  ```
+
 - **Not probed:** a cancel of a partly filled order, or one sent while a fill is in flight; a
   filled order cancelled from a new connection.
 
