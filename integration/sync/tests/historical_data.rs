@@ -1,7 +1,7 @@
 use std::time::Duration as StdDuration;
 
 use ibapi::contracts::Contract;
-use ibapi::market_data::historical::{Bar, BarSize, BarTimestamp, Duration, HistoricalDataFrame, WhatToShow};
+use ibapi::market_data::historical::{Bar, BarSize, BarTimestamp, Duration, HistoricalDataFrame, PagingStop, WhatToShow};
 use ibapi::market_data::IgnoreSize;
 use ibapi::market_data::TradingHours;
 use ibapi::subscriptions::SubscriptionItem;
@@ -206,6 +206,101 @@ fn historical_ticks_mid_point() {
         .expect("historical_ticks_mid_point failed");
 
     assert!(!ticks.is_empty(), "expected historical ticks");
+}
+
+// A past regular-hours window on AAPL, ten seconds that hold several hundred ticks of each kind
+const TICKS_START: OffsetDateTime = datetime!(2026-11-25 15:00:00 UTC);
+const TICKS_END: OffsetDateTime = datetime!(2026-11-25 15:00:10 UTC);
+
+/// Ticks sorted oldest first, all in `[from, end)`.
+fn assert_ticks_in(times: impl IntoIterator<Item = OffsetDateTime>, from: OffsetDateTime, end: OffsetDateTime) {
+    let times: Vec<OffsetDateTime> = times.into_iter().collect();
+    if let Some(index) = times.windows(2).position(|pair| pair[0] > pair[1]) {
+        panic!("ticks out of order at {index}: {} then {}", times[index], times[index + 1]);
+    }
+    if let Some(time) = times.iter().find(|time| !(from..end).contains(*time)) {
+        panic!("tick at {time} is outside [{from}, {end})");
+    }
+}
+
+#[test]
+#[serial(historical)]
+fn historical_ticks_between_pages_back_to_the_start() {
+    let client_id = ClientId::get();
+    let client = client_builder(&client_id)
+        .one_shot_timeout(StdDuration::from_secs(60))
+        .connect()
+        .expect("connection failed");
+    let contract = Contract::stock("AAPL").build();
+
+    let result = client
+        .historical_ticks(&contract)
+        .between(TICKS_START, TICKS_END)
+        .last()
+        .expect("between failed");
+
+    assert_eq!(result.stop, PagingStop::ReachedStart);
+    assert_eq!(result.from, Some(TICKS_START));
+    assert!(!result.ticks.is_empty(), "expected ticks in the window");
+    assert_ticks_in(result.ticks.iter().map(|tick| tick.time), TICKS_START, TICKS_END);
+}
+
+/// Bid/ask quotes are the densest stream, and a quote page holds only one tick of its earliest
+/// second, which the pager fetches again.
+#[test]
+#[serial(historical)]
+fn historical_ticks_between_bid_ask_pages_back_to_the_start() {
+    let client_id = ClientId::get();
+    let client = client_builder(&client_id)
+        .one_shot_timeout(StdDuration::from_secs(60))
+        .connect()
+        .expect("connection failed");
+    let contract = Contract::stock("AAPL").build();
+
+    let result = client
+        .historical_ticks(&contract)
+        .between(TICKS_START, TICKS_END)
+        .bid_ask(IgnoreSize::No)
+        .expect("between failed");
+
+    assert_eq!(result.stop, PagingStop::ReachedStart);
+    assert_eq!(result.from, Some(TICKS_START));
+    assert!(!result.ticks.is_empty(), "expected quotes in the window");
+    assert_ticks_in(result.ticks.iter().map(|tick| tick.time), TICKS_START, TICKS_END);
+}
+
+/// `latest` keeps whole seconds holding the limit; paging on with `between(start, from)` then
+/// returns the rest of the window, with no tick fetched twice.
+#[test]
+#[serial(historical)]
+fn historical_ticks_latest_then_between_resumes_without_overlap() {
+    let client_id = ClientId::get();
+    let client = client_builder(&client_id)
+        .one_shot_timeout(StdDuration::from_secs(60))
+        .connect()
+        .expect("connection failed");
+    let contract = Contract::stock("AAPL").build();
+
+    let latest = client.historical_ticks(&contract).latest(100, TICKS_END).last().expect("latest failed");
+    assert_eq!(latest.stop, PagingStop::LimitReached);
+    assert!(latest.ticks.len() >= 100, "got {} ticks", latest.ticks.len());
+    let from = latest.from.expect("latest held ticks");
+    assert!(from > TICKS_START, "the window holds more than 100 ticks, so the limit stops inside it");
+
+    let rest = client
+        .historical_ticks(&contract)
+        .between(TICKS_START, from)
+        .last()
+        .expect("between failed");
+    let whole = client
+        .historical_ticks(&contract)
+        .between(TICKS_START, TICKS_END)
+        .last()
+        .expect("between failed");
+
+    assert_ticks_in(latest.ticks.iter().map(|tick| tick.time), from, TICKS_END);
+    assert_ticks_in(rest.ticks.iter().map(|tick| tick.time), TICKS_START, from);
+    assert_eq!(rest.ticks.len() + latest.ticks.len(), whole.ticks.len());
 }
 
 #[test]
