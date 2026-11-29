@@ -581,11 +581,44 @@ connections, AAPL BUY 1 LMT 1.00 (rests), every order cancelled afterwards.*
   at the exchange until" the open; every echo reported `lmt_price` 0. TWS accepts a limit price
   on a non-auction MTL and drops it. `TimeInForce::Auction` on AAPL `SMART` → 201 "The
   time-in-force AUC is invalid for this combination of exchange and security type."
-- **Not probed:** the echo of a set `delta_neutral_order_type` and whether a VOL order is kept
-  during market hours; whether an auction MTL (an exchange that takes `AUC`) keeps its limit
+- **Not probed:** whether a VOL order is kept during market hours (the echo of a set
+  `delta_neutral_order_type` is under [delta-neutral hedge fields](#delta-neutral-hedge-fields-echo)); whether an auction MTL (an exchange that takes `AUC`) keeps its limit
   price; MTL during market hours; `adjusted_order_type` `STP` (`AdjustTo::Stop`); whether `None` is ever
   echoed for `order_type` itself (it was `LMT`, `STP` or `VOL` on every echo); executions and
   `order_update_stream`; TWS as opposed to the Gateway; live accounts.
+
+### Delta-neutral hedge fields echo
+
+*Live 2026-11-29 03:34–03:37Z (Saturday evening ET, off-hours), paper Gateway, server 226; #1364.*
+
+VOL BUY 1 AAPL 20261218 C300 (`order_builder::volatility`, 5 % annual), one order per case.
+What-if (`what_if = true`) gave two OpenOrder echoes per accepted case; that echo is the source
+below.
+
+- **Hedge type unset:** sent `delta_neutral_con_id` 265598, `clearing_intent` `Away`,
+  `short_sale` true and slot `Broker`, or `open_close` `C`, with no `delta_neutral_order_type`.
+  Accepted, and every hedge field came back empty (`0`, `""`, false, slot `0`, no open/close).
+  TWS drops the other hedge fields when no hedge type is set.
+- **Hedge type `MKT`:** `delta_neutral_order_type`, `delta_neutral_con_id` and
+  `delta_neutral_open_close` (`O`) echoed as sent. `delta_neutral_settling_firm`,
+  `clearing_account` and `clearing_intent` (`FIRM1`, `ACCT1`, `Away`) came back empty, on a
+  non-institutional account.
+- **Short sale:** `delta_neutral_short_sale` true drew 321 "Not an institutional account, or an
+  away clearing order", with slot `None`, `Broker` or `ThirdParty`, and with or without
+  `clearing_intent` `Away`. A slot (`Broker`, or `ThirdParty` with a designated location) sent
+  with `short_sale` false was accepted, and the echo had slot `0` and no location. TWS clears the
+  slot rather than rejecting the mismatch.
+- **Real placement** (`what_if = false`), same cases: no OpenOrder or notice in 6 s, and
+  `open_orders()` listed none. Each `cancel_order` returned `Cancelled` with a perm id. This
+  differs from the 2026-11-15 run, where the cancel drew 202 "Order was discarded". The case with
+  `open_close` `O` and `clearing_intent` `Away` drew 201 "No trading permissions for the hedging
+  contract. Hedge order type will be reset."
+- C# models every hedge field as a flat, independent `Order` member (`Order.cs`). The echo shows
+  that TWS treats the hedge type as the switch for the rest.
+- **Not probed:** an institutional or away-clearing account, so a short-sale hedge was never
+  accepted and the clearing fields were never echoed; the echo of a real (non-what-if) hedged
+  order during market hours; `delta_neutral_aux_price` with a hedge type that takes one (`REL`);
+  TWS as opposed to the Gateway.
 
 ### Open order fields TWS leaves out
 
@@ -599,6 +632,8 @@ connections, AAPL BUY 1 LMT 1.00 (rests), every order cancelled afterwards.*
 - *Live 2026-11-15 and 2026-11-16 (several sessions), paper, server 226; raw captures:* every
   OpenOrder echo of the AAPL and BTC orders placed (limit, stop and market; none a
   delta-neutral order) omits `delta_neutral_open_close`, so absent decodes as `None`.
+- A hedged VOL what-if echoes a set `delta_neutral_open_close` as sent (live 2026-11-29; see
+  [delta-neutral hedge fields](#delta-neutral-hedge-fields-echo)).
 - **Not probed:** a futures or EFP order, where `refFuturesConId` would be set; a filled or
-  partially filled order; a delta-neutral order, where `delta_neutral_open_close` would be set.
+  partially filled order.
 
