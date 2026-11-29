@@ -388,5 +388,24 @@ clients with the library's reconnect, one adapter client with `max_reconnect_att
   00:30:00.682 [link/placer] tws=Unknown(0.1s) farms=[] epoch=0 data_losses=0 session=1 (connected false)
   ```
 
+- 2026-11-29 (Sunday, automatic restart at 07:07:00 UTC, server 223; the 00:30 record above ends
+  at the socket loss, this one continues onto the new session): the socket dropped at 07:07:00.735,
+  the port refused connections for 12 s, and the clients' library reconnect completed at
+  07:07:19.666. On the new session every client's `LinkState` read `Unknown` with `session` 1 and
+  `epoch` 0, and the farms refilled from 2103, 2104, 2106 and 2158 notices, the first at
+  07:07:19.660 (the probe's summary dates the first farm OK after the cut at 07:07:19.664).
+  No 1100, 1101 or 1102 arrived on any client, so `Unknown` held:
+
+  ```text
+  07:07:00.733 [link/active] tws=Unknown(0.1s) farms=[] epoch=0 data_losses=0 session=1 (connected false)
+  07:07:19.683 [link/active] tws=Unknown(0.0s) farms=[cashfarm:Ok, usopt:Broken, usfarm:Ok, ushmds:Ok, secdefnj:Ok] epoch=0 data_losses=0 session=1 (connected true)
+  07:07:19.937 [link/active] tws=Unknown(0.3s) farms=[cashfarm:Ok, usopt:Ok, usfarm:Ok, ushmds:Ok, secdefnj:Ok] epoch=0 data_losses=0 session=1 (connected true)
+  ```
+
+  The probe counted the link notices: `1100/1101/1102 on any client after the restart: 0`, and its
+  summary reads `TWS 1101/1102:             -` and `1100: not sent`. The held client ended the run
+  with `tws=Unknown(17.2s)` and `session=1`. Unlike the 00:30 run, this run got a session on the new
+  connection, so it is the evidence that a new session after a restart gets no link notice.
+
 - **Not probed:** a restart that needs a login or a manual quit, how long 10141 lasts then, a
   first connect during the 10141 phase, IB Gateway.
