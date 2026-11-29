@@ -305,15 +305,13 @@ pub(crate) async fn historical_data_subscription(
 // pub(crate) internal plumbing called from `HistoricalTicksBuilder`; the
 // public API is already a builder, so flat args here are the deliberate
 // seam between the typed builder and the wire encoder. Internal, so the param
-// budget doesn't apply; the allow is for clippy's 8-arg lint.
-#[allow(clippy::too_many_arguments)]
+// budget doesn't apply.
 pub(crate) async fn historical_ticks<T: TickDecoder<T> + Send + 'static>(
     client: &Client,
     contract: &Contract,
     start: Option<OffsetDateTime>,
     end: Option<OffsetDateTime>,
     number_of_ticks: i32,
-    what_to_show: WhatToShow,
     trading_hours: TradingHours,
     ignore_size: bool,
 ) -> Result<Vec<T>, Error> {
@@ -328,7 +326,7 @@ pub(crate) async fn historical_ticks<T: TickDecoder<T> + Send + 'static>(
             start,
             end,
             number_of_ticks,
-            what_to_show,
+            T::WHAT_TO_SHOW,
             trading_hours.use_rth(),
             ignore_size,
         )?;
@@ -340,9 +338,9 @@ pub(crate) async fn historical_ticks<T: TickDecoder<T> + Send + 'static>(
 
         let mut ticks = Vec::new();
         loop {
-            let frame = request_helpers::next_frame(&mut subscription, deadline).await?;
-            ticks.extend(frame.ticks);
-            if frame.done {
+            let (batch, done) = request_helpers::next_frame(&mut subscription, deadline).await?.into_ticks()?;
+            ticks.extend(batch);
+            if done {
                 return Ok(ticks);
             }
         }

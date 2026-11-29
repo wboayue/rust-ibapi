@@ -1,7 +1,7 @@
 use time::OffsetDateTime;
 
 use crate::contracts::Contract;
-use crate::market_data::historical::{TickBidAsk, TickLast, TickMidpoint, WhatToShow};
+use crate::market_data::historical::{TickBidAsk, TickLast, TickMidpoint};
 use crate::market_data::{IgnoreSize, TradingHours};
 use crate::Error;
 
@@ -24,11 +24,10 @@ mod tests;
 /// only one tick of its earliest second; with [`starting`](Self::starting) that
 /// tick is stamped before the start. TWS rejects a request for more than
 /// 1000 (paper, 2026-11). For a contract without trade ticks (forex pairs,
-/// metals, index CFDs) TWS answers a trades request with midpoint
-/// ticks, which [`last`](Self::last) does not decode: the call then waits
-/// until `one_shot_timeout`, without a limit if it is unset. Use
-/// [`mid_point`](Self::mid_point) or [`bid_ask`](Self::bid_ask) (live
-/// 2026-11-16, paper; `docs/wire-facts/market-data.md#historical-ticks-reply`).
+/// metals, index CFDs) TWS answers a trades request with midpoint ticks, so
+/// [`last`](Self::last) fails with [`Error::UnexpectedTickKind`]. Use
+/// [`mid_point`](Self::mid_point) or [`bid_ask`](Self::bid_ask) there (live
+/// 2026-11-24, paper; `docs/wire-facts/market-data.md#historical-ticks-of-another-kind`).
 ///
 /// # Errors
 ///
@@ -36,6 +35,8 @@ mod tests;
 /// - the TWS rejection, as [`Error::Notice`], if TWS refuses the request.
 /// - [`Error::UnexpectedEndOfStream`] if the connection closes before TWS
 ///   marks the reply complete.
+/// - [`Error::UnexpectedTickKind`] if TWS answers with ticks of another kind,
+///   as it does when the contract has none of the requested kind.
 /// - [`Error::Timeout`] if the reply isn't complete within the client's
 ///   `one_shot_timeout`.
 /// - [`Error::ConnectionReset`] or [`Error::Reconnecting`] if the connection
@@ -121,7 +122,6 @@ impl<'a> HistoricalTicksBuilder<'a, crate::client::sync::Client> {
             self.start,
             self.end,
             self.number_of_ticks,
-            WhatToShow::Trades,
             self.trading_hours,
             false,
         )
@@ -160,7 +160,6 @@ impl<'a> HistoricalTicksBuilder<'a, crate::client::sync::Client> {
             self.start,
             self.end,
             self.number_of_ticks,
-            WhatToShow::MidPoint,
             self.trading_hours,
             false,
         )
@@ -201,7 +200,6 @@ impl<'a> HistoricalTicksBuilder<'a, crate::client::sync::Client> {
             self.start,
             self.end,
             self.number_of_ticks,
-            WhatToShow::BidAsk,
             self.trading_hours,
             matches!(ignore_size, IgnoreSize::Yes),
         )
@@ -246,7 +244,6 @@ impl<'a> HistoricalTicksBuilder<'a, crate::client::r#async::Client> {
             self.start,
             self.end,
             self.number_of_ticks,
-            WhatToShow::Trades,
             self.trading_hours,
             false,
         )
@@ -289,7 +286,6 @@ impl<'a> HistoricalTicksBuilder<'a, crate::client::r#async::Client> {
             self.start,
             self.end,
             self.number_of_ticks,
-            WhatToShow::MidPoint,
             self.trading_hours,
             false,
         )
@@ -334,7 +330,6 @@ impl<'a> HistoricalTicksBuilder<'a, crate::client::r#async::Client> {
             self.start,
             self.end,
             self.number_of_ticks,
-            WhatToShow::BidAsk,
             self.trading_hours,
             matches!(ignore_size, IgnoreSize::Yes),
         )
