@@ -6,7 +6,6 @@
 
 use std::fmt::Debug;
 use std::sync::Arc;
-use std::time::Duration;
 
 use log::debug;
 use time::OffsetDateTime;
@@ -15,6 +14,7 @@ use time_tz::Tz;
 use crate::accounts::common::split_account_list;
 use crate::client::builders::client_builder::sync_impl::ClientBuilder;
 use crate::client::builders::client_builder::ClientConfig;
+use crate::common::request_helpers::OneShotTimeout;
 use crate::connection::{sync::Connection, ConnectionMetadata};
 use crate::errors::Error;
 use crate::messages::OutgoingMessages;
@@ -40,8 +40,8 @@ pub struct Client {
 
     client_id: i32,                   // ID of client.
     id_manager: Arc<ClientIdManager>, // Manages request and order ID generation
-    /// `ClientBuilder::one_shot_timeout`; `None` leaves request-id one-shots unbounded.
-    one_shot_timeout: Option<Duration>,
+    /// `ClientBuilder::one_shot_timeout` / `no_one_shot_timeout`.
+    one_shot_timeout: OneShotTimeout,
 }
 
 impl Client {
@@ -134,7 +134,7 @@ impl Client {
             message_bus,
             client_id: connection_metadata.client_id,
             id_manager: Arc::new(ClientIdManager::new(connection_metadata.next_order_id)?),
-            one_shot_timeout: None,
+            one_shot_timeout: OneShotTimeout::Default,
         };
 
         Ok(client)
@@ -160,8 +160,8 @@ impl Client {
         self.id_manager.next_order_id().value()
     }
 
-    /// How long a one-shot request waits for TWS's answer, if the caller bounded it.
-    pub(crate) fn one_shot_timeout(&self) -> Option<Duration> {
+    /// How long a one-shot request waits for TWS's answer.
+    pub(crate) fn one_shot_timeout(&self) -> OneShotTimeout {
         self.one_shot_timeout
     }
 
@@ -454,14 +454,21 @@ impl Client {
             message_bus,
             client_id: 100,
             id_manager: Arc::new(ClientIdManager::new(crate::common::test_utils::helpers::TEST_ORDER_ID_SEED).expect("sub-floor test seed")),
-            one_shot_timeout: None,
+            one_shot_timeout: OneShotTimeout::Default,
         }
     }
 
     /// [`stubbed`](Self::stubbed) with `ClientBuilder::one_shot_timeout` set.
     #[cfg(test)]
-    pub(crate) fn with_one_shot_timeout(mut self, timeout: Duration) -> Client {
-        self.one_shot_timeout = Some(timeout);
+    pub(crate) fn with_one_shot_timeout(mut self, timeout: std::time::Duration) -> Client {
+        self.one_shot_timeout = OneShotTimeout::Fixed(timeout);
+        self
+    }
+
+    /// [`stubbed`](Self::stubbed) with `ClientBuilder::no_one_shot_timeout` set.
+    #[cfg(test)]
+    pub(crate) fn without_one_shot_timeout(mut self) -> Client {
+        self.one_shot_timeout = OneShotTimeout::Unbounded;
         self
     }
 

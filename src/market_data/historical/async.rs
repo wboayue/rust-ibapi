@@ -28,6 +28,9 @@ impl Client {
     /// * `what_to_show` - requested bar type: [WhatToShow].
     /// * `trading_hours` - Use [TradingHours::Regular] for data generated only during regular trading hours, or [TradingHours::Extended] to include data from outside regular trading hours.
     ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS sends no answer within 30 minutes, or within [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout) when set; not after [`no_one_shot_timeout`](crate::ClientBuilder::no_one_shot_timeout).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -213,6 +216,9 @@ impl Client {
     /// * `contract`      - [Contract] to retrieve [HistogramEntry] data for.
     /// * `trading_hours` - Regular trading hours only, or include extended hours.
     /// * `period`        - The time period of each histogram bar (e.g., `BarSize::Day`, `BarSize::Week`, `BarSize::Month`).
+    ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS sends no answer within 30 minutes, or within [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout) when set; not after [`no_one_shot_timeout`](crate::ClientBuilder::no_one_shot_timeout).
     ///
     /// # Examples
     ///

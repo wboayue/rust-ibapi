@@ -104,6 +104,9 @@ impl<'a, C> WshEventFilterBuilder<'a, C> {
 impl<'a> WshEventDataBuilder<'a, crate::client::sync::Client> {
     /// Submit the request and return the [`WshEventData`].
     ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS sends no answer within 30 minutes, or within [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout) when set; not after [`no_one_shot_timeout`](crate::client::blocking::ClientBuilder::no_one_shot_timeout).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -157,6 +160,9 @@ impl<'a> WshEventFilterBuilder<'a, crate::client::sync::Client> {
 #[cfg(feature = "async")]
 impl<'a> WshEventDataBuilder<'a, crate::client::r#async::Client> {
     /// Submit the request and return the [`WshEventData`].
+    ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS sends no answer within 30 minutes, or within [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout) when set; not after [`no_one_shot_timeout`](crate::ClientBuilder::no_one_shot_timeout).
     ///
     /// # Examples
     ///

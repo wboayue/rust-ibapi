@@ -15,6 +15,9 @@ use super::{encoders, AutoFill, WshEventData, WshMetadata};
 impl Client {
     /// Requests metadata from the WSH calendar.
     ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS sends no answer within 30 minutes, or within [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout) when set; not after [`no_one_shot_timeout`](crate::client::blocking::ClientBuilder::no_one_shot_timeout).
+    ///
     /// # Examples
     ///
     /// ```no_run

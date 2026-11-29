@@ -6,6 +6,7 @@ use crate::transport::common::MAX_RECONNECT_ATTEMPTS;
 use crate::transport::rate_limiter::RateLimiter;
 
 use super::BuilderState;
+use crate::common::request_helpers::OneShotTimeout;
 
 fn assert_invalid_argument(err: Option<Error>, expected_substr: &str) {
     let err = err.expect("expected failure");
@@ -68,23 +69,24 @@ fn validate_rejects_zero_rate_limit() {
 
 #[test]
 fn validate_passes_one_shot_timeout_through() {
-    assert!(
-        connectable().validate().expect("validate").one_shot_timeout.is_none(),
-        "unbounded by default"
+    assert_eq!(connectable().validate().expect("validate").one_shot_timeout, OneShotTimeout::Default);
+
+    let mut state = connectable();
+    state.one_shot_timeout = OneShotTimeout::Fixed(std::time::Duration::from_secs(60));
+    assert_eq!(
+        state.validate().expect("validate").one_shot_timeout,
+        OneShotTimeout::Fixed(std::time::Duration::from_secs(60))
     );
 
     let mut state = connectable();
-    state.one_shot_timeout = Some(std::time::Duration::from_secs(60));
-    assert_eq!(
-        state.validate().expect("validate").one_shot_timeout,
-        Some(std::time::Duration::from_secs(60))
-    );
+    state.one_shot_timeout = OneShotTimeout::Unbounded;
+    assert_eq!(state.validate().expect("validate").one_shot_timeout, OneShotTimeout::Unbounded);
 }
 
 #[test]
 fn validate_rejects_zero_one_shot_timeout() {
     let mut state = connectable();
-    state.one_shot_timeout = Some(std::time::Duration::ZERO);
+    state.one_shot_timeout = OneShotTimeout::Fixed(std::time::Duration::ZERO);
     assert_invalid_argument(state.validate().err(), "one_shot_timeout");
 }
 
@@ -92,6 +94,7 @@ fn validate_rejects_zero_one_shot_timeout() {
 mod sync_tests {
     use super::super::sync_impl::ClientBuilder;
     use super::assert_invalid_argument;
+    use crate::common::request_helpers::OneShotTimeout;
 
     #[test]
     fn connect_without_address_returns_invalid_argument() {
@@ -128,9 +131,34 @@ mod sync_tests {
         assert_eq!(builder.state.rate_limiter.map(|l| l.messages_per_second()), Some(7));
     }
     #[test]
-    fn one_shot_timeout_configurator_sets_state() {
-        let builder = ClientBuilder::default().one_shot_timeout(std::time::Duration::from_secs(5));
-        assert_eq!(builder.state.one_shot_timeout, Some(std::time::Duration::from_secs(5)));
+    fn one_shot_timeout_configurators_set_state() {
+        let five = std::time::Duration::from_secs(5);
+        assert_eq!(ClientBuilder::default().state.one_shot_timeout, OneShotTimeout::Default);
+        assert_eq!(
+            ClientBuilder::default().one_shot_timeout(five).state.one_shot_timeout,
+            OneShotTimeout::Fixed(five)
+        );
+        assert_eq!(
+            ClientBuilder::default().no_one_shot_timeout().state.one_shot_timeout,
+            OneShotTimeout::Unbounded
+        );
+        // The last call applies.
+        assert_eq!(
+            ClientBuilder::default()
+                .one_shot_timeout(five)
+                .no_one_shot_timeout()
+                .state
+                .one_shot_timeout,
+            OneShotTimeout::Unbounded
+        );
+        assert_eq!(
+            ClientBuilder::default()
+                .no_one_shot_timeout()
+                .one_shot_timeout(five)
+                .state
+                .one_shot_timeout,
+            OneShotTimeout::Fixed(five)
+        );
     }
 }
 
@@ -138,6 +166,7 @@ mod sync_tests {
 mod async_tests {
     use super::super::async_impl::ClientBuilder;
     use super::assert_invalid_argument;
+    use crate::common::request_helpers::OneShotTimeout;
     use crate::connection::common::Endpoint;
 
     #[tokio::test]
@@ -208,8 +237,33 @@ mod async_tests {
         assert_eq!(builder.state.rate_limiter.map(|l| l.messages_per_second()), Some(7));
     }
     #[test]
-    fn one_shot_timeout_configurator_sets_state() {
-        let builder = ClientBuilder::default().one_shot_timeout(std::time::Duration::from_secs(5));
-        assert_eq!(builder.state.one_shot_timeout, Some(std::time::Duration::from_secs(5)));
+    fn one_shot_timeout_configurators_set_state() {
+        let five = std::time::Duration::from_secs(5);
+        assert_eq!(ClientBuilder::default().state.one_shot_timeout, OneShotTimeout::Default);
+        assert_eq!(
+            ClientBuilder::default().one_shot_timeout(five).state.one_shot_timeout,
+            OneShotTimeout::Fixed(five)
+        );
+        assert_eq!(
+            ClientBuilder::default().no_one_shot_timeout().state.one_shot_timeout,
+            OneShotTimeout::Unbounded
+        );
+        // The last call applies.
+        assert_eq!(
+            ClientBuilder::default()
+                .one_shot_timeout(five)
+                .no_one_shot_timeout()
+                .state
+                .one_shot_timeout,
+            OneShotTimeout::Unbounded
+        );
+        assert_eq!(
+            ClientBuilder::default()
+                .no_one_shot_timeout()
+                .one_shot_timeout(five)
+                .state
+                .one_shot_timeout,
+            OneShotTimeout::Fixed(five)
+        );
     }
 }

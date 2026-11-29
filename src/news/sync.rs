@@ -103,6 +103,9 @@ impl Client {
     /// An article type this version doesn't model comes back as [`ArticleType::Unknown`], with
     /// `article_text` as TWS sent it.
     ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS sends no answer within 30 minutes, or within [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout) when set; not after [`no_one_shot_timeout`](crate::client::blocking::ClientBuilder::no_one_shot_timeout).
+    ///
     /// # Examples
     ///
     /// ```no_run

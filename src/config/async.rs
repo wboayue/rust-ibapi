@@ -16,6 +16,9 @@ impl Client {
     /// This is a read-only snapshot; fields the gateway does not report are
     /// left as `None`.
     ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS sends no answer within 30 minutes, or within [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout) when set; not after [`no_one_shot_timeout`](crate::ClientBuilder::no_one_shot_timeout).
+    ///
     /// # Examples
     ///
     /// ```no_run

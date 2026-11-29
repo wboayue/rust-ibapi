@@ -152,7 +152,7 @@ mod retry_wiring {
 }
 
 /// The deadline: `one_shot_timeout` when set, else `ONE_SHOT_TIMEOUT` for
-/// shared one-shots and no bound for request-id ones.
+/// shared one-shots and `REQUEST_ID_ONE_SHOT_TIMEOUT` for request-id ones.
 #[cfg(test)]
 mod bounded_wait {
     use std::cell::Cell;
@@ -360,6 +360,150 @@ mod bounded_wait {
             assert!(matches!(error, Error::Timeout), "got {error:?}");
             assert!(start.elapsed() < RECONNECT / 2, "the reconnect wait must end at the deadline");
             assert_eq!(bus.request_messages().len(), 1, "no resend past the deadline");
+        }
+    }
+}
+
+/// Which bound applies: nothing set, `one_shot_timeout`, or `no_one_shot_timeout`.
+#[cfg(test)]
+mod default_bounds {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use crate::common::request_helpers::{OneShotTimeout, ONE_SHOT_TIMEOUT, REQUEST_ID_ONE_SHOT_TIMEOUT};
+    use crate::messages::IncomingMessages;
+    use crate::stubs::MessageBusStub;
+    use crate::testdata::builders::accounts::current_time;
+    use crate::testdata::builders::ResponseProtoEncoder;
+    use crate::{common::test_utils::helpers::proto_response, server_versions, Error};
+
+    const SET: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn setting_resolves_to_both_bounds() {
+        // (setting, request-id bound, shared bound)
+        let cases = [
+            (OneShotTimeout::Default, Some(REQUEST_ID_ONE_SHOT_TIMEOUT), ONE_SHOT_TIMEOUT),
+            (OneShotTimeout::Fixed(SET), Some(SET), SET),
+            (OneShotTimeout::Unbounded, None, ONE_SHOT_TIMEOUT),
+        ];
+        for (setting, request_id, shared) in cases {
+            assert_eq!(setting.request_id(), request_id, "{setting:?}");
+            assert_eq!(setting.shared(), shared, "{setting:?}");
+        }
+        assert_eq!(OneShotTimeout::default(), OneShotTimeout::Default);
+    }
+
+    fn answering_stub() -> Arc<MessageBusStub> {
+        Arc::new(MessageBusStub::with_ordered_responses(vec![proto_response(
+            IncomingMessages::CurrentTime,
+            current_time().encode_proto(),
+        )]))
+    }
+
+    fn encoder(_request_id: i32) -> Result<Vec<u8>, Error> {
+        Ok(vec![])
+    }
+
+    #[cfg(feature = "sync")]
+    mod sync {
+        use std::time::Instant;
+
+        use super::*;
+        use crate::client::blocking::Client;
+        use crate::common::request_helpers::blocking::{one_shot_by_request_id, one_shot_deadline, shared_deadline};
+
+        fn client() -> Client {
+            Client::stubbed(Arc::new(MessageBusStub::default()), server_versions::SIZE_RULES)
+        }
+
+        /// `deadline` is `bound` after a moment between `before` and now.
+        fn assert_bound(deadline: Instant, before: Instant, bound: Duration) {
+            assert!(
+                deadline >= before + bound && deadline <= Instant::now() + bound,
+                "{deadline:?} is not {bound:?} out"
+            );
+        }
+
+        #[test]
+        fn unset_bounds_request_id_one_shots_by_the_default() {
+            let before = Instant::now();
+            let client = client();
+            assert_bound(one_shot_deadline(&client).expect("bounded"), before, REQUEST_ID_ONE_SHOT_TIMEOUT);
+            assert_bound(shared_deadline(&client), before, ONE_SHOT_TIMEOUT);
+        }
+
+        #[test]
+        fn one_shot_timeout_replaces_both_bounds() {
+            let before = Instant::now();
+            let client = client().with_one_shot_timeout(SET);
+            assert_bound(one_shot_deadline(&client).expect("bounded"), before, SET);
+            assert_bound(shared_deadline(&client), before, SET);
+        }
+
+        #[test]
+        fn no_one_shot_timeout_unbounds_only_request_id_one_shots() {
+            let before = Instant::now();
+            let client = client().without_one_shot_timeout();
+            assert_eq!(one_shot_deadline(&client), None);
+            assert_bound(shared_deadline(&client), before, ONE_SHOT_TIMEOUT);
+        }
+
+        #[test]
+        fn unbounded_request_id_one_shot_returns_its_answer() {
+            let client = Client::stubbed(answering_stub(), server_versions::SIZE_RULES).without_one_shot_timeout();
+            assert_eq!(one_shot_by_request_id(&client, encoder, |_| Ok("answered")).unwrap(), "answered");
+        }
+    }
+
+    #[cfg(feature = "async")]
+    mod r#async {
+        use tokio::time::Instant;
+
+        use super::*;
+        use crate::common::request_helpers::{one_shot_by_request_id, one_shot_deadline, shared_deadline};
+        use crate::Client;
+
+        fn client() -> Client {
+            Client::stubbed(Arc::new(MessageBusStub::default()), server_versions::SIZE_RULES)
+        }
+
+        /// `deadline` is `bound` after a moment between `before` and now.
+        fn assert_bound(deadline: Instant, before: Instant, bound: Duration) {
+            assert!(
+                deadline >= before + bound && deadline <= Instant::now() + bound,
+                "{deadline:?} is not {bound:?} out"
+            );
+        }
+
+        #[tokio::test]
+        async fn unset_bounds_request_id_one_shots_by_the_default() {
+            let before = Instant::now();
+            let client = client();
+            assert_bound(one_shot_deadline(&client).expect("bounded"), before, REQUEST_ID_ONE_SHOT_TIMEOUT);
+            assert_bound(shared_deadline(&client), before, ONE_SHOT_TIMEOUT);
+        }
+
+        #[tokio::test]
+        async fn one_shot_timeout_replaces_both_bounds() {
+            let before = Instant::now();
+            let client = client().with_one_shot_timeout(SET);
+            assert_bound(one_shot_deadline(&client).expect("bounded"), before, SET);
+            assert_bound(shared_deadline(&client), before, SET);
+        }
+
+        #[tokio::test]
+        async fn no_one_shot_timeout_unbounds_only_request_id_one_shots() {
+            let before = Instant::now();
+            let client = client().without_one_shot_timeout();
+            assert_eq!(one_shot_deadline(&client), None);
+            assert_bound(shared_deadline(&client), before, ONE_SHOT_TIMEOUT);
+        }
+
+        #[tokio::test]
+        async fn unbounded_request_id_one_shot_returns_its_answer() {
+            let client = Client::stubbed(answering_stub(), server_versions::SIZE_RULES).without_one_shot_timeout();
+            assert_eq!(one_shot_by_request_id(&client, encoder, |_| Ok("answered")).await.unwrap(), "answered");
         }
     }
 }

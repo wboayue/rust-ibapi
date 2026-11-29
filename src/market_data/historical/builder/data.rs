@@ -288,6 +288,12 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     ///
     /// Succeeds only after TWS sends its end marker; an empty result with the marker is valid.
     ///
+    /// A large download can take minutes, and a request TWS does not serve can get no answer and
+    /// no error, so the call ends with [`Error::Timeout`] at the bound (live: 2026-11-29, paper;
+    /// `docs/wire-facts/market-data.md#large-historical-bar-requests-stock-in-seconds-a-continuous-future-year-unanswered-in-an-hour`).
+    /// Raise the bound with [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout)
+    /// or remove it with [`no_one_shot_timeout`](crate::client::blocking::ClientBuilder::no_one_shot_timeout).
+    ///
     /// # Errors
     /// - [`Error::InvalidArgument`] for a range the client rejects before sending (see [`between`](HistoricalDataBuilder::between)
     ///   and [`ending`](HistoricalDataBuilder::ending)), or if
@@ -296,11 +302,12 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// - [`Error::UnexpectedEndOfStream`] if the response closes before the end
     ///   marker, so a partial download is never returned as complete.
     /// - [`Error::UnexpectedResponse`] if the bars and the end marker arrive out of order.
-    /// - [`Error::Timeout`] if the end marker hasn't arrived within the client's
-    ///   [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
+    /// - [`Error::Timeout`] if the end marker hasn't arrived within 30 minutes, or within the
+    ///   client's [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout)
+    ///   when set.
     ///
-    /// Without a `one_shot_timeout`, waits without a time limit. Any error
-    /// before the end marker cancels the request at TWS.
+    /// After [`no_one_shot_timeout`](crate::client::blocking::ClientBuilder::no_one_shot_timeout),
+    /// waits without a time limit. Any error before the end marker cancels the request at TWS.
     ///
     /// # Examples
     ///
@@ -497,6 +504,12 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     ///
     /// Succeeds only after TWS sends its end marker; an empty result with the marker is valid.
     ///
+    /// A large download can take minutes, and a request TWS does not serve can get no answer and
+    /// no error, so the call ends with [`Error::Timeout`] at the bound (live: 2026-11-29, paper;
+    /// `docs/wire-facts/market-data.md#large-historical-bar-requests-stock-in-seconds-a-continuous-future-year-unanswered-in-an-hour`).
+    /// Raise the bound with [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout) or
+    /// remove it with [`no_one_shot_timeout`](crate::ClientBuilder::no_one_shot_timeout).
+    ///
     /// # Errors
     /// - [`Error::InvalidArgument`] for a range the client rejects before sending (see [`between`](HistoricalDataBuilder::between)
     ///   and [`ending`](HistoricalDataBuilder::ending)), or if
@@ -505,12 +518,12 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// - [`Error::UnexpectedEndOfStream`] if the response closes before the end
     ///   marker, so a partial download is never returned as complete.
     /// - [`Error::UnexpectedResponse`] if the bars and the end marker arrive out of order.
-    /// - [`Error::Timeout`] if the end marker hasn't arrived within the client's
-    ///   [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
+    /// - [`Error::Timeout`] if the end marker hasn't arrived within 30 minutes, or within the
+    ///   client's [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout) when set.
     ///
-    /// Without a `one_shot_timeout`, waits without a time limit; to bound one
-    /// call, wrap the future in `tokio::time::timeout`. Dropping it, or any
-    /// error, before the end marker cancels the request at TWS.
+    /// After [`no_one_shot_timeout`](crate::ClientBuilder::no_one_shot_timeout), waits without
+    /// a time limit; to bound one call, wrap the future in `tokio::time::timeout`. Dropping it,
+    /// or any error, before the end marker cancels the request at TWS.
     ///
     /// # Examples
     ///

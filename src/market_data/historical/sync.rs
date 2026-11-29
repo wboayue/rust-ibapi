@@ -21,6 +21,9 @@ use crate::market_data::TradingHours;
 impl Client {
     /// Returns the timestamp of earliest available historical data for a contract and data type.
     ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS sends no answer within 30 minutes, or within [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout) when set; not after [`no_one_shot_timeout`](crate::client::blocking::ClientBuilder::no_one_shot_timeout).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -195,6 +198,9 @@ impl Client {
     /// * `contract`  - [Contract] to retrieve [Histogram Entries](HistogramEntry) for.
     /// * `trading_hours` - Regular trading hours only, or include extended hours.
     /// * `period`    - The time period of each histogram bar (e.g., `BarSize::Day`, `BarSize::Week`, `BarSize::Month`).
+    ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS sends no answer within 30 minutes, or within [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout) when set; not after [`no_one_shot_timeout`](crate::client::blocking::ClientBuilder::no_one_shot_timeout).
     ///
     /// # Examples
     ///

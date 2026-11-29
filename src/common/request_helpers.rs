@@ -14,6 +14,46 @@ use crate::Error;
 /// otherwise block the caller for good.
 pub(crate) const ONE_SHOT_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long a one-shot answered on its own request id waits for its answer
+/// when the caller sets no `ClientBuilder::one_shot_timeout`. A TWS error on
+/// the id ends the wait sooner; this bounds a request TWS neither answers nor
+/// rejects.
+pub(crate) const REQUEST_ID_ONE_SHOT_TIMEOUT: Duration = Duration::from_secs(1800);
+
+/// The client's one-shot timeout setting, from `ClientBuilder`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum OneShotTimeout {
+    /// Nothing set: [`REQUEST_ID_ONE_SHOT_TIMEOUT`] for request-id one-shots,
+    /// [`ONE_SHOT_TIMEOUT`] for shared ones.
+    #[default]
+    Default,
+    /// `one_shot_timeout(timeout)`: `timeout` for both.
+    Fixed(Duration),
+    /// `no_one_shot_timeout()`: no bound for request-id one-shots,
+    /// [`ONE_SHOT_TIMEOUT`] for shared ones.
+    Unbounded,
+}
+
+impl OneShotTimeout {
+    /// The bound on a request-id one-shot; `None` waits without a limit.
+    pub(crate) fn request_id(self) -> Option<Duration> {
+        match self {
+            Self::Default => Some(REQUEST_ID_ONE_SHOT_TIMEOUT),
+            Self::Fixed(timeout) => Some(timeout),
+            Self::Unbounded => None,
+        }
+    }
+
+    /// The bound on a shared one-shot. Never unbounded: the answer carries no
+    /// request id, so a TWS error can't end the wait.
+    pub(crate) fn shared(self) -> Duration {
+        match self {
+            Self::Fixed(timeout) => timeout,
+            Self::Default | Self::Unbounded => ONE_SHOT_TIMEOUT,
+        }
+    }
+}
+
 /// Fold a one-shot subscription's single response into a result.
 ///
 /// Private on purpose. The only callers are the retrying helpers below, and
@@ -170,10 +210,17 @@ mod sync_impl {
     use crate::Error;
 
     /// Deadline for a request-id one-shot starting now: `one_shot_timeout`
-    /// from now, if set. Taken once, before the retry, so the bound covers
-    /// every resend.
+    /// from now, [`REQUEST_ID_ONE_SHOT_TIMEOUT`](super::REQUEST_ID_ONE_SHOT_TIMEOUT)
+    /// when unset, `None` after `no_one_shot_timeout`. Taken once, before the
+    /// retry, so the bound covers every resend.
     pub fn one_shot_deadline(client: &Client) -> Option<Instant> {
-        client.one_shot_timeout().map(|timeout| Instant::now() + timeout)
+        client.one_shot_timeout().request_id().map(|timeout| Instant::now() + timeout)
+    }
+
+    /// Deadline for a shared one-shot starting now: `one_shot_timeout` from
+    /// now, else [`ONE_SHOT_TIMEOUT`](super::ONE_SHOT_TIMEOUT).
+    pub fn shared_deadline(client: &Client) -> Instant {
+        Instant::now() + client.one_shot_timeout().shared()
     }
 
     /// `Error::Timeout` once `deadline` has passed. Checked before each
@@ -207,7 +254,7 @@ mod sync_impl {
         encoder: impl Fn() -> Result<Vec<u8>, Error>,
         processor: impl Fn(&ResponseMessage) -> Result<Option<R>, Error>,
     ) -> Result<R, Error> {
-        let deadline = Instant::now() + client.one_shot_timeout().unwrap_or(super::ONE_SHOT_TIMEOUT);
+        let deadline = shared_deadline(client);
 
         crate::common::retry::blocking::retry_on_connection_reset(client, Some(deadline), || {
             check_deadline(Some(deadline))?;
@@ -310,10 +357,17 @@ mod async_impl {
     use crate::Error;
 
     /// Deadline for a request-id one-shot starting now: `one_shot_timeout`
-    /// from now, if set. Taken once, before the retry, so the bound covers
-    /// every resend.
+    /// from now, [`REQUEST_ID_ONE_SHOT_TIMEOUT`](super::REQUEST_ID_ONE_SHOT_TIMEOUT)
+    /// when unset, `None` after `no_one_shot_timeout`. Taken once, before the
+    /// retry, so the bound covers every resend.
     pub fn one_shot_deadline(client: &Client) -> Option<Instant> {
-        client.one_shot_timeout().map(|timeout| Instant::now() + timeout)
+        client.one_shot_timeout().request_id().map(|timeout| Instant::now() + timeout)
+    }
+
+    /// Deadline for a shared one-shot starting now: `one_shot_timeout` from
+    /// now, else [`ONE_SHOT_TIMEOUT`](super::ONE_SHOT_TIMEOUT).
+    pub fn shared_deadline(client: &Client) -> Instant {
+        Instant::now() + client.one_shot_timeout().shared()
     }
 
     /// `Error::Timeout` once `deadline` has passed. Checked before each
@@ -347,7 +401,7 @@ mod async_impl {
         encoder: impl Fn() -> Result<Vec<u8>, Error>,
         processor: impl Fn(&ResponseMessage) -> Result<Option<R>, Error>,
     ) -> Result<R, Error> {
-        let deadline = Instant::now() + client.one_shot_timeout().unwrap_or(super::ONE_SHOT_TIMEOUT);
+        let deadline = shared_deadline(client);
 
         crate::common::retry::retry_on_connection_reset(client, Some(deadline), || async {
             check_deadline(Some(deadline))?;
