@@ -29,6 +29,49 @@ It means the client met something the tables do not cover, most often a message 
 recording describes. Report it in an issue with the notices around it: it is the next recording,
 and the next row.
 
+## Extending tables
+
+A row claims only the combinations of state and event that its recording shows. Any other
+combination is a gap, unsettled, or a row marked `ASSUMED:` with the probe that would settle it. A
+row for a choice the library makes, which says nothing about TWS, is marked `LIBRARY:` with its
+reason. Change a table from a recording, never from a guess.
+
+**Add or change a row:**
+
+1. Run the probe on a paper TWS or IB Gateway, as the
+   [`live-probe` skill](../.claude/skills/live-probe/SKILL.md) says, with `IBAPI_RAW_CAPTURE_DIR` set.
+2. Record the result under a `###` heading in a `docs/wire-facts/*.md` file, in its
+   [entry format](wire-facts/README.md#entry-format), with what the run did not observe.
+3. Edit the row in the machine's test file (`ROWS` in `resubscribe_tests.rs`), and the code if the
+   behavior changes. Evidence is `"file.md#heading-anchor"`, `"ASSUMED: <probe heading>"` or
+   `"LIBRARY: <reason>"`.
+4. Run the machine's tests. They fail for a pair of state and event with no row or two rows, and for
+   a cited heading or probe that does not exist.
+5. Run `docs_mirror_the_table`. While this page differs from the table, it fails and prints the
+   table to paste: replace the old table here with it and run the test again.
+
+**Settle an `ASSUMED:` row.** Run the probe under its heading in
+[`docs/block-issues.md`](block-issues.md#state-machines-open-assumptions), record the wire fact,
+and point each row that cites the probe at the new heading. If the recording contradicts a row,
+fix the row and the code. Then delete the probe's heading: the evidence check fails while a row
+still cites it.
+
+**Report a `spec gap:` line.** Open an issue with the line and the notices around it. The notices
+become a recording (steps 1 and 2), and the recording becomes the row.
+
+**Add a machine:**
+
+1. Log a gap where no row expects an event: `warn_spec_gap("<machine>", &state, &event)`.
+2. Write the table as data in the module's test file: rows with evidence, and the pairs no caller
+   produces with a reason.
+3. Test that every pair is one row or one gap, that the code does what the row says, and that
+   `take_gaps()` holds a `spec gap: <machine>: ...` line exactly for the rows that log one.
+4. Test the evidence with `spec_evidence::check`. A wire-facts file missing from
+   `spec_evidence::wire_facts` needs a line there.
+5. Render the table with `spec_evidence::cell` for Evidence, test it with
+   `spec_evidence::assert_mirrored`, and add a `##` section here with the states and events in plain
+   words and the rendered table.
+
 ## Cancel replies
 
 [`Notice::cancel_reply()`](https://docs.rs/ibapi/latest/ibapi/struct.Notice.html#method.cancel_reply)
