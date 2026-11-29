@@ -556,8 +556,8 @@ pub mod async_impl {
         /// Each of these subscriptions reads from a bounded broadcast channel;
         /// a consumer that falls more than `capacity` frames behind has the
         /// oldest frames evicted and receives a
-        /// [`SUBSCRIPTION_LAG_CODE`](crate::SUBSCRIPTION_LAG_CODE)
-        /// notice naming the dropped count. Raise the capacity if your
+        /// [`Gap::Lagged`](crate::subscriptions::Gap::Lagged)
+        /// naming the dropped count. Raise the capacity if your
         /// consumers legitimately fall behind during bursts; the cost is
         /// memory per in-flight subscription.
         ///

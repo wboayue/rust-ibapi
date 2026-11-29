@@ -4,7 +4,7 @@ use crate::messages::{encode_protobuf_message, IncomingMessages, OutgoingMessage
 use crate::stubs::MessageBusStub;
 use crate::subscriptions::common::RoutedItem;
 use crate::subscriptions::SubscriptionItemStreamExt;
-use crate::subscriptions::{Drained, SubscriptionItem};
+use crate::subscriptions::{Drained, Gap, SubscriptionItem};
 use futures::StreamExt;
 use std::time::Duration;
 use tokio::sync::broadcast;
@@ -243,17 +243,17 @@ async fn subscription_decodes_through_stream_decoder() {
 }
 
 #[tokio::test]
-async fn subscription_lag_yields_gap_notice_then_items() {
+async fn subscription_lag_yields_gap_then_items() {
     // Regression test for #779: falling behind the broadcast channel yields a
-    // synthesized gap notice naming the dropped count, then the retained
-    // items — not a silent resume.
+    // gap naming the dropped count, then the retained items — not a silent
+    // resume.
     // Capacity 2 with 4 sends: the 2 oldest frames were evicted.
     let notices = [2100, 2101, 2102, 2103].map(|code| RoutedItem::Notice(test_notice(code, "n")));
     let mut subscription = lagged_subscription::<NeverDecodes>(2, notices.into()).subscription;
 
     match subscription.next().await {
-        Some(Ok(SubscriptionItem::Notice(n))) => assert_eq!(n, crate::messages::subscription_lag_notice(2)),
-        other => panic!("expected gap notice, got {other:?}"),
+        Some(Ok(SubscriptionItem::Gap(Gap::Lagged { skipped: 2 }))) => {}
+        other => panic!("expected lag gap, got {other:?}"),
     }
     for expected in [2102, 2103] {
         match subscription.next().await {
@@ -952,7 +952,7 @@ fn lagged_subscription<T: StreamDecoder<T>>(capacity: usize, items: Vec<RoutedIt
 }
 
 fn is_lag_error(result: &Result<Vec<impl std::fmt::Debug>, Error>) -> bool {
-    matches!(result, Err(Error::Notice(n)) if n.code == crate::messages::SUBSCRIPTION_LAG_CODE)
+    matches!(result, Err(Error::Gap(Gap::Lagged { .. })))
 }
 
 #[tokio::test]

@@ -8,6 +8,7 @@ use thiserror::Error;
 use crate::accounts::types::AccountId;
 use crate::builder::ValidationError;
 use crate::messages::{Notice, ResponseMessage};
+use crate::subscriptions::Gap;
 
 /// The main error type for IBAPI operations.
 ///
@@ -203,6 +204,16 @@ pub enum Error {
     /// transport variants ([`Error::Io`], [`Error::ConnectionReset`]).
     #[error("{0}")]
     Notice(Notice),
+
+    /// Items are missing from a result this client was assembling, so it
+    /// cannot return the result complete: the consumer fell behind its channel
+    /// ([`Gap::Lagged`]) or the transport reconnected ([`Gap::Reconnected`]).
+    /// Returned by readers that assemble a complete result
+    /// (`collect_to_end_within`, `next_batch` and what is built on them);
+    /// streams yield [`SubscriptionItem::Gap`](crate::subscriptions::SubscriptionItem::Gap)
+    /// in-band instead. Raised by this client, never by TWS.
+    #[error("stream gap: {0}")]
+    Gap(Gap),
 
     /// Attempted to create a duplicate subscription.
     #[error("AlreadySubscribed")]
@@ -548,6 +559,7 @@ impl Error {
             | Error::BufferLimitExceeded { .. }
             | Error::InvalidFrame(_)
             | Error::Notice(_)
+            | Error::Gap(_)
             | Error::ProtobufDecode(_)
             | Error::OrdersPartiallySent { .. } => false,
         }
@@ -608,6 +620,7 @@ impl Clone for Error {
             Error::BufferLimitExceeded { limit } => Error::BufferLimitExceeded { limit: *limit },
             Error::InvalidFrame(m) => Error::InvalidFrame(m.clone()),
             Error::Notice(n) => Error::Notice(n.clone()),
+            Error::Gap(g) => Error::Gap(*g),
             Error::AlreadySubscribed => Error::AlreadySubscribed,
             Error::AccountUpdatesInUse { active, requested } => Error::AccountUpdatesInUse {
                 active: active.clone(),

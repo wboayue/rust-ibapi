@@ -252,6 +252,7 @@ async fn cancel_bracket_order() {
                     }
                     // ignore transitional statuses (Submitted, PreSubmitted, PendingCancel, ...)
                 }
+                SubscriptionItem::Gap(gap) => panic!("unexpected gap: {gap}"),
                 SubscriptionItem::Notice(n) => {
                     // Only a cancellation confirmation (code 202) counts; an unrelated
                     // warning could otherwise mask a failed cancel.
@@ -335,6 +336,7 @@ async fn place_pegged_to_benchmark() {
                 acknowledged = true;
                 break;
             }
+            Ok(SubscriptionItem::Gap(gap)) => panic!("unexpected gap: {gap}"),
             Ok(SubscriptionItem::Notice(notice)) => {
                 if notice.message.contains("rejected") {
                     panic!("TWS rejected pegged-to-benchmark order: {}", notice.message);
@@ -527,7 +529,7 @@ async fn order_update_stream_keeps_frames_under_small_channel_capacity() {
     let outcome = timeout(Duration::from_secs(15), async {
         while let Some(item) = updates.next().await {
             match item.expect("order update stream error") {
-                SubscriptionItem::Notice(n) if n.code == ibapi::SUBSCRIPTION_LAG_CODE => panic!("order update stream lagged: {n:?}"),
+                SubscriptionItem::Gap(gap) => panic!("order update stream gap: {gap}"),
                 SubscriptionItem::Data(OrderUpdate::OrderStatus(s)) if order_ids.contains(&s.order_id) && s.status.is_terminal() => {
                     if !cancelled.contains(&s.order_id) {
                         cancelled.push(s.order_id);

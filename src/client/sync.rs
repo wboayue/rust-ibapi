@@ -308,24 +308,23 @@ impl Client {
     ///
     /// Yields the same `Result<SubscriptionItem<T>, Error>` items as the subscription. When the
     /// connection drops, it drops the dead subscription, waits for the reconnect, calls `open`
-    /// again, and yields a [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice)
-    /// with code [`TRANSPORT_RECONNECT_CODE`](crate::TRANSPORT_RECONNECT_CODE) before
-    /// the new subscription's first item. Data from the outage is missing. A first `open` that
-    /// fails with a lost connection is retried too, without a notice.
+    /// again, and yields [`SubscriptionItem::Gap`](crate::subscriptions::SubscriptionItem::Gap)`(`[`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected)`)`
+    /// before the new subscription's first item. Data from the outage is missing. A first `open` that
+    /// fails with a lost connection is retried too, without a gap.
     ///
     /// It ends after yielding any other error, the error `wait_connected` returns when the
     /// reconnect gave up, or when the subscription itself ends (a snapshot that finished).
     ///
-    /// [`filter_data`](crate::subscriptions::SubscriptionItemIterExt::filter_data) drops notices, gap included; match the
+    /// [`filter_data`](crate::subscriptions::SubscriptionItemIterExt::filter_data) drops notices and the gap; match the
     /// items to see it.
     ///
     /// `T` must be [`Resubscribable`](crate::subscriptions::Resubscribable): order streams are not,
     /// so a resubscribe can't place or cancel again. After a resubscribe the caller sees:
     ///
-    /// | Stream | After the gap notice |
+    /// | Stream | After the gap |
     /// |---|---|
     /// | market data, realtime bars, tick-by-tick, news bulletins | new data only |
-    /// | market depth | the book rebuilt from scratch: reset yours on the notice |
+    /// | market depth | the book rebuilt from scratch: reset yours on the gap |
     /// | historical bars, `subscribe_with_updates` | the initial bars again (duplicates) |
     /// | historical bars, `subscribe` | the whole request again, `Bars` then `End`, if cut before `End`; the stream ends after `End` |
     /// | account, position, PnL, account summary | the initial snapshot again |
@@ -335,7 +334,6 @@ impl Client {
     ///
     /// ```no_run
     /// use ibapi::client::blocking::Client;
-    /// use ibapi::TRANSPORT_RECONNECT_CODE;
     /// use ibapi::prelude::*;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
@@ -344,7 +342,8 @@ impl Client {
     /// for item in client.resubscribing(|| client.realtime_bars(&contract).subscribe()) {
     ///     match item {
     ///         Ok(SubscriptionItem::Data(bar)) => println!("{bar:?}"),
-    ///         Ok(SubscriptionItem::Notice(n)) if n.code == TRANSPORT_RECONNECT_CODE => println!("gap: {n}"),
+    ///         Ok(SubscriptionItem::Gap(Gap::Reconnected)) => println!("reconnected; bars from the outage are missing"),
+    ///         Ok(SubscriptionItem::Gap(gap)) => println!("gap: {gap}"),
     ///         Ok(SubscriptionItem::Notice(n)) => println!("notice: {n}"),
     ///         Err(e) => panic!("stream ended: {e}"),
     ///     }

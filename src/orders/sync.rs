@@ -127,6 +127,7 @@ impl Client {
     ///             break;
     ///         }
     ///         Ok(SubscriptionItem::Notice(n)) => println!("notice: {n}"),
+    ///         Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///         Err(e) => { eprintln!("cancel err: {e:?}"); break; }
     ///     }
     /// }
@@ -627,10 +628,11 @@ impl Client {
     ///                 status.order_id, status.status, status.filled, status.remaining);
     ///         }
     ///         SubscriptionItem::Data(update) => println!("update: {update:?}"),
-    ///         SubscriptionItem::Notice(notice) if notice.is_error() => {
+    ///         SubscriptionItem::Notice(notice) if notice.is_order_rejection() => {
     ///             eprintln!("order {:?} rejected: {}", notice.request_id, notice.message);
     ///         }
     ///         SubscriptionItem::Notice(notice) => println!("notice: {}", notice.message),
+    ///         SubscriptionItem::Gap(gap) => eprintln!("updates missing ({gap}): resync with open_orders()"),
     ///     }
     /// }
     /// # Ok::<(), ibapi::Error>(())
@@ -833,6 +835,7 @@ impl Client {
                         return Ok(outcome);
                     }
                 }
+                Some(Ok(SubscriptionItem::Gap(gap))) => log::warn!("order {order_id} status stream: {gap}"),
                 Some(Err(error)) => return FillTracker::error(error),
                 // `next_timeout` gives `None` at the deadline; before it, the
                 // stream ended.

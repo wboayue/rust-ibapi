@@ -50,7 +50,7 @@ use super::{BufferBound, RoutedItem, SharedTicket};
 /// per-client override from `ClientBuilder::channel_capacity`; the notice
 /// fan-out channels always use this default. When a consumer falls behind by
 /// more than the capacity, the channel evicts the oldest frames and a data
-/// subscription receives a `SUBSCRIPTION_LAG_CODE` notice naming the count.
+/// subscription receives a `Gap::Lagged` naming the count.
 pub(crate) const BROADCAST_CHANNEL_CAPACITY: usize = 1024;
 
 /// Capacity floor for order-class request routes: one per order
@@ -385,10 +385,10 @@ impl AsyncInternalSubscription {
     }
 
     /// Poll the underlying broadcast stream, converting a `Lagged` error into
-    /// an in-band [`SUBSCRIPTION_LAG_CODE`](crate::messages::SUBSCRIPTION_LAG_CODE)
-    /// notice (which also logs: `error!` on an order-class channel, else
-    /// `warn!`). The single place lag is handled — every
-    /// consumer polls through here, so none can reintroduce a silent swallow.
+    /// an in-band [`Gap::Lagged`](crate::subscriptions::Gap::Lagged) (and
+    /// logging it: `error!` on an order-class channel, else `warn!`). The
+    /// single place lag is handled — every consumer polls through here, so
+    /// none can reintroduce a silent swallow.
     pub(crate) fn poll_next_routed(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<Option<RoutedItem>> {
         use std::task::Poll;
         match std::pin::Pin::new(&mut self.stream).poll_next(cx) {
@@ -399,11 +399,11 @@ impl AsyncInternalSubscription {
                 Poll::Ready(Some(item))
             }
             Poll::Ready(Some(Err(BroadcastStreamRecvError::Lagged(skipped)))) => {
-                let notice = match self.class {
-                    ChannelClass::MarketData => crate::messages::subscription_lag_notice(skipped),
-                    ChannelClass::Order | ChannelClass::OrderStream => crate::messages::order_lag_notice(skipped),
-                };
-                Poll::Ready(Some(RoutedItem::Notice(notice)))
+                match self.class {
+                    ChannelClass::MarketData => crate::messages::log_subscription_lag(skipped),
+                    ChannelClass::Order | ChannelClass::OrderStream => crate::messages::log_order_lag(skipped),
+                }
+                Poll::Ready(Some(RoutedItem::Gap(crate::subscriptions::Gap::Lagged { skipped })))
             }
             Poll::Ready(None) => Poll::Ready(None),
             Poll::Pending => Poll::Pending,

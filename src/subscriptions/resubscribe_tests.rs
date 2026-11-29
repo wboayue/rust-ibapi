@@ -5,10 +5,10 @@ use crate::common::test_utils::helpers::{proto_error_response, proto_response, T
 use crate::contracts::Contract;
 use crate::market_data::historical::HistoricalDataFrame;
 use crate::market_data::realtime::Bar;
-use crate::messages::{IncomingMessages, TRANSPORT_RECONNECT_CODE};
+use crate::messages::IncomingMessages;
 use crate::server_versions;
 use crate::stubs::MessageBusStub;
-use crate::subscriptions::SubscriptionItem;
+use crate::subscriptions::{Gap, SubscriptionItem};
 use crate::testdata::builders::market_data::realtime_bar_tick;
 use crate::testdata::builders::ResponseProtoEncoder;
 use crate::Error;
@@ -124,7 +124,8 @@ fn open_failure(case: &Case, call: usize) -> Option<Error> {
 fn label(item: Result<SubscriptionItem<Bar>, Error>) -> String {
     match item {
         Ok(SubscriptionItem::Data(_)) => "bar".into(),
-        Ok(SubscriptionItem::Notice(n)) if n.code == TRANSPORT_RECONNECT_CODE => "gap".into(),
+        Ok(SubscriptionItem::Gap(Gap::Reconnected)) => "gap".into(),
+        Ok(SubscriptionItem::Gap(gap)) => format!("gap {gap}"),
         Ok(SubscriptionItem::Notice(n)) => format!("notice {n}"),
         Err(Error::Notice(n)) => format!("error {}", n.code),
         Err(e) => format!("{e:?}"),
@@ -248,7 +249,8 @@ fn historical_label(item: Result<SubscriptionItem<HistoricalDataFrame>, Error>) 
 fn label_notice_or_error<T>(item: Result<SubscriptionItem<T>, Error>) -> String {
     match item {
         Ok(SubscriptionItem::Data(_)) => "data".into(),
-        Ok(SubscriptionItem::Notice(n)) if n.code == TRANSPORT_RECONNECT_CODE => "gap".into(),
+        Ok(SubscriptionItem::Gap(Gap::Reconnected)) => "gap".into(),
+        Ok(SubscriptionItem::Gap(gap)) => format!("gap {gap}"),
         Ok(SubscriptionItem::Notice(n)) => format!("notice {n}"),
         Err(Error::Notice(n)) => format!("error {}", n.code),
         Err(e) => format!("{e:?}"),

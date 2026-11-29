@@ -506,8 +506,8 @@ impl<T: TickDecoder<T> + Unpin> Stream for TickSubscription<T> {
                 return Poll::Ready(Some(Err(Error::Cancelled)));
             }
 
-            // Lag is converted to an in-band gap notice inside
-            // `poll_next_routed` (#779); the TickAction::Notice arm delivers it.
+            // Lag is converted to an in-band `RoutedItem::Gap` inside
+            // `poll_next_routed` (#779); the TickAction::Gap arm delivers it.
             let routed = match this.messages.poll_next_routed(cx) {
                 Poll::Ready(Some(item)) => item,
                 Poll::Ready(None) => return Poll::Ready(None),
@@ -521,6 +521,7 @@ impl<T: TickDecoder<T> + Unpin> Stream for TickSubscription<T> {
                 }
                 TickAction::Skip => {}
                 TickAction::Notice(notice) => return Poll::Ready(Some(Ok(SubscriptionItem::Notice(notice)))),
+                TickAction::Gap(gap) => return Poll::Ready(Some(Ok(SubscriptionItem::Gap(gap)))),
                 TickAction::Error(e) => {
                     this.stream_ended = true;
                     return Poll::Ready(Some(Err(e)));

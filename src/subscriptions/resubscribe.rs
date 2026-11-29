@@ -6,8 +6,7 @@
 //! places, cancels or exercises.
 
 use crate::errors::Error;
-use crate::messages::resubscribed_notice;
-use crate::subscriptions::{StreamDecoder, SubscriptionItem};
+use crate::subscriptions::{Gap, StreamDecoder, SubscriptionItem};
 
 /// Stream item types that are safe to resubscribe after a reconnect.
 ///
@@ -77,8 +76,8 @@ impl<S> From<Result<S, Error>> for Opened<S> {
 }
 
 /// Marks where a resubscribe replaced a subscription the reconnect killed.
-fn gap_notice<T>() -> SubscriptionItem<T> {
-    SubscriptionItem::Notice(resubscribed_notice())
+fn gap_item<T>() -> SubscriptionItem<T> {
+    SubscriptionItem::Gap(Gap::Reconnected)
 }
 
 #[cfg(feature = "sync")]
@@ -125,7 +124,7 @@ mod sync_impl {
                         Opened::Subscribed(subscription) => {
                             self.state = State::Reading(subscription);
                             if gap {
-                                return Some(Ok(gap_notice()));
+                                return Some(Ok(gap_item()));
                             }
                         }
                         Opened::Lost => {
@@ -191,7 +190,7 @@ mod async_impl {
                         Opened::Subscribed(subscription) => {
                             state = State::Reading(subscription);
                             if gap {
-                                return Some((Ok(gap_notice()), (state, open)));
+                                return Some((Ok(gap_item()), (state, open)));
                             }
                         }
                         Opened::Lost => {

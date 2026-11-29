@@ -154,6 +154,7 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
     ///             }
     ///         }
     ///         Ok(SubscriptionItem::Notice(notice)) => eprintln!("notice: {notice}"),
+    ///         Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///         Err(e) => {
     ///             eprintln!("error: {e}");
     ///             break;
@@ -199,6 +200,7 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
     ///                 }
     ///             }
     ///             Ok(SubscriptionItem::Notice(notice)) => eprintln!("notice: {notice}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => {
     ///                 eprintln!("error: {e}");
     ///                 break;

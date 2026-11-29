@@ -112,10 +112,11 @@ impl Client {
     ///         match item {
     ///             Ok(SubscriptionItem::Data(OrderUpdate::OrderStatus(s))) => println!("status: {s:?}"),
     ///             Ok(SubscriptionItem::Data(update)) => println!("update: {update:?}"),
-    ///             Ok(SubscriptionItem::Notice(notice)) if notice.is_error() => {
+    ///             Ok(SubscriptionItem::Notice(notice)) if notice.is_order_rejection() => {
     ///                 eprintln!("order {:?} rejected: {}", notice.request_id, notice.message);
     ///             }
     ///             Ok(SubscriptionItem::Notice(notice)) => println!("notice: {}", notice.message),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("updates missing ({gap}): resync with open_orders()"),
     ///             Err(e) => { eprintln!("err: {e:?}"); break; }
     ///         }
     ///     }
@@ -374,6 +375,7 @@ impl Client {
     ///                 break;
     ///             }
     ///             Ok(SubscriptionItem::Notice(n)) => println!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => { eprintln!("cancel err: {e:?}"); break; }
     ///         }
     ///     }
@@ -679,6 +681,7 @@ impl Client {
     ///         match item {
     ///             Ok(SubscriptionItem::Data(ex))  => println!("{ex:?}"),
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => eprintln!("Error: {e}"),
     ///         }
     ///     }
@@ -841,6 +844,7 @@ impl Client {
                             return Ok(outcome);
                         }
                     }
+                    Ok(SubscriptionItem::Gap(gap)) => log::warn!("order {order_id} status stream: {gap}"),
                     Err(error) => return FillTracker::error(error),
                 }
             }

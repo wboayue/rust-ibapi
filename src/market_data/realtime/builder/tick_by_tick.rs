@@ -181,6 +181,7 @@ impl<'a> TickByTickBuilder<'a, crate::client::r#async::Client> {
     ///         match item {
     ///             Ok(SubscriptionItem::Data(t)) => println!("{t:?}"),
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => { eprintln!("error: {e}"); break; }
     ///         }
     ///     }
@@ -212,6 +213,7 @@ impl<'a> TickByTickBuilder<'a, crate::client::r#async::Client> {
     ///         match item {
     ///             Ok(SubscriptionItem::Data(t)) => println!("{t:?}"),
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => { eprintln!("error: {e}"); break; }
     ///         }
     ///     }
@@ -244,6 +246,7 @@ impl<'a> TickByTickBuilder<'a, crate::client::r#async::Client> {
     ///         match item {
     ///             Ok(SubscriptionItem::Data(q)) => println!("{q:?}"),
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => { eprintln!("error: {e}"); break; }
     ///         }
     ///     }
@@ -282,6 +285,7 @@ impl<'a> TickByTickBuilder<'a, crate::client::r#async::Client> {
     ///         match item {
     ///             Ok(SubscriptionItem::Data(m)) => println!("{m:?}"),
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => { eprintln!("error: {e}"); break; }
     ///         }
     ///     }

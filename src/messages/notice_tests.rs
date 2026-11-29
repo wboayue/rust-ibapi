@@ -591,7 +591,6 @@ fn is_client_synthesized() {
         HANDSHAKE_UNKNOWN_FRAME_CODE,
         HANDSHAKE_DECODE_FAILURE_CODE,
         UNKNOWN_MESSAGE_TYPE_CODE,
-        SUBSCRIPTION_LAG_CODE,
         NOTICE_STREAM_LAG_CODE,
         TRANSPORT_RECONNECT_CODE,
         // Any negative code, named or not.
