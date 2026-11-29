@@ -90,6 +90,9 @@ impl FillTracker {
     /// The outcome for an error on the status stream: an order rejection
     /// ([`Error::Notice`]) ends the wait; anything else fails it.
     pub(crate) fn error(error: Error) -> Result<OrderOutcome, Error> {
+        // The tap hands over a rejection only before any status. `order_meaning` answers
+        // `Unsettled` for a code of the rejection range that no recording covers, where this
+        // ends the wait.
         match error {
             Error::Notice(notice) => Ok(OrderOutcome::Rejected(notice)),
             error => Err(error),

@@ -393,6 +393,10 @@ impl<S: TapSender> OrderTaps<S> {
 
 /// Whether an `OrderStatus` frame reports how its order ended, so no later
 /// status can change it. One that does not decode is treated as working.
+///
+/// `Inactive` is final here, as in `OrderStatus::outcome`; a locate hold that IB reports as
+/// `Inactive` and later works would lose its later statuses. No recording shows one, and the probe
+/// in `OrderStatusKind::is_terminal` decides.
 fn is_final(message: &ResponseMessage) -> bool {
     decode_order_status(message).is_ok_and(|status| status.outcome().is_some())
 }
