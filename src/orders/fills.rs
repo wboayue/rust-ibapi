@@ -177,6 +177,7 @@ enum Handout {
 ///         },
 ///         SubscriptionItem::Data(update) => println!("update: {update:?}"),
 ///         SubscriptionItem::Notice(notice) => println!("notice: {}", notice.message),
+///         SubscriptionItem::Gap(gap) => println!("updates missing ({gap}): resync with open_orders() and executions()"),
 ///     }
 /// }
 /// # Ok(())
