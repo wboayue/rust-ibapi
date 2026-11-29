@@ -128,3 +128,36 @@ connectivity flaps; #1209 (`FARM_CODES`, `Notice::data_farm` in `src/messages/no
 - **Not probed:** 2107 (HMDS inactive): `ushmds` stayed up through 30 min idle after one
   head-timestamp request. Non-OK codes on TWS (only Gateway showed them), and farms other than
   those named above.
+
+### TWS restart and reconnect
+
+*Live 2026-11-26 11:06-11:31 UTC, paper TWS, server 223; two automatic TWS restarts, four API
+clients with the library's reconnect, one adapter client with `max_reconnect_attempts = 200`;
+#1300.*
+
+- TWS closed the socket with EOF, then refused the port for 11 to 19 s. The first accepted
+  connection got notice 10141 during the handshake and TWS reset the socket 0.5 s later. The
+  next attempt, at most 15 s later, connected. No disclaimer dialog was shown and nobody clicked:
+
+  ```text
+  11:12:00.913 Connection error detected, attempting to reconnect: Io(Custom { kind: UnexpectedEof, error: "early eof" })
+  11:12:01.915 reconnection attempt 1/20 failed: Connection refused (os error 61)
+  11:12:11.923 reconnection attempt 4/20 failed: Connection refused (os error 61)
+  11:12:21.416 [10141] Paper trading disclaimer must first be accepted for API connection.
+  11:12:21.917 reconnection attempt 5/20 failed while establishing session: Connection reset by peer (os error 54)
+  11:12:34.941 reconnected
+  ```
+
+- Downtime was 34.0 s (6 attempts, one 10141 per client) and 19.1 s (5 attempts, no 10141 seen;
+  any 10141 phase fell inside the 8 s backoff). Both fit the default budget of 20 attempts.
+- After the reconnect came farm OKs, once also 2103 `usopt` broken with the handshake. TWS
+  re-sent the open orders 1.9 s after the reconnect, unrequested, and `next_valid_id` had
+  advanced (51 to 53). Resting orders survived both restarts.
+- Plain subscriptions ended with `ConnectionReset` and did not return; streams in
+  `Client::resubscribing` reopened behind one reconnect marker each (then a -8 notice,
+  `Gap::Reconnected` since #1371), with first data 0.3 to 1.6 s later. Realtime bars missed
+  during the restart were not back-filled (4 slots lost).
+- The library retries a refused or reset connection only in its reconnect loop; the first
+  connect fails on it.
+- **Not probed:** a restart that needs a login or a manual quit, how long 10141 lasts then, a
+  first connect during the 10141 phase, IB Gateway.

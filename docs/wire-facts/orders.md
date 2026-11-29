@@ -182,6 +182,23 @@ Placement, echoes, status, executions and completed orders. Format: [README](REA
 - Bracket sibling-cancel (#1030) confirmed the same day; a fill without a Filled status never
   appeared in 8 fills.
 
+### Completed order ids can be `0`
+
+*Live 2026-11-25 Wed 11:10 ET (RTH), paper TWS, server 223; #1263.*
+
+- `completed_orders(ApiOnly::No)` returned 230 records; 185 carried `order.order_id` `0`. The
+  ones printed had `order.client_id` `0`, status `Cancelled` and `completed_status` "Cancelled by
+  Trader", each with a distinct `perm_id`. Paper Gateway (server 226, 2026-11-15) listed three
+  cancelled orders the same way.
+- Settles that a completed record's order id does not identify it; `perm_id` does. The
+  `CompletedOrder` message has no top-level id, so `order.order_id` is the only id it carries.
+- On paper Gateway (server 226), every `OpenOrder` frame captured (226 across sessions) carried
+  the same id at the top level and on its order, including an order listed to a second client
+  and to client 0's `all_open_orders`. The second client saw the first client's order under id
+  `1`, so an open order's id identifies it only with `order.client_id`.
+- **Not probed:** how the id-`0` orders were placed (they predate this run); an order entered in
+  TWS by hand; one bound with `auto_open_orders`.
+
 ### `open_orders` excludes finished orders
 
 *Live 2026-10-18, paper Gateway, server 220; #1020.*
@@ -406,6 +423,75 @@ with `override_natural_action`.*
   executions.
 - **Not probed:** lapse, assignment, automatic exercise at expiry, puts, futures options, and
   exercising from a client other than the one that bought.
+
+### Cancel replies, and a cancel that races a fill
+
+*Live 2026-11-23 23:56Z off-hours, paper TWS, server 223; AAPL BUY 1 LMT 1.00 (PreSubmitted),
+and EUR.USD BUY 20,000 MKT cancelled right after placing.*
+
+- Resting order: `cancel_order` drew `OrderStatus` `Cancelled` and then error 202 ("Order
+  Canceled - reason:"), both on the order id, within 0.2 s. No `PendingCancel` status came first.
+- Market order cancelled at once: `OrderStatus` `PendingCancel`, then the fill
+  (`ExecutionData`, request id -1), `OrderStatus` `Filled`, and the commission report. The cancel
+  lost the race; no 202 or other error followed.
+- **Not probed:** a partial fill followed by a cancel of the rest, and a cancel during RTH.
+
+### Modifying an order
+
+*Live 2026-11-24 off-hours (04:25-04:36 ET), paper TWS, server 223; EUR.USD BUY 20,000 LMT 0.95
+(Submitted), modified with `place_order` on the same id; #1282.*
+
+| Modify sent                                                       | Reply                                                                                |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| limit 0.95 -> 0.96; quantity 20,000 -> 25,000; `DAY` -> `GTC`     | OpenOrder and OrderStatus Submitted (once or twice) with the new terms, same perm id |
+| only `order_type` and `lmt_price` set (quantity 0)                | 321 "... The size value cannot be zero"                                              |
+| action BUY -> SELL; contract EUR.USD -> GBP.USD                   | 105 "Order being modified does not match original order."                            |
+| order type LMT -> STP                                             | 329 "Order modify failed. Cannot change to the new order type.STP"                   |
+| id of a cancelled, filled (MKT) or rejected (201, Inactive) order | 104 "Cannot modify a filled order."                                                  |
+| id of an order TWS had not acknowledged yet                       | 103 "Duplicate order id: 5"                                                          |
+
+- Every refusal carried the order id, came with no status, and left the order working with its
+  earlier terms (`open_orders` right after). A second cancel of a cancelled order drew 10148.
+- **Held order** (`transmit` false): the place and a modify with a new price drew no frames and
+  `open_orders` did not list it. The modify that set `transmit` released it with the newest price
+  (Submitted).
+- **Another client**: client 209 sending client 208's working order id placed a second, separate
+  order (another perm id, both listed by `all_open_orders`); its cancel of that id before then drew
+  10147.
+- **Slow acknowledgment**: in one run TWS took 7 s before the OpenOrder of a new order, and in
+  another sent none; modifies sent meanwhile drew 103, and the unanswered order's cancel
+  drew OrderStatus ApiCancelled with perm id 0.
+- **Subscriptions**: with every subscription on an order id receiving its frames (#1282), a
+  refused modify's error ends the modify's own subscription and reaches the earlier `place_order`
+  subscription as a notice, which keeps receiving the order's frames (201, 104 and 434 on
+  2026-11-24 during US hours, on the build with #1282). On 6.0-dev before #1282, each
+  `place_order` or `cancel_order` on the id replaced the earlier subscription's route: on the
+  async client that subscription ended at once; on the blocking client (read from the code,
+  not run) it kept a sender of its own for the cancel notification, so it stopped receiving
+  and its `next()` blocked. A refused modify then ended its own subscription, leaving none.
+- **Partly filled order** (*live 2026-11-24 16:14-16:21 UTC, US market open, paper TWS, server
+  223; MSFT BUY LMT at or above the ask, modified with `place_order` on the same id after the
+  first partial fill*):
+
+  | Modify sent                                    | Reply                                                                       |
+  | ---------------------------------------------- | --------------------------------------------------------------------------- |
+  | limit to 480 (below the market), filled 100    | OpenOrder with the new price, status `PendingSubmit`, then `Submitted`      |
+  | quantity 2000 -> filled + 100                  | OpenOrder and OrderStatus `PreSubmitted`, then `Submitted`, `remaining` 100 |
+  | quantity below the filled quantity             | 355 "Order size does not conform to market rule." under order id 0          |
+  | quantity equal to the filled quantity          | 434 "The order size cannot be zero." on the order id                        |
+  | limit change while the order was still filling | fills at the old price, status `PendingSubmit`; once `Filled`, 201          |
+
+  - The quantity is the order's total, filled shares included: after 2000 -> 299 with 199
+    filled, the cancel reported `filled` 199 and `remaining` 100.
+  - The 355 frame carried order id 0 (raw capture), so it reached no subscription on the
+    order, only `order_update_stream`; the order kept its quantity. The 434 reached the
+    modify's subscription as an error and the earlier `place_order` subscription as a notice.
+  - Modify overtaken by fills: the OpenOrder that answered the modify echoed the new price with
+    status `PendingSubmit` while seven more fills at the old price (493.45 to 493.47 against a
+    new limit of 480) completed the order; after `Filled` came 201 "Order rejected -
+    reason:Order is already filled" on the order id, and further modifies drew 104.
+- **Not probed:** a modify of a partly filled order's limit back into the market; IB Gateway;
+  futures orders.
 
 ### Weekend cancel of a PreSubmitted ES order wedges in PendingCancel
 
@@ -842,3 +928,282 @@ client id.*
 - **Not probed:** a filled order's cancel (needs a trading day); a global cancel of a
   PendingCancel order (the earlier 161 there left the order unchanged); a partly filled order;
   IB Gateway.
+
+### Non-US orders outside and during the trading session
+
+*Live 2026-11-24 22:03-22:17 UTC (SEHK, HKFE, TSE, OSE and KSE closed) and 2026-11-24
+23:46 to 2026-11-25 04:07 UTC (in session and at lunch), paper TWS, server 223;
+non-marketable limit orders, each cancelled after 5 to 10 s.*
+
+| Order                                                                | Reply                                                                                                              | Cancel                                                                                                                                    |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| 700 SEHK BUY 100 LMT 320                                             | 399 "Warning: Your order will not be placed at the exchange until 2026-11-25 09:30:00 Hongkong", then PreSubmitted | Cancelled, 202                                                                                                                            |
+| HSI future HKFE BUY 1 LMT 20000; HSI option `HSI25600L6` BUY 1 LMT 1 | the same 399 with `09:15:00 Hongkong`, PreSubmitted, then Submitted within 1.3 s                                   | Cancelled, 202                                                                                                                            |
+| HSI futures option `PHS25600L6` BUY 1 LMT 1                          | 399 with `09:15:00`, PreSubmitted twice                                                                            | Cancelled, 202                                                                                                                            |
+| N225M future OSE.JPN BUY 1 LMT 40000                                 | PreSubmitted, no 399                                                                                               | Cancelled, 202                                                                                                                            |
+| 7203 SMART BUY 100 LMT 2000                                          | Submitted, no 399                                                                                                  | Cancelled, 202                                                                                                                            |
+| K200 future KSE BUY 1 LMT 300                                        | nothing in 5 s                                                                                                     | nothing in 5 s; `PendingCancel` in `all_open_orders` 21 s after placing; at 22:17 a second cancel drew 10147 and no open order was listed |
+
+- The 399 carries a `Warning:` line and the order goes on, so it is a warning, not a rejection.
+  The time is the exchange's next open in its own zone, as text.
+- HKFE orders reached `Submitted` while the exchange was closed: `Submitted` does not mean the
+  order is at the exchange.
+- The KSE order neither acknowledged nor cancelled promptly, like the
+  [weekend ES cancel](#weekend-cancel-of-a-presubmitted-es-order-wedges-in-pendingcancel), and
+  cleared without a terminal status reaching the probe.
+- The same orders while the venue traded or was at lunch (2026-11-25, each cancelled after 10 s):
+
+  | Order                                                   | Session                                           | Lunch break                                          |
+  | ------------------------------------------------------- | ------------------------------------------------- | ---------------------------------------------------- |
+  | 700 SEHK BUY 100 LMT 320 (last 344)                     | 01:36 UTC: PreSubmitted, no 399                   | 04:05: PreSubmitted, no 399                          |
+  | HSI option `HSI25600L6` BUY 1 LMT 1                     | 01:36: Submitted                                  | 04:05: Submitted                                     |
+  | HSI future BUY 1 LMT 20000                              | not run (connection timed out)                    | 04:07: Submitted                                     |
+  | 7203 SMART BUY 100 LMT 2000                             | 00:01: PreSubmitted                               | 02:35: PreSubmitted; 03:35 after lunch: PreSubmitted |
+  | K200 future BUY 1 LMT 700; N225M future BUY 1 LMT 50000 | 23:46 (day session): Submitted, cancelled at once |                                                      |
+
+- No 399 came during a session or a lunch break. The SEHK and TSE stock orders stayed
+  PreSubmitted with an empty `why_held` while their venue traded, and 7203 had been Submitted at
+  22:03 when TSE was closed, so neither status tells whether the order is at the exchange.
+- Distance from the market decides the SEHK status (06:25, bid 339, ask 339.2): BUY 100 LMT 336
+  and LMT 330 went PreSubmitted, then Submitted 0.2 s later; LMT 320 stayed PreSubmitted, and so
+  did 7203 LMT 2000 again. Inferred: IB holds a limit that far from the market without sending
+  it on, and says so in no field.
+- **Not probed:** fills; marketable orders; orders during the SEHK closing auction.
+
+### Crypto orders on PAXOS: time in force and cash quantity
+
+*Live 2026-11-25 11:01-11:03 UTC, paper TWS, server 223; BTC.USD (`CRYPTO`, PAXOS), BUY limits at
+1000 and SELL limits at 1000000, 0.01 BTC or 10 USD. The account has no crypto trading
+permission, so an order that passes every other check is rejected for that.*
+
+| Order                                                             | Reply                                                                                                |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| BUY LMT, `tif` DAY or GTC                                         | Inactive, 201 "The crypto buy order must be Minutes or IOC."                                         |
+| BUY LMT, `tif` IOC or `Minutes`; SELL LMT, `tif` DAY or `Minutes` | Inactive, 201 for the missing permission                                                             |
+| BUY LMT or BUY MKT, `tif` FOK                                     | 10052 "Invalid time in force:FOK", no open order or status                                           |
+| SELL LMT, `tif` FOK                                               | Inactive, 201 "The time-in-force FOK is invalid for this combination of exchange and security type." |
+| BUY MKT `Minutes` with cash quantity; SELL MKT DAY                | Inactive, 201 "The crypto MKT order must be IOC."                                                    |
+| BUY MKT IOC with a quantity and no cash quantity                  | 10289 "You must set Cash Quantity for this order", no open order                                     |
+| BUY MKT IOC with cash quantity 10; SELL MKT IOC with a quantity   | Inactive, 201 for the missing permission                                                             |
+| BUY LMT `Minutes` or SELL MKT IOC with cash quantity 10           | 10244 "Cash Quantity cannot be used for this order", no open order                                   |
+
+- A crypto BUY order takes only IOC or `Minutes`, a market order only IOC, and FOK is refused on
+  every order. A market BUY needs a cash quantity, and every other order refuses one.
+- The client sends `Minutes` as the order's `tif` text, and TWS echoes it on the open order. IB
+  cancels an unfilled `Minutes` order after 5 minutes; this run could not observe that, as every
+  order was rejected.
+- The open order and the Inactive status came before the 201 in all 21 orders that drew both,
+  0.1 to 33 ms apart; the open order and status were then sent again. A downstream run reported
+  the 201 first in some orders, 0.1 to 0.7 s apart; this run did not reproduce it.
+- The 10052, 10289 and 10244 refusals came within 4 ms, with no open order: these orders are not
+  in completed orders either. Each order that drew a 201 is in `completed_orders` with its order
+  id and perm id, status `Cancelled`, and `completed_status` "Rejected by System:" followed by
+  the 201 text. A market order shows the price cap IB set (`lmt` 58796.25 on a SELL, 58798 on a 10 USD
+  BUY, whose quantity became 0.00017006).
+- Observed once, in a downstream run on 2026-11-25: an order with a refused time in force drew no
+  frame at all for 55 minutes and then appeared in completed orders as rejected. Not reproduced
+  here.
+- **Not probed:** fills and the 5-minute cancel of a `Minutes` order (needs crypto permission);
+  ZEROHASH; other crypto symbols; GTD and OPG.
+
+### OCA groups
+
+*Live 2026-11-25 19:12-19:14 UTC (US RTH), paper TWS, server 223; AAPL limits far below the
+market, EUR.USD market orders.*
+
+- Cancelling one member cancels the others: with two AAPL BUY limits in one group (`ocaType` 1),
+  a cancel of the first sent the second `PendingCancel`, then `Cancelled` with 202, on its own
+  stream; `all_open_orders` no longer listed it.
+- A member placed after another member filled is rejected: EUR.USD BUY 20,000 MKT in a group
+  filled at once; a second BUY 20,000 MKT in the same group went `Inactive`, then drew 201 "Order
+  rejected - reason:OCA group is already filled".
+- **Not probed:** `ocaType` 2 (reduce with block) and 3. Reported downstream the same day: type 2
+  reduces the remaining members by the filled quantity, with block.
+
+### Bracket child quantity follows the parent
+
+*Live 2026-11-25 19:12 UTC (US RTH), paper TWS, server 223.*
+
+- Parent AAPL BUY 1 LMT with `transmit=false`, then a child SELL 5,000,000 LMT with `parent_id` set
+  to the parent and `transmit=true`: TWS echoed the child with `totalQuantity` 1 and `remaining` 1,
+  `PreSubmitted` with `whyHeld` `child`, and no error. The child released the parent, which went
+  `Submitted`.
+- Cancelling the parent removed the child: `all_open_orders` listed neither afterwards.
+- So TWS cuts a child's quantity to the parent's without telling the caller. Compare the echo with
+  what was sent.
+
+### Modify and directed routing refusals
+
+*Live 2026-11-25 19:13 UTC (US RTH), paper TWS, server 223; AAPL BUY 1 LMT far below the market.*
+
+| Request                                                        | Reply                                                                               |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Modify a working SMART order with the exchange changed to ARCA | 105 "Order being modified does not match original order." The order kept working.   |
+| Modify the same order's price, exchange unchanged              | `PreSubmitted`, `Submitted`                                                         |
+| New order directed to LSE, which does not list AAPL            | 200 "No security definition has been found for the request"                         |
+| New order directed to IEX                                      | `PreSubmitted`, `Submitted`, no 10311                                               |
+| Cancel of the order rejected with 200                          | 10147 "OrderId 6 that needs to be cancelled is not found."                          |
+| Second cancel of an order cancelled 3 s before                 | 10148 "OrderId 5 that needs to be cancelled cannot be cancelled, state: Cancelled." |
+
+- 10311 ("This order will be directly routed to ...") did not appear because the TWS API
+  precautionary setting allowed direct routes. With the setting off, a downstream adapter saw
+  10311 for directed orders.
+- Reported downstream the same day: 10147 for cancels of orders it had cancelled earlier. Not
+  reproduced here: a second cancel within the session drew 10148.
+- **Not probed:** a modify that changes the exchange of a held order.
+
+### Option orders acknowledged late
+
+*Live 2026-11-25 19:14 UTC (US RTH), paper TWS, server 223; AAPL 2026-12-18 245 call (deep in the
+money) BUY 1 LMT 0.05.*
+
+- The order's own stream received nothing from TWS for 13.1 s, then an `OpenOrder` past
+  `PendingSubmit` (`PreSubmitted` or `Submitted`; the log does not say which). Before that,
+  each `all_open_orders` request (at 5 s and 10 s) listed the order as `PendingSubmit`, and that
+  reply also reached the order's stream as an `OpenOrder` and an `OrderStatus` `PendingSubmit`.
+- A second order cancelled 3.5 s after placing went `PendingCancel` 1.7 s after the cancel, then
+  `Cancelled`.
+- A downstream adapter reported delays from 1.5 s to 60 s on the same paper TWS. Treat an option
+  order without an acknowledgement as pending, not lost.
+- **Not probed:** option orders on IB Gateway or a live account; other option roots.
+
+### Cash quantity
+
+*Live 2026-11-23 23:18-23:20Z, paper TWS, server 223; EUR.USD on IDEALPRO and AAPL on SMART.*
+
+- **EUR.USD**: `cash_qty` 1000 with quantity 0 was accepted on MKT BUY, MKT SELL, LMT BUY (0.9)
+  and LMT SELL (1.5). TWS echoed a quantity of 1100.39 and sent 399 "Order Message: SELL 1,000 USD
+  EUR.USD Forex Warning: ... below the EUR 20000 IdealPro minimum ..." for the BUY, which states
+  the order as its USD leg. The market orders filled 916.88 and 917.09 EUR.
+- **Filled with remaining above 0**: those fills reported OrderStatus `Filled` with `filled`
+  916.88 and `remaining` 183.51, measured against the echoed estimate.
+- **AAPL**: every `cash_qty` order drew 10244 and was not created: no OpenOrder or OrderStatus,
+  and a `cancel_order` for the id drew 10147 "not found". A downstream rule that cash quantity
+  works on MKT BUY orders only matches neither instrument: EUR.USD took every type and side,
+  AAPL none.
+- Cash quantity on EUR.USD must be a multiple of 0.01 (10317), and a quantity of 0.21 EUR without
+  `cash_qty` drew 10318 "This order doesn't support fractional quantity trading".
+- **US hours, by security type** (*live 2026-11-24 16:28-16:31 UTC, US market open, paper TWS,
+  server 223*): AAPL stock (LMT BUY at 1.00 and MKT BUY), an AAPL option (LMT BUY), ESZ6 (LMT
+  BUY) and BTC on PAXOS (LMT BUY) each drew 10244 within 0.2 s. BTC MKT BUY with `cash_qty` 100
+  passed that check: TWS echoed a quantity of 0.001678 BTC and then rejected it with 201 "The
+  crypto buy order must be Minutes or IOC"; with `tif` IOC, it echoed 0.00167857 BTC and a limit
+  of 59579.75, then 201 for the account's missing crypto trading permission. BTC MKT SELL and
+  LMT BUY with IOC drew 10244. So for crypto, cash quantity depends on the order type and side.
+- **Filled cash-quantity order, US hours** (*EUR.USD MKT BUY, `cash_qty` 1000*): 399 (the USD
+  leg warning, twice), OpenOrder `PreSubmitted` with quantity 1093.82; OrderStatus
+  `PreSubmitted` with `filled` 911.41 and `remaining` 182.41 before any execution; the
+  ExecutionData (911.41 EUR at 1.0972); `Submitted`; `PendingCancel`; `Filled` with `filled`
+  911.41 and `remaining` 182.41; OpenOrder with the 2 USD commission; the report. TWS cancels the
+  rest of the estimate, and `Filled` keeps the cancelled remainder in `remaining`. The 911.41
+  EUR could not be sold by quantity (10318); a SELL with `cash_qty` 1000 sold 911.57 and a BUY
+  with `cash_qty` 0.18 bought 0.16 (`remaining` 0.04 after `Filled`).
+- **Not probed:** an account with fractional-share or crypto trading permission, other currency
+  pairs, and other order types on EUR.USD.
+
+### `why_held` values
+
+*Live 2026-11-23 23:13-23:21Z, paper TWS, server 223.*
+
+- A simulated EUR.USD TRAIL or TRAIL LIMIT order reported PreSubmitted with `why_held` "trigger"
+  until cancelled. The cancel's Cancelled status carried `why_held` "".
+- Short sales of 1 share (LMT 9999, outside RTH, no position) of BYND, GME, CVNA, SPCE, UPST and
+  LCID went PreSubmitted or Submitted with `why_held` "" and no `Inactive` status. The paper
+  account did not produce a "locate" hold off-hours.
+- **Not probed:** short sales during RTH, a stock the account cannot borrow, and live accounts.
+
+### Orders during an internet outage
+
+*Live 2026-11-25 and 2026-11-26, and 2026-11-28 (weekend), paper TWS, server 223; AAPL BUY 1 LMT
+1.00 resting PreSubmitted; Wi-Fi off 15 s, 2 min, 5 min and 20 min, router uplink unplugged 2 min;
+orders placed 5 s after the cut, before TWS reported the loss, and 1.0 s after the 1100; #1300.*
+
+- A resting order stayed PreSubmitted. At the 6-minute restore TWS re-sent `openOrder` and
+  `orderStatus` for every open order 2 s before the 1102, unrequested.
+- An order placed during the outage got ApiPending; with the 1100 TWS sent 1104 "Pending to
+  create 1 orders: <id>". TWS never created it: no status, no error, absent from
+  `reqOpenOrders`, and a later cancel drew 10147 "not found". 4 of 4 runs, the 20-minute one
+  included (absent from all 25 open-order replies).
+- An order placed 1.0 s after the 1100 was named in the next 1104, then rejected with 200 on its
+  order id 1.0 s (20-minute run) and 21.0 s (uplink run) after it was placed; a later cancel drew
+  10147:
+
+  ```text
+  12:01:13.627 code=1104 "Pending to create 2 orders: 55, 57"
+  12:01:14.621 code=200 req=Some(57) category=OrderRejection "No security definition has been found for the request"
+  12:27:13.169 code=10147 req=Some(57) "OrderId 57 that needs to be cancelled is not found."
+  ```
+
+- On 2026-11-28 two orders placed after the 1100 were created at the restore instead; see
+  [Orders TWS names in 1104](#orders-tws-names-in-1104).
+- A cancel sent 5 s later returned ApiCancelled within 1 ms.
+- Held orders (`transmit` false), 2026-11-28: one placed before the cut and cancelled 2 s after
+  the 1100 answered Cancelled, 202 and 161 at once, as with the link up. One placed after the
+  1100 was named in a 1104, and its cancel 3 s later drew 10147. After the 1102 neither was in an
+  open-orders, all-open-orders or completed-orders reply:
+
+  ```text
+  22:32:13.105 [updates/placer] status order 71000023 Cancelled perm=177518165 client=9873
+  22:32:13.105 [updates/placer] notice code=202 req=71000023 "Order Canceled - reason:Order was discarded."
+  22:32:13.105 [updates/placer] notice code=161 req=71000023 "Cancel attempted when order is not in a cancellable state.  Order permId =177518165"
+  22:32:13.107 [notice/placer] code=1104 req=- "Pending to create 1 orders: 71000024" pending_ids=[71000024]
+  22:32:16.110 [updates/placer] notice code=10147 req=71000024 "OrderId 71000024 that needs to be cancelled is not found."
+  ```
+- Resting orders survived two TWS restarts; see
+  [TWS restart and reconnect](protocol.md#tws-restart-and-reconnect). A held order did not survive a
+  third; see [Held and resting orders across a TWS restart](#held-and-resting-orders-across-a-tws-restart).
+- **Not probed:** a fill during the outage; whether held and resting orders survive a restart
+  that waits at the paper disclaimer; IB Gateway.
+
+### Held and resting orders across a TWS restart
+
+*Live 2026-11-29 07:04-07:07 UTC (Sunday, markets closed), paper TWS, server 223; automatic
+restart at 07:07:00 UTC; AAPL BUY 1 LMT 1.00; #1315.*
+
+- Before the restart, client 9873 held order 71000037 (`transmit` false) and one resting order,
+  71000038 (`transmit` true, PreSubmitted, permanent id 779390452). TWS closed the socket and
+  refused the port for 12 s; client 9873 connected again at 07:07:16.395 with the same client id,
+  and its farms were back by 07:07:21.410:
+
+  ```text
+  07:04:42.193 [order] place order 71000037: AAPL Buy 1 LMT Some(1.0) transmit=false
+  07:04:44.364 [order] order 71000038 place reply: openOrder status PreSubmitted perm=779390452 transmit=true
+  07:07:00.750 [step] socket dropped at 07:07:00.750; reconnecting with a fresh client
+  07:07:16.395 [tws] client 9873 connected to 127.0.0.1:7497, server version 223, paper account verified
+  ```
+
+- The resting order survived with the same order id and permanent id, still PreSubmitted, in the
+  open-orders and all-open-orders replies, and a cancel afterwards ended it:
+
+  ```text
+  07:07:21.866 [list] Open: 1 rows in 469 ms; probe order client 9873 id 71000038 perm 779390452 PreSubmitted
+  07:07:21.873 [list] AllOpen: 4 rows in 7 ms; probe order client 9873 id 71000038 perm 779390452 PreSubmitted
+  07:07:22.223 [order] order 71000038 cancel reply: status Cancelled filled=0 remaining=1 perm=779390452
+  ```
+
+- The held order did **not** survive. Its cancel after the restart drew 10147, not the Cancelled,
+  202 and 161 a live held order draws. A held order is in no list either way, so the lists do not
+  tell the two cases apart; the cancel reply does:
+
+  ```text
+  07:07:21.894 [order] cancel order 71000037
+  07:07:21.902 [order] order 71000037 cancel reply: error code=10147 req=71000037 "OrderId 71000037 that needs to be cancelled is not found." (ends the subscription)
+  ```
+
+- With TWS up, a held order survived a client disconnect and reconnect (3 s, same client id) in
+  the same run, as [Held orders survive a reconnect](#held-orders-survive-a-reconnect) records for
+  the Gateway: its cancel drew Cancelled, 202 and 161.
+
+  ```text
+  07:04:15.153 [order] order 71000033 cancel reply: status Cancelled filled=0 remaining=1 perm=779390446
+  07:04:15.153 [order] order 71000033 cancel reply: notice code=202 req=71000033 "Order Canceled - reason:Order was discarded."
+  07:04:15.153 [order] order 71000033 cancel reply: error code=161 req=71000033 "Cancel attempted when order is not in a cancellable state.  Order permId =779390446" (ends the subscription)
+  ```
+
+- This restart showed no paper disclaimer dialog (see
+  [TWS restart and reconnect](protocol.md#tws-restart-and-reconnect)). The run settles that the
+  held order is gone after a restart; the 10147 shows TWS no longer has the id, and the run does
+  not show why.
+- **Not probed:** a held order across a restart that waits at the paper disclaimer or needs a
+  login; a restart on IB Gateway; whether re-sending the held order's id after the restart is
+  accepted as a new order.
