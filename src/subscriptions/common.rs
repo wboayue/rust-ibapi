@@ -94,7 +94,8 @@ pub enum Gap {
     },
     /// The transport reconnected: a new session whose server-side state
     /// started empty. `Client::resubscribing` yields it before the first item
-    /// of each subscription it reopens.
+    /// of each subscription it reopens, and `order_update_stream`, which
+    /// survives the reconnect, yields it once the new session is live.
     Reconnected,
 }
 

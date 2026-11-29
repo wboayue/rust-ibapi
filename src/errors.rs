@@ -212,9 +212,10 @@ pub enum Error {
     /// [`SubscriptionItem::Gap`](crate::subscriptions::SubscriptionItem::Gap)
     /// in-band instead. Raised by this client, never by TWS.
     ///
-    /// These readers see only [`Gap::Lagged`]: the consumer fell behind its
-    /// channel (async only). A reconnect ends a request's subscription with
-    /// [`Error::ConnectionReset`] instead.
+    /// Usually [`Gap::Lagged`]: the consumer fell behind its channel (async
+    /// only). A reconnect ends a request's subscription with
+    /// [`Error::ConnectionReset`] instead, except on `order_update_stream`,
+    /// which survives the reconnect and yields [`Gap::Reconnected`].
     #[error("stream gap: {0}")]
     Gap(Gap),
 

@@ -61,13 +61,14 @@ impl Client {
     /// - **Reconnect.** The stream survives the client's automatic reconnects:
     ///   the same subscription keeps delivering once the connection returns,
     ///   but updates TWS emitted during the outage are lost. Once the new
-    ///   session is live, the stream yields one
-    ///   [`SubscriptionItem::Gap`] carrying [`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected)
-    ///   to mark the gap. A data-only reader does not see it: `filter_data()` drops it,
-    ///   as it drops every gap.
-    ///   Watch [`Self::notice_stream`] for the
-    ///   connectivity notices (codes 1100 connectivity lost, 1101 restored
-    ///   with data lost, 1102 restored with data maintained, 1300 socket reset).
+    ///   session is live, the stream yields one [`SubscriptionItem::Gap`]
+    ///   carrying [`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected)
+    ///   to mark the gap. A data-only reader does not see it: `filter_data()` drops it, as it drops every gap.
+    ///   Watch [`Self::notice_stream`] for the connectivity notices (codes
+    ///   1100 connectivity lost, 1101 restored with data lost, 1102 restored
+    ///   with data maintained, 1300 socket reset). An IB-side outage (1100,
+    ///   then 1101/1102) leaves the socket up and yields no gap here, so
+    ///   reconcile on those notices too.
     ///   During an IB outage the socket stays up, and a 1104 naming orders
     ///   TWS has not created yet also arrives on `order_update_stream` itself,
     ///   one copy per 1104 frame;
@@ -88,8 +89,9 @@ impl Client {
     ///
     /// 1. [`Self::open_orders`]: this client's open orders and their statuses.
     ///    Not [`Self::all_open_orders`]: it also lists other clients' orders,
-    ///    and TWS then raises this client's next valid order id past the
-    ///    highest order id listed, which `open_orders` does not.
+    ///    and TWS raises this client's next valid order id past the highest
+    ///    id it lists, so the client's own counter falls behind and its next
+    ///    order is refused with 103 (duplicate order id).
     /// 2. [`Self::completed_orders`]`(ApiOnly::No)`: orders that filled or were
     ///    cancelled during the gap.
     /// 3. [`Self::executions`] with a default [`ExecutionFilter`]: fills and

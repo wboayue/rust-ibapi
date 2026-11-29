@@ -1988,7 +1988,8 @@ async fn reconnect_publishes_reconnect_notice_to_notice_stream() {
 }
 
 /// The order-update stream survives a reconnect and yields `Gap::Reconnected`
-/// once the session is live, so its consumer knows to rebuild order state.
+/// once the session is live, ahead of the new session's first order frame:
+/// a consumer snapshots on the gap, so no update may land before it.
 #[tokio::test]
 async fn reconnect_sends_gap_to_order_update_stream() {
     let (stream, bus) = make_bus();
@@ -1998,17 +1999,23 @@ async fn reconnect_sends_gap_to_order_update_stream() {
     for frame in handshake_frames(server_versions::PROTOBUF_REST_MESSAGES_3, "EST", 5000) {
         stream.push_inbound(frame);
     }
+    stream.push_inbound(order_status_frame(CLIENT_ID, 7, OrderStatusKind::Submitted));
 
     bus.clone().process_messages().expect("process_messages");
 
-    let item = tokio::time::timeout(Duration::from_secs(2), updates.next_routed())
-        .await
-        .expect("no gap on the order update stream");
-    match item {
+    let mut next = async || {
+        tokio::time::timeout(Duration::from_secs(2), updates.next_routed())
+            .await
+            .expect("order update stream went quiet")
+    };
+    match next().await {
         Some(RoutedItem::Gap(Gap::Reconnected)) => {}
         other => panic!("expected Gap::Reconnected, got {other:?}"),
     }
-    assert!(bus.is_connected(), "the gap must follow the session going live");
+    match next().await {
+        Some(RoutedItem::Response(message)) => assert_eq!(message.message_type(), IncomingMessages::OrderStatus),
+        other => panic!("expected the order status after the gap, got {other:?}"),
+    }
     assert!(updates.try_next_routed().is_none(), "one gap per reconnect");
 }
 

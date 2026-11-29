@@ -567,6 +567,9 @@ for item in updates.iter() {
 }
 ```
 
+An IB-side outage (1100, then 1101/1102) leaves the socket up and yields no gap on
+this stream; watch `notice_stream` for those codes and run the same reconciliation.
+
 The `order_update_stream` rustdoc lists the full recovery steps, including the
 client-id filter and idempotent updates.
 
