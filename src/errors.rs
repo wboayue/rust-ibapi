@@ -233,6 +233,10 @@ pub enum Error {
     /// only). A reconnect ends a request's subscription with
     /// [`Error::ConnectionReset`] instead, except on `order_update_stream`,
     /// which survives the reconnect and yields [`Gap::Reconnected`].
+    ///
+    /// `account_summary_snapshots_resubscribing`, whose items are `Result`s,
+    /// yields [`Gap::Reconnected`] in this variant before the snapshot it
+    /// rebuilds after a reconnect, and keeps going.
     #[error("stream gap: {0}")]
     Gap(Gap),
 

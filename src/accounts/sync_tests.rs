@@ -7,6 +7,7 @@ use crate::common::test_utils::helpers::*;
 use crate::contracts::ContractId;
 use crate::messages::IncomingMessages;
 use crate::subscriptions::common::{DecoderContext, RoutedItem};
+use crate::subscriptions::Gap;
 use crate::testdata::builders::accounts::{
     account_download_end, account_summary, account_summary_end, account_update_multi, account_update_multi_end, account_value,
     cancel_account_summary, cancel_account_updates, cancel_account_updates_multi, cancel_pnl, cancel_pnl_single, current_time,
@@ -1018,7 +1019,7 @@ fn account_summary_snapshots_resubscribing_starts_a_fresh_snapshot_after_reconne
     assert_eq!(values(&initial), vec![("NetLiquidation", "USD", "100.0")]);
     assert_eq!(values(&pushed), vec![("BuyingPower", "USD", "400.0"), ("NetLiquidation", "USD", "100.0")]);
     assert!(
-        matches!(&gap, Err(Error::Notice(n)) if n.code == crate::TRANSPORT_RECONNECT_CODE),
+        matches!(&gap, Err(Error::Gap(Gap::Reconnected))),
         "expected the reconnect notice, got {gap:?}"
     );
     assert_eq!(values(&fresh), vec![("NetLiquidation", "USD", "100.0")]);
@@ -1060,7 +1061,7 @@ fn account_summary_snapshots_resubscribing_from_arc_runs_in_a_spawned_thread() {
 
     assert_eq!(values(&initial), vec![("NetLiquidation", "USD", "100.0")]);
     assert!(
-        matches!(&gap, Err(Error::Notice(n)) if n.code == crate::TRANSPORT_RECONNECT_CODE),
+        matches!(&gap, Err(Error::Gap(Gap::Reconnected))),
         "expected the reconnect notice, got {gap:?}"
     );
     assert_eq!(values(&fresh), vec![("NetLiquidation", "USD", "100.0")]);
@@ -1107,10 +1108,7 @@ fn account_summary_snapshots_resubscribing_retries_failed_reopen_send() {
     let gap = snapshots.next();
     let fresh = snapshots.next().unwrap().unwrap();
 
-    assert!(
-        matches!(&gap, Some(Err(Error::Notice(n))) if n.code == crate::TRANSPORT_RECONNECT_CODE),
-        "got {gap:?}"
-    );
+    assert!(matches!(&gap, Some(Err(Error::Gap(Gap::Reconnected)))), "got {gap:?}");
     assert_eq!(values(&fresh), vec![("NetLiquidation", "USD", "100.0")]);
     assert_eq!(request_message_count(&message_bus), 3);
     for index in 0..3 {
@@ -1139,10 +1137,7 @@ fn account_summary_snapshots_resubscribing_backs_off_between_repeated_reopen_fai
     let gap = snapshots.next();
     let fresh = snapshots.next().unwrap().unwrap();
 
-    assert!(
-        matches!(&gap, Some(Err(Error::Notice(n))) if n.code == crate::TRANSPORT_RECONNECT_CODE),
-        "got {gap:?}"
-    );
+    assert!(matches!(&gap, Some(Err(Error::Gap(Gap::Reconnected)))), "got {gap:?}");
     assert_eq!(values(&fresh), vec![("NetLiquidation", "USD", "100.0")]);
     assert_eq!(message_bus.sleeps(), [1, 2, 3].map(Duration::from_secs));
     assert_eq!(request_message_count(&message_bus), 5);
