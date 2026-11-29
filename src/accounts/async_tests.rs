@@ -5,7 +5,7 @@ use crate::common::test_utils::helpers::*;
 use crate::messages::IncomingMessages;
 use crate::stubs::{MessageBusStub, TEST_BROADCAST_CAPACITY};
 use crate::subscriptions::common::{DecoderContext, RoutedItem};
-use crate::subscriptions::SubscriptionItem;
+use crate::subscriptions::{Gap, SubscriptionItem};
 use crate::testdata::builders::accounts::{
     account_download_end, account_summary, account_summary_end, account_update_multi, account_update_multi_end, account_value,
     cancel_account_summary, cancel_account_updates_multi, cancel_pnl, cancel_pnl_single, current_time, fa_replace_request, fa_request, family_codes,
@@ -1002,7 +1002,7 @@ async fn account_summary_snapshots_resubscribing_starts_a_fresh_snapshot_after_r
     assert_eq!(values(&initial), vec![("NetLiquidation", "USD", "100.0")]);
     assert_eq!(values(&pushed), vec![("BuyingPower", "USD", "400.0"), ("NetLiquidation", "USD", "100.0")]);
     assert!(
-        matches!(&gap, Err(Error::Notice(n)) if n.code == crate::TRANSPORT_RECONNECT_CODE),
+        matches!(&gap, Err(Error::Gap(Gap::Reconnected))),
         "expected the reconnect notice, got {gap:?}"
     );
     assert_eq!(values(&fresh), vec![("NetLiquidation", "USD", "100.0")]);
@@ -1045,7 +1045,7 @@ async fn account_summary_snapshots_resubscribing_from_arc_runs_in_a_spawned_task
 
     assert_eq!(values(&initial), vec![("NetLiquidation", "USD", "100.0")]);
     assert!(
-        matches!(&gap, Err(Error::Notice(n)) if n.code == crate::TRANSPORT_RECONNECT_CODE),
+        matches!(&gap, Err(Error::Gap(Gap::Reconnected))),
         "expected the reconnect notice, got {gap:?}"
     );
     assert_eq!(values(&fresh), vec![("NetLiquidation", "USD", "100.0")]);
@@ -1101,7 +1101,7 @@ async fn account_summary_snapshots_resubscribing_cancel_sends_cancel_and_ends() 
 }
 
 /// A `next()` dropped while it waits for the reconnect (a `timeout` around it) loses nothing:
-/// the next call resumes the wait and yields the gap notice.
+/// the next call resumes the wait and yields the gap.
 #[tokio::test]
 async fn account_summary_snapshots_resubscribing_resumes_after_a_dropped_next() {
     let (client, message_bus) = resubscribing_bus(net_liquidation_dump().with_reconnect_delay(Duration::from_millis(200)));
@@ -1119,7 +1119,7 @@ async fn account_summary_snapshots_resubscribing_resumes_after_a_dropped_next() 
 
     assert!(timed_out, "the first next() still waits for the reconnect");
     assert!(
-        matches!(&gap, Err(Error::Notice(n)) if n.code == crate::TRANSPORT_RECONNECT_CODE),
+        matches!(&gap, Err(Error::Gap(Gap::Reconnected))),
         "expected the reconnect notice, got {gap:?}"
     );
     assert_eq!(values(&fresh), vec![("NetLiquidation", "USD", "100.0")]);
@@ -1199,10 +1199,7 @@ async fn account_summary_snapshots_resubscribing_resumes_an_in_flight_reopen() {
     let gap = snapshots.next().await;
     let fresh = snapshots.next().await.unwrap().unwrap();
 
-    assert!(
-        matches!(&gap, Some(Err(Error::Notice(n))) if n.code == crate::TRANSPORT_RECONNECT_CODE),
-        "got {gap:?}"
-    );
+    assert!(matches!(&gap, Some(Err(Error::Gap(Gap::Reconnected)))), "got {gap:?}");
     assert_eq!(values(&fresh), vec![("NetLiquidation", "USD", "100.0")]);
     assert_eq!(request_message_count(&message_bus), 2);
 }
@@ -1249,10 +1246,7 @@ async fn account_summary_snapshots_resubscribing_lag_ends_without_stale_snapshot
     let after = snapshots.next().await;
 
     assert_eq!(values(&initial), vec![("NetLiquidation", "USD", "100.0")]);
-    assert!(
-        matches!(&lag, Some(Err(Error::Notice(n))) if n.code == crate::SUBSCRIPTION_LAG_CODE),
-        "got {lag:?}"
-    );
+    assert!(matches!(&lag, Some(Err(Error::Gap(Gap::Lagged { skipped: 1 })))), "got {lag:?}");
     assert!(after.is_none(), "got {after:?}");
 }
 
@@ -1272,10 +1266,7 @@ async fn account_summary_snapshots_resubscribing_retries_failed_reopen_send() {
     let gap = snapshots.next().await;
     let fresh = snapshots.next().await.unwrap().unwrap();
 
-    assert!(
-        matches!(&gap, Some(Err(Error::Notice(n))) if n.code == crate::TRANSPORT_RECONNECT_CODE),
-        "got {gap:?}"
-    );
+    assert!(matches!(&gap, Some(Err(Error::Gap(Gap::Reconnected)))), "got {gap:?}");
     assert_eq!(values(&fresh), vec![("NetLiquidation", "USD", "100.0")]);
     assert_eq!(request_message_count(&message_bus), 3);
     for index in 0..3 {
@@ -1305,10 +1296,7 @@ async fn account_summary_snapshots_resubscribing_backs_off_between_repeated_reop
     let gap = snapshots.next().await;
     let fresh = snapshots.next().await.unwrap().unwrap();
 
-    assert!(
-        matches!(&gap, Some(Err(Error::Notice(n))) if n.code == crate::TRANSPORT_RECONNECT_CODE),
-        "got {gap:?}"
-    );
+    assert!(matches!(&gap, Some(Err(Error::Gap(Gap::Reconnected)))), "got {gap:?}");
     assert_eq!(values(&fresh), vec![("NetLiquidation", "USD", "100.0")]);
     assert_eq!(message_bus.sleeps(), [1, 2, 3].map(Duration::from_secs));
     assert_eq!(request_message_count(&message_bus), 5);
@@ -1339,7 +1327,7 @@ async fn account_summary_snapshots_resubscribing_shutdown_ends_the_backoff() {
     assert_eq!(request_message_count(&message_bus), 2);
 }
 
-/// A reopened stream that loses its connection yields another gap notice and a fresh snapshot.
+/// A reopened stream that loses its connection yields another gap and a fresh snapshot.
 #[tokio::test]
 async fn account_summary_snapshots_resubscribing_reopens_again_after_a_reopen_is_reset() {
     let (client, message_bus) = resubscribing_bus(net_liquidation_dump());
@@ -1359,7 +1347,7 @@ async fn account_summary_snapshots_resubscribing_reopens_again_after_a_reopen_is
 
     for gap in [&first_gap, &second_gap] {
         assert!(
-            matches!(gap, Err(Error::Notice(n)) if n.code == crate::TRANSPORT_RECONNECT_CODE),
+            matches!(gap, Err(Error::Gap(Gap::Reconnected))),
             "expected the reconnect notice, got {gap:?}"
         );
     }

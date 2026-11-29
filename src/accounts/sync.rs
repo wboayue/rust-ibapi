@@ -8,7 +8,8 @@ use time::OffsetDateTime;
 
 use crate::client::blocking::{ClientRequestBuilders, Subscription, SubscriptionBuilderExt};
 use crate::common::request_helpers::{self, empty_on_end_of_stream, expect_proto};
-use crate::messages::{resubscribed_notice, OutgoingMessages};
+use crate::messages::OutgoingMessages;
+use crate::subscriptions::Gap;
 use crate::transport::common::FibonacciBackoff;
 use crate::{client::sync::Client, Error};
 
@@ -266,8 +267,9 @@ impl Client {
     /// reconnects.
     ///
     /// When the connection drops, it waits for the reconnect, requests the summary again, and
-    /// yields `Err(`[`Error::Notice`]`)` with code [`TRANSPORT_RECONNECT_CODE`](crate::TRANSPORT_RECONNECT_CODE)
-    /// before the next snapshot, as [`resubscribing`](Self::resubscribing) does. The next snapshot
+    /// yields `Err(`[`Error::Gap`]`(`[`Gap::Reconnected`]`))`
+    /// before the next snapshot, where [`resubscribing`](Self::resubscribing) yields
+    /// `SubscriptionItem::Gap(Gap::Reconnected)`. The next snapshot
     /// is built from scratch: it completes at the new subscription's `End`, holds only the rows
     /// that subscription reports, and drops rows not yet emitted before the outage. Values that
     /// changed during the outage are missing.
@@ -293,7 +295,8 @@ impl Client {
     /// use ibapi::client::blocking::Client;
     /// use ibapi::accounts::AccountSummaryTags;
     /// use ibapi::accounts::types::AccountGroup;
-    /// use ibapi::{Error, TRANSPORT_RECONNECT_CODE};
+    /// use ibapi::subscriptions::Gap;
+    /// use ibapi::Error;
     /// use std::time::Duration;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
@@ -307,7 +310,7 @@ impl Client {
     /// for snapshot in snapshots {
     ///     match snapshot {
     ///         Ok(snapshot) => println!("{} rows", snapshot.len()),
-    ///         Err(Error::Notice(n)) if n.code == TRANSPORT_RECONNECT_CODE => println!("gap: {n}"),
+    ///         Err(Error::Gap(Gap::Reconnected)) => println!("reconnected; values from the outage are missing"),
     ///         Err(e) => eprintln!("error: {e}"),
     ///     }
     /// }
@@ -743,7 +746,7 @@ impl<C: Deref<Target = Client>> AccountSummarySnapshotsResubscribing<C> {
         }
     }
 
-    /// Waits for the reconnect and requests the summary again. Returns the gap notice, or the
+    /// Waits for the reconnect and requests the summary again. Returns the gap, or the
     /// error that ends the stream.
     fn resubscribe(&mut self) -> Error {
         let tags: Vec<&str> = self.tags.iter().map(String::as_str).collect();
@@ -761,7 +764,7 @@ impl<C: Deref<Target = Client>> AccountSummarySnapshotsResubscribing<C> {
             match self.client.account_summary_snapshots(&self.group, &tags, self.quiet) {
                 Ok(snapshots) => {
                     self.snapshots = Some(snapshots);
-                    return Error::Notice(resubscribed_notice());
+                    return Error::Gap(Gap::Reconnected);
                 }
                 Err(e) if e.is_connection_lost() => {
                     // The same schedule as the transport's reconnect, from its first step.

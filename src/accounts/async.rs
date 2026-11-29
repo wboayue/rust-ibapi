@@ -11,8 +11,8 @@ use tokio::task::JoinHandle;
 use crate::client::builders::r#async::SubscriptionBuilder;
 use crate::client::SubscriptionBuilderExt;
 use crate::common::request_helpers::{self, empty_on_end_of_stream, expect_proto};
-use crate::messages::{resubscribed_notice, OutgoingMessages};
-use crate::subscriptions::Subscription;
+use crate::messages::OutgoingMessages;
+use crate::subscriptions::{Gap, Subscription};
 use crate::transport::common::{lock, FibonacciBackoff};
 use crate::{Client, Error};
 
@@ -290,13 +290,14 @@ impl Client {
     /// reconnects.
     ///
     /// When the connection drops, it waits for the reconnect, requests the summary again, and
-    /// yields `Err(`[`Error::Notice`]`)` with code [`TRANSPORT_RECONNECT_CODE`](crate::TRANSPORT_RECONNECT_CODE)
-    /// before the next snapshot, as [`resubscribing`](Self::resubscribing) does. The next snapshot
+    /// yields `Err(`[`Error::Gap`]`(`[`Gap::Reconnected`]`))`
+    /// before the next snapshot, where [`resubscribing`](Self::resubscribing) yields
+    /// `SubscriptionItem::Gap(Gap::Reconnected)`. The next snapshot
     /// is built from scratch: it completes at the new subscription's `End`, holds only the rows
     /// that subscription reports, and drops rows not yet emitted before the outage. Values that
     /// changed during the outage are missing.
     ///
-    /// A broadcast lag notice, a failed reconnect, or another request error ends the stream
+    /// A lag ([`Error::Gap`] with [`Gap::Lagged`]), a failed reconnect, or another request error ends the stream
     /// after yielding the error. See [`cancel`](AccountSummarySnapshotsResubscribing::cancel)
     /// for the terminal items from explicit cancellation.
     ///
@@ -318,7 +319,8 @@ impl Client {
     /// use ibapi::Client;
     /// use ibapi::accounts::AccountSummaryTags;
     /// use ibapi::accounts::types::AccountGroup;
-    /// use ibapi::{Error, TRANSPORT_RECONNECT_CODE};
+    /// use ibapi::subscriptions::Gap;
+    /// use ibapi::Error;
     /// use std::time::Duration;
     ///
     /// #[tokio::main]
@@ -336,7 +338,7 @@ impl Client {
     ///     while let Some(snapshot) = snapshots.next().await {
     ///         match snapshot {
     ///             Ok(snapshot) => println!("{} rows", snapshot.len()),
-    ///             Err(Error::Notice(n)) if n.code == TRANSPORT_RECONNECT_CODE => println!("gap: {n}"),
+    ///             Err(Error::Gap(Gap::Reconnected)) => println!("reconnected; values from the outage are missing"),
     ///             Err(e) => eprintln!("error: {e}"),
     ///         }
     ///     }
@@ -913,7 +915,7 @@ impl<C: Deref<Target = Client>> AccountSummarySnapshotsResubscribing<C> {
         Some(Err(self.resubscribe().await))
     }
 
-    /// Waits for the reconnect and requests the summary again. Returns the gap notice, or the
+    /// Waits for the reconnect and requests the summary again. Returns the gap, or the
     /// error that ends the stream.
     async fn resubscribe(&mut self) -> Error {
         let reopen = self.reopen.get_mut().unwrap_or_else(PoisonError::into_inner);
@@ -962,7 +964,7 @@ impl<C: Deref<Target = Client>> AccountSummarySnapshotsResubscribing<C> {
                     self.snapshots = Some(snapshots);
                     self.reconnecting = false;
                     self.reopen_backoff = None;
-                    return Error::Notice(resubscribed_notice());
+                    return Error::Gap(Gap::Reconnected);
                 }
                 Err(e) if e.is_connection_lost() => {
                     // The same schedule as the transport's reconnect, from its first step.
