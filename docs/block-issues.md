@@ -94,7 +94,7 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
 - **Rows:** link state: `Lost` or `Unknown` and a 1101.
 - **Run on paper TWS:** cut the network long enough for TWS to drop the farms (longer than 20
   minutes, or across IB's server reset), then restore it. Record whether TWS sends 1101 rather than
-  1102.
+  1102. Cuts of 20 minutes (2026-11-26) and 12 minutes (2026-11-28) ended in 1102.
 - **When:** needs an outage, on a weekday.
 
 ### A 10182 with no historical-data farm reported down
@@ -113,28 +113,27 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
   until 2105 arrives, restore it, and record whether the farm reports 2106 or 2107. Idling does
   not bring 2107: none came in 35 minutes
   ([2107 on historical-data farms](wire-facts/protocol.md#2107-on-historical-data-farms)).
-- **When:** needs an outage; a weekend is fine.
-
-### Connect a client during an outage and record its notices up to the restore
-
-- **Rows:** link state: `Unknown` and a 1100, 1101 or 1102.
-- **Run on paper TWS:** with one client connected, cut the network and wait for its 1100. Connect
-  a second client and record every notice it gets in the handshake and after (does it get 1100?),
-  then restore the network and record which of 1101 or 1102 each client gets.
+  A 300 s cut does not either: both HMDS farms sent 2105, then 2106 before the 1102
+  ([Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing)).
+  Repeat with a cut of 20 minutes or more, and with the farm idle for 10 minutes before the cut.
 - **When:** needs an outage; a weekend is fine.
 
 ### A 1101 or 1102 with no 1100 before it on the session
 
 - **Rows:** link state: `Up` and a 1101 or 1102, counted as a gap.
-- **Run on paper TWS:** cut the network for 5 s and 10 s, shorter than the 17 to 36 s TWS took to
-  send 1100, and record whether a 1102 comes with no 1100 before it.
+- **Run on paper TWS:** cuts of 5 s and 10 s bring no link or farm notice, and a 15 s cut brought
+  1100 as the network returned
+  ([Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing)).
+  Cut the network for 11 to 16 s, and connect a client after a cut but before TWS sends 1100;
+  record whether a 1101 or 1102 comes with no 1100 or 2110 before it.
 - **When:** needs an outage; a weekend is fine.
 
 ### An outage that drops the API socket
 
 - **Rows:** link state: `Lost` and a lost connection go to `Unknown`.
 - **Run on paper TWS:** during an outage, end the API socket (restart TWS, or close the client's
-  socket from TWS) and record whether the next session's handshake brings a 1100.
+  socket from TWS) and record whether the next session's handshake brings a 1100 or a 2110. The
+  outage alone does not end it: the socket stayed up through a 12-minute cut.
 - **When:** needs an outage; a weekend is fine.
 
 ### Record every data-farm notice through outages and TWS restarts
@@ -146,11 +145,23 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
   [data-farm notices](wire-facts/protocol.md#data-farm-notices).
 - **When:** a weekend is fine.
 
-### A 1300 or 2110 during an outage or a TWS restart
+### A 1300 during an outage or a TWS restart
 
-- **Rows:** link state: 1300 and 2110 change nothing.
-- **Run on paper TWS:** record whether TWS sends 2110 (link between TWS and its server broken) or
-  1300 (socket port reset) in the outage and restart runs, and what follows.
+- **Rows:** link state: 1300 changes nothing.
+- **Run on paper TWS:** record whether TWS sends 1300 (socket port reset) in the outage and restart
+  runs, and what follows. None came in the 2026-11-28 outages, nor before the socket closed at
+  the restart that night.
+- **When:** needs an outage; a weekend is fine.
+
+### A 2110 on a session whose link a notice already reported
+
+- **Rows:** link state: `Lost` and a 2110 keep the loss and its time; `Up` and a 2110 go to
+  `Lost`, counted as a gap.
+- **Run on paper TWS:** TWS sent 2110 only in the handshake of a session that connected during an
+  outage
+  ([A session that connects during an internet outage](wire-facts/protocol.md#a-session-that-connects-during-an-internet-outage)).
+  In the outage runs, record every 2110 with the 1100, 1101 or 1102 the session had before it,
+  including a session that connects during an outage and stays connected through a second one.
 - **When:** needs an outage; a weekend is fine.
 
 ### A 1101 or 1102 while a historical-data farm still reports broken

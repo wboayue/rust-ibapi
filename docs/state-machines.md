@@ -298,8 +298,9 @@ returns a [`LinkState`](https://docs.rs/ibapi/latest/ibapi/struct.LinkState.html
 IB as a [`TwsLink`](https://docs.rs/ibapi/latest/ibapi/enum.TwsLink.html) (`Up`, `Lost { since }`
 or `Unknown { since }`), the last status of each data farm this session, and three counters:
 `epoch` (1101s and 1102s seen), `data_losses` (1101s seen) and `session` (connections lost). TWS
-sends 1100 when its link to IB is lost, 1101 or 1102 when it is back, and a farm notice when a data
-farm breaks, recovers, connects or goes idle. It sends nothing while the link is up, so a healthy
+sends 1100 when its link to IB is lost (2110 to a session that connects during the outage), 1101
+or 1102 when it is back, and a farm notice when a data farm breaks, recovers, connects or goes
+idle. It sends nothing while the link is up, so a healthy
 session stays `Unknown`. The client applies each notice before the notice stream delivers it, and
 the farm wait above reads the same state.
 
@@ -319,21 +320,30 @@ reads.
 A 1101 or 1102 while the link is up means the 1100 was missed or never sent. The machine logs a
 spec gap and still applies the notice: the link is up, and a 1101 still counts as data lost.
 
+A session that connects during an outage gets no 1100: TWS sends 2110 in its handshake, then the
+same 1102 as the older sessions at the restore. `Unknown` and a 1100 still holds for a session's
+own first outage, but a session that connects mid-outage leaves `Unknown` on the 2110. A 2110 on a
+session whose link a notice already reported has not been seen: `Lost` keeps its first `since`,
+and `Up` goes to `Lost` with a spec gap.
+
 | Link | Farm kind | Farm before | Client closed | Event | Then | Evidence |
 | --- | --- | --- | --- | --- | --- | --- |
 | Up | any | any | any | 1100 (link lost) | `tws` Lost since now | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing) |
-| Unknown | any | any | any | 1100 (link lost) | `tws` Lost since now | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing)<br>ASSUMED: [connect a client during an outage and record its notices up to the restore](block-issues.md#connect-a-client-during-an-outage-and-record-its-notices-up-to-the-restore) |
+| Unknown | any | any | any | 1100 (link lost) | `tws` Lost since now | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing)<br>[A session that connects during an internet outage](wire-facts/protocol.md#a-session-that-connects-during-an-internet-outage) |
 | Lost | any | any | any | 1100 (link lost) | nothing changes | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing) |
 | Lost | any | any | any | 1102 (restored, data kept) | `tws` Up; no farm inactive after broken; `epoch` + 1 | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing) |
-| Unknown | any | any | any | 1102 (restored, data kept) | `tws` Up; no farm inactive after broken; `epoch` + 1 | ASSUMED: [connect a client during an outage and record its notices up to the restore](block-issues.md#connect-a-client-during-an-outage-and-record-its-notices-up-to-the-restore) |
+| Unknown | any | any | any | 1102 (restored, data kept) | `tws` Up; no farm inactive after broken; `epoch` + 1 | [A session that connects during an internet outage](wire-facts/protocol.md#a-session-that-connects-during-an-internet-outage) |
 | Up | any | any | any | 1102 (restored, data kept) | no farm inactive after broken; `epoch` + 1; logs a spec gap | ASSUMED: [a 1101 or 1102 with no 1100 before it on the session](block-issues.md#a-1101-or-1102-with-no-1100-before-it-on-the-session) |
-| Lost | any | any | any | 1101 (restored, data lost) | `tws` Up; no farm inactive after broken; `epoch` + 1; `data_losses` + 1 | ASSUMED: [an outage that ends in 1101](block-issues.md#an-outage-that-ends-in-1101) |
-| Unknown | any | any | any | 1101 (restored, data lost) | `tws` Up; no farm inactive after broken; `epoch` + 1; `data_losses` + 1 | ASSUMED: [an outage that ends in 1101](block-issues.md#an-outage-that-ends-in-1101)<br>ASSUMED: [connect a client during an outage and record its notices up to the restore](block-issues.md#connect-a-client-during-an-outage-and-record-its-notices-up-to-the-restore) |
-| Up | any | any | any | 1101 (restored, data lost) | no farm inactive after broken; `epoch` + 1; `data_losses` + 1; logs a spec gap | ASSUMED: [an outage that ends in 1101](block-issues.md#an-outage-that-ends-in-1101)<br>ASSUMED: [a 1101 or 1102 with no 1100 before it on the session](block-issues.md#a-1101-or-1102-with-no-1100-before-it-on-the-session) |
-| any | any | any | any | 1300, 2110 | nothing changes | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing)<br>ASSUMED: [a 1300 or 2110 during an outage or a TWS restart](block-issues.md#a-1300-or-2110-during-an-outage-or-a-tws-restart) |
-| any | any | any | any | any other notice | nothing changes | LIBRARY: the machine reads 1100, 1101, 1102 and the farm codes only |
+| Lost | any | any | any | 1101 (restored, data lost) | `tws` Up; no farm inactive after broken; `epoch` + 1; `data_losses` + 1 | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing)<br>ASSUMED: [an outage that ends in 1101](block-issues.md#an-outage-that-ends-in-1101) |
+| Unknown | any | any | any | 1101 (restored, data lost) | `tws` Up; no farm inactive after broken; `epoch` + 1; `data_losses` + 1 | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing)<br>[A session that connects during an internet outage](wire-facts/protocol.md#a-session-that-connects-during-an-internet-outage)<br>ASSUMED: [an outage that ends in 1101](block-issues.md#an-outage-that-ends-in-1101) |
+| Up | any | any | any | 1101 (restored, data lost) | no farm inactive after broken; `epoch` + 1; `data_losses` + 1; logs a spec gap | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing)<br>ASSUMED: [an outage that ends in 1101](block-issues.md#an-outage-that-ends-in-1101)<br>ASSUMED: [a 1101 or 1102 with no 1100 before it on the session](block-issues.md#a-1101-or-1102-with-no-1100-before-it-on-the-session) |
+| Unknown | any | any | any | 2110 | `tws` Lost since now | [A session that connects during an internet outage](wire-facts/protocol.md#a-session-that-connects-during-an-internet-outage) |
+| Lost | any | any | any | 2110 | nothing changes | ASSUMED: [a 2110 on a session whose link a notice already reported](block-issues.md#a-2110-on-a-session-whose-link-a-notice-already-reported) |
+| Up | any | any | any | 2110 | `tws` Lost since now; logs a spec gap | ASSUMED: [a 2110 on a session whose link a notice already reported](block-issues.md#a-2110-on-a-session-whose-link-a-notice-already-reported) |
+| any | any | any | any | 1300 | nothing changes | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing)<br>ASSUMED: [a 1300 during an outage or a TWS restart](block-issues.md#a-1300-during-an-outage-or-a-tws-restart) |
+| any | any | any | any | any other notice | nothing changes | LIBRARY: the machine reads 1100, 1101, 1102, 2110 and the farm codes only |
 | Up, Unknown | any | any | any | connection lost | `tws` Unknown since now; every farm forgotten; no farm inactive after broken; `session` + 1 | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect) |
-| Lost | any | any | any | connection lost | `tws` Unknown since now; every farm forgotten; no farm inactive after broken; `session` + 1 | ASSUMED: [an outage that drops the API socket](block-issues.md#an-outage-that-drops-the-api-socket) |
+| Lost | any | any | any | connection lost | `tws` Unknown since now; every farm forgotten; no farm inactive after broken; `session` + 1 | [Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing)<br>ASSUMED: [an outage that drops the API socket](block-issues.md#an-outage-that-drops-the-api-socket) |
 | Unknown | any | any | any | socket opened | `tws` Unknown since now; every farm forgotten; no farm inactive after broken | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect) |
 | Up, Lost | any | any | any | socket opened | `tws` Unknown since now; every farm forgotten; no farm inactive after broken | LIBRARY: a connect or reconnect attempt failed in its handshake after TWS sent notices, and the next attempt opens a socket |
 | any | any | any | no | client closed | the client is closed | LIBRARY: the client shut down |

@@ -276,7 +276,8 @@ impl Client {
     /// it; the notice stream is the way to be told of a change. A link in
     /// `TwsLink::Unknown` has reported nothing since the session began, which
     /// is what a healthy session looks like: how long to distrust it is the
-    /// caller's choice. Key a cache of conclusions on `(session, epoch)`; see
+    /// caller's choice. A session that connects during an outage reads
+    /// `TwsLink::Lost` from the 2110 TWS sends in its handshake. Key a cache of conclusions on `(session, epoch)`; see
     /// [`LinkState`](crate::LinkState).
     ///
     /// # Examples

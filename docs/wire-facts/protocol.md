@@ -275,6 +275,23 @@ four API clients connected; #1300.*
   12:21:12.589 code=1102 "... restored - data maintained. All data farms are connected: cashfarm; usopt; usfarm; cashhmds; ushmds; secdefnj."
   ```
 
+- 2026-11-28 (weekend, paper TWS, server 223; Wi-Fi off for 300 s, 5 s, 10 s and 720 s): both long
+  cuts ended in 1102 with the API socket up (`LinkState::session` stayed 0). 1100 came 48 s
+  (300 s cut) and 139 s (720 s cut) after the cut. The 12-minute cut brought a second 1100 26 s
+  after the network returned and 3 s before the 1102:
+
+  ```text
+  22:45:39.668 [net] NET down at 22:45:37.666 (unreachable: 1.1.1.1:443: Network is unreachable (os error 51); 8.8.8.8:443: Network is unreachable (os error 51))
+  22:47:56.832 [notice/client] code=1100 req=- "Connectivity between IBKR and Trader Workstation has been lost."
+  22:57:48.529 [net] NET up at 22:57:48.520 (connect 1.1.1.1:443 in 8 ms)
+  22:58:14.904 [notice/client] code=1100 req=- "Connectivity between IBKR and Trader Workstation has been lost."
+  22:58:17.875 [notice/client] code=1102 req=- "Connectivity between IBKR and Trader Workstation has been restored - data maintained. All data farms are connected: cashfarm; usopt; usfarm; cashhmds; ushmds; secdefnj."
+  ```
+
+- The 5 s and 10 s cuts (22:41:36.525 to 22:41:45.592, 22:43:26.338 to 22:43:40.429) brought no
+  1100, 1101, 1102 or farm notice; `LinkState::tws` stayed `Unknown`.
+- In the 300 s cut both HMDS farms reported 2105 (`cashhmds` 10.5 s, `ushmds` 15.4 s after the
+  cut) and 2106 before the 1102; neither sent 2107.
 - Farm notices arrived only with request id -1.
 - Requests sent during the outage were held, or rejected with 200 in a batch: 4 at 12:01:14.620,
   2.0 s after the 1100, and 8 at 12:32:37.955, 21.9 s after it. Cancels of held requests drew
@@ -287,7 +304,34 @@ four API clients connected; #1300.*
 - **Not probed:** 1101 (not seen in 20 minutes), so also whether TWS answers a cancel for a
   request opened before a 1101 (with 300, or at all) and whether such a request resumes on its
   own; an outage that drops the API socket; IB Gateway. A TWS restart is in
-  [TWS restart and reconnect](#tws-restart-and-reconnect).
+  [TWS restart and reconnect](#tws-restart-and-reconnect); a client that connects during an
+  outage is in
+  [A session that connects during an internet outage](#a-session-that-connects-during-an-internet-outage).
+
+### A session that connects during an internet outage
+
+*Live 2026-11-28 22:31-22:38 UTC (weekend), paper TWS, server 223; Wi-Fi off for 300 s; client A
+connected before the cut, client B connected 0.1 s after A's 1100; #1300.*
+
+- B got no 1100. In its handshake TWS sent notice 2110, then a status for each farm (2104
+  `usfuture` OK, the others broken). At the restore B got the same 1102 as A, 0.12 s later:
+
+  ```text
+  22:32:10.700 [notice/A] code=1100 req=- "Connectivity between IBKR and Trader Workstation has been lost."
+  22:32:12.805 [notice/B] code=2110 req=- "Connectivity between Trader Workstation and server is broken. It will be restored automatically."
+  22:32:12.805 [notice/B] code=2104 req=- "Market data farm connection is OK:usfuture" farm=MarketData/Ok/usfuture
+  22:32:12.805 [notice/B] code=2103 req=- "Market data farm connection is broken:cashfarm" farm=MarketData/Broken/cashfarm
+  22:37:08.130 [notice/A] code=1102 req=- "Connectivity between IBKR and Trader Workstation has been restored - data maintained. All data farms are connected: cashfarm; usopt; usfarm; cashhmds; ushmds; secdefnj."
+  22:37:08.251 [notice/B] code=1102 req=- "Connectivity between IBKR and Trader Workstation has been restored - data maintained. All data farms are connected: cashfarm; usopt; usfarm; cashhmds; ushmds; secdefnj."
+  ```
+
+- B's only link notice (1100, 1101, 1102) was the 1102. With a library that did not read 2110, B's
+  `LinkState::tws` stayed `Unknown` through the outage and became `Up`, `epoch` 1, at the 1102.
+- The clients connected before the cut got no 2110, in this run and in the earlier ones (see
+  [Internet outage: notices and timing](#internet-outage-notices-and-timing)).
+- So a session that begins inside an outage learns of it from 2110, not 1100.
+- **Not probed:** a session that connects after the cut but before TWS sends 1100; 2110 to a
+  session that has already seen 1100, 1101 or 1102; IB Gateway.
 
 ### Requests held during an internet outage
 
@@ -334,5 +378,15 @@ clients with the library's reconnect, one adapter client with `max_reconnect_att
   during the restart were not back-filled (4 slots lost).
 - The library retries a refused or reset connection only in its reconnect loop; the first
   connect fails on it.
+- 2026-11-28 (weekend, automatic restart at 00:30:00 UTC): TWS closed the socket with EOF, and every
+  client's `LinkState` went to `Unknown` with no farms and `session` 1:
+
+  ```text
+  00:27:49.037 [link/placer] tws=Unknown(34.1s) farms=[usfuture:Ok, cashfarm:Ok, usopt:Ok, usfarm:Ok, cashhmds:Ok, ushmds:Ok, secdefnj:Ok] epoch=0 data_losses=0 session=0 (connected true)
+  00:30:00.547 [lib] ERROR ibapi::transport::r#async: Connection error detected, attempting to reconnect: Io(Custom { kind: UnexpectedEof, error: "early eof" })
+  00:30:00.594 [link/held] tws=Unknown(0.0s) farms=[] epoch=0 data_losses=0 session=1 (connected false)
+  00:30:00.682 [link/placer] tws=Unknown(0.1s) farms=[] epoch=0 data_losses=0 session=1 (connected false)
+  ```
+
 - **Not probed:** a restart that needs a login or a manual quit, how long 10141 lasts then, a
   first connect during the 10141 phase, IB Gateway.

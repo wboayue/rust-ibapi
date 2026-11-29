@@ -13,30 +13,32 @@ use std::time::Instant;
 use crate::common::state_machine::warn_spec_gap;
 use crate::messages::{
     ConnectivityStatus, DataFarm, DataFarmKind, Notice, CONNECTIVITY_LOST_CODE, CONNECTIVITY_RESTORED_DATA_LOST_CODE,
-    CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE,
+    CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE, SERVER_CONNECTIVITY_BROKEN_CODE,
 };
 
 /// TWS's link to IB's servers, as its notices report it; a field of [`LinkState`].
 ///
 /// TWS reports a lost link with 1100 and its return with 1101 (data lost) or 1102
 /// (data maintained), and sends nothing while the link is up
-/// (`docs/wire-facts/protocol.md#internet-outage-notices-and-timing`).
+/// (`docs/wire-facts/protocol.md#internet-outage-notices-and-timing`). A session
+/// that connects during an outage gets 2110 in its handshake instead of 1100
+/// (`docs/wire-facts/protocol.md#a-session-that-connects-during-an-internet-outage`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TwsLink {
     /// A 1101 or 1102 reported the link restored, and no 1100 came since.
     Up,
-    /// A 1100 reported the link lost, and no 1101 or 1102 came since.
+    /// A 1100, or a 2110, reported the link lost, and no 1101 or 1102 came since.
     Lost {
-        /// When the first 1100 of this loss arrived. TWS can send a second one
-        /// as the network returns; it keeps this time.
+        /// When the first 1100 or 2110 of this loss arrived. TWS can send a
+        /// second 1100 as the network returns; it keeps this time.
         since: Instant,
     },
     /// No notice has reported the link since the transport session began,
     /// or the transport is down. A healthy session stays here, since TWS sends
     /// nothing while its link is up. How long to distrust it is the caller's
-    /// choice: whether TWS sends 1100 to a session that connects during an
-    /// outage is not yet probed.
+    /// choice. A session that connects during an outage leaves it on the 2110
+    /// in its handshake.
     Unknown {
         /// When the session began: the client opened its socket to TWS, on the
         /// connect or a reconnect, before the handshake. Between a transport
@@ -100,7 +102,7 @@ pub(crate) struct LinkMachine {
 /// What [`LinkMachine::step`] consumes.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum LinkEvent<'a> {
-    /// A global notice. Notices other than 1100, 1101, 1102 and the farm
+    /// A global notice. Notices other than 1100, 1101, 1102, 2110 and the farm
     /// codes change nothing.
     Notice(&'a Notice),
     /// The transport opened a socket to TWS, before the handshake: a session begins.
@@ -159,7 +161,8 @@ impl LinkMachine {
     /// A 1101 or 1102 while the link is up is a gap: it yields
     /// [`LinkChange::Gap`] and a spec-gap warning, and still counts, since
     /// whatever the missed 1100, it says the link was restored, and a 1101
-    /// that the data is lost.
+    /// that the data is lost. A 2110 while the link is up is a gap too, and
+    /// still reports the link lost.
     pub(crate) fn step(&mut self, event: LinkEvent, now: Instant) -> Option<LinkChange> {
         match event {
             LinkEvent::Notice(notice) => self.notice(notice, now),
@@ -190,6 +193,18 @@ impl LinkMachine {
                 TwsLink::Up | TwsLink::Unknown { .. } => {
                     self.state.tws = TwsLink::Lost { since: now };
                     Some(LinkChange::Lost)
+                }
+            },
+            SERVER_CONNECTIVITY_BROKEN_CODE => match self.state.tws {
+                TwsLink::Lost { .. } => None,
+                TwsLink::Unknown { .. } => {
+                    self.state.tws = TwsLink::Lost { since: now };
+                    Some(LinkChange::Lost)
+                }
+                TwsLink::Up => {
+                    warn_spec_gap("link state", &"Up", &LinkEvent::Notice(notice));
+                    self.state.tws = TwsLink::Lost { since: now };
+                    Some(LinkChange::Gap(notice.code))
                 }
             },
             code @ (CONNECTIVITY_RESTORED_DATA_LOST_CODE | CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE) => {

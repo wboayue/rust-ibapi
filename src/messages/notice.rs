@@ -219,6 +219,9 @@ pub(crate) const CONNECTIVITY_RESTORED_DATA_LOST_CODE: i32 = 1101;
 pub(crate) const CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE: i32 = 1102;
 /// Socket port was reset during an active connection; the connection is dropped.
 pub(crate) const SOCKET_PORT_RESET_CODE: i32 = 1300;
+/// TWS's link to its server is broken: sent instead of 1100 in the handshake of a
+/// session that connects during an outage.
+pub(crate) const SERVER_CONNECTIVITY_BROKEN_CODE: i32 = 2110;
 
 /// System message codes: connectivity status, and the orders an outage leaves pending.
 /// - 1100: Connectivity lost

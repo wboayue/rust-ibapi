@@ -162,12 +162,13 @@ const OUTAGE: &str = "protocol.md#internet-outage-notices-and-timing";
 const FARM_NOTICES: &str = "protocol.md#data-farm-notices";
 const RESTART: &str = "protocol.md#tws-restart-and-reconnect";
 const OUTAGE_ENDS_IN_1101: &str = "ASSUMED: an outage that ends in 1101";
-const CONNECT_DURING_OUTAGE: &str = "ASSUMED: connect a client during an outage and record its notices up to the restore";
+const CONNECT_DURING_OUTAGE: &str = "protocol.md#a-session-that-connects-during-an-internet-outage";
 const RESTORED_WITHOUT_LOSS: &str = "ASSUMED: a 1101 or 1102 with no 1100 before it on the session";
 const SOCKET_DROPS_IN_OUTAGE: &str = "ASSUMED: an outage that drops the API socket";
 const HMDS_INACTIVE: &str = "ASSUMED: 2107 on a historical-data farm that reported broken";
 const FARM_SEQUENCES: &str = "ASSUMED: record every data-farm notice through outages and TWS restarts";
-const PORT_RESET_OR_2110: &str = "ASSUMED: a 1300 or 2110 during an outage or a TWS restart";
+const PORT_RESET: &str = "ASSUMED: a 1300 during an outage or a TWS restart";
+const REPORTED_THEN_2110: &str = "ASSUMED: a 2110 on a session whose link a notice already reported";
 
 /// Whether `kind` has a farm notice reporting `status` (`FARM_CODES`).
 fn has_code(kind: Kind, status: ConnectivityStatus) -> bool {
@@ -295,7 +296,7 @@ const ROWS: &[Row] = &[
             change: Change::Restored { data_lost: true },
             ..NOTHING
         },
-        evidence: &[OUTAGE_ENDS_IN_1101],
+        evidence: &[OUTAGE, OUTAGE_ENDS_IN_1101],
     },
     Row {
         links: &[L::Unknown],
@@ -310,7 +311,7 @@ const ROWS: &[Row] = &[
             change: Change::Restored { data_lost: true },
             ..NOTHING
         },
-        evidence: &[OUTAGE_ENDS_IN_1101, CONNECT_DURING_OUTAGE],
+        evidence: &[OUTAGE, CONNECT_DURING_OUTAGE, OUTAGE_ENDS_IN_1101],
     },
     Row {
         links: &[L::Up],
@@ -324,16 +325,51 @@ const ROWS: &[Row] = &[
             change: Change::Gap,
             ..NOTHING
         },
-        evidence: &[OUTAGE_ENDS_IN_1101, RESTORED_WITHOUT_LOSS],
+        evidence: &[OUTAGE, OUTAGE_ENDS_IN_1101, RESTORED_WITHOUT_LOSS],
+    },
+    Row {
+        links: &[L::Unknown],
+        kinds: KINDS,
+        farms: FARMS,
+        closed: CLOSED,
+        on: &[On::ServerBroken2110],
+        then: Then {
+            to: To::LostNow,
+            change: Change::Lost,
+            ..NOTHING
+        },
+        evidence: &[CONNECT_DURING_OUTAGE],
+    },
+    Row {
+        links: &[L::Lost],
+        kinds: KINDS,
+        farms: FARMS,
+        closed: CLOSED,
+        on: &[On::ServerBroken2110],
+        then: NOTHING,
+        evidence: &[REPORTED_THEN_2110],
+    },
+    Row {
+        links: &[L::Up],
+        kinds: KINDS,
+        farms: FARMS,
+        closed: CLOSED,
+        on: &[On::ServerBroken2110],
+        then: Then {
+            to: To::LostNow,
+            change: Change::Gap,
+            ..NOTHING
+        },
+        evidence: &[REPORTED_THEN_2110],
     },
     Row {
         links: LINKS,
         kinds: KINDS,
         farms: FARMS,
         closed: CLOSED,
-        on: &[On::PortReset1300, On::ServerBroken2110],
+        on: &[On::PortReset1300],
         then: NOTHING,
-        evidence: &[OUTAGE, PORT_RESET_OR_2110],
+        evidence: &[OUTAGE, PORT_RESET],
     },
     Row {
         links: LINKS,
@@ -342,7 +378,7 @@ const ROWS: &[Row] = &[
         closed: CLOSED,
         on: &[On::OtherNotice],
         then: NOTHING,
-        evidence: &["LIBRARY: the machine reads 1100, 1101, 1102 and the farm codes only"],
+        evidence: &["LIBRARY: the machine reads 1100, 1101, 1102, 2110 and the farm codes only"],
     },
     Row {
         links: &[L::Up, L::Unknown],
@@ -372,7 +408,7 @@ const ROWS: &[Row] = &[
             counts: [0, 0, 1, 0],
             change: Change::SessionEnded,
         },
-        evidence: &[SOCKET_DROPS_IN_OUTAGE],
+        evidence: &[OUTAGE, SOCKET_DROPS_IN_OUTAGE],
     },
     Row {
         links: &[L::Unknown],
