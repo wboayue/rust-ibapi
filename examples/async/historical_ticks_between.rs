@@ -24,7 +24,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let contract = Contract::stock("AAPL").build();
 
     // Two minutes of a past regular session. A long range on a busy contract takes many
-    // back-to-back requests, and TWS slows its answers after a few dozen.
+    // back-to-back requests, and TWS answers about every 6 s after the first 20 or so.
     let start = datetime!(2026-11-25 15:00:00 UTC);
     let end = datetime!(2026-11-25 15:02:00 UTC);
 
