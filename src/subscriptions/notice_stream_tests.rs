@@ -1,7 +1,64 @@
 //! Unit tests for the sync and async `NoticeStream` impls.
 
-use crate::common::test_utils::helpers::test_notice;
-use crate::messages::Notice;
+use crate::common::test_utils::helpers;
+use crate::subscriptions::{DroppedFrame, Gap, NoticeEvent};
+
+/// A TWS notice as the broadcaster carries it.
+fn test_notice(code: i32, message: &str) -> NoticeEvent {
+    helpers::test_notice(code, message).into()
+}
+
+fn code(event: NoticeEvent) -> i32 {
+    event.expect_notice().code
+}
+
+#[test]
+fn unknown_type_carries_the_id_or_its_absence() {
+    assert_eq!(
+        DroppedFrame::unknown_type(&crate::messages::ResponseMessage::from("9999\0")),
+        DroppedFrame::UnknownType { message_id: Some(9999) }
+    );
+    // Unreachable off the wire (parse_raw_message always yields an id), but
+    // the event must not invent one.
+    assert_eq!(
+        DroppedFrame::unknown_type(&crate::messages::ResponseMessage::default()),
+        DroppedFrame::UnknownType { message_id: None }
+    );
+}
+
+#[test]
+fn display_forwards_to_the_payload() {
+    let cases = [
+        (test_notice(2104, "farm OK"), "[2104] farm OK"),
+        (Gap::Reconnected.into(), "transport reconnected; new session"),
+        (
+            DroppedFrame::UnknownType { message_id: Some(999) }.into(),
+            "dropped a frame with message id 999, which maps to no known type; the stream may be desynchronized",
+        ),
+        (
+            DroppedFrame::UnknownType { message_id: None }.into(),
+            "dropped a frame with no message id; the stream may be desynchronized",
+        ),
+        (
+            DroppedFrame::UnexpectedInHandshake {
+                kind: crate::messages::IncomingMessages::TickPrice,
+            }
+            .into(),
+            "dropped an unsolicited handshake frame with no typed variant: TickPrice",
+        ),
+        (
+            DroppedFrame::DecodeFailed {
+                kind: crate::messages::IncomingMessages::OpenOrder,
+                error: "bad".into(),
+            }
+            .into(),
+            "handshake decoder failed for OpenOrder: bad",
+        ),
+    ];
+    for (event, expected) in cases {
+        assert_eq!(event.to_string(), expected, "{event:?}");
+    }
+}
 
 #[cfg(feature = "sync")]
 mod sync_tests {
@@ -16,7 +73,7 @@ mod sync_tests {
         let stream = NoticeStream::new(receiver);
 
         sender.send(test_notice(2104, "farm OK")).unwrap();
-        let notice = stream.next().expect("pending notice not received");
+        let notice = stream.next().expect("pending notice not received").expect_notice();
         assert_eq!(notice.code, 2104);
         assert_eq!(notice.message, "farm OK");
     }
@@ -29,12 +86,12 @@ mod sync_tests {
         assert!(stream.try_next().is_none(), "empty channel should yield None");
 
         sender.send(test_notice(1100, "lost")).unwrap();
-        assert_eq!(stream.try_next().expect("notice").code, 1100);
+        assert_eq!(code(stream.try_next().expect("notice")), 1100);
     }
 
     #[test]
     fn next_timeout_returns_none_when_idle() {
-        let (_sender, receiver) = channel::unbounded::<Notice>();
+        let (_sender, receiver) = channel::unbounded::<NoticeEvent>();
         let stream = NoticeStream::new(receiver);
 
         let start = std::time::Instant::now();
@@ -44,7 +101,7 @@ mod sync_tests {
 
     #[test]
     fn next_returns_none_when_sender_dropped() {
-        let (sender, receiver) = channel::unbounded::<Notice>();
+        let (sender, receiver) = channel::unbounded::<NoticeEvent>();
         let stream = NoticeStream::new(receiver);
         drop(sender);
         assert!(stream.next().is_none());
@@ -52,7 +109,7 @@ mod sync_tests {
 
     #[test]
     fn is_terminated_false_while_nothing_is_queued() {
-        let (_sender, receiver) = channel::unbounded::<Notice>();
+        let (_sender, receiver) = channel::unbounded::<NoticeEvent>();
         let stream = NoticeStream::new(receiver);
 
         assert!(stream.try_next().is_none());
@@ -64,16 +121,16 @@ mod sync_tests {
     #[test]
     fn is_terminated_true_once_a_read_finds_the_bus_shut_down() {
         for read in [
-            (|s: &NoticeStream| s.try_next()) as fn(&NoticeStream) -> Option<Notice>,
+            (|s: &NoticeStream| s.try_next()) as fn(&NoticeStream) -> Option<NoticeEvent>,
             |s| s.next_timeout(Duration::from_millis(10)),
             |s| s.next(),
         ] {
-            let (sender, receiver) = channel::unbounded::<Notice>();
+            let (sender, receiver) = channel::unbounded::<NoticeEvent>();
             let stream = NoticeStream::new(receiver);
             assert!(!stream.is_terminated());
 
             sender.send(test_notice(2104, "farm OK")).unwrap();
-            assert_eq!(read(&stream).expect("notice").code, 2104);
+            assert_eq!(code(read(&stream).expect("notice")), 2104);
             assert!(!stream.is_terminated(), "a delivered notice does not end the stream");
 
             drop(sender);
@@ -92,7 +149,7 @@ mod sync_tests {
         sender.send(test_notice(2107, "b")).unwrap();
         drop(sender);
 
-        let codes: Vec<i32> = stream.iter().map(|n| n.code).collect();
+        let codes: Vec<i32> = stream.iter().map(code).collect();
         assert_eq!(codes, vec![2104, 2107]);
     }
 }
@@ -110,13 +167,12 @@ mod async_tests {
         let mut stream = NoticeStream::new(receiver);
 
         sender.send(test_notice(2104, "farm OK")).unwrap();
-        let notice = stream.next().await.expect("pending notice not received");
-        assert_eq!(notice.code, 2104);
+        assert_eq!(code(stream.next().await.expect("pending notice not received")), 2104);
     }
 
     #[tokio::test]
     async fn next_returns_none_when_sender_dropped() {
-        let (sender, receiver) = broadcast::channel::<Notice>(8);
+        let (sender, receiver) = broadcast::channel::<NoticeEvent>(8);
         let mut stream = NoticeStream::new(receiver);
         drop(sender);
         assert!(stream.next().await.is_none());
@@ -130,12 +186,12 @@ mod async_tests {
 
         sender.send(test_notice(1100, "lost")).unwrap();
 
-        assert_eq!(a.next().await.unwrap().code, 1100);
-        assert_eq!(b.next().await.unwrap().code, 1100);
+        assert_eq!(code(a.next().await.unwrap()), 1100);
+        assert_eq!(code(b.next().await.unwrap()), 1100);
     }
 
     #[tokio::test]
-    async fn lag_delivers_gap_notice_then_retained_notices() {
+    async fn lag_delivers_gap_then_retained_notices() {
         let (sender, receiver) = broadcast::channel(2);
         let mut stream = NoticeStream::new(receiver);
 
@@ -144,16 +200,12 @@ mod async_tests {
             sender.send(test_notice(code, "")).unwrap();
         }
 
-        // The lag surfaces in-band: a gap notice naming the dropped count...
-        let gap = stream.next().await.expect("gap notice");
-        assert_eq!(gap.code, crate::NOTICE_STREAM_LAG_CODE, "{gap}");
-        assert_eq!(gap.category(), crate::NoticeCategory::Error, "{gap}");
-        assert!(gap.message.contains("2 notices"), "gap notice should name the dropped count: {gap}");
+        // The lag surfaces in-band: a gap naming the dropped count...
+        assert_eq!(stream.next().await, Some(NoticeEvent::Gap(Gap::Lagged { skipped: 2 })));
 
         // ...and the retained notices follow, in order, with nothing else skipped.
         for expected in [3, 4] {
-            let retained = stream.next().await.expect("retained notice");
-            assert_eq!(retained.code, expected, "{retained}");
+            assert_eq!(code(stream.next().await.expect("retained notice")), expected);
         }
     }
 
@@ -167,7 +219,7 @@ mod async_tests {
         }
         drop(sender);
 
-        let collected: Vec<i32> = s.stream().map(|n| n.code).collect().await;
+        let collected: Vec<i32> = s.stream().map(code).collect().await;
         assert_eq!(collected, vec![2104, 2107, 1102]);
     }
 }

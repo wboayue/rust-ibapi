@@ -544,12 +544,20 @@ itself, so a quiet stream is indistinguishable from missed activity. Detect
 the gap on the notice stream and reconcile:
 
 ```rust
+use ibapi::subscriptions::{Gap, NoticeEvent};
+
 let notices = client.notice_stream();
 
-for notice in notices.iter() {
-    // 1100: connectivity lost; 1101/1102: restored (data lost / maintained);
-    // 1300: socket port reset.
-    if matches!(notice.code, 1101 | 1102) {
+for event in notices.iter() {
+    let outage_ended = match &event {
+        // 1100: connectivity lost; 1101/1102: restored (data lost / maintained);
+        // 1300: socket port reset.
+        NoticeEvent::Notice(notice) => matches!(notice.code, 1101 | 1102),
+        // The client reconnected its socket to TWS.
+        NoticeEvent::Gap(Gap::Reconnected) => true,
+        _ => false,
+    };
+    if outage_ended {
         // The order update stream did not replay the outage window:
         // rebuild open-order state and diff against your book.
         let snapshot = client.open_orders()?;

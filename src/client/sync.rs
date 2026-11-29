@@ -402,6 +402,10 @@ impl Client {
     /// late subscribers do not see prior notices. The stream ends when the client shuts
     /// down; one created after shutdown is already ended.
     ///
+    /// It yields [`NoticeEvent`](crate::subscriptions::NoticeEvent): TWS's notices, plus
+    /// the client's own events, a gap in the stream (reconnect, or async lag) and a
+    /// frame it could not deliver.
+    ///
     /// Per-subscription notices (codes carrying a real `request_id`) are not
     /// delivered here — they reach their owning subscription as
     /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice)
@@ -420,16 +424,17 @@ impl Client {
     ///
     /// ```no_run
     /// use ibapi::client::blocking::Client;
+    /// use ibapi::subscriptions::NoticeEvent;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     /// let stream = client.notice_stream();
-    /// for notice in stream.iter() {
-    ///     if notice.is_system_message() {
-    ///         println!("system: {notice}");
-    ///     } else if notice.is_informational() {
-    ///         println!("info: {notice}");
-    ///     } else {
-    ///         eprintln!("error: {notice}");
+    /// for event in stream.iter() {
+    ///     match event {
+    ///         NoticeEvent::Notice(notice) if notice.is_system_message() => println!("system: {notice}"),
+    ///         NoticeEvent::Notice(notice) if notice.is_informational() => println!("info: {notice}"),
+    ///         NoticeEvent::Notice(notice) => eprintln!("error: {notice}"),
+    ///         NoticeEvent::Gap(gap) => println!("gap: {gap}"),
+    ///         NoticeEvent::DroppedFrame(frame) => eprintln!("dropped: {frame}"),
     ///     }
     /// }
     /// ```

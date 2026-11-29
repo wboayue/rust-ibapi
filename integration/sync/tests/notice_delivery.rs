@@ -130,9 +130,9 @@ fn notice_stream_receives_global_notices() {
 
     let stream = client.notice_stream();
 
-    let notice = stream.next_timeout(Duration::from_secs(15));
-    if let Some(notice) = notice {
-        println!("received global notice: code={} message={}", notice.code, notice.message);
+    let event = stream.next_timeout(Duration::from_secs(15));
+    if let Some(event) = event {
+        println!("received global notice-stream event: {event}");
     } else {
         eprintln!("no global notice within 15s — quiet session, not a failure");
     }

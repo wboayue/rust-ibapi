@@ -394,8 +394,8 @@ pub mod async_impl {
     use crate::client::r#async::Client;
     use crate::connection::common::StartupMessage;
     use crate::errors::Error;
-    use crate::messages::Notice;
     use crate::subscriptions::notice_stream::async_impl::NoticeStream;
+    use crate::subscriptions::NoticeEvent;
     use crate::transport::r#async::{Connector, BROADCAST_CHANNEL_CAPACITY};
     use crate::transport::rate_limiter::RateLimiter;
 
@@ -693,7 +693,7 @@ pub mod async_impl {
         /// # Ok(()) }
         /// ```
         pub async fn connect(self) -> Result<Client, Error> {
-            let (sender, _rx) = broadcast::channel::<Notice>(BROADCAST_CHANNEL_CAPACITY);
+            let (sender, _rx) = broadcast::channel::<NoticeEvent>(BROADCAST_CHANNEL_CAPACITY);
             self.connect_with_sender(sender).await
         }
 
@@ -724,13 +724,13 @@ pub mod async_impl {
         /// # Ok(()) }
         /// ```
         pub async fn connect_with_notice_stream(self) -> Result<(Client, NoticeStream), Error> {
-            let (sender, receiver) = broadcast::channel::<Notice>(BROADCAST_CHANNEL_CAPACITY);
+            let (sender, receiver) = broadcast::channel::<NoticeEvent>(BROADCAST_CHANNEL_CAPACITY);
             let stream = NoticeStream::new(receiver);
             let client = self.connect_with_sender(sender).await?;
             Ok((client, stream))
         }
 
-        async fn connect_with_sender(self, sender: broadcast::Sender<Notice>) -> Result<Client, Error> {
+        async fn connect_with_sender(self, sender: broadcast::Sender<NoticeEvent>) -> Result<Client, Error> {
             if self.channel_capacity == Some(0) {
                 // tokio's broadcast::channel panics on capacity 0; fail the
                 // build instead, at the seam every other invalid input uses.

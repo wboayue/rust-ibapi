@@ -80,7 +80,7 @@ pub use crate::orders::OrderId;
 // Subscription types (canonical home: crate::subscriptions)
 #[cfg(feature = "async")]
 pub use crate::subscriptions::SubscriptionItemStreamExt;
-pub use crate::subscriptions::{Drained, Gap, NoticeStream, Subscription, SubscriptionItem};
+pub use crate::subscriptions::{Drained, DroppedFrame, Gap, NoticeEvent, NoticeStream, Subscription, SubscriptionItem};
 
 // Async-specific imports
 #[cfg(feature = "async")]

@@ -650,6 +650,7 @@ Farm-status codes typically arrive *before* `Client::connect` returns, so a `not
 
 ```rust
 use ibapi::client::blocking::Client;
+use ibapi::subscriptions::NoticeEvent;
 use ibapi::ConnectivityStatus;
 
 fn main() {
@@ -659,7 +660,12 @@ fn main() {
         .connect_with_notice_stream()
         .expect("connection failed");
 
-    for n in notices.iter() {
+    for event in notices.iter() {
+        // The client's own events: a gap (reconnect) or a frame it could not deliver.
+        let NoticeEvent::Notice(n) = event else {
+            println!("client: {event}");
+            continue;
+        };
         match n.connectivity_status() {
             // Data-farm sub-state, refined from the 2100..=2199 warning band.
             Some(ConnectivityStatus::Ok) => println!("farm online: {n}"),

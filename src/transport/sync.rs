@@ -30,10 +30,9 @@ use super::routing::{
 use super::{
     Admit, BoundState, BufferBound, InternalSubscription, MessageBus, Response, RoutedItem, SharedCounts, SharedTicket, Signal, SubscriptionBuilder,
 };
-use crate::messages::{
-    is_cancel_frame, shared_channel_configuration, transport_reconnect_notice, IncomingMessages, Notice, OutgoingMessages, ResponseMessage,
-};
+use crate::messages::{is_cancel_frame, shared_channel_configuration, IncomingMessages, OutgoingMessages, ResponseMessage};
 use crate::subscriptions::notice_stream::sync_impl::NoticeStream;
+use crate::subscriptions::{Gap, NoticeEvent};
 use crate::Error;
 
 const TWS_READ_TIMEOUT: Duration = Duration::from_secs(1);
@@ -263,12 +262,12 @@ impl SharedChannels {
 #[derive(Debug)]
 pub(crate) struct NoticeBroadcaster {
     /// `None` once closed.
-    senders: Mutex<Option<Vec<Sender<Notice>>>>,
+    senders: Mutex<Option<Vec<Sender<NoticeEvent>>>>,
 }
 
 impl super::common::NoticeSink for NoticeBroadcaster {
-    fn deliver(&self, notice: Notice) {
-        self.broadcast(notice);
+    fn deliver(&self, event: NoticeEvent) {
+        self.broadcast(event);
     }
 }
 
@@ -281,7 +280,7 @@ impl NoticeBroadcaster {
 
     /// After `close`, the returned receiver is already at end-of-stream,
     /// like the ones `close` ended.
-    pub(crate) fn subscribe(&self) -> Receiver<Notice> {
+    pub(crate) fn subscribe(&self) -> Receiver<NoticeEvent> {
         let (sender, receiver) = channel::unbounded();
         if let Some(senders) = lock(&self.senders).as_mut() {
             senders.push(sender);
@@ -289,10 +288,11 @@ impl NoticeBroadcaster {
         receiver
     }
 
-    pub(crate) fn broadcast(&self, notice: Notice) {
+    pub(crate) fn broadcast(&self, event: impl Into<NoticeEvent>) {
+        let event = event.into();
         if let Some(senders) = lock(&self.senders).as_mut() {
             senders.retain(|s| {
-                let sent = s.send(notice.clone()).is_ok();
+                let sent = s.send(event.clone()).is_ok();
                 if sent {
                     warn_if_backlogged(format_args!("notice stream"), s.len());
                 }
@@ -621,11 +621,10 @@ impl<S: Stream> TcpMessageBus<S> {
                 // TWS never frames the socket reconnect itself and does not replay
                 // restoration notices on the new connection, so the notice fan-out —
                 // the carrier 1100/1101/1102 arrive on — learns the socket generation
-                // changed from this synthesized notice alone; see
-                // `TRANSPORT_RECONNECT_CODE`. Published after the session is live
+                // changed from this `Gap::Reconnected` alone. Published after the session is live
                 // so a consumer that resubscribes on it lands on the new session,
                 // into maps the reset above can no longer wipe.
-                self.connection.notice_broadcaster.broadcast(transport_reconnect_notice());
+                self.connection.notice_broadcaster.broadcast(Gap::Reconnected);
                 Ok(())
             }
             Err(Error::Shutdown) => {
