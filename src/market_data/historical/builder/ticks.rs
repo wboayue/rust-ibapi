@@ -30,6 +30,9 @@ mod tests;
 /// [`mid_point`](Self::mid_point) or [`bid_ask`](Self::bid_ask) there (live
 /// 2026-11-24, paper; `docs/wire-facts/market-data.md#historical-ticks-of-another-kind`).
 ///
+/// One request returns at most one page. To fetch every tick in a range, use
+/// [`between`](Self::between), or [`latest`](Self::latest) for the latest ticks before a time.
+///
 /// # Errors
 ///
 /// Each terminal returns:
@@ -94,17 +97,24 @@ impl<'a, C> HistoricalTicksBuilder<'a, C> {
 
     /// Fetch every tick in `[start, end)`, by paging backward from `end`.
     ///
-    /// Each request asks for 1000 ticks, the most TWS serves; the tick count passed to
-    /// `historical_ticks` is not used. The terminals send requests until one reaches back to
-    /// `start` or returns no ticks, and return the ticks oldest first in a [`TicksBetween`],
-    /// which says which of the two ended the paging. A failed request returns a
-    /// [`TicksBetweenError`] holding the ticks fetched before it. Each request is resent after a
-    /// connection reset, and fails with [`Error::Timeout`] when TWS has not finished its answer
-    /// within the client's `one_shot_timeout`, and is then cancelled at TWS; without a
-    /// `one_shot_timeout`, each request waits without a limit.
-    /// [`limit`](HistoricalTicksBetweenBuilder::limit) keeps only the latest ticks;
-    /// [`latest`](Self::latest) pages with no start. Any [`starting`](Self::starting) or
-    /// [`ending`](Self::ending) set before is ignored.
+    /// Ticks compare by TWS's whole-second stamps, so a tick stamped `S` counts as before an
+    /// `end` of `S.5`. The terminals send requests until one reaches back to `start` or returns
+    /// no ticks, and return the ticks oldest first in a [`TicksBetween`], which says which of
+    /// the two ended the paging.
+    ///
+    /// - Each request asks for 1000 ticks, the most TWS serves; the tick count passed to
+    ///   `historical_ticks` is not used.
+    /// - A failed request returns a [`TicksBetweenError`] holding the ticks fetched before it.
+    ///   Resume with `between(start, error.from)`: the end is excluded, so no tick repeats.
+    /// - Requests are sent back to back. A long range on a busy contract takes many requests
+    ///   (at over 1000 ticks a second, one per second of range), and TWS may slow its answers
+    ///   or reject one for pacing; resume from `from` as above.
+    /// - Each request is resent after a connection reset. It fails with [`Error::Timeout`] when
+    ///   TWS has not finished its answer within the client's `one_shot_timeout`, and is then
+    ///   cancelled at TWS; without a `one_shot_timeout`, it waits without a limit.
+    /// - [`limit`](HistoricalTicksBetweenBuilder::limit) keeps only the latest ticks;
+    ///   [`latest`](Self::latest) pages with no start.
+    /// - Any [`starting`](Self::starting) or [`ending`](Self::ending) set before is ignored.
     ///
     /// # Examples
     #[cfg_attr(

@@ -236,7 +236,11 @@ Z6, all three types, extended hours), paper TWS, server 223.*
   paper Gateway, server 226; #1262.*
 - Settles the paging rules of `HistoricalTicksBuilder::between` and `latest`, and when they
   report `PagingStop::ReachedStart` or `PagingStop::EmptyPage`. A quote page whose ticks all
-  fall in one second can only be a single tick, as at the start of TWS's history.
+  fall in one second has no partial earliest second (its latest second is whole), as at the
+  start of TWS's history.
+- Pacing: the two-minute ES Z6 run with 100-tick pages sent its requests back to back. After
+  the first 20 or so, TWS answered about every 6 s, with no pacing error (as reported on #1262,
+  2026-11-23).
 - **Not probed:** `IgnoreSize::Yes` pages, trade pages smaller than one second's trades,
   whether the single tick is the first or the last of its second.
 

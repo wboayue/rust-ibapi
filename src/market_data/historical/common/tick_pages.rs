@@ -71,7 +71,8 @@ impl<T: PagedTick> TickPages<T> {
     /// Starts paging backward from `end`, back to `start` when given, until `limit` ticks are
     /// collected when given. TWS excludes a request's end second and reads its end to the whole
     /// second, so the first request ends at `end` rounded up to a whole second: that keeps the
-    /// ticks of a fractional `end`'s own second, which are before `end`.
+    /// ticks stamped with a fractional `end`'s own second, which compare as before `end` since
+    /// TWS stamps ticks to the whole second.
     pub(crate) fn new(start: Option<OffsetDateTime>, end: OffsetDateTime, limit: Option<usize>) -> Result<Self, TicksBetweenError<T>> {
         if start.is_some_and(|start| end <= start) {
             return Err(TicksBetweenError {
@@ -122,10 +123,9 @@ impl<T: PagedTick> TickPages<T> {
         } else {
             earliest_second + Duration::SECOND
         };
-        // A quote page always holds its latest second whole plus one tick of the second before
-        // (live, even at 1 tick a page), so only a single-tick page, as at the start of TWS's
-        // history, has no complete second. Keep it, so the next request moves back past it and
-        // paging ends at an empty page.
+        // A quote page holds its latest second whole, so a page whose ticks all fall in one
+        // second has no partial earliest second, as at the start of TWS's history. Keep it,
+        // so the next request moves back past it and paging ends at an empty page.
         if complete_from >= self.request_end {
             complete_from = earliest_second;
         }
@@ -179,7 +179,8 @@ impl<T: PagedTick> TickPages<T> {
     }
 
     // Each page pushed without reaching `start` moved the request end to where its complete
-    // seconds begin
+    // seconds begin. After `ReachedStart` the request end is stale, but neither `finish` (which
+    // reports `start` for that stop) nor `fail` (paging has ended) reads it then.
     fn complete_from(&self) -> Option<OffsetDateTime> {
         (!self.pages.is_empty()).then_some(self.request_end)
     }

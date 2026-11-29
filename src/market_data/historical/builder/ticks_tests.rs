@@ -1030,4 +1030,23 @@ mod async_between_tests {
         assert_eq!(result.stop, PagingStop::LimitReached);
         assert_eq!(request_message_count(&bus), 0);
     }
+
+    #[tokio::test]
+    async fn between_rejects_end_not_after_start() {
+        let (client, bus) = create_test_client_with_ordered_proto_responses(Vec::new());
+        let contract = Contract::stock("AAPL").build();
+        let time = datetime!(2026-11-13 14:30 UTC);
+
+        let error = client
+            .historical_ticks(&contract, 1000)
+            .between(time, time)
+            .mid_point()
+            .await
+            .expect_err("end == start was accepted");
+
+        assert!(matches!(error.error, Error::InvalidArgument(_)), "got {:?}", error.error);
+        assert!(error.ticks.is_empty());
+        assert_eq!(error.from, None);
+        assert_eq!(request_message_count(&bus), 0);
+    }
 }
