@@ -37,14 +37,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Request historical trade ticks from a specific time range
     let start_time = datetime!(2024-01-05 15:55 UTC);
     let end_time = datetime!(2024-01-05 16:00 UTC);
-    let number_of_ticks = 1000; // Max 1000 ticks per request
-
-    let ticks = client
-        .historical_ticks(&contract, number_of_ticks)
-        .starting(start_time)
-        .ending(end_time)
-        .last()
-        .await?;
+    // `between` pages until it has every tick in the range
+    let ticks = client.historical_ticks(&contract).between(start_time, end_time).last().await?.ticks;
 
     println!("Time range: {} to {}", start_time, end_time);
     println!("\nTime                     | Price    | Size   | Exchange | Conditions");
@@ -109,7 +103,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Example 2: Get most recent trades (no start time)
     println!("\n\nExample 2: Most recent {} trades", 20);
-    let recent_trades = client.historical_ticks(&contract, 20).last().await?;
+    let recent_trades = client
+        .historical_ticks(&contract)
+        .ending(time::OffsetDateTime::now_utc())
+        .count(20)
+        .last()
+        .await?;
 
     println!("\nTime                     | Price    | Size");
     println!("-------------------------|----------|------");

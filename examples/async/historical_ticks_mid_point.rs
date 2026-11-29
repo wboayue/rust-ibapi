@@ -42,9 +42,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let trading_hours = TradingHours::Extended; // Include all hours for forex
 
     let ticks = client
-        .historical_ticks(&contract, number_of_ticks)
+        .historical_ticks(&contract)
         .starting(start)
         .trading_hours(trading_hours)
+        .count(number_of_ticks)
         .mid_point()
         .await?;
 
@@ -101,8 +102,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let contract2 = Contract::stock("AAPL").build();
 
     let recent_ticks = client
-        .historical_ticks(&contract2, 100)
+        .historical_ticks(&contract2)
         .ending(OffsetDateTime::now_utc())
+        .count(100)
         .mid_point()
         .await?;
 

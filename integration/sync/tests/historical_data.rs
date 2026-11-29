@@ -155,8 +155,9 @@ fn historical_ticks_trade() {
     let contract = Contract::stock("AAPL").build();
     let end = time::OffsetDateTime::now_utc() - time::Duration::hours(1);
     let ticks = client
-        .historical_ticks(&contract, 100)
+        .historical_ticks(&contract)
         .ending(end)
+        .count(100)
         .last()
         .expect("historical_ticks_trade failed");
 
@@ -176,8 +177,9 @@ fn historical_ticks_bid_ask() {
     let contract = Contract::stock("AAPL").build();
     let end = time::OffsetDateTime::now_utc() - time::Duration::hours(1);
     let ticks = client
-        .historical_ticks(&contract, 100)
+        .historical_ticks(&contract)
         .ending(end)
+        .count(100)
         .bid_ask(IgnoreSize::No)
         .expect("historical_ticks_bid_ask failed");
 
@@ -197,8 +199,9 @@ fn historical_ticks_mid_point() {
     let contract = Contract::stock("AAPL").build();
     let end = time::OffsetDateTime::now_utc() - time::Duration::hours(1);
     let ticks = client
-        .historical_ticks(&contract, 100)
+        .historical_ticks(&contract)
         .ending(end)
+        .count(100)
         .mid_point()
         .expect("historical_ticks_mid_point failed");
 

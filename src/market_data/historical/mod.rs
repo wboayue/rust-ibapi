@@ -34,8 +34,8 @@ pub(crate) mod common;
 
 mod builder;
 pub use builder::{
-    date_spec, HistoricalDataBuilder, HistoricalScheduleBuilder, HistoricalTicksBetweenBuilder, HistoricalTicksBuilder, PagingStop, TicksBetween,
-    TicksBetweenError,
+    date_spec, tick_anchor, HistoricalDataBuilder, HistoricalScheduleBuilder, HistoricalTicksBetweenBuilder, HistoricalTicksBuilder, PagingStop,
+    TicksBetween, TicksBetweenError,
 };
 
 pub use super::{TickAttributeBidAsk, TickAttributeLast, TickBidAsk, TickLast, TickMidpoint};
