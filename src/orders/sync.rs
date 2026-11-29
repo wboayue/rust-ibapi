@@ -658,8 +658,12 @@ impl Client {
     ///
     /// - **Reconnect.** The stream survives the client's automatic reconnects:
     ///   the same subscription keeps delivering once the connection returns,
-    ///   but updates TWS emitted during the outage are lost and no marker
-    ///   appears in the stream. Watch [`Self::notice_stream`] for the
+    ///   but updates TWS emitted during the outage are lost. Once the new
+    ///   session is live, the stream yields one
+    ///   [`SubscriptionItem::Gap`] carrying [`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected)
+    ///   to mark the gap. A data-only reader does not see it: [`iter_data`](Subscription::iter_data) and
+    ///   [`next_data`](Subscription::next_data) drop it, as they drop every gap.
+    ///   Watch [`Self::notice_stream`] for the
     ///   connectivity notices (codes 1100 connectivity lost, 1101 restored
     ///   with data lost, 1102 restored with data maintained, 1300 socket reset).
     ///   During an IB outage the socket stays up, and a 1104 naming orders
@@ -680,7 +684,10 @@ impl Client {
     /// After a reconnect, the existing subscription is still live. In both
     /// cases, rebuild state from snapshots:
     ///
-    /// 1. [`Self::all_open_orders`]: every open order and its status.
+    /// 1. [`Self::open_orders`]: this client's open orders and their statuses.
+    ///    Not [`Self::all_open_orders`]: it also lists other clients' orders,
+    ///    and TWS then raises this client's next valid order id past the
+    ///    highest order id listed, which `open_orders` does not.
     /// 2. [`Self::completed_orders`]`(ApiOnly::No)`: orders that filled or were
     ///    cancelled during the gap.
     /// 3. [`Self::executions`] with a default [`ExecutionFilter`]: fills and
@@ -688,12 +695,13 @@ impl Client {
     ///    `last_n_days` when the gap may span midnight, as the daily gateway
     ///    reset does.
     ///
-    /// The snapshots cover every client's orders, while this stream reports
-    /// only this client's. Keep the entries whose `order.client_id` /
+    /// `completed_orders` and `executions` cover every client's orders, while
+    /// this stream reports only this client's. Keep the entries whose `order.client_id` /
     /// `execution.client_id` matches, or state will hold orders the stream
     /// never updates.
     ///
-    /// Take the snapshots after the stream is live again, so no event falls
+    /// Take the snapshots once the stream is live again (on
+    /// `Gap::Reconnected`, or once the new subscription exists), so no event falls
     /// between the two. An event can then arrive both ways; apply updates
     /// idempotently, keyed by `perm_id` for orders and `execution_id` for fills.
     pub fn order_update_stream(&self) -> Result<Subscription<OrderUpdate>, Error> {

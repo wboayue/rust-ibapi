@@ -240,8 +240,8 @@ pub(crate) fn collect_step<T: StreamDecoder<T>>(
 pub(crate) enum RoutedItem {
     Response(ResponseMessage),
     Notice(Notice),
-    /// Only the async transport lags; the sync one never builds this.
-    #[cfg_attr(not(feature = "async"), allow(dead_code))]
+    /// The async transport's lag, and the order-update stream's reconnect
+    /// on both transports.
     Gap(Gap),
     Error(Error),
 }
