@@ -398,7 +398,10 @@ the close looks like. After a weekend restart, a paper TWS waited at its disclai
 10141 on every attempt for at least 19 minutes, so a `connect_retry_for(90 s)` client spent its
 whole budget. When the budget ends after any attempt delivered a 10141, the error is that notice,
 not the reset or end of file after it. A client cannot tell this form from the one that clears
-within 15 s. A live account never sends 10141, so there only a refused port and a reset are
+within 15 s. A restart can also refuse the port and then connect with no 10141, and a
+`connect_retry_for(90 s)` client started 10 s after the drop connected after 5.8 s ([A paper TWS
+restart that refuses the port, then connects](wire-facts/protocol.md#a-paper-tws-restart-that-refuses-the-port-then-connects)).
+A live account never sends 10141, so there only a refused port and a reset are
 retried.
 
 Unlike the machines above, this table does not cover every input: its rows are samples of the
@@ -408,7 +411,7 @@ clock (async).
 
 | Attempt failed with | Notice 10141 | Seconds since the first attempt (budget 10 s) | Then | Evidence |
 | --- | --- | --- | --- | --- |
-| port refused (also TWS not running, or its API disabled) | none | 0 | wait 1 s, try again | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect)<br>[A paper TWS waiting at its disclaimer after a restart](wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart)<br>ASSUMED: [connect to TWS with its API disabled, and from a host it does not trust, and record each error](block-issues.md#connect-to-tws-with-its-api-disabled-and-from-a-host-it-does-not-trust-and-record-each-error) |
+| port refused (also TWS not running, or its API disabled) | none | 0 | wait 1 s, try again | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect)<br>[A paper TWS waiting at its disclaimer after a restart](wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart)<br>[A paper TWS restart that refuses the port, then connects](wire-facts/protocol.md#a-paper-tws-restart-that-refuses-the-port-then-connects)<br>ASSUMED: [connect to TWS with its API disabled, and from a host it does not trust, and record each error](block-issues.md#connect-to-tws-with-its-api-disabled-and-from-a-host-it-does-not-trust-and-record-each-error) |
 | reset in the handshake | none | 0 | wait 1 s, try again | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect)<br>ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
 | the reset met on a write | none | 0 | wait 1 s, try again | ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
 | a broken socket (the async socket after a write the reset cut off) | none | 0 | wait 1 s, try again | ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |

@@ -1135,6 +1135,7 @@ fn parse_handshake_ack_works() {
 
 const RESTART: &str = "protocol.md#tws-restart-and-reconnect";
 const DISCLAIMER_WAITING: &str = "protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart";
+const RESTART_REFUSED_THEN_CONNECTED: &str = "protocol.md#a-paper-tws-restart-that-refuses-the-port-then-connects";
 const FIRST_CONNECT_DURING_STARTUP: &str = "ASSUMED: start a client with connect_retry_for while TWS restarts, and record each attempt's error";
 const API_DISABLED_OR_UNTRUSTED_HOST: &str =
     "ASSUMED: connect to TWS with its API disabled, and from a host it does not trust, and record each error";
@@ -1184,7 +1185,12 @@ fn connect_retry_rows() -> Vec<RetryRow> {
             Seen::No,
             0.0,
             Then::Wait(1.0),
-            &[RESTART, DISCLAIMER_WAITING, API_DISABLED_OR_UNTRUSTED_HOST],
+            &[
+                RESTART,
+                DISCLAIMER_WAITING,
+                RESTART_REFUSED_THEN_CONNECTED,
+                API_DISABLED_OR_UNTRUSTED_HOST,
+            ],
         ),
         (
             "reset in the handshake",

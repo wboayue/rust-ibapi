@@ -177,7 +177,9 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
   10141 is retried, and how other failures of a restarting TWS present.
 - **Run on paper TWS:** on macOS a first connect met the refusals and the reset after 10141, and
   ended on notice 10141 when the budget ran out at a disclaimer that waited
-  ([A paper TWS waiting at its disclaimer after a restart](wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart)).
+  ([A paper TWS waiting at its disclaimer after a restart](wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart)),
+  and at a restart without 10141 it retried two refusals and connected after 5.8 s
+  ([A paper TWS restart that refuses the port, then connects](wire-facts/protocol.md#a-paper-tws-restart-that-refuses-the-port-then-connects)).
   Repeat on Linux or Windows: restart TWS, start a client with `connect_retry_for(60 s)` during
   it, log each attempt's error and notice, and record whether the close after 10141 surfaces as a
   reset or as end of file, and whether a startup reply can time out.
@@ -192,8 +194,12 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
 - **Run on paper TWS:** keep streams in `Client::resubscribing`, plain subscriptions, a held order
   and a resting order open across a weekend restart. Accept the disclaimer after some minutes and
   record which streams reopen, whether both orders are listed, and whether 1100, 1101 or 1102
-  arrive on the new session. The 2026-11-29 run could not connect again before the disclaimer was
-  accepted.
+  arrive on the new session. The 2026-11-29 00:30 run could not connect again before the disclaimer
+  was accepted. What decides whether the dialog appears is not known: the same paper TWS showed it
+  at that restart and not at the 07:07 one ([A paper TWS restart that refuses the port, then
+  connects](wire-facts/protocol.md#a-paper-tws-restart-that-refuses-the-port-then-connects)), so
+  the run needs a restart that shows it. A held order did not survive the 07:07 restart
+  ([Held and resting orders across a TWS restart](wire-facts/orders.md#held-and-resting-orders-across-a-tws-restart)).
 - **When:** a weekend, with a person to accept the disclaimer.
 
 ### Connect to TWS with its API disabled, and from a host it does not trust, and record each error
