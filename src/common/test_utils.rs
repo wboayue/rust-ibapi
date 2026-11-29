@@ -656,6 +656,101 @@ pub mod source_scan {
     }
 }
 
+/// The evidence column of the state machine tables, and their mirror in
+/// `docs/state-machines.md`.
+pub mod spec_evidence {
+    /// Prefix of a row resting on an assumption; the probe after it must be
+    /// listed in `docs/block-issues.md`.
+    pub const ASSUMED: &str = "ASSUMED: ";
+    /// Prefix of a row whose event the library itself produces, with the reason
+    /// for its outcome; it makes no claim about TWS.
+    pub const LIBRARY: &str = "LIBRARY: ";
+
+    const BLOCK_ISSUES: &str = include_str!("../../docs/block-issues.md");
+    const STATE_MACHINES: &str = include_str!("../../docs/state-machines.md");
+
+    fn wire_facts(file: &str) -> &'static str {
+        match file {
+            "protocol.md" => include_str!("../../docs/wire-facts/protocol.md"),
+            "market-data.md" => include_str!("../../docs/wire-facts/market-data.md"),
+            "orders.md" => include_str!("../../docs/wire-facts/orders.md"),
+            "accounts.md" => include_str!("../../docs/wire-facts/accounts.md"),
+            other => panic!("add docs/wire-facts/{other} to spec_evidence::wire_facts"),
+        }
+    }
+
+    /// The GitHub anchor of a Markdown heading.
+    pub fn anchor(heading: &str) -> String {
+        heading
+            .to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+            .map(|c| if c == ' ' { '-' } else { c })
+            .collect()
+    }
+
+    /// The `### ` heading of `text` whose GitHub anchor is `wanted`.
+    fn heading(text: &'static str, wanted: &str) -> Option<&'static str> {
+        text.lines()
+            .filter_map(|line| line.strip_prefix("### "))
+            .find(|heading| anchor(heading) == wanted)
+    }
+
+    /// Panics unless `evidence` is not empty and each item is a heading anchor
+    /// in `docs/wire-facts` (`file.md#anchor`), an [`ASSUMED`] probe that is a
+    /// heading in `docs/block-issues.md`, or a [`LIBRARY`] reason.
+    pub fn check(row: &str, evidence: &[&str]) {
+        assert!(!evidence.is_empty(), "{row}: no evidence");
+        for item in evidence {
+            if let Some(probe) = item.strip_prefix(ASSUMED) {
+                assert!(
+                    heading(BLOCK_ISSUES, &anchor(probe)).is_some(),
+                    "{row}: docs/block-issues.md has no heading for the probe \"{probe}\""
+                );
+            } else if item.strip_prefix(LIBRARY).is_some_and(|reason| !reason.is_empty()) {
+            } else {
+                let (file, wanted) = item
+                    .split_once('#')
+                    .unwrap_or_else(|| panic!("{row}: evidence {item:?} is not file.md#anchor"));
+                assert!(
+                    heading(wire_facts(file), wanted).is_some(),
+                    "{row}: no heading in docs/wire-facts/{file} has the anchor #{wanted}"
+                );
+            }
+        }
+    }
+
+    /// One evidence cell for the Markdown mirror: a wire fact as a link named by
+    /// its heading, an [`ASSUMED`] probe as a link to it in `docs/block-issues.md`.
+    pub fn cell(evidence: &[&str]) -> String {
+        evidence
+            .iter()
+            .map(|item| {
+                if let Some(probe) = item.strip_prefix(ASSUMED) {
+                    format!("{ASSUMED}[{probe}](block-issues.md#{})", anchor(probe))
+                } else if item.starts_with(LIBRARY) {
+                    item.to_string()
+                } else {
+                    let (file, wanted) = item.split_once('#').unwrap_or_else(|| panic!("evidence {item:?} is not file.md#anchor"));
+                    let title =
+                        heading(wire_facts(file), wanted).unwrap_or_else(|| panic!("no heading in docs/wire-facts/{file} has the anchor #{wanted}"));
+                    format!("[{title}](wire-facts/{file}#{wanted})")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("<br>")
+    }
+
+    /// Panics unless `docs/state-machines.md` holds `table` verbatim, printing
+    /// the table to paste there.
+    pub fn assert_mirrored(machine: &str, table: &str) {
+        assert!(
+            STATE_MACHINES.contains(table),
+            "docs/state-machines.md does not mirror the {machine} table; replace it with:\n\n{table}"
+        );
+    }
+}
+
 #[cfg(test)]
 #[path = "test_utils_tests.rs"]
 mod tests;
