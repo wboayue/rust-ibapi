@@ -407,5 +407,45 @@ clients with the library's reconnect, one adapter client with `max_reconnect_att
   with `tws=Unknown(17.2s)` and `session=1`. Unlike the 00:30 run, this run got a session on the new
   connection, so it is the evidence that a new session after a restart gets no link notice.
 
-- **Not probed:** a restart that needs a login or a manual quit, how long 10141 lasts then, a
-  first connect during the 10141 phase, IB Gateway.
+- **Not probed:** a restart that needs a login or a manual quit, IB Gateway. A restart that left
+  the disclaimer waiting is in
+  [A paper TWS waiting at its disclaimer after a restart](#a-paper-tws-waiting-at-its-disclaimer-after-a-restart).
+
+### A paper TWS waiting at its disclaimer after a restart
+
+*Live 2026-11-29 00:30-00:49 UTC (weekend, automatic restart), paper TWS, server 223, macOS;
+clients connecting once a second, and one `connect_retry_for(90 s)` client started 10 s after the
+drop; #1300.*
+
+- TWS refused the port for 15 s. From then on it accepted each connection, sent notice 10141 and
+  reset the socket 0.5 to 2.8 s later, on every attempt, still at 00:49:21. TWS showed its paper
+  disclaimer dialog, which waits for a person to accept it:
+
+  ```text
+  00:30:15.632 [attempt] 00:30:15.632 port: Connection refused (os error 61) (ConnectionRefused)
+  00:30:16.634 [attempt] 00:30:16.634 port accepts
+  00:30:18.906 [lib] ERROR ibapi::messages::notice: [10141] Paper trading disclaimer must first be accepted for API connection.
+  00:30:19.424 [attempt] 00:30:16.634 failed: Connection reset by peer (os error 54) (Io(Os { code: 54, kind: ConnectionReset, message: "Connection reset by peer" }))
+  00:49:21.731 [lib] ERROR ibapi::messages::notice: [10141] Paper trading disclaimer must first be accepted for API connection.
+  00:49:22.239 [check] ORDERS UNKNOWN: connect failed: Connection reset by peer (os error 54)
+  ```
+
+- After the two weekday restarts in
+  [TWS restart and reconnect](#tws-restart-and-reconnect) the same 10141 cleared within 15 s with no
+  dialog. A client cannot tell the two forms apart from the notice.
+- The `connect_retry_for(90 s)` client retried each refusal and each reset after 10141, waited
+  1, 2, 3, 5, 8, 13, 21 and 30 s, cut its last wait to 1.6 s to end on the budget, and failed with
+  the notice:
+
+  ```text
+  00:30:10.596 [retry] client 9884: connect with connect_retry_for(90 s)
+  00:30:10.597 [lib] INFO ibapi::connection::r#async: connect failed: Connection refused (os error 61); retrying in 1s
+  00:30:19.424 [lib] INFO ibapi::connection::r#async: connect failed: Connection reset by peer (os error 54); retrying in 5s
+  00:31:38.987 [lib] INFO ibapi::connection::r#async: connect failed: Connection reset by peer (os error 54); retrying in 1.609231625s
+  00:31:41.114 [retry] client 9884: failed after 90.5 s: [10141] Paper trading disclaimer must first be accepted for API connection.
+  ```
+
+- No session could be established, so nothing was seen of what comes back after the restart.
+- **Not probed:** how the close after 10141 presents on Linux or Windows; whether held and resting
+  orders and subscriptions survive such a restart once the disclaimer is accepted; IB Gateway; a
+  live account.

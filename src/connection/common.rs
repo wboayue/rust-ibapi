@@ -136,9 +136,11 @@ pub(crate) enum Endpoint {
 /// Notice 10141, "Paper trading disclaimer must first be accepted for API
 /// connection.". A restarting paper TWS sent it during the handshake, with no
 /// disclaimer dialog shown, reset the connection, and accepted the next attempt
-/// (`docs/wire-facts/protocol.md#tws-restart-and-reconnect`). A paper TWS truly
-/// waiting at its disclaimer would send it on every attempt; a live account
-/// has no paper disclaimer and never sends it.
+/// (`docs/wire-facts/protocol.md#tws-restart-and-reconnect`). After a weekend
+/// restart it waited at its disclaimer dialog and sent it on every attempt for
+/// at least 19 minutes
+/// (`docs/wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart`).
+/// A live account has no paper disclaimer and never sends it.
 pub(crate) const PAPER_DISCLAIMER_CODE: i32 = 10141;
 
 /// The first connect's retry while TWS restarts, for

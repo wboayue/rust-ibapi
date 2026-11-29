@@ -1134,6 +1134,7 @@ fn parse_handshake_ack_works() {
 }
 
 const RESTART: &str = "protocol.md#tws-restart-and-reconnect";
+const DISCLAIMER_WAITING: &str = "protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart";
 const FIRST_CONNECT_DURING_STARTUP: &str = "ASSUMED: start a client with connect_retry_for while TWS restarts, and record each attempt's error";
 const API_DISABLED_OR_UNTRUSTED_HOST: &str =
     "ASSUMED: connect to TWS with its API disabled, and from a host it does not trust, and record each error";
@@ -1183,7 +1184,7 @@ fn connect_retry_rows() -> Vec<RetryRow> {
             Seen::No,
             0.0,
             Then::Wait(1.0),
-            &[RESTART, FIRST_CONNECT_DURING_STARTUP, API_DISABLED_OR_UNTRUSTED_HOST],
+            &[RESTART, DISCLAIMER_WAITING, API_DISABLED_OR_UNTRUSTED_HOST],
         ),
         (
             "reset in the handshake",
@@ -1208,6 +1209,14 @@ fn connect_retry_rows() -> Vec<RetryRow> {
             0.0,
             Then::Wait(1.0),
             &[FIRST_CONNECT_DURING_STARTUP],
+        ),
+        (
+            "reset in the handshake",
+            io(ErrorKind::ConnectionReset),
+            Seen::ThisAttempt,
+            0.0,
+            Then::Wait(1.0),
+            &[DISCLAIMER_WAITING],
         ),
         (
             "end of file",
@@ -1295,7 +1304,10 @@ fn connect_retry_rows() -> Vec<RetryRow> {
             Seen::No,
             9.5,
             Then::Wait(0.5),
-            &["LIBRARY: the last attempt starts as the budget ends, and runs to its own limits"],
+            &[
+                DISCLAIMER_WAITING,
+                "LIBRARY: the last attempt starts as the budget ends, and runs to its own limits",
+            ],
         ),
         (
             "port refused, no budget left",
@@ -1312,6 +1324,14 @@ fn connect_retry_rows() -> Vec<RetryRow> {
             10.0,
             Then::FailWithDisclaimer,
             &[DISCLAIMER_SAYS_MORE, FIRST_CONNECT_DURING_STARTUP],
+        ),
+        (
+            "reset in the handshake, no budget left",
+            io(ErrorKind::ConnectionReset),
+            Seen::ThisAttempt,
+            10.0,
+            Then::FailWithDisclaimer,
+            &[DISCLAIMER_WAITING, DISCLAIMER_SAYS_MORE],
         ),
         (
             "port refused, no budget left",

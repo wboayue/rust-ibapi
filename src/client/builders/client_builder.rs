@@ -263,13 +263,16 @@ pub mod sync_impl {
         /// - any failure of an attempt that delivered notice 10141, whatever
         ///   the close looks like.
         ///
-        /// Only a paper account sends 10141. A paper TWS that truly waits for
-        /// its disclaimer to be accepted (after a manual login, say) would
-        /// send it on every attempt and spend the whole budget; when the budget
-        /// ends after any attempt delivered a 10141, the error returned is that
-        /// notice ([`Error::Notice`] with code 10141), not the reset or end of
-        /// file that followed it. A live account never sends 10141, so there
-        /// only a refused port and a reset are retried.
+        /// Only a paper account sends 10141, and a client cannot tell its two
+        /// forms apart. After two weekday restarts it cleared within 15 s. After
+        /// a weekend restart, TWS showed its disclaimer dialog and answered
+        /// every connection with 10141 and a reset for at least 19 minutes, as
+        /// it does until a person accepts the disclaimer; the attempts then
+        /// spend the whole budget. When the budget ends after any attempt
+        /// delivered a 10141, the error returned is that notice
+        /// ([`Error::Notice`] with code 10141), not the reset or end of file
+        /// that followed it: accept the disclaimer in TWS. A live account never
+        /// sends 10141, so there only a refused port and a reset are retried.
         ///
         /// Everything else fails at once: a handshake TWS closes
         /// ([`Error::ConnectionRejected`], as for a host it does not trust), a
@@ -283,9 +286,9 @@ pub mod sync_impl {
         /// `budget` must be longer than zero, or the connect fails with
         /// [`Error::InvalidArgument`].
         ///
-        /// That a first connect meets what the reconnect met, how an untrusted
-        /// host and a disabled API present, and what a TWS waiting at its
-        /// disclaimer sends, are not yet probed; see `docs/block-issues.md`.
+        /// How the close after a 10141 presents on Linux and Windows, how an
+        /// untrusted host and a disabled API present, and what a live account's
+        /// restart sends, are not yet probed; see `docs/block-issues.md`.
         ///
         /// # Examples
         ///
@@ -635,13 +638,16 @@ pub mod async_impl {
         /// - any failure of an attempt that delivered notice 10141, whatever
         ///   the close looks like.
         ///
-        /// Only a paper account sends 10141. A paper TWS that truly waits for
-        /// its disclaimer to be accepted (after a manual login, say) would
-        /// send it on every attempt and spend the whole budget; when the budget
-        /// ends after any attempt delivered a 10141, the error returned is that
-        /// notice ([`Error::Notice`] with code 10141), not the reset or end of
-        /// file that followed it. A live account never sends 10141, so there
-        /// only a refused port and a reset are retried.
+        /// Only a paper account sends 10141, and a client cannot tell its two
+        /// forms apart. After two weekday restarts it cleared within 15 s. After
+        /// a weekend restart, TWS showed its disclaimer dialog and answered
+        /// every connection with 10141 and a reset for at least 19 minutes, as
+        /// it does until a person accepts the disclaimer; the attempts then
+        /// spend the whole budget. When the budget ends after any attempt
+        /// delivered a 10141, the error returned is that notice
+        /// ([`Error::Notice`] with code 10141), not the reset or end of file
+        /// that followed it: accept the disclaimer in TWS. A live account never
+        /// sends 10141, so there only a refused port and a reset are retried.
         ///
         /// Everything else fails at once: a handshake TWS closes
         /// ([`Error::ConnectionRejected`], as for a host it does not trust), a
@@ -655,9 +661,9 @@ pub mod async_impl {
         /// `budget` must be longer than zero, or the connect fails with
         /// [`Error::InvalidArgument`].
         ///
-        /// That a first connect meets what the reconnect met, how an untrusted
-        /// host and a disabled API present, and what a TWS waiting at its
-        /// disclaimer sends, are not yet probed; see `docs/block-issues.md`.
+        /// How the close after a 10141 presents on Linux and Windows, how an
+        /// untrusted host and a disabled API present, and what a live account's
+        /// restart sends, are not yet probed; see `docs/block-issues.md`.
         ///
         /// # Examples
         ///

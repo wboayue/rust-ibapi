@@ -175,17 +175,26 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
 
 - **Rows:** connect retry: a refused port and a reset handshake are retried, any failure after a
   10141 is retried, and how other failures of a restarting TWS present.
-- **Run on paper TWS:** restart TWS (auto-restart, or quit and relaunch with auto-login), start a
-  client with `connect_retry_for(60 s)` during it, and log each attempt's error and notice. Does a
-  first connect meet the refusals and the 10141 reset the reconnect met, how long does the 10141
-  phase last, and does the close after 10141 surface as a reset or as end of file? Repeat on Linux
-  or Windows.
-- **Run, disclaimer waiting:** log in to paper TWS by hand and leave the paper trading disclaimer
-  unaccepted, then connect with `connect_retry_for(30 s)`. Record whether every attempt draws
-  10141, and that the connect returns notice 10141 when the budget ends.
+- **Run on paper TWS:** on macOS a first connect met the refusals and the reset after 10141, and
+  ended on notice 10141 when the budget ran out at a disclaimer that waited
+  ([A paper TWS waiting at its disclaimer after a restart](wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart)).
+  Repeat on Linux or Windows: restart TWS, start a client with `connect_retry_for(60 s)` during
+  it, log each attempt's error and notice, and record whether the close after 10141 surfaces as a
+  reset or as end of file, and whether a startup reply can time out.
 - **Run, live account:** connect to a live TWS while it restarts, and record that no 10141
   arrives, so only the refused port and the reset are retried there.
 - **When:** a weekend is fine.
+
+### Subscriptions and orders after a restart that waited at the disclaimer
+
+- **Rows:** none yet; [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect)
+  records a restart that cleared by itself.
+- **Run on paper TWS:** keep streams in `Client::resubscribing`, plain subscriptions, a held order
+  and a resting order open across a weekend restart. Accept the disclaimer after some minutes and
+  record which streams reopen, whether both orders are listed, and whether 1100, 1101 or 1102
+  arrive on the new session. The 2026-11-29 run could not connect again before the disclaimer was
+  accepted.
+- **When:** a weekend, with a person to accept the disclaimer.
 
 ### Connect to TWS with its API disabled, and from a host it does not trust, and record each error
 
