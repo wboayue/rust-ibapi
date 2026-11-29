@@ -1940,8 +1940,8 @@ for event in notices.iter() {
 ### 61. The hedge's open/close is `Option<OrderOpenClose>`
 
 5.x `Order::delta_neutral_open_close` was a `String` (`"O"`, `"C"`, or empty for unset) beside
-`Order::open_close`, which is an `Option<orders::OrderOpenClose>`. Both now have that type, and
-the hedge's is `DeltaNeutralHedge::open_close` on `Order::delta_neutral` (§62). `None` is unset and is sent as no
+`Order::open_close`, which is an `Option<orders::OrderOpenClose>`. Both now have that type; the
+hedge's field is now `DeltaNeutralHedge::open_close` (§62). `None` is unset and is sent as no
 value; a value the crate doesn't model is `OrderOpenClose::Unknown(raw)` and is sent back
 unchanged.
 
@@ -1970,8 +1970,9 @@ it was `""`. A set field is the wire code (`"O"`, §47) as in 5.x. The key moved
 The ten flat `delta_neutral_*` fields on `Order` are one `Option<orders::DeltaNeutralHedge>`.
 `None` is no hedge. A hedge always has an order type, so `DeltaNeutralHedge::order_type` is an
 `OrderType`, not an `Option`; the other fields keep their names without the prefix. TWS treats
-the hedge order type the same way: it drops every other hedge field when no hedge order type is
-set (`docs/wire-facts/orders.md`), so 5.x could send fields that TWS ignored.
+the hedge order type the same way: without one, it drops the hedge fields it is sent
+(`docs/wire-facts/orders.md`), and the C# client sends and reads every hedge field but the aux
+price only under a hedge order type. 5.x could send fields that TWS ignored.
 
 | 5.x `Order` field | 6.0 |
 |---|---|

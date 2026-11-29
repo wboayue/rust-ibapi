@@ -90,3 +90,14 @@ fn delta_neutral_hedge_serde_round_trips() {
 
     assert_eq!(serde_json::to_value(HedgeShortSale::No).unwrap(), "No");
 }
+
+#[test]
+fn delta_neutral_hedge_serde_rejects_empty_open_close() {
+    // 5.x JSON held "" for an unset open/close; it does not read back.
+    let mut json = serde_json::to_value(DeltaNeutralHedge::new(OrderType::Market)).unwrap();
+    json["open_close"] = "".into();
+    assert!(
+        serde_json::from_value::<DeltaNeutralHedge>(json).is_err(),
+        "empty string must not deserialize"
+    );
+}

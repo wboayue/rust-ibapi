@@ -7,9 +7,9 @@ use crate::orders::{OrderOpenClose, OrderType, ShortSaleSlot};
 
 /// The delta-neutral hedge of a VOL order. VOL orders only.
 ///
-/// The hedge order type is what makes an order hedged: TWS drops every other hedge field
-/// when no hedge order type is set (`docs/wire-facts/orders.md`), so the rest live here,
-/// under [`order_type`](Self::order_type).
+/// The hedge order type is what makes an order hedged, so the other hedge fields live here,
+/// under [`order_type`](Self::order_type). Without a hedge order type, TWS drops the hedge
+/// fields it is sent (`docs/wire-facts/orders.md`), and the C# client sends and reads every hedge field but the aux price only under a hedge order type.
 ///
 /// # Examples
 ///
@@ -86,8 +86,9 @@ impl DeltaNeutralHedge {
 /// agrees: it clears a slot sent without the short-sale flag (`docs/wire-facts/orders.md`).
 /// On decode, a location TWS sends with any other slot is dropped.
 ///
-/// TWS accepts a short-sale hedge only from an institutional account or on an away-clearing
-/// order; otherwise it rejects the order with 321.
+/// On a non-institutional account TWS rejected every short-sale hedge with 321 ("Not an
+/// institutional account, or an away clearing order"), with `clearing_intent` `Away` too; an
+/// accepted one was not observed (`docs/wire-facts/orders.md`).
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HedgeShortSale {
@@ -103,7 +104,8 @@ pub enum HedgeShortSale {
         /// Identifies the third party the shares come from.
         designated_location: String,
     },
-    /// A short sale with a slot code this version of the API does not model.
+    /// A short sale with a slot code this version of the API does not model: a code outside
+    /// 0–2. A modeled code decodes to its named variant.
     Unknown {
         /// The slot's wire code.
         slot: i32,

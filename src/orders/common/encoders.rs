@@ -2,7 +2,7 @@ use time::OffsetDateTime;
 
 use crate::contracts::Contract;
 use crate::messages::OutgoingMessages;
-use crate::orders::{ApiOnly, AutoBind, ExecutionFilter, ExerciseAction, Order, OrderCancel, OrderCondition, ShortSaleSlot, SoftDollarTier};
+use crate::orders::{ApiOnly, AutoBind, ExecutionFilter, ExerciseAction, HedgeShortSale, Order, OrderCancel, OrderCondition, SoftDollarTier};
 use crate::proto;
 use crate::proto::encoders::{some_bool, some_display, some_f64_ne, some_i32_ne, some_i64_ne, some_str, tag_values_to_map};
 use crate::Error;
@@ -133,7 +133,7 @@ pub(crate) fn encode_exercise_options(
 
 pub(crate) fn encode_order(order: &Order) -> proto::Order {
     let hedge = order.delta_neutral.as_ref();
-    let (hedge_short_sale, hedge_slot, hedge_location) = hedge.map_or((false, ShortSaleSlot::None, ""), |h| h.short_sale.to_wire());
+    let (hedge_short_sale, hedge_slot, hedge_location) = hedge.map_or(&HedgeShortSale::No, |h| &h.short_sale).to_wire();
     let proto_order = proto::Order {
         client_id: some_i32_ne(order.client_id, 0),
         perm_id: some_i64_ne(order.perm_id, 0),

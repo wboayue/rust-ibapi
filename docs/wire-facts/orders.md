@@ -589,7 +589,7 @@ connections, AAPL BUY 1 LMT 1.00 (rests), every order cancelled afterwards.*
 
 ### Delta-neutral hedge fields echo
 
-*Live 2026-11-29 03:34–03:37Z (Saturday evening ET, off-hours), paper Gateway, server 226; #1364.*
+*Live 2026-11-29 03:34–03:37Z (Saturday evening ET, off-hours), paper Gateway, server 226; #1364, #1375.*
 
 VOL BUY 1 AAPL 20261218 C300 (`order_builder::volatility`, 5 % annual), one order per case.
 What-if (`what_if = true`) gave two OpenOrder echoes per accepted case; that echo is the source
@@ -598,7 +598,8 @@ below.
 - **Hedge type unset:** sent `delta_neutral_con_id` 265598, `clearing_intent` `Away`,
   `short_sale` true and slot `Broker`, or `open_close` `C`, with no `delta_neutral_order_type`.
   Accepted, and every hedge field came back empty (`0`, `""`, false, slot `0`, no open/close).
-  TWS drops the other hedge fields when no hedge type is set.
+  TWS drops the hedge fields it is sent when no hedge type is set; `aux_price`, `settling_firm`,
+  `clearing_account` and `designated_location` were not sent this way.
 - **Hedge type `MKT`:** `delta_neutral_order_type`, `delta_neutral_con_id` and
   `delta_neutral_open_close` (`O`) echoed as sent. `delta_neutral_settling_firm`,
   `clearing_account` and `clearing_intent` (`FIRM1`, `ACCT1`, `Away`) came back empty, on a
@@ -613,8 +614,11 @@ below.
   differs from the 2026-11-15 run, where the cancel drew 202 "Order was discarded". The case with
   `open_close` `O` and `clearing_intent` `Away` drew 201 "No trading permissions for the hedging
   contract. Hedge order type will be reset."
-- C# models every hedge field as a flat, independent `Order` member (`Order.cs`). The echo shows
-  that TWS treats the hedge type as the switch for the rest.
+- C# agrees: its legacy encoder sends con id, settling firm, clearing account, clearing intent,
+  open/close, short sale, slot and designated location only when `DeltaNeutralOrderType` is
+  non-empty (`EClient.cs`, the two `!IsEmpty(order.DeltaNeutralOrderType)` blocks), and
+  `EOrderDecoder.cs` reads them under the same guard. Only `DeltaNeutralAuxPrice` is sent and
+  read unconditionally, so neither source settles the aux price without a hedge type.
 - **Not probed:** an institutional or away-clearing account, so a short-sale hedge was never
   accepted and the clearing fields were never echoed; the echo of a real (non-what-if) hedged
   order during market hours; `delta_neutral_aux_price` with a hedge type that takes one (`REL`);

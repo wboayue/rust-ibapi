@@ -135,11 +135,8 @@ fn decode_order_combo_legs(contract: &proto::Contract) -> Vec<OrderComboLeg> {
     contract.combo_legs.iter().map(|leg| OrderComboLeg { price: leg.per_leg_price }).collect()
 }
 
-// Linted for the first time after leaving proto/'s blanket allow; struct-literal rewrite
-// tracked in #1084.
-#[allow(clippy::field_reassign_with_default)]
-/// The hedge order type decides whether the order has a hedge: TWS drops every other hedge
-/// field when no hedge order type is set (`docs/wire-facts/orders.md`).
+/// The hedge order type decides whether the order has a hedge. Without one, TWS drops the
+/// hedge fields it is sent (`docs/wire-facts/orders.md`), and the C# client sends and reads every hedge field but the aux price only under a hedge order type.
 fn decode_delta_neutral_hedge(proto: &proto::Order) -> Result<Option<DeltaNeutralHedge>, Error> {
     let Some(order_type) = parse_order_type(proto.delta_neutral_order_type.as_deref(), "delta_neutral_order_type")? else {
         return Ok(None);
@@ -225,7 +222,6 @@ pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     order.volatility_type = proto.volatility_type.map(VolatilityType::from);
     order.continuous_update = proto.continuous_update.unwrap_or_default();
     order.reference_price_type = proto.reference_price_type.map(ReferencePriceType::from);
-    // delta_neutral is decoded in the initializer above
 
     // scale orders
     order.scale_init_level_size = proto.scale_init_level_size;
