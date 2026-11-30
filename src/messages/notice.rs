@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use super::ResponseMessage;
+use crate::orders::OrderStatusKind;
 
 #[cfg(test)]
 #[path = "notice_tests.rs"]
@@ -35,6 +36,18 @@ pub struct Notice {
 
 /// Error code indicating an order was cancelled (confirmation, not an error).
 pub const ORDER_CANCELLED_CODE: i32 = 202;
+
+/// "OrderId 52 that needs to be cancelled is not found.": TWS does not know the order for this
+/// client id ([`CancelReply::NotFound`]).
+pub(crate) const CANCEL_NOT_FOUND_CODE: i32 = 10147;
+
+/// "OrderId 1 that needs to be cancelled cannot be cancelled, state: Filled.": the order is in a
+/// state TWS cancels nothing in ([`CancelReply::InState`]).
+pub(crate) const CANCEL_REFUSED_STATE_CODE: i32 = 10148;
+
+/// "Cancel attempted when order is not in a cancellable state.": inconclusive by itself
+/// ([`CancelReply::Inconclusive`]).
+pub(crate) const NOT_CANCELLABLE_CODE: i32 = 161;
 
 /// Generic order-message code whose text determines whether TWS reports a warning or an error.
 pub const ORDER_MESSAGE_CODE: i32 = 399;
@@ -114,6 +127,8 @@ pub(crate) fn classify(code: i32, message: &str) -> NoticeCategory {
         NoticeCategory::SystemMessage
     } else if REQUEST_ERROR_CODES.contains(&code) {
         NoticeCategory::RequestError
+    } else if let Some(&(_, category)) = ORDER_CODE_CATEGORIES.iter().find(|(c, _)| *c == code) {
+        category
     } else if ORDER_REJECTION_CODE_RANGE.contains(&code) {
         NoticeCategory::OrderRejection
     } else {
@@ -122,7 +137,7 @@ pub(crate) fn classify(code: i32, message: &str) -> NoticeCategory {
 }
 
 /// Check if an error code is informational: every [`NoticeCategory`] except
-/// `RequestError`, `OrderRejection` and `Error`.
+/// `RequestError`, `OrderRejection`, `OrderChangeRejection` and `Error`.
 ///
 /// For these TWS proceeds with the request, the frame confirms an outcome the
 /// caller asked for, or the frame reports a connection-wide state change
@@ -141,7 +156,7 @@ pub(crate) fn is_informational_code(code: i32, message: &str) -> bool {
     // routing disposition here, not inherit one from a wildcard.
     match classify(code, message) {
         NoticeCategory::Cancellation | NoticeCategory::DataAdvisory | NoticeCategory::Warning | NoticeCategory::SystemMessage => true,
-        NoticeCategory::RequestError | NoticeCategory::OrderRejection | NoticeCategory::Error => false,
+        NoticeCategory::RequestError | NoticeCategory::OrderRejection | NoticeCategory::OrderChangeRejection | NoticeCategory::Error => false,
     }
 }
 
@@ -251,6 +266,44 @@ fn farm_entry(code: i32) -> Option<(DataFarmKind, ConnectivityStatus)> {
 /// [`NoticeCategory`] for the precedence chain.
 pub const ORDER_REJECTION_CODE_RANGE: std::ops::RangeInclusive<i32> = 200..=399;
 
+/// Order codes outside [`ORDER_REJECTION_CODE_RANGE`] whose meaning was verified live, with their
+/// category. Every entry answered an order request with no change of status; all but 10242
+/// carried the order id.
+///
+/// Leave a code out until a live probe settles whether it rejects the order or only the
+/// request: a code wrongly
+/// classified as an [`OrderRejection`](NoticeCategory::OrderRejection) makes a consumer drop an
+/// order that is still working. 161 stays [`Error`](NoticeCategory::Error): it answered a refused
+/// cancel, and also a cancel that ended the order (`docs/wire-facts/orders.md#cancel-refusals`).
+const ORDER_CODE_CATEGORIES: &[(i32, NoticeCategory)] = &[
+    // docs/wire-facts/orders.md#order-rejections-outside-the-200-399-band
+    (103, NoticeCategory::OrderRejection),
+    // docs/wire-facts/orders.md#order-rejections-outside-the-200-399-band
+    (110, NoticeCategory::OrderRejection),
+    // docs/wire-facts/orders.md#order-rejections-outside-the-200-399-band
+    (10244, NoticeCategory::OrderRejection),
+    // docs/wire-facts/orders.md#order-rejections-outside-the-200-399-band
+    (10317, NoticeCategory::OrderRejection),
+    // docs/wire-facts/orders.md#orders-tws-discards-461-and-10311
+    (461, NoticeCategory::OrderRejection),
+    // docs/wire-facts/orders.md#orders-tws-discards-461-and-10311
+    (10311, NoticeCategory::OrderRejection),
+    // docs/wire-facts/orders.md#refused-modifies-leave-the-order-working
+    (104, NoticeCategory::OrderChangeRejection),
+    // docs/wire-facts/orders.md#refused-modifies-leave-the-order-working
+    (105, NoticeCategory::OrderChangeRejection),
+    // docs/wire-facts/orders.md#refused-modifies-leave-the-order-working
+    (10067, NoticeCategory::OrderChangeRejection),
+    // docs/wire-facts/orders.md#refused-modifies-leave-the-order-working
+    (10241, NoticeCategory::OrderChangeRejection),
+    // docs/wire-facts/orders.md#refused-modifies-leave-the-order-working
+    (10242, NoticeCategory::OrderChangeRejection),
+    // docs/wire-facts/orders.md#cancel-refusals
+    (CANCEL_NOT_FOUND_CODE, NoticeCategory::OrderChangeRejection),
+    // docs/wire-facts/orders.md#cancel-refusals
+    (CANCEL_REFUSED_STATE_CODE, NoticeCategory::OrderChangeRejection),
+];
+
 /// Log a subscription that fell behind its broadcast channel and had
 /// `skipped` frames evicted. The subscription yields
 /// [`Gap::Lagged`](crate::subscriptions::Gap::Lagged) in their place. The
@@ -285,9 +338,13 @@ pub(crate) fn log_order_lag(skipped: u64) {
 ///    1104, 1300.
 /// 5. [`RequestError`](Self::RequestError) — [`REQUEST_ERROR_CODES`]. Ahead of
 ///    [`ORDER_REJECTION_CODE_RANGE`], which they sit inside.
-/// 6. [`OrderRejection`](Self::OrderRejection) — [`ORDER_REJECTION_CODE_RANGE`],
+/// 6. Order codes outside the band, each verified live:
+///    [`OrderRejection`](Self::OrderRejection) for 103, 110, 461, 10244, 10311 and 10317;
+///    [`OrderChangeRejection`](Self::OrderChangeRejection) for 104, 105, 10067,
+///    10147, 10148, 10241 and 10242.
+/// 7. [`OrderRejection`](Self::OrderRejection) — [`ORDER_REJECTION_CODE_RANGE`],
 ///    excluding the cases above.
-/// 7. [`Error`](Self::Error) — everything else.
+/// 8. [`Error`](Self::Error) — everything else.
 ///
 /// Each `Notice::is_*` category predicate ([`Notice::is_cancellation`],
 /// [`Notice::is_warning`], ...) is `category() == X` for its variant `X`, so the
@@ -320,9 +377,27 @@ pub enum NoticeCategory {
     Warning,
     /// Connectivity / system status (codes 1100, 1101, 1102, 1104, 1300).
     SystemMessage,
-    /// Order rejection ([`ORDER_REJECTION_CODE_RANGE`], excluding the cases
-    /// above it in the precedence chain).
+    /// TWS rejected an order request ([`ORDER_REJECTION_CODE_RANGE`] excluding the
+    /// cases above it in the precedence chain, and 103, 110, 461, 10244, 10311, 10317).
+    ///
+    /// For a new order, TWS created no order. For a modify of a working order, TWS
+    /// rejected the modification only: the order goes on working with its previous
+    /// terms and status (live: 201 for an off-tick price and for
+    /// margin, 321 for a zero size; `docs/wire-facts/orders.md#refused-modifies-leave-the-order-working`).
+    /// Only the caller knows which request the order id answers, so check for a status
+    /// already seen for the order before treating it as gone.
     OrderRejection,
+    /// TWS refused a request to cancel or modify an existing order, and the request
+    /// changed nothing. The order keeps the state it had: still working (105, 10067,
+    /// 10241, 10242), finished (104, 10148), or not found (10147): never created, and,
+    /// as a contributor saw on paper Gateway (server 226), an order cancelled or filled on an
+    /// earlier connection, cancelled from a new one. Its statuses, or `open_orders`, tell
+    /// which.
+    ///
+    /// 10242 arrives with request id 0, not the order id
+    /// (`docs/wire-facts/orders.md#refused-modifies-leave-the-order-working`). 161 is
+    /// not in this category: one live cancel drew it after it ended the order.
+    OrderChangeRejection,
     /// A request other than an order failed ([`REQUEST_ERROR_CODES`]): market
     /// data, depth, historical data, scanner, session setup. Terminal.
     RequestError,
@@ -457,6 +532,101 @@ pub struct DataFarm {
     pub name: Option<String>,
 }
 
+/// What a notice says about a cancel of an order, from [`Notice::cancel_reply`].
+///
+/// One notice cannot always say what became of the order. Combine it with the
+/// order's status updates (`order_status_stream`, or the `cancel_order`
+/// subscription, which delivers both): a Cancelled status is what ends an
+/// order. Each reply arrives with the order id as its request id, and a reply to
+/// one cancel can reach the subscription of another cancel of the same order.
+/// `discarded` and the 10148 state are read from TWS's English text; a TWS set
+/// to another language was not probed. The variants cite headings of
+/// `docs/wire-facts/orders.md` (`orders.md#…`); `docs/state-machines.md` lists
+/// them with their evidence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CancelReply {
+    /// 202 "Order Canceled - reason:...": TWS reports the order cancelled, with
+    /// a Cancelled status in the same millisecond. It says nothing of who asked
+    /// for it. `discarded` is set when the reason says TWS discarded the order
+    /// rather than cancel it at the exchange: a held order (`transmit` false),
+    /// or one TWS discarded (461, 10311, a VOL order). A working order's cancel
+    /// draws an empty reason (`orders.md#held-orders-listings-cancel-sequence-other-clients-release`,
+    /// `orders.md#161-after-a-discard-and-a-cancel-while-one-is-in-flight`,
+    /// `orders.md#orders-tws-discards-461-and-10311`).
+    Cancelled {
+        /// The reason names a discard.
+        discarded: bool,
+    },
+    /// 10147 "OrderId 52 that needs to be cancelled is not found.": TWS does
+    /// not know the order for this client id. On TWS it answered ids never
+    /// sent, orders rejected at entry (110, 10244), orders TWS never created
+    /// during an outage, a held order that a TWS restart lost, and, in one
+    /// run, a held order that another client id placed; another client id's
+    /// working order is not probed. A cancelled order
+    /// cancelled again from a new connection drew 10148 on TWS, not 10147; a
+    /// contributor saw 10147 for that on paper Gateway, and the filled case is
+    /// not probed (`orders.md#cancel-refusals`, `orders.md#orders-tws-names-in-1104`,
+    /// `orders.md#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one`).
+    /// On Gateway, read the order lists before treating the order as never
+    /// created. A listed order was created; an unlisted one may still be a held
+    /// order (`transmit` false), which no list shows.
+    NotFound,
+    /// 10148 "OrderId 1 that needs to be cancelled cannot be cancelled, state:
+    /// Filled.": the order is in a state TWS cancels nothing in, and keeps it.
+    /// `state` is the state the text names: `Filled` or `Cancelled` for a
+    /// finished order, also from a new connection on TWS, and `PendingCancel`
+    /// for an order with a cancel in flight, which a second cancel 1 ms after
+    /// the first drew, or with an earlier cancel TWS left unanswered, which can
+    /// later go back to working (`orders.md#cancel-refusals`,
+    /// `orders.md#161-after-a-discard-and-a-cancel-while-one-is-in-flight`,
+    /// `orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels`).
+    /// `None` when the text names no state.
+    InState {
+        /// The order's state, from the message text.
+        state: Option<OrderStatusKind>,
+    },
+    /// 161 "Cancel attempted when order is not in a cancellable state.":
+    /// inconclusive by itself. The rule: when a Cancelled status and a 202 came
+    /// before it on the same order, in the same millisecond, the cancel ended
+    /// the order (a held order's discard); otherwise the order did not change,
+    /// as for a global cancel of a PendingCancel order. A working order's cancel
+    /// draws Cancelled and 202 and no 161
+    /// (`orders.md#held-orders-listings-cancel-sequence-other-clients-release`,
+    /// `orders.md#161-after-a-discard-and-a-cancel-while-one-is-in-flight`,
+    /// `orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels`).
+    ///
+    /// A handler that keeps only the last notice gets this wrong: it takes the
+    /// Cancelled status, then the 161 that follows in the same millisecond, and
+    /// loses the cancel. Let a Cancelled status or a 202 decide, and a 161 never
+    /// undo them:
+    ///
+    /// ```
+    /// use ibapi::orders::OrderStatusKind;
+    /// use ibapi::CancelReply;
+    ///
+    /// #[derive(Debug, PartialEq)]
+    /// enum Order { Working, Ended }
+    ///
+    /// fn on_reply(order: Order, reply: CancelReply) -> Order {
+    ///     match reply {
+    ///         CancelReply::Cancelled { .. } => Order::Ended,
+    ///         // A finished order: the cancel changed nothing, but the order is over.
+    ///         CancelReply::InState { state: Some(OrderStatusKind::Filled | OrderStatusKind::Cancelled) } => Order::Ended,
+    ///         // A 161 never undoes a Cancelled; alone it leaves the order as it was.
+    ///         _ => order,
+    ///     }
+    /// }
+    ///
+    /// // A held order's cancel: 202, then 161 in the same millisecond.
+    /// let order = on_reply(Order::Working, CancelReply::Cancelled { discarded: true });
+    /// assert_eq!(on_reply(order, CancelReply::Inconclusive), Order::Ended);
+    /// // A 161 alone leaves the order as it was.
+    /// assert_eq!(on_reply(Order::Working, CancelReply::Inconclusive), Order::Working);
+    /// ```
+    Inconclusive,
+}
+
 impl From<&ResponseMessage> for Notice {
     /// Build a Notice from a protobuf Error frame; at floor 213 every Error
     /// payload arrives proto-encoded. Returns `Notice::from(DecodedError::default())`
@@ -544,6 +714,9 @@ impl Notice {
     /// Returns `true` if this notice is an order rejection
     /// ([`NoticeCategory::OrderRejection`]).
     ///
+    /// On a modify of a working order, it rejects the modification only and the
+    /// order goes on working; see [`NoticeCategory::OrderRejection`].
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -555,6 +728,31 @@ impl Notice {
     /// ```
     pub fn is_order_rejection(&self) -> bool {
         self.category() == NoticeCategory::OrderRejection
+    }
+
+    /// Returns `true` if TWS refused a cancel or modify of an order and the
+    /// request changed nothing ([`NoticeCategory::OrderChangeRejection`]).
+    ///
+    /// The order keeps whatever state it had, which may be working, finished, or
+    /// never created; do not treat it as ended on this notice alone.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::Notice;
+    ///
+    /// let notice = Notice {
+    ///     request_id: Some(7),
+    ///     code: 10148,
+    ///     message: "OrderId 7 that needs to be cancelled cannot be cancelled, state: Filled.".into(),
+    ///     error_time: None,
+    ///     advanced_order_reject_json: String::new(),
+    /// };
+    /// assert!(notice.is_order_change_rejection());
+    /// assert!(!notice.is_order_rejection());
+    /// ```
+    pub fn is_order_change_rejection(&self) -> bool {
+        self.category() == NoticeCategory::OrderChangeRejection
     }
 
     /// Returns `true` if a request other than an order failed
@@ -587,7 +785,10 @@ impl Notice {
     ///     | NoticeCategory::Warning
     ///     | NoticeCategory::DataAdvisory
     ///     | NoticeCategory::SystemMessage => "informational",
-    ///     NoticeCategory::RequestError | NoticeCategory::OrderRejection | NoticeCategory::Error => "error",
+    ///     NoticeCategory::RequestError
+    ///     | NoticeCategory::OrderRejection
+    ///     | NoticeCategory::OrderChangeRejection
+    ///     | NoticeCategory::Error => "error",
     ///     _ => "unknown",
     /// };
     /// # let _ = kind;
@@ -689,6 +890,57 @@ impl Notice {
         ids.strip_suffix(',').unwrap_or(ids).split(',').map(|id| id.trim().parse().ok()).collect()
     }
 
+    /// What this notice says about a cancel of an order: 202 (cancelled), 10147
+    /// (not found), 10148 (in a state it cannot be cancelled in, which the text
+    /// names) or 161 (inconclusive by itself); `None` for every other notice. A
+    /// 10363 on a cancel request is not a reply here: the client rejects a
+    /// non-ASCII `ext_operator`, the one field seen to draw it, before sending. See [`CancelReply`] for
+    /// what each says and what to combine it with.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::OrderStatusKind;
+    /// use ibapi::{CancelReply, Notice};
+    ///
+    /// let notice = Notice {
+    ///     request_id: Some(7),
+    ///     code: 10148,
+    ///     message: "OrderId 7 that needs to be cancelled cannot be cancelled, state: Filled.".into(),
+    ///     error_time: None,
+    ///     advanced_order_reject_json: String::new(),
+    /// };
+    /// match notice.cancel_reply() {
+    ///     Some(CancelReply::InState { state: Some(OrderStatusKind::Filled) }) => println!("order 7 is filled"),
+    ///     Some(CancelReply::Inconclusive) => println!("wait for a Cancelled status, or read the order lists"),
+    ///     Some(reply) => println!("{reply:?}"),
+    ///     None => println!("not about a cancel"),
+    /// }
+    /// ```
+    pub fn cancel_reply(&self) -> Option<CancelReply> {
+        match self.code {
+            ORDER_CANCELLED_CODE => Some(CancelReply::Cancelled {
+                discarded: self
+                    .message
+                    .split_once("reason:")
+                    .is_some_and(|(_, reason)| reason.to_lowercase().contains("discarded")),
+            }),
+            CANCEL_NOT_FOUND_CODE => Some(CancelReply::NotFound),
+            CANCEL_REFUSED_STATE_CODE => {
+                let state = self
+                    .message
+                    .split_once("state:")
+                    .and_then(|(_, rest)| rest.split_whitespace().next())
+                    .map(|state| state.trim_end_matches(['.', ',']))
+                    .filter(|state| !state.is_empty())
+                    .and_then(|state| state.parse().ok());
+                Some(CancelReply::InState { state })
+            }
+            NOT_CANCELLABLE_CODE => Some(CancelReply::Inconclusive),
+            _ => None,
+        }
+    }
+
     /// Log severity for this notice, derived from [`Notice::category`] so that
     /// every code in a category logs alike regardless of which numeric band it
     /// sits in.
@@ -702,7 +954,8 @@ impl Notice {
     /// System connectivity codes are graded by how much they matter: 1102
     /// (restored, data maintained) → info; 1101 (restored, data lost —
     /// resubscribe required) → warn; 1100 (connectivity lost) and 1300 (socket
-    /// reset) → error. Request errors, order rejections and errors log at `error`.
+    /// reset) → error. Request errors, order rejections, refused order changes and
+    /// errors log at `error`.
     fn log_level(&self) -> log::Level {
         use log::Level;
         match self.category() {
@@ -722,7 +975,9 @@ impl Notice {
                 CONNECTIVITY_RESTORED_DATA_LOST_CODE => Level::Warn,
                 _ => Level::Error,
             },
-            NoticeCategory::RequestError | NoticeCategory::OrderRejection | NoticeCategory::Error => Level::Error,
+            NoticeCategory::RequestError | NoticeCategory::OrderRejection | NoticeCategory::OrderChangeRejection | NoticeCategory::Error => {
+                Level::Error
+            }
         }
     }
 
