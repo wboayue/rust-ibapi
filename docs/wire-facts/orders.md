@@ -1655,11 +1655,18 @@ requests returned 80 `Shortable` ticks (tick type 46).*
   Value [...] must exceed the new total Initial Margin of [...]." No 399
   "Warning:" line, 10349, or 161 came in any case.
 - **Not probed:** how a hold ends (none did in 90 s); a `Shortable` value of 1 or 1.5 (none among
-  the 80 ticks); a market order above `ShortableShares`; 404 on IB Gateway (funds refused first,
-  below).
-- *Live 2026-11-30 18:54 UTC, paper Gateway, server 226.* WOLF SELL 50,791 LMT and OCGN SELL
-  150,000 LMT, each above `ShortableShares`, drew `Inactive` and 201 "Your Available Funds are in
-  sufficient…" instead: that account's funds refused the order before any locate.
+  the 80 ticks); a market order above `ShortableShares`; 404 on IB Gateway (the run below met a
+  funds refusal first).
+
+*Live 2026-11-30 18:54-18:55 UTC (Monday; US regular hours), paper IB Gateway, server 226; raw
+capture; delayed data, generic tick 236 read just before each order.*
+
+- WOLF read `Shortable` 3 and `ShortableShares` 45,791; WOLF SELL 50,791 LMT 25.14 (1.3 times the
+  ask) drew `Inactive` and 201 "Order rejected - reason:We are unable to accept your order. Your
+  Available Funds are in sufficient [sic] to cover the change in the account's margin
+  requirements…", no 404.
+- OCGN read `ShortableShares` 300,595; OCGN SELL 150,000 LMT 0.9035, below that count, drew the same
+  201. The account's funds refused both orders, so the locate check was not reached.
 
 ### Linked orders, a repeated id, and order id 0
 

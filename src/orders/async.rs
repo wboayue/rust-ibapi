@@ -371,7 +371,7 @@ impl Client {
     /// A modify (this call with a working order's id) that TWS refuses leaves the order working
     /// with its earlier terms. A refusal under the order's id ends this subscription as an
     /// [`Error::Notice`] (388 for a size below the lot; live: 2026-11-30, Gateway 226). Once this
-    /// client has seen a status for the order, the refusal does not reach the order's
+    /// connection has seen a status for the order, the refusal does not reach the order's
     /// [`order_status_stream`](Self::order_status_stream) or
     /// [`wait_for_fill`](Self::wait_for_fill). Before that (an order placed by an earlier
     /// connection, with no status since), a refusal can come with no status first (321 on
@@ -381,7 +381,7 @@ impl Client {
     /// Some refusals come under request id 0 instead: a fractional quantity (10318 on Gateway 226,
     /// 10242 for stocks on TWS 223) and a size below a partly filled order's filled quantity (355,
     /// TWS 223). This subscription then receives nothing and may never end on its own; bound the
-    /// wait, and watch [`order_update_stream`](Self::order_update_stream), where the notice
+    /// wait (`tokio::time::timeout` around `next()`), and watch [`order_update_stream`](Self::order_update_stream), where the notice
     /// arrives.
     ///
     /// # Arguments
