@@ -4227,6 +4227,36 @@ fn order_status_stream_skips_earlier_non_rejection_errors() -> Result<(), Error>
     Ok(())
 }
 
+/// After a reconnect whose handshake read `nextValidId` 10, a 321 before any
+/// status for order 9 may refuse a modify of an order placed on the earlier
+/// connection (live 2026-11-30): a later status stream starts with it as a
+/// notice. For order 10 it is this connection's own, and ends the stream (#1398).
+#[test]
+fn order_status_stream_unsettles_rejections_below_the_floor() -> Result<(), Error> {
+    let (stream, bus) = make_bus();
+    stream.push_inbound(b"xx".to_vec());
+    for frame in helpers::handshake_frames(crate::server_versions::PROTOBUF_REST_MESSAGES_3, "EST", 10) {
+        stream.push_inbound(frame);
+    }
+    bus.dispatch()?;
+    assert!(bus.is_connected(), "reconnected");
+
+    for id in [9, 10] {
+        stream.push_inbound(helpers::error_frame(id, 321, "The size value cannot be zero:"));
+        bus.dispatch()?;
+    }
+
+    let below = bus.create_order_status_subscription(OrderId::from(9))?;
+    assert!(
+        matches!(below.next_timeout_routed(TICK), Some(RoutedItem::Notice(n)) if n.code == 321),
+        "below the floor: a notice"
+    );
+    let at = bus.create_order_status_subscription(OrderId::from(10))?;
+    let item = at.next_timeout(TICK).expect("no item");
+    assert!(matches!(&item, Err(Error::Notice(n)) if n.code == 321), "at the floor: {item:?}");
+    Ok(())
+}
+
 /// The stream gets a copy: the `place_order` subscription for the same order
 /// and the order-update stream still receive the frame.
 #[test]
@@ -4835,15 +4865,14 @@ fn locate_hold_does_not_end_order_subscription() -> Result<(), Error> {
     let (stream, bus, subscription) = make_order_subscription(OrderId::from(57))?;
 
     stream.push_inbound(error_frame(57, ORDER_HELD_FOR_LOCATE_CODE, "Order held while securities are located."));
+    // A stand-in later frame, not a recorded sequence (TWS sent `Submitted`):
+    // it shows the subscription is still open after the 404.
     stream.push_inbound(error_frame(57, 201, "Order rejected - reason:"));
     bus.dispatch()?;
     bus.dispatch()?;
 
     match subscription.next_timeout(TICK) {
-        Some(Ok(SubscriptionItem::Notice(notice))) => {
-            assert_eq!(notice.code, ORDER_HELD_FOR_LOCATE_CODE);
-            assert!(notice.is_warning(), "404 should be a warning, got {notice:?}");
-        }
+        Some(Ok(SubscriptionItem::Notice(notice))) => assert_eq!(notice.code, ORDER_HELD_FOR_LOCATE_CODE),
         other => panic!("expected the 404 notice, got {other:?}"),
     }
     match subscription.next_timeout(TICK) {

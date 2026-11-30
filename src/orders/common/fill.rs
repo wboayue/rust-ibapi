@@ -1,7 +1,7 @@
 //! Shared state of one `wait_for_fill` (#951), for the sync and async clients.
 
 use crate::messages::ORDER_CREATION_PENDING_CODE;
-use crate::orders::{OrderOutcome, OrderStatus, OrderStatusKind};
+use crate::orders::{OrderLookup, OrderOutcome, OrderStatus, OrderStatusKind};
 use crate::{Error, Notice};
 
 /// The last status seen, and whether a status ends the wait.
@@ -50,6 +50,20 @@ impl FillTracker {
     /// notice leaves it running.
     pub(crate) fn notice(notice: Notice) -> Option<OrderOutcome> {
         (notice.code == ORDER_CREATION_PENDING_CODE).then_some(OrderOutcome::PendingCreation(notice))
+    }
+
+    /// The outcome for what a lookup found; `None` keeps waiting. `lookup` is
+    /// `None` when the reply was cut short, which proves nothing. A finished
+    /// order ends the wait. `rejection` is an unsettled one the status stream
+    /// carried (an order rejection below the connection's order-id floor): an
+    /// order neither reply lists was never created, so it ends the wait as
+    /// [`OrderOutcome::Rejected`]; one still working was refused a modify.
+    pub(crate) fn looked_up(&mut self, lookup: Option<OrderLookup>, rejection: Option<Notice>) -> Option<OrderOutcome> {
+        match lookup? {
+            OrderLookup::Finished { status, .. } => self.observe_completed(status),
+            OrderLookup::NotFound => rejection.map(OrderOutcome::Rejected),
+            OrderLookup::Working { .. } => None,
+        }
     }
 
     /// The outcome when the time runs out.

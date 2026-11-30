@@ -12,7 +12,7 @@ triggers:
   - triaging open PRs by where their code belongs
 symbols: [Quote, account_summary_snapshots, resubscribing, between, Notice]
 related: [review-claims, restrict-after-callers, narrow-reexports, param-budget]
-precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1272", "#1385"]
+precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1272", "#1385", "#1401"]
 ---
 
 A public item belongs in `ibapi` when at least one holds:
@@ -88,3 +88,7 @@ for the wire facts it rests on.
   submits call it (condition 2). The policy part became a sentence of rustdoc (#1391).
 - #1385 (open, tagged `scope:application`) — `OrderEvidence` has no in-crate caller and no
   named consumer. Update this line with how it ends.
+- #1401 — settling an order rejection that arrives before any status: in under condition 1,
+  since only the crate knows the connection's handshake `nextValidId`, which tells an older
+  order's refused modify from a new order TWS never created. The lookup it runs is the one
+  `wait_for_fill` already did.

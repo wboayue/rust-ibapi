@@ -670,10 +670,9 @@ impl Notice {
     /// Returns `true` if this is a warning message.
     ///
     /// Warnings are [`WARNING_CODE_RANGE`], code 399 with a `Warning:` line, code
-    /// 10349 (order TIF set from the order preset), code 404 (order held for a locate),
-    /// and code 0 — a frame whose
-    /// `error_code` field was absent on the wire, which
-    /// IB Gateway sends for informational notices. Same as
+    /// 10349 (order TIF set from the order preset), code 404 (order held for a
+    /// locate), and code 0 — a frame whose `error_code` field was absent on the
+    /// wire, which IB Gateway sends for informational notices. Same as
     /// `category() == NoticeCategory::Warning`.
     pub fn is_warning(&self) -> bool {
         self.category() == NoticeCategory::Warning

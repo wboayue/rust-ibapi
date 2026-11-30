@@ -2127,7 +2127,8 @@ Each was verified against a paper account (`docs/wire-facts/orders.md`):
 | 103, 110, 461, 10244, 10311, 10317 | `OrderRejection` | TWS rejected a new order and created none |
 | 104, 105, 10067, 10147, 10148, 10241, 10242 | `OrderChangeRejection` (new) | TWS refused a cancel or modify, and the request changed nothing |
 
-The two sets are public as `ORDER_REJECTION_CODES` and `ORDER_CHANGE_REJECTION_CODES`.
+The two sets are public as `ORDER_REJECTION_CODES` and `ORDER_CHANGE_REJECTION_CODES`. One more
+order code outside the band, 404 (held for a locate), moves to `Warning`; see §69.
 
 `NoticeCategory` is `#[non_exhaustive]`, so a `match` compiles unchanged, but a
 `NoticeCategory::Error` arm no longer sees these codes. `is_error()` is still
@@ -2148,10 +2149,30 @@ A refused cancel or modify that arrives before any status for the order no longe
 `order_status_stream`, so `wait_for_fill` does not report it as `OrderOutcome::Rejected`.
 
 Only an `OrderRejection` does (#1382). An error still classified as `NoticeCategory::Error`,
-such as 161 (not cancellable), 100 (message rate) or 10363 (non-ASCII `ext_operator`), used to end the stream and the wait as `Rejected` when it came before any status;
-it now reaches neither, and the wait ends on the order's status or at its timeout. The
+such as 161 (not cancellable), 100 (message rate) or 10363 (non-ASCII `ext_operator`), used to
+end the stream and the wait as `Rejected` when it came before any status; it now reaches neither, and the wait ends on the order's status or at its timeout. The
 `place_order` subscription still yields it as `Err(Error::Notice)`. Code that relied on the old
 `Rejected` for such a code reads it from that subscription, or from `order_update_stream`.
+
+An `OrderRejection` before any status no longer ends them either when the order id is below the
+next valid id TWS gave the connection at its handshake (#1398). Such an order may have been placed
+on an earlier connection, and the rejection may refuse a modify of it: a modify to size 0 from a
+new connection drew 321 with no status while the order went on working (live 2026-11-30). The
+stream yields it as `SubscriptionItem::Notice` and goes on; `wait_for_fill` looks the order up and
+returns `OrderOutcome::Rejected` only when neither `open_orders` nor `completed_orders` lists it
+(a lookup cut short leaves the wait to its timeout). The stream does not end on such a rejection,
+even when TWS never created the order: a reader of the stream alone calls `find_order`.
+Code that matched `Err(Error::Notice)` on the stream for such an order matches the notice instead:
+
+```rust,ignore
+match item {
+    Err(Error::Notice(notice)) => { /* rejected: TWS created no order */ }
+    Ok(SubscriptionItem::Notice(notice)) if notice.is_order_rejection() => {
+        // may be a refused modify of an older order: settle with find_order
+    }
+    _ => {}
+}
+```
 
 ### 66. `OrderData::order_id` is removed; `completed_orders` returns `Subscription<CompletedOrder>`
 
@@ -2264,7 +2285,7 @@ the 404, so a caller lost the order's later frames on that subscription.
 // 5.x: the stream ends on the hold
 for item in &client.place_order(order_id, &contract, &order)? {
     if let Err(Error::Notice(n)) = &item {
-        if n.code == 404 { /* treated as rejected, but the order is working */ }
+        if n.code == 404 { /* the stream ends here, but the order is working */ }
     }
 }
 
