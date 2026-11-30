@@ -183,13 +183,16 @@ fn session_state_verdicts() {
     }
 }
 
+/// A route's `(unwritten, superseded)`.
+type Flags = (bool, bool);
+
 /// Each route is `(unwritten, superseded)`, oldest first.
 #[test]
 fn error_target_is_the_newest_written_route_not_superseded() {
-    const W: (bool, bool) = (false, false); // written
-    const U: (bool, bool) = (true, false); // unwritten
-    const S: (bool, bool) = (false, true); // written, superseded
-    let cases: &[(&str, &[(bool, bool)], Option<usize>)] = &[
+    const W: Flags = (false, false); // written
+    const U: Flags = (true, false); // unwritten
+    const S: Flags = (false, true); // written, superseded
+    let cases: &[(&str, &[Flags], Option<usize>)] = &[
         ("no routes", &[], None),
         ("lone written route", &[W], Some(0)),
         ("lone route still being written", &[U], Some(0)),
