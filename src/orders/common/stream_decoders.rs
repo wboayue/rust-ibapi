@@ -1,6 +1,6 @@
 use crate::messages::{IncomingMessages, ResponseMessage};
 use crate::orders::common::decoders;
-use crate::orders::{CancelOrder, Executions, OrderStatus, OrderUpdate, Orders, PlaceOrder};
+use crate::orders::{CancelOrder, CompletedOrder, Executions, OrderStatus, OrderUpdate, Orders, PlaceOrder};
 use crate::subscriptions::{DecoderContext, StreamDecoder};
 use crate::Error;
 
@@ -71,20 +71,26 @@ impl StreamDecoder<CancelOrder> for CancelOrder {
 }
 
 impl StreamDecoder<Orders> for Orders {
-    const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages] = &[
-        IncomingMessages::CompletedOrder,
-        IncomingMessages::OpenOrder,
-        IncomingMessages::OrderStatus,
-        IncomingMessages::OpenOrderEnd,
-        IncomingMessages::CompletedOrdersEnd,
-    ];
-    const END_MESSAGES: &'static [IncomingMessages] = &[IncomingMessages::OpenOrderEnd, IncomingMessages::CompletedOrdersEnd];
+    const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages] =
+        &[IncomingMessages::OpenOrder, IncomingMessages::OrderStatus, IncomingMessages::OpenOrderEnd];
+    const END_MESSAGES: &'static [IncomingMessages] = &[IncomingMessages::OpenOrderEnd];
 
     fn decode(_context: &DecoderContext, message: &ResponseMessage) -> Result<Orders, Error> {
         match message.message_type() {
-            IncomingMessages::CompletedOrder => Ok(Orders::OrderData(decoders::decode_completed_order(message)?)),
             IncomingMessages::OpenOrder => Ok(Orders::OrderData(decoders::decode_open_order(message)?)),
             IncomingMessages::OrderStatus => Ok(Orders::OrderStatus(decoders::decode_order_status(message)?)),
+            _ => Err(Error::unexpected_response(message)),
+        }
+    }
+}
+
+impl StreamDecoder<CompletedOrder> for CompletedOrder {
+    const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages] = &[IncomingMessages::CompletedOrder, IncomingMessages::CompletedOrdersEnd];
+    const END_MESSAGES: &'static [IncomingMessages] = &[IncomingMessages::CompletedOrdersEnd];
+
+    fn decode(_context: &DecoderContext, message: &ResponseMessage) -> Result<CompletedOrder, Error> {
+        match message.message_type() {
+            IncomingMessages::CompletedOrder => decoders::decode_completed_order(message),
             _ => Err(Error::unexpected_response(message)),
         }
     }

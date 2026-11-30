@@ -1,5 +1,5 @@
 use super::*;
-use crate::orders::{OrderData, OrderStatus, OrderStatusKind};
+use crate::orders::{CompletedOrder, OrderData, OrderStatus, OrderStatusKind};
 
 const BY_ID: OrderKey = OrderKey::Id {
     client_id: 7,
@@ -102,28 +102,39 @@ fn working_carries_the_last_order_and_status() {
     assert_eq!(status.map(|status| status.status), Some(OrderStatusKind::Submitted));
 }
 
+/// The completed-orders counterpart of [`order_row`], with the same fields.
+fn completed_row(client_id: i32, order_id: i32, kind: OrderStatusKind, filled: f64) -> CompletedOrder {
+    let Orders::OrderData(data) = order_row(client_id, order_id, kind, filled) else {
+        unreachable!()
+    };
+    CompletedOrder {
+        contract: data.contract,
+        order: data.order,
+        order_state: data.order_state,
+    }
+}
+
 #[test]
 fn finished_matches_client_and_order_or_perm_id() {
     use OrderStatusKind::*;
     let cases = [
-        ("match", vec![order_row(7, 13, Cancelled, 40.0)], BY_ID, Some(Cancelled)),
-        ("other client, same id", vec![order_row(8, 13, Cancelled, 0.0)], BY_ID, None),
-        ("other order", vec![order_row(7, 14, Cancelled, 0.0)], BY_ID, None),
+        ("match", vec![completed_row(7, 13, Cancelled, 40.0)], BY_ID, Some(Cancelled)),
+        ("other client, same id", vec![completed_row(8, 13, Cancelled, 0.0)], BY_ID, None),
+        ("other order", vec![completed_row(7, 14, Cancelled, 0.0)], BY_ID, None),
         (
             "perm id of another client",
-            vec![order_row(8, 13, Filled, 100.0)],
+            vec![completed_row(8, 13, Filled, 100.0)],
             OrderKey::PermId(913),
             Some(Filled),
         ),
-        ("other perm id", vec![order_row(7, 13, Filled, 100.0)], OrderKey::PermId(914), None),
+        ("other perm id", vec![completed_row(7, 13, Filled, 100.0)], OrderKey::PermId(914), None),
         (
             "last match wins",
-            vec![order_row(7, 13, Cancelled, 0.0), order_row(7, 13, Filled, 100.0)],
+            vec![completed_row(7, 13, Cancelled, 0.0), completed_row(7, 13, Filled, 100.0)],
             BY_ID,
             Some(Filled),
         ),
-        ("status rows are not records", vec![status_row(13, Filled)], BY_ID, None),
-        ("id 0 names no one order", vec![order_row(7, 0, Filled, 100.0)], ZERO_ID, None),
+        ("id 0 names no one order", vec![completed_row(7, 0, Filled, 100.0)], ZERO_ID, None),
         ("empty reply", Vec::new(), BY_ID, None),
     ];
     for (name, rows, key, expected) in cases {
@@ -140,11 +151,9 @@ fn finished_matches_client_and_order_or_perm_id() {
 
 #[test]
 fn finished_status_is_built_from_the_order() {
-    let row = order_row(7, 13, OrderStatusKind::Cancelled, 40.0);
-    let Orders::OrderData(record) = &row else { unreachable!() };
-    let record = record.clone();
+    let record = completed_row(7, 13, OrderStatusKind::Cancelled, 40.0);
 
-    let found = BY_ID.finished(vec![row]);
+    let found = BY_ID.finished(vec![record.clone()]);
 
     let expected = OrderStatus {
         order_id: 13,
@@ -171,7 +180,7 @@ fn finished_status_is_built_from_the_order() {
 /// TWS sends a filled completed order's total as `0` (#1116), so nothing remains.
 #[test]
 fn finished_status_of_a_filled_order_has_nothing_remaining() {
-    let Some(OrderLookup::Finished { status, .. }) = BY_ID.finished(vec![order_row(7, 13, OrderStatusKind::Filled, 100.0)]) else {
+    let Some(OrderLookup::Finished { status, .. }) = BY_ID.finished(vec![completed_row(7, 13, OrderStatusKind::Filled, 100.0)]) else {
         panic!("not finished");
     };
 

@@ -35,7 +35,7 @@ impl FillTracker {
     }
 
     /// Take the status built from a completed-order record
-    /// ([`OrderData::completed_order_status`](crate::orders::OrderData::completed_order_status)).
+    /// ([`CompletedOrder::status`](crate::orders::CompletedOrder::status)).
     /// Its status is final, so the status alone decides: unlike a live status,
     /// nothing remaining after a fill doesn't mean filled here, since a
     /// `totalQuantity` TWS left out decodes as `0`.

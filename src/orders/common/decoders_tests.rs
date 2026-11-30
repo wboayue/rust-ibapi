@@ -1358,3 +1358,41 @@ fn open_combo_order_re_encodes_with_its_per_leg_prices() {
     let prices: Vec<_> = resent.combo_legs.iter().map(|leg| leg.per_leg_price).collect();
     assert_eq!(prices, vec![Some(1.25), None]);
 }
+
+/// Completed-order frames as TWS sends them (`docs/wire-facts/orders.md`): `totalQuantity`
+/// is the unfilled quantity, so the decoded record's status takes it as `remaining`.
+#[test]
+fn decoded_completed_order_status_reads_total_quantity_as_remaining() {
+    use crate::testdata::builders::orders::completed_order;
+
+    for (name, kind, total, filled) in [
+        ("filled", OrderStatusKind::Filled, 0.0, 1000.0),
+        ("cancelled after a partial fill", OrderStatusKind::Cancelled, 400.0, 600.0),
+    ] {
+        let frame = completed_order()
+            .client_id(7)
+            .order_id(13)
+            .perm_id(913)
+            .status(kind.clone())
+            .total_quantity(total)
+            .filled_quantity(filled)
+            .to_proto();
+
+        let status = decode_completed_order_proto(frame).unwrap().status();
+
+        let expected = OrderStatus {
+            order_id: 13,
+            status: kind,
+            filled,
+            remaining: total,
+            average_fill_price: None,
+            perm_id: 913,
+            parent_id: 0,
+            last_fill_price: None,
+            client_id: 7,
+            why_held: String::new(),
+            market_cap_price: None,
+        };
+        assert_eq!(status, expected, "{name}");
+    }
+}

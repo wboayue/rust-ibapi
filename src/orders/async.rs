@@ -546,8 +546,9 @@ impl Client {
     ///
     /// A completed order's `total_quantity` is the quantity left unfilled, not the size
     /// ordered: `0` for a filled order. The size ordered is `total_quantity + filled_quantity`.
-    /// [`OrderData::completed_order_status`](crate::orders::OrderData::completed_order_status)
-    /// gives the record's status with `filled` and `remaining` set this way.
+    /// Each record is a [`CompletedOrder`];
+    /// [`CompletedOrder::status`](crate::orders::CompletedOrder::status) gives its status with
+    /// `filled` and `remaining` set this way.
     /// The order's id is `order.order_id`. A record can carry `0` there (seen for
     /// cancelled orders, `docs/wire-facts/orders.md#completed-order-ids-can-be-0`); match on
     /// `order.perm_id` to find one order.
@@ -565,12 +566,18 @@ impl Client {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///     let subscription = client.completed_orders(ApiOnly::Yes).await.expect("completed_orders failed");
     ///     let mut orders = subscription.filter_data();
-    ///     while let Some(order) = orders.next().await {
-    ///         println!("{order:?}");
+    ///     while let Some(completed) = orders.next().await {
+    ///         match completed {
+    ///             Ok(completed) => {
+    ///                 let status = completed.status();
+    ///                 println!("{} {}: {} filled, {} unfilled", completed.order.perm_id, status.status, status.filled, status.remaining);
+    ///             }
+    ///             Err(e) => eprintln!("error: {e}"),
+    ///         }
     ///     }
     /// }
     /// ```
-    pub async fn completed_orders(&self, api_only: ApiOnly) -> Result<Subscription<Orders>, Error> {
+    pub async fn completed_orders(&self, api_only: ApiOnly) -> Result<Subscription<crate::orders::CompletedOrder>, Error> {
         let request = encoders::encode_completed_orders(api_only)?;
 
         let internal_subscription = self.send_shared_request(OutgoingMessages::RequestCompletedOrders, request).await?;
@@ -1022,7 +1029,10 @@ impl Client {
     /// read; `None` reads without a bound. It is called again for every read,
     /// so `wait_for_fill`'s shrinking deadline bounds each one.
     async fn look_up_order(&self, key: OrderKey, within: Duration, reply_wait: impl Fn() -> Option<Duration>) -> Result<OrderLookup, Error> {
-        async fn read(mut subscription: Subscription<Orders>, wait: Option<Duration>) -> Result<Vec<Orders>, Error> {
+        async fn read<T: crate::subscriptions::StreamDecoder<T> + Send + 'static>(
+            mut subscription: Subscription<T>,
+            wait: Option<Duration>,
+        ) -> Result<Vec<T>, Error> {
             match wait {
                 Some(wait) => subscription.collect_to_end_within(wait).await,
                 None => subscription.collect_to_end().await,

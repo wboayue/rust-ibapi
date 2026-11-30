@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crate::builder::ValidationError;
 use crate::client::ids::OrderId;
-use crate::orders::{OrderLookup, Orders};
+use crate::orders::{CompletedOrder, OrderLookup, Orders};
 use crate::Error;
 
 /// How often a lookup reads completed orders again while neither reply lists
@@ -91,14 +91,13 @@ impl OrderKey {
 
     /// [`OrderLookup::Finished`] when a completed-orders reply lists the
     /// order; the last match wins.
-    pub(crate) fn finished(&self, rows: Vec<Orders>) -> Option<OrderLookup> {
-        rows.into_iter().rev().find_map(|row| match row {
-            Orders::OrderData(order) if self.matches(order.order.client_id, order.order.order_id, order.order.perm_id) => {
-                let status = order.completed_order_status();
-                Some(OrderLookup::Finished { order, status })
-            }
-            _ => None,
-        })
+    pub(crate) fn finished(&self, rows: Vec<CompletedOrder>) -> Option<OrderLookup> {
+        let order = rows
+            .into_iter()
+            .rev()
+            .find(|row| self.matches(row.order.client_id, row.order.order_id, row.order.perm_id))?;
+        let status = order.status();
+        Some(OrderLookup::Finished { order, status })
     }
 
     /// Whether a row is this order, the one rule for open and completed rows.

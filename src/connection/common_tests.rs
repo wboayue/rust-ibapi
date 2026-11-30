@@ -686,7 +686,7 @@ fn startup_message_message_type_typed_variants() {
         IncomingMessages::CommissionsAndFeesReport
     );
     assert_eq!(
-        StartupMessage::CompletedOrder(OrderData::default()).message_type(),
+        StartupMessage::CompletedOrder(crate::orders::CompletedOrder::default()).message_type(),
         IncomingMessages::CompletedOrder
     );
     assert_eq!(StartupMessage::ExecutionDataEnd.message_type(), IncomingMessages::ExecutionDataEnd);
@@ -870,7 +870,7 @@ fn dispatch_unsolicited_completed_order_typed() {
     let builder = CompletedOrderResponse::default().order_id(17);
     let message = proto_frame(IncomingMessages::CompletedOrder, &builder);
 
-    let captured: Arc<Mutex<Option<crate::orders::OrderData>>> = Arc::new(Mutex::new(None));
+    let captured: Arc<Mutex<Option<crate::orders::CompletedOrder>>> = Arc::new(Mutex::new(None));
     let captured_clone = captured.clone();
     let cb = move |msg: StartupMessage| match msg {
         StartupMessage::CompletedOrder(o) => *captured.lock().unwrap() = Some(o),

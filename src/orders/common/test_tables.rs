@@ -322,7 +322,7 @@ impl LookupExpected {
                 }
             }
             Ok(OrderLookup::Finished { order, status }) => {
-                assert_eq!(status, order.completed_order_status(), "{name}: status built from the record");
+                assert_eq!(status, order.status(), "{name}: status built from the record");
                 LookupExpected::Finished {
                     status: status.status,
                     filled: status.filled,

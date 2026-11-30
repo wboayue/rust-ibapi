@@ -1260,41 +1260,55 @@ pub struct OrderData {
     /// The order's Contract.
     pub contract: Contract,
     /// The order. Its `order_id` is per API client: pair it with `order.client_id` to
-    /// identify an order across clients. A completed order can carry `order_id` `0`;
-    /// `order.perm_id` identifies it.
+    /// identify an order across clients.
     pub order: Order,
     /// The order's OrderState
     pub order_state: OrderState,
 }
 
-impl OrderData {
-    /// The [`OrderStatus`] of a completed-order record, as `completed_orders` returns it.
+/// A completed (terminal-state) order, as [`completed_orders`](crate::Client::completed_orders)
+/// returns it.
+///
+/// It has the fields of an [`OrderData`], but TWS fills them differently, so it is its own
+/// type. `order.total_quantity` is the quantity left unfilled, not the size ordered: `0` once
+/// filled. The size ordered is `total_quantity + filled_quantity`. `order.order_id` can be
+/// `0`; `order.perm_id` identifies the order.
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CompletedOrder {
+    /// The order's Contract.
+    pub contract: Contract,
+    /// The order. Its `total_quantity` is the quantity left unfilled.
+    pub order: Order,
+    /// The order's final OrderState.
+    pub order_state: OrderState,
+}
+
+impl CompletedOrder {
+    /// The order's [`OrderStatus`], with `filled` and `remaining` set from the record.
     ///
-    /// A completed order's `order.total_quantity` is the quantity left unfilled, not the
-    /// size ordered, so it is `remaining` as is: `0` once filled, `400` for a 1000-share
-    /// order cancelled after 600 filled. The size ordered is `filled + remaining`. The
-    /// record has no fill prices, so `average_fill_price` and `last_fill_price` are
-    /// `None`. Use it on completed records only: an open order's status arrives as its
-    /// own [`Orders::OrderStatus`].
+    /// `remaining` is `order.total_quantity` as is: `0` once filled, `400` for a 1000-share
+    /// order cancelled after 600 filled. The record has no fill prices, so
+    /// `average_fill_price` and `last_fill_price` are `None`.
     ///
     /// # Examples
     ///
     /// ```
-    /// use ibapi::orders::{Order, OrderData, OrderState, OrderStatusKind};
+    /// use ibapi::orders::{CompletedOrder, Order, OrderState, OrderStatusKind};
     ///
     /// // 1000 shares ordered, cancelled after 600 filled.
-    /// let data = OrderData {
+    /// let completed = CompletedOrder {
     ///     order: Order { total_quantity: 400.0, filled_quantity: 600.0, ..Default::default() },
     ///     order_state: OrderState { status: OrderStatusKind::Cancelled, ..Default::default() },
     ///     ..Default::default()
     /// };
     ///
-    /// let status = data.completed_order_status();
+    /// let status = completed.status();
     /// assert_eq!(status.status, OrderStatusKind::Cancelled);
     /// assert_eq!((status.filled, status.remaining), (600.0, 400.0));
     /// assert_eq!(status.filled + status.remaining, 1000.0);
     /// ```
-    pub fn completed_order_status(&self) -> OrderStatus {
+    pub fn status(&self) -> OrderStatus {
         let order = &self.order;
         OrderStatus {
             order_id: order.order_id,
@@ -1804,7 +1818,7 @@ pub enum OrderLookup {
         status: Option<OrderStatus>,
     },
     /// Completed orders list the order. `status` is
-    /// [`order.completed_order_status()`](OrderData::completed_order_status):
+    /// [`order.status()`](CompletedOrder::status):
     /// its `status` is [`Filled`](OrderStatusKind::Filled) for a filled order
     /// and [`Cancelled`](OrderStatusKind::Cancelled) for one cancelled or
     /// rejected (a rejection with error 201 is listed as `Cancelled`, filled
@@ -1813,7 +1827,7 @@ pub enum OrderLookup {
     /// or `"Rejected by System:"` followed by the rejection text.
     Finished {
         /// The completed-order record.
-        order: OrderData,
+        order: CompletedOrder,
         /// The order's final status, built from `order`.
         status: OrderStatus,
     },
@@ -1829,12 +1843,13 @@ pub enum CancelOrder {
     OrderStatus(OrderStatus),
 }
 
-/// Enumerates possible results from querying an [Order].
+/// A row of an open-orders reply, from `open_orders`, `all_open_orders` or
+/// `auto_open_orders`. Completed orders are [`CompletedOrder`]s.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum Orders {
-    /// Detailed order data.
+    /// An open order.
     OrderData(OrderData),
     /// Order status update.
     OrderStatus(OrderStatus),
