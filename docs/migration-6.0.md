@@ -2147,7 +2147,7 @@ order; for an order from an earlier connection, which has no status on this one,
 A refused cancel or modify that arrives before any status for the order no longer starts an
 `order_status_stream`, so `wait_for_fill` does not report it as `OrderOutcome::Rejected`.
 
-### 67. `OrderData::order_id` is removed; `completed_orders` returns `Subscription<CompletedOrder>`
+### 66. `OrderData::order_id` is removed; `completed_orders` returns `Subscription<CompletedOrder>`
 
 `OrderData::order_id` duplicated `order.order_id`. For an open order both held the same id; for a
 completed order it was always `-1`, because the `CompletedOrder` message has no top-level id and
