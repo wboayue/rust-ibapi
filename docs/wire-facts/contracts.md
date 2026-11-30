@@ -133,9 +133,29 @@ STK LSE, VOD OPT ICEEU Dec 2026 100 C, Z FUT 202612):
   returned bars. A delayed market-data request accepted it with strike `4.5`.
 - IB's documentation says the magnifier is not used for futures-option strikes from TWS 972.
   That holds only for the strike in contract details.
-- **Not probed:** orders and executions (no orders placed), HKD and JPY products with a
-  magnifier above 1 (none found), real-time market data (no CME or LSE subscription; values
-  are delayed-frozen).
+- **Not probed:** orders and executions for products other than VOD on LSE (see below), HKD and
+  JPY products with a magnifier above 1 (none found), real-time market data (no CME or LSE
+  subscription; values are delayed-frozen).
+
+*Live 2026-11-30 12:44 UTC (Monday; LSE open), paper TWS, server 223; VOD on LSE in GBP
+(conid 140148322): contract details, market rules, a delayed quote, a resting BUY 1 LMT 52.4, then
+BUY 1 and SELL 1 at market.*
+
+- `priceMagnifier` 100, `minTick` `1e-06`, market rules 1918 (six exchanges) and 3060, time zone
+  `GB-Eire`. Rule 1918 bands run from `0` (`1e-06`) through `50` (`0.02`), `100` (`0.05`), `200`
+  (`0.1`) and `500` (`0.2`).
+- Delayed quote: bid 104.8, ask 104.9, last 105.175. The limit 52.4 was accepted and echoed as
+  52.4 (`PreSubmitted`).
+- BUY 1 at market: `Bought 1 @ 105.2` on `LSE`, status `Filled` with average price 105.2. The
+  SELL filled `Sold 1 @ 105.15`, average 105.15, `Execution.time` `20261130 12:45:00 GB-Eire`.
+- So order limit prices, execution prices and average fill prices were in the same units as the
+  quote, about 105: the wire applied no magnifier, and these are the units the table above calls
+  sub-unit. `minTick` is the smallest increment of the rule's table, not the tick at the current
+  price.
+- This run does not show the unit of the rule's edges and increments: at about 105 both readings
+  (pounds, edge `1` and increment `0.0005`; pence, edge `100` and increment `0.05`) give 0.05
+  pence. The Diageo prices recorded in #1342 sit on a grid that only the pounds reading gives.
+- **Not probed:** an LSE order with a price off the rule's grid; other LSE stocks.
 
 ### Option chain `exchange` is a futures-options filter
 

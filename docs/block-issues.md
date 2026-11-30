@@ -82,9 +82,12 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
 ### Cancel from a new connection an order filled on an earlier one (TWS and Gateway), and on Gateway one cancelled on an earlier one
 
 - **Rows:** cancel replies: 10147 is `NotFound`, not "never created".
-- **Run on paper TWS and IB Gateway:** fill 20,000 EUR.USD, flatten it, reconnect with the same
-  client id, and cancel the filled order: 10148 "state: Filled" or 10147? On IB Gateway, also
-  cancel a cancelled order from a new connection; on TWS that drew 10148
+- **Settled on paper TWS (2026-11-30):** a filled EUR.USD or MES order cancelled from a new
+  connection drew 10148 "state: Filled", and another client id drew 10147 for a working and for
+  a filled order
   ([cancel from a new connection](wire-facts/orders.md#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one)).
-  Also cancel a working order from another client id: 10147, as for a held order?
-- **When:** needs FX open.
+- **Still open, IB Gateway only:** fill 20,000 EUR.USD, flatten it, reconnect with the same
+  client id, and cancel the filled order: 10148 "state: Filled" or 10147? Also cancel a cancelled
+  order from a new connection (on TWS that drew 10148), and a working order from another client
+  id (on TWS 10147, as for a held order).
+- **When:** needs FX open and an IB Gateway.
