@@ -86,7 +86,10 @@ impl Client {
     /// `order_update_stream` again; while one is held, a second call
     /// returns [`Error::AlreadySubscribed`].
     /// After a reconnect, the existing subscription is still live. In both
-    /// cases, rebuild state from snapshots:
+    /// cases, rebuild state from snapshots. During an internet outage, wait
+    /// for the 1102 first: TWS holds the open-orders and executions replies
+    /// until its data farms return, and completed orders come back empty
+    /// (`docs/wire-facts/orders.md#order-and-execution-lists-during-an-internet-cut`).
     ///
     /// 1. [`Self::open_orders`]: this client's open orders and their statuses.
     ///    Not [`Self::all_open_orders`]: it also lists other clients' orders,
@@ -94,8 +97,7 @@ impl Client {
     ///    id it lists, so the client's own counter falls behind and its next
     ///    order is refused with 103 (duplicate order id).
     /// 2. [`Self::completed_orders`]`(ApiOnly::No)`: orders that filled or were
-    ///    cancelled during the gap. Not during an internet outage (after a 1100
-    ///    and before the 1102): TWS then answers with no records.
+    ///    cancelled during the gap.
     /// 3. [`Self::executions`] with a default [`ExecutionFilter`]: fills and
     ///    their commissions. The default covers the current day only; set
     ///    `last_n_days` when the gap may span midnight, as the daily gateway
@@ -656,9 +658,12 @@ impl Client {
     /// cancelled orders, `docs/wire-facts/orders.md#completed-order-ids-can-be-0`); match on
     /// `order.perm_id` to find one order.
     ///
-    /// During an internet outage, from TWS's 1100 until its first data farm reports OK again,
-    /// TWS answers at once with no records (live: 2026-11-30, TWS 223). An empty reply then does
-    /// not mean no order finished; ask again after the 1102.
+    /// During an internet outage, from TWS's 1100 until its first data farm reports OK again
+    /// (2104 or 2106 on [`notice_stream`](Self::notice_stream)), TWS answers promptly with no
+    /// records. An empty reply then does not mean no order finished; ask again after the 1102.
+    /// Two probe runs also returned empty or incomplete replies outside that window, so
+    /// cross-check against [`executions`](Self::executions) (live: 2026-11-30, TWS 223;
+    /// `docs/wire-facts/orders.md#order-and-execution-lists-during-an-internet-cut`).
     ///
     /// # Arguments
     /// * `api_only` - [`ApiOnly::Yes`] for only orders placed through the API, [`ApiOnly::No`] for orders submitted from TWS as well.
@@ -943,7 +948,8 @@ impl Client {
     /// its timeout.
     /// During an internet outage (after a 1100) TWS holds the open-orders
     /// reply until its data farms return, so the lookup can take the whole
-    /// `timeout` (live: 2026-11-30, TWS 223).
+    /// `timeout` (live: 2026-11-30, TWS 223;
+    /// `docs/wire-facts/orders.md#order-and-execution-lists-during-an-internet-cut`).
     ///
     /// # Errors
     ///
@@ -1083,6 +1089,9 @@ impl Client {
     /// [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout) when set;
     /// a reply cut short is an error, never `NotFound`. With client id 0, the
     /// open-orders request also binds manual TWS orders to this client.
+    /// During an internet outage (after a 1100) TWS holds the open-orders reply
+    /// until its data farms return, so the lookup ends in [`Error::Timeout`]
+    /// (see [`wait_for_fill`](Self::wait_for_fill)).
     ///
     /// Open-orders and completed-orders replies carry no request id: every live
     /// subscription of the type receives every reply. A lookup that starts while
