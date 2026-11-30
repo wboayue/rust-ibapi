@@ -1536,8 +1536,8 @@ for 12 s.*
 - 1 of 4: `PreSubmitted`, `Filled` twice, then 10148 "state: Filled" 1 ms after the last
   `Filled`, which ended the `cancel_order` subscription.
 - So a cancel that a fill overtakes may draw no reply after `Filled`, on Gateway as on TWS. A
-  normal cancel (`Cancelled`, then 202) also leaves the `cancel_order` subscription open: the
-  202 is a notice, not an end.
+  normal cancel (`Cancelled`, then 202, as the TWS entries above show) also leaves the
+  `cancel_order` subscription open: the 202 is a `SubscriptionItem::Notice`, not an end.
 
 ### `outside_rth` draws 2109 where TWS ignores it
 
@@ -1655,10 +1655,11 @@ requests returned 80 `Shortable` ticks (tick type 46).*
   Value [...] must exceed the new total Initial Margin of [...]." No 399
   "Warning:" line, 10349, or 161 came in any case.
 - **Not probed:** how a hold ends (none did in 90 s); a `Shortable` value of 1 or 1.5 (none among
-  the 80 ticks); a market order above `ShortableShares`; 404 on IB Gateway. On paper Gateway
-  (server 226, 2026-11-30 18:54 UTC) WOLF SELL 50,791 LMT and OCGN SELL 150,000 LMT, each above
-  `ShortableShares`, drew `Inactive` and 201 "Your Available Funds are in sufficient…" instead:
-  that account's funds refused the order before any locate.
+  the 80 ticks); a market order above `ShortableShares`; 404 on IB Gateway (funds refused first,
+  below).
+- *Live 2026-11-30 18:54 UTC, paper Gateway, server 226.* WOLF SELL 50,791 LMT and OCGN SELL
+  150,000 LMT, each above `ShortableShares`, drew `Inactive` and 201 "Your Available Funds are in
+  sufficient…" instead: that account's funds refused the order before any locate.
 
 ### Linked orders, a repeated id, and order id 0
 

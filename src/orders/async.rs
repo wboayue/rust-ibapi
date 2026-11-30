@@ -370,12 +370,18 @@ impl Client {
     ///
     /// A modify (this call with a working order's id) that TWS refuses leaves the order working
     /// with its earlier terms. A refusal under the order's id ends this subscription as an
-    /// [`Error::Notice`] and does not reach the order's
+    /// [`Error::Notice`] (388 for a size below the lot; live: 2026-11-30, Gateway 226). Once this
+    /// client has seen a status for the order, the refusal does not reach the order's
     /// [`order_status_stream`](Self::order_status_stream) or
-    /// [`wait_for_fill`](Self::wait_for_fill) (388 for a size below the lot; live: 2026-11-30,
-    /// Gateway 226). A fractional quantity is refused under request id 0 instead (10318, or 10242
-    /// on stocks): this subscription receives nothing, and the notice arrives only on
-    /// [`order_update_stream`](Self::order_update_stream) (10318; live: 2026-11-30, Gateway 226).
+    /// [`wait_for_fill`](Self::wait_for_fill). Before that (an order placed by an earlier
+    /// connection, with no status since), a rejection code there ends the stream and the wait
+    /// as rejected although the order keeps working.
+    ///
+    /// Some refusals come under request id 0 instead: a fractional quantity (10318 on Gateway 226,
+    /// 10242 for stocks on TWS 223) and a size below a partly filled order's filled quantity (355,
+    /// TWS 223). This subscription then receives nothing and may never end on its own; bound the
+    /// wait, and watch [`order_update_stream`](Self::order_update_stream), where the notice
+    /// arrives.
     ///
     /// # Arguments
     /// * `order_id` - ID for [`crate::orders::Order`]. Get next valid ID using [Client::next_order_id].
@@ -435,8 +441,8 @@ impl Client {
     /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem)
     /// right after a `Cancelled` status; the subscription stays open until
     /// dropped, so break once the outcome is observed. A fill can overtake the
-    /// cancel: the subscription then yields `Filled` statuses and, in 3 of 4
-    /// Gateway trials, no notice at all (live: 2026-11-30). Break on any other
+    /// cancel: the subscription then yields `Filled` statuses and may get no
+    /// notice at all (live: 2026-11-30, TWS and Gateway). Break on any other
     /// terminal status as well, or the loop waits forever.
     ///
     /// Sends an immediate cancel with default [`OrderCancel`] fields (no manual cancel
@@ -465,8 +471,8 @@ impl Client {
     ///         let notice = match item {
     ///             Ok(SubscriptionItem::Data(CancelOrder::OrderStatus(status))) => {
     ///                 println!("status: {status:?}");
-    ///                 // A Cancelled status is followed by the 202; any other terminal
-    ///                 // status (a fill that overtook the cancel) may be followed by nothing.
+    ///                 // Cancelled is followed by the 202; any other terminal status (Filled
+    ///                 // from a fill that overtook the cancel, ApiCancelled, Inactive) may not be.
     ///                 if status.status.is_terminal() && status.status != OrderStatusKind::Cancelled { break; }
     ///                 continue;
     ///             }
