@@ -438,13 +438,18 @@ impl Client {
 
     /// Cancels an open [Order].
     ///
-    /// The confirmation (TWS code 202) arrives as a non-terminal
-    /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem)
-    /// right after a `Cancelled` status; the subscription stays open until
-    /// dropped, so break once the outcome is observed. A fill can overtake the
-    /// cancel: the subscription then yields `Filled` statuses and may get no
-    /// notice at all (live: 2026-11-30, TWS and Gateway). Break on any other
-    /// terminal status as well, or the loop waits forever.
+    /// The subscription ends at the cancel's outcome (live: 2026-11-30):
+    ///
+    /// - after the 202 "Order Canceled" [`Notice`](crate::Notice) that follows
+    ///   a `Cancelled` status; [`Notice::cancel_reply`](crate::Notice::cancel_reply)
+    ///   reads it;
+    /// - after a `Filled` status, when a fill overtook the cancel (TWS often
+    ///   sends no notice then), an `ApiCancelled` status (an order TWS never
+    ///   acknowledged), or an `Inactive` one (rejected while the cancel was
+    ///   pending);
+    /// - on a refusal, 10147, 10148 or 161, as an [`Error::Notice`].
+    ///
+    /// A cancel TWS leaves in `PendingCancel` with no answer keeps it open.
     ///
     /// Sends an immediate cancel with default [`OrderCancel`] fields (no manual cancel
     /// time, operator ID or manual order indicator). To set any of them, use
@@ -461,34 +466,28 @@ impl Client {
     /// # Examples
     ///
     /// ```no_run
-    /// use ibapi::orders::{CancelOrder, OrderStatusKind};
+    /// use ibapi::orders::CancelOrder;
     /// use ibapi::prelude::*;
     ///
     /// #[tokio::main]
     /// async fn main() {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///     let mut subscription = client.cancel_order(42).await.expect("cancel failed");
+    ///     // Ends at the outcome: no break needed.
     ///     while let Some(item) = subscription.next().await {
-    ///         let notice = match item {
-    ///             Ok(SubscriptionItem::Data(CancelOrder::OrderStatus(status))) => {
-    ///                 println!("status: {status:?}");
-    ///                 // Cancelled is followed by the 202; any other terminal status (Filled
-    ///                 // from a fill that overtook the cancel, ApiCancelled, Inactive) may not be.
-    ///                 if status.status.is_terminal() && status.status != OrderStatusKind::Cancelled { break; }
-    ///                 continue;
-    ///             }
-    ///             Ok(SubscriptionItem::Gap(gap)) => { eprintln!("gap: {gap}"); continue; }
-    ///             Ok(SubscriptionItem::Notice(n)) => n,
-    ///             // 10147, 10148 and 161 end the subscription as an error.
-    ///             Err(Error::Notice(n)) => n,
-    ///             Err(e) => { eprintln!("cancel err: {e:?}"); break; }
-    ///         };
-    ///         match notice.cancel_reply() {
-    ///             Some(CancelReply::Cancelled { .. }) => { println!("cancelled"); break; }
-    ///             // A 161 alone says nothing: let a Cancelled status decide.
-    ///             Some(CancelReply::Inconclusive) => println!("161: wait for a status, or read the order lists"),
-    ///             Some(reply) => { println!("not cancelled: {reply:?}"); break; }
-    ///             None => println!("notice: {notice}"),
+    ///         match item {
+    ///             Ok(SubscriptionItem::Data(CancelOrder::OrderStatus(status))) => println!("status: {}", status.status),
+    ///             Ok(SubscriptionItem::Notice(notice)) => match notice.cancel_reply() {
+    ///                 Some(CancelReply::Cancelled { discarded }) => println!("cancelled (discarded: {discarded})"),
+    ///                 _ => println!("notice: {notice}"),
+    ///             },
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
+    ///             Err(Error::Notice(notice)) => match notice.cancel_reply() {
+    ///                 // A 161 alone says nothing: read the order lists.
+    ///                 Some(CancelReply::Inconclusive) => println!("161: read the order lists"),
+    ///                 reply => println!("not cancelled: {reply:?}"),
+    ///             },
+    ///             Err(e) => eprintln!("cancel err: {e:?}"),
     ///         }
     ///     }
     /// }

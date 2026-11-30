@@ -1535,9 +1535,8 @@ for 12 s.*
   received the three statuses, no notice, and stayed open to the end of the watch.
 - 1 of 4: `PreSubmitted`, `Filled` twice, then 10148 "state: Filled" 1 ms after the last
   `Filled`, which ended the `cancel_order` subscription.
-- So a cancel that a fill overtakes may draw no reply after `Filled`, on Gateway as on TWS. A
-  normal cancel (`Cancelled`, then 202, as the TWS entries above show) also leaves the
-  `cancel_order` subscription open: the 202 is a `SubscriptionItem::Notice`, not an end.
+- So a cancel that a fill overtakes may draw no reply after `Filled`, on Gateway as on TWS. The
+  `cancel_order` subscription ends on `Filled` for that reason.
 
 ### `outside_rth` draws 2109 where TWS ignores it
 

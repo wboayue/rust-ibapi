@@ -2222,3 +2222,29 @@ client.submit_order(0, &contract, &order)?;
 // 6.0: the call fails, nothing is sent
 assert!(matches!(client.submit_order(0, &contract, &order), Err(Error::Validation(_))));
 ```
+
+### 68. `cancel_order` ends at the cancel's outcome
+
+The `cancel_order` and `cancel_order_with` subscriptions (sync and async) used to stay open until
+dropped, so a loop over one had to break on its own. It now ends at the cancel's outcome: after
+the 202 notice that follows a `Cancelled` status, after a `Filled`, `ApiCancelled` or `Inactive`
+status, or on a 10147, 10148 or 161 error, as before.
+
+A loop that broke only on notices never ended when a fill overtook the cancel: TWS then sends
+`Filled` and, in 3 of 4 paper Gateway trials, no notice (live 2026-11-30). A loop that breaks on
+the 202 or a terminal status works unchanged. Code that read later statuses from the cancel
+subscription stops at the outcome; use `order_status_stream` or `order_update_stream` for those.
+
+```rust,ignore
+// 5.x: never ends after a Filled with no notice
+for item in &client.cancel_order(order_id)? {
+    if let Ok(SubscriptionItem::Notice(n)) = &item {
+        if n.code == 202 { break; }
+    }
+}
+
+// 6.0: ends on its own
+for item in &client.cancel_order(order_id)? {
+    println!("{item:?}");
+}
+```

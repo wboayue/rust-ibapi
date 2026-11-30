@@ -1,6 +1,6 @@
-use crate::messages::{IncomingMessages, ResponseMessage};
+use crate::messages::{IncomingMessages, Notice, ResponseMessage, ORDER_CANCELLED_CODE};
 use crate::orders::common::decoders;
-use crate::orders::{CancelOrder, CompletedOrder, Executions, OrderStatus, OrderUpdate, Orders, PlaceOrder};
+use crate::orders::{CancelOrder, CompletedOrder, Executions, OrderStatus, OrderStatusKind, OrderUpdate, Orders, PlaceOrder};
 use crate::subscriptions::{DecoderContext, StreamDecoder};
 use crate::Error;
 
@@ -67,6 +67,26 @@ impl StreamDecoder<CancelOrder> for CancelOrder {
             IncomingMessages::OrderStatus => Ok(CancelOrder::OrderStatus(decoders::decode_order_status(message)?)),
             _ => Err(Error::unexpected_response(message)),
         }
+    }
+
+    /// A terminal status other than `Cancelled` is the cancel's last frame: a
+    /// fill that overtook the cancel (`Filled`, then often no notice), an order
+    /// TWS never acknowledged (`ApiCancelled`, no 202), or one TWS rejected
+    /// while the cancel was pending (`Inactive`, no `Cancelled` or 202). Live:
+    /// `docs/wire-facts/orders.md#a-fill-overtakes-a-cancel`.
+    fn ends_request(&self) -> bool {
+        let CancelOrder::OrderStatus(status) = self;
+        matches!(
+            status.status,
+            OrderStatusKind::Filled | OrderStatusKind::ApiCancelled | OrderStatusKind::Inactive
+        )
+    }
+
+    /// The 202 that follows a `Cancelled` status within a millisecond ends the
+    /// cancel, so its reason (a discard) still reaches the caller. Live:
+    /// `docs/wire-facts/orders.md#202-follows-its-own-connections-cancelled`.
+    fn notice_ends_request(notice: &Notice) -> bool {
+        notice.code == ORDER_CANCELLED_CODE
     }
 }
 

@@ -208,34 +208,32 @@ async fn cancel_order() {
 }
 
 #[tokio::test]
-async fn cancel_order_delivers_202_as_non_terminal_notice() {
-    // The cancellation confirmation (202) must arrive as a Notice and leave
-    // the stream open: the OrderStatus frame queued behind it still arrives.
+async fn cancel_order_ends_on_the_202_after_cancelled() {
+    // TWS sends Cancelled, then the 202 (live: 2026-11-30). The 202 arrives as
+    // a Notice, so its reason reaches the caller.
     let order_id = 1;
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
-        proto_error_response(order_id, crate::messages::ORDER_CANCELLED_CODE, "Order Canceled - reason:"),
         proto_response(
             IncomingMessages::OrderStatus,
             order_status().order_id(order_id).status(OrderStatusKind::Cancelled).encode_proto(),
         ),
+        proto_error_response(order_id, crate::messages::ORDER_CANCELLED_CODE, "Order Canceled - reason:"),
     ]));
 
     let client = Client::stubbed(message_bus, server_versions::SIZE_RULES);
     let mut subscription = client.cancel_order(order_id).await.expect("cancel_order failed");
 
     match subscription.next().await {
-        Some(Ok(SubscriptionItem::Notice(notice))) => {
-            assert!(notice.is_cancellation(), "expected cancellation notice, got {notice:?}");
-        }
-        other => panic!("expected non-terminal cancellation Notice, got {other:?}"),
+        Some(Ok(SubscriptionItem::Data(CancelOrder::OrderStatus(status)))) => assert_eq!(status.status, OrderStatusKind::Cancelled),
+        other => panic!("expected the Cancelled status, got {other:?}"),
     }
-
     match subscription.next().await {
-        Some(Ok(SubscriptionItem::Data(CancelOrder::OrderStatus(status)))) => {
-            assert_eq!(status.status, OrderStatusKind::Cancelled);
-        }
-        other => panic!("expected OrderStatus after the 202 notice, got {other:?}"),
+        Some(Ok(SubscriptionItem::Notice(notice))) => assert!(notice.is_cancellation(), "expected the 202, got {notice:?}"),
+        other => panic!("expected the 202 notice, got {other:?}"),
     }
+    // That the stream then ends is asserted through the dispatcher in
+    // `transport::*::tests::cancel_order_subscription_ends_at_the_outcome`:
+    // this stub ends once its responses run out, whatever the rule.
 }
 
 #[tokio::test]
