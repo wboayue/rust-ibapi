@@ -2114,5 +2114,5 @@ The compiler reports a bare integer. What it does not catch:
   `Some(n)` with `n < 1`. TWS answers 0 and counts below -1 with error 162 "Invalid response size
   limit". It returns 50 rows for `-1`, but `Some(-1)` is rejected too, since `None` now means
   "unset".
-- JSON written by 5.x has `"number_of_rows": -1` by default. It deserializes as `Some(-1)`, which
-  the client then rejects. Rewrite it as `null` or a count.
+- JSON written by 5.x has `"number_of_rows": -1` by default. It deserializes as `None`, so a
+  stored scan still gets TWS's maximum. Only `Some(-1)` built in code is rejected.

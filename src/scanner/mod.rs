@@ -4,7 +4,7 @@
 //! allowing users to scan for stocks and other instruments based on
 //! various criteria and filters.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::contracts::TagValue;
 
@@ -53,7 +53,9 @@ pub struct ScannerSubscription {
     /// `scanner_subscription` rejects `Some(n)` with `n < 1` with
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField): TWS answers
     /// 0 and counts below -1 with error 162, and `Some(-1)`, the 5.x "unset" value, is `None` now
-    /// (`docs/wire-facts/scanner.md#scanner-row-count`).
+    /// (`docs/wire-facts/scanner.md#scanner-row-count`). Deserializing reads `-1`, the default in
+    /// JSON written by 5.x, as `None`.
+    #[serde(default, deserialize_with = "deserialize_row_count")]
     pub number_of_rows: Option<i32>,
     /// The instrument's type for the scan. I.e. STK, FUT.HK, etc. Required: TWS rejects a scan
     /// without one with error 162, so `scanner_subscription` rejects a blank one with
@@ -110,6 +112,12 @@ pub struct ScannerSubscription {
     /// are the filter codes in the `Client::scanner_parameters` XML. Optional when deserializing.
     #[serde(default)]
     pub filter_options: Vec<TagValue>,
+}
+
+/// Reads `number_of_rows`, mapping `-1`, the 5.x "unset" value, to `None` so JSON written by 5.x
+/// still requests TWS's maximum instead of failing `scanner_subscription`'s check.
+fn deserialize_row_count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i32>, D::Error> {
+    Ok(Option::<i32>::deserialize(deserializer)?.filter(|&rows| rows != -1))
 }
 
 impl ScannerSubscription {
