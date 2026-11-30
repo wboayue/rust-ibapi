@@ -1469,10 +1469,13 @@ impl_wire_enum!(OrderOpenClose, fallback Unknown);
 /// [`order_update_stream`](crate::Client::order_update_stream)); index
 /// commissions by `execution_id` rather than by position in the stream.
 ///
-/// A combo (`BAG`) fill is one combo-level execution and then one per leg, and only the
-/// leg executions get a report, live or in `executions`. A table that waits for one report
-/// per execution never sees one for the combo-level entry (live: paper TWS, server 223, ES,
-/// MES and AAPL combos; `docs/wire-facts/orders.md#combo-bag-executions-and-commissions`).
+/// A combo fill is one combo-level execution and then one per leg, and only the leg
+/// executions get a report, live or in the [`executions`](crate::Client::executions) replay.
+/// Code that joins every execution to a report never finds one for the combo-level
+/// execution. Recognize it by [`ExecutionData::contract`]'s `security_type` being
+/// [`SecurityType::Spread`](crate::contracts::SecurityType::Spread) (wire `BAG`), and don't
+/// wait on a report for it. Evidence: `docs/wire-facts/orders.md`, sections "Combo (BAG)
+/// executions and commissions" and "Combo (BAG) executions on an MES calendar spread".
 ///
 /// # Examples
 ///
@@ -1584,10 +1587,12 @@ impl_wire_code!(OptionExerciseType {
 
 /// Describes an order's execution.
 ///
-/// A combo (`BAG`) fill arrives as one execution for the combo (net price, combo quantity,
-/// no [`CommissionAndFeesReport`]) and then one per leg. All of them share
+/// A combo fill arrives as one execution for the combo (net price, combo quantity, no
+/// [`CommissionAndFeesReport`]) and then one per leg. All of them share
 /// [`perm_id`](Execution::perm_id) and the first two dot-separated fields of
-/// [`execution_id`](Execution::execution_id); see
+/// [`execution_id`](Execution::execution_id). `Execution` alone can't tell them apart: the
+/// combo-level one has [`ExecutionData::contract`] of security type
+/// [`SecurityType::Spread`](crate::contracts::SecurityType::Spread) (wire `BAG`); see
 /// `docs/wire-facts/orders.md#combo-bag-executions-and-commissions`.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, Default)]
