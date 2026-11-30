@@ -18,7 +18,7 @@ use tokio::sync::{broadcast, Mutex};
 
 use crate::accounts::types::AccountId;
 use crate::messages::{shared_channel_configuration, IncomingMessages, OutgoingMessages, ResponseMessage};
-use crate::transport::common::{read_lock, write_lock, LeaseRef};
+use crate::transport::common::{error_target, read_lock, write_lock, LeaseRef};
 use crate::transport::{Admit, BoundState, BufferBound, RoutedItem, SharedCounts, SharedTicket};
 use crate::Error;
 
@@ -31,6 +31,16 @@ pub(super) struct Route {
     pub(super) sender: BroadcastSender,
     pub(super) lease: LeaseRef,
     bound: Option<RouteBound>,
+    /// Its request is not written yet, so no error frame on the key can answer
+    /// it: errors go to the newest written route instead. Set only by
+    /// [`Route::unwritten`]; [`SenderHash::mark_written`] clears it.
+    unwritten: bool,
+    /// Another route was registered under this route's key after it and its
+    /// request was written, so an error frame on the key may answer that later
+    /// request: it reaches this route as
+    /// [`RoutedItem::for_earlier_subscription`], also once the later route is
+    /// gone. Only order ids hold several routes, so only their routes get it.
+    superseded: bool,
 }
 
 #[derive(Debug)]
@@ -52,7 +62,19 @@ impl RouteBound {
 
 impl Route {
     pub(super) fn unbounded(sender: BroadcastSender, lease: LeaseRef) -> Self {
-        Self { sender, lease, bound: None }
+        Self {
+            sender,
+            lease,
+            bound: None,
+            unwritten: false,
+            superseded: false,
+        }
+    }
+
+    /// This route, waiting for its request to be written; see
+    /// [`SenderHash::mark_written`].
+    pub(super) fn unwritten(self) -> Self {
+        Self { unwritten: true, ..self }
     }
 
     /// A bounded route's channel has one slot more than `bound.limit`, for the
@@ -69,6 +91,8 @@ impl Route {
             sender,
             lease,
             bound: Some(bound),
+            unwritten: false,
+            superseded: false,
         }
     }
 
@@ -108,10 +132,12 @@ impl Route {
     }
 }
 
-/// Routes keyed by request id, order id, or execution id.
+/// Routes keyed by request id, order id, or execution id. A key can hold
+/// several routes: every subscription opened on one order id (`place_order`,
+/// a modify, `cancel_order`) receives that order's frames.
 #[derive(Debug)]
 pub(super) struct SenderHash<K> {
-    routes: RwLock<HashMap<K, Route>>,
+    routes: RwLock<HashMap<K, Vec<Route>>>,
 }
 
 impl<K: Hash + Eq + Display + Debug> SenderHash<K> {
@@ -121,33 +147,57 @@ impl<K: Hash + Eq + Display + Debug> SenderHash<K> {
         }
     }
 
-    fn read(&self) -> RwLockReadGuard<'_, HashMap<K, Route>> {
+    fn read(&self) -> RwLockReadGuard<'_, HashMap<K, Vec<Route>>> {
         read_lock(&self.routes)
     }
 
-    fn write(&self) -> RwLockWriteGuard<'_, HashMap<K, Route>> {
+    fn write(&self) -> RwLockWriteGuard<'_, HashMap<K, Vec<Route>>> {
         write_lock(&self.routes)
     }
 
-    /// Registers `route` under `id`, replacing any earlier registration.
+    /// Registers `route` under `id` beside the routes already there. A route
+    /// with the same lease is replaced, so one subscription never holds two
+    /// routes under a key and never receives a frame twice.
     pub(super) fn insert(&self, id: K, route: Route) {
-        self.write().insert(id, route);
+        let mut routes = self.write();
+        let registered = routes.entry(id).or_default();
+        registered.retain(|other| !other.lease.is(&route.lease));
+        registered.push(route);
     }
 
-    /// Run `f` on `id`'s route while holding the read lock, so no removal can
-    /// land between the lookup and `f`.
+    /// Record that the request of `id`'s route holding `lease` is written: it
+    /// becomes the error target on `id`, and the routes registered before it
+    /// are superseded for good. Until then, errors on `id` go to the newest
+    /// written route, since none can answer a request not yet sent. A request
+    /// whose write fails is never marked, so the earlier routes stay as they were.
+    pub(super) fn mark_written(&self, id: &K, lease: &LeaseRef) {
+        let mut routes = self.write();
+        let Some(registered) = routes.get_mut(id) else {
+            return;
+        };
+        let Some(position) = registered.iter().position(|route| route.lease.is(lease)) else {
+            return;
+        };
+        registered[position].unwritten = false;
+        for route in &mut registered[..position] {
+            route.superseded = true;
+        }
+    }
+
+    /// Run `f` on the newest of `id`'s routes while holding the read lock, so
+    /// no removal can land between the lookup and `f`.
     #[cfg(test)]
     pub(super) fn with_route<R>(&self, id: &K, f: impl FnOnce(&Route) -> R) -> Option<R> {
-        self.read().get(id).map(f)
+        self.read().get(id).and_then(|routes| routes.last()).map(f)
     }
 
-    /// Deliver `item` to `id`'s route; hands it back when nothing is
+    /// Deliver `item` to each of `id`'s routes; hands it back when nothing is
     /// registered under `id`.
     pub(super) fn deliver(&self, id: &K, item: RoutedItem) -> Result<(), RoutedItem> {
         self.deliver_then(id, item, |_| {})
     }
 
-    /// Deliver `item` to `id`'s route, then alias that route under `alias`
+    /// Deliver `item` to each of `id`'s routes, then alias each under `alias`
     /// in `aliases` while still holding `id`'s read lock, so a concurrent
     /// clear can't land between the delivery and the alias. Lock order:
     /// `self` (read), then `aliases` (write); nothing takes them the other
@@ -166,15 +216,25 @@ impl<K: Hash + Eq + Display + Debug> SenderHash<K> {
         })
     }
 
-    /// Deliver `item` to `id`'s route and run `then` on it, both under the
-    /// read lock.
-    fn deliver_then(&self, id: &K, item: RoutedItem, then: impl FnOnce(&Route)) -> Result<(), RoutedItem> {
+    /// Deliver `item` to each of `id`'s routes and run `then` on each, all
+    /// under the read lock. The target route, the newest one written and not
+    /// superseded, receives `item` as is; every other route receives
+    /// [`RoutedItem::for_earlier_subscription`].
+    fn deliver_then(&self, id: &K, item: RoutedItem, then: impl Fn(&Route)) -> Result<(), RoutedItem> {
         let routes = self.read();
-        let Some(route) = routes.get(id) else {
+        let Some(registered) = routes.get(id).filter(|registered| !registered.is_empty()) else {
             return Err(item);
         };
-        route.deliver(id, item);
-        then(route);
+        let target = error_target(registered, |route| (route.unwritten, route.superseded));
+        for (index, route) in registered.iter().enumerate() {
+            let item = if Some(index) == target {
+                item.clone()
+            } else {
+                item.for_earlier_subscription()
+            };
+            route.deliver(id, item);
+            then(route);
+        }
         Ok(())
     }
 
@@ -184,25 +244,29 @@ impl<K: Hash + Eq + Display + Debug> SenderHash<K> {
         self.read().contains_key(id)
     }
 
-    /// Remove `id`'s registration if it matches `pred`; returns whether it
-    /// was removed.
-    fn remove_if(&self, id: K, pred: impl FnOnce(&Route) -> bool) -> bool {
-        match self.write().entry(id) {
-            Entry::Occupied(route) if pred(route.get()) => {
-                route.remove();
-                true
-            }
-            _ => false,
+    /// Remove `id`'s routes that match `pred`, and `id` once none is left;
+    /// returns whether any was removed.
+    fn remove_if(&self, id: K, pred: impl Fn(&Route) -> bool) -> bool {
+        let mut routes = self.write();
+        let Entry::Occupied(mut registered) = routes.entry(id) else {
+            return false;
+        };
+        let before = registered.get().len();
+        registered.get_mut().retain(|route| !pred(route));
+        let removed = registered.get().len() < before;
+        if registered.get().is_empty() {
+            registered.remove();
         }
+        removed
     }
 
-    /// Remove `id`'s registration only if it holds `lease`, so a newer
-    /// registration under the same id survives.
+    /// Remove `id`'s route that holds `lease`, so another registration under
+    /// the same id survives.
     pub(super) fn remove_if_same(&self, id: K, lease: &LeaseRef) {
         self.remove_if(id, |route| route.lease.is(lease));
     }
 
-    /// Remove `id`'s registration only if it holds `lease` and that lease is
+    /// Remove `id`'s route that holds `lease`, only if that lease is
     /// dead — every subscription and clone holding it is gone. A stale drop
     /// signal that finds a replacement under the same key, or a clone's drop
     /// while others live, is a no-op; the last holder's signal performs the
@@ -222,9 +286,14 @@ impl<K: Hash + Eq + Display + Debug> SenderHash<K> {
             return;
         }
         let mut routes = self.write();
-        let before = routes.len();
-        routes.retain(|_, route| route.lease.is_live());
-        debug!("pruned {} dead routes", before - routes.len());
+        let mut pruned = 0;
+        routes.retain(|_, registered| {
+            let before = registered.len();
+            registered.retain(|route| route.lease.is_live());
+            pruned += before - registered.len();
+            !registered.is_empty()
+        });
+        debug!("pruned {pruned} dead routes");
     }
 
     /// Send `item()` to every route, then clear them all, under one write lock
@@ -232,7 +301,7 @@ impl<K: Hash + Eq + Display + Debug> SenderHash<K> {
     /// bounded route is skipped: its stream already ended.
     pub(super) fn fail_all(&self, item: impl Fn() -> RoutedItem) {
         let mut routes = self.write();
-        for route in routes.values().filter(|route| !route.closed()) {
+        for route in routes.values().flatten().filter(|route| !route.closed()) {
             let _ = route.sender.send(item());
         }
         routes.clear();

@@ -1284,6 +1284,40 @@ an `order_status_stream` and a `wait_for_fill` opened before the modify, and `or
   subscription received no notice, and the order stayed `Submitted` with quantity 1.
 - **Not probed:** 10242 and 355 under id 0 on Gateway.
 
+*Live 2026-11-24 04:25-04:36 ET (off-hours) and 16:14-16:21 UTC (US regular hours), paper TWS,
+server 223; EUR.USD BUY 20,000 LMT 0.95 (`Submitted`), then MSFT BUY LMT at or above the ask,
+modified after its first partial fill; #1282.*
+
+- Accepted: limit 0.95 -> 0.96, quantity 20,000 -> 25,000, and `DAY` -> `GTC`, each answered
+  with OpenOrder and OrderStatus `Submitted` with the new terms and the same perm id.
+- An order type change LMT -> STP drew 329 "Order modify failed. Cannot change to the new order
+  type.STP" on the order id, and the order kept working.
+- A modify sent before TWS acknowledged the order (one run took 7 s to send the first OpenOrder)
+  drew 103 "Duplicate order id".
+- A held order (`transmit` false) modified with a new price drew no frames; the modify that set
+  `transmit` released it with the newest price.
+- Partly filled MSFT order:
+
+  | Modify sent                                    | Reply                                                                       |
+  | ---------------------------------------------- | --------------------------------------------------------------------------- |
+  | limit to 480 (below the market), filled 100    | OpenOrder with the new price, status `PendingSubmit`, then `Submitted`      |
+  | quantity 2000 -> filled + 100                  | OpenOrder and OrderStatus `PreSubmitted`, then `Submitted`, `remaining` 100 |
+  | quantity below the filled quantity             | 355 "Order size does not conform to market rule." under order id 0          |
+  | quantity equal to the filled quantity          | 434 "The order size cannot be zero." on the order id                        |
+  | limit change while the order was still filling | fills at the old price, status `PendingSubmit`; once `Filled`, 201          |
+
+  - The quantity is the order's total, filled shares included: after 2000 -> 299 with 199
+    filled, the cancel reported `filled` 199 and `remaining` 100.
+  - Modify overtaken by fills: the OpenOrder that answered the modify echoed the new price with
+    status `PendingSubmit` while seven more fills at the old price completed the order; after
+    `Filled` came 201 "Order rejected - reason:Order is already filled" on the order id, and
+    further modifies drew 104.
+- **Subscriptions** (on the build with #1282): a refused modify's 201, 104 or 434 ended the
+  modify's own `place_order` subscription and reached the earlier `place_order` subscription as a
+  notice; that one kept receiving the order's frames. The 355 under id 0 reached neither, only
+  `order_update_stream`.
+- **Not probed:** a modify of a partly filled order's limit back into the market; IB Gateway.
+
 ### Refused modifies from a new connection
 
 *Live 2026-11-30 14:00-14:02 ET (RTH), paper Gateway, server 226; client 7743, AAPL; #1398. Two

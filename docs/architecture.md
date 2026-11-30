@@ -85,7 +85,12 @@ sequenceDiagram
 
 1. **Requests with IDs**: MessageBus creates dedicated channels for responses
 2. **Requests without IDs**: MessageBus uses shared channels for responses
-3. **Order-based requests**: Special handling for order tracking
+3. **Order-based requests**: Routed by order id. Every subscription opened on an order id
+   (`place_order`, a modify, `cancel_order`) receives each of that order's frames once and yields
+   the types its decoder declares, so a cancel or modify takes nothing from the subscription
+   that placed the order. A TWS error on the order id ends only the newest subscription whose
+   request was written; the others receive it as a notice and keep receiving the order's
+   updates.
 
 ## Module Structure
 

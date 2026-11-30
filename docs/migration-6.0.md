@@ -2296,3 +2296,44 @@ for item in &client.place_order(order_id, &contract, &order)? {
     }
 }
 ```
+
+### 70. A cancel or modify no longer ends the order's earlier subscription
+
+5.x kept one subscription per order ID: `cancel_order`, or a modify through another
+`place_order` with the same ID, replaced the earlier subscription's route: on the async client
+that subscription ended at once, and on the blocking client it stopped receiving and its `next()`
+blocked. Fills that arrived after the cancel went only to `order_update_stream`. Every
+subscription on the ID now stays live and receives each of the order's frames once.
+
+- **After `cancel_order`**: the `place_order` subscription yields the `Cancelled` status, the
+  202 notice, and any fills and commission reports that follow. The `cancel_order` subscription
+  yields the statuses and notice up to the cancel's outcome (§68). Code that read the outcome
+  from the cancel because the `place_order` subscription ended can read the `Cancelled` status
+  and the 202 from the `place_order` subscription. It does not end on its own: break on a
+  terminal status, or use `order_status_stream` or `wait_for_fill`.
+- **After a modify**: the earlier `place_order` subscription keeps yielding the order's events
+  beside the new one. Drop the subscription you no longer read.
+- **A refused modify or cancel**: TWS sends its error (105, 104, 10148, ...) on the order ID
+  without identifying the request. The newest subscription on the ID ends with it as an `Err`;
+  every earlier one yields it as `SubscriptionItem::Notice` and keeps going, also after the newer
+  subscription is dropped (`let _ = client.cancel_order(id)?;`). Code that read the refusal from
+  the `place_order` subscription as an `Err` reads it as a notice there, or from the modify's or
+  cancel's own subscription.
+- **Commission reports** reach every subscription that received the matching execution, an
+  open `executions()` request included; before, only the subscription that received it last.
+- **A modify sent with `submit_order`** opens no subscription. If the `place_order` subscription
+  is the order's only one, it is the newest, and a refusal of that modify ends it with the error
+  although the order is still working, as in 5.x. Send modifies with `place_order` to keep it.
+
+```rust,ignore
+let placed = client.place_order(order_id, &contract, &order)?;
+let _ = client.cancel_order(order_id)?;
+
+// 5.x: `placed` stopped receiving (async: it ended)
+// 6.0: `placed` yields `Cancelled`, the 202 notice, and any fill that raced the cancel
+for item in &placed {
+    if let Ok(SubscriptionItem::Data(PlaceOrder::OrderStatus(status))) = &item {
+        if status.status.is_terminal() { break; }
+    }
+}
+```

@@ -9,6 +9,7 @@
 use crate::client::handshake_state::{HandshakeState, ServerVersion};
 use crate::common::test_utils::helpers::order_status_frame;
 use crate::orders::OrderStatusKind;
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -1635,6 +1636,87 @@ async fn stale_cleanup_keeps_newer_execution_aliases() {
     assert!(bus.executions.is_empty());
 }
 
+/// `cancel_order` registers its own subscription under the order id. The
+/// `place_order` subscription keeps the order's frames that follow, the fill
+/// a cancel races included, and each subscription gets each frame once.
+#[tokio::test]
+async fn order_subscription_keeps_frames_after_a_cancel_subscription_opens() {
+    let (stream, bus) = make_bus();
+    let mut place = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
+    let mut cancel = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
+
+    stream.push_inbound(order_status_frame(CLIENT_ID, 7, OrderStatusKind::PendingCancel));
+    stream.push_inbound(execution_data_frame(CLIENT_ID, -1, 7, "exec-1"));
+    stream.push_inbound(commission_frame("exec-1"));
+    stream.push_inbound(order_status_frame(CLIENT_ID, 7, OrderStatusKind::Cancelled));
+    stream.push_inbound(error_frame(7, 202, "Order Canceled - reason:"));
+    for _ in 0..5 {
+        bus.read_and_route_message().await.unwrap();
+    }
+
+    let expected = ["OrderStatus", "ExecutionData", "CommissionsAndFeesReport", "OrderStatus", "notice 202"];
+    for (name, sub) in [("place", &mut place), ("cancel", &mut cancel)] {
+        let items: Vec<String> = std::iter::from_fn(|| sub.try_next_routed()).map(routed_label).collect();
+        assert_eq!(items, expected, "{name}");
+    }
+}
+
+/// A refused modify draws a TWS error on the order id while the order goes on
+/// working. Only the newest subscription on the id, the modify's, ends on it;
+/// the `place_order` subscription receives it as a notice and keeps the
+/// order's frames that follow.
+#[tokio::test]
+async fn order_error_ends_only_the_newest_subscription_on_the_order_id() {
+    let (stream, bus) = make_bus();
+    let mut place = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
+    let mut modify = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
+
+    stream.push_inbound(error_frame(7, 105, "Order being modified does not match original order."));
+    stream.push_inbound(order_status_frame(CLIENT_ID, 7, OrderStatusKind::Submitted));
+    for _ in 0..2 {
+        bus.read_and_route_message().await.unwrap();
+    }
+
+    let place_items: Vec<String> = std::iter::from_fn(|| place.try_next_routed()).map(routed_label).collect();
+    let modify_first = modify.try_next_routed().map(routed_label);
+    assert_eq!(place_items, ["notice 105", "OrderStatus"]);
+    assert_eq!(
+        modify_first.as_deref(),
+        Some("error [105] Order being modified does not match original order.")
+    );
+}
+
+/// `let _ = client.cancel_order(id).await?;` drops the cancel's subscription
+/// before TWS answers. Its refusal still reaches the `place_order`
+/// subscription as a notice: the later request superseded it, so it does not
+/// end on the error.
+#[tokio::test]
+async fn order_error_after_the_newer_subscription_drops_is_a_notice() {
+    let (stream, bus) = make_bus();
+    let mut place = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
+    let cancel = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
+    drop(cancel);
+    drain_cleanup_signals(&bus).await;
+
+    stream.push_inbound(error_frame(7, 10148, "OrderId 7 that needs to be cancelled can not be cancelled."));
+    stream.push_inbound(order_status_frame(CLIENT_ID, 7, OrderStatusKind::Filled));
+    for _ in 0..2 {
+        bus.read_and_route_message().await.unwrap();
+    }
+
+    let place_items: Vec<String> = std::iter::from_fn(|| place.try_next_routed()).map(routed_label).collect();
+    assert_eq!(place_items, ["notice 10148", "OrderStatus"]);
+}
+
+fn routed_label(item: RoutedItem) -> String {
+    match item {
+        RoutedItem::Response(message) => format!("{:?}", message.message_type()),
+        RoutedItem::Notice(notice) => format!("notice {}", notice.code),
+        RoutedItem::Gap(gap) => format!("gap {gap}"),
+        RoutedItem::Error(e) => format!("error {e}"),
+    }
+}
+
 #[tokio::test]
 async fn completed_order_routes_to_shared_channel() {
     let (stream, bus) = make_bus();
@@ -2212,6 +2294,10 @@ async fn sends_are_refused_during_the_reconnect_handshake() {
         Err(Error::Reconnecting)
     ));
     assert!(bus.requests.is_empty(), "a refused request must register nothing");
+    let order = bus.send_order_request(OrderId::from(42), b"order-bytes".to_vec()).await;
+    assert!(matches!(&order, Err(Error::Reconnecting)));
+    assert!(order.err().unwrap().is_unsent());
+    assert!(bus.orders.is_empty(), "a refused order must register nothing");
     assert_eq!(
         stream.captured(),
         handler.format_handshake(),
@@ -2530,11 +2616,11 @@ async fn wait_connected_returns_shutdown_when_the_bus_shuts_down() {
     assert!(matches!(result, Err(Error::Shutdown)), "got: {result:?}");
 }
 
-/// Writes fail, reads delegate to a `MemoryStream`. Stands in for a write
-/// refused after the registration went in: the session went down between the
-/// registering call's first state check and its write.
-#[derive(Clone, Debug, Default)]
-struct FailingWriteStream(MemoryStream);
+/// Writes fail while the flag is set, reads delegate to a `MemoryStream`.
+/// Stands in for a write refused after the registration went in: the session
+/// went down between the registering call's first state check and its write.
+#[derive(Clone, Debug)]
+struct FailingWriteStream(MemoryStream, Arc<AtomicBool>);
 
 #[async_trait::async_trait]
 impl AsyncIo for FailingWriteStream {
@@ -2542,8 +2628,11 @@ impl AsyncIo for FailingWriteStream {
         self.0.read_message().await
     }
 
-    async fn write_all(&self, _buf: &[u8]) -> Result<(), Error> {
-        Err(Error::ConnectionReset)
+    async fn write_all(&self, buf: &[u8]) -> Result<(), Error> {
+        if self.1.load(Ordering::SeqCst) {
+            return Err(Error::ConnectionReset);
+        }
+        self.0.write_all(buf).await
     }
 
     async fn close(&self) {
@@ -2570,7 +2659,8 @@ impl AsyncStream for FailingWriteStream {}
 /// and its write.
 #[tokio::test]
 async fn failed_write_leaves_no_registration() {
-    let connection = AsyncConnection::stubbed(FailingWriteStream::default(), 28);
+    let stream = FailingWriteStream(MemoryStream::default(), Arc::new(AtomicBool::new(true)));
+    let connection = AsyncConnection::stubbed(stream, 28);
     connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
     let bus = Arc::new(AsyncTcpMessageBus::new(connection));
     let mb: &dyn AsyncMessageBus = bus.as_ref();
@@ -2580,6 +2670,28 @@ async fn failed_write_leaves_no_registration() {
 
     assert!(mb.send_order_request(OrderId::from(42), b"order-bytes".to_vec()).await.is_err());
     assert!(bus.orders.is_empty(), "a failed write must leave no order registered");
+}
+
+/// The fixture fails the modify's socket write before forwarding bytes.
+/// The original placement remains the newest subscription on the order id.
+#[tokio::test]
+async fn failed_order_write_leaves_the_earlier_subscription_not_superseded() {
+    let inbound = MemoryStream::default();
+    let failing = Arc::new(AtomicBool::new(false));
+    let connection = AsyncConnection::stubbed(FailingWriteStream(inbound.clone(), failing.clone()), CLIENT_ID);
+    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+    let bus = Arc::new(AsyncTcpMessageBus::new(connection));
+    let mut place = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
+    failing.store(true, Ordering::SeqCst);
+    let modify = bus.send_order_request(OrderId::from(7), vec![]).await;
+
+    inbound.push_inbound(error_frame(7, 201, "Order rejected - reason:"));
+    bus.read_and_route_message().await.unwrap();
+
+    let place_first = place.try_next_routed().map(routed_label);
+    assert!(matches!(&modify, Err(Error::ConnectionReset)));
+    assert!(!modify.err().unwrap().is_unsent());
+    assert_eq!(place_first.as_deref(), Some("error [201] Order rejected - reason:"));
 }
 
 #[tokio::test]
@@ -3019,6 +3131,61 @@ async fn rate_limiter_awaits_without_blocking_runtime() -> Result<(), Error> {
         started.elapsed()
     );
     Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn throttled_modify_leaves_the_sent_order_rejection_terminal() {
+    let (stream, bus) = make_bus();
+    bus.set_rate_limiter(crate::RateLimiter::per_second(1));
+    let order_id = OrderId::from(7);
+    let mut placed = bus.send_order_request(order_id, b"place".to_vec()).await.unwrap();
+    let modify = bus.send_order_request(order_id, b"modify".to_vec());
+    tokio::pin!(modify);
+
+    assert!(futures::poll!(&mut modify).is_pending());
+    assert_eq!(count_frames(&stream.captured(), b"modify"), 0);
+    stream.push_inbound(error_frame(7, 201, "original rejection"));
+    bus.read_and_route_message().await.unwrap();
+
+    assert_eq!(
+        placed.try_next_routed().map(routed_label).as_deref(),
+        Some("error [201] original rejection")
+    );
+}
+
+/// A modify still being written holds a route on the order id, but no error
+/// can answer a request not yet sent: one arriving meanwhile ends the
+/// `place_order` subscription. Once the write is done, the modify takes the
+/// next error and the placement gets it as a notice.
+#[tokio::test]
+async fn order_error_during_a_modify_write_answers_the_earlier_request() {
+    let stream = MemoryStream::default();
+    let socket = HandoffSocket::new(stream.clone(), b"modify");
+    let connection = AsyncConnection::stubbed(socket.clone(), CLIENT_ID);
+    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+    let bus = Arc::new(AsyncTcpMessageBus::new(connection));
+    let order_id = OrderId::from(7);
+    let mut placed = bus.send_order_request(order_id, b"place".to_vec()).await.unwrap();
+    let modify = {
+        let bus = bus.clone();
+        tokio::spawn(async move { bus.send_order_request(order_id, b"modify".to_vec()).await })
+    };
+
+    assert!(socket.wait(TEST_SOCKET_WAIT, |state| state.sender_queued).await);
+    stream.push_inbound(error_frame(7, 201, "original rejection"));
+    bus.read_and_route_message().await.unwrap();
+    socket.release();
+    let mut modified = modify.await.unwrap().unwrap();
+    stream.push_inbound(error_frame(7, 105, "Order being modified does not match original order."));
+    bus.read_and_route_message().await.unwrap();
+
+    let placed_items: Vec<String> = std::iter::from_fn(|| placed.try_next_routed()).map(routed_label).collect();
+    let modified_items: Vec<String> = std::iter::from_fn(|| modified.try_next_routed()).map(routed_label).collect();
+    assert_eq!(placed_items, ["error [201] original rejection", "notice 105"]);
+    assert_eq!(
+        modified_items,
+        ["notice 201", "error [105] Order being modified does not match original order."]
+    );
 }
 
 /// A status that arrived before the stream opened — an order filled between

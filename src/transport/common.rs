@@ -53,6 +53,21 @@ pub(crate) trait NoticeSink: Send + Sync {
     fn deliver(&self, event: NoticeEvent);
 }
 
+/// The route on one key that takes a TWS error on it as an error; every other
+/// route gets it as a notice ([`RoutedItem::for_earlier_subscription`]).
+/// `flags` gives a route's `(unwritten, superseded)`.
+///
+/// The newest route whose request is written and that no later written
+/// request superseded: TWS names the order id, not the request, and a request
+/// not yet sent cannot be the one it answers. With none, the newest route,
+/// unless superseded: the only route, still being written, takes it as before.
+pub(crate) fn error_target<R>(routes: &[R], flags: impl Fn(&R) -> (bool, bool)) -> Option<usize> {
+    routes
+        .iter()
+        .rposition(|route| flags(route) == (false, false))
+        .or_else(|| routes.len().checked_sub(1).filter(|&newest| !flags(&routes[newest]).1))
+}
+
 /// Log a routed notice/error that arrived bound to an id with no matching
 /// request or order channel. The dispatcher only constructs `Notice` and
 /// `Error` variants for this path; `Response` is unreachable here.

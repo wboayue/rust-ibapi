@@ -19,7 +19,7 @@ use crate::client::ids::{OrderId, RequestId, WireId};
 use crate::connection::common::STARTUP_STALL;
 use crate::connection::sync::Connection;
 
-use super::common::{lock, log_orphan, read_lock, report_unroutable_frame, validate_frame_length, write_lock, Lease, LeaseRef};
+use super::common::{error_target, lock, log_orphan, read_lock, report_unroutable_frame, validate_frame_length, write_lock, Lease, LeaseRef};
 use super::order_taps::{NewTap, OrderTaps};
 use super::rate_limiter::RateLimiter;
 use super::raw_capture::RawFrameTap;
@@ -998,6 +998,10 @@ impl<S: Stream> MessageBus for TcpMessageBus<S> {
     }
 
     fn send_order_request(&self, order_id: OrderId, message: &[u8]) -> Result<InternalSubscription, Error> {
+        // Throttle before registering, so a modify or cancel waiting on the
+        // rate limiter holds no entry on the order id meanwhile.
+        self.ensure_connected()?;
+        self.throttle(message);
         // See `open_request`.
         let session = self.session_generation();
         self.ensure_connected()?;
@@ -1006,14 +1010,16 @@ impl<S: Stream> MessageBus for TcpMessageBus<S> {
         let lease = Lease::new();
         let lease_ref = lease.downgrade();
 
-        self.orders.insert(order_id, sender.clone(), lease_ref.clone());
+        self.orders.insert_unwritten(order_id, sender.clone(), lease_ref.clone());
         debug!("Registered order subscription for order_id={}", order_id);
 
         // See `send_request`: a failed write takes its registration with it.
-        if let Err(e) = self.write_message(message) {
+        if let Err(e) = self.write_now(message) {
             self.orders.remove_if_same(order_id, &lease_ref);
             return Err(e);
         }
+        // Only a written request can be the one an error on the id answers.
+        self.orders.mark_written(&order_id, &lease_ref);
 
         let subscription = SubscriptionBuilder::new()
             .receiver(receiver)
@@ -1114,11 +1120,27 @@ struct Entry<V> {
     lease: LeaseRef,
     /// The unread-item cap of a route opened with a `send_request_capped` bound.
     bound: Option<BoundState>,
+    /// Its request is not written yet, so no error frame on the key can answer
+    /// it: errors go to the newest written entry instead. Set only by
+    /// [`SenderHash::insert_unwritten`]; [`SenderHash::mark_written`] clears it.
+    unwritten: bool,
+    /// Another entry was registered under this entry's key after it and its
+    /// request was written, so an error frame on the key may answer that later
+    /// request: it reaches this entry as
+    /// [`RoutedItem::for_earlier_subscription`], also once the later entry is
+    /// gone. Only order ids hold several entries, so only their entries get it.
+    superseded: bool,
 }
 
 impl<V> Entry<V> {
     fn new(sender: Sender<V>, lease: LeaseRef) -> Self {
-        Self { sender, lease, bound: None }
+        Self {
+            sender,
+            lease,
+            bound: None,
+            unwritten: false,
+            superseded: false,
+        }
     }
 
     fn closed(&self) -> bool {
@@ -1156,9 +1178,12 @@ impl Entry<RoutedItem> {
     }
 }
 
+/// Routes keyed by request id, order id, or execution id. A key can hold
+/// several entries: every subscription opened on one order id (`place_order`,
+/// a modify, `cancel_order`) receives that order's frames.
 #[derive(Debug)]
 struct SenderHash<K, V> {
-    senders: RwLock<HashMap<K, Entry<V>>>,
+    senders: RwLock<HashMap<K, Vec<Entry<V>>>>,
 }
 
 impl<K: std::hash::Hash + Eq + std::fmt::Debug, V: std::fmt::Debug> SenderHash<K, V> {
@@ -1168,11 +1193,11 @@ impl<K: std::hash::Hash + Eq + std::fmt::Debug, V: std::fmt::Debug> SenderHash<K
         }
     }
 
-    fn read(&self) -> RwLockReadGuard<'_, HashMap<K, Entry<V>>> {
+    fn read(&self) -> RwLockReadGuard<'_, HashMap<K, Vec<Entry<V>>>> {
         read_lock(&self.senders)
     }
 
-    fn write(&self) -> RwLockWriteGuard<'_, HashMap<K, Entry<V>>> {
+    fn write(&self) -> RwLockWriteGuard<'_, HashMap<K, Vec<Entry<V>>>> {
         write_lock(&self.senders)
     }
 
@@ -1186,16 +1211,26 @@ impl<K: std::hash::Hash + Eq + std::fmt::Debug, V: std::fmt::Debug> SenderHash<K
         self.with_entry(&id, |entry| entry.lease.clone())
     }
 
-    /// Run `f` on `id`'s entry while holding the read lock, so no removal can
-    /// land between the lookup and `f`.
+    /// Run `f` on the newest of `id`'s entries while holding the read lock, so
+    /// no removal can land between the lookup and `f`.
     #[cfg(test)]
     fn with_entry<R>(&self, id: &K, f: impl FnOnce(&Entry<V>) -> R) -> Option<R> {
         let senders = self.read();
-        senders.get(id).map(f)
+        senders.get(id).and_then(|entries| entries.last()).map(f)
     }
 
     pub fn insert(&self, id: K, sender: Sender<V>, lease: LeaseRef) {
         self.insert_entry(id, Entry::new(sender, lease));
+    }
+
+    /// Like [`insert`](Self::insert), for a request about to be written; see
+    /// [`mark_written`](Self::mark_written).
+    pub fn insert_unwritten(&self, id: K, sender: Sender<V>, lease: LeaseRef) {
+        let entry = Entry {
+            unwritten: true,
+            ..Entry::new(sender, lease)
+        };
+        self.insert_entry(id, entry);
     }
 
     /// Like [`insert`](Self::insert), with an unread-item cap: see [`BoundState::admit`].
@@ -1207,29 +1242,63 @@ impl<K: std::hash::Hash + Eq + std::fmt::Debug, V: std::fmt::Debug> SenderHash<K
         self.insert_entry(id, entry);
     }
 
+    /// Register `entry` under `id` beside the entries already there. An entry
+    /// with the same lease is replaced, so one subscription never holds two
+    /// entries under a key and never receives a frame twice.
     fn insert_entry(&self, id: K, entry: Entry<V>) {
-        self.write().insert(id, entry);
+        let mut senders = self.write();
+        let registered = senders.entry(id).or_default();
+        registered.retain(|other| !other.lease.is(&entry.lease));
+        registered.push(entry);
     }
 
-    /// Remove the entry for `id` only if it holds `lease`. Returns whether an
-    /// entry was removed. Used by signal cleanup so a stale signal cannot
-    /// remove a newer registration under the same key.
-    pub fn remove_if_same(&self, id: K, lease: &LeaseRef) -> bool {
-        match self.write().entry(id) {
-            hash_map::Entry::Occupied(registered) if registered.get().lease.is(lease) => {
-                registered.remove();
-                true
-            }
-            _ => false,
+    /// Record that the request of `id`'s entry holding `lease` is written: it
+    /// becomes the error target on `id`, and the entries registered before it
+    /// are superseded for good. Until then, errors on `id` go to the newest
+    /// written entry, since none can answer a request not yet sent. A request
+    /// whose write fails is never marked, so the earlier entries stay as they were.
+    pub fn mark_written(&self, id: &K, lease: &LeaseRef) {
+        let mut senders = self.write();
+        let Some(registered) = senders.get_mut(id) else {
+            return;
+        };
+        let Some(position) = registered.iter().position(|entry| entry.lease.is(lease)) else {
+            return;
+        };
+        registered[position].unwritten = false;
+        for entry in &mut registered[..position] {
+            entry.superseded = true;
         }
+    }
+
+    /// Remove `id`'s entry that holds `lease`, and `id` once none is left.
+    /// Returns whether an entry was removed. Used by signal cleanup so a
+    /// stale signal cannot remove another registration under the same key.
+    pub fn remove_if_same(&self, id: K, lease: &LeaseRef) -> bool {
+        let mut senders = self.write();
+        let hash_map::Entry::Occupied(mut registered) = senders.entry(id) else {
+            return false;
+        };
+        let before = registered.get().len();
+        registered.get_mut().retain(|entry| !entry.lease.is(lease));
+        let removed = registered.get().len() < before;
+        if registered.get().is_empty() {
+            registered.remove();
+        }
+        removed
     }
 
     /// Remove every entry holding `lease`. Returns how many were removed.
     pub fn remove_all_same(&self, lease: &LeaseRef) -> usize {
         let mut senders = self.write();
-        let before = senders.len();
-        senders.retain(|_, registered| !registered.lease.is(lease));
-        before - senders.len()
+        let mut removed = 0;
+        senders.retain(|_, registered| {
+            let before = registered.len();
+            registered.retain(|entry| !entry.lease.is(lease));
+            removed += before - registered.len();
+            !registered.is_empty()
+        });
+        removed
     }
 
     pub fn contains(&self, id: &K) -> bool {
@@ -1249,13 +1318,13 @@ impl<K: std::hash::Hash + Eq + std::fmt::Debug, V: std::fmt::Debug> SenderHash<K
 }
 
 impl<K: std::hash::Hash + Eq + std::fmt::Debug> SenderHash<K, RoutedItem> {
-    /// Deliver `item` to `id`'s route; hands it back when nothing is
+    /// Deliver `item` to each of `id`'s routes; hands it back when nothing is
     /// registered under `id`.
     pub fn deliver(&self, id: &K, item: RoutedItem) -> Result<(), RoutedItem> {
         self.deliver_then(id, item, |_| {})
     }
 
-    /// Deliver `item` to `id`'s route, then alias that route under `alias`
+    /// Deliver `item` to each of `id`'s routes, then alias each under `alias`
     /// in `aliases` while still holding `id`'s read lock, so a concurrent
     /// cleanup either removes the registration first (no alias is stored) or
     /// prunes the alias after it. Lock order: `self` (read), then `aliases`
@@ -1275,15 +1344,25 @@ impl<K: std::hash::Hash + Eq + std::fmt::Debug> SenderHash<K, RoutedItem> {
         })
     }
 
-    /// Deliver `item` to `id`'s route and run `then` on it, both under the
-    /// read lock.
-    fn deliver_then(&self, id: &K, item: RoutedItem, then: impl FnOnce(&Entry<RoutedItem>)) -> Result<(), RoutedItem> {
+    /// Deliver `item` to each of `id`'s routes and run `then` on each, all
+    /// under the read lock. The target entry ([`error_target`]) receives
+    /// `item` as is; every other entry receives
+    /// [`RoutedItem::for_earlier_subscription`].
+    fn deliver_then(&self, id: &K, item: RoutedItem, then: impl Fn(&Entry<RoutedItem>)) -> Result<(), RoutedItem> {
         let senders = self.read();
-        let Some(entry) = senders.get(id) else {
+        let Some(registered) = senders.get(id).filter(|registered| !registered.is_empty()) else {
             return Err(item);
         };
-        entry.deliver(id, item);
-        then(entry);
+        let target = error_target(registered, |entry| (entry.unwritten, entry.superseded));
+        for (index, entry) in registered.iter().enumerate() {
+            let item = if Some(index) == target {
+                item.clone()
+            } else {
+                item.for_earlier_subscription()
+            };
+            entry.deliver(id, item);
+            then(entry);
+        }
         Ok(())
     }
 
@@ -1297,7 +1376,7 @@ impl<K: std::hash::Hash + Eq + std::fmt::Debug> SenderHash<K, RoutedItem> {
         F: Fn() -> RoutedItem,
     {
         let mut senders = self.write();
-        for entry in senders.values().filter(|entry| !entry.closed()) {
+        for entry in senders.values().flatten().filter(|entry| !entry.closed()) {
             let _ = entry.sender.send(message_fn());
         }
         senders.clear();
