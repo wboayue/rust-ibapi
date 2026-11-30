@@ -1,4 +1,5 @@
 use super::*;
+use crate::builder::ValidationError;
 use crate::common::test_utils::helpers::{assert_request, proto_response, request_message_count, TEST_REQ_ID_FIRST};
 use crate::contracts::{Exchange, SecurityType, Symbol, TagValue};
 use crate::messages::IncomingMessages;
@@ -245,4 +246,17 @@ async fn scanner_subscription_no_double_cancel() {
     tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
 
     assert_eq!(request_message_count(&message_bus), 2, "no double cancel");
+}
+
+#[tokio::test]
+async fn scanner_subscription_rejects_an_invalid_subscription_without_sending() {
+    for (subscription, expected) in invalid_subscriptions() {
+        let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![]));
+        let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+        match client.scanner_subscription(&subscription).await.err() {
+            Some(crate::Error::Validation(ValidationError::InvalidField { field, .. })) => assert_eq!(field, expected),
+            other => panic!("{expected}: expected InvalidField, got {other:?}"),
+        }
+        assert_eq!(request_message_count(&message_bus), 0, "{expected}: nothing is sent");
+    }
 }

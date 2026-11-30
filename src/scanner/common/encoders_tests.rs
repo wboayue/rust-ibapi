@@ -92,14 +92,11 @@ fn encode_subscription_params_formats_maturity_dates_as_yyyymmdd() {
 }
 
 #[test]
-fn encode_scanner_subscription_rejects_a_blank_instrument_or_scan_code() {
+fn encode_scanner_subscription_rejects_each_invalid_subscription() {
     use crate::builder::ValidationError;
+    use crate::scanner::common::test_tables::invalid_subscriptions;
 
-    let cases = [
-        (ScannerSubscription::new("", "TOP_PERC_GAIN"), "ScannerSubscription::instrument"),
-        (ScannerSubscription::new("STK", " "), "ScannerSubscription::scan_code"),
-    ];
-    for (subscription, expected) in cases {
+    for (subscription, expected) in invalid_subscriptions() {
         match encode_scanner_subscription(9000, &subscription) {
             Err(Error::Validation(ValidationError::InvalidField { field, .. })) => assert_eq!(field, expected),
             other => panic!("{expected}: expected InvalidField, got {other:?}"),
