@@ -366,6 +366,17 @@ impl Client {
     /// re-sending it. In the paper probes, an order placed before the 1100 never appeared
     /// in them, and cancelling it drew 10147 (live: 2026-11-26).
     ///
+    /// # Refused modifies
+    ///
+    /// A modify (this call with a working order's id) that TWS refuses leaves the order working
+    /// with its earlier terms. A refusal under the order's id ends this subscription as an
+    /// [`Error::Notice`] and does not reach the order's
+    /// [`order_status_stream`](Self::order_status_stream) or
+    /// [`wait_for_fill`](Self::wait_for_fill) (388 for a size below the lot; live: 2026-11-30,
+    /// Gateway 226). A fractional quantity is refused under request id 0 instead (10318, or 10242
+    /// on stocks): this subscription receives nothing, and the notice arrives only on
+    /// [`order_update_stream`](Self::order_update_stream) (10318; live: 2026-11-30, Gateway 226).
+    ///
     /// # Arguments
     /// * `order_id` - ID for [`crate::orders::Order`]. Get next valid ID using [Client::next_order_id].
     ///   The client's order-ID generator moves past this ID and every ID the order carries
@@ -421,9 +432,12 @@ impl Client {
     /// Cancels an open [Order].
     ///
     /// The confirmation (TWS code 202) arrives as a non-terminal
-    /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem);
-    /// the subscription stays open until dropped, so break once cancellation
-    /// is observed.
+    /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem)
+    /// right after a `Cancelled` status; the subscription stays open until
+    /// dropped, so break once the outcome is observed. A fill can overtake the
+    /// cancel: the subscription then yields `Filled` statuses and, in 3 of 4
+    /// Gateway trials, no notice at all (live: 2026-11-30). Break on any other
+    /// terminal status as well, or the loop waits forever.
     ///
     /// Sends an immediate cancel with default [`OrderCancel`] fields (no manual cancel
     /// time, operator ID or manual order indicator). To set any of them, use
@@ -440,6 +454,7 @@ impl Client {
     /// # Examples
     ///
     /// ```no_run
+    /// use ibapi::orders::{CancelOrder, OrderStatusKind};
     /// use ibapi::prelude::*;
     ///
     /// #[tokio::main]
@@ -448,7 +463,13 @@ impl Client {
     ///     let mut subscription = client.cancel_order(42).await.expect("cancel failed");
     ///     while let Some(item) = subscription.next().await {
     ///         let notice = match item {
-    ///             Ok(SubscriptionItem::Data(event)) => { println!("status: {event:?}"); continue; }
+    ///             Ok(SubscriptionItem::Data(CancelOrder::OrderStatus(status))) => {
+    ///                 println!("status: {status:?}");
+    ///                 // A Cancelled status is followed by the 202; any other terminal
+    ///                 // status (a fill that overtook the cancel) may be followed by nothing.
+    ///                 if status.status.is_terminal() && status.status != OrderStatusKind::Cancelled { break; }
+    ///                 continue;
+    ///             }
     ///             Ok(SubscriptionItem::Gap(gap)) => { eprintln!("gap: {gap}"); continue; }
     ///             Ok(SubscriptionItem::Notice(n)) => n,
     ///             // 10147, 10148 and 161 end the subscription as an error.
