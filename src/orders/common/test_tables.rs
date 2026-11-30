@@ -568,3 +568,50 @@ pub(crate) fn lookup_cases_without_an_api_id() -> [LookupCase; 1] {
         requests: 2,
     }]
 }
+
+/// One `wait_for_fill` call, on client 7, for an order it has no status for,
+/// so it looks the order up: open orders, then completed orders.
+pub(crate) struct WaitLookupCase {
+    pub name: &'static str,
+    /// Open-orders then completed-orders replies. The stub serves the status
+    /// stream's subscription from the same queue first, so it gets an empty slot.
+    pub replies: Vec<Vec<ResponseMessage>>,
+    pub expected: fn(&Result<crate::orders::OrderOutcome, Error>) -> bool,
+}
+
+/// How `wait_for_fill` reads its lookup, shared by the sync and async tests.
+pub(crate) fn wait_for_fill_lookup_cases() -> [WaitLookupCase; 2] {
+    use crate::orders::OrderOutcome;
+    [
+        WaitLookupCase {
+            name: "listed with a terminal status: completed orders decide",
+            replies: vec![
+                vec![],
+                vec![
+                    proto_response(
+                        IncomingMessages::OpenOrder,
+                        open_order()
+                            .order_id(13)
+                            .client_id(7)
+                            .perm_id(913)
+                            .status(OrderStatusKind::Inactive)
+                            .encode_proto(),
+                    ),
+                    open_orders_end(),
+                ],
+                vec![completed(7, 13, 913, OrderStatusKind::Filled, 1000.0), completed_orders_end()],
+            ],
+            expected: |result| matches!(result, Ok(OrderOutcome::Filled(status)) if status.filled == 1000.0 && status.remaining == 0.0),
+        },
+        WaitLookupCase {
+            name: "a decode error reading completed orders is returned, not waited out",
+            replies: vec![
+                vec![],
+                vec![open_orders_end()],
+                // Not a valid protobuf message: the decode fails.
+                vec![proto_response(IncomingMessages::CompletedOrder, vec![0xff, 0xff, 0xff])],
+            ],
+            expected: |result| matches!(result, Err(Error::ProtobufDecode(_))),
+        },
+    ]
+}

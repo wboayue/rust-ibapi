@@ -1554,6 +1554,23 @@ fn wait_for_fill_reports_pending_creation() {
     );
 }
 
+/// An order with no status of this client's is looked up: a terminal open
+/// row is not the answer, and a read error ends the wait.
+#[test]
+fn wait_for_fill_reads_its_lookup() {
+    for case in crate::orders::common::test_tables::wait_for_fill_lookup_cases() {
+        let message_bus = Arc::new(MessageBusStub::with_responses_per_request(case.replies));
+        let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES).with_client_id(7);
+
+        let result = client.wait_for_fill(13, std::time::Duration::from_secs(5));
+
+        assert!((case.expected)(&result), "{}: {result:?}", case.name);
+        assert_eq!(request_message_count(&message_bus), 2, "{}", case.name);
+        assert_request(&message_bus, 0, &open_orders_request());
+        assert_request(&message_bus, 1, &completed_orders_request().api_only(false));
+    }
+}
+
 #[test]
 fn wait_for_fill_fails_on_connection_reset() {
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![]).with_connection_resets(1));

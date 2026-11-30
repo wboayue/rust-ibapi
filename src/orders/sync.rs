@@ -909,8 +909,10 @@ impl Client {
     /// every client's completed orders (230 records on the paper
     /// account probed), and it has no request id: a concurrent
     /// [`completed_orders`](Self::completed_orders) call shares the reply.
-    /// With `within` zero each reply is read once. Right after an order's
-    /// last status, pass at least a few hundred milliseconds.
+    /// With `within` zero each reply is read once; a `within` too large to
+    /// add to the current time (such as `Duration::MAX`) re-reads until
+    /// completed orders list the order. Right after an order's last status,
+    /// pass at least a few hundred milliseconds.
     ///
     /// Each reply is read to its end marker, within 30 seconds or the
     /// [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout)
@@ -1000,7 +1002,8 @@ impl Client {
 
     /// Reads open orders once, then completed orders until they list the
     /// order or `within` has passed since the call. `reply_wait` bounds each
-    /// read; `None` reads without a bound.
+    /// read; `None` reads without a bound. It is called again for every read,
+    /// so `wait_for_fill`'s shrinking deadline bounds each one.
     fn look_up_order(&self, key: OrderKey, within: Duration, reply_wait: impl Fn() -> Option<Duration>) -> Result<OrderLookup, Error> {
         let read = |subscription: Subscription<Orders>| match reply_wait() {
             Some(wait) => subscription.collect_to_end_within(wait),
