@@ -266,11 +266,12 @@ Client 901 held AAPL id 1 (`PreSubmitted`) and MES id 2 (`Submitted`), client 90
 ### Orders TWS never acknowledges: `ApiPending` and `ApiCancelled` with perm id 0
 
 *Live 2026-11-30 12:34-12:38 UTC (Monday; US stocks pre-market, CME open), paper TWS, server 223;
-a battery of new orders, each watched for 5 s of the update stream.*
+a battery of new orders, each watched for 5 s of the update stream unless noted.*
 
-- A held order (`transmit` false) drew no frame at all.
+- A held order (`transmit` false) drew no frame at all; see [Held orders: listings, cancel
+  sequence, other clients, release](#held-orders-listings-cancel-sequence-other-clients-release).
 - A BAG whose two legs are the same contract, one bought and one sold with ratio 1, on SMART (AAPL
-  watched 45 s; SPY and MES 15 s): no frame and no notice of any code for 45 s. No 355 or 10242
+  watched 45 s; SPY and MES 15 s): no frame and no notice of any code for the watch. No 355 or 10242
   under order id 0 came either.
 - `reqOpenOrders` then answered a status `ApiPending` with perm id 0 and `OpenOrderEnd`, with no
   open-order frame. Another client's `reqAllOpenOrders` answered `OpenOrderEnd` alone.
@@ -282,7 +283,7 @@ a battery of new orders, each watched for 5 s of the update stream.*
   12:37:03.434 OrderStatus(ApiCancelled)
   ```
 
-- So TWS stays silent for at least 45 s on an order it does not acknowledge, and the first sign
+- So TWS stays silent for at least 45 s (AAPL) on an order it does not acknowledge, and the first sign
   is a status-only `ApiPending` row in a `reqOpenOrders` reply. On a healthy link `ApiPending`
   appeared only in a list reply and only for an order TWS had not acknowledged; the outage case
   is in [Orders TWS names in 1104](#orders-tws-names-in-1104).
@@ -361,12 +362,13 @@ first `Inactive` event.*
   ([`open_orders` excludes finished orders](#open_orders-excludes-finished-orders)), within
   50 ms. Inferred: the `Inactive` event is the terminal signal, and a lookup in
   `completed_orders` has to match on `perm_id` or `order.order_id`.
-- **Not probed:** other 201 reasons; a 201 on a modify; `completed_orders(true)`; a raw capture
-  to settle the two `open_orders()` hits; the Gateway.
+- **Not probed:** `completed_orders(true)`; a raw capture to settle the two `open_orders()` hits;
+  the Gateway. Other 201 reasons are in the 2026-11-30 entries below; a 201 on a modify is in
+  [Refused modifies](#refused-modifies-leave-the-order-working).
 
 *Live 2026-11-30 12:30-12:53 UTC (Monday; CME open, US stocks pre-market), paper TWS, server 223;
 about 20 rejected new orders: AAPL BUY 10,000,000 LMT 1.00, MES 20,000 LMT, AAPL GTD before the
-open, and the 13 (d) trials of [A fill overtakes a cancel](#a-fill-overtakes-a-cancel).*
+open, and the rejected-order trials of [A fill overtakes a cancel](#a-fill-overtakes-a-cancel).*
 
 - Every rejected new order began with an open-order or status frame carrying a state, never with
   the 201. AAPL 10,000,000: `O S PreSubmitted, O S Inactive, 201, O S Inactive`. MES 20,000:
@@ -375,26 +377,6 @@ open, and the 13 (d) trials of [A fill overtakes a cancel](#a-fill-overtakes-a-c
 - Tried without result, 12 attempts: a 201 with no status before it, and a 201 for a working order
   with nothing pending. The 15:13 run below made 29 more refusals with 201; none came before a
   frame. An `ext_operator` of 17 letters was refused by the client before anything was sent.
-
-*Live 2026-11-30 14:13-14:32 UTC (Monday; CME and LSE open, US stocks pre-market until 14:30), paper
-TWS, server 223; raw captures; the 38 new orders of [Order rejections outside the 200-399
-band](#order-rejections-outside-the-200-399-band).*
-
-- 9 of the 38 orders drew 201: EUR.USD BUY 100,000,000 LMT; AAPL BUY 1 LMT 1e9 and LMT 0; MES BUY 1
-  MOO; AAPL BUY 1 LMT with a GTD in the past (two cases); AAPL BUY 1 FOK; MES BUY 1000 LMT; AAPL
-  SELL 100,000 LMT 1000.
-- Each of the 9 began with open-order and status frames in state `Inactive`, 87 to 220 ms after the
-  place. The 201 followed 0 to 39 ms after the first frame, then came `Inactive` open-order and
-  status frames again. A cancel 6 s later drew 10148 "state: Cancelled" in all 9. No 201 came before
-  a frame (0 of 9).
-- 201 reasons: "Order size is not within the limits." (100,000,000), "Invalid value in field # 44"
-  (limit 1e9), "Message must contain field # 44" (limit 0), "The time-in-force OPG is invalid for
-  this combination of exchange and security type." (MOO), "Order is already expired." (GTD, 2
-  cases), "The time-in-force FOK is invalid for this combination of exchange and security type.",
-  and a margin text (MES BUY 1000, AAPL SELL 100,000).
-- The other 29 orders drew no 201: 12 refusals with the codes above, 1 one-leg BAG with no frame, 3
-  TWS-initiated cancels (AAPL MOO, LOO, and OPG after the open drew `PreSubmitted`, `PendingCancel`
-  twice, `Cancelled`, and 202), and 13 accepted orders.
 
 *Live 2026-11-30 14:08-14:12 UTC (Monday; CME open, US stocks pre-market), paper TWS, server 223; six
 rejected orders (AAPL BUY 10,000,000 LMT 1.00 and MES 20,000 LMT, three each), each of which drew
@@ -415,6 +397,26 @@ rejected orders (AAPL BUY 10,000,000 LMT 1.00 and MES 20,000 LMT, three each), e
   list still read `PendingSubmit` or `Inactive`.
 - The gap exists and is short: 0 to 76 ms in these six trials, within the range of the 19 to 204 ms
   above.
+
+*Live 2026-11-30 14:13-14:32 UTC (Monday; CME and LSE open, US stocks pre-market until 14:30), paper
+TWS, server 223; raw captures; the 38 new orders of [Order rejections outside the 200-399
+band](#order-rejections-outside-the-200-399-band).*
+
+- 9 of the 38 orders drew 201: EUR.USD BUY 100,000,000 LMT; AAPL BUY 1 LMT 1e9 and LMT 0; MES BUY 1
+  MOO; AAPL BUY 1 LMT with a GTD in the past (two cases); AAPL BUY 1 FOK; MES BUY 1000 LMT; AAPL
+  SELL 100,000 LMT 1000.
+- Each of the 9 began with open-order and status frames in state `Inactive`, 87 to 220 ms after the
+  place. The 201 followed 0 to 39 ms after the first frame, then came `Inactive` open-order and
+  status frames again. A cancel 6 s later drew 10148 "state: Cancelled" in all 9. No 201 came before
+  a frame (0 of 9).
+- 201 reasons: "Order size is not within the limits." (100,000,000), "Invalid value in field # 44"
+  (limit 1e9), "Message must contain field # 44" (limit 0), "The time-in-force OPG is invalid for
+  this combination of exchange and security type." (MOO), "Order is already expired." (GTD, 2
+  cases), "The time-in-force FOK is invalid for this combination of exchange and security type.",
+  and a margin text (MES BUY 1000, AAPL SELL 100,000).
+- The other 29 orders drew no 201: 12 refusals with the codes above, 1 one-leg BAG with no frame, 3
+  TWS-initiated cancels (AAPL MOO, LOO, and OPG after the open drew `PreSubmitted`, `PendingCancel`
+  twice, `Cancelled`, and 202), and 13 accepted orders.
 
 *Live 2026-11-30 15:13-15:21 UTC (Monday; US regular hours, CME and LSE open), paper TWS, server 223;
 raw capture. 102 new orders in nine groups (US ETFs without trading permission, closed-market time
@@ -589,8 +591,10 @@ the day). Row times below are `Execution.time` converted to UTC from their zone 
 | first 2026-11-30 row plus 1 s                           | 29   |                       |
 | now plus 1 day                                          | 0    |                       |
 
-- TWS cut at the second, as an absolute UTC instant: none of the 26 cutoff requests (13 cutoffs,
-  each with `last_n_days` 7 and 0) returned a row older than its cutoff.
+- TWS cut at the second: none of the 26 cutoff requests (13 cutoffs, each with `last_n_days` 7
+  and 0; the table shows a subset) returned a row older than its cutoff. The cut matches a UTC
+  reading of `time`; London and UTC coincide in November, so the run cannot tell that from a
+  London wall clock.
 - A cutoff never reached past the days `last_n_days` covers: with `last_n_days` 0 every cutoff on
   an earlier day returned the 30 rows of 2026-11-30, as the default filter does.
 - A cutoff one day back returned 30 of the 292 rows. The 2026-11-25 TWS run in #1343 recorded
@@ -936,7 +940,8 @@ server 223.*
 Each code below answered a new order's `placeOrder` with no OpenOrder and no OrderStatus. The
 notice carried the order id as its request id and reached both the `place_order` subscription
 (which ended on it) and `order_update_stream`. A `cancel_order` of the same id then drew 10147
-("not found"), so TWS created no order.
+("not found"), so TWS created no order for these four codes. A code before any order frame does
+not by itself mean that: some codes in the 2026-11-30 run below left an order TWS then cancelled.
 
 | Code | Order | Message |
 | ---- | ----- | ------- |
@@ -960,7 +965,8 @@ TWS, server 223; raw captures. Two batteries of 38 new orders in all, before and
 each order sent alone, watched 6 s, and then cancelled.*
 
 Each code below answered a new order's `placeOrder` with no open-order and no status frame. The
-notice carried the order id as its request id.
+notice carried the order id as its request id. 321, 387 and 392 are inside the 200-399 band; they
+are listed here because they answered the same way.
 
 | Code  | Order                                              | First frame (ms) | Message                                                                                                                      | Reply to a cancel 6 s later  |
 | ----- | -------------------------------------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
@@ -1038,9 +1044,9 @@ change arrived for any of them.
   unchanged.
 - A downstream claim that a refused modify can make TWS report the working order as `Inactive`
   did not reproduce in these seven variants.
-- **Not probed:** modifies during US RTH (the 2026-11-30 run below used CME hours and the US
-  pre-market), of a partly filled order (no run made one before 2026-11-30 14:31), or of an order TWS holds
-  (`why_held` "locate"); IB Gateway; live accounts.
+- **Not probed:** IB Gateway; live accounts. Modifies during US RTH and of a partly filled order
+  are in the 14:31 and 15:13 runs below; an accepted modify of a locate-held order is in [Short
+  sales](#short-sales-locate-hold-and-not-available-for-short-sale).
 
 *Live 2026-11-30 12:27-12:53 UTC (Monday; CME open, US stocks pre-market), paper TWS, server 223;
 AAPL BUY 1 LMT 1.00 (`PreSubmitted`) and a resting MES limit (`Submitted`), each working 3 s,
@@ -1051,7 +1057,8 @@ fractional size.*
   old terms in `open_orders` and `all_open_orders`.
 - TWS echoed the order first (open-order and status frames, same state, old terms) and sent the
   201 0.0 to 5.7 ms after the first echo frame (16 refusals: AAPL 0.0 to 5.7 ms, MES 0.1 to
-  2.8 ms). After the 201 one to two more status frames of the same state followed (AAPL 1, MES 2):
+  2.8 ms). After the 201 more frames of the same state followed (AAPL one status frame, MES two
+open-order and status pairs):
 
   ```text
   AAPL price 1.001  +107 O S PreSubmitted  +109 O S PreSubmitted  +112 201 "Invalid Price"  +113 S PreSubmitted
@@ -1098,7 +1105,7 @@ AAPL stop and the TSE limit were `PreSubmitted`.*
 | MES quantity 0.5, 1.5, 2.5, or 1e-9, alone or with an off-tick price, a valid price, a display size, GTC, or `transmit` false; two or three modifies in a row; a valid modify 5 or 50 ms before or 5 ms after; a modify 0, 20, or 30 ms after the place; a stop, a market-if-touched, or a held order | 10318 "This order doesn't support fractional quantity trading" (27 notices, 22 cases)                                            | 0          |
 | AAPL quantity 0.5 on a limit or a stop order, or two in a row; TSE 7203 quantity 100.5                                                                                                                                                                                                                | 10242 "Fractional-sized order cannot be modified via API. Please use desktop version to revise this order." (4 notices, 3 cases) | 0          |
 | TSE 7203 limit quantity 50 (lot size 100)                                                                                                                                                                                                                                                             | 388 "Order size 50 is smaller than the minimum required size of 100."                                                            | order id   |
-| Fractional quantity 0 and 30 ms after a cancel (2 cases)                                                                                                                                                                                                                                              | 104 "Cannot modify a filled order."                                                                                              | order id   |
+| A fractional modify sent 0 or 30 ms after a cancel (2 cases)                                                                                                                                                                                                                                          | 104 "Cannot modify a filled order."                                                                                              | order id   |
 
 - 10318 came under request id 0 in 27 of 27 notices, never under the order's own id. The 10318 of
   a new fractional order in the 12:27-12:53 entry above carried the order id.
@@ -1175,8 +1182,10 @@ subscription (which ended on it) and `order_update_stream`, and came with no sta
   [Cancel from a new connection of an order finished on an earlier one](#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one).
 - A held order that TWS lost in a restart draws 10147 as well; see
   [Held orders: listings, cancel sequence, other clients, release](#held-orders-listings-cancel-sequence-other-clients-release).
-- **Not probed:** a cancel of a partly filled order; a filled order cancelled from a new connection.
-  A cancel sent while a fill is in flight drew `PendingCancel` and the fill, or 10148
+- A partly filled order (F, 2026-11-30 14:31) drew `Cancelled` and 202; see [Refused
+  modifies](#refused-modifies-leave-the-order-working). Filled orders cancelled from a new
+  connection drew 10148 on TWS; see the 12:42 entry of [Cancel from a new
+  connection](#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one). A cancel sent while a fill is in flight drew `PendingCancel` and the fill, or 10148
   ([A fill overtakes a cancel](#a-fill-overtakes-a-cancel)).
 
 ### Cancel from a new connection of an order finished on an earlier one
@@ -1305,7 +1314,7 @@ client id cancels the first client's order, same delays as `double`, 40).*
 - **`other-client`**: the second client's cancel drew 10147 "OrderId N that needs to be cancelled
   is not found." in 40 of 40. The order filled and the placing client received no notice.
 - **Totals over 188 trials**: 10148 110 (state `Filled` 102), 202 26, 10147 40; 161, 135, and 104
-  0. 161 on a filled order came 0 times (0 of 205 with the 17 cancels of filled orders above).
+  0. 161 came 0 times in the 188 trials, and 0 times in the 17 cancels of filled orders above.
 - The fill frame came 92 to 247 ms after the place (median 101 ms) in the 68 `plain` and `double`
   trials with a delay of 100 ms or less that showed a fill, so those cancels met the fill in
   flight.

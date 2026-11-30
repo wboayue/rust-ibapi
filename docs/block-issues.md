@@ -23,7 +23,7 @@ shape below, with the gateway version and API date/time setting that produced it
 
 | Rendering | Source | Resolution |
 | --- | --- | --- |
-| `20260101 09:30:00 US/Eastern` | default "instrument timezone" setting; fixtures since 2.x | wall clock in the named zone; the zone is everything after the time (`China Standard Time` works) |
+| `20260101 09:30:00 US/Eastern` | default "instrument timezone" setting; fixtures since 2.x; TWS 223 in [`HistoricalDataEnd` timestamps on TWS](wire-facts/market-data.md#historicaldataend-timestamps-on-tws) | wall clock in the named zone; the zone is everything after the time (`China Standard Time` works) |
 | `20260910-04:33:56` | IB Gateway 10.50, "Send instrument-specific attributes ... in: UTC format", raw capture in #808 | UTC |
 
 ### Candidates (rejected today: parse error)

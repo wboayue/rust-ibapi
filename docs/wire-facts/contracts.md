@@ -123,7 +123,7 @@ STK LSE, VOD OPT ICEEU Dec 2026 100 C, Z FUT 202612):
 | Option computation `optPrice` | currency | `0.07875` | `0.0525` |
 | Option computation `undPrice` | currency | `4.4875` | `1.0293` |
 | `calculateOptionPrice` underlying price | currency | `4.49` gives `0.0767`; `449` treats the option as deep in the money | not tried |
-| `minTick` | currency (ZC's quarter-cent tick is `0.0025`) | `0.0025` / `0.00125` | `0.000001` / `0.0025` |
+| `minTick` | currency for ZC (its quarter-cent tick is `0.0025`); sub-unit (pence) for the VOD stock, per the 2026-11-30 14:06 run below | `0.0025` / `0.00125` | `0.000001` / `0.0025` |
 
 - Price × multiplier / magnifier gives the notional value: ZC `449` × `5000` / `100` =
   $22,450. Z on ICEEU quotes index points (`10524`) with magnifier `100` and multiplier `1000`,
@@ -152,10 +152,9 @@ BUY 1 and SELL 1 at market.*
   quote, about 105: the wire applied no magnifier, and these are the units the table above calls
   sub-unit. `minTick` is the smallest increment of the rule's table, not the tick at the current
   price.
-- This run does not show the unit of the rule's edges and increments: at about 105 both readings
-  (pounds, edge `1` and increment `0.0005`; pence, edge `100` and increment `0.05`) give 0.05
-  pence. The Diageo prices recorded in #1342 sit on a grid that only the pounds reading gives. The
-  14:06 run below settles the unit: pence.
+- The unit of the rule's edges and increments is pence; the 14:06 run below settles it (this run
+  could not: at about 105 both readings give 0.05 pence). Open conflict: the Diageo prices recorded
+  in #1342 sit on a grid that only the pounds reading gives, and no run has explained it.
 - **Not probed:** an LSE order with a price off the rule's grid (the 14:06 run below sent one); other
   LSE stocks.
 
@@ -170,14 +169,14 @@ instruments, VOD limit orders, and CSPX and VUSA market round trips.*
 | VUSA (LSEETF) | GBP      | 1                | 753, band 0: 0.0025  | 106.485, 106.505 |
 | CSPX (LSEETF) | USD      | 1                | 983, band 25: 0.01   | 790.86, 790.97   |
 | IWDA (LSEETF) | USD      | 1                | 983, band 25: 0.01   | 139.74, 139.77   |
+
 - **Unit**: for a GBP stock with `priceMagnifier` 100 (VOD, ISF), every price on the wire was in
   pence: the rule's edges and increments, `minTick`, quotes, limit prices, and fill prices. With
   magnifier 1, prices were in the contract currency: VUSA in pounds, CSPX and IWDA in dollars.
 - **Grid**: VOD bid 104.8 and ask 104.9 are multiples of 0.05, the increment of band 100 in rule
   1918. ISF bid 1047.6 and ask 1048.2 are multiples of 0.1, the increment of band 500 in rule 1919.
   `minTick` is the smallest increment of the rule: `1e-06` for VOD and ISF (pence), `0.0025` for
-  VUSA, `0.0005` for CSPX and IWDA. So the `minTick` row of the unit table above is in pence for the
-  VOD stock.
+  VUSA, `0.0005` for CSPX and IWDA.
 - **Cross-check**: the VOD ADR (NASDAQ, USD) quoted 13.62 / 13.65 and GBP.USD 1.30311. At an assumed
   10 ordinary shares per ADR, the ADR mid 13.635 USD is 104.6 pence per share. The LSE quote read
   104.8 / 104.9. Pounds would read 1.05.
