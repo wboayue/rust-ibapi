@@ -1096,9 +1096,11 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         class: ChannelClass,
         bound: Option<BufferBound>,
     ) -> Result<AsyncInternalSubscription, Error> {
-        // Throttle before registering: a route waiting on the rate limiter
-        // would take an earlier order subscription's errors on the id for a
-        // request not yet sent.
+        // Throttle before registering, so a modify or cancel waiting on the
+        // rate limiter holds no route on the order id meanwhile. Order ids
+        // are the only keys with several routes; for the others the order
+        // makes no difference.
+        self.ensure_connected()?;
         self.throttle(&message).await;
         // Read before the gate: a reset after this read leaves the
         // subscription in the old session, which is where its request went.
@@ -1114,7 +1116,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
             (Some(bound), Some(reads)) => Route::bounded(sender, lease_ref.clone(), bound, reads.clone()),
             _ => Route::unbounded(sender, lease_ref.clone()),
         };
-        routes.insert(id, route);
+        routes.insert(id, route.unwritten());
 
         // Owned before the write: a caller that drops this future while the
         // write is pending (a timeout, a `select!`) drops the subscription with
@@ -1138,9 +1140,8 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
             routes.remove_if_same(id, &lease_ref);
             return Err(e);
         }
-        // Only a written request can be the one a later error on the id
-        // answers; see `SenderHash::supersede_earlier`.
-        routes.supersede_earlier(&id, &lease_ref);
+        // Only a written request can be the one an error on the id answers.
+        routes.mark_written(&id, &lease_ref);
 
         Ok(subscription)
     }

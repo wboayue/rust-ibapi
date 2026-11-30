@@ -367,8 +367,9 @@ impl Client {
     /// open order and status. Only the client that placed the order can modify it: TWS reads the
     /// same ID from another client as a new order.
     ///
-    /// A refused modify leaves the order working; the codes are under
-    /// [`NoticeCategory::OrderChangeRejection`](crate::NoticeCategory::OrderChangeRejection) and in
+    /// A refused modify leaves the order working. TWS refuses one with an
+    /// [`OrderChangeRejection`](crate::NoticeCategory::OrderChangeRejection) code (104, 105, ...) or
+    /// with 201, 321, 329 or 434; the table is in
     /// `docs/wire-facts/orders.md#refused-modifies-leave-the-order-working`. TWS sends the refusal
     /// on the order ID without saying which request it answers: the newest subscription on the ID
     /// ends with it as an error, and the earlier ones, this one included once a modify or cancel

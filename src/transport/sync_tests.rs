@@ -4250,6 +4250,42 @@ fn rate_limiter_reserves_a_slot_per_send() -> Result<(), Error> {
     Ok(())
 }
 
+/// A modify still being written holds an entry on the order id, but no error
+/// can answer a request not yet sent: one arriving meanwhile ends the
+/// `place_order` subscription. Once the write is done, the modify takes the
+/// next error and the placement gets it as a notice.
+#[test]
+fn order_error_during_a_modify_write_answers_the_earlier_request() -> Result<(), Error> {
+    let stream = MemoryStream::default();
+    let socket = HandoffSocket::new(stream.clone(), b"modify");
+    let connection = Connection::stubbed(socket.clone(), CLIENT_ID);
+    connection.set_server_version_for_test(crate::server_versions::PROTOBUF_REST_MESSAGES_3);
+    let bus = Arc::new(TcpMessageBus::new(connection));
+    let order_id = OrderId::from(7);
+    let placed = bus.send_order_request(order_id, b"place")?;
+    let modify = {
+        let bus = bus.clone();
+        thread::spawn(move || bus.send_order_request(order_id, b"modify"))
+    };
+
+    assert!(socket.wait(TEST_SOCKET_WAIT, |state| state.sender_queued));
+    stream.push_inbound(error_frame(7, 201, "original rejection"));
+    bus.dispatch()?;
+    socket.release();
+    let modified = modify.join().unwrap()?;
+    stream.push_inbound(error_frame(7, 105, "Order being modified does not match original order."));
+    bus.dispatch()?;
+
+    let placed_items: Vec<String> = std::iter::from_fn(|| placed.try_next_routed()).map(routed_label).collect();
+    let modified_items: Vec<String> = std::iter::from_fn(|| modified.try_next_routed()).map(routed_label).collect();
+    assert_eq!(placed_items, ["error [201] original rejection", "notice 105"]);
+    assert_eq!(
+        modified_items,
+        ["notice 201", "error [105] Order being modified does not match original order."]
+    );
+    Ok(())
+}
+
 #[test]
 fn throttled_modify_leaves_the_sent_order_rejection_terminal() -> Result<(), Error> {
     let limiter = crate::RateLimiter::per_second(1);

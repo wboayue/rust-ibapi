@@ -2307,8 +2307,10 @@ subscription on the ID now stays live and receives each of the order's frames on
 
 - **After `cancel_order`**: the `place_order` subscription yields the `Cancelled` status, the
   202 notice, and any fills and commission reports that follow. The `cancel_order` subscription
-  yields the statuses and notice up to the cancel's outcome (§68). Code that stopped reading the `place_order` subscription
-  because it ended, and read the outcome from the cancel, can read both from it.
+  yields the statuses and notice up to the cancel's outcome (§68). Code that read the outcome
+  from the cancel because the `place_order` subscription ended can read the `Cancelled` status
+  and the 202 from the `place_order` subscription. It does not end on its own: break on a
+  terminal status, or use `order_status_stream` or `wait_for_fill`.
 - **After a modify**: the earlier `place_order` subscription keeps yielding the order's events
   beside the new one. Drop the subscription you no longer read.
 - **A refused modify or cancel**: TWS sends its error (105, 104, 10148, ...) on the order ID
@@ -2330,6 +2332,8 @@ let _ = client.cancel_order(order_id)?;
 // 5.x: `placed` stopped receiving (async: it ended)
 // 6.0: `placed` yields `Cancelled`, the 202 notice, and any fill that raced the cancel
 for item in &placed {
-    println!("{item:?}");
+    if let Ok(SubscriptionItem::Data(PlaceOrder::OrderStatus(status))) = &item {
+        if status.status.is_terminal() { break; }
+    }
 }
 ```

@@ -19,7 +19,7 @@ use crate::client::ids::{OrderId, RequestId, WireId};
 use crate::connection::common::STARTUP_STALL;
 use crate::connection::sync::Connection;
 
-use super::common::{lock, log_orphan, read_lock, report_unroutable_frame, validate_frame_length, write_lock, Lease, LeaseRef};
+use super::common::{error_target, lock, log_orphan, read_lock, report_unroutable_frame, validate_frame_length, write_lock, Lease, LeaseRef};
 use super::order_taps::{NewTap, OrderTaps};
 use super::rate_limiter::RateLimiter;
 use super::raw_capture::RawFrameTap;
@@ -998,9 +998,9 @@ impl<S: Stream> MessageBus for TcpMessageBus<S> {
     }
 
     fn send_order_request(&self, order_id: OrderId, message: &[u8]) -> Result<InternalSubscription, Error> {
-        // Throttle before registering: an entry waiting on the rate limiter
-        // would take an earlier order subscription's errors on the id for a
-        // request not yet sent.
+        // Throttle before registering, so a modify or cancel waiting on the
+        // rate limiter holds no entry on the order id meanwhile.
+        self.ensure_connected()?;
         self.throttle(message);
         // See `open_request`.
         let session = self.session_generation();
@@ -1010,7 +1010,7 @@ impl<S: Stream> MessageBus for TcpMessageBus<S> {
         let lease = Lease::new();
         let lease_ref = lease.downgrade();
 
-        self.orders.insert(order_id, sender.clone(), lease_ref.clone());
+        self.orders.insert_unwritten(order_id, sender.clone(), lease_ref.clone());
         debug!("Registered order subscription for order_id={}", order_id);
 
         // See `send_request`: a failed write takes its registration with it.
@@ -1018,9 +1018,8 @@ impl<S: Stream> MessageBus for TcpMessageBus<S> {
             self.orders.remove_if_same(order_id, &lease_ref);
             return Err(e);
         }
-        // Only a written request can be the one a later error on the id
-        // answers; see `SenderHash::supersede_earlier`.
-        self.orders.supersede_earlier(&order_id, &lease_ref);
+        // Only a written request can be the one an error on the id answers.
+        self.orders.mark_written(&order_id, &lease_ref);
 
         let subscription = SubscriptionBuilder::new()
             .receiver(receiver)
@@ -1121,11 +1120,15 @@ struct Entry<V> {
     lease: LeaseRef,
     /// The unread-item cap of a route opened with a `send_request_capped` bound.
     bound: Option<BoundState>,
+    /// Its request is not written yet, so no error frame on the key can answer
+    /// it: errors go to the newest written entry instead. Set only by
+    /// [`SenderHash::insert_unwritten`]; [`SenderHash::mark_written`] clears it.
+    unwritten: bool,
     /// Another entry was registered under this entry's key after it and its
     /// request was written, so an error frame on the key may answer that later
     /// request: it reaches this entry as
     /// [`RoutedItem::for_earlier_subscription`], also once the later entry is
-    /// gone.
+    /// gone. Only order ids hold several entries, so only their entries get it.
     superseded: bool,
 }
 
@@ -1135,6 +1138,7 @@ impl<V> Entry<V> {
             sender,
             lease,
             bound: None,
+            unwritten: false,
             superseded: false,
         }
     }
@@ -1219,6 +1223,16 @@ impl<K: std::hash::Hash + Eq + std::fmt::Debug, V: std::fmt::Debug> SenderHash<K
         self.insert_entry(id, Entry::new(sender, lease));
     }
 
+    /// Like [`insert`](Self::insert), for a request about to be written; see
+    /// [`mark_written`](Self::mark_written).
+    pub fn insert_unwritten(&self, id: K, sender: Sender<V>, lease: LeaseRef) {
+        let entry = Entry {
+            unwritten: true,
+            ..Entry::new(sender, lease)
+        };
+        self.insert_entry(id, entry);
+    }
+
     /// Like [`insert`](Self::insert), with an unread-item cap: see [`BoundState::admit`].
     pub fn insert_bounded(&self, id: K, sender: Sender<V>, lease: LeaseRef, bound: BufferBound) {
         let entry = Entry {
@@ -1238,14 +1252,12 @@ impl<K: std::hash::Hash + Eq + std::fmt::Debug, V: std::fmt::Debug> SenderHash<K
         registered.push(entry);
     }
 
-    /// Mark the entries registered under `id` before the one holding `lease`
-    /// as superseded, once that entry's request is written. Until then they
-    /// already receive [`RoutedItem::for_earlier_subscription`] as earlier
-    /// entries; the mark keeps it so after the newer entry is gone. A request
-    /// whose write fails marks nothing; an error that landed during that
-    /// failed write still reached the earlier entries as a notice, and the
-    /// reset that follows a failed socket write ends them anyway.
-    pub fn supersede_earlier(&self, id: &K, lease: &LeaseRef) {
+    /// Record that the request of `id`'s entry holding `lease` is written: it
+    /// becomes the error target on `id`, and the entries registered before it
+    /// are superseded for good. Until then, errors on `id` go to the newest
+    /// written entry, since none can answer a request not yet sent. A request
+    /// whose write fails is never marked, so the earlier entries stay as they were.
+    pub fn mark_written(&self, id: &K, lease: &LeaseRef) {
         let mut senders = self.write();
         let Some(registered) = senders.get_mut(id) else {
             return;
@@ -1253,6 +1265,7 @@ impl<K: std::hash::Hash + Eq + std::fmt::Debug, V: std::fmt::Debug> SenderHash<K
         let Some(position) = registered.iter().position(|entry| entry.lease.is(lease)) else {
             return;
         };
+        registered[position].unwritten = false;
         for entry in &mut registered[..position] {
             entry.superseded = true;
         }
@@ -1332,21 +1345,24 @@ impl<K: std::hash::Hash + Eq + std::fmt::Debug> SenderHash<K, RoutedItem> {
     }
 
     /// Deliver `item` to each of `id`'s routes and run `then` on each, all
-    /// under the read lock. Superseded entries, every one but the newest and
-    /// the newest too once a later entry was removed, receive
+    /// under the read lock. The target entry ([`error_target`]) receives
+    /// `item` as is; every other entry receives
     /// [`RoutedItem::for_earlier_subscription`].
     fn deliver_then(&self, id: &K, item: RoutedItem, then: impl Fn(&Entry<RoutedItem>)) -> Result<(), RoutedItem> {
         let senders = self.read();
-        let Some((newest, earlier)) = senders.get(id).and_then(|registered| registered.split_last()) else {
+        let Some(registered) = senders.get(id).filter(|registered| !registered.is_empty()) else {
             return Err(item);
         };
-        for entry in earlier {
-            entry.deliver(id, item.for_earlier_subscription());
+        let target = error_target(registered, |entry| (entry.unwritten, entry.superseded));
+        for (index, entry) in registered.iter().enumerate() {
+            let item = if Some(index) == target {
+                item.clone()
+            } else {
+                item.for_earlier_subscription()
+            };
+            entry.deliver(id, item);
             then(entry);
         }
-        let item = if newest.superseded { item.for_earlier_subscription() } else { item };
-        newest.deliver(id, item);
-        then(newest);
         Ok(())
     }
 

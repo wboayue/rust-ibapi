@@ -3153,6 +3153,41 @@ async fn throttled_modify_leaves_the_sent_order_rejection_terminal() {
     );
 }
 
+/// A modify still being written holds a route on the order id, but no error
+/// can answer a request not yet sent: one arriving meanwhile ends the
+/// `place_order` subscription. Once the write is done, the modify takes the
+/// next error and the placement gets it as a notice.
+#[tokio::test]
+async fn order_error_during_a_modify_write_answers_the_earlier_request() {
+    let stream = MemoryStream::default();
+    let socket = HandoffSocket::new(stream.clone(), b"modify");
+    let connection = AsyncConnection::stubbed(socket.clone(), CLIENT_ID);
+    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+    let bus = Arc::new(AsyncTcpMessageBus::new(connection));
+    let order_id = OrderId::from(7);
+    let mut placed = bus.send_order_request(order_id, b"place".to_vec()).await.unwrap();
+    let modify = {
+        let bus = bus.clone();
+        tokio::spawn(async move { bus.send_order_request(order_id, b"modify".to_vec()).await })
+    };
+
+    assert!(socket.wait(TEST_SOCKET_WAIT, |state| state.sender_queued).await);
+    stream.push_inbound(error_frame(7, 201, "original rejection"));
+    bus.read_and_route_message().await.unwrap();
+    socket.release();
+    let mut modified = modify.await.unwrap().unwrap();
+    stream.push_inbound(error_frame(7, 105, "Order being modified does not match original order."));
+    bus.read_and_route_message().await.unwrap();
+
+    let placed_items: Vec<String> = std::iter::from_fn(|| placed.try_next_routed()).map(routed_label).collect();
+    let modified_items: Vec<String> = std::iter::from_fn(|| modified.try_next_routed()).map(routed_label).collect();
+    assert_eq!(placed_items, ["error [201] original rejection", "notice 105"]);
+    assert_eq!(
+        modified_items,
+        ["notice 201", "error [105] Order being modified does not match original order."]
+    );
+}
+
 /// A status that arrived before the stream opened — an order filled between
 /// `submit()` and `wait_for_fill` — is the stream's first item.
 #[tokio::test]

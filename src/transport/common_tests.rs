@@ -182,3 +182,24 @@ fn session_state_verdicts() {
         assert_eq!(state.is_terminal(), check_ended.is_some(), "{state:?} is_terminal");
     }
 }
+
+/// Each route is `(unwritten, superseded)`, oldest first.
+#[test]
+fn error_target_is_the_newest_written_route_not_superseded() {
+    const W: (bool, bool) = (false, false); // written
+    const U: (bool, bool) = (true, false); // unwritten
+    const S: (bool, bool) = (false, true); // written, superseded
+    let cases: &[(&str, &[(bool, bool)], Option<usize>)] = &[
+        ("no routes", &[], None),
+        ("lone written route", &[W], Some(0)),
+        ("lone route still being written", &[U], Some(0)),
+        ("placement, then a written modify", &[S, W], Some(1)),
+        ("placement, modify still being written", &[W, U], Some(0)),
+        ("written modify dropped, placement superseded", &[S], None),
+        ("superseded placement, new modify being written", &[S, U], Some(1)),
+        ("placement, written cancel, modify being written", &[S, W, U], Some(1)),
+    ];
+    for (label, routes, expected) in cases {
+        assert_eq!(error_target(routes, |route| *route), *expected, "{label}");
+    }
+}

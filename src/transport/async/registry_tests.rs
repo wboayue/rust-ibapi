@@ -92,7 +92,7 @@ fn superseded_route_gets_errors_as_notices_after_the_newer_route_goes() {
     let (lone, mut lone_receiver, _lone_lease) = route();
     routes.insert(OrderId::from(7), first);
     routes.insert(OrderId::from(7), second);
-    routes.supersede_earlier(&OrderId::from(7), &second_lease.downgrade());
+    routes.mark_written(&OrderId::from(7), &second_lease.downgrade());
     routes.remove_if_same(OrderId::from(7), &second_lease.downgrade());
     routes.insert(OrderId::from(8), lone);
     let refusal = || RoutedItem::Error(Error::Notice(crate::Notice::synthesized(10148, "can not be cancelled".into())));
@@ -112,11 +112,11 @@ fn superseded_route_gets_errors_as_notices_after_the_newer_route_goes() {
     );
 }
 
-/// `supersede_earlier` marks only the routes registered before the given
+/// `mark_written` marks only the routes registered before the given
 /// lease: a route registered after it, whose request is still being written,
 /// keeps getting errors once the given route goes.
 #[test]
-fn supersede_earlier_spares_routes_registered_after_the_lease() {
+fn mark_written_spares_routes_registered_after_the_lease() {
     let routes = SenderHash::new();
     let (first, mut first_receiver, _first_lease) = route();
     let (second, _second_receiver, second_lease) = route();
@@ -124,7 +124,7 @@ fn supersede_earlier_spares_routes_registered_after_the_lease() {
     routes.insert(OrderId::from(7), first);
     routes.insert(OrderId::from(7), second);
     routes.insert(OrderId::from(7), third);
-    routes.supersede_earlier(&OrderId::from(7), &second_lease.downgrade());
+    routes.mark_written(&OrderId::from(7), &second_lease.downgrade());
     routes.remove_if_same(OrderId::from(7), &second_lease.downgrade());
     let refusal = RoutedItem::Error(Error::Notice(crate::Notice::synthesized(105, "does not match".into())));
 

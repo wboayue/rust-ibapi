@@ -18,7 +18,7 @@ use tokio::sync::{broadcast, Mutex};
 
 use crate::accounts::types::AccountId;
 use crate::messages::{shared_channel_configuration, IncomingMessages, OutgoingMessages, ResponseMessage};
-use crate::transport::common::{read_lock, write_lock, LeaseRef};
+use crate::transport::common::{error_target, read_lock, write_lock, LeaseRef};
 use crate::transport::{Admit, BoundState, BufferBound, RoutedItem, SharedCounts, SharedTicket};
 use crate::Error;
 
@@ -31,11 +31,15 @@ pub(super) struct Route {
     pub(super) sender: BroadcastSender,
     pub(super) lease: LeaseRef,
     bound: Option<RouteBound>,
+    /// Its request is not written yet, so no error frame on the key can answer
+    /// it: errors go to the newest written route instead. Set only by
+    /// [`Route::unwritten`]; [`SenderHash::mark_written`] clears it.
+    unwritten: bool,
     /// Another route was registered under this route's key after it and its
     /// request was written, so an error frame on the key may answer that later
     /// request: it reaches this route as
     /// [`RoutedItem::for_earlier_subscription`], also once the later route is
-    /// gone.
+    /// gone. Only order ids hold several routes, so only their routes get it.
     superseded: bool,
 }
 
@@ -62,8 +66,15 @@ impl Route {
             sender,
             lease,
             bound: None,
+            unwritten: false,
             superseded: false,
         }
+    }
+
+    /// This route, waiting for its request to be written; see
+    /// [`SenderHash::mark_written`].
+    pub(super) fn unwritten(self) -> Self {
+        Self { unwritten: true, ..self }
     }
 
     /// A bounded route's channel has one slot more than `bound.limit`, for the
@@ -80,6 +91,7 @@ impl Route {
             sender,
             lease,
             bound: Some(bound),
+            unwritten: false,
             superseded: false,
         }
     }
@@ -153,14 +165,12 @@ impl<K: Hash + Eq + Display + Debug> SenderHash<K> {
         registered.push(route);
     }
 
-    /// Mark the routes registered under `id` before the one holding `lease`
-    /// as superseded, once that route's request is written. Until then they
-    /// already receive [`RoutedItem::for_earlier_subscription`] as earlier
-    /// routes; the mark keeps it so after the newer route is gone. A request
-    /// whose write fails marks nothing; an error that landed during that
-    /// failed write still reached the earlier routes as a notice, and the
-    /// reset that follows a failed socket write ends them anyway.
-    pub(super) fn supersede_earlier(&self, id: &K, lease: &LeaseRef) {
+    /// Record that the request of `id`'s route holding `lease` is written: it
+    /// becomes the error target on `id`, and the routes registered before it
+    /// are superseded for good. Until then, errors on `id` go to the newest
+    /// written route, since none can answer a request not yet sent. A request
+    /// whose write fails is never marked, so the earlier routes stay as they were.
+    pub(super) fn mark_written(&self, id: &K, lease: &LeaseRef) {
         let mut routes = self.write();
         let Some(registered) = routes.get_mut(id) else {
             return;
@@ -168,6 +178,7 @@ impl<K: Hash + Eq + Display + Debug> SenderHash<K> {
         let Some(position) = registered.iter().position(|route| route.lease.is(lease)) else {
             return;
         };
+        registered[position].unwritten = false;
         for route in &mut registered[..position] {
             route.superseded = true;
         }
@@ -206,21 +217,24 @@ impl<K: Hash + Eq + Display + Debug> SenderHash<K> {
     }
 
     /// Deliver `item` to each of `id`'s routes and run `then` on each, all
-    /// under the read lock. Superseded routes, every one but the newest and
-    /// the newest too once a later route was removed, receive
+    /// under the read lock. The target route, the newest one written and not
+    /// superseded, receives `item` as is; every other route receives
     /// [`RoutedItem::for_earlier_subscription`].
     fn deliver_then(&self, id: &K, item: RoutedItem, then: impl Fn(&Route)) -> Result<(), RoutedItem> {
         let routes = self.read();
-        let Some((newest, earlier)) = routes.get(id).and_then(|registered| registered.split_last()) else {
+        let Some(registered) = routes.get(id).filter(|registered| !registered.is_empty()) else {
             return Err(item);
         };
-        for route in earlier {
-            route.deliver(id, item.for_earlier_subscription());
+        let target = error_target(registered, |route| (route.unwritten, route.superseded));
+        for (index, route) in registered.iter().enumerate() {
+            let item = if Some(index) == target {
+                item.clone()
+            } else {
+                item.for_earlier_subscription()
+            };
+            route.deliver(id, item);
             then(route);
         }
-        let item = if newest.superseded { item.for_earlier_subscription() } else { item };
-        newest.deliver(id, item);
-        then(newest);
         Ok(())
     }
 
