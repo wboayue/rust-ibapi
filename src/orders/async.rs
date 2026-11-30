@@ -167,7 +167,7 @@ impl Client {
     ///
     /// # Errors
     /// - [`Error::OrderIdInRequestRange`] if `order_id`, or a `parent_id` or preset attached-order id on `order`, is at or above 1,500,000,000 (reserved for request ids).
-    /// - [`Error::Validation`], with nothing sent, for an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
+    /// - [`Error::Validation`], with nothing sent, for order id 0 (TWS rejects it with 10149) or an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
     ///
     /// # Examples
     ///
@@ -208,13 +208,76 @@ impl Client {
         self.send_message(request).await
     }
 
-    /// Sends a batch of orders, each under the id paired with it, after
-    /// [`verify::prepare_place_orders`] has checked and encoded all of them. A failed send stops
-    /// the loop and returns [`Error::OrdersPartiallySent`] with the ids that may be at TWS. A
-    /// future dropped between sends returns nothing, so its orders aren't reported.
-    pub(crate) async fn submit_orders<'a>(&self, orders: impl IntoIterator<Item = (OrderId, &'a Contract, &'a Order)>) -> Result<(), Error> {
-        let orders: Vec<_> = orders.into_iter().collect();
-        let requests = verify::prepare_place_orders(self.id_manager(), self.server_version(), orders.iter().copied())?;
+    /// Submits a batch of orders, each under the id paired with it, in the order given.
+    ///
+    /// Each order is sent exactly as built: `transmit`, `parent_id` and `oca_group` are not
+    /// changed, and [`Order::order_id`] is ignored in favor of the paired id, as in
+    /// [`submit_order`](Client::submit_order). Use it for orders whose ids you assign, such as a
+    /// parent with children of your own design. TWS holds an order sent with `transmit` false
+    /// until a later order in its chain transmits, so set `transmit` false on every order but the
+    /// last of a chain. Held orders get no status and are absent from
+    /// [`open_orders`](Client::open_orders); they are reachable only by id.
+    ///
+    /// The client's order-id generator moves past every id in the batch, as with `submit_order`.
+    /// An empty batch sends nothing and returns `Ok(())`.
+    ///
+    /// # Errors
+    /// Every order is checked and encoded before the first is sent. Nothing is sent when one of
+    /// these fails, for any order:
+    /// - [`Error::Validation`] for an id repeated within the batch, preset attached-order ids
+    ///   included (TWS would silently apply the later order as a modify of the earlier one), order id 0 (TWS rejects it with 10149), or
+    ///   an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
+    /// - [`Error::OrderIdInRequestRange`] if an id, or a `parent_id` or preset attached-order id
+    ///   on an order, is at or above 1,500,000,000 (reserved for request ids).
+    /// - [`Error::ServerVersion`] if an order sets a field the connected server doesn't support.
+    ///
+    /// Only a transport error then stops partway. That returns [`Error::OrdersPartiallySent`]:
+    /// its `sent` ids may be at TWS (cancel them by id after reconnecting with the same client
+    /// id), and its `not_sent` ids were never written. If the first send is refused while the
+    /// client reconnects, nothing was sent, and the error is [`Error::Reconnecting`].
+    ///
+    /// # Cancellation
+    ///
+    /// Dropping the future between sends (a timeout, a `select!` branch) also stops partway, and
+    /// returns nothing. Reconcile by your ids after reconnecting with the same client id: a held
+    /// order is not listed by `open_orders`.
+    ///
+    /// # Examples
+    ///
+    /// A parent with two exits, released together by the last one:
+    ///
+    /// ```no_run
+    /// use ibapi::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() -> Result<(), ibapi::Error> {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await?;
+    ///     let contract = Contract::stock("AAPL").build();
+    ///
+    ///     let (parent_id, first_id, last_id) = (client.next_order_id(), client.next_order_id(), client.next_order_id());
+    ///
+    ///     let mut entry = client.order(&contract).buy(100).limit(150.0).build_order()?;
+    ///     entry.transmit = false;
+    ///     let mut first_exit = client.order(&contract).sell(50).limit(160.0).parent(parent_id).build_order()?;
+    ///     first_exit.transmit = false;
+    ///     let last_exit = client.order(&contract).sell(50).limit(170.0).parent(parent_id).build_order()?;
+    ///
+    ///     client
+    ///         .submit_orders([
+    ///             (parent_id, &contract, &entry),
+    ///             (first_id, &contract, &first_exit),
+    ///             (last_id, &contract, &last_exit),
+    ///         ])
+    ///         .await?;
+    ///     Ok(())
+    /// }
+    /// ```
+    pub async fn submit_orders<'a, I: Into<OrderId>>(&self, orders: impl IntoIterator<Item = (I, &'a Contract, &'a Order)>) -> Result<(), Error> {
+        let orders: Vec<_> = orders
+            .into_iter()
+            .map(|(order_id, contract, order)| (order_id.into(), contract, order))
+            .collect();
+        let requests = verify::prepare_place_orders(self.id_manager(), self.server_version(), &orders)?;
         for (i, request) in requests.into_iter().enumerate() {
             if let Err(source) = self.send_message(request).await {
                 return Err(Error::orders_partially_sent(
@@ -276,7 +339,7 @@ impl Client {
     /// ```
     pub async fn submit_oca_orders(&self, group: impl Into<String>, oca_type: OcaType, orders: Vec<(Contract, Order)>) -> Result<Vec<i32>, Error> {
         let orders = verify::number_oca_orders(group.into(), oca_type, orders, || self.next_order_id())?;
-        self.submit_orders(orders.iter().map(|(contract, order)| (OrderId::from(order.order_id), contract, order)))
+        self.submit_orders(orders.iter().map(|(contract, order)| (order.order_id, contract, order)))
             .await?;
         Ok(orders.iter().map(|(_, order)| order.order_id).collect())
     }
@@ -314,7 +377,7 @@ impl Client {
     ///
     /// # Errors
     /// - [`Error::OrderIdInRequestRange`] if `order_id`, or a `parent_id` or preset attached-order id on `order`, is at or above 1,500,000,000 (reserved for request ids).
-    /// - [`Error::Validation`], with nothing sent, for an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
+    /// - [`Error::Validation`], with nothing sent, for order id 0 (TWS rejects it with 10149) or an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
     ///
     /// # Examples
     ///

@@ -3,7 +3,7 @@ use super::types::{AttachedOrderIds, BracketOrderIds};
 use crate::client::sync::Client;
 use crate::errors::Error;
 use crate::orders::PlaceOrder;
-use crate::orders::{Action, OrderId, OrderType};
+use crate::orders::{Action, OrderType};
 impl OrderBuilder<ClientBound<'_, Client>, Action, OrderType> {
     /// Submit the order synchronously
     /// Returns the order ID assigned to the submitted order
@@ -75,7 +75,7 @@ impl BracketOrderBuilder<'_, Client, OrderType, f64, f64> {
     pub fn submit_all(self) -> Result<BracketOrderIds, Error> {
         let ClientBound { client, contract } = self.parent_builder.target;
         let (orders, ids) = self.build_with_ids(|| client.next_order_id())?;
-        client.submit_orders(orders.iter().map(|order| (OrderId::from(order.order_id), contract, order)))?;
+        client.submit_orders(orders.iter().map(|order| (order.order_id, contract, order)))?;
         Ok(ids)
     }
 }

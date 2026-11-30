@@ -2197,3 +2197,20 @@ record on `order.perm_id`.
 
 To read a completed record's status and quantities, use `CompletedOrder::status()`.
 A completed order's `order.total_quantity` is the quantity left unfilled, not the size ordered.
+
+### 67. Order id 0 is rejected before sending
+
+`place_order`, `submit_order` and `submit_orders` return
+`Error::Validation(ValidationError::InvalidField { field: "OrderId", .. })` for order id 0 and
+send nothing. In 5.x the send succeeded and TWS answered with notice 10149 "Invalid order id: 0"
+on the order's stream, placing no order (live 2026-11-30). Ids from `next_order_id()` follow
+the next valid id TWS sends, which no capture has shown as 0, so the change reaches code that
+numbers orders itself from 0.
+
+```rust,ignore
+// 5.x: Ok(()), then 10149 arrives as a notice
+client.submit_order(0, &contract, &order)?;
+
+// 6.0: the call fails, nothing is sent
+assert!(matches!(client.submit_order(0, &contract, &order), Err(Error::Validation(_))));
+```
