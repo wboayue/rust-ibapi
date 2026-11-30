@@ -326,7 +326,8 @@ cancelled both in the same millisecond.*
 
 - On each connection the 202 came within 0.2 ms after that connection's own `Cancelled`,
   whichever client TWS served first. Neither client received the other's frames.
-- **Not probed:** more than two clients; a cancel of one client's order by the other.
+- **Not probed:** more than two clients. A cancel of one client's order by the other drew 10147
+  ([A fill overtakes a cancel](#a-fill-overtakes-a-cancel)).
 
 ### Order rejected with 201: events and listings
 
@@ -372,8 +373,8 @@ open, and the 13 (d) trials of [A fill overtakes a cancel](#a-fill-overtakes-a-c
   `O S Inactive, 201, O S Inactive`.
 - A 201 for a working order arrived only after a modify, so a request was pending then.
 - Tried without result, 12 attempts: a 201 with no status before it, and a 201 for a working order
-  with nothing pending. An `ext_operator` of 17 letters was refused by the client before anything
-  was sent.
+  with nothing pending. The 15:13 run below made 29 more refusals with 201; none came before a
+  frame. An `ext_operator` of 17 letters was refused by the client before anything was sent.
 
 *Live 2026-11-30 14:13-14:32 UTC (Monday; CME and LSE open, US stocks pre-market until 14:30), paper
 TWS, server 223; raw captures; the 38 new orders of [Order rejections outside the 200-399
@@ -414,6 +415,30 @@ rejected orders (AAPL BUY 10,000,000 LMT 1.00 and MES 20,000 LMT, three each), e
   list still read `PendingSubmit` or `Inactive`.
 - The gap exists and is short: 0 to 76 ms in these six trials, within the range of the 19 to 204 ms
   above.
+
+*Live 2026-11-30 15:13-15:21 UTC (Monday; US regular hours, CME and LSE open), paper TWS, server 223;
+raw capture. 102 new orders in nine groups (US ETFs without trading permission, closed-market time
+in force, size and price limits, `account` values, routing, order types, held orders released later,
+child orders, OCA groups), each sent alone, watched 3.5 s, then cancelled.*
+
+- 29 of the 102 drew 201. Each began with open-order and status frames in state `Inactive`. The
+  201 was the third frame in 29 of 29, 0 to 51 ms after the first frame, and `Inactive` open-order
+  and status frames followed it. A 201 came first in 0 of 29.
+- 201 reasons: MiFID "No Trading Permission, Customer Ineligible" (11), "Order is already
+  expired." (4), time-in-force FOK (3), IOC (2), AUC (1), and OPG (1) "invalid for this combination
+  of exchange and security type", "The Available Funds in your Commodities segment are
+  insufficient" (2), "Invalid value in field # 44" (1), "OCA handling method mismatch." (1), "OCA
+  group is already filled" (1), "Parent order is being cancelled." (1), and "Unable to find parent
+  order." (1).
+- **Child orders**: a child of a filled parent drew 201 "Parent order is being cancelled."; a
+  child of a cancelled parent drew 201 "Unable to find parent order." Both came after `Inactive`
+  frames, 5 ms and 0 ms after the first frame. A child sent before its parent, with itself as its
+  parent, or with another client's order as its parent drew 135 "Can't find order with id" under
+  its own id and no frame (3 of 3).
+- **Codes before any order frame**: 37 of the 102 orders. 28 got no order frame at all: 387 (11),
+  200 (5), 321 (4), 110 (3), 135 (3), 439 (1), and 478 (1). 9 got 399 (7) or 2109 (2, each
+  followed by 399) before the first open-order frame and then went on with open-order frames.
+- The other 36 orders began with `PreSubmitted` (23) or `Submitted` (13).
 
 ### Executions: `last_n_days` and `specific_dates`
 
@@ -1063,6 +1088,26 @@ second cancel for each order.*
   10148 "state: Filled" each.
 - **Not probed:** a modify of a partly filled order that TWS holds; IB Gateway.
 
+*Live 2026-11-30 15:13-15:19 UTC (Monday; US regular hours, CME open, TSE closed), paper TWS, server
+223; raw captures. 28 modifies of working or held orders, each case alone, watched 3.5 s, then
+cancelled. MES limit, stop, and market-if-touched orders were `Submitted` or `PreSubmitted`; the
+AAPL stop and the TSE limit were `PreSubmitted`.*
+
+| Modify sent                                                                                                                                                                                                                                                                                           | Reply                                                                                                                            | Request id |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| MES quantity 0.5, 1.5, 2.5, or 1e-9, alone or with an off-tick price, a valid price, a display size, GTC, or `transmit` false; two or three modifies in a row; a valid modify 5 or 50 ms before or 5 ms after; a modify 0, 20, or 30 ms after the place; a stop, a market-if-touched, or a held order | 10318 "This order doesn't support fractional quantity trading" (27 notices, 22 cases)                                            | 0          |
+| AAPL quantity 0.5 on a limit or a stop order, or two in a row; TSE 7203 quantity 100.5                                                                                                                                                                                                                | 10242 "Fractional-sized order cannot be modified via API. Please use desktop version to revise this order." (4 notices, 3 cases) | 0          |
+| TSE 7203 limit quantity 50 (lot size 100)                                                                                                                                                                                                                                                             | 388 "Order size 50 is smaller than the minimum required size of 100."                                                            | order id   |
+| Fractional quantity 0 and 30 ms after a cancel (2 cases)                                                                                                                                                                                                                                              | 104 "Cannot modify a filled order."                                                                                              | order id   |
+
+- 10318 came under request id 0 in 27 of 27 notices, never under the order's own id. The 10318 of
+  a new fractional order in the 12:27-12:53 entry above carried the order id.
+- In the 22 cases with 10318 the status frames stayed `Submitted` or `PreSubmitted` (`PendingSubmit`
+  then `Submitted` for the modify 20 ms after the place). No `Inactive` and no cancel came, and the
+  open listing read the same before and after. A held order stayed unlisted.
+- 388 and 104 carried the order id. A fractional
+  modify of a cancelled order drew 104, not 10318 or 10242.
+
 ### Cancel sent after a refused modify
 
 *Live 2026-11-30 12:30-12:32 UTC (Monday; CME open, US stocks pre-market), paper TWS, server 223;
@@ -1130,8 +1175,9 @@ subscription (which ended on it) and `order_update_stream`, and came with no sta
   [Cancel from a new connection of an order finished on an earlier one](#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one).
 - A held order that TWS lost in a restart draws 10147 as well; see
   [Held orders: listings, cancel sequence, other clients, release](#held-orders-listings-cancel-sequence-other-clients-release).
-- **Not probed:** a cancel of a partly filled order, or one sent while a fill is in flight; a
-  filled order cancelled from a new connection.
+- **Not probed:** a cancel of a partly filled order; a filled order cancelled from a new connection.
+  A cancel sent while a fill is in flight drew `PendingCancel` and the fill, or 10148
+  ([A fill overtakes a cancel](#a-fill-overtakes-a-cancel)).
 
 ### Cancel from a new connection of an order finished on an earlier one
 
@@ -1209,8 +1255,9 @@ one trial             O S PreSubmitted, ExecutionData, O S Filled (x2), no reply
   `PreSubmitted`, `Inactive` and 201 by +170 ms, then 10148 at +303 ms.
 - Rejected orders (MES 20,000): a cancel at 0 to 60 ms drew `Inactive` frames and a 201 and no reply
   to the cancel; at 120 and 300 ms it drew 10148.
-- **Not observed:** `Filled` as the first status (14 trials); `Cancelled` or 202 after `Inactive` (10
-  trials): an `Inactive` overtook the `PendingCancel`.
+- **Not observed:** `Filled` as the first status (14 trials; 0 of 404 more in the 15:21 entry
+  below); `Cancelled` or 202 after `Inactive` (10 trials): an `Inactive` overtook the
+  `PendingCancel`.
 
 *Live 2026-11-30 14:38-14:44 UTC (Monday; US regular hours), paper TWS, server 223; BAC BUY 1 MKT
 cancelled 0 to 2000 ms after the place (raw capture), then 12 BAC and 24 MES alternating 1-lot
@@ -1227,7 +1274,74 @@ market orders (MES from the raw capture, BAC from the probe log).*
   connection](#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one)).
 - First status of the 36 market orders: `PreSubmitted` or `Submitted` (BAC trials 3 and 10
   `Submitted`), then execution, then `Filled`. `Filled` as the first status came 0 of 36 times (0 of
-  50 with the 14 trials above).
+  50 with the 14 trials above; 0 of 454 with the 404 orders of the 15:21 entry below).
+
+*Live 2026-11-30 15:21-15:29 UTC (Monday; US regular hours), paper TWS, server 223; raw captures.
+188 trials, each a market order of 1 BAC share or 1 MES lot (BUY and SELL alternating), cancelled
+after a delay measured from the place: `plain` (one cancel, delays 0, 1, 5, 20, 50, 100, 150, 200,
+and 300 ms, 6 trials per delay and instrument, 108 trials), `double` (the same cancel sent twice
+back to back, delays 0, 100, 150, and 200 ms, 5 trials each, 40), and `other-client` (a second
+client id cancels the first client's order, same delays as `double`, 40).*
+
+`plain` trials, BAC and MES together (12 per delay):
+
+| Delay (ms) | `Cancelled`, 202 | `ApiCancelled` | `PendingCancel`, fill, no notice | `Filled`, then 10148 | `Filled`, no reply |
+| ---------- | ---------------- | -------------- | -------------------------------- | -------------------- | ------------------ |
+| 0          | 4                | 0              | 3                                | 4                    | 1                  |
+| 1          | 1                | 10             | 1                                | 0                    | 0                  |
+| 5          | 3                | 0              | 9                                | 0                    | 0                  |
+| 20         | 3                | 0              | 9                                | 0                    | 0                  |
+| 50         | 0                | 0              | 12                               | 0                    | 0                  |
+| 100        | 1                | 0              | 2                                | 9                    | 0                  |
+| 150        | 1                | 1              | 0                                | 10                   | 0                  |
+| 200        | 4                | 0              | 0                                | 8                    | 0                  |
+| 300        | 2                | 0              | 0                                | 10                   | 0                  |
+| Total      | 19               | 11             | 36                               | 41                   | 1                  |
+
+- **`double`**: 33 of 40 trials ended `Filled` with 10148 and no 202; 7 ended `Cancelled` with 202
+  (all BAC). The 69 notices of 10148 read state `Filled` (61), `PendingCancel` (4), and `Cancelled`
+  (4). In 29 trials both cancels drew 10148; the two replies of the `double` MES trial below
+  came at +105 and +204 ms.
+- **`other-client`**: the second client's cancel drew 10147 "OrderId N that needs to be cancelled
+  is not found." in 40 of 40. The order filled and the placing client received no notice.
+- **Totals over 188 trials**: 10148 110 (state `Filled` 102), 202 26, 10147 40; 161, 135, and 104
+  0. 161 on a filled order came 0 times (0 of 205 with the 17 cancels of filled orders above).
+- The fill frame came 92 to 247 ms after the place (median 101 ms) in the 68 `plain` and `double`
+  trials with a delay of 100 ms or less that showed a fill, so those cancels met the fill in
+  flight.
+- Frames (ms after the place; `O` open-order, `S` status, `X` execution):
+
+  ```text
+  plain BAC 150 ms    +89 O S PreSubmitted  +91 O S PreSubmitted  +93 X  +93 O S Filled  +99 O S Filled  (cancel sent 152.5)  +154 10148
+  plain BAC 20 ms     +89 O S PendingCancel  +92 X  +92 O S Filled  +135 O S Filled  (cancel sent 22.3; no notice, no 202)
+  plain MES 1 ms      +4 S ApiCancelled  (cancel sent 2.5; no open-order frame, no fill)
+  double MES 100 ms   +96 O S PreSubmitted  +99 X  +100 O S Filled x2  (cancels sent 101.9)  +105 10148  +204 10148
+  ```
+
+- **First frame of the 188 orders**: `O PreSubmitted` 106, `O Submitted` 27, `O PendingCancel` 44,
+  and `S ApiCancelled` 11 (a status frame with no open-order frame); `Filled` 0. `PendingCancel`
+  and `ApiCancelled` came first only where the cancel reached TWS first.
+- **First frame of 216 orders** of 1 share or 1 lot (AAPL, BAC, F, MES; market, marketable limit,
+  IOC, FOK, and market IOC; 185 filled; 40 sent alone, 176 in bursts of 8 sent together): `O
+  PreSubmitted` 142, `O Submitted` 58, `O Inactive` 16 (all FOK, 201 "The time-in-force FOK is
+  invalid for this combination of exchange and security type."); `Filled` 0, `PendingSubmit` 0.
+  The status frame came in the same millisecond as the open-order frame.
+- **Second client**: a client that repeated `reqAllOpenOrders` a few milliseconds apart saw the
+  first client's order first as `PendingSubmit` (66), `Submitted` (49), or `PreSubmitted` (3),
+  never `Filled`; it never saw 98 of the 216.
+- **`Cancelled` after `Filled`**: one trial (`double`, BAC SELL, cancels at 0 ms) drew a
+  `Cancelled` status with filled 0 and remaining 0, 1 ms after `Filled` with filled 1. Another
+  `Filled` followed 1 ms later:
+
+  ```text
+  15:25:56.904  O S PendingCancel
+  15:25:57.003  10148 "OrderId 119 that needs to be cancelled cannot be cancelled, state: PendingCancel."
+  15:25:57.048  O S Filled  filled=1 remaining=0
+  15:25:57.049  S Cancelled filled=0 remaining=0
+  15:25:57.050  O S Filled  filled=1 remaining=0
+  ```
+
+  The same capture holds no other `Cancelled` or `ApiCancelled` after a `Filled`.
 
 ### `outside_rth` draws 2109 where TWS ignores it
 
@@ -1373,6 +1487,22 @@ client id.*
   second 15:55:51.812 code=10148 req=5 "OrderId 5 that needs to be cancelled cannot be cancelled, state: PendingCancel."
   ```
 
-- **Not probed:** a filled order's cancel (needs a trading day); a global cancel of a
-  PendingCancel order (the earlier 161 there left the order unchanged); a partly filled order;
-  IB Gateway.
+- **Not probed:** a global cancel of a PendingCancel order (the earlier 161 there left the order
+  unchanged); a partly filled order; IB Gateway. A cancel of a filled order drew 10148, not 161
+  ([Cancel refusals](#cancel-refusals)).
+
+### The `account` field of a new order is not checked
+
+*Live 2026-11-30 15:16-15:19 UTC (Monday; US regular hours), paper TWS, server 223; a single-account
+login; raw capture. Orders sent alone, watched 3.5 s, then cancelled.*
+
+- AAPL BUY 1 LMT 1.00 was accepted (`PreSubmitted`, then `Submitted`, no notice) with `account` set
+  to a code of the paper form that belongs to no login, to the login's own code in lower case, to
+  the own code plus a trailing space, to a 3-character code, and to `ALL`. MES BUY 1 LMT with the
+  unknown code was accepted as `Submitted`. The unknown code on a held AAPL order, released 2 s
+  later, was accepted as `Submitted`. That is 7 orders with an account value that is not the
+  login's, none refused.
+- An unknown `clearing_account` on AAPL BUY 1 LMT 1.00 was accepted too (`PreSubmitted`, then
+  `Submitted`).
+- **Not probed:** multi-account (FA) logins; live accounts; the account booked on a fill, since
+  none of these orders filled.
