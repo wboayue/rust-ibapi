@@ -302,6 +302,14 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// Without a `one_shot_timeout`, waits without a time limit. Any error
     /// before the end marker cancels the request at TWS.
     ///
+    /// During an internet outage (after a 1100), TWS holds the request instead of refusing it,
+    /// for as long as the outage lasts (up to 1288.7 s in the probes). It releases it at the
+    /// 1102, or, if the 1102 lists the contract's HMDS farm as not connected, once that farm
+    /// reports OK. In one probe the internet returned with no 1102 and no held request was ever
+    /// answered (up to 1609.6 s), so without a `one_shot_timeout` the call can wait forever; one
+    /// shorter than the hold ends it with [`Error::Timeout`] (live: 2026-11-30, TWS 223;
+    /// `docs/wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held`).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -367,6 +375,10 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// cancel of a request still running with error 162 ("API historical data
     /// query cancelled"), so `cancel_and_drain` returns `Rejected` with code
     /// 162: the request is over at TWS.
+    ///
+    /// A request sent during an internet outage (after a 1100) is held, not
+    /// refused, until TWS's 1102 (or its HMDS farm's OK), as for
+    /// [`fetch`](Self::fetch), and may never be answered; bound the wait.
     ///
     /// # Errors
     /// [`Error::InvalidArgument`], with nothing sent, for a range the client rejects before sending (see
@@ -441,6 +453,15 @@ impl HistoricalDataBuilder<'_, crate::client::sync::Client, DurationOnly> {
     /// [`Subscription`](crate::subscriptions::Subscription) of [`HistoricalDataFrame`]:
     /// `Bars`, `End`, then `Update` for the forming bar until cancelled.
     ///
+    /// When the contract's HMDS farm breaks in an internet outage, TWS sends
+    /// error 10182 ("Failed to request live updates (disconnected)") and
+    /// never serves the request again, not even after the 1102. The
+    /// subscription ends with it as [`Error::Notice`]. Once the 1102 has come
+    /// and the farm reports OK, open a new request: its `Bars` hold the
+    /// outage's bars. Dropping the old subscription still writes a cancel,
+    /// which TWS leaves unanswered (live: 2026-11-30, TWS 223;
+    /// `docs/wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut`).
+    ///
     /// Only after [`duration`](HistoricalDataBuilder::duration) alone: IBKR requires
     /// `end_date = None` for streaming, so a builder with
     /// [`ending`](HistoricalDataBuilder::ending) or [`between`](HistoricalDataBuilder::between)
@@ -512,6 +533,14 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// call, wrap the future in `tokio::time::timeout`. Dropping it, or any
     /// error, before the end marker cancels the request at TWS.
     ///
+    /// During an internet outage (after a 1100), TWS holds the request instead of refusing it,
+    /// for as long as the outage lasts (up to 1288.7 s in the probes). It releases it at the
+    /// 1102, or, if the 1102 lists the contract's HMDS farm as not connected, once that farm
+    /// reports OK. In one probe the internet returned with no 1102 and no held request was ever
+    /// answered (up to 1609.6 s), so without a `one_shot_timeout` the call can wait forever; one
+    /// shorter than the hold ends it with [`Error::Timeout`] (live: 2026-11-30, TWS 223;
+    /// `docs/wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held`).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -580,6 +609,10 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// cancel of a request still running with error 162 ("API historical data
     /// query cancelled"), so `cancel_and_drain` returns `Rejected` with code
     /// 162: the request is over at TWS.
+    ///
+    /// A request sent during an internet outage (after a 1100) is held, not
+    /// refused, until TWS's 1102 (or its HMDS farm's OK), as for
+    /// [`fetch`](Self::fetch), and may never be answered; bound the wait.
     ///
     /// # Errors
     /// [`Error::InvalidArgument`], with nothing sent, for a range the client rejects before sending (see
@@ -654,6 +687,15 @@ impl HistoricalDataBuilder<'_, crate::client::r#async::Client, DurationOnly> {
     /// Submit a request with IBKR's `keepUpToDate` and return a
     /// [`Subscription`](crate::subscriptions::Subscription) of [`HistoricalDataFrame`]:
     /// `Bars`, `End`, then `Update` for the forming bar until cancelled.
+    ///
+    /// When the contract's HMDS farm breaks in an internet outage, TWS sends
+    /// error 10182 ("Failed to request live updates (disconnected)") and
+    /// never serves the request again, not even after the 1102. The
+    /// subscription ends with it as [`Error::Notice`]. Once the 1102 has come
+    /// and the farm reports OK, open a new request: its `Bars` hold the
+    /// outage's bars. Dropping the old subscription still writes a cancel,
+    /// which TWS leaves unanswered (live: 2026-11-30, TWS 223;
+    /// `docs/wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut`).
     ///
     /// Only after [`duration`](HistoricalDataBuilder::duration) alone: IBKR requires
     /// `end_date = None` for streaming, so a builder with
