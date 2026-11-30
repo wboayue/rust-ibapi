@@ -17,13 +17,11 @@ Placement, echoes, status, executions and completed orders. Format: [README](REA
 
 *Live 2026-11-25 19:12 UTC (US RTH), paper TWS, server 223.*
 
-- An AAPL BUY 1 LMT with `transmit=false`, then an unrelated AAPL BUY 1 LMT with `transmit=true`
-  on the same client: the second went `PreSubmitted` and `Submitted`; the held one stayed held.
-  Eight seconds later it had still sent no frame on its own stream and `all_open_orders` did not
-  list it. A transmitted child that names it as `parent_id` releases a held order (see
-  [Bracket child quantity](#bracket-child-quantity-follows-the-parent)); re-sending the held
-  order itself with `transmit=true` was not probed. Its cancel drew
-  `Cancelled`, 202 "Order was discarded" and 161, as above.
+- An unrelated AAPL BUY 1 LMT with `transmit=true` on the same client did not release a held AAPL
+  BUY 1 LMT: 8 s later the held order had sent no frame on its own stream and `all_open_orders`
+  did not list it. What does release a held order, its listings and its cancel sequence are in
+  [Held orders: listings, cancel sequence, other clients,
+  release](#held-orders-listings-cancel-sequence-other-clients-release).
 
 ### Held orders survive a reconnect
 
@@ -562,10 +560,8 @@ child orders, OCA groups), each sent alone, watched 3.5 s, then cancelled.*
   1970-01-02, 1970-01-01) drew 10314 "The date, time, or time-zone entered is invalid." A `time`
   one day ahead returned no executions and no error.
 - A `time` one day back also returned the 317, although fills of 2026-11-24 around 16:30 UTC (the
-  option exercises recorded in the exercise entries below) lay before that cutoff. A run on
-  2026-11-30 cut at the second, and a cutoff one day back returned 30 of 292 rows
-  ([`Execution.time` rendering](#executiontime-rendering)). So the one-day-back result was not
-  reproduced, and its cause is not known.
+  option exercises recorded in the exercise entries below) lay before that cutoff. A later run
+  did not reproduce this; see [`Execution.time` rendering](#executiontime-rendering).
 
 ### Commission report timing and values
 
@@ -698,9 +694,10 @@ the day). Row times below are `Execution.time` converted to UTC from their zone 
   London wall clock.
 - A cutoff never reached past the days `last_n_days` covers: with `last_n_days` 0 every cutoff on
   an earlier day returned the 30 rows of 2026-11-30, as the default filter does.
-- A cutoff one day back returned 30 of the 292 rows. The 2026-11-25 TWS run in #1343 recorded
-  the same rows as the 7-day window for that cutoff; this run did not reproduce it, and the
-  cause is not known.
+- A cutoff one day back returned 30 of the 292 rows. The 2026-11-25 TWS run in [Executions:
+  `last_n_days` and `specific_dates`](#executions-last_n_days-and-specific_dates) recorded the
+  same rows as the 7-day window for that cutoff; this run did not reproduce it, and the cause is
+  not known.
 - The first `reqExecutions` after the TWS start returned 232 rows and later requests 292, so the
   history was incomplete early in the session. Whether that affects the 2026-11-25 run was not
   tested.
@@ -761,14 +758,16 @@ with `override_natural_action`.*
   option), like a combo's. No commission report for either, live or in `executions` 3 minutes
   later. An exercise of the out-of-the-money 380 call (AAPL at 351) went through the same way,
   buying 100 AAPL at 380.
-- Lapse before the last trading day: 10349, OpenOrder and OrderStatus `Inactive`, 201 "Order
+- Lapse before the last trading day (paper TWS 223, on or before 2026-11-26; time not recorded):
+  10349, OpenOrder and OrderStatus `Inactive`, 201 "Order
   rejected - reason:trade date must match last trade date of the contract", then 322
   "Error processing request.Exercise/Lapse failed due to server rejection." on the same id.
-- Futures option (ES Dec 2026 6800 put, held): 10349, `Inactive`, 201 "Order rejected -
+- Futures option (ES Dec 2026 6800 put, held; paper TWS 223, on or before 2026-11-26; time not
+  recorded): 10349, `Inactive`, 201 "Order rejected -
   reason:Real time exercise of FOP is not available. Please send TMS ticket to request this
   exercise.", then 322. The position was unchanged.
 - **Not probed:** a lapse on the last trading day, assignment, automatic exercise at expiry,
-  puts, and the Gateway.
+  equity-option puts, and the Gateway.
 
 ### Weekend cancel of a PreSubmitted ES order wedges in PendingCancel
 
@@ -1834,7 +1833,8 @@ non-marketable limit orders, each cancelled after 5 to 10 s.*
 | LOC                   | 387                                                                                                  | as MOC                                                                                           |
 | MTL or LMT, `tif` AUC | Inactive, 201 "The time-in-force AUC is invalid ..."                                                 | Inactive, 201 (MTL)                                                                              |
 
-- The unsupported time in force drew an Inactive status before the 201; the unsupported order
+- The unsupported time in force drew an Inactive status before the 201, as the other 201s in
+  [Order rejected with 201](#order-rejected-with-201-events-and-listings) did; the unsupported order
   type drew 387 with no status.
 - The 7203 MOC and LOC orders sat in `PendingSubmit` with no frame on their `place_order`
   replies while two other connections in the same minute timed out at the handshake, so the
@@ -1845,7 +1845,7 @@ non-marketable limit orders, each cancelled after 5 to 10 s.*
 ### Crypto orders on PAXOS: time in force and cash quantity
 
 *Live 2026-11-25 11:01-11:03 UTC, paper TWS, server 223; BTC.USD (`CRYPTO`, PAXOS), BUY limits at
-1000 and SELL limits at 1000000, 0.01 BTC or 10 USD. The account has no crypto trading
+1000 and SELL limits at 1000000, 0.01 BTC or 10 USD. This TWS login has no crypto trading
 permission, so an order that passes every other check is rejected for that.*
 
 | Order                                                             | Reply                                                                                                |
@@ -1859,9 +1859,11 @@ permission, so an order that passes every other check is rejected for that.*
 | BUY MKT IOC with cash quantity 10; SELL MKT IOC with a quantity   | Inactive, 201 for the missing permission                                                             |
 | BUY LMT `Minutes` or SELL MKT IOC with cash quantity 10           | 10244 "Cash Quantity cannot be used for this order", no open order                                   |
 
-- A crypto BUY order takes only IOC or `Minutes`, a market order only IOC, and FOK is refused on
-  every order. A market BUY needs a cash quantity, and every other order refuses one.
-- The client sends `Minutes` as the order's `tif` text, and TWS echoes it on the open order. IB
+- A crypto BUY order takes only IOC or `Minutes`, a market order only IOC, and FOK was refused on
+  every order tried (BUY LMT, BUY MKT, SELL LMT). A market BUY needs a cash quantity; BUY LMT
+  `Minutes` and SELL MKT IOC refused one (SELL LMT with a cash quantity was not tried).
+- `Minutes` was sent as the order's `tif` text, and TWS echoes it on the open order. `TimeInForce`
+  has no variant for it (#1314 adds one). IB
   cancels an unfilled `Minutes` order after 5 minutes; this run could not observe that, as every
   order was rejected.
 - The open order and the Inactive status came before the 201 in all 21 orders that drew both,
@@ -1869,8 +1871,8 @@ permission, so an order that passes every other check is rejected for that.*
 - The 10052, 10289 and 10244 refusals came within 4 ms, with no open order: these orders are not
   in completed orders either. Each order that drew a 201 is in `completed_orders` with its order
   id and perm id, status `Cancelled`, and `completed_status` "Rejected by System:" followed by
-  the 201 text. A market order shows the price cap IB set (`lmt` 58796.25 on a SELL, 58798 on a 10 USD
-  BUY, whose quantity became 0.00017006).
+  the 201 text. A market order shows the price cap IB set (`lmt` 58796.25 on a SELL, 58798 on a
+  10 USD BUY, whose quantity became 0.00017006).
 - **Not probed:** fills and the 5-minute cancel of a `Minutes` order (needs crypto permission);
   ZEROHASH; other crypto symbols; GTD and OPG.
 
@@ -1884,7 +1886,8 @@ market, EUR.USD market orders.*
   stream; `all_open_orders` no longer listed it.
 - A member placed after another member filled is rejected: EUR.USD BUY 20,000 MKT in a group
   filled at once; a second BUY 20,000 MKT in the same group went `Inactive`, then drew 201 "Order
-  rejected - reason:OCA group is already filled".
+  rejected - reason:OCA group is already filled" (also counted in [Order rejected with
+  201](#order-rejected-with-201-events-and-listings)).
 - **Not probed:** `ocaType` 2 (reduce with block) and 3.
 
 ### Bracket child quantity follows the parent
@@ -1895,9 +1898,10 @@ market, EUR.USD market orders.*
   to the parent and `transmit=true`: TWS echoed the child with `totalQuantity` 1 and `remaining` 1,
   `PreSubmitted` with `whyHeld` `child`, and no error. The child released the parent, which went
   `Submitted`.
-- Cancelling the parent removed the child: `all_open_orders` listed neither afterwards.
-- So TWS cuts a child's quantity to the parent's without telling the caller. Compare the echo with
-  what was sent.
+- So TWS cuts a child larger than its parent to the parent's quantity without telling the
+  caller. Compare the echo with what was sent. Release and parent cancel: [Linked orders, a
+  repeated id, and order id 0](#linked-orders-a-repeated-id-and-order-id-0).
+- **Not probed:** a child smaller than its parent; a stop or other child order type; IB Gateway.
 
 ### Modify and directed routing refusals
 
@@ -1905,13 +1909,14 @@ market, EUR.USD market orders.*
 
 | Request                                                        | Reply                                                                               |
 | -------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Modify a working SMART order with the exchange changed to ARCA | 105 "Order being modified does not match original order." The order kept working.   |
+| Modify a working SMART order with the exchange changed to ARCA | 105 "Order being modified does not match original order." The order kept working, as for the side and contract changes in [Refused modifies](#refused-modifies-leave-the-order-working). |
 | Modify the same order's price, exchange unchanged              | `PreSubmitted`, `Submitted`                                                         |
 | New order directed to LSE, which does not list AAPL            | 200 "No security definition has been found for the request"                         |
 | New order directed to IEX                                      | `PreSubmitted`, `Submitted`, no 10311                                               |
-| Cancel of the order rejected with 200                          | 10147 "OrderId 6 that needs to be cancelled is not found."                          |
-| Second cancel of an order cancelled 3 s before                 | 10148 "OrderId 5 that needs to be cancelled cannot be cancelled, state: Cancelled." |
 
+
+- The cancels of the order rejected with 200 (10147) and of an order cancelled 3 s before (10148)
+  drew the replies in [Cancel refusals](#cancel-refusals).
 - 10311 ("This order will be directly routed to ...") did not appear. Whether it fires depends on
   the TWS API precautionary setting
   ([Orders TWS discards](#orders-tws-discards-461-and-10311)).
@@ -1928,7 +1933,8 @@ money) BUY 1 LMT 0.05.*
   reply also reached the order's stream as an `OpenOrder` and an `OrderStatus` `PendingSubmit`.
 - A second order cancelled 3.5 s after placing went `PendingCancel` 1.7 s after the cancel, then
   `Cancelled`.
-- **Not probed:** option orders on IB Gateway or a live account; other option roots.
+- **Not probed:** option orders on IB Gateway or a live account; other option roots; a re-run that
+  logs the status of the first frame after 13 s.
 
 ### The `account` field of a new order is not checked
 

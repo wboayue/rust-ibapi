@@ -134,9 +134,9 @@ pub struct Order {
     ///
     /// A held order sends no frames and is not listed by `all_open_orders`. A later unrelated
     /// order does not release it; a transmitted child that names it as
-    /// [`parent_id`](Self::parent_id) does. Re-sending the held order with `transmit` true was
-    /// not probed (live: 2026-11-25, server 223;
-    /// `docs/wire-facts/orders.md#transmit-absent-means-held`).
+    /// [`parent_id`](Self::parent_id) does, and so does re-sending it under the same id with
+    /// `transmit` true (live: 2026-11-25 and 2026-11-30, server 223;
+    /// `docs/wire-facts/orders.md#held-orders-listings-cancel-sequence-other-clients-release`).
     pub transmit: bool,
     /// If set to true, the order is de-activated (inactive). Since TWS 10.48, `reqOpenOrders`
     /// returns de-activated orders; this flag distinguishes them from active orders.
@@ -163,8 +163,10 @@ pub struct Order {
     pub ignore_open_auction: bool,
     /// The order ID of the parent order, used for bracket and auto trailing stop orders.
     ///
-    /// TWS cuts a child's [`total_quantity`](Self::total_quantity) to the parent's without an error:
-    /// a child of 5,000,000 on a parent of 1 was echoed as 1 (live: 2026-11-25, server 223;
+    /// A child larger than its parent is cut to the parent's
+    /// [`total_quantity`](Self::total_quantity) without an error: a SELL LMT child of 5,000,000
+    /// on a parent of 1 was echoed as 1 (live: 2026-11-25, TWS 223; other child sizes and types
+    /// and IB Gateway not probed;
     /// `docs/wire-facts/orders.md#bracket-child-quantity-follows-the-parent`).
     pub parent_id: i32,
     /// Order ID for a stop-loss that TWS attaches to this order from its order presets.
@@ -2051,8 +2053,8 @@ pub struct ExecutionFilter {
     /// [`last_n_days`](Self::last_n_days) at 0 that is today only, so a `time` on an earlier
     /// day returns nothing unless `last_n_days` reaches back to it.
     ///
-    /// TWS accepts a `time` from 1978-01-01 00:00 UTC on; an earlier one, such as
-    /// `OffsetDateTime::UNIX_EPOCH`, draws error 10314. To ask for every execution in the window,
+    /// TWS 223 accepts a `time` from 1978-01-01 00:00 UTC on; an earlier one, such as
+    /// `OffsetDateTime::UNIX_EPOCH`, draws error 10314 (IB Gateway not probed). To ask for every execution in the window,
     /// leave `time` at `None` (live: 2026-11-25, server 223;
     /// `docs/wire-facts/orders.md#executions-last_n_days-and-specific_dates`).
     pub time: Option<time::OffsetDateTime>,
