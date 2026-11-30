@@ -289,16 +289,22 @@ impl<S: TapSender> OrderTaps<S> {
     /// order's status streams, which end on it. Only before any status or
     /// earlier rejection: once TWS has sent a status the order exists, and an
     /// error (e.g. a refused modify) leaves it working; its statuses report
-    /// how it ends. A refused cancel or modify
-    /// ([`NoticeCategory::OrderChangeRejection`](crate::NoticeCategory::OrderChangeRejection)) changed nothing, so it is not
-    /// the order's rejection either: a 10148 or 10147 for an order filled before
-    /// this connection must not end a wait that would find the fill. Anything else
-    /// is ignored.
+    /// how it ends.
+    ///
+    /// Only a [`NoticeCategory::OrderRejection`](crate::NoticeCategory::OrderRejection)
+    /// counts, so the stream and [`Notice::category`] give one answer. Any other
+    /// error says nothing settled about the order and is ignored here (it still
+    /// reaches the order's subscriptions): a refused cancel or modify
+    /// ([`NoticeCategory::OrderChangeRejection`](crate::NoticeCategory::OrderChangeRejection))
+    /// changed nothing, so a 10148 or 10147 for an order filled before this
+    /// connection must not end a wait that would find the fill; and an
+    /// uncategorized code (161, 100, 10363, 404) has no recording that shows TWS
+    /// discarding the order. The wait then ends on a status or at its deadline.
     pub(crate) fn publish_rejection(&self, id: WireId, item: &RoutedItem) {
         let (WireId::Order(order_id), RoutedItem::Error(Error::Notice(notice))) = (id, item) else {
             return;
         };
-        if notice.is_order_change_rejection() {
+        if !notice.is_order_rejection() {
             return;
         }
         let mut state = self.lock();

@@ -3048,19 +3048,30 @@ async fn order_status_stream_starts_with_earlier_rejection() {
     assert!(matches!(&item, Some(RoutedItem::Error(Error::Notice(n))) if n.code == 110), "{item:?}");
 }
 
-/// A refused cancel before any status (live: 10148 for an order that already
-/// filled) changed nothing, so it does not start a later stream: `wait_for_fill`
-/// goes on to look the order up instead of reporting a rejection.
+/// An error before any status that is not a `NoticeCategory::OrderRejection`
+/// does not start a later stream: `wait_for_fill` goes on to look the order up,
+/// or waits for its status, instead of reporting a rejection (#1382). A refused
+/// cancel (live: 10148 for an order that already filled) changed nothing; the
+/// uncategorized codes have no recording of TWS discarding the order.
 #[tokio::test]
-async fn order_status_stream_skips_earlier_refused_cancel() {
-    let (stream, bus) = make_bus();
+async fn order_status_stream_skips_earlier_non_rejection_errors() {
+    let cases = [
+        (10148, "cannot be cancelled, state: Filled."),
+        (161, "Cancel attempted when order is not in a cancellable state."),
+        (100, "Max rate of messages per second has been exceeded."),
+        (10363, "Non-ASCII symbol in field PlaceOrderRequest.order.extOperator"),
+        (404, "Order held while securities are located."),
+    ];
+    for (code, message) in cases {
+        let (stream, bus) = make_bus();
 
-    stream.push_inbound(helpers::error_frame(7, 10148, "cannot be cancelled, state: Filled."));
-    bus.read_and_route_message().await.unwrap();
+        stream.push_inbound(helpers::error_frame(7, code, message));
+        bus.read_and_route_message().await.unwrap();
 
-    let mut statuses = bus.create_order_status_subscription(OrderId::from(7)).await.unwrap();
-    let item = tokio::time::timeout(TICK, statuses.next_routed()).await;
-    assert!(item.is_err(), "the refusal started the stream: {item:?}");
+        let mut statuses = bus.create_order_status_subscription(OrderId::from(7)).await.unwrap();
+        let item = tokio::time::timeout(TICK, statuses.next_routed()).await;
+        assert!(item.is_err(), "{code} started the stream: {item:?}");
+    }
 }
 
 /// The stream gets a copy: the `place_order` subscription for the same order
