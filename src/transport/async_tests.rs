@@ -2900,7 +2900,7 @@ async fn wait_for_fill_lookup_ends_do_not_end_next_requests() {
     let mut orders = client.completed_orders(crate::orders::ApiOnly::No).await.unwrap();
     let first = tokio::time::timeout(Duration::from_secs(1), orders.next()).await.expect("no reply");
     assert!(
-        matches!(&first, Some(Ok(SubscriptionItem::Data(Orders::CompletedOrder(d)))) if d.order.order_id == 9),
+        matches!(&first, Some(Ok(SubscriptionItem::Data(d))) if d.order.order_id == 9),
         "{first:?}"
     );
     let mut orders = client.open_orders().await.unwrap();

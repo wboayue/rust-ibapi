@@ -388,22 +388,22 @@ fn completed_orders() {
     assert!(results.is_ok(), "failed to request completed orders: {}", results.err().unwrap());
 
     let results = results.unwrap();
-    if let Some(Ok(Orders::CompletedOrder(order_data))) = results.next_data() {
-        assert_eq!(order_data.contract.symbol, Symbol::from("AAPL"), "contract.symbol");
-        assert_eq!(order_data.contract.security_type, Some(SecurityType::Stock), "contract.security_type");
-        assert_eq!(order_data.order.action, Action::Buy, "order.action");
-        assert_eq!(order_data.order.total_quantity, 0.0, "order.total_quantity");
-        assert_eq!(order_data.order.trail_stop_price, Some(150.25), "order.trail_stop_price");
+    if let Some(Ok(completed)) = results.next_data() {
+        assert_eq!(completed.contract.symbol, Symbol::from("AAPL"), "contract.symbol");
+        assert_eq!(completed.contract.security_type, Some(SecurityType::Stock), "contract.security_type");
+        assert_eq!(completed.order.action, Action::Buy, "order.action");
+        assert_eq!(completed.order.total_quantity, 0.0, "order.total_quantity");
+        assert_eq!(completed.order.trail_stop_price, Some(150.25), "order.trail_stop_price");
         assert_eq!(
-            order_data.order.shareholder, "Not an insider or substantial shareholder",
+            completed.order.shareholder, "Not an insider or substantial shareholder",
             "order.shareholder"
         );
-        assert_eq!(order_data.order_state.status, OrderStatusKind::Filled, "order_state.status");
+        assert_eq!(completed.order_state.status, OrderStatusKind::Filled, "order_state.status");
         assert_eq!(
-            order_data.order_state.completed_time, "20231122 10:30:00 America/Los_Angeles",
+            completed.order_state.completed_time, "20231122 10:30:00 America/Los_Angeles",
             "order_state.completed_time"
         );
-        assert_eq!(order_data.order_state.completed_status, "Filled", "order_state.completed_status");
+        assert_eq!(completed.order_state.completed_status, "Filled", "order_state.completed_status");
     } else {
         assert!(false, "expected order data");
     }

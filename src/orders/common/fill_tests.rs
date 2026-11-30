@@ -95,17 +95,17 @@ fn open_row(client_id: i32, order_id: i32) -> Orders {
     Orders::OrderData(data)
 }
 
-fn completed_row(client_id: i32, order_id: i32, kind: OrderStatusKind, filled: f64) -> Orders {
-    let mut data = CompletedOrder::default();
-    data.order.client_id = client_id;
-    data.order.order_id = order_id;
-    data.order.perm_id = 900 + i64::from(order_id);
-    data.order.parent_id = 3;
+fn completed_row(client_id: i32, order_id: i32, kind: OrderStatusKind, filled: f64) -> CompletedOrder {
+    let mut completed = CompletedOrder::default();
+    completed.order.client_id = client_id;
+    completed.order.order_id = order_id;
+    completed.order.perm_id = 900 + i64::from(order_id);
+    completed.order.parent_id = 3;
     // A 100-share order: TWS reports a completed order's unfilled quantity as its total.
-    data.order.total_quantity = 100.0 - filled;
-    data.order.filled_quantity = filled;
-    data.order_state.status = kind;
-    Orders::CompletedOrder(data)
+    completed.order.total_quantity = 100.0 - filled;
+    completed.order.filled_quantity = filled;
+    completed.order_state.status = kind;
+    completed
 }
 
 #[test]
@@ -118,7 +118,6 @@ fn lists_order_by_order_or_status() {
         ("order row", vec![open_row(7, 13)], true),
         ("status row", vec![status_row], true),
         ("other order", vec![open_row(7, 14)], false),
-        ("completed row", vec![completed_row(7, 13, OrderStatusKind::Cancelled, 0.0)], false),
         ("empty reply", Vec::new(), false),
     ];
     for (name, rows, expected) in cases {
@@ -133,7 +132,6 @@ fn completed_status_matches_client_and_order() {
         ("match", vec![completed_row(7, 13, Cancelled, 40.0)], Some(Cancelled)),
         ("other client", vec![completed_row(8, 13, Cancelled, 0.0)], None),
         ("other order", vec![completed_row(7, 14, Cancelled, 0.0)], None),
-        ("open-order row", vec![open_row(7, 13)], None),
         (
             "last match wins",
             vec![completed_row(7, 13, Cancelled, 0.0), completed_row(7, 13, Filled, 100.0)],

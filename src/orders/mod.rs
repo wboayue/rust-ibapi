@@ -1806,7 +1806,8 @@ pub enum CancelOrder {
     OrderStatus(OrderStatus),
 }
 
-/// Enumerates possible results from querying an [Order].
+/// A row of an open-orders reply, from `open_orders`, `all_open_orders` or
+/// `auto_open_orders`. Completed orders are [`CompletedOrder`]s.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)]
@@ -1815,8 +1816,6 @@ pub enum Orders {
     OrderData(OrderData),
     /// Order status update.
     OrderStatus(OrderStatus),
-    /// A completed order, from [`completed_orders`](crate::Client::completed_orders).
-    CompletedOrder(CompletedOrder),
 }
 
 /// Which completed orders [`completed_orders`](crate::Client::completed_orders) returns.

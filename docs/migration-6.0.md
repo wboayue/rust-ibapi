@@ -2117,7 +2117,7 @@ The compiler reports a bare integer. What it does not catch:
 - JSON written by 5.x has `"number_of_rows": -1` by default. It deserializes as `None`, so a
   stored scan still gets TWS's maximum. Only `Some(-1)` built in code is rejected.
 
-### 67. `OrderData::order_id` is removed; completed orders are `CompletedOrder`
+### 67. `OrderData::order_id` is removed; `completed_orders` returns `Subscription<CompletedOrder>`
 
 `OrderData::order_id` duplicated `order.order_id`. For an open order both held the same id; for a
 completed order it was always `-1`, because the `CompletedOrder` message has no top-level id and
@@ -2125,33 +2125,33 @@ completed order it was always `-1`, because the `CompletedOrder` message has no 
 `OpenOrder` still sends a top-level id: the decoder uses it for `order.order_id` when the order
 itself leaves the id out.
 
-A completed order is no longer an `OrderData`. `completed_orders` yields it as
-`Orders::CompletedOrder(CompletedOrder)`, and `StartupMessage::CompletedOrder` carries a
-`CompletedOrder`. It has the same `contract`, `order` and `order_state` fields. The variant takes
-the place of the `-1` marker: the type says which kind of record a row is.
+A completed order is no longer an `OrderData`. `completed_orders` returns
+`Subscription<CompletedOrder>`, and `StartupMessage::CompletedOrder` carries a `CompletedOrder`.
+It has the same `contract`, `order` and `order_state` fields. `Orders`, which `open_orders`,
+`all_open_orders` and `auto_open_orders` still return, no longer decodes completed records.
 
 ```rust,ignore
 // 5.x
 let id = data.order_id;          // -1 on a completed record
-match row {
-    Orders::OrderData(data) if data.order_id == -1 => { /* completed record */ }
-    Orders::OrderData(data) => { /* open order */ }
-    Orders::OrderStatus(status) => {}
+for row in client.completed_orders(ApiOnly::No)?.iter_data() {
+    if let Orders::OrderData(data) = row? {
+        println!("{} {}", data.order.perm_id, data.order_state.status);
+    }
 }
 
 // 6.0
 let id = data.order.order_id;
-match row {
-    Orders::CompletedOrder(completed) => { /* completed record */ }
-    Orders::OrderData(data) => { /* open order */ }
-    Orders::OrderStatus(status) => {}
+for completed in client.completed_orders(ApiOnly::No)?.iter_data() {
+    let completed = completed?;
+    println!("{} {}", completed.order.perm_id, completed.status().status);
 }
 ```
 
-The compiler flags every read of the removed field. A `match` on `Orders` without a wildcard arm
-must add `Orders::CompletedOrder`; one with a wildcard arm compiles and silently skips completed
-records, so check those. Serialized `OrderData` has no `order_id` key; 5.x `OrderData` JSON
-already doesn't load, because `Order`'s doesn't (§46, §47).
+The compiler flags every read of the removed field and every `Orders` pattern on a
+`completed_orders` row. A function that took `Subscription<Orders>` or `Vec<Orders>` for both
+open and completed replies needs a second signature for `CompletedOrder`. Serialized `OrderData`
+has no `order_id` key; 5.x `OrderData` JSON already doesn't load, because `Order`'s doesn't
+(§46, §47).
 
 Order ids are per API client, so pair `order.order_id` with `order.client_id`: a second client can
 see another client's order under a low id such as `1`. A completed record can carry

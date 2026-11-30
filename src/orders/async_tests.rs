@@ -328,8 +328,8 @@ async fn completed_orders() {
 
     let next = subscription.next().await;
     assert!(
-        matches!(next, Some(Ok(SubscriptionItem::Data(Orders::CompletedOrder(_))))),
-        "Expected Orders::CompletedOrder, got {:?}",
+        matches!(next, Some(Ok(SubscriptionItem::Data(_)))),
+        "Expected a completed order, got {:?}",
         next
     );
 

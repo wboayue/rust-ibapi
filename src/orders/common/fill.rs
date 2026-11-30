@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::client::ids::OrderId;
 use crate::messages::ORDER_CREATION_PENDING_CODE;
-use crate::orders::{OrderOutcome, OrderStatus, OrderStatusKind, Orders};
+use crate::orders::{CompletedOrder, OrderOutcome, OrderStatus, OrderStatusKind, Orders};
 use crate::{Error, Notice};
 
 /// The least time `wait_for_fill` gives each lookup reply (open orders, then
@@ -24,20 +24,17 @@ pub(crate) fn lists_order(rows: &[Orders], order_id: OrderId) -> bool {
     rows.iter().any(|row| match row {
         Orders::OrderData(data) => data.order.order_id == order_id.value(),
         Orders::OrderStatus(status) => status.order_id == order_id.value(),
-        Orders::CompletedOrder(_) => false,
     })
 }
 
 /// The status of `order_id`, placed by `client_id`, in a completed-orders
 /// reply; the last match wins. Built by
 /// [`CompletedOrder::status`](crate::orders::CompletedOrder::status) (#1116).
-pub(crate) fn completed_status(rows: &[Orders], client_id: i32, order_id: OrderId) -> Option<OrderStatus> {
-    rows.iter().rev().find_map(|row| match row {
-        Orders::CompletedOrder(completed) if completed.order.client_id == client_id && completed.order.order_id == order_id.value() => {
-            Some(completed.status())
-        }
-        _ => None,
-    })
+pub(crate) fn completed_status(rows: &[CompletedOrder], client_id: i32, order_id: OrderId) -> Option<OrderStatus> {
+    rows.iter()
+        .rev()
+        .find(|completed| completed.order.client_id == client_id && completed.order.order_id == order_id.value())
+        .map(CompletedOrder::status)
 }
 
 /// The last status seen, and whether a status ends the wait.

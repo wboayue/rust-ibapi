@@ -187,7 +187,7 @@ impl Client {
     ///
     /// A completed order's `total_quantity` is the quantity left unfilled, not the size
     /// ordered: `0` for a filled order. The size ordered is `total_quantity + filled_quantity`.
-    /// Each record arrives as [`Orders::CompletedOrder`];
+    /// Each record is a [`CompletedOrder`](crate::orders::CompletedOrder);
     /// [`CompletedOrder::status`](crate::orders::CompletedOrder::status) gives its status with
     /// `filled` and `remaining` set this way.
     /// The order's id is `order.order_id`. A record can carry `0` there (seen for
@@ -206,14 +206,17 @@ impl Client {
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     ///
     /// let subscription = client.completed_orders(ApiOnly::No).expect("request failed");
-    /// for order_data in subscription.iter_data() {
-    ///     match order_data {
-    ///         Ok(order_data) => println!("{order_data:?}"),
+    /// for completed in subscription.iter_data() {
+    ///     match completed {
+    ///         Ok(completed) => {
+    ///             let status = completed.status();
+    ///             println!("{} {}: {} filled, {} unfilled", completed.order.perm_id, status.status, status.filled, status.remaining);
+    ///         }
     ///         Err(e) => eprintln!("error: {e}"),
     ///     }
     /// }
     /// ```
-    pub fn completed_orders(&self, api_only: ApiOnly) -> Result<Subscription<Orders>, Error> {
+    pub fn completed_orders(&self, api_only: ApiOnly) -> Result<Subscription<crate::orders::CompletedOrder>, Error> {
         let request = encoders::encode_completed_orders(api_only)?;
         let subscription = self.send_shared_request(OutgoingMessages::RequestCompletedOrders, request)?;
 
@@ -870,19 +873,21 @@ impl Client {
     /// streams like any other) or neither reply does; otherwise its status
     /// from completed orders. Each reply is read to its end marker.
     fn find_finished(&self, order_id: OrderId, deadline: Option<Instant>) -> Result<Option<OrderStatus>, Error> {
-        let read = |subscription: Subscription<Orders>| match deadline {
-            Some(deadline) => subscription.collect_to_end_within(lookup_wait(deadline)),
-            None => subscription.collect_to_end(),
-        };
+        fn read<T: crate::subscriptions::StreamDecoder<T>>(subscription: Subscription<T>, deadline: Option<Instant>) -> Result<Vec<T>, Error> {
+            match deadline {
+                Some(deadline) => subscription.collect_to_end_within(lookup_wait(deadline)),
+                None => subscription.collect_to_end(),
+            }
+        }
         // A reply cut short (deadline, dropped connection) proves nothing:
         // keep waiting; the status stream reports a dropped connection.
-        let Ok(open) = read(self.open_orders()?) else {
+        let Ok(open) = read(self.open_orders()?, deadline) else {
             return Ok(None);
         };
         if lists_order(&open, order_id) {
             return Ok(None);
         }
-        let Ok(completed) = read(self.completed_orders(ApiOnly::No)?) else {
+        let Ok(completed) = read(self.completed_orders(ApiOnly::No)?, deadline) else {
             return Ok(None);
         };
         Ok(completed_status(&completed, self.client_id(), order_id))

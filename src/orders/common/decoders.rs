@@ -61,9 +61,12 @@ pub(crate) fn decode_completed_order(message: &ResponseMessage) -> Result<Comple
 pub(crate) fn decode_open_order_proto(p: crate::proto::OpenOrder) -> Result<OrderData, Error> {
     let contract_proto = required(p.contract.as_ref(), "contract", "OpenOrder")?;
     let order_proto = required(p.order.as_ref(), "order", "OpenOrder")?;
+    let mut order = decode_order(order_proto)?;
     // OpenOrder also carries the id at the top level; the order's own id wins, as in the
-    // reference client.
-    let mut order = decode_order(order_proto, p.order_id)?;
+    // reference client (`EDecoderUtils.decodeOrder`).
+    if order_proto.order_id.is_none() {
+        order.order_id = p.order_id.unwrap_or_default();
+    }
     order.order_combo_legs = decode_order_combo_legs(contract_proto);
     Ok(OrderData {
         contract: crate::proto::decoders::decode_contract(contract_proto)?,
@@ -99,7 +102,7 @@ pub(crate) fn decode_execution_data_proto(p: crate::proto::ExecutionDetails) -> 
 pub(crate) fn decode_completed_order_proto(p: crate::proto::CompletedOrder) -> Result<CompletedOrder, Error> {
     let contract_proto = required(p.contract.as_ref(), "contract", "CompletedOrder")?;
     let contract = crate::proto::decoders::decode_contract(contract_proto)?;
-    let mut order = decode_order(required(p.order.as_ref(), "order", "CompletedOrder")?, None)?;
+    let mut order = decode_order(required(p.order.as_ref(), "order", "CompletedOrder")?)?;
     order.order_combo_legs = decode_order_combo_legs(contract_proto);
     let order_state = decode_order_state(required(p.order_state.as_ref(), "order_state", "CompletedOrder")?)?;
 
@@ -156,15 +159,14 @@ fn decode_delta_neutral_hedge(proto: &proto::Order) -> Result<Option<DeltaNeutra
     }))
 }
 
-/// `fallback_id` is the order id when `proto` carries none; neither decodes as `0`.
-pub(crate) fn decode_order(proto: &proto::Order, fallback_id: Option<i32>) -> Result<Order, Error> {
+pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     let mut order = Order {
         delta_neutral: decode_delta_neutral_hedge(proto)?,
         ..Order::default()
     };
 
     order.client_id = proto.client_id.unwrap_or_default();
-    order.order_id = proto.order_id.or(fallback_id).unwrap_or_default();
+    order.order_id = proto.order_id.unwrap_or_default();
     order.perm_id = proto.perm_id.unwrap_or_default();
     order.parent_id = proto.parent_id.unwrap_or_default();
 

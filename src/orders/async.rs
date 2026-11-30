@@ -545,7 +545,7 @@ impl Client {
     ///
     /// A completed order's `total_quantity` is the quantity left unfilled, not the size
     /// ordered: `0` for a filled order. The size ordered is `total_quantity + filled_quantity`.
-    /// Each record arrives as [`Orders::CompletedOrder`];
+    /// Each record is a [`CompletedOrder`];
     /// [`CompletedOrder::status`](crate::orders::CompletedOrder::status) gives its status with
     /// `filled` and `remaining` set this way.
     /// The order's id is `order.order_id`. A record can carry `0` there (seen for
@@ -565,12 +565,18 @@ impl Client {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///     let subscription = client.completed_orders(ApiOnly::Yes).await.expect("completed_orders failed");
     ///     let mut orders = subscription.filter_data();
-    ///     while let Some(order) = orders.next().await {
-    ///         println!("{order:?}");
+    ///     while let Some(completed) = orders.next().await {
+    ///         match completed {
+    ///             Ok(completed) => {
+    ///                 let status = completed.status();
+    ///                 println!("{} {}: {} filled, {} unfilled", completed.order.perm_id, status.status, status.filled, status.remaining);
+    ///             }
+    ///             Err(e) => eprintln!("error: {e}"),
+    ///         }
     ///     }
     /// }
     /// ```
-    pub async fn completed_orders(&self, api_only: ApiOnly) -> Result<Subscription<Orders>, Error> {
+    pub async fn completed_orders(&self, api_only: ApiOnly) -> Result<Subscription<crate::orders::CompletedOrder>, Error> {
         let request = encoders::encode_completed_orders(api_only)?;
 
         let internal_subscription = self.send_shared_request(OutgoingMessages::RequestCompletedOrders, request).await?;
@@ -881,7 +887,10 @@ impl Client {
     /// streams like any other) or neither reply does; otherwise its status
     /// from completed orders. Each reply is read to its end marker.
     async fn find_finished(&self, order_id: OrderId, deadline: Option<Instant>) -> Result<Option<OrderStatus>, Error> {
-        async fn read(mut subscription: Subscription<Orders>, deadline: Option<Instant>) -> Result<Vec<Orders>, Error> {
+        async fn read<T: crate::subscriptions::StreamDecoder<T> + Send + 'static>(
+            mut subscription: Subscription<T>,
+            deadline: Option<Instant>,
+        ) -> Result<Vec<T>, Error> {
             match deadline {
                 Some(deadline) => subscription.collect_to_end_within(lookup_wait(deadline)).await,
                 None => subscription.collect_to_end().await,
