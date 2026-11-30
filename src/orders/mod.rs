@@ -1469,6 +1469,11 @@ impl_wire_enum!(OrderOpenClose, fallback Unknown);
 /// [`order_update_stream`](crate::Client::order_update_stream)); index
 /// commissions by `execution_id` rather than by position in the stream.
 ///
+/// A combo (`BAG`) fill is one combo-level execution and then one per leg, and only the
+/// leg executions get a report, live or in `executions`. A table that waits for one report
+/// per execution never sees one for the combo-level entry (live: paper TWS, server 223, ES,
+/// MES and AAPL combos; `docs/wire-facts/orders.md#combo-bag-executions-and-commissions`).
+///
 /// # Examples
 ///
 /// ```
@@ -1578,6 +1583,12 @@ impl_wire_code!(OptionExerciseType {
 });
 
 /// Describes an order's execution.
+///
+/// A combo (`BAG`) fill arrives as one execution for the combo (net price, combo quantity,
+/// no [`CommissionAndFeesReport`]) and then one per leg. All of them share
+/// [`perm_id`](Execution::perm_id) and the first two dot-separated fields of
+/// [`execution_id`](Execution::execution_id); see
+/// `docs/wire-facts/orders.md#combo-bag-executions-and-commissions`.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, Default)]
 pub struct Execution {
