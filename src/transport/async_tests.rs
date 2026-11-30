@@ -3074,6 +3074,43 @@ async fn order_status_stream_skips_earlier_non_rejection_errors() {
     }
 }
 
+/// After a reconnect whose handshake read `nextValidId` 10, a 321 before any
+/// status for order 9 may refuse a modify of an order placed on the earlier
+/// connection (live 2026-11-30): a later status stream starts with it as a
+/// notice. For order 10 it is this connection's own, and ends the stream (#1398).
+#[tokio::test]
+async fn order_status_stream_unsettles_rejections_below_the_floor() {
+    let stream = MemoryStream::default();
+    let connection = AsyncConnection::stubbed(stream.clone(), CLIENT_ID);
+    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+    stream.push_inbound(b"xx".to_vec());
+    for frame in handshake_frames(server_versions::PROTOBUF_REST_MESSAGES_3, "EST", 10) {
+        stream.push_inbound(frame);
+    }
+    for id in [9, 10] {
+        stream.push_inbound(helpers::error_frame(id, 321, "The size value cannot be zero:"));
+    }
+    let bus = Arc::new(AsyncTcpMessageBus::new(connection));
+    let mut notices = bus.connection.notice_broadcaster.subscribe();
+    bus.clone().process_messages().expect("process_messages");
+    tokio::time::timeout(Duration::from_secs(2), notices.recv())
+        .await
+        .expect("no reconnect")
+        .expect("notice stream closed");
+
+    let mut below = bus.create_order_status_subscription(OrderId::from(9)).await.unwrap();
+    let mut at = bus.create_order_status_subscription(OrderId::from(10)).await.unwrap();
+    assert!(
+        matches!(next_routed(&mut below).await, RoutedItem::Notice(n) if n.code == 321),
+        "below the floor: a notice"
+    );
+    let item = next_routed(&mut at).await;
+    assert!(
+        matches!(&item, RoutedItem::Error(Error::Notice(n)) if n.code == 321),
+        "at the floor: {item:?}"
+    );
+}
+
 /// The stream gets a copy: the `place_order` subscription for the same order
 /// and the order-update stream still receive the frame.
 #[tokio::test]

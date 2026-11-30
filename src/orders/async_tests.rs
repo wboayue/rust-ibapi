@@ -1707,6 +1707,27 @@ async fn wait_for_fill_reads_its_lookup() {
     }
 }
 
+/// A rejection the status stream carries as a notice is unsettled: it may
+/// have refused a modify of an order this connection has no status for
+/// (#1398). The wait looks the order up instead of reporting it. The stub
+/// skips `OrderTaps`, so the notice is put on the status stream directly;
+/// the taps and transport tests cover how a 321 becomes that notice.
+#[tokio::test]
+async fn wait_for_fill_settles_an_unsettled_rejection() {
+    use crate::orders::common::test_tables::{unsettled_rejection, wait_for_fill_unsettled_cases};
+
+    for case in wait_for_fill_unsettled_cases() {
+        let message_bus = Arc::new(MessageBusStub::with_items_then_responses(vec![unsettled_rejection()], case.replies));
+        let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES).with_client_id(7);
+
+        let result = client.wait_for_fill(13, std::time::Duration::from_millis(50)).await;
+
+        assert!((case.expected)(&result), "{}: {result:?}", case.name);
+        assert_eq!(request_message_count(&message_bus), case.requests, "{}", case.name);
+        assert_request(&message_bus, 0, &open_orders_request());
+    }
+}
+
 #[tokio::test]
 async fn wait_for_fill_fails_on_connection_reset() {
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![]).with_connection_resets(1));
