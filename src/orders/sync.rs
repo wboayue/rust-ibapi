@@ -114,21 +114,27 @@ impl Client {
     /// ```no_run
     /// use ibapi::client::blocking::Client;
     /// use ibapi::subscriptions::SubscriptionItem;
+    /// use ibapi::{CancelReply, Error};
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     ///
     /// let order_id = 15;
     /// let subscription = client.cancel_order(order_id).expect("request failed");
     /// for item in &subscription {
-    ///     match item {
-    ///         Ok(SubscriptionItem::Data(status)) => println!("status: {status:?}"),
-    ///         Ok(SubscriptionItem::Notice(n)) if n.is_cancellation() => {
-    ///             println!("cancelled: {n}");
-    ///             break;
-    ///         }
-    ///         Ok(SubscriptionItem::Notice(n)) => println!("notice: {n}"),
-    ///         Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
+    ///     let notice = match item {
+    ///         Ok(SubscriptionItem::Data(status)) => { println!("status: {status:?}"); continue; }
+    ///         Ok(SubscriptionItem::Gap(gap)) => { eprintln!("gap: {gap}"); continue; }
+    ///         Ok(SubscriptionItem::Notice(n)) => n,
+    ///         // 10147, 10148 and 161 end the subscription as an error.
+    ///         Err(Error::Notice(n)) => n,
     ///         Err(e) => { eprintln!("cancel err: {e:?}"); break; }
+    ///     };
+    ///     match notice.cancel_reply() {
+    ///         Some(CancelReply::Cancelled { .. }) => { println!("cancelled"); break; }
+    ///         // A 161 alone says nothing: let a Cancelled status decide.
+    ///         Some(CancelReply::Inconclusive) => println!("161: wait for a status, or read the order lists"),
+    ///         Some(reply) => { println!("not cancelled: {reply:?}"); break; }
+    ///         None => println!("notice: {notice}"),
     ///     }
     /// }
     /// ```
@@ -154,6 +160,7 @@ impl Client {
     /// use ibapi::client::blocking::Client;
     /// use ibapi::orders::OrderCancel;
     /// use ibapi::subscriptions::SubscriptionItem;
+    /// use ibapi::CancelReply;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     ///
@@ -165,7 +172,7 @@ impl Client {
     /// let subscription = client.cancel_order_with(15, &order_cancel).expect("request failed");
     /// for item in &subscription {
     ///     match item {
-    ///         Ok(SubscriptionItem::Notice(n)) if n.is_cancellation() => {
+    ///         Ok(SubscriptionItem::Notice(n)) if matches!(n.cancel_reply(), Some(CancelReply::Cancelled { .. })) => {
     ///             println!("cancelled: {n}");
     ///             break;
     ///         }
@@ -720,9 +727,12 @@ impl Client {
     /// statuses of orders that ended: TWS does not replay what happened while
     /// disconnected, so a working order's stream starts empty until its next
     /// status. If TWS refuses the
-    /// order with an error before any status (e.g. 110, a price off the
-    /// minimum tick), the stream yields that error as [`Error::Notice`] and
-    /// ends; a stream opened later starts with it. A 1104 naming the order
+    /// order before any status with an order rejection
+    /// ([`Notice::is_order_rejection`](crate::Notice::is_order_rejection), e.g.
+    /// 110, a price off the minimum tick), the stream yields that error as
+    /// [`Error::Notice`] and ends; a stream opened later starts with it. Other
+    /// errors on the order (a refused cancel, or a code `Notice::category`
+    /// leaves at `Error`) do not reach the stream. A 1104 naming the order
     /// (TWS lost its connection to IB and has not created it yet) arrives as
     /// a [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem)
     /// and ends nothing; a stream opened later starts with it, until the
@@ -767,7 +777,9 @@ impl Client {
     /// Returns [`OrderOutcome::Filled`] when the order filled completely,
     /// [`OrderOutcome::Ended`] when it was cancelled or became inactive first,
     /// [`OrderOutcome::Rejected`] with TWS's error when TWS refused the order
-    /// without a status (e.g. 110, a price off the minimum tick),
+    /// with an order rejection
+    /// ([`Notice::is_order_rejection`](crate::Notice::is_order_rejection)) and
+    /// no status (e.g. 110, a price off the minimum tick),
     /// [`OrderOutcome::PendingCreation`] with the 1104 notice when TWS, having
     /// lost its connection to IB, names the order as not created yet, and
     /// [`OrderOutcome::TimedOut`] with the last status seen when time runs

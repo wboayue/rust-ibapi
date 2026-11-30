@@ -137,7 +137,9 @@ fn first_rejection_is_kept() {
     let (receiver, _lease) = status_stream(&taps, 7);
     next_rejection(&receiver);
 
-    reject(&taps, 7, 10147);
+    // A second order rejection (103); a refused cancel such as 10147 is no
+    // longer a rejection at all, so it can't test this.
+    reject(&taps, 7, 103);
 
     assert!(receiver.try_recv().is_err(), "no second rejection");
     assert_eq!(next_rejection(&status_stream(&taps, 7).0).code, 110);
@@ -151,6 +153,26 @@ fn status_after_rejection_replaces_it() {
     publish(&taps, 7, OrderStatusKind::Inactive);
 
     assert_eq!(next_response(&status_stream(&taps, 7).0).order_id(), Some(7));
+}
+
+#[test]
+fn only_order_rejections_end_the_stream() {
+    let taps = taps();
+    let (open, _lease) = status_stream(&taps, 7);
+
+    // A cancel of an order filled before this connection (10148), or of an id
+    // with no order (10147), and a refused modify (105) change nothing. 161
+    // (not cancellable), 100 (message rate), 10363 (non-ASCII extOperator) and
+    // 404 (held for a locate) are uncategorized: no recording shows TWS
+    // discarding the order on them (#1382).
+    for code in [10148, 10147, 105, 161, 100, 10363, 404] {
+        reject(&taps, 7, code);
+    }
+
+    assert!(open.try_recv().is_err(), "nothing reaches an open stream");
+    assert!(status_stream(&taps, 7).0.try_recv().is_err(), "nothing starts a later stream");
+    reject(&taps, 7, 110);
+    assert_eq!(next_rejection(&open).code, 110, "a rejection still follows");
 }
 
 #[test]

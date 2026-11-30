@@ -4202,6 +4202,32 @@ fn order_status_stream_starts_with_earlier_rejection() -> Result<(), Error> {
     Ok(())
 }
 
+/// An error before any status that is not a `NoticeCategory::OrderRejection`
+/// does not start a later stream: `wait_for_fill` goes on to look the order up,
+/// or waits for its status, instead of reporting a rejection (#1382). A refused
+/// cancel (live: 10148 for an order that already filled) changed nothing; the
+/// uncategorized codes have no recording of TWS discarding the order.
+#[test]
+fn order_status_stream_skips_earlier_non_rejection_errors() -> Result<(), Error> {
+    let cases = [
+        (10148, "cannot be cancelled, state: Filled."),
+        (161, "Cancel attempted when order is not in a cancellable state."),
+        (100, "Max rate of messages per second has been exceeded."),
+        (10363, "Non-ASCII symbol in field PlaceOrderRequest.order.extOperator"),
+        (404, "Order held while securities are located."),
+    ];
+    for (code, message) in cases {
+        let (stream, bus) = make_bus();
+
+        stream.push_inbound(helpers::error_frame(7, code, message));
+        bus.dispatch()?;
+
+        let statuses = bus.create_order_status_subscription(OrderId::from(7))?;
+        assert!(statuses.next_timeout(TICK).is_none(), "{code} started the stream");
+    }
+    Ok(())
+}
+
 /// The stream gets a copy: the `place_order` subscription for the same order
 /// and the order-update stream still receive the frame.
 #[test]
