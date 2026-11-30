@@ -1194,6 +1194,35 @@ AAPL stop and the TSE limit were `PreSubmitted`.*
 - 388 and 104 carried the order id. A fractional
   modify of a cancelled order drew 104, not 10318 or 10242.
 
+### Refused modifies from a new connection
+
+*Live 2026-11-30 14:00-14:02 ET (RTH), paper Gateway, server 226; client 7743, AAPL. Connection A
+placed BUY 1 LMT 1.00 orders (and a 1-share market buy, sold back), then disconnected. Connection
+B connected 3 s later with the same client id and sent each modify before any lookup, so it had
+seen no status for the order.*
+
+| Order (placed on A)             | Sent from B         | Reply on B                                                                        |
+| ------------------------------- | ------------------- | --------------------------------------------------------------------------------- |
+| working                         | limit 1.00 -> 1.001 | OpenOrder and OrderStatus `Submitted` (old terms), then 201 "Invalid Price" 67 ms after the echo |
+| working                         | quantity 1 -> 0     | 321 "... The size value cannot be zero:", **no status before or after**           |
+| cancelled on A                  | limit 1.02          | 104 "Cannot modify a filled order."                                               |
+| filled                          | BUY 1 LMT 1.00      | 104 "Cannot modify a filled order."                                               |
+| none: id 1, unused, below the highest (7) | BUY 1 LMT 1.00 | 103 "Duplicate order id: 1"                                                    |
+
+- B's `nextValidId` was past every id A had used, in both runs (A 2-4 -> B 5; A 6-7 -> B 8).
+- The 201 came after a status for the order, as on the placing connection (above). The 321 came
+  with none, so a client that had seen no status for the order could not tell it from an order TWS
+  never created. `open_orders` listed the order working, with its old terms, after the 321.
+- TWS 223 answered a modify of a filled order from a new connection with 103, not 104 (the MES and
+  EUR.USD run in [Cancel from a new connection of an order finished on an earlier
+  one](#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one)). Gateway 226 sent
+  104 here.
+- The 103 for the unused id named an order TWS never created: `completed_orders` and
+  `open_orders` listed no order 1 for the client.
+- **Not probed:** TWS (the 201 and 321 from a new connection); a 201 with a margin reason; other
+  band codes on a modify from a new connection (388 on the placing connection is above); a
+  reconnect inside one session; client id 0.
+
 ### Cancel sent after a refused modify
 
 *Live 2026-11-30 12:30-12:32 UTC (Monday; CME open, US stocks pre-market), paper TWS, server 223;
