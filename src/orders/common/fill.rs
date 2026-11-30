@@ -24,16 +24,17 @@ pub(crate) fn lists_order(rows: &[Orders], order_id: OrderId) -> bool {
     rows.iter().any(|row| match row {
         Orders::OrderData(data) => data.order.order_id == order_id.value(),
         Orders::OrderStatus(status) => status.order_id == order_id.value(),
+        Orders::CompletedOrder(_) => false,
     })
 }
 
 /// The status of `order_id`, placed by `client_id`, in a completed-orders
 /// reply; the last match wins. Built by
-/// [`OrderData::completed_order_status`](crate::orders::OrderData::completed_order_status) (#1116).
+/// [`CompletedOrder::status`](crate::orders::CompletedOrder::status) (#1116).
 pub(crate) fn completed_status(rows: &[Orders], client_id: i32, order_id: OrderId) -> Option<OrderStatus> {
     rows.iter().rev().find_map(|row| match row {
-        Orders::OrderData(data) if data.order.client_id == client_id && data.order.order_id == order_id.value() => {
-            Some(data.completed_order_status())
+        Orders::CompletedOrder(completed) if completed.order.client_id == client_id && completed.order.order_id == order_id.value() => {
+            Some(completed.status())
         }
         _ => None,
     })

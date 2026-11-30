@@ -16,7 +16,7 @@ use crate::messages::{
     encode_length, encode_protobuf_message, split_message_id, IncomingMessages, Notice, OutgoingMessages, ResponseMessage, CLIENT_ID_IN_USE_CODE,
     PROTOBUF_MSG_ID,
 };
-use crate::orders::{CommissionAndFeesReport, ExecutionData, OrderData, OrderStatus};
+use crate::orders::{CommissionAndFeesReport, CompletedOrder, ExecutionData, OrderData, OrderStatus};
 use crate::server_versions;
 use crate::subscriptions::DroppedFrame;
 use crate::transport::common::NoticeSink;
@@ -60,7 +60,7 @@ pub enum StartupMessage {
     /// at handshake time when a prior session requested
     /// `reqCompletedOrders`. The order's id is `order.order_id`, which can be `0`;
     /// `order.perm_id` identifies the order.
-    CompletedOrder(OrderData),
+    CompletedOrder(CompletedOrder),
     /// End-of-executions marker. No payload.
     ExecutionDataEnd,
     /// End-of-completed-orders marker. No payload.

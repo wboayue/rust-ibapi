@@ -388,7 +388,7 @@ fn completed_orders() {
     assert!(results.is_ok(), "failed to request completed orders: {}", results.err().unwrap());
 
     let results = results.unwrap();
-    if let Some(Ok(Orders::OrderData(order_data))) = results.next_data() {
+    if let Some(Ok(Orders::CompletedOrder(order_data))) = results.next_data() {
         assert_eq!(order_data.contract.symbol, Symbol::from("AAPL"), "contract.symbol");
         assert_eq!(order_data.contract.security_type, Some(SecurityType::Stock), "contract.security_type");
         assert_eq!(order_data.order.action, Action::Buy, "order.action");

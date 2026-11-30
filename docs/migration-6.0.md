@@ -2031,7 +2031,7 @@ The compiler finds every read, write and struct literal. It doesn't catch the se
 `{"ThirdParty":{"designated_location":"XYZ"}}` or `{"Unknown":{..}}`. 5.x `Order` JSON as a
 whole already doesn't load (§46, §47).
 
-### 67. `OrderData::order_id` is removed; read `order.order_id`
+### 67. `OrderData::order_id` is removed; completed orders are `CompletedOrder`
 
 `OrderData::order_id` duplicated `order.order_id`. For an open order both held the same id; for a
 completed order it was always `-1`, because the `CompletedOrder` message has no top-level id and
@@ -2039,22 +2039,38 @@ completed order it was always `-1`, because the `CompletedOrder` message has no 
 `OpenOrder` still sends a top-level id: the decoder uses it for `order.order_id` when the order
 itself leaves the id out.
 
+A completed order is no longer an `OrderData`. `completed_orders` yields it as
+`Orders::CompletedOrder(CompletedOrder)`, and `StartupMessage::CompletedOrder` carries a
+`CompletedOrder`. It has the same `contract`, `order` and `order_state` fields. The variant takes
+the place of the `-1` marker: the type says which kind of record a row is.
+
 ```rust,ignore
 // 5.x
 let id = data.order_id;          // -1 on a completed record
-if data.order_id == -1 { /* completed record */ }
+match row {
+    Orders::OrderData(data) if data.order_id == -1 => { /* completed record */ }
+    Orders::OrderData(data) => { /* open order */ }
+    Orders::OrderStatus(status) => {}
+}
 
 // 6.0
 let id = data.order.order_id;
+match row {
+    Orders::CompletedOrder(completed) => { /* completed record */ }
+    Orders::OrderData(data) => { /* open order */ }
+    Orders::OrderStatus(status) => {}
+}
 ```
 
-The compiler flags every read of the removed field. Code that tested `order_id == -1` to tell a
-completed record from an open one must track which request a record came from instead.
+The compiler flags every read of the removed field. A `match` on `Orders` without a wildcard arm
+must add `Orders::CompletedOrder`; one with a wildcard arm compiles and silently skips completed
+records, so check those. Serialized `OrderData` has no `order_id` key; 5.x `OrderData` JSON
+already doesn't load, because `Order`'s doesn't (§46, §47).
 
 Order ids are per API client, so pair `order.order_id` with `order.client_id`: a second client can
 see another client's order under a low id such as `1`. A completed record can carry
 `order.order_id` `0` (cancelled orders listed with `order.client_id` `0`), so match a completed
 record on `order.perm_id`.
 
-To read a completed record's status and quantities, use `OrderData::completed_order_status()`.
+To read a completed record's status and quantities, use `CompletedOrder::status()`.
 A completed order's `order.total_quantity` is the quantity left unfilled, not the size ordered.

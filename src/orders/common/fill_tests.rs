@@ -1,5 +1,5 @@
 use super::*;
-use crate::orders::{OrderData, OrderStatusKind};
+use crate::orders::{CompletedOrder, OrderData, OrderStatusKind};
 use crate::Notice;
 
 fn status(kind: OrderStatusKind, filled: f64, remaining: f64) -> OrderStatus {
@@ -88,8 +88,15 @@ fn notice_ends_the_wait_only_for_1104() {
     }
 }
 
-fn order_row(client_id: i32, order_id: i32, kind: OrderStatusKind, filled: f64) -> Orders {
+fn open_row(client_id: i32, order_id: i32) -> Orders {
     let mut data = OrderData::default();
+    data.order.client_id = client_id;
+    data.order.order_id = order_id;
+    Orders::OrderData(data)
+}
+
+fn completed_row(client_id: i32, order_id: i32, kind: OrderStatusKind, filled: f64) -> Orders {
+    let mut data = CompletedOrder::default();
     data.order.client_id = client_id;
     data.order.order_id = order_id;
     data.order.perm_id = 900 + i64::from(order_id);
@@ -98,7 +105,7 @@ fn order_row(client_id: i32, order_id: i32, kind: OrderStatusKind, filled: f64) 
     data.order.total_quantity = 100.0 - filled;
     data.order.filled_quantity = filled;
     data.order_state.status = kind;
-    Orders::OrderData(data)
+    Orders::CompletedOrder(data)
 }
 
 #[test]
@@ -108,9 +115,10 @@ fn lists_order_by_order_or_status() {
         ..Default::default()
     });
     let cases = [
-        ("order row", vec![order_row(7, 13, OrderStatusKind::Submitted, 0.0)], true),
+        ("order row", vec![open_row(7, 13)], true),
         ("status row", vec![status_row], true),
-        ("other order", vec![order_row(7, 14, OrderStatusKind::Submitted, 0.0)], false),
+        ("other order", vec![open_row(7, 14)], false),
+        ("completed row", vec![completed_row(7, 13, OrderStatusKind::Cancelled, 0.0)], false),
         ("empty reply", Vec::new(), false),
     ];
     for (name, rows, expected) in cases {
@@ -122,12 +130,13 @@ fn lists_order_by_order_or_status() {
 fn completed_status_matches_client_and_order() {
     use OrderStatusKind::*;
     let cases = [
-        ("match", vec![order_row(7, 13, Cancelled, 40.0)], Some(Cancelled)),
-        ("other client", vec![order_row(8, 13, Cancelled, 0.0)], None),
-        ("other order", vec![order_row(7, 14, Cancelled, 0.0)], None),
+        ("match", vec![completed_row(7, 13, Cancelled, 40.0)], Some(Cancelled)),
+        ("other client", vec![completed_row(8, 13, Cancelled, 0.0)], None),
+        ("other order", vec![completed_row(7, 14, Cancelled, 0.0)], None),
+        ("open-order row", vec![open_row(7, 13)], None),
         (
             "last match wins",
-            vec![order_row(7, 13, Cancelled, 0.0), order_row(7, 13, Filled, 100.0)],
+            vec![completed_row(7, 13, Cancelled, 0.0), completed_row(7, 13, Filled, 100.0)],
             Some(Filled),
         ),
         ("empty reply", Vec::new(), None),
@@ -140,7 +149,7 @@ fn completed_status_matches_client_and_order() {
 
 #[test]
 fn completed_status_is_built_from_the_order() {
-    let found = completed_status(&[order_row(7, 13, OrderStatusKind::Cancelled, 40.0)], 7, OrderId(13));
+    let found = completed_status(&[completed_row(7, 13, OrderStatusKind::Cancelled, 40.0)], 7, OrderId(13));
 
     let expected = OrderStatus {
         order_id: 13,
@@ -167,7 +176,7 @@ fn lookup_wait_is_at_least_the_minimum() {
 /// TWS sends a filled completed order's total as `0` (#1116), so nothing remains.
 #[test]
 fn completed_status_of_a_filled_order_has_nothing_remaining() {
-    let found = completed_status(&[order_row(7, 13, OrderStatusKind::Filled, 100.0)], 7, OrderId(13)).unwrap();
+    let found = completed_status(&[completed_row(7, 13, OrderStatusKind::Filled, 100.0)], 7, OrderId(13)).unwrap();
 
     assert_eq!((found.filled, found.remaining), (100.0, 0.0));
 }

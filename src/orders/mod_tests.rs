@@ -616,6 +616,6 @@ fn completed_order_status_of_a_decoded_record() {
             market_cap_price: None,
         };
         assert_eq!(data.order.order_id, 13, "{name}: order_id");
-        assert_eq!(data.completed_order_status(), expected, "{name}");
+        assert_eq!(data.status(), expected, "{name}");
     }
 }
