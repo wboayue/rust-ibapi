@@ -2031,6 +2031,92 @@ The compiler finds every read, write and struct literal. It doesn't catch the se
 `{"ThirdParty":{"designated_location":"XYZ"}}` or `{"Unknown":{..}}`. 5.x `Order` JSON as a
 whole already doesn't load (§46, §47).
 
+### 63. `ScannerSubscription::new` takes the instrument and scan code; filters move into the struct
+
+TWS rejects a scan that has no instrument or no scan code (error 162,
+[wire facts](wire-facts/scanner.md#scanner-required-fields-and-maturity-filters)), and
+`ScannerSubscription::default()` was such a scan. The two are now required by the constructor,
+and the other fields that did not match what TWS reads are retyped.
+
+| 5.x | 6.0 |
+|---|---|
+| `ScannerSubscription::default()`, `..Default::default()` | `ScannerSubscription::new(instrument, scan_code)`; no `Default` |
+| `instrument: Option<String>`, `scan_code: Option<String>` | `String` |
+| `above_volume: Option<i32>`, `average_option_volume_above: Option<i32>` | `Option<i64>` |
+| `maturity_date_above: Option<String>`, `maturity_date_below: Option<String>` | `Option<time::Date>` |
+| `scanner_subscription(&subscription, &filter)` (sync and async) | `scanner_subscription(&subscription)`, with the tag-values in `subscription.filter_options` |
+
+```rust,ignore
+// 5.x
+let subscription = ScannerSubscription {
+    instrument: Some("BOND".to_string()),
+    location_code: Some("BOND.US".to_string()),
+    scan_code: Some("NEAR_MATURITY_DATE".to_string()),
+    maturity_date_above: Some("20300101".to_string()),
+    ..Default::default()
+};
+let filter = vec![TagValue { tag: "couponRateAbove".to_string(), value: "2".to_string() }];
+let rows = client.scanner_subscription(&subscription, &filter)?;
+
+// 6.0
+let subscription = ScannerSubscription {
+    location_code: Some("BOND.US".to_string()),
+    maturity_date_above: Some(date!(2030 - 01 - 01)), // time::macros::date
+    filter_options: vec![TagValue { tag: "couponRateAbove".to_string(), value: "2".to_string() }],
+    ..ScannerSubscription::new("BOND", "NEAR_MATURITY_DATE")
+};
+let rows = client.scanner_subscription(&subscription)?;
+```
+
+(`client` is a connected `Client`.)
+
+The compiler reports each of these: a `Default` use, an `Option` for the instrument or scan
+code, a maturity date given as text, and the second argument. An integer literal for a volume
+compiles unchanged; an `i32` variable needs `i64::from(..)`. What it does not catch:
+
+- A maturity date is sent as `YYYYMMDD`, the one form TWS applied. In 5.x any text was sent as
+  written, and TWS answered another form with error 162 "Invalid Maturity Date Filter".
+- An empty or blank `instrument` or `scan_code` compiles, and `scanner_subscription` now
+  returns `Error::Validation` (`ValidationError::InvalidField`) for it instead of sending a scan
+  TWS answers with 162.
+- `ScannerSubscription` derives `Serialize` / `Deserialize`. JSON written by 5.x still
+  deserializes unless `instrument` or `scan_code` is `null`, or a maturity date is in a form other
+  than `YYYYMMDD`: dates serialize as `"20300101"`, as before, but are now parsed.
+  `filter_options` is a new key, empty when missing.
+- `location_code` stays optional: TWS accepts a scan without one.
+
+### 64. `ScannerSubscription::number_of_rows` is `Option<i32>`
+
+`number_of_rows` was an `i32` with two meanings of "not set": `-1`, the default, was sent to
+TWS, and `i32::MAX` was left off the wire. Both get TWS's maximum of 50 rows
+([wire facts](wire-facts/scanner.md#scanner-row-count)), so the field is now `None` for that.
+
+| 5.x | 6.0 |
+|---|---|
+| `number_of_rows: i32`, default `-1` | `number_of_rows: Option<i32>`, `ScannerSubscription::new` sets `None` |
+| `number_of_rows: 10` | `number_of_rows: Some(10)` |
+| `number_of_rows: -1` or `i32::MAX` | `number_of_rows: None` |
+
+```rust,ignore
+// 5.x
+let subscription = ScannerSubscription { number_of_rows: 10, ..Default::default() };
+
+// 6.0
+let subscription = ScannerSubscription {
+    number_of_rows: Some(10),
+    ..ScannerSubscription::new("STK", "MOST_ACTIVE")
+};
+```
+
+The compiler reports a bare integer. What it does not catch:
+
+- `scanner_subscription` returns `Error::Validation` (`ValidationError::InvalidField`) for
+  `Some(n)` with `n < 1`. TWS answers 0 and counts below -1 with error 162 "Invalid response size
+  limit". It returns 50 rows for `-1`, but `Some(-1)` is rejected too, since `None` now means
+  "unset".
+- JSON written by 5.x has `"number_of_rows": -1` by default. It deserializes as `None`, so a
+  stored scan still gets TWS's maximum. Only `Some(-1)` built in code is rejected.
+
 ### 67. `OrderData::order_id` is removed; completed orders are `CompletedOrder`
 
 `OrderData::order_id` duplicated `order.order_id`. For an open order both held the same id; for a
