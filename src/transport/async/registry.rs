@@ -157,7 +157,9 @@ impl<K: Hash + Eq + Display + Debug> SenderHash<K> {
     /// as superseded, once that route's request is written. Until then they
     /// already receive [`RoutedItem::for_earlier_subscription`] as earlier
     /// routes; the mark keeps it so after the newer route is gone. A request
-    /// whose write fails marks nothing.
+    /// whose write fails marks nothing; an error that landed during that
+    /// failed write still reached the earlier routes as a notice, and the
+    /// reset that follows a failed socket write ends them anyway.
     pub(super) fn supersede_earlier(&self, id: &K, lease: &LeaseRef) {
         let mut routes = self.write();
         let Some(registered) = routes.get_mut(id) else {
@@ -176,24 +178,6 @@ impl<K: Hash + Eq + Display + Debug> SenderHash<K> {
     #[cfg(test)]
     pub(super) fn with_route<R>(&self, id: &K, f: impl FnOnce(&Route) -> R) -> Option<R> {
         self.read().get(id).and_then(|routes| routes.last()).map(f)
-    }
-
-    pub(super) fn leases(&self, id: &K) -> Vec<LeaseRef> {
-        self.read().get(id).into_iter().flatten().map(|route| route.lease.clone()).collect()
-    }
-
-    pub(super) fn deliver_selected(&self, id: &K, item: &RoutedItem, selected: impl Fn(&LeaseRef) -> bool) -> (bool, bool) {
-        let (mut delivered, mut skipped) = (false, false);
-        let routes = self.read();
-        for route in routes.get(id).into_iter().flatten().filter(|route| route.lease.is_live()) {
-            if selected(&route.lease) {
-                route.deliver(id, item.clone());
-                delivered = true;
-            } else {
-                skipped = true;
-            }
-        }
-        (delivered, skipped)
     }
 
     /// Deliver `item` to each of `id`'s routes; hands it back when nothing is

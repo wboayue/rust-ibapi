@@ -2327,7 +2327,6 @@ async fn sends_are_refused_during_the_reconnect_handshake() {
 struct HandoffSocket {
     stream: MemoryStream,
     marker: &'static [u8],
-    pause_after_write: bool,
     state: Arc<tokio::sync::watch::Sender<Handoff>>,
 }
 
@@ -2356,7 +2355,6 @@ impl HandoffSocket {
         Self {
             stream,
             marker,
-            pause_after_write: false,
             state: Arc::new(tokio::sync::watch::Sender::new(Handoff::default())),
         }
     }
@@ -2392,10 +2390,6 @@ impl AsyncIo for HandoffSocket {
 
     async fn write_all(&self, buf: &[u8]) -> Result<(), Error> {
         let is_sender = carries(buf, self.marker);
-        let already_written = is_sender && self.pause_after_write;
-        if already_written {
-            self.stream.write_all(buf).await?;
-        }
         if is_sender {
             self.state.send_modify(|s| s.sender_queued = true);
             self.wait(TEST_SOCKET_WAIT, |s| s.generation > 0 || s.released).await;
@@ -2405,11 +2399,7 @@ impl AsyncIo for HandoffSocket {
             s.writes.push((generation, buf.to_vec()));
             s.sender_wrote |= is_sender;
         });
-        if already_written {
-            Ok(())
-        } else {
-            self.stream.write_all(buf).await
-        }
+        self.stream.write_all(buf).await
     }
 
     async fn close(&self) {
@@ -2682,51 +2672,6 @@ async fn failed_write_leaves_no_registration() {
     assert!(bus.orders.is_empty(), "a failed write must leave no order registered");
 }
 
-#[tokio::test]
-async fn order_rejection_during_write_follows_the_write_outcome() {
-    for fails in [true, false] {
-        let stream = MemoryStream::default();
-        let socket = HandoffSocket {
-            pause_after_write: !fails,
-            ..HandoffSocket::new(stream.clone(), b"modify")
-        };
-        let connection = AsyncConnection::stubbed(socket.clone(), CLIENT_ID);
-        connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
-        let bus = Arc::new(AsyncTcpMessageBus::new(connection));
-        let order_id = OrderId::from(7);
-        let mut placed = bus.send_order_request(order_id, b"place".to_vec()).await.unwrap();
-        let modify = {
-            let bus = bus.clone();
-            tokio::spawn(async move { bus.send_order_request(order_id, b"modify".to_vec()).await })
-        };
-
-        assert!(socket.wait(TEST_SOCKET_WAIT, |state| state.sender_queued).await);
-        assert_eq!(count_frames(&stream.captured(), b"modify"), usize::from(!fails));
-        stream.push_inbound(error_frame(7, 201, "overlapping rejection"));
-        bus.read_and_route_message().await.unwrap();
-        let during_write = placed.try_next_routed().map(routed_label);
-        if fails {
-            stream.close().await;
-        }
-        socket.release();
-        let modified = modify.await.unwrap();
-
-        assert_eq!(during_write, None);
-        let observed = placed.try_next_routed().map(routed_label);
-        if fails {
-            assert!(matches!(modified, Err(Error::Shutdown)));
-            assert_eq!(observed.as_deref(), Some("error [201] overlapping rejection"));
-        } else {
-            let mut modified = modified.unwrap();
-            assert_eq!(observed.as_deref(), Some("notice 201"));
-            assert_eq!(
-                modified.try_next_routed().map(routed_label).as_deref(),
-                Some("error [201] overlapping rejection")
-            );
-        }
-    }
-}
-
 /// The fixture fails the modify's socket write before forwarding bytes.
 /// The original placement remains the newest subscription on the order id.
 #[tokio::test]
@@ -2747,314 +2692,6 @@ async fn failed_order_write_leaves_the_earlier_subscription_not_superseded() {
     assert!(matches!(&modify, Err(Error::ConnectionReset)));
     assert!(!modify.err().unwrap().is_unsent());
     assert_eq!(place_first.as_deref(), Some("error [201] Order rejected - reason:"));
-}
-
-#[tokio::test]
-async fn execution_snapshot_completes_while_first_order_write_is_pending() {
-    let stream = MemoryStream::default();
-    let socket = HandoffSocket::new(stream.clone(), b"modify");
-    let connection = AsyncConnection::stubbed(socket.clone(), CLIENT_ID);
-    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
-    let bus = Arc::new(AsyncTcpMessageBus::new(connection));
-    let request_id = RequestId::nth(7);
-    let mut snapshot = bus.send_request(request_id, b"executions".to_vec()).await.unwrap();
-    let order_id = OrderId::from(7);
-    let modify = {
-        let bus = bus.clone();
-        tokio::spawn(async move { bus.send_order_request(order_id, b"modify".to_vec()).await })
-    };
-
-    assert!(socket.wait(TEST_SOCKET_WAIT, |state| state.sender_queued).await);
-    assert!(!bus.orders.contains(&order_id));
-    assert_eq!(count_frames(&stream.captured(), b"modify"), 0);
-    let execution_id = "snapshot-fill";
-    for frame in [
-        execution_data_frame(CLIENT_ID, request_id.raw(), 7, execution_id),
-        commission_frame(execution_id),
-        binary_proto(
-            IncomingMessages::ExecutionDataEnd as i32,
-            &crate::proto::ExecutionDetailsEnd {
-                req_id: Some(request_id.raw()),
-            },
-        ),
-    ] {
-        stream.push_inbound(frame);
-        bus.read_and_route_message().await.unwrap();
-    }
-    let during_write: Vec<_> = std::iter::from_fn(|| snapshot.try_next_routed())
-        .map(|item| match item {
-            RoutedItem::Response(message) => (message.message_type(), message.execution_id(), message.request_id()),
-            item => panic!("unexpected snapshot item {item:?}"),
-        })
-        .collect();
-    stream.close().await;
-    socket.release();
-    let modified = modify.await.unwrap();
-
-    assert!(matches!(modified, Err(Error::Shutdown)));
-    assert_eq!(
-        during_write,
-        [
-            (IncomingMessages::ExecutionData, Some(execution_id.to_string()), Some(request_id.raw())),
-            (IncomingMessages::CommissionsAndFeesReport, Some(execution_id.to_string()), None),
-            (IncomingMessages::ExecutionDataEnd, None, Some(request_id.raw())),
-        ]
-    );
-    assert!(snapshot.try_next_routed().is_none());
-}
-
-#[tokio::test]
-async fn first_order_write_delivers_a_reply_received_before_commit() {
-    let stream = MemoryStream::default();
-    let socket = HandoffSocket {
-        pause_after_write: true,
-        ..HandoffSocket::new(stream.clone(), b"place")
-    };
-    let connection = AsyncConnection::stubbed(socket.clone(), CLIENT_ID);
-    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
-    let bus = Arc::new(AsyncTcpMessageBus::new(connection));
-    let order_id = OrderId::from(7);
-    let place = {
-        let bus = bus.clone();
-        tokio::spawn(async move { bus.send_order_request(order_id, b"place".to_vec()).await })
-    };
-
-    assert!(socket.wait(TEST_SOCKET_WAIT, |state| state.sender_queued).await);
-    assert_eq!(count_frames(&stream.captured(), b"place"), 1);
-    assert!(!bus.orders.contains(&order_id));
-    stream.push_inbound(order_status_frame(CLIENT_ID, 7, OrderStatusKind::Submitted));
-    bus.read_and_route_message().await.unwrap();
-    socket.release();
-    let mut placed = place.await.unwrap().unwrap();
-
-    let Some(RoutedItem::Response(message)) = placed.try_next_routed() else {
-        panic!("the first order subscription did not receive its status");
-    };
-    assert_eq!(message.message_type(), IncomingMessages::OrderStatus);
-    assert_eq!(message.order_id(), Some(7));
-    assert_eq!(message.proto::<crate::proto::OrderStatus>().unwrap().status.as_deref(), Some("Submitted"));
-    assert!(placed.try_next_routed().is_none());
-}
-
-#[tokio::test]
-async fn pending_order_write_replays_facts_in_wire_order() {
-    for outcome in ["sent", "failed", "reset"] {
-        let stream = MemoryStream::default();
-        let socket = HandoffSocket::new(stream.clone(), b"modify");
-        let connection = AsyncConnection::stubbed(socket.clone(), CLIENT_ID);
-        connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
-        let bus = Arc::new(AsyncTcpMessageBus::new(connection));
-        let order_id = OrderId::from(7);
-        let mut placed = bus.send_order_request(order_id, b"place".to_vec()).await.unwrap();
-        let mut other = bus.send_order_request(OrderId::from(8), b"place".to_vec()).await.unwrap();
-        let modify = {
-            let bus = bus.clone();
-            tokio::spawn(async move { bus.send_order_request(order_id, b"modify".to_vec()).await })
-        };
-
-        assert!(socket.wait(TEST_SOCKET_WAIT, |state| state.sender_queued).await);
-        for frame in [
-            order_status_frame(CLIENT_ID, 7, OrderStatusKind::Submitted),
-            execution_data_frame(CLIENT_ID, -1, 7, "ordered-fill"),
-            order_status_frame(CLIENT_ID, 8, OrderStatusKind::Cancelled),
-            commission_frame("ordered-fill"),
-            order_status_frame(CLIENT_ID, 7, OrderStatusKind::Filled),
-        ] {
-            stream.push_inbound(frame);
-            bus.read_and_route_message().await.unwrap();
-        }
-        let unrelated = other.try_next_routed().map(routed_label);
-        if outcome == "reset" {
-            bus.reset_channels().await;
-        }
-        if outcome != "sent" {
-            stream.close().await;
-        }
-        socket.release();
-        let modified = modify.await.unwrap();
-
-        let label = |item| match item {
-            RoutedItem::Response(message) if message.message_type() == IncomingMessages::OrderStatus => {
-                message.proto::<crate::proto::OrderStatus>().unwrap().status.unwrap()
-            }
-            item => routed_label(item),
-        };
-        let order_frames = ["Submitted", "ExecutionData", "CommissionsAndFeesReport", "Filled"];
-        assert_eq!(unrelated.as_deref(), Some("OrderStatus"));
-        let placed_frames: Vec<_> = std::iter::from_fn(|| placed.try_next_routed()).map(label).collect();
-        let mut expected = order_frames.map(str::to_owned).to_vec();
-        if outcome == "reset" {
-            expected.push(format!("error {}", Error::ConnectionReset));
-        }
-        assert_eq!(placed_frames, expected, "{outcome}");
-        if outcome == "sent" {
-            let mut modified = modified.unwrap();
-            let modified_frames: Vec<_> = std::iter::from_fn(|| modified.try_next_routed()).map(label).collect();
-            assert_eq!(modified_frames, order_frames);
-        } else {
-            assert!(matches!(modified, Err(Error::Shutdown)));
-        }
-    }
-}
-
-#[tokio::test]
-async fn pending_order_write_overflow_is_reported_before_reset() {
-    let stream = MemoryStream::default();
-    let socket = HandoffSocket::new(stream.clone(), b"modify");
-    let connection = AsyncConnection::stubbed(socket.clone(), CLIENT_ID);
-    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
-    let bus = Arc::new(AsyncTcpMessageBus::new(connection));
-    let order_id = OrderId::from(7);
-    let mut placed = bus.send_order_request(order_id, b"place".to_vec()).await.unwrap();
-    let modify = {
-        let bus = bus.clone();
-        tokio::spawn(async move { bus.send_order_request(order_id, b"modify".to_vec()).await })
-    };
-
-    assert!(socket.wait(TEST_SOCKET_WAIT, |state| state.sender_queued).await);
-    for _ in 0..1025 {
-        stream.push_inbound(order_status_frame(CLIENT_ID, 7, OrderStatusKind::Submitted));
-        bus.read_and_route_message().await.unwrap();
-    }
-    bus.reset_channels().await;
-    stream.close().await;
-    socket.release();
-    let modified = modify.await.unwrap();
-
-    let frames = tokio::time::timeout(TEST_SOCKET_WAIT, async {
-        let mut frames = Vec::new();
-        while let Some(item) = placed.next_routed().await {
-            frames.push(item);
-        }
-        frames
-    })
-    .await
-    .expect("the prior subscription drains and ends after reset");
-
-    let (statuses, tail) = frames.split_at(1022);
-    assert!(statuses
-        .iter()
-        .all(|item| { matches!(item, RoutedItem::Response(message) if message.message_type() == IncomingMessages::OrderStatus) }));
-    assert!(
-        matches!(
-            tail,
-            [
-                RoutedItem::Error(Error::BufferLimitExceeded { limit: 1022 }),
-                RoutedItem::Error(Error::ConnectionReset)
-            ]
-        ),
-        "unexpected overflow/reset tail: {tail:?}"
-    );
-    assert!(matches!(modified, Err(Error::Shutdown)));
-}
-
-#[tokio::test]
-async fn cancelled_order_write_restores_the_previous_error_recipient() {
-    let stream = MemoryStream::default();
-    let socket = HandoffSocket::new(stream.clone(), b"modify");
-    let connection = AsyncConnection::stubbed(socket.clone(), CLIENT_ID);
-    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
-    let bus = Arc::new(AsyncTcpMessageBus::new(connection));
-    let order_id = OrderId::from(7);
-    let mut placed = bus.send_order_request(order_id, b"place".to_vec()).await.unwrap();
-
-    {
-        let modify = bus.send_order_request(order_id, b"modify".to_vec());
-        tokio::pin!(modify);
-        assert!(futures::poll!(&mut modify).is_pending());
-        assert!(socket.holds(|state| state.sender_queued));
-        stream.push_inbound(error_frame(7, 201, "original rejection"));
-        bus.read_and_route_message().await.unwrap();
-    }
-
-    assert_eq!(count_frames(&stream.captured(), b"modify"), 0);
-    assert_eq!(
-        placed.try_next_routed().map(routed_label).as_deref(),
-        Some("error [201] original rejection")
-    );
-}
-
-struct HeldOrderFlush {
-    stream: tokio::io::DuplexStream,
-    flush: Arc<std::sync::atomic::AtomicUsize>,
-}
-
-impl tokio::io::AsyncRead for HeldOrderFlush {
-    fn poll_read(
-        mut self: std::pin::Pin<&mut Self>,
-        context: &mut std::task::Context<'_>,
-        buffer: &mut tokio::io::ReadBuf<'_>,
-    ) -> std::task::Poll<std::io::Result<()>> {
-        tokio::io::AsyncRead::poll_read(std::pin::Pin::new(&mut self.stream), context, buffer)
-    }
-}
-
-impl tokio::io::AsyncWrite for HeldOrderFlush {
-    fn poll_write(mut self: std::pin::Pin<&mut Self>, context: &mut std::task::Context<'_>, bytes: &[u8]) -> std::task::Poll<std::io::Result<usize>> {
-        tokio::io::AsyncWrite::poll_write(std::pin::Pin::new(&mut self.stream), context, bytes)
-    }
-
-    fn poll_flush(mut self: std::pin::Pin<&mut Self>, context: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
-        match self.flush.load(Ordering::SeqCst) {
-            0 => tokio::io::AsyncWrite::poll_flush(std::pin::Pin::new(&mut self.stream), context),
-            1 => std::task::Poll::Pending,
-            _ => std::task::Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into())),
-        }
-    }
-
-    fn poll_shutdown(mut self: std::pin::Pin<&mut Self>, context: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
-        tokio::io::AsyncWrite::poll_shutdown(std::pin::Pin::new(&mut self.stream), context)
-    }
-}
-
-#[tokio::test]
-async fn uncertain_order_flush_resets_without_assigning_the_rejection() {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    for fail_flush in [false, true] {
-        let (stream, mut peer) = tokio::io::duplex(512);
-        let flush = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let stream = std::sync::Mutex::new(Some(HeldOrderFlush {
-            stream,
-            flush: flush.clone(),
-        }));
-        let connector = Connector::from_stream(move || std::future::ready(Ok(stream.lock().unwrap().take().unwrap())));
-        let socket = AsyncSocket::connect(connector).await.unwrap();
-        let connection = AsyncConnection::stubbed(socket, CLIENT_ID);
-        connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
-        let bus = Arc::new(AsyncTcpMessageBus::new(connection));
-        let order_id = OrderId::from(7);
-        let mut placed = bus.send_order_request(order_id, b"place".to_vec()).await.unwrap();
-        flush.store(1, Ordering::SeqCst);
-        {
-            let modify = bus.send_order_request(order_id, b"modify".to_vec());
-            tokio::pin!(modify);
-            assert!(futures::poll!(&mut modify).is_pending());
-            let expected = [encode_raw_length(b"place"), encode_raw_length(b"modify")].concat();
-            let mut sent = vec![0; expected.len()];
-            tokio::time::timeout(TEST_SOCKET_WAIT, peer.read_exact(&mut sent)).await.unwrap().unwrap();
-            assert_eq!(sent, expected);
-
-            for frame in [
-                order_status_frame(CLIENT_ID, 7, OrderStatusKind::Submitted),
-                error_frame(7, 105, "uncertain modify"),
-            ] {
-                peer.write_all(&encode_raw_length(&frame)).await.unwrap();
-                bus.read_and_route_message().await.unwrap();
-            }
-            if fail_flush {
-                flush.store(2, Ordering::SeqCst);
-                assert!(matches!(modify.await, Err(Error::Io(_))));
-            }
-        }
-
-        assert!(matches!(bus.read_and_route_message().await, Err(Error::ConnectionReset)));
-        bus.reset_channels().await;
-        assert_eq!(placed.try_next_routed().map(routed_label).as_deref(), Some("OrderStatus"));
-        assert_eq!(placed.try_next_routed().map(routed_label).as_deref(), Some("notice 105"));
-        assert!(matches!(placed.try_next_routed(), Some(RoutedItem::Error(Error::ConnectionReset))));
-        assert!(placed.try_next_routed().is_none());
-    }
 }
 
 #[tokio::test]

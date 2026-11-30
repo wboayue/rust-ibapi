@@ -387,8 +387,10 @@ pub enum NoticeCategory {
     /// rejected the modification only: the order goes on working with its previous
     /// terms and status (live: 201 for an off-tick price and for
     /// margin, 321 for a zero size; `docs/wire-facts/orders.md#refused-modifies-leave-the-order-working`).
-    /// Only the caller knows which request the order id answers, so check for a status
-    /// already seen for the order before treating it as gone.
+    /// TWS does not say which request on the order id it answers. The newest subscription
+    /// on the id ends with it as an error; earlier ones receive it as a notice and keep
+    /// going (see `Client::place_order`). Check for a status already seen for the order
+    /// before treating it as gone.
     OrderRejection,
     /// TWS refused a cancel or modify of an order id, and the request changed nothing
     /// ([`ORDER_CHANGE_REJECTION_CODES`]). The order keeps the state it had: still

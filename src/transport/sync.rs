@@ -19,9 +19,7 @@ use crate::client::ids::{OrderId, RequestId, WireId};
 use crate::connection::common::STARTUP_STALL;
 use crate::connection::sync::Connection;
 
-use super::common::{
-    lock, log_orphan, read_lock, report_unroutable_frame, validate_frame_length, write_lock, Lease, LeaseRef, OrderFrame, OrderWrites,
-};
+use super::common::{lock, log_orphan, read_lock, report_unroutable_frame, validate_frame_length, write_lock, Lease, LeaseRef};
 use super::order_taps::{NewTap, OrderTaps};
 use super::rate_limiter::RateLimiter;
 use super::raw_capture::RawFrameTap;
@@ -345,8 +343,6 @@ pub struct TcpMessageBus<S: Stream> {
     /// starts, or is refused: none reaches the socket the reconnect installs
     /// until the handshake on it is done.
     session: RwLock<()>,
-    outbound_writer: Mutex<()>,
-    order_writes: OrderWrites,
 }
 
 impl<S: Stream> TcpMessageBus<S> {
@@ -374,8 +370,6 @@ impl<S: Stream> TcpMessageBus<S> {
             order_taps,
             connection_state: ConnectionSignal::default(),
             session: RwLock::new(()),
-            outbound_writer: Mutex::new(()),
-            order_writes: OrderWrites::default(),
         }
     }
 
@@ -398,17 +392,18 @@ impl<S: Stream> TcpMessageBus<S> {
     fn request_shutdown(&self) {
         debug!("shutdown requested");
 
-        // Release connection waiters and stop reconnect backoff before draining routes.
-        self.connection_state.shutdown();
-        self.shutdown.request();
-
-        self.order_writes.drain(|id, frames| self.drain_order_write(id, frames, true));
         self.requests.fail_all(|| Error::Shutdown.into());
         self.orders.fail_all(|| Error::Shutdown.into());
         self.shared_channels.fail_all(|| Error::Shutdown.into());
         // Aliases of the routes just failed.
         self.executions.clear();
         self.connection.notice_broadcaster.close();
+
+        // Both latch: the connection signal releases every `wait_connected`
+        // with `Error::Shutdown`, and the shutdown signal ends any backoff
+        // wait `Connection::reconnect` is in.
+        self.connection_state.shutdown();
+        self.shutdown.request();
 
         self.order_taps.close();
 
@@ -479,21 +474,14 @@ impl<S: Stream> TcpMessageBus<S> {
     /// progress, whatever the state signal says yet, so the write is refused
     /// as `ensure_connected` would refuse it once the signal catches up.
     fn write_now(&self, message: &[u8]) -> Result<(), Error> {
-        let _session = self.session_for_write()?;
-        let _writer = lock(&self.outbound_writer);
-        self.ensure_connected()?;
-        self.connection.write_message(message)
-    }
-
-    fn session_for_write(&self) -> Result<RwLockReadGuard<'_, ()>, Error> {
-        let session = match self.session.try_read() {
+        let _session = match self.session.try_read() {
             Ok(guard) => guard,
             // Poison recovery, as `common::lock`: the guard holds nothing.
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(TryLockError::WouldBlock) => return Err(self.ended_reason(Error::Reconnecting)),
         };
         self.ensure_connected()?;
-        Ok(session)
+        self.connection.write_message(message)
     }
 
     fn reset(&self) {
@@ -502,7 +490,6 @@ impl<S: Stream> TcpMessageBus<S> {
         // already sees the new generation.
         self.session_generation.fetch_add(1, Ordering::AcqRel);
 
-        self.order_writes.drain(|id, frames| self.drain_order_write(id, frames, true));
         self.requests.fail_all(|| Error::ConnectionReset.into());
         self.orders.fail_all(|| Error::ConnectionReset.into());
         self.shared_channels.fail_all(|| Error::ConnectionReset.into());
@@ -745,7 +732,7 @@ impl<S: Stream> TcpMessageBus<S> {
                 return;
             }
             Some(WireId::Order(order_id)) if self.orders.contains(&order_id) => {
-                let _ = self.deliver_order(order_id, message.into());
+                let _ = self.orders.deliver(&order_id, message.into());
                 return;
             }
             _ => {}
@@ -762,77 +749,12 @@ impl<S: Stream> TcpMessageBus<S> {
     fn deliver(&self, id: WireId, item: RoutedItem, sent_to_update_stream: bool) {
         let unrouted = match id {
             WireId::Request(request_id) => self.requests.deliver(&request_id, item),
-            WireId::Order(order_id) => self.deliver_order(order_id, item),
+            WireId::Order(order_id) => self.orders.deliver(&order_id, item),
         };
         if let Err(item) = unrouted {
             if !sent_to_update_stream {
                 log_orphan(id, &item);
             }
-        }
-    }
-
-    fn deliver_order(&self, order_id: OrderId, item: RoutedItem) -> Result<(), RoutedItem> {
-        self.dispatch_order_frame(order_id, OrderFrame::Direct(item))
-    }
-
-    fn dispatch_order_frame(&self, order_id: OrderId, frame: OrderFrame) -> Result<(), RoutedItem> {
-        self.order_writes.deliver(
-            order_id,
-            frame,
-            || self.orders.leases(&order_id).iter().any(LeaseRef::is_live),
-            |frame, try_order| self.deliver_order_frame(order_id, frame, try_order),
-        )
-    }
-
-    fn deliver_order_frame(&self, order_id: OrderId, frame: OrderFrame, try_order: bool) -> Result<(), RoutedItem> {
-        match frame {
-            OrderFrame::Direct(item) => self.orders.deliver(&order_id, item),
-            OrderFrame::Execution {
-                item,
-                execution_id,
-                request_id,
-            } => {
-                let delivery = if try_order {
-                    self.orders.deliver_aliased(&order_id, item, execution_id.as_ref(), &self.executions)
-                } else {
-                    Err(item)
-                };
-                if let Some(request_id) = request_id {
-                    delivery.or_else(|item| self.requests.deliver_aliased(&request_id, item, execution_id.as_ref(), &self.executions))
-                } else {
-                    delivery
-                }
-            }
-            OrderFrame::Commission { item, execution_id } => {
-                let leases = self.orders.leases(&order_id);
-                let (delivered, _) = self
-                    .executions
-                    .deliver_selected(&execution_id, &item, |lease| leases.iter().any(|order_lease| order_lease.is(lease)));
-                if delivered {
-                    Ok(())
-                } else {
-                    Err(item)
-                }
-            }
-        }
-    }
-
-    fn deliver_order_commission(&self, execution_id: String, item: RoutedItem) -> Result<(), RoutedItem> {
-        self.order_writes
-            .deliver_commission(execution_id, item, |pending_id, execution_id, item| {
-                let leases = pending_id.map_or_else(Vec::new, |id| self.orders.leases(&id));
-                self.executions
-                    .deliver_selected(execution_id, item, |lease| !leases.iter().any(|order_lease| order_lease.is(lease)))
-            })
-    }
-
-    fn drain_order_write(&self, order_id: OrderId, frames: Vec<OrderFrame>, uncertain: bool) {
-        for frame in frames {
-            let frame = match frame {
-                OrderFrame::Direct(item) if uncertain => OrderFrame::Direct(item.for_earlier_subscription()),
-                frame => frame,
-            };
-            let _ = self.deliver_order_frame(order_id, frame, true);
         }
     }
 
@@ -868,7 +790,7 @@ impl<S: Stream> TcpMessageBus<S> {
                 let sent_to_update_stream = self.send_order_update(&message);
                 let shared = self.shared_channels.send_message(message.message_type(), &message);
                 let unrouted = match message_order_id {
-                    Some(order_id) => self.deliver_order(order_id, message.into()).err(),
+                    Some(order_id) => self.orders.deliver(&order_id, message.into()).err(),
                     None => Some(message.into()),
                 };
                 if let Some(item) = unrouted {
@@ -881,7 +803,7 @@ impl<S: Stream> TcpMessageBus<S> {
                 let sent_to_update_stream = self.send_order_update(&message);
 
                 let unrouted = match message.execution_id() {
-                    Some(execution_id) => self.deliver_order_commission(execution_id, message.into()),
+                    Some(execution_id) => self.executions.deliver(&execution_id, message.into()),
                     None => Err(message.into()),
                 };
                 if let Err(item) = unrouted {
@@ -954,21 +876,14 @@ impl<S: Stream> TcpMessageBus<S> {
         item: RoutedItem,
         execution_id: Option<&String>,
     ) -> Result<(), RoutedItem> {
-        if let Some(id) = order_id {
-            return self.dispatch_order_frame(
-                id,
-                OrderFrame::Execution {
-                    item,
-                    execution_id: execution_id.cloned(),
-                    request_id,
-                },
-            );
-        }
-
-        match request_id {
-            Some(id) => self.requests.deliver_aliased(&id, item, execution_id, &self.executions),
+        match order_id {
+            Some(id) => self.orders.deliver_aliased(&id, item, execution_id, &self.executions),
             None => Err(item),
         }
+        .or_else(|item| match request_id {
+            Some(id) => self.requests.deliver_aliased(&id, item, execution_id, &self.executions),
+            None => Err(item),
+        })
     }
 
     // Sends an order update message to the order update stream if it exists.
@@ -1083,31 +998,29 @@ impl<S: Stream> MessageBus for TcpMessageBus<S> {
     }
 
     fn send_order_request(&self, order_id: OrderId, message: &[u8]) -> Result<InternalSubscription, Error> {
-        self.ensure_connected()?;
+        // Throttle before registering: an entry waiting on the rate limiter
+        // would take an earlier order subscription's errors on the id for a
+        // request not yet sent.
         self.throttle(message);
-        let _session = self.session_for_write()?;
-        let _writer = lock(&self.outbound_writer);
+        // See `open_request`.
         let session = self.session_generation();
+        self.ensure_connected()?;
 
         let (sender, receiver) = channel::unbounded();
         let lease = Lease::new();
         let lease_ref = lease.downgrade();
 
-        let write = self.order_writes.begin(
-            order_id,
-            || self.ensure_connected(),
-            |sent, id, frames| {
-                if sent {
-                    self.orders.insert(id, sender.clone(), lease_ref.clone());
-                    self.orders.supersede_earlier(&id, &lease_ref);
-                }
-                self.drain_order_write(id, frames, false);
-            },
-        )?;
-        self.connection.write_message(message)?;
-        if !write.commit() {
-            return Err(self.ended_reason(Error::ConnectionReset));
+        self.orders.insert(order_id, sender.clone(), lease_ref.clone());
+        debug!("Registered order subscription for order_id={}", order_id);
+
+        // See `send_request`: a failed write takes its registration with it.
+        if let Err(e) = self.write_now(message) {
+            self.orders.remove_if_same(order_id, &lease_ref);
+            return Err(e);
         }
+        // Only a written request can be the one a later error on the id
+        // answers; see `SenderHash::supersede_earlier`.
+        self.orders.supersede_earlier(&order_id, &lease_ref);
 
         let subscription = SubscriptionBuilder::new()
             .receiver(receiver)
@@ -1329,7 +1242,9 @@ impl<K: std::hash::Hash + Eq + std::fmt::Debug, V: std::fmt::Debug> SenderHash<K
     /// as superseded, once that entry's request is written. Until then they
     /// already receive [`RoutedItem::for_earlier_subscription`] as earlier
     /// entries; the mark keeps it so after the newer entry is gone. A request
-    /// whose write fails marks nothing.
+    /// whose write fails marks nothing; an error that landed during that
+    /// failed write still reached the earlier entries as a notice, and the
+    /// reset that follows a failed socket write ends them anyway.
     pub fn supersede_earlier(&self, id: &K, lease: &LeaseRef) {
         let mut senders = self.write();
         let Some(registered) = senders.get_mut(id) else {
@@ -1390,24 +1305,6 @@ impl<K: std::hash::Hash + Eq + std::fmt::Debug, V: std::fmt::Debug> SenderHash<K
 }
 
 impl<K: std::hash::Hash + Eq + std::fmt::Debug> SenderHash<K, RoutedItem> {
-    fn leases(&self, id: &K) -> Vec<LeaseRef> {
-        self.read().get(id).into_iter().flatten().map(|entry| entry.lease.clone()).collect()
-    }
-
-    fn deliver_selected(&self, id: &K, item: &RoutedItem, selected: impl Fn(&LeaseRef) -> bool) -> (bool, bool) {
-        let (mut delivered, mut skipped) = (false, false);
-        let senders = self.read();
-        for entry in senders.get(id).into_iter().flatten().filter(|entry| entry.lease.is_live()) {
-            if selected(&entry.lease) {
-                entry.deliver(id, item.clone());
-                delivered = true;
-            } else {
-                skipped = true;
-            }
-        }
-        (delivered, skipped)
-    }
-
     /// Deliver `item` to each of `id`'s routes; hands it back when nothing is
     /// registered under `id`.
     pub fn deliver(&self, id: &K, item: RoutedItem) -> Result<(), RoutedItem> {
