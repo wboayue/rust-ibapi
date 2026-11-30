@@ -156,13 +156,16 @@ fn status_after_rejection_replaces_it() {
 }
 
 #[test]
-fn refused_cancel_or_modify_is_not_a_rejection() {
+fn only_order_rejections_end_the_stream() {
     let taps = taps();
     let (open, _lease) = status_stream(&taps, 7);
 
     // A cancel of an order filled before this connection (10148), or of an id
-    // with no order (10147), and a refused modify (105) change nothing.
-    for code in [10148, 10147, 105] {
+    // with no order (10147), and a refused modify (105) change nothing. 161
+    // (not cancellable), 100 (message rate), 10363 (non-ASCII extOperator) and
+    // 404 (held for a locate) are uncategorized: no recording shows TWS
+    // discarding the order on them (#1382).
+    for code in [10148, 10147, 105, 161, 100, 10363, 404] {
         reject(&taps, 7, code);
     }
 
