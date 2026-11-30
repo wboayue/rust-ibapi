@@ -17,7 +17,7 @@ use crate::common::test_utils::helpers::{
     binary_proto, body, error_frame, execution_data_frame, farm_ok_frame_42, farm_ok_frame_unrouted, proto_response, NoticeTestData, FARM_OK_MSG,
 };
 use crate::contracts::Contract;
-use crate::messages::{encode_length, encode_raw_length, OutgoingMessages, RequestMessage, TRANSPORT_RECONNECT_CODE};
+use crate::messages::{encode_length, encode_raw_length, OutgoingMessages, RequestMessage};
 use crate::orders::common::encode_place_order;
 use crate::orders::{order_builder, Action};
 use crate::testdata::builders::contracts::contract_data;
@@ -659,15 +659,14 @@ fn request_before_disconnect_raises_error() -> Result<(), Error> {
         _ => panic!(),
     }
 
-    // The restart also publishes the synthesized reconnect notice to the
-    // notice fan-out (see TRANSPORT_RECONNECT_CODE): the notice channel is
-    // how a connection-state consumer without live subscriptions learns the
-    // socket generation changed.
+    // The restart also publishes `Gap::Reconnected` to the notice fan-out:
+    // the notice channel is how a connection-state consumer without live
+    // subscriptions learns the socket generation changed.
     loop {
-        let notice = notices
+        let event = notices
             .recv_timeout(Duration::from_millis(100))
-            .expect("no reconnect notice on the notice fan-out");
-        if notice.code == TRANSPORT_RECONNECT_CODE {
+            .expect("no reconnect gap on the notice fan-out");
+        if event == NoticeEvent::Gap(Gap::Reconnected) {
             break;
         }
     }
@@ -1443,7 +1442,9 @@ fn notice_subscribe_after_shutdown_is_closed() {
     bus.ensure_shutdown();
 
     let notices = bus.connection.notice_broadcaster.subscribe();
-    bus.connection.notice_broadcaster.broadcast(Notice::synthesized(-1, "late".into()));
+    bus.connection
+        .notice_broadcaster
+        .broadcast(crate::messages::Notice::synthesized(-1, "late".into()));
     let got = notices.recv_timeout(TICK);
     assert!(matches!(got, Err(crossbeam::channel::RecvTimeoutError::Disconnected)), "{got:?}");
 }
@@ -1577,7 +1578,7 @@ fn request_less_hard_error_fails_one_shot_and_spares_stream() -> Result<(), Erro
         "streaming shared sub must not receive the request-less error"
     );
     // Global notice stream still observes it.
-    let notice = notice_stream.next_timeout(TICK).expect("notice stream missed hard error");
+    let notice = notice_stream.next_timeout(TICK).expect("notice stream missed hard error").expect_notice();
     assert_eq!(notice.request_id, None);
     assert_eq!(notice.code, 321);
     Ok(())
@@ -1616,7 +1617,10 @@ fn request_less_system_message_does_not_fail_one_shot() -> Result<(), Error> {
         "system message must not fail a one-shot shared request"
     );
 
-    let notice = notice_stream.next_timeout(TICK).expect("notice stream missed system message");
+    let notice = notice_stream
+        .next_timeout(TICK)
+        .expect("notice stream missed system message")
+        .expect_notice();
     assert_eq!(notice.code, code);
     assert!(notice.is_system_message());
     Ok(())
@@ -2198,7 +2202,7 @@ fn notice_stream_receives_unrouted_warning() -> Result<(), Error> {
     stream.push_inbound(farm_ok_frame_unrouted());
     bus.dispatch()?;
 
-    let notice = notice_stream.next_timeout(TICK).expect("notice not delivered");
+    let notice = notice_stream.next_timeout(TICK).expect("notice not delivered").expect_notice();
     assert_eq!(notice.code, 2104);
     assert_eq!(notice.message, FARM_OK_MSG);
     Ok(())
@@ -2214,8 +2218,8 @@ fn notice_stream_fans_out_to_multiple_subscribers() -> Result<(), Error> {
     stream.push_inbound(farm_ok_frame_unrouted());
     bus.dispatch()?;
 
-    let n1 = s1.next_timeout(TICK).expect("subscriber 1 missed notice");
-    let n2 = s2.next_timeout(TICK).expect("subscriber 2 missed notice");
+    let n1 = s1.next_timeout(TICK).expect("subscriber 1 missed notice").expect_notice();
+    let n2 = s2.next_timeout(TICK).expect("subscriber 2 missed notice").expect_notice();
     assert_eq!(n1.code, 2104);
     assert_eq!(n2.code, 2104);
     Ok(())
@@ -2231,7 +2235,7 @@ fn notice_stream_receives_unrouted_hard_error() -> Result<(), Error> {
     stream.push_inbound(error_frame(-1, 504, "Not connected"));
     bus.dispatch()?;
 
-    let notice = notice_stream.next_timeout(TICK).expect("hard-error notice missed");
+    let notice = notice_stream.next_timeout(TICK).expect("hard-error notice missed").expect_notice();
     assert_eq!(notice.code, 504);
     Ok(())
 }
@@ -3212,12 +3216,12 @@ fn unknown_message_id_reaches_the_notice_stream() -> Result<(), Error> {
     bus.dispatch()?;
 
     let notice = notice_stream.next_timeout(TICK).expect("unknown frame must raise a notice");
-    assert_eq!(notice.code, crate::messages::UNKNOWN_MESSAGE_TYPE_CODE);
     // The id survives the protobuf path, where `kind` alone would have lost it.
-    assert!(
-        notice.message.contains(&helpers::UNKNOWN_MESSAGE_ID.to_string()),
-        "notice must name the offending id, got {:?}",
-        notice.message
+    assert_eq!(
+        notice,
+        NoticeEvent::DroppedFrame(crate::subscriptions::DroppedFrame::UnknownType {
+            message_id: Some(helpers::UNKNOWN_MESSAGE_ID)
+        })
     );
     Ok(())
 }
@@ -3238,14 +3242,43 @@ fn short_frame_body_reconnects() -> Result<(), Error> {
 
     bus.dispatch()?;
 
-    let notice = notices.recv_timeout(TICK).expect("no reconnect notice on the notice fan-out");
-    assert_eq!(notice.code, TRANSPORT_RECONNECT_CODE, "{notice:?}");
+    let notice = notices.recv_timeout(TICK).expect("no reconnect gap on the notice fan-out");
+    assert_eq!(notice, NoticeEvent::Gap(Gap::Reconnected));
     assert!(bus.is_connected());
     Ok(())
 }
 
+/// The order-update stream survives a reconnect and yields `Gap::Reconnected`
+/// once the session is live, ahead of the new session's first order frame:
+/// a consumer snapshots on the gap, so no update may land before it.
+#[test]
+fn reconnect_sends_gap_to_order_update_stream() -> Result<(), Error> {
+    let (stream, bus) = make_bus();
+    let updates = bus.create_order_update_subscription()?;
+
+    stream.push_inbound(b"xx".to_vec());
+    for frame in helpers::handshake_frames(crate::server_versions::PROTOBUF_REST_MESSAGES_3, "EST", 5000) {
+        stream.push_inbound(frame);
+    }
+    stream.push_inbound(helpers::order_status_frame(CLIENT_ID, 7, crate::orders::OrderStatusKind::Submitted));
+
+    bus.dispatch()?; // the reconnect
+    bus.dispatch()?; // the new session's order status
+
+    match updates.next_timeout_routed(TICK) {
+        Some(RoutedItem::Gap(Gap::Reconnected)) => {}
+        other => panic!("expected Gap::Reconnected, got {other:?}"),
+    }
+    match updates.next_timeout_routed(TICK) {
+        Some(RoutedItem::Response(message)) => assert_eq!(message.message_type(), IncomingMessages::OrderStatus),
+        other => panic!("expected the order status after the gap, got {other:?}"),
+    }
+    assert!(updates.next_timeout_routed(TICK).is_none(), "one gap per reconnect");
+    Ok(())
+}
+
 /// A market data type sent through the bus is re-sent by the reconnect, on
-/// the wire before the reconnect notice: a consumer acting on the notice
+/// the wire before the reconnect gap: a consumer acting on the gap
 /// already sees the new session with the type applied.
 #[test]
 fn reconnect_replays_market_data_type_before_notice() -> Result<(), Error> {
@@ -3262,8 +3295,8 @@ fn reconnect_replays_market_data_type_before_notice() -> Result<(), Error> {
 
     bus.dispatch()?;
 
-    let notice = notices.recv_timeout(TICK).expect("no reconnect notice on the notice fan-out");
-    assert_eq!(notice.code, TRANSPORT_RECONNECT_CODE, "{notice:?}");
+    let notice = notices.recv_timeout(TICK).expect("no reconnect gap on the notice fan-out");
+    assert_eq!(notice, NoticeEvent::Gap(Gap::Reconnected));
 
     let handler = &bus.connection.connection_handler;
     let expected = [
@@ -3352,8 +3385,8 @@ fn sends_are_refused_during_the_reconnect_handshake() -> Result<(), Error> {
         stream.push_inbound(frame);
     }
     dispatcher.join().expect("dispatcher thread panicked")?;
-    let notice = notices.recv_timeout(TICK).expect("no reconnect notice on the notice fan-out");
-    assert_eq!(notice.code, TRANSPORT_RECONNECT_CODE, "{notice:?}");
+    let notice = notices.recv_timeout(TICK).expect("no reconnect gap on the notice fan-out");
+    assert_eq!(notice, NoticeEvent::Gap(Gap::Reconnected));
 
     // The gate is open again once the session is live.
     assert!(bus.send_request(RequestId::nth(100), b"req-bytes").is_ok());
@@ -4044,12 +4077,12 @@ fn notice_broadcaster_recovers_from_a_poisoned_lock() {
     assert!(broadcaster.senders.is_poisoned());
 
     let receiver = broadcaster.subscribe();
-    broadcaster.broadcast(Notice::synthesized(1, "after poison".into()));
+    broadcaster.broadcast(crate::messages::Notice::synthesized(1, "after poison".into()));
     broadcaster.close();
 
-    let received: Vec<Notice> = receiver.iter().collect();
+    let received: Vec<NoticeEvent> = receiver.iter().collect();
     assert_eq!(received.len(), 1);
-    assert_eq!(received[0].message, "after poison");
+    assert_eq!(received[0].clone().expect_notice().message, "after poison");
 }
 
 /// A panic under the order-update slot's lock must not silently drop later
@@ -4715,7 +4748,7 @@ fn pending_orders_notice_reaches_named_orders() -> Result<(), Error> {
     assert!(updates.try_next_routed().is_none(), "order-update stream got more than one copy");
 
     assert!(one_shot.try_next_routed().is_none(), "1104 must not fail a one-shot shared request");
-    let notice = notice_stream.next_timeout(TICK).expect("notice stream missed the 1104");
+    let notice = notice_stream.next_timeout(TICK).expect("notice stream missed the 1104").expect_notice();
     assert!(notice.is_system_message());
     Ok(())
 }
@@ -4818,7 +4851,7 @@ fn positions_unavailable_ends_only_pending_positions() -> Result<(), Error> {
 
     assert!(one_shot.try_next_routed().is_none(), "2151 reached a one-shot");
     assert!(open_orders.try_next_routed().is_none(), "2151 reached open orders");
-    let notice = notice_stream.next_timeout(TICK).expect("notice stream missed the 2151");
+    let notice = notice_stream.next_timeout(TICK).expect("notice stream missed the 2151").expect_notice();
     assert_eq!(notice.code, POSITIONS_UNAVAILABLE_CODE);
     Ok(())
 }

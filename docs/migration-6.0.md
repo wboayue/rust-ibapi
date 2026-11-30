@@ -1038,7 +1038,7 @@ for trade in trades.iter_data() {
 }
 let quotes = client.tick_by_tick(&contract, 0).bid_ask(IgnoreSize::No)?;
 // quote.bid_price, quote.ask_size, quote.bid_ask_attribute
-let history = client.historical_ticks(&contract, 100).trade()?;
+let history = client.historical_ticks(&contract, 100).ending(end).trade()?;
 // tick.timestamp, tick.tick_attribute_last, tick.size.unwrap_or(0.0)
 
 // 6.0
@@ -1051,11 +1051,11 @@ for trade in trades.iter_data() {
 }
 let quotes = client.tick_by_tick(&contract, 0).bid_ask(IgnoreSize::No)?;
 // quote.price_bid, quote.size_ask, quote.attributes
-let history = client.historical_ticks(&contract, 100).last()?;
+let history = client.historical_ticks(&contract).ending(end).count(100).last()?; // §59
 // tick.time, tick.attributes, tick.size
 ```
 
-(`client` is a connected `Client`, `contract` a `Contract`.)
+(`client` is a connected `Client`, `contract` a `Contract`, `end` an `OffsetDateTime`.)
 
 The compiler finds every use of a removed type, a renamed field or `trade()`, and every
 historical size used as an `Option` or read from a midpoint. It does not catch three runtime changes:
@@ -1779,7 +1779,259 @@ for update in subscription.iter_data() {
 A loop that treated every `Err` from `positions()` as a lost connection now also sees the 2151.
 Check `notice.code` to tell them apart.
 
-### 60. `ScannerSubscription::new` takes the instrument and scan code; filters move into the struct
+### 58. Stream gaps are `SubscriptionItem::Gap`, not negative-code notices
+
+In 5.x the client reported two of its own events on a subscription as a `SubscriptionItem::Notice`
+with a negative code:
+
+- the consumer fell behind its channel and frames were dropped (`SUBSCRIPTION_LAG_CODE`, -6,
+  async only)
+- `Client::resubscribing` reopened the stream after a reconnect (`TRANSPORT_RECONNECT_CODE`, -8)
+
+These shared a type with TWS's notices and classified as `NoticeCategory::Error`, so an
+`is_error()` arm took them for a TWS rejection. In 6.0 they are a new variant,
+`SubscriptionItem::Gap(Gap)`, where `Gap` is `Lagged { skipped }` or `Reconnected`. A
+`Notice` on a subscription now always comes from TWS (#1370).
+
+```rust,ignore
+// 5.x
+match item {
+    Ok(SubscriptionItem::Data(bar)) => process(bar),
+    Ok(SubscriptionItem::Notice(n)) if n.code == TRANSPORT_RECONNECT_CODE => resync(),
+    Ok(SubscriptionItem::Notice(n)) if n.code == SUBSCRIPTION_LAG_CODE => resync(),
+    Ok(SubscriptionItem::Notice(n)) => log::info!("{n}"),
+    Err(e) => return Err(e),
+}
+
+// 6.0
+use ibapi::subscriptions::Gap; // also in the prelude
+match item {
+    Ok(SubscriptionItem::Data(bar)) => process(bar),
+    Ok(SubscriptionItem::Gap(Gap::Reconnected)) => resync(),
+    Ok(SubscriptionItem::Gap(Gap::Lagged { .. })) => resync(),
+    Ok(SubscriptionItem::Notice(n)) => log::info!("{n}"),
+    Err(e) => return Err(e),
+}
+```
+
+`SubscriptionItem` is not `#[non_exhaustive]`, so a match without a wildcard arm stops compiling
+until it handles `Gap`. A match with a wildcard arm compiles and sends gaps there.
+
+Readers that assemble a complete result (`collect_to_end_within`, `next_batch` and what is built
+on them, such as `contract_details` and account-summary snapshots) returned
+`Err(Error::Notice(n))` with `n.code == SUBSCRIPTION_LAG_CODE`. They now return
+`Err(Error::Gap(gap))`:
+
+```rust,ignore
+// 5.x
+Err(Error::Notice(n)) if n.code == SUBSCRIPTION_LAG_CODE => retry(),
+// 6.0
+Err(Error::Gap(_)) => retry(),
+```
+
+Data-only readers (`iter_data`, `next_data`, `filter_data`, `into_data`) drop a gap and log it
+at `warn!`, as they dropped the lag and reconnect notices.
+
+`SUBSCRIPTION_LAG_CODE` is removed. The notice stream's reconnect moved to a typed event too; see
+§60.
+
+### 59. `historical_ticks` returns the ticks; `TickSubscription` is removed
+
+A historical ticks reply is finite: TWS sends the ticks and marks the reply complete, in one
+frame in every capture taken ([wire facts](wire-facts/market-data.md#historical-ticks-reply)).
+The builder terminals now wait for the complete reply and return it, as
+`historical_data(..).fetch()` does for bars, instead of handing back a `TickSubscription` to
+iterate.
+
+| Item (sync and async) | 5.x | 6.0 |
+|---|---|---|
+| `HistoricalTicksBuilder::last()` (5.x `trade()`, §39) | `TickSubscription<TickLast>` | `Vec<TickLast>` |
+| `HistoricalTicksBuilder::mid_point()` | `TickSubscription<TickMidpoint>` | `Vec<TickMidpoint>` |
+| `HistoricalTicksBuilder::bid_ask(..)` | `TickSubscription<TickBidAsk>` | `Vec<TickBidAsk>` |
+| `TickSubscription`, `TickSubscriptionIter`, `TickSubscriptionOwnedIter`, `TickSubscriptionTryIter`, `TickSubscriptionTimeoutIter`, `TickDecoder` | public | removed |
+| `Client::cancel_historical_ticks(request_id)` | public | removed |
+| `Client::historical_ticks(contract, number_of_ticks)` | count required | `historical_ticks(contract)`; `.count(n)` after the anchor, default 1000 |
+| `HistoricalTicksBuilder::starting` / `ending` | either, both or neither | exactly one, before any terminal |
+
+```rust,ignore
+// client: ibapi::client::blocking::Client (the async terminals add `.await`), contract: Contract,
+// end: OffsetDateTime
+
+// 5.x
+let ticks = client.historical_ticks(&contract, 100).ending(end).trade()?;
+for tick in ticks.iter_data() {
+    let tick = tick?; // a TWS rejection or a dropped connection surfaced here
+    println!("{tick:?}");
+}
+
+// 6.0
+let ticks = client.historical_ticks(&contract).ending(end).count(100).last()?; // ... and surfaces here now
+for tick in &ticks {
+    println!("{tick:?}");
+}
+```
+
+The compiler finds every use of the removed types and every loop that treated the result as a
+subscription. What it does not show:
+
+- **Errors move to the terminal.** A TWS rejection (`Error::Notice`), a connection that closes
+  before the reply is complete (`Error::UnexpectedEndOfStream`) and a `one_shot_timeout`
+  (`Error::Timeout`) are returned by `last()` / `mid_point()` / `bid_ask(..)`. A reply that
+  stops part-way is an error, never a shorter `Vec`.
+- **Notices are not delivered.** The informational notices TWS sends with the reply (2188) are
+  skipped, as `fetch()` skips them; they were `SubscriptionItem::Notice` items before.
+- **The request is resent after a connection reset**, as the crate's other one-shots are.
+- **The count follows the anchor.** `historical_ticks` takes only the contract. `.count(n)`
+  comes after `starting` or `ending`, and defaults to 1000, the most TWS serves. A count outside
+  1 to 1000 now fails the terminal with `Error::Validation` and nothing is sent, where TWS
+  rejected it before (321 for 0, 10187 above 1000). The new paging
+  entry points, `between(start, end)` and `latest(limit, end)`, take no count: they page in
+  1000-tick requests.
+- **Exactly one anchor.** TWS rejects a request with neither a start nor an end (10187), and
+  given both it ignores the end and answers from the start (live: 2026-11-28). The terminals now
+  exist only after `starting` or `ending`, which can't both be called, so the compiler flags
+  both mistakes.
+- **There is no handle to cancel.** The blocking terminal returns when the reply is complete
+  and cannot be cancelled from another thread; a `one_shot_timeout` bounds it and cancels the
+  request at TWS. Dropping the async terminal's future before the reply is complete cancels
+  the request at TWS. The cancel is written from server 215, the version
+  `cancel_historical_ticks` required. That is why `cancel_historical_ticks` and
+  `TickSubscription::request_id()` are gone.
+
+### 60. `notice_stream` yields `NoticeEvent`; the negative notice codes are removed
+
+`NoticeStream` (`next`, `try_next`, `next_timeout`, `iter`, `stream`) and the stream from
+`ClientBuilder::connect_with_notice_stream` now yield `NoticeEvent` instead of `Notice`. TWS's
+notices arrive as `NoticeEvent::Notice`. The client's own events, which 5.x sent as notices with
+negative codes, have their own variants (#1370):
+
+| 5.x notice code | 6.0 event |
+|---|---|
+| `HANDSHAKE_UNKNOWN_FRAME_CODE` (-3) | `NoticeEvent::DroppedFrame(DroppedFrame::UnexpectedInHandshake { kind })` |
+| `HANDSHAKE_DECODE_FAILURE_CODE` (-4) | `NoticeEvent::DroppedFrame(DroppedFrame::DecodeFailed { kind, error })` |
+| `UNKNOWN_MESSAGE_TYPE_CODE` (-5) | `NoticeEvent::DroppedFrame(DroppedFrame::UnknownType { message_id })` |
+| `NOTICE_STREAM_LAG_CODE` (-7, async) | `NoticeEvent::Gap(Gap::Lagged { skipped })` |
+| `TRANSPORT_RECONNECT_CODE` (-8) | `NoticeEvent::Gap(Gap::Reconnected)` |
+
+The constants are removed, along with `Notice::is_client_synthesized` and
+`Notice::is_handshake_synthetic`: every `Notice` now comes from TWS. Delivery is unchanged:
+the same conditions are reported at the same points. Each `DroppedFrame` is logged at `warn!`,
+including a handshake `DecodeFailed`, which 5.x did not log. The message id in `UnknownType`,
+which 5.x put in the notice text, is now a field.
+
+`NoticeEvent` and `DroppedFrame` are not `Serialize`. To serialize the stream, serialize the
+`Notice` inside `NoticeEvent::Notice`.
+
+```rust,ignore
+// 5.x
+for notice in notices.iter() {
+    match notice.code {
+        TRANSPORT_RECONNECT_CODE => resubscribe(),
+        c if c < 0 => log::warn!("client event: {notice}"),
+        1101 | 1102 => resync(),
+        _ => {}
+    }
+}
+
+// 6.0
+use ibapi::subscriptions::{Gap, NoticeEvent};
+
+for event in notices.iter() {
+    match event {
+        NoticeEvent::Gap(Gap::Reconnected) => resubscribe(),
+        // 5.x sent this to the `c < 0` arm; resyncing is the safe handling (async only).
+        NoticeEvent::Gap(Gap::Lagged { .. }) => resync(),
+        NoticeEvent::DroppedFrame(frame) => log::warn!("client event: {frame}"),
+        NoticeEvent::Notice(n) if matches!(n.code, 1101 | 1102) => resync(),
+        NoticeEvent::Notice(_) => {}
+    }
+}
+```
+
+`NoticeEvent` and `DroppedFrame` are in `ibapi::subscriptions` and the prelude.
+
+### 61. The hedge's open/close is `Option<OrderOpenClose>`
+
+5.x `Order::delta_neutral_open_close` was a `String` (`"O"`, `"C"`, or empty for unset) beside
+`Order::open_close`, which is an `Option<orders::OrderOpenClose>`. Both now have that type; the
+hedge's field is now `DeltaNeutralHedge::open_close` (§62). `None` is unset and is sent as no
+value; a value the crate doesn't model is `OrderOpenClose::Unknown(raw)` and is sent back
+unchanged.
+
+```rust,ignore
+use ibapi::orders::OrderOpenClose;
+
+// order: ibapi::orders::Order; hedge: ibapi::orders::DeltaNeutralHedge (§62)
+
+// 5.x
+order.delta_neutral_open_close = "O".to_string();
+if order.delta_neutral_open_close.is_empty() { /* unset */ }
+
+// 6.0
+hedge.open_close = Some(OrderOpenClose::Open);
+if hedge.open_close.is_none() { /* unset */ }
+let code = hedge.open_close.as_ref().map(OrderOpenClose::as_str); // where "O" / "C" is wanted
+```
+
+The compiler finds every assignment and comparison. It doesn't catch the serialized form:
+`Order` derives `Serialize` / `Deserialize`, and an unset field now serializes as `null` where
+it was `""`. A set field is the wire code (`"O"`, §47) as in 5.x. The key moved under
+`delta_neutral` (§62); 5.x `Order` JSON as a whole already doesn't load (§46, §47).
+
+### 62. Delta-neutral hedge fields move into `Order::delta_neutral`
+
+The ten flat `delta_neutral_*` fields on `Order` are one `Option<orders::DeltaNeutralHedge>`.
+`None` is no hedge. A hedge always has an order type, so `DeltaNeutralHedge::order_type` is an
+`OrderType`, not an `Option`; the other fields keep their names without the prefix. TWS treats
+the hedge order type the same way: without one, it drops the hedge fields it is sent
+(`docs/wire-facts/orders.md`), and the C# client sends and reads every hedge field but the aux
+price only under a hedge order type. 5.x could send fields that TWS ignored.
+
+| 5.x `Order` field | 6.0 |
+|---|---|
+| `delta_neutral_order_type: Option<OrderType>` | `delta_neutral: Option<DeltaNeutralHedge>`; `None` for no hedge |
+| `delta_neutral_aux_price`, `delta_neutral_con_id`, `delta_neutral_settling_firm`, `delta_neutral_clearing_account`, `delta_neutral_clearing_intent` | `aux_price`, `con_id`, `settling_firm`, `clearing_account`, `clearing_intent` on `DeltaNeutralHedge`, same types |
+| `delta_neutral_open_close: String` | `open_close: Option<OrderOpenClose>` on `DeltaNeutralHedge` (§61) |
+| `delta_neutral_short_sale: bool`, `delta_neutral_short_sale_slot: ShortSaleSlot`, `delta_neutral_designated_location: String` | `short_sale: HedgeShortSale` on `DeltaNeutralHedge` |
+
+`HedgeShortSale` holds only the combinations that mean something: `No`, `SlotUnset` (a short
+sale with no slot), `Broker`, `ThirdParty { designated_location }`, and
+`Unknown { slot, designated_location }` for a slot code this version doesn't model. A slot or
+location set without `delta_neutral_short_sale` has no 6.0 form. TWS clears such a slot itself.
+
+```rust,ignore
+use ibapi::orders::{order_builder, Action, DeltaNeutralHedge, HedgeShortSale, OrderType, ShortSaleSlot, VolatilityType};
+
+let mut order = order_builder::volatility(Action::Buy, 1.0, 20.0, VolatilityType::Annual);
+
+// 5.x
+order.delta_neutral_order_type = Some(OrderType::Market);
+order.delta_neutral_con_id = 265598;
+order.delta_neutral_short_sale = true;
+order.delta_neutral_short_sale_slot = ShortSaleSlot::ThirdParty;
+order.delta_neutral_designated_location = "XYZ".into();
+if let Some(t) = &order.delta_neutral_order_type { /* hedged */ }
+
+// 6.0
+order.delta_neutral = Some(DeltaNeutralHedge {
+    con_id: 265598,
+    short_sale: HedgeShortSale::ThirdParty { designated_location: "XYZ".into() },
+    ..DeltaNeutralHedge::new(OrderType::Market)
+});
+if let Some(hedge) = &order.delta_neutral { /* hedged; hedge.order_type */ }
+```
+
+`Order::is_delta_neutral()` is unchanged and now returns `delta_neutral.is_some()`. Decoding an
+order that TWS sent with hedge fields but no hedge order type gives `delta_neutral: None`; TWS
+sends no such order (`docs/wire-facts/orders.md`).
+
+The compiler finds every read, write and struct literal. It doesn't catch the serialized form:
+`Order` derives `Serialize` / `Deserialize`, and the ten keys are now one `delta_neutral` key,
+`null` or an object. Its `short_sale` is `"No"`, `"SlotUnset"`, `"Broker"`,
+`{"ThirdParty":{"designated_location":"XYZ"}}` or `{"Unknown":{..}}`. 5.x `Order` JSON as a
+whole already doesn't load (§46, §47).
+
+### 63. `ScannerSubscription::new` takes the instrument and scan code; filters move into the struct
 
 TWS rejects a scan that has no instrument or no scan code (error 162,
 [wire facts](wire-facts/scanner.md#scanner-required-fields-and-maturity-filters)), and

@@ -9,7 +9,7 @@ triggers:
   - adding a FromStr impl for a wire value
 symbols: [parse_required, parse_optional, FromStr, impl_wire_enum, impl_wire_code, Error::Parse, Unknown]
 related: [proto-only-decoding, fixture-builders, modernize-touched-modules]
-precedents: ["#518", "#556", "#558", "#559", "#647", "#774", "#822", "#825", "#829", "#832", "#827", "#855", "#1070", "#1071", "#1180", "#1218", "#1220", "#1222", "#1233", "#1238", "#1245", "#1253", "#1254", "#1258", "#1261", "#1302", "#1303", "#1330"]
+precedents: ["#518", "#556", "#558", "#559", "#647", "#774", "#822", "#825", "#829", "#832", "#827", "#855", "#1070", "#1071", "#1180", "#1218", "#1220", "#1222", "#1233", "#1238", "#1245", "#1253", "#1254", "#1258", "#1261", "#1302", "#1303", "#1330", "#1364", "#1375"]
 ---
 
 Before typing a `String` field as an enum, **verify the wire actually carries enumerated
@@ -125,7 +125,7 @@ exists.
 
 Shipped-outcome ledger: `docs/migration-3.0.md` §5, §9–§12, §23, §29, §30;
 `docs/migration-4.0.md` §2, §9, §13–§15; `docs/migration-5.0.md` §1, §7;
-`docs/migration-6.0.md` §2–§3, §6–§7, §32, §37, §46. Consult it rather than re-deriving which fields were converted.
+`docs/migration-6.0.md` §2–§3, §6–§7, §32, §37, §46, §61. Consult it rather than re-deriving which fields were converted.
 
 - #518 — established the pattern (`OrderStatus.status` → `OrderStatusKind`).
 - #556, #558 — the generic `parse_required` / `parse_optional` shape.
@@ -188,3 +188,11 @@ Shipped-outcome ledger: `docs/migration-3.0.md` §5, §9–§12, §23, §29, §3
   `Default` (`Stock`), which had made a builder with no type send `STK`. The frame still decodes.
   Live: TWS resolves a `conId` without a `secType` and rejects a symbol lookup without one (321),
   so `None` on the wire replaces the default with a loud error.
+- #1364 — exception to the verify step: `Order::delta_neutral_open_close` became
+  `Option<OrderOpenClose>` on C#'s doc comment ("an Open or a Close order"; the field is a plain
+  `string`) and the typed sibling `open_close` alone. No capture shows a value: live TWS only
+  omitted the field (`docs/wire-facts/orders.md`). The open enum stood in for that evidence, since
+  an unmodeled code decodes as `Unknown(raw)` and is sent back unchanged. Weaker than a capture;
+  re-check if a live value ever disagrees.
+- #1375 — confirms #1364 live: a hedged VOL what-if sent `delta_neutral_open_close` `O` and TWS
+  echoed `O` (`docs/wire-facts/orders.md`). The field is now `DeltaNeutralHedge::open_close`.

@@ -39,6 +39,7 @@ pub mod builder;
 
 /// Order condition types for conditional orders.
 pub mod conditions;
+mod delta_neutral;
 mod exercise_options_builder;
 mod order_type;
 
@@ -50,6 +51,7 @@ pub use common::order_builder;
 pub use crate::client::ids::OrderId;
 pub use builder::order_builder::{AttachedOrdersBuilder, BracketOrderBuilder, ClientBound, Detached, OrderBuilder};
 pub use builder::types::{AttachedOrderIds, BracketOrderIds};
+pub use delta_neutral::{DeltaNeutralHedge, HedgeShortSale};
 pub use exercise_options_builder::ExerciseOptionsBuilder;
 pub use order_type::OrderType;
 
@@ -298,37 +300,10 @@ pub struct Order {
     ///
     /// See [`ReferencePriceType`] for available options.
     pub reference_price_type: Option<ReferencePriceType>,
-    /// Type of the delta-neutral hedge TWS submits on full or partial execution of the VOL order;
-    /// `None` for no hedge. VOL orders only. TWS echoes an unset value as the string `"None"`,
-    /// which decodes to `None` (`docs/wire-facts/orders.md`).
-    #[serde(default, deserialize_with = "order_type::deserialize_optional_order_type")]
-    pub delta_neutral_order_type: Option<OrderType>,
-    /// Use this field to enter a value if the value in the deltaNeutralOrderType field is an order type that requires an Aux price, such as a REL order. VOL orders only.
-    pub delta_neutral_aux_price: Option<f64>,
-    /// The unique contract identifier specifying the security in Delta Neutral order.
-    pub delta_neutral_con_id: i32,
-    /// Indicates the firm which will settle the Delta Neutral trade. Institutions only.
-    pub delta_neutral_settling_firm: String,
-    /// Specifies the beneficiary of the Delta Neutral order.
-    pub delta_neutral_clearing_account: String,
-    /// Specifies where the clients want their shares to be cleared at. Must be specified by execution-only clients.
-    ///
-    /// Valid values are:
-    /// - `IB`
-    /// - `Away`
-    /// - `PTA` (post trade allocation)
-    pub delta_neutral_clearing_intent: String,
-    /// Specifies whether the order is an Open or a Close order and is used when the hedge involves a CFD and and the order is clearing away.
-    pub delta_neutral_open_close: String,
-    /// Used when the hedge involves a stock and indicates whether or not it is sold short.
-    pub delta_neutral_short_sale: bool,
-    /// Indicates a short sale Delta Neutral order: [`ShortSaleSlot::Broker`] (the clearing broker
-    /// holds shares) or [`ShortSaleSlot::ThirdParty`] (delivered from a third party), which also
-    /// needs [`delta_neutral_designated_location`](Self::delta_neutral_designated_location).
-    /// [`ShortSaleSlot::None`] is sent as no value, and an absent value decodes to it.
-    pub delta_neutral_short_sale_slot: ShortSaleSlot,
-    /// Identifies third party order origin. Used only when `delta_neutral_short_sale_slot` is [`ShortSaleSlot::ThirdParty`].
-    pub delta_neutral_designated_location: String,
+    /// The delta-neutral hedge TWS submits on full or partial execution of the VOL order; `None`
+    /// for no hedge. VOL orders only. TWS echoes an unset hedge order type as the string
+    /// `"None"`, which decodes to `None` (`docs/wire-facts/orders.md`).
+    pub delta_neutral: Option<DeltaNeutralHedge>,
     /// Defines the size of the first, or initial, order component. For Scale orders only.
     pub scale_init_level_size: Option<i32>,
     /// Defines the order size of the subsequent scale order components. For Scale orders only. Used in conjunction with scaleInitLevelSize().
@@ -652,16 +627,7 @@ impl Default for Order {
             volatility_type: None,
             continuous_update: false,
             reference_price_type: None,
-            delta_neutral_order_type: None,
-            delta_neutral_aux_price: None,
-            delta_neutral_con_id: 0,
-            delta_neutral_settling_firm: "".to_owned(),
-            delta_neutral_clearing_account: "".to_owned(),
-            delta_neutral_clearing_intent: "".to_owned(),
-            delta_neutral_open_close: "".to_owned(),
-            delta_neutral_short_sale: false,
-            delta_neutral_short_sale_slot: ShortSaleSlot::None,
-            delta_neutral_designated_location: "".to_owned(),
+            delta_neutral: None,
             scale_init_level_size: None,
             scale_subs_level_size: None,
             scale_price_increment: None,
@@ -750,9 +716,9 @@ impl Default for Order {
 }
 
 impl Order {
-    /// Returns `true` if delta-neutral parameters are configured.
+    /// Returns `true` if the order has a [`delta_neutral`](Self::delta_neutral) hedge.
     pub fn is_delta_neutral(&self) -> bool {
-        self.delta_neutral_order_type.is_some()
+        self.delta_neutral.is_some()
     }
 
     /// Returns `true` if scale order parameters are configured.
@@ -1976,7 +1942,7 @@ pub struct ExecutionFilter {
 
 /// Enumerates possible results from querying an [Execution].
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum Executions {
     /// Execution data payload.

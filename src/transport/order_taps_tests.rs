@@ -244,6 +244,28 @@ fn reset_ends_status_streams_and_keeps_updates_and_final_latest() {
     assert!(updates.try_recv().is_ok(), "a reset keeps the update stream");
 }
 
+/// The order-update stream outlives a reconnect, so it gets the gap; status
+/// streams have already ended on the reset and get nothing.
+#[test]
+fn reconnected_sends_the_gap_to_the_update_stream_only() {
+    let taps = taps();
+    let NewTap {
+        receiver: updates,
+        lease: _updates_lease,
+        ..
+    } = taps.subscribe_updates(0).unwrap();
+    let (status, _lease) = status_stream(&taps, 7);
+
+    taps.reconnected();
+
+    match updates.try_recv() {
+        Ok(RoutedItem::Gap(crate::subscriptions::Gap::Reconnected)) => {}
+        other => panic!("expected Gap::Reconnected, got {other:?}"),
+    }
+    assert!(updates.try_recv().is_err(), "one gap per reconnect");
+    assert!(status.try_recv().is_err(), "status streams get no gap");
+}
+
 /// TWS does not replay what happened while disconnected, so only statuses
 /// no later frame can change survive a reset (#1031).
 #[test]

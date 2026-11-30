@@ -288,6 +288,11 @@ path = "examples/async/historical_ticks_trade.rs"
 required-features = ["async"]
 
 [[example]]
+name = "async_historical_ticks_between"
+path = "examples/async/historical_ticks_between.rs"
+required-features = ["async"]
+
+[[example]]
 name = "async_histogram_data"
 path = "examples/async/histogram_data.rs"
 required-features = ["async"]
@@ -577,6 +582,11 @@ required-features = ["sync"]
 [[example]]
 name = "historical_ticks_trade"
 path = "examples/sync/historical_ticks_trade.rs"
+required-features = ["sync"]
+
+[[example]]
+name = "historical_ticks_between"
+path = "examples/sync/historical_ticks_between.rs"
 required-features = ["sync"]
 
 [[example]]

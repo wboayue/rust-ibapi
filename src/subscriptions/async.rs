@@ -51,6 +51,7 @@ use crate::Error;
 ///     match item {
 ///         Ok(SubscriptionItem::Data(tick))   => println!("tick: {tick:?}"),
 ///         Ok(SubscriptionItem::Notice(n))    => eprintln!("notice: {n}"),
+///         Ok(SubscriptionItem::Gap(gap))    => eprintln!("gap: {gap}"),
 ///         Err(e)                             => { eprintln!("error: {e}"); break; }
 ///     }
 /// }
@@ -221,8 +222,8 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// or a terminal error occurs. Notices are filtered (logged at `warn!`); the
     /// snapshot-end sentinel is not included in the returned `Vec`. On a terminal
     /// error the items collected so far are returned (the error is logged at
-    /// `warn!`). A broadcast lag ([`SUBSCRIPTION_LAG_CODE`](crate::SUBSCRIPTION_LAG_CODE))
-    /// counts as one: collection stops at the gap, so the rows have no hole.
+    /// `warn!`). A [`SubscriptionItem::Gap`] counts as one: collection stops at
+    /// the gap, so the rows have no hole.
     ///
     /// This is the one-shot snapshot terminal: combined with
     /// [`MarketDataBuilder::snapshot`](crate::market_data::realtime::MarketDataBuilder::snapshot),
@@ -300,7 +301,8 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// |---|---|
     /// | End marker (or snapshot end) | `Ok(rows)` |
     /// | Terminal error, such as a TWS rejection ([`Error::Notice`]) | that error |
-    /// | Consumer fell behind and frames were dropped | [`Error::Notice`] with [`SUBSCRIPTION_LAG_CODE`](crate::SUBSCRIPTION_LAG_CODE) |
+    /// | Consumer fell behind and frames were dropped | [`Error::Gap`] with [`Gap::Lagged`](crate::subscriptions::Gap::Lagged) |
+    /// | Transport reconnected (`order_update_stream` only) | [`Error::Gap`] with [`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected) |
     /// | Stream closed without the end marker | [`Error::UnexpectedEndOfStream`] |
     /// | `timeout` passed | [`Error::Timeout`]; rows read so far are dropped |
     ///
@@ -358,7 +360,8 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// | `quiet` passed after a row | `Some(Ok(rows))` |
     /// | Stream ended | `Some(Ok(rows))` if any were read, else `None` |
     /// | Terminal error | `Some(Err(_))`; rows of the partial batch are dropped |
-    /// | Consumer fell behind and frames were dropped | `Some(Err(`[`Error::Notice`]`))` with [`SUBSCRIPTION_LAG_CODE`](crate::SUBSCRIPTION_LAG_CODE); the stream stays open for the next batch |
+    /// | Consumer fell behind and frames were dropped | `Some(Err(`[`Error::Gap`]`))` with [`Gap::Lagged`](crate::subscriptions::Gap::Lagged); the stream stays open for the next batch |
+    /// | Transport reconnected (`order_update_stream` only) | `Some(Err(`[`Error::Gap`]`))` with [`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected); the stream stays open for the next batch |
     ///
     /// Notices are logged at `warn!`.
     ///
@@ -612,8 +615,8 @@ impl<T: StreamDecoder<T> + Send + 'static> Stream for Subscription<T> {
         // Drain the BroadcastStream synchronously while items are ready, so
         // skipped frames don't re-yield to the executor between
         // immediately-available items.
-        // Lag is converted to an in-band gap notice inside `poll_next_routed`
-        // (#779); the Notice arm below delivers it.
+        // Lag is converted to an in-band `RoutedItem::Gap` inside
+        // `poll_next_routed` (#779); the Gap arm below delivers it.
         loop {
             let routed = match subscription.poll_next_routed(cx) {
                 Poll::Ready(Some(item)) => item,
@@ -662,6 +665,7 @@ impl<T: StreamDecoder<T> + Send + 'static> Stream for Subscription<T> {
                     }
                     return Poll::Ready(Some(item));
                 }
+                RoutedItem::Gap(gap) => return Poll::Ready(Some(Ok(SubscriptionItem::Gap(gap)))),
                 RoutedItem::Error(e) => {
                     stream_ended.store(true, Ordering::Relaxed);
                     request.note_rejection(&e);

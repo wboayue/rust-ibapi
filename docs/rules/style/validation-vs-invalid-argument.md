@@ -9,7 +9,7 @@ triggers:
   - about to write Error::InvalidArgument(format!(..))
 symbols: [Error::Validation, Error::InvalidArgument, ValidationError, ibapi::builder]
 related: [builder-enum-coverage, param-budget]
-precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354"]
+precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374"]
 ---
 
 Ask who fixes it. A runtime value a caller may correct (a quantity, price or strike, a date from
@@ -90,3 +90,8 @@ fields still pays for typestate only in the setters that change the state.
   identifies the contract (TWS's 321 otherwise). `InvalidArgument`, not typestate: the
   requirement is an OR across three optional setters on the field-minimal escape hatch, which
   typestate can't express without a parameter per setter.
+- #1374 — `HistoricalTicksBuilder<A = Missing>` (`tick_anchor::{Starting, Ending}`): exactly one
+  anchor before the terminals, as TWS's `reqHistoricalTicks` takes, and `between` / `latest`
+  only before either. Inputs a call silently ignored became compile errors: a tick count on a
+  paged request (`count` lives on the anchored states only), and an anchor set before
+  `between`. The value checks (`end <= start`) stayed `InvalidArgument`.

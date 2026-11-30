@@ -634,6 +634,7 @@ async fn contract_details_stream_yields_rows_then_ends_without_cancel() {
         match item.expect("row") {
             SubscriptionItem::Data(details) => ids.push(details.contract.contract_id),
             SubscriptionItem::Notice(notice) => panic!("unexpected notice {notice:?}"),
+            SubscriptionItem::Gap(gap) => panic!("unexpected gap {gap:?}"),
         }
     }
     assert_eq!(ids, vec![1, 2]);

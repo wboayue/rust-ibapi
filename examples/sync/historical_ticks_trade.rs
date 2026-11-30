@@ -44,21 +44,14 @@ fn main() {
     let contract = Contract::stock(stock_symbol.as_str()).build();
 
     let ticks = client
-        .historical_ticks(&contract, *number_of_ticks)
+        .historical_ticks(&contract)
         .starting(interval_start)
+        .count(*number_of_ticks)
         .last()
         .expect("historical data request failed");
 
-    // `iter_data()` filters notices and yields `Result<_, Error>`, so a
-    // mid-stream error surfaces instead of looking like a normal end-of-data.
-    for tick in ticks.iter_data() {
-        match tick {
-            Ok(tick) => println!("{tick:?}"),
-            Err(e) => {
-                eprintln!("error fetching ticks: {e}");
-                break;
-            }
-        }
+    for tick in &ticks {
+        println!("{tick:?}");
     }
 }
 

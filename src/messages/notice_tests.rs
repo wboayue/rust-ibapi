@@ -550,73 +550,6 @@ fn notice_data_advisory() {
 }
 
 #[test]
-fn handshake_synthetic_constants_pinned() {
-    // Hard pin the wire values — these are part of the public API and may not
-    // shift silently. Negative codes never collide with TWS-emitted codes (TWS
-    // uses 0+); -2 is taken by `ResponseMessage::is_shutdown`.
-    assert_eq!(HANDSHAKE_UNKNOWN_FRAME_CODE, -3);
-    assert_eq!(HANDSHAKE_DECODE_FAILURE_CODE, -4);
-    assert_ne!(HANDSHAKE_UNKNOWN_FRAME_CODE, HANDSHAKE_DECODE_FAILURE_CODE);
-}
-
-#[test]
-fn is_handshake_synthetic() {
-    assert!(helpers::test_notice(HANDSHAKE_UNKNOWN_FRAME_CODE, "").is_handshake_synthetic());
-    assert!(helpers::test_notice(HANDSHAKE_DECODE_FAILURE_CODE, "").is_handshake_synthetic());
-
-    // TWS-emitted codes must not pass the predicate.
-    for code in [
-        0,
-        ORDER_CANCELLED_CODE,
-        *WARNING_CODE_RANGE.start(),
-        *WARNING_CODE_RANGE.end(),
-        SYSTEM_MESSAGE_CODES[0],
-        *ORDER_REJECTION_CODE_RANGE.start(),
-        *ORDER_REJECTION_CODE_RANGE.end(),
-        -2, // shutdown sentinel — distinct sentinel, must not be confused with handshake-synthetic
-        -1,
-        UNKNOWN_MESSAGE_TYPE_CODE, // synthesized, but not handshake-specific
-        100,
-    ] {
-        assert!(
-            !helpers::test_notice(code, "").is_handshake_synthetic(),
-            "code {code} should not be flagged handshake-synthetic"
-        );
-    }
-}
-
-#[test]
-fn is_client_synthesized() {
-    for code in [
-        HANDSHAKE_UNKNOWN_FRAME_CODE,
-        HANDSHAKE_DECODE_FAILURE_CODE,
-        UNKNOWN_MESSAGE_TYPE_CODE,
-        SUBSCRIPTION_LAG_CODE,
-        NOTICE_STREAM_LAG_CODE,
-        TRANSPORT_RECONNECT_CODE,
-        // Any negative code, named or not.
-        -1,
-        -2,
-        i32::MIN,
-    ] {
-        assert!(helpers::test_notice(code, "").is_client_synthesized(), "code {code}");
-    }
-
-    // TWS-emitted codes, including the code-less 0.
-    for code in [
-        0,
-        ORDER_CANCELLED_CODE,
-        *WARNING_CODE_RANGE.start(),
-        *WARNING_CODE_RANGE.end(),
-        SYSTEM_MESSAGE_CODES[0],
-        *ORDER_REJECTION_CODE_RANGE.start(),
-        10000,
-    ] {
-        assert!(!helpers::test_notice(code, "").is_client_synthesized(), "code {code}");
-    }
-}
-
-#[test]
 fn log_level_follows_category() {
     // Farm OK/inactive/connecting, 1102 (restored, data maintained) and the
     // cancellation confirmation: info.
@@ -669,17 +602,4 @@ fn log_level_follows_category() {
     ] {
         assert_eq!(Notice::synthesized(code, String::new()).log_level(), log::Level::Error, "code {code}");
     }
-}
-
-#[test]
-fn unknown_message_type_notice_names_the_id_or_its_absence() {
-    let notice = unknown_message_type_notice(&ResponseMessage::from("9999\0"));
-    assert_eq!(notice.code, UNKNOWN_MESSAGE_TYPE_CODE);
-    assert!(notice.message.contains("message id 9999"), "{:?}", notice.message);
-
-    // Unreachable off the wire (parse_raw_message always yields an id), but
-    // the notice must not invent one.
-    let notice = unknown_message_type_notice(&ResponseMessage::default());
-    assert_eq!(notice.code, UNKNOWN_MESSAGE_TYPE_CODE);
-    assert!(notice.message.contains("no message id"), "{:?}", notice.message);
 }

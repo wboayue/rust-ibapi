@@ -203,6 +203,47 @@ hours, TRADES.*
   2000 s before now, however short the range.
 - **Not probed:** ranges starting between 2000 and 2500 s back; other bar sizes.
 
+### Historical tick pages: whole seconds, but one tick of a quote page's earliest second
+
+*Live 2026-11-13 Fri near the US cash open (ES Z6, trades) and 2026-11-23 Mon 04:30 ET (ES
+Z6, all three types, extended hours), paper TWS, server 223.*
+
+- The end is read to the whole second and its second is excluded: ending at 14:30:00 returns
+  trades up to 14:29:59, and ending at 14:28:35.5 returns the same ticks as 14:28:35. Ending
+  at 09:17:01.5 and at 09:17:01 return the same bid/ask, midpoint and trade ticks.
+- A trade page holds whole seconds, so it can exceed the count asked for: 100 trades ending
+  09:17:01 returned 115, the earliest second (09:16:36) holding all 21 of its trades.
+- A bid/ask or midpoint page holds whole seconds after its earliest second, but only one tick of
+  that second. In all 12 quote pages probed (2 ends, 100 and 1000 ticks, both types) the
+  earliest second held 1 tick; the same seconds hold 4 to 95 when they are not the earliest.
+- So a page that ends where the previous page's earliest second begins loses that second's
+  quotes but no trades. Over 09:16:46.5 to 09:18:46.5, paging that way returned 4345 bid/ask
+  ticks with 100-tick pages and 5852 with 1000-tick pages; refetching the earliest second
+  returned 6185 with both, and the same 511 trades and 992 midpoints with both.
+- A stock pages the same way: AAPL trades over 2026-11-23 15:00 to 15:02 UTC (RTH) returned
+  the same 5845 trades with 100-tick and 1000-tick pages.
+- A request ending in a closed market returns the ticks before it: AAPL trades over Saturday
+  2026-11-21 15:00 to 15:02 UTC (RTH) paged to `start` with no ticks in the range. A request
+  ending before TWS's tick history returns no ticks: AAPL trades over 2005-01-03 15:00 to
+  15:02 UTC (extended hours) got an empty first page. *Live 2026-11-23, paper TWS.*
+- A quote page holds every tick of its latest second even when that second holds more than
+  the count asked for, plus one tick of the second before it, so it always spans two seconds.
+  AAPL quotes ending 2026-11-25 15:00:10 UTC (RTH): with 1 and with 10 ticks asked, midpoint
+  pages held 13 ticks of 15:00:09 and 1 of 15:00:08, and bid/ask pages held 41 and 1; with
+  100, midpoint held 13, 111 and 1 tick of 15:00:09, :08 and :07, and bid/ask 41, 192 and 1.
+  `between(15:00:00, 15:00:10)` returned the same 463 midpoints and 821 bid/asks, the same
+  per second, with 1-, 10- and 1000-tick pages, all `ReachedStart`. *Live 2026-11-28 Sat,
+  paper Gateway, server 226; #1262.*
+- Settles the paging rules of `HistoricalTicksBuilder::between` and `latest`, and when they
+  report `PagingStop::ReachedStart` or `PagingStop::EmptyPage`. A quote page whose ticks all
+  fall in one second has no partial earliest second (its latest second is whole), as at the
+  start of TWS's history.
+- Pacing: the two-minute ES Z6 run with 100-tick pages sent its requests back to back. After
+  the first 20 or so, TWS answered about every 6 s, with no pacing error (as reported on #1262,
+  2026-11-23).
+- **Not probed:** `IgnoreSize::Yes` pages, trade pages smaller than one second's trades,
+  whether the single tick is the first or the last of its second.
+
 ### Size fields are always sent
 
 *Live 2026-11-15 Sun 22:25 ET, paper, server 226; raw capture, same session as above.*
@@ -276,6 +317,29 @@ server 223.*
 - **Not probed:** real-time `Volume` (8) (no real-time US equity permission on this account);
   delayed volume during regular hours; other markets.
 
+### Historical ticks of another kind
+
+*Live 2026-11-24 00:46Z (Monday 19:46 ET, off-hours), paper TWS, server 223; raw capture.*
+
+- `reqHistoricalTicks` TRADES, 50 ticks ending 2026-11-23 20:00 UTC, for EUR.USD (IDEALPRO),
+  XAUUSD (CMDTY, SMART) and the IBUS500 CFD: one `HistoricalTick` (midpoint) frame each, with
+  `isDone` true, then nothing for 20 s. No `HistoricalTickLast` frame and no error. EUR.USD
+  sent the same 56 ticks for TRADES and for MIDPOINT (first tick 1.09043, `size` `"0"`).
+  1,000 ticks and a `startDateTime` request instead of an end date answered the same way.
+- AAPL TRADES got one `HistoricalTickLast` frame (114 ticks, `isDone` true). An AAPL TRADES
+  window with no ticks (start 2026-11-24 00:30 UTC, regular hours) got one
+  `HistoricalTickLast` frame with no ticks and `isDone` true: an empty answer keeps the
+  requested kind, so a frame of another kind means TWS has none of the requested kind.
+- BID_ASK and MIDPOINT were each answered with their own kind for all four contracts. Earlier
+  the same day (23:56Z), SPX index BID_ASK and MIDPOINT drew error 10187 and BTC (PAXOS)
+  TRADES drew 10299 ("Expected what to show is AGGTRADES"): errors, not another kind.
+- So `historical_ticks(..)`'s terminals end with `Error::UnexpectedTickKind` on a frame of
+  another kind. Before, the frame was skipped and the call waited forever (or until
+  `one_shot_timeout`), because the channel stays open.
+- **Not probed:** a BID_ASK or MIDPOINT request answered with another kind (none provoked);
+  futures, options and bonds TRADES without trades; whether the substitute frame is ever
+  split across several frames with `isDone` false.
+
 ### Tick-by-tick sizes and `IgnoreSize`
 
 *Live 2026-11-16 03:33Z (Sunday evening ET), paper Gateway, server 226, BTC/PAXOS; #1244.*
@@ -301,3 +365,47 @@ server 223.*
   drops size-only updates here too.
 - ES and EUR.USD tick-by-tick sizes, all sent: [Size fields are always sent](#size-fields-are-always-sent).
 - **Not probed:** live stock ticks during RTH, live accounts, TWS rather than the Gateway.
+
+### Historical ticks reply
+
+*Live 2026-11-15 weekend (Sunday 08:27 ET), 2026-11-16 RTH (09:58 ET) and 2026-11-16 after the
+close (17:58-18:05 ET), paper Gateway, server 226; the first two runs AAPL with `ending`
+2026-11-13 20:00 UTC, the third AAPL, SEB, ES, EUR.USD and BTC/PAXOS with `starting` or `ending`;
+#1317.*
+
+- Every answered request (23) got one frame with `is_done` true. With `ending`: 10 trades asked
+  → one `HistoricalTickLast` of 14 ticks; 1000 asked → 1004; 10 midpoints → one `HistoricalTick`
+  of 19; 10 bid/asks → one `HistoricalTickBidAsk` of 17. Notice 2188 preceded each AAPL frame.
+- TWS returns whole seconds, so a reply can be much longer than asked. AAPL trades with
+  `starting` at the open (2026-11-13 14:30:00 UTC): 10 asked → 332 ticks, all in that second;
+  1000 asked → 2058 ticks over three seconds. Ticks arrive oldest first.
+- A midpoint or bid/ask reply holds one tick of its earliest second. That was so in all 10
+  distinct replies with more than a few ticks per second (12 frames, the 20:00 requests being
+  repeated in two runs), where later seconds held up to 385. With `starting`, that tick is
+  stamped before the start (14:29:59 for a 14:30:00 start; 14:28:56 on the thin ES 202712). A
+  trades reply with `starting` returned its first second whole: the open's second held 332 ticks
+  whether 10 or 1000 were asked.
+- A contract with no trades in the window gets one frame with no ticks (ES 202712).
+- 1001 and 5000 trades asked → 10187 "Failed to request historical ticks:Max length exceeded"
+  and no frame. 0 asked → 321 "... Number of ticks must be > 0". IB's historical-ticks page
+  (interactivebrokers.com/docs/tws-api/doc/md/historical-ticks.md) reads "Max is 1000 per
+  request".
+- Trades asked for a forex pair (EUR.USD): no error, and the reply is a `HistoricalTick`
+  (midpoint) frame, not `HistoricalTickLast`, so `last()` fails with
+  `Error::UnexpectedTickKind`; see [Historical ticks of another kind](#historical-ticks-of-another-kind).
+  Use `mid_point()` or `bid_ask(..)` for forex. BTC/PAXOS trades
+  → 10299 "Expected what to show is AGGTRADES".
+- The reply is finite and one frame here, which is why `historical_ticks` returns a `Vec`; the
+  crate still reads frames until `is_done`, so a reply TWS split would be returned whole.
+- Anchors (*live 2026-11-29 03:53Z (Saturday 22:53 ET), paper Gateway, server 226; #1374*),
+  AAPL trades of 2026-11-25 (UTC, RTH), 1000 asked:
+  - Neither a start nor an end → 10187 "Failed to request historical ticks:2 out of
+    startTime/endTime/timeLength parameters have to be specified".
+  - Start 15:00:00 alone → 1011 ticks, 15:00:00 to 15:00:16.
+  - Start 15:00:00 with an end of 15:00:02, or of 16:00:00 → the same 1011 ticks.
+  - Start 15:00:02 with end 15:00:00 (end before start) → answered from 15:00:02.
+  - So TWS ignores the end when a start is given, which is why `HistoricalTicksBuilder` takes
+    exactly one anchor.
+- **Not probed:** whether the 1000 cap depends on the account or its market data subscriptions
+  (one paper account); a reply of more than one frame, which was not seen; non-US stocks; both
+  anchors with bid/ask or midpoint ticks.

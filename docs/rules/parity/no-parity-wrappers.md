@@ -27,7 +27,7 @@ The test is whether **both** sides have real behavior:
 - `deliver_to_order_or_request` — both `transport/sync.rs` and `transport/async.rs` implement the
   routing. Acceptable duplication.
 - `NoticeBroadcaster` — the sync half needs a wrapper anyway
-  (`Mutex<Option<Vec<crossbeam Sender<Notice>>>>` plus pruning of dropped receivers). tokio's
+  (`Mutex<Option<Vec<crossbeam Sender<NoticeEvent>>>>` plus pruning of dropped receivers). tokio's
   `broadcast` gives async `subscribe()` and auto-prune for free, so the async half earns its
   wrapper only through `close`, which ends every `NoticeStream`, including one subscribed after
   the close (#872).

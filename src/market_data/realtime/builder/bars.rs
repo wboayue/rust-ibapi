@@ -111,6 +111,7 @@ impl<'a> RealtimeBarsBuilder<'a, crate::client::r#async::Client> {
     ///         match item {
     ///             Ok(SubscriptionItem::Data(bar)) => println!("{bar:?}"),
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => { eprintln!("error: {e}"); break; }
     ///         }
     ///     }
