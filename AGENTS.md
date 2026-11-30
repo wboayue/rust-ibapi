@@ -88,6 +88,10 @@ precedents.
 - **Adding a named builder method that sets an enum, or adding a variant to such an enum** →
   [builder enum coverage](docs/rules/style/builder-enum-coverage.md) — exhaustiveness checking
   does not reach "one setter per variant"
+- **Adding a tracker, matcher or state machine a caller feeds, or a timer/retry policy, or a PR
+  motivated by "every consumer writes this"** → [library scope](docs/rules/style/library-scope.md):
+  in only if it needs crate-private access, the crate uses it, or it states a wire fact with no
+  policy; otherwise a companion crate
 
 ### Testing
 
