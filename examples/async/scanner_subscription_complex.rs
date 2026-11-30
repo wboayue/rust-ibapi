@@ -16,7 +16,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Create scanner subscription for high option volume stocks
     let subscription = ScannerSubscription {
-        number_of_rows: 25,
+        number_of_rows: Some(25),
         location_code: Some("STK.US".to_string()),
         above_price: Some(10.0),
         below_price: Some(500.0),

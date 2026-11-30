@@ -3,17 +3,38 @@ use crate::contracts::TagValue;
 
 #[test]
 fn encode_subscription_params_omits_the_unset_row_count() {
-    let unset = ScannerSubscription {
-        number_of_rows: i32::MAX,
-        ..ScannerSubscription::new("STK", "TOP_PERC_GAIN")
-    };
+    let unset = ScannerSubscription::new("STK", "TOP_PERC_GAIN");
     assert_eq!(encode_subscription_params(&unset).number_of_rows, None);
 
     let ten = ScannerSubscription {
-        number_of_rows: 10,
+        number_of_rows: Some(10),
         ..ScannerSubscription::new("STK", "TOP_PERC_GAIN")
     };
     assert_eq!(encode_subscription_params(&ten).number_of_rows, Some(10));
+}
+
+#[test]
+fn encode_scanner_subscription_rejects_a_row_count_below_one() {
+    use crate::builder::ValidationError;
+
+    for rows in [0, -1, i32::MIN] {
+        let subscription = ScannerSubscription {
+            number_of_rows: Some(rows),
+            ..ScannerSubscription::new("STK", "TOP_PERC_GAIN")
+        };
+        match encode_scanner_subscription(9000, &subscription) {
+            Err(Error::Validation(ValidationError::InvalidField { field, value, .. })) => {
+                assert_eq!(field, "ScannerSubscription::number_of_rows");
+                assert_eq!(value, rows.to_string());
+            }
+            other => panic!("{rows}: expected InvalidField, got {other:?}"),
+        }
+    }
+    let one = ScannerSubscription {
+        number_of_rows: Some(1),
+        ..ScannerSubscription::new("STK", "TOP_PERC_GAIN")
+    };
+    assert!(encode_scanner_subscription(9000, &one).is_ok());
 }
 
 #[test]
@@ -51,7 +72,7 @@ fn encode_subscription_params_sends_the_required_fields_and_no_location() {
     assert_eq!(proto.instrument.as_deref(), Some("STK"));
     assert_eq!(proto.scan_code.as_deref(), Some("TOP_PERC_GAIN"));
     assert_eq!(proto.location_code, None);
-    assert_eq!(proto.number_of_rows, Some(-1));
+    assert_eq!(proto.number_of_rows, None);
     assert!(proto.scanner_subscription_filter_options.is_empty());
 }
 

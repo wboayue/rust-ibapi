@@ -15,7 +15,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Create scanner subscription for top percentage gainers
     let subscription = ScannerSubscription {
-        number_of_rows: 10,
+        number_of_rows: Some(10),
         location_code: Some("STK.US.MAJOR".to_string()),
         above_price: Some(5.0),
         below_price: Some(1000.0),

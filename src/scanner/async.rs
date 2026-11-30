@@ -40,8 +40,8 @@ impl Client {
     ///
     /// # Errors
     /// [`Error::Validation`] with [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField)
-    /// if `subscription.instrument` or `subscription.scan_code` is blank, which TWS would reject
-    /// with error 162.
+    /// if `subscription.instrument` or `subscription.scan_code` is blank, or
+    /// `subscription.number_of_rows` is below 1, each of which TWS would reject with error 162.
     ///
     /// # Examples
     ///

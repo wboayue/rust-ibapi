@@ -41,15 +41,19 @@ mod r#async;
 ///
 /// let mut scan = ScannerSubscription::new("BOND", "NEAR_MATURITY_DATE");
 /// scan.location_code = Some("BOND.US".to_string());
-/// scan.number_of_rows = 10;
+/// scan.number_of_rows = Some(10);
 /// scan.maturity_date_above = Some(date!(2030 - 01 - 01));
 /// assert_eq!(scan.instrument, "BOND");
 /// ```
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ScannerSubscription {
-    /// The number of rows to be returned for the query
-    pub number_of_rows: i32,
+    /// The number of rows to return, at least 1. `None` asks for TWS's maximum, which is also
+    /// what it returns for a larger count: 50 rows (live: 2026-11-29, paper).
+    /// `scanner_subscription` rejects `Some(n)` with `n < 1` with
+    /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField), since TWS
+    /// answers it with error 162 (`docs/wire-facts/scanner.md#scanner-row-count`).
+    pub number_of_rows: Option<i32>,
     /// The instrument's type for the scan. I.e. STK, FUT.HK, etc. Required: TWS rejects a scan
     /// without one with error 162, so `scanner_subscription` rejects a blank one with
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) (`docs/wire-facts/scanner.md#scanner-required-fields-and-maturity-filters`).
@@ -109,10 +113,10 @@ pub struct ScannerSubscription {
 
 impl ScannerSubscription {
     /// A scan of `instrument` (`"STK"`) by `scan_code` (`"TOP_PERC_GAIN"`), the two fields TWS
-    /// requires, with no location, no filters and `number_of_rows` `-1`.
+    /// requires, with no location, no filters and no row count (TWS's maximum, 50).
     pub fn new(instrument: impl Into<String>, scan_code: impl Into<String>) -> Self {
         ScannerSubscription {
-            number_of_rows: -1,
+            number_of_rows: None,
             instrument: instrument.into(),
             location_code: None,
             scan_code: scan_code.into(),

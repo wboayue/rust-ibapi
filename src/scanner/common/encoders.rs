@@ -1,7 +1,7 @@
 use crate::builder::ValidationError;
 use crate::messages::OutgoingMessages;
 use crate::proto;
-use crate::proto::encoders::{some_bool, some_i32_ne, tag_values_to_map};
+use crate::proto::encoders::{some_bool, tag_values_to_map};
 use crate::Error;
 
 use super::super::ScannerSubscription;
@@ -14,6 +14,7 @@ pub(in crate::scanner) fn encode_scanner_subscription(request_id: i32, subscript
     use crate::messages::encode_protobuf_message;
     verify_required("ScannerSubscription::instrument", &subscription.instrument)?;
     verify_required("ScannerSubscription::scan_code", &subscription.scan_code)?;
+    verify_row_count(subscription.number_of_rows)?;
     use prost::Message;
     let request = crate::proto::ScannerSubscriptionRequest {
         req_id: Some(request_id),
@@ -43,13 +44,27 @@ fn verify_required(field: &'static str, value: &str) -> Result<(), Error> {
     .into())
 }
 
+/// Rejects a row count below 1: TWS answers 0 and every negative count, `-1` included, with error
+/// 162 "Invalid response size limit" (`docs/wire-facts/scanner.md#scanner-row-count`).
+fn verify_row_count(number_of_rows: Option<i32>) -> Result<(), Error> {
+    match number_of_rows {
+        Some(rows) if rows < 1 => Err(ValidationError::InvalidField {
+            field: "ScannerSubscription::number_of_rows",
+            value: rows.to_string(),
+            reason: "must be at least 1; None asks for TWS's maximum (50)".to_owned(),
+        }
+        .into()),
+        _ => Ok(()),
+    }
+}
+
 // === Sub-message encoders (used by the frame encoders above) ===
 
 pub(crate) fn encode_subscription_params(subscription: &ScannerSubscription) -> proto::ScannerSubscription {
     let yyyymmdd = time::macros::format_description!("[year][month][day]");
     let date = |date: Option<time::Date>| date.and_then(|d| d.format(yyyymmdd).ok());
     proto::ScannerSubscription {
-        number_of_rows: some_i32_ne(subscription.number_of_rows, i32::MAX),
+        number_of_rows: subscription.number_of_rows,
         instrument: Some(subscription.instrument.clone()),
         location_code: subscription.location_code.clone(),
         scan_code: Some(subscription.scan_code.clone()),
