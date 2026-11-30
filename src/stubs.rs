@@ -159,21 +159,23 @@ impl MessageBusStub {
     /// Answer the first requests with their own responses, one entry per request in order; later
     /// requests get none. For a request API that pages over several requests.
     pub fn with_responses_per_request(responses: Vec<Vec<ResponseMessage>>) -> Self {
-        Self::with_items_per_request(
-            responses
-                .into_iter()
-                .map(|responses| responses.into_iter().map(classify_like_dispatcher).collect())
-                .collect(),
-        )
+        Self::with_items_then_responses(Vec::new(), responses)
     }
 
-    /// [`Self::with_responses_per_request`] with the items as the dispatcher
-    /// routes them, for an item no response classifies to on its own: an
-    /// order status stream's unsettled rejection, which `OrderTaps` sends as
-    /// a notice.
-    pub(crate) fn with_items_per_request(items: Vec<Vec<RoutedItem>>) -> Self {
+    /// [`Self::with_responses_per_request`] whose first request gets `items`
+    /// as the dispatcher routed them, for an item no response classifies to
+    /// on its own: an order status stream's unsettled rejection, which
+    /// `OrderTaps` sends as a notice. `responses` serve the requests after it.
+    pub(crate) fn with_items_then_responses(items: Vec<RoutedItem>, responses: Vec<Vec<ResponseMessage>>) -> Self {
+        let mut queue: VecDeque<Vec<RoutedItem>> = responses
+            .into_iter()
+            .map(|responses| responses.into_iter().map(classify_like_dispatcher).collect())
+            .collect();
+        if !items.is_empty() {
+            queue.push_front(items);
+        }
         let stub = Self::default();
-        *stub.request_responses.lock().unwrap() = items.into();
+        *stub.request_responses.lock().unwrap() = queue;
         stub
     }
 
@@ -321,7 +323,7 @@ impl MessageBusStub {
 /// map, so the routing *target* is irrelevant here — only the classification is,
 /// and it covers both types the dispatcher intercepts before routing
 /// (`DISPATCHER_INTERCEPTED` in `src/subscriptions/response_message_ids_tests.rs`).
-pub(crate) fn classify_like_dispatcher(message: ResponseMessage) -> RoutedItem {
+fn classify_like_dispatcher(message: ResponseMessage) -> RoutedItem {
     match determine_routing(&message) {
         RoutingDecision::Error(payload) => match classify_error(payload) {
             // A request-scoped error or warning goes to its subscription.

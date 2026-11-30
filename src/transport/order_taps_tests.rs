@@ -434,13 +434,6 @@ fn pending(taps: &Taps, order_id: i32) {
     taps.publish_pending(OrderId::from(order_id), &pending_notice(order_id));
 }
 
-fn next_pending(receiver: &Receiver<RoutedItem>) -> Notice {
-    match receiver.try_recv() {
-        Ok(RoutedItem::Notice(notice)) => notice,
-        other => panic!("expected the 1104 notice, got {other:?}"),
-    }
-}
-
 #[test]
 fn pending_reaches_open_streams_and_starts_later_ones() {
     let taps = taps();
@@ -450,8 +443,8 @@ fn pending_reaches_open_streams_and_starts_later_ones() {
 
     pending(&taps, 7);
 
-    assert_eq!(next_pending(&open).code, crate::messages::ORDER_CREATION_PENDING_CODE);
-    assert_eq!(next_pending(&status_stream(&taps, 7).0), pending_notice(7), "later stream starts with it");
+    assert_eq!(next_notice(&open).code, crate::messages::ORDER_CREATION_PENDING_CODE);
+    assert_eq!(next_notice(&status_stream(&taps, 7).0), pending_notice(7), "later stream starts with it");
     assert_eq!(taps.recent_len(), 1, "replacing a latest status adds no recent entry");
 }
 

@@ -86,9 +86,9 @@ for the wire facts it rests on.
   public `submit_orders` that sends each order as built: the all-checked-before-sending preflight
   needs crate-private checks and id reservation (condition 1), and the crate's OCA and bracket
   submits call it (condition 2). The policy part became a sentence of rustdoc (#1391).
+- #1385 (open, tagged `scope:application`) — `OrderEvidence` has no in-crate caller and no
+  named consumer. Update this line with how it ends.
 - #1401 — settling an order rejection that arrives before any status: in under condition 1,
   since only the crate knows the connection's handshake `nextValidId`, which tells an older
   order's refused modify from a new order TWS never created. The lookup it runs is the one
   `wait_for_fill` already did.
-- #1385 (open, tagged `scope:application`) — `OrderEvidence` has no in-crate caller and no
-  named consumer. Update this line with how it ends.

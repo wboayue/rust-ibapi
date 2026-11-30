@@ -2159,7 +2159,9 @@ next valid id TWS gave the connection at its handshake (#1398). Such an order ma
 on an earlier connection, and the rejection may refuse a modify of it: a modify to size 0 from a
 new connection drew 321 with no status while the order went on working (live 2026-11-30). The
 stream yields it as `SubscriptionItem::Notice` and goes on; `wait_for_fill` looks the order up and
-returns `OrderOutcome::Rejected` only when neither `open_orders` nor `completed_orders` lists it.
+returns `OrderOutcome::Rejected` only when neither `open_orders` nor `completed_orders` lists it
+(a lookup cut short leaves the wait to its timeout). The stream does not end on such a rejection,
+even when TWS never created the order: a reader of the stream alone calls `find_order`.
 Code that matched `Err(Error::Notice)` on the stream for such an order matches the notice instead:
 
 ```rust,ignore

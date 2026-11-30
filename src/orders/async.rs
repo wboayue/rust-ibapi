@@ -842,10 +842,11 @@ impl Client {
     /// any status for an order id below the next valid id TWS sent this
     /// connection at its handshake arrives as a
     /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem)
-    /// and ends nothing: the order may be one placed on an earlier connection,
-    /// and the rejection a refused modify (live: 321 for a modify to size 0,
-    /// which left the order working). Call [`find_order`](Self::find_order) to
-    /// tell. A 1104 naming the order
+    /// and ends nothing, even when TWS never created the order: the order may
+    /// be one placed on an earlier connection, and the rejection a refused
+    /// modify (live: 321 for a modify to size 0, which left the order
+    /// working). Call [`find_order`](Self::find_order) to tell;
+    /// [`wait_for_fill`](Self::wait_for_fill) does. A 1104 naming the order
     /// (TWS lost its connection to IB and has not created it yet) arrives as
     /// a [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem)
     /// and ends nothing; a stream opened later starts with it, until the
@@ -931,7 +932,9 @@ impl Client {
     /// [`order_status_stream`](Self::order_status_stream)) is looked up the
     /// same way: an order still working was refused a modify, and the wait
     /// goes on; one finished ends the wait as above; one in neither reply was
-    /// never created, and the wait returns [`OrderOutcome::Rejected`].
+    /// never created, and the wait returns [`OrderOutcome::Rejected`]. A
+    /// lookup cut short (the deadline, a closed channel) leaves the wait to
+    /// its timeout.
     ///
     /// # Errors
     ///
@@ -1029,7 +1032,8 @@ impl Client {
         };
         match self.look_up_order(key, Duration::ZERO, || deadline.map(lookup_wait)).await {
             Ok(lookup) => Ok(Some(lookup)),
-            // `Notice` is defensive: neither reply's decoder opts into
+            // A reply cut short proves nothing: keep waiting. `Notice` is
+            // defensive: neither reply's decoder opts into
             // `notice_fails_initial_batch`, so a read does not end on one today.
             Err(Error::Timeout | Error::UnexpectedEndOfStream | Error::Notice(_)) => Ok(None),
             Err(error) => Err(error),

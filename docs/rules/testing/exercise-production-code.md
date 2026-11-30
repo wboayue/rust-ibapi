@@ -80,7 +80,7 @@ of its file usually go with it (#750, then #1054 deleted `src/orders/builder/tes
   `MemoryStream` dispatcher, where restoring the old rule fails all three.
 - #1401 — the unsettled rejection below the order-id floor: the routing decision is tested in
   the taps and over `MemoryStream` with a reconnect handshake, and `wait_for_fill`'s lookup on
-  `Client::stubbed` with the notice injected (`MessageBusStub::with_items_per_request`). Each
+  `Client::stubbed` with the notice injected (`MessageBusStub::with_items_then_responses`). Each
   side has its own mutation check: disabling the floor fails the four routing tests, skipping
   the lookup fails both waits.
 - #750 — deleted the `submit` shadows and their mock client; 12 shadow tests became 14 against

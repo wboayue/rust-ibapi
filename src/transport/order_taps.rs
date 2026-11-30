@@ -113,8 +113,8 @@ enum Latest {
     /// An order rejection before any status, for an id below this
     /// connection's order-id floor. It may refuse a modify of an order placed
     /// on an earlier connection, which goes on working (321, live
-    /// 2026-11-30), or a new order sent with a used id (103), which TWS never
-    /// created. `wait_for_fill` looks the order up to tell them apart.
+    /// 2026-11-30), or a new order sent with an unused id below the client's
+    /// highest (103), which TWS never created. `wait_for_fill` looks the order up to tell them apart.
     /// Replaced by the order's next status or rejection.
     Unsettled(Notice),
 }
