@@ -4214,7 +4214,6 @@ fn order_status_stream_skips_earlier_non_rejection_errors() -> Result<(), Error>
         (161, "Cancel attempted when order is not in a cancellable state."),
         (100, "Max rate of messages per second has been exceeded."),
         (10363, "Non-ASCII symbol in field PlaceOrderRequest.order.extOperator"),
-        (404, "Order held while securities are located."),
     ];
     for (code, message) in cases {
         let (stream, bus) = make_bus();
@@ -4820,6 +4819,36 @@ fn pending_orders_notice_does_not_end_order_subscription() -> Result<(), Error> 
     match subscription.next_timeout(TICK) {
         Some(Err(Error::Notice(notice))) => assert_eq!(notice.code, 200),
         other => panic!("expected the 200 rejection, got {other:?}"),
+    }
+    Ok(())
+}
+
+/// 404 "Order held while securities are located" holds a short sale for a
+/// locate and TWS goes on with the order (live: TWS 223, 2026-11-30), so it
+/// reaches the order's subscription as a notice and leaves it open: a later
+/// frame on the order still arrives.
+#[test]
+fn locate_hold_does_not_end_order_subscription() -> Result<(), Error> {
+    use crate::messages::ORDER_HELD_FOR_LOCATE_CODE;
+    use crate::subscriptions::SubscriptionItem;
+
+    let (stream, bus, subscription) = make_order_subscription(OrderId::from(57))?;
+
+    stream.push_inbound(error_frame(57, ORDER_HELD_FOR_LOCATE_CODE, "Order held while securities are located."));
+    stream.push_inbound(error_frame(57, 201, "Order rejected - reason:"));
+    bus.dispatch()?;
+    bus.dispatch()?;
+
+    match subscription.next_timeout(TICK) {
+        Some(Ok(SubscriptionItem::Notice(notice))) => {
+            assert_eq!(notice.code, ORDER_HELD_FOR_LOCATE_CODE);
+            assert!(notice.is_warning(), "404 should be a warning, got {notice:?}");
+        }
+        other => panic!("expected the 404 notice, got {other:?}"),
+    }
+    match subscription.next_timeout(TICK) {
+        Some(Err(Error::Notice(notice))) => assert_eq!(notice.code, 201),
+        other => panic!("expected the later 201, got {other:?}"),
     }
     Ok(())
 }

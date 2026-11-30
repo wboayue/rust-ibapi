@@ -2148,8 +2148,7 @@ A refused cancel or modify that arrives before any status for the order no longe
 `order_status_stream`, so `wait_for_fill` does not report it as `OrderOutcome::Rejected`.
 
 Only an `OrderRejection` does (#1382). An error still classified as `NoticeCategory::Error`,
-such as 161 (not cancellable), 100 (message rate), 10363 (non-ASCII `ext_operator`) or 404 (held
-for a locate), used to end the stream and the wait as `Rejected` when it came before any status;
+such as 161 (not cancellable), 100 (message rate) or 10363 (non-ASCII `ext_operator`), used to end the stream and the wait as `Rejected` when it came before any status;
 it now reaches neither, and the wait ends on the order's status or at its timeout. The
 `place_order` subscription still yields it as `Err(Error::Notice)`. Code that relied on the old
 `Rejected` for such a code reads it from that subscription, or from `order_update_stream`.
@@ -2246,5 +2245,33 @@ for item in &client.cancel_order(order_id, "")? {
 // 6.0: ends on its own
 for item in &client.cancel_order(order_id)? {
     println!("{item:?}");
+}
+```
+
+### 69. 404 "held for a locate" is a warning
+
+Notice 404 "Order held while securities are located." was `NoticeCategory::Error`. It is now
+`NoticeCategory::Warning`, so `Notice::is_warning()` is `true` for it, and the `place_order`
+subscription yields it as `SubscriptionItem::Notice` and stays open instead of ending with
+`Err(Error::Notice)`.
+
+TWS sends 404 for a short sale above the shares it can borrow at once, holds the order for a
+locate, and goes on with it: `Submitted` followed, the order stayed listed and working, and a
+modify and a cancel were accepted (live 2026-11-30, paper TWS 223). The 5.x subscription ended on
+the 404, so a caller lost the order's later frames on that subscription.
+
+```rust,ignore
+// 5.x: the stream ends on the hold
+for item in &client.place_order(order_id, &contract, &order)? {
+    if let Err(Error::Notice(n)) = &item {
+        if n.code == 404 { /* treated as rejected, but the order is working */ }
+    }
+}
+
+// 6.0: the hold is a notice; the order's statuses follow
+for item in &client.place_order(order_id, &contract, &order)? {
+    if let Ok(SubscriptionItem::Notice(n)) = &item {
+        if n.code == 404 { println!("held for a locate"); }
+    }
 }
 ```
