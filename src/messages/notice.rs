@@ -588,6 +588,8 @@ pub enum CancelReply {
     /// (`orders.md#held-orders-listings-cancel-sequence-other-clients-release`,
     /// `orders.md#161-after-a-discard-and-a-cancel-while-one-is-in-flight`,
     /// `orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels`).
+    /// The `cancel_order` subscription ends on the 202, so it never yields that
+    /// trailing 161; `order_update_stream` does.
     ///
     /// A handler that keeps only the last notice gets this wrong: it takes the
     /// Cancelled status, then the 161 that follows in the same millisecond, and

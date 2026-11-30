@@ -4881,3 +4881,36 @@ fn positions_unavailable_ends_only_pending_positions() -> Result<(), Error> {
     assert_eq!(notice.code, POSITIONS_UNAVAILABLE_CODE);
     Ok(())
 }
+
+// ---- cancel_order ends at the cancel's outcome ----
+
+/// Each cancel sequence TWS sends, through the production dispatcher: the
+/// subscription yields its frames up to the outcome, then ends, or stays open
+/// while the cancel is unanswered.
+#[test]
+fn cancel_order_subscription_ends_at_the_outcome() -> Result<(), Error> {
+    use crate::common::test_utils::cancel_outcomes::{cancel_frame_bytes, cancel_outcome_cases, is_frame};
+    use crate::orders::CancelOrder;
+
+    for case in cancel_outcome_cases() {
+        let label = case.label;
+        let (stream, bus) = make_bus();
+        let order_id = OrderId::from(7);
+        let internal = bus.send_order_request(order_id, &[])?;
+        let sub: crate::subscriptions::sync::Subscription<CancelOrder> = wrap_subscription(bus.clone(), internal);
+
+        for frame in &case.frames {
+            stream.push_inbound(cancel_frame_bytes(CLIENT_ID, order_id.value(), frame));
+            bus.dispatch()?;
+        }
+        for i in 0..case.yielded {
+            match sub.next_timeout(TICK) {
+                Some(Ok(item)) if i + 1 < case.yielded || is_frame(&item, &case.last) => {}
+                other => panic!("{label}: item {i}: got {other:?}"),
+            }
+        }
+        assert!(sub.next_timeout(TICK).is_none(), "{label}: expected no further item");
+        assert_eq!(sub.is_terminated(), case.ends, "{label}: ended");
+    }
+    Ok(())
+}
