@@ -1233,6 +1233,21 @@ AAPL stop and the TSE limit were `PreSubmitted`.*
 - 388 and 104 carried the order id. A fractional
   modify of a cancelled order drew 104, not 10318 or 10242.
 
+*Live 2026-11-30 18:54 UTC (Monday; US regular hours, CME open, TSE closed), paper IB Gateway,
+server 226; raw capture. Observed through the library: the modify's `place_order` subscription,
+an `order_status_stream` and a `wait_for_fill` opened before the modify, and `order_update_stream`.*
+
+- **388**: TSE 7203 BUY 100 LMT (`PreSubmitted`, 399 "will not be placed at the exchange until
+  2026-12-01 09:00:00 Japan") modified to 50 drew 388 under the order id 86 ms after the modify,
+  with no echo frame. The modify's `place_order` subscription ended with it as an error; the
+  order's `order_status_stream` and `wait_for_fill` received nothing and stayed open. `open_orders`
+  4 s later listed the order `PreSubmitted` with quantity 100, and a modify to 200 was then
+  accepted. So 388 refuses the modify only, as on TWS.
+- **10318**: a resting MES BUY 1 LMT (`Submitted`) modified to 0.5 drew 10318 under request id 0,
+  78 ms after the modify. It reached `order_update_stream` only; the modify's `place_order`
+  subscription received no notice, and the order stayed `Submitted` with quantity 1.
+- **Not probed:** 10242 and 355 under id 0 on Gateway.
+
 ### Refused modifies from a new connection
 
 *Live 2026-11-30 14:00-14:02 ET (RTH), paper Gateway, server 226; client 7743, AAPL; #1398. Two
@@ -1511,6 +1526,19 @@ client id cancels the first client's order, same delays as `double`, 40).*
 
   The same capture holds no other `Cancelled` or `ApiCancelled` after a `Filled`.
 
+*Live 2026-11-30 18:55-18:56 UTC (Monday; US regular hours), paper IB Gateway, server 226; raw
+capture. Four MES market orders of 1 lot (BUY and SELL alternating), each cancelled 50 ms after
+the place, observed through the library's `cancel_order` and `order_status_stream` subscriptions
+for 12 s.*
+
+- 3 of 4: `PendingCancel`, then `Filled` twice, then nothing. The `cancel_order` subscription
+  received the three statuses, no notice, and stayed open to the end of the watch.
+- 1 of 4: `PreSubmitted`, `Filled` twice, then 10148 "state: Filled" 1 ms after the last
+  `Filled`, which ended the `cancel_order` subscription.
+- So a cancel that a fill overtakes may draw no reply after `Filled`, on Gateway as on TWS. A
+  normal cancel (`Cancelled`, then 202, as the TWS entries above show) also leaves the
+  `cancel_order` subscription open: the 202 is a `SubscriptionItem::Notice`, not an end.
+
 ### `outside_rth` draws 2109 where TWS ignores it
 
 *Live 2026-11-30 12:47 UTC (Monday; CME, LSE and FX open, US stocks pre-market), paper TWS, server
@@ -1627,7 +1655,18 @@ requests returned 80 `Shortable` ticks (tick type 46).*
   Value [...] must exceed the new total Initial Margin of [...]." No 399
   "Warning:" line, 10349, or 161 came in any case.
 - **Not probed:** how a hold ends (none did in 90 s); a `Shortable` value of 1 or 1.5 (none among
-  the 80 ticks); a market order above `ShortableShares`.
+  the 80 ticks); a market order above `ShortableShares`; 404 on IB Gateway (the run below met a
+  funds refusal first).
+
+*Live 2026-11-30 18:54-18:55 UTC (Monday; US regular hours), paper IB Gateway, server 226; raw
+capture; delayed data, generic tick 236 read just before each order.*
+
+- WOLF read `Shortable` 3 and `ShortableShares` 45,791; WOLF SELL 50,791 LMT 25.14 (1.3 times the
+  ask) drew `Inactive` and 201 "Order rejected - reason:We are unable to accept your order. Your
+  Available Funds are in sufficient [sic] to cover the change in the account's margin
+  requirements…", no 404.
+- OCGN read `ShortableShares` 300,595; OCGN SELL 150,000 LMT 0.9035, below that count, drew the same
+  201. The account's funds refused both orders, so the locate check was not reached.
 
 ### Linked orders, a repeated id, and order id 0
 
