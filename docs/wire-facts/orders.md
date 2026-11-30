@@ -142,17 +142,22 @@ Placement, echoes, status, executions and completed orders. Format: [README](REA
   - **Not probed:** whether the order is alphabetical in general (one pair, which also
     sorts alphabetically); three or more legs; other order types (MKT, REL) on a stock combo;
     whether a single-underlying stock combo needs `NonGuaranteed`.
+- *Live 2026-11-24 US market open, paper TWS, server 223, AAPL Dec 2026 350/355 call vertical
+  on `SMART`; #1275:* a combo buy sent while a single-leg sell of one of its legs was still
+  working → OrderStatus `Inactive`, then 201 "Order rejected - reason:Cannot have open orders
+  on both sides of the same US Option contract."
 
 ### Combo (BAG) executions and commissions
 
 *Live 2026-11-23 23:11-23:39 UTC (CME Globex evening session), paper TWS, server 223; ES
 calendars ESZ6/ESH7 (1x1 and 1x2) and an ES put vertical (P6500/P6450 Dec) as BAGs on CME,
 market orders of 1 to 5 combos and a passive 10-lot limit cancelled after its first fill; 14
-fills, each read on `place_order`, `order_update_stream` and `executions`; #1275.*
+fills, all read in `executions`, 13 with executions on `place_order` and `order_update_stream`
+(see Executions missing once); #1275.*
 
 - **Shape**: each fill of a combo order is one execution for the combo, then one per leg. The
-  combo-level execution has security type `BAG`, the per-exchange placeholder contract id
-  (16472979 on CME), `local_symbol` `ES`, no `combo_legs` and an empty
+  combo-level execution has security type `BAG`, a placeholder contract id
+  (16472979 for the ES combos on CME; 28812380 for the AAPL combos below), `local_symbol` `ES`, no `combo_legs` and an empty
   `combo_legs_description`. Its `shares` is the combo
   quantity of the fill and its `price` the net price per combo: -7397 = 7260 - 2 x 7328.5 on
   the 1x2. Each leg execution carries the leg contract, `shares` = combo shares x ratio (2 on
@@ -172,23 +177,23 @@ fills, each read on `place_order`, `order_update_stream` and `executions`; #1275
   option. No report for the combo-level execution, live or in `executions`. `realized_pnl` is
   set on closing legs only.
 - **Partial fills**: a combo-level execution and its legs per fill, sized to that fill.
-  `cumulative_quantity` and `average_price` run per order and per contract: the combo 2 then
-  4, each leg 2 then 4 with the leg's running average (ESH7 7325.55 then 7325.925).
+  `cumulative_quantity` and `average_price` run per order and per contract: on the 4-lot 1x1
+  filled 2 + 2, the combo 2 then 4, each leg 2 then 4 with the leg's running average (ESH7 7325.55 then 7325.925).
 - **`executions` replay**: the same executions in the same order (per fill: combo, then legs;
   fills in time order), then all reports, none for a combo-level execution; the combo-level
   contract carries no legs there either. The replay was read on a connection with no live
   `place_order` subscription for the order.
-- **Legs from the reply alone** (*live 2026-11-24 09:16 UTC, paper TWS, server 223,
+- **Grouping in the `executions` reply** (*live 2026-11-24 09:16 UTC, paper TWS, server 223,
   `last_n_days` 7*): 91 executions and 77 reports. Every one of the 14 combo-level executions
   had exactly two executions with its `perm_id` and its first two id fields, both leg
   contracts (ES futures or options). Every execution with a combo order's `perm_id` was a
   combo-level execution or a leg of one: the orders filled in 2 and 3 parts gave 2 and 3 such
   groups, one per second field. The 14 missing reports were the combo-level executions'.
-- **Legs against the order echo** (*live 2026-11-24 11:20 UTC, paper TWS, server 223,
+- **Leg executions vs the OpenOrder echo** (*live 2026-11-24 11:20 UTC, paper TWS, server 223,
   `last_n_days` 7*): for each of the 14 combo fills, the legs read from the leg executions
-  equal the legs TWS echoed on that order's `openOrder` frames when it was placed (1x1 and
-  1x2 ES calendars and an ES put vertical, bought and sold, fills of 1, 2 and 3 parts). The
-  contract id matches. A leg's `shares` over the combo-level `shares` equals the echoed ratio.
+  equal the legs TWS echoed on that order's OpenOrder frames when it was placed (1x1 and
+  1x2 ES calendars and an ES put vertical, bought and sold, fills of 1, 2 and 3 parts). Each
+  leg execution's contract id equals the echoed leg's `con_id`. A leg's `shares` over the combo-level `shares` equals the echoed ratio.
   A leg's execution side equals the combo-level execution's side when the echoed action is
   Buy and is the opposite side when it is Sell. Each leg execution's contract carried
   exchange `CME`, as the echo's legs do. `completed_orders` no longer listed those orders; it
@@ -211,11 +216,8 @@ fills, each read on `place_order`, `order_update_stream` and `executions`; #1275
   `SMART` the order was sent with. `completed_orders` echoed both orders' legs with exchange
   `SMART`, contract ids sorted, ratio 1, `Buy` 350 and `Sell` 355: the same contract ids,
   ratios and sides as the executions, except the exchange.
-- A `SMART` combo buy sent while a single-leg sell of one of its legs was still working drew 201
-  "Order rejected - reason:Cannot have open orders on both sides of the same US Option
-  contract." (Inactive, then the 201).
-- **Not probed:** SMART-routed futures combos, more than two
-  legs, a leg filled by more than one execution within one combo fill, a leg execution before
+- **Not probed:** `SMART`-routed futures combos, more than two legs, what
+  `Execution.exchange` held on the `SMART` fills, a leg filled by more than one execution within one combo fill, a leg execution before
   its combo-level execution, a combo-level report, execution corrections (an id ending `.02`),
   several combo fills interleaved, Gateway.
 
