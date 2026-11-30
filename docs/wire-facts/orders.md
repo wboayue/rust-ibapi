@@ -804,7 +804,7 @@ a resting AAPL BUY 1 LMT 1.00 order placed before the cut, none placed during it
   after send, 0.2 to 0.3 s after the 1102. In B, whose 1100 lasted 6.7 s, the answers took 2.4 s
   (executions), 2.7 s (open orders), and 5.8 s (contract details, 0.2 s after the 1102). In E,
   none of the three ended in 1573.1 s.
-- **Completed orders**: every request sent after the 1100 returned 0 rows in 0.0 to 0.8 s (B, C,
+- **Completed orders**: every request sent between the 1100 and the first farm OK returned 0 rows in 0.0 to 0.8 s (B, C,
   D, E, F; E 26 requests over 24 min), except one in B: sent 0.2 s before the 1102, it took 4.4 s
   and returned 0 rows as well. Before the 1100 the same request returned 780 (B), 783 (D), 784
   (E), and 785 (F) rows. The request sent at the first farm OK after the cut returned 779 (C),
@@ -813,7 +813,7 @@ a resting AAPL BUY 1 LMT 1.00 order placed before the cut, none placed during it
   client's. In A, with no 1100, all 4 requests returned 0 rows, the first 5.2 s into the cut and
   the last sent 31.4 s after the internet returned. The C and A results are unexplained.
 - **Order status**: the resting order showed `Submitted` in every open-order reply and never
-  changed status in B to F (and A). No 1104, 202, or other order notice came, until the probe's
+  changed status in any run. No 1104, 202, or other order notice came, until the probe's
   own cancel at the end.
 - **Fill before the cut**: in C a market buy filled 0.8 s before the cut. All 4 `executions`
   replies (5.1 s into the cut, held 101.7 s, at the first farm OK, 30 s after it) listed

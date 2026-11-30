@@ -80,9 +80,9 @@ Positions, PnL and account updates by model. End-marker behavior for account str
 - *Live 2026-11-30 (US regular hours), paper TWS, server 223; internet cuts of 19.1 s to 1503.1
   s, runs B to F of [Internet cut](protocol.md#internet-cut-restore-notices-and-which-streams-resume).*
   Each positions request sent during the 1100 drew a 2151 after 30.1 to 31.0 s with no
-  `Position`: 52 of 52 (C 1, D 6, E 25, F 20), one request per minute. A request that the farms
-  reached sooner ended with all 16 position rows and `PositionEnd` instead: sent as the internet
-  returned, it ended after 16.1 s (C) and 21.5 s (D).
+  `Position`: 52 of 52 (C 1, D 6, E 25, F 20), one request per minute. A request sent as the
+  internet returned, before the farms' OKs, ended with all 16 position rows and `PositionEnd`
+  instead, after 16.1 s (C) and 21.5 s (D).
 - On those runs a request opened before the cut resumed with its 4 open positions (5 in C) and
   no `PositionEnd`, 3.1 s (B), 7.1 s (C, D), and 30.2 s (F) before the 1102.
 - A request sent after the 1102 completed with all 16 rows and `PositionEnd` in 0.0 to 0.3 s on

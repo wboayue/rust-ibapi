@@ -483,6 +483,8 @@ bars over 1800 S, one request per minute of the cut; #1300.*
 - A request sent during the cut was held and answered, not refused. It carried 31 bars, up to the
   minute of its own send: the request sent 5 s into a 1205.6 s cut returned 1 of the 21 outage
   minutes, the one sent 1205 s in returned 21 of 21.
+- Held requests were released with the 1102, or, when the 1102 listed their HMDS farm as not
+  connected (F), with that farm's OK. A request sent at a farm OK did not wait for the 1102.
 - All held requests were answered together, 0.4 to 0.9 s after the 1102 in B, C, and D. In F they
   were answered at 19:30:45.2 to 19:30:45.5, 0.4 to 0.7 s after cashhmds returned and 24.5 s
   after the 1102. Hold times: 45.6 s (B), 81.5 and 141.4 s (C), 88.1 to 388.1 s (D, 6 requests),
@@ -496,4 +498,3 @@ bars over 1800 S, one request per minute of the cut; #1300.*
   as no-recipient replies: 162 "API historical data query cancelled" (2 to 11 per run) and 366 "No
   historical data query found" (5 to 178 per run).
 - **Not probed:** 5-second historical requests across a cut; the client's own timeout; a 1101.
-

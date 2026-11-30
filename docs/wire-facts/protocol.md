@@ -126,10 +126,11 @@ connectivity flaps; #1209 (`FARM_CODES`, `Notice::data_farm` in `src/messages/no
   arrived as two identical frames (both in the raw capture, so TWS sends it twice).
   `Notice::data_farm` parsed every notice above to the right kind, status and name.
 - **Not probed:** 2107 (HMDS inactive): `ushmds` stayed up through 30 min idle after one
-  head-timestamp request. Farms other than those named above. Non-OK codes on TWS are settled
-  in [Internet cut](#internet-cut-restore-notices-and-which-streams-resume): 2103, 2105 and
-  2157 came on TWS 223, and the 1100 followed the first broken notice by 1.2 to 45.3 s in 5 of
-  5 runs.
+  head-timestamp request. Farms other than those named above.
+- Later: non-OK codes on TWS are settled in
+  [Internet cut](#internet-cut-restore-notices-and-which-streams-resume): 2103, 2105 and 2157
+  came on TWS 223. In the 5 runs that had an 1100 it followed the first broken notice by 1.2 to
+  45.3 s; one run had broken notices and no 1100.
 
 ### Internet cut: restore notices and which streams resume
 
@@ -156,7 +157,7 @@ after the internet returned.
   the end of the run; TWS showed the 1100 again 77 s and 114 s after the return.
 - **Never seen**: 0 frames of 1101, 1104, or 2110 on any connection. Every connection stayed up:
   no socket close and no client-side connection-lost error.
-- **1100 timing**: it followed the first 2103 or 2105 in all 5 runs that had one (by 1.2 s in E, 3.3
+- **1100 timing**: it followed the first 2103 or 2105 in the 5 runs that had an 1100, B to F (by 1.2 s in E, 3.3
   s in D, 24.5 s in B, 26.0 s in C, 45.3 s in F). In B the only 1100 came 24.2 s after the
   internet returned and 6.7 s before the 1102. In C a second 1100 came 14.2 s after the return.
 - **1102 text**: B, C, and D read "All data farms are connected: ...". F listed two farms as not
