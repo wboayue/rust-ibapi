@@ -1024,7 +1024,7 @@ not by itself mean that: some codes in the 2026-11-30 run below left an order TW
 | Code | Order | Message |
 | ---- | ----- | ------- |
 | 110 | AAPL BUY 1 LMT 1.001; EUR.USD BUY 20000 LMT 0.900001 | "The price does not conform to the minimum price variation for this contract." |
-| 103 | an id re-sent after a 110 for it; an id below the highest this client had used | "Duplicate order id: 1" |
+| 103 | an id re-sent after a 110 for it; an id below the highest this client had used; a negative id ([Negative order ids](#negative-order-ids), Gateway) | "Duplicate order id: 1" |
 | 10244 | AAPL `cash_qty` 100 on LMT BUY, LMT SELL, STP BUY, MKT BUY and MKT SELL | "Cash Quantity cannot be used for this order" |
 | 10149 | order id 0 (paper Gateway, server 226, 2026-11-30; see [Linked orders, a repeated id, and order id 0](#linked-orders-a-repeated-id-and-order-id-0)) | "Invalid order id: 0" |
 | 10317 | EUR.USD MKT BUY `cash_qty` 0.229 | "The Cash Quantity size of 0.229 does not conform to minimum variation of 0.01 for this contract" |
@@ -1571,9 +1571,26 @@ paper TWS, server 223, 2026-11-23 off-hours (#1272).*
 - Order id 0 drew 10149 "Invalid order id: 0" 76 ms after `placeOrder`, with no OpenOrder or
   OrderStatus. `submit_order` had returned `Ok(())`. A cancel of id 0 drew 10147 (not found), so
   TWS created no order. `reqIds` afterwards returned 5, the same as without the id-0 send.
-- **Not probed:** id 0 on TWS; a negative id; a child sent before its parent; a repeated id
-  where the earlier order was already transmitted (a modify of a working order, see
-  [Order ids are per client id](#order-ids-are-per-client-id)).
+- **Not probed:** id 0 on TWS; a child sent before its parent; a repeated id where the earlier
+  order was already transmitted (a modify of a working order, see
+  [Order ids are per client id](#order-ids-are-per-client-id)). Negative ids: see
+  [Negative order ids](#negative-order-ids).
+
+### Negative order ids
+
+*Live 2026-11-30 12:04 ET (RTH), paper Gateway, server 226; client 7312, next valid id 1, AAPL BUY
+1 LMT 1.00 with `transmit` true under ids -5, -1 and -1000, each then cancelled; #1392.*
+
+- Each drew 103 "Duplicate order id: <id>" within 160 ms, with no OpenOrder or OrderStatus. The
+  cancel drew 10147 (not found), `all_open_orders` listed nothing, and `reqIds` still returned 1:
+  TWS created no order. The code is 103, not the 10149 that id 0 draws, which fits 103 for any
+  id below the client's next valid id.
+- The replies for -5 and -1000 carried the order id and reached `order_update_stream` and the
+  cancel's subscription. Those for -1 arrived with id -1, TWS's "no id" value on error frames, so
+  the crate routed them to `notice_stream` as unbound (`request_id: None`). The
+  `cancel_order(-1)` subscription got no reply and ended only on the probe's 4 s deadline.
+- **Not probed:** TWS; a client whose next valid id is far above 1; `place_order(-1, ..)` (its
+  replies route by the same id, so expected to wait the same way).
 
 ### 161 after a discard, and a cancel while one is in flight
 

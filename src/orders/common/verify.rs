@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use super::encoders;
 use crate::builder::ValidationError;
 use crate::client::id_generator::ClientIdManager;
+use crate::client::ids::invalid_order_id;
 use crate::contracts::Contract;
 use crate::orders::OrderId;
 use crate::orders::{OcaType, Order, OrderCancel};
@@ -77,15 +78,6 @@ fn verify_distinct_order_ids(order_ids: impl IntoIterator<Item = i32>) -> Result
     Ok(())
 }
 
-/// [`ValidationError::InvalidField`] on `OrderId`: an id TWS would refuse or misapply.
-fn invalid_order_id(order_id: i32, reason: &str) -> Error {
-    Error::Validation(ValidationError::InvalidField {
-        field: "OrderId",
-        value: order_id.to_string(),
-        reason: reason.into(),
-    })
-}
-
 /// Numbers each order from `next_id` and puts it in `oca_group` with `oca_type`, overwriting a
 /// group already set: the orders for `submit_oca_orders` (sync and async). An empty `oca_group`
 /// is [`ValidationError::InvalidField`], returned before any id is taken, since without a group
@@ -127,17 +119,17 @@ fn carried_order_ids(order: &Order) -> impl Iterator<Item = i32> {
     .flatten()
 }
 
-/// `order_id` as an [`OrderId`], after checking it and every id in [`carried_order_ids`] against
-/// the request-id range ([`OrderId::checked`]). Status and errors for the attached orders route
-/// by their ids. Order id 0 is [`ValidationError::InvalidField`]: TWS answers it with 10149
+/// `order_id` as an [`OrderId`], after checking it and every id in [`carried_order_ids`] with
+/// [`OrderId::checked_from_caller`]: below the request-id range, and not negative. Status and
+/// errors for the attached orders route by their ids. Order id 0 is [`ValidationError::InvalidField`]: TWS answers it with 10149
 /// "Invalid order id: 0" and places nothing (live 2026-11-30, `docs/wire-facts/orders.md`).
 fn verify_order_ids(order_id: OrderId, order: &Order) -> Result<OrderId, Error> {
     if order_id.value() == 0 {
         return Err(invalid_order_id(0, "TWS rejects order id 0"));
     }
-    let order_id = order_id.checked()?;
+    let order_id = order_id.checked_from_caller()?;
     for id in carried_order_ids(order) {
-        OrderId::from(id).checked()?;
+        OrderId::from(id).checked_from_caller()?;
     }
     Ok(order_id)
 }

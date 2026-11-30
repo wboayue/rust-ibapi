@@ -1536,6 +1536,37 @@ fn order_entry_points_reject_request_range_ids() {
     assert_eq!(request_message_count(&message_bus), 0, "nothing reaches the wire");
 }
 
+/// Negative order ids are refused before anything is sent: TWS answers 103 and creates nothing,
+/// and its replies for -1 arrive under the unspecified id, so the call's subscription would never
+/// see them (live 2026-11-30).
+#[test]
+fn order_entry_points_reject_negative_ids() {
+    let (client, message_bus) = create_blocking_test_client();
+    let contract = Contract::stock("AAPL").build();
+    let order = order_builder::market_order(Action::Buy, 100.0);
+    let with_parent = crate::orders::Order {
+        parent_id: -1,
+        ..order.clone()
+    };
+    let rejected = |result: Result<(), Error>, what: &str| {
+        assert!(
+            matches!(&result, Err(Error::Validation(ValidationError::InvalidField { field: "OrderId", .. }))),
+            "{what}: {result:?}"
+        )
+    };
+
+    rejected(client.place_order(-1, &contract, &order).map(|_| ()), "place_order");
+    rejected(client.place_order(1, &contract, &with_parent).map(|_| ()), "place_order parent_id");
+    rejected(client.submit_order(-5, &contract, &order), "submit_order");
+    rejected(client.submit_orders([(-5, &contract, &order)]), "submit_orders");
+    rejected(client.cancel_order(-1).map(|_| ()), "cancel_order");
+    rejected(client.order_status_stream(-1).map(|_| ()), "order_status_stream");
+    rejected(client.wait_for_fill(-1, std::time::Duration::ZERO).map(|_| ()), "wait_for_fill");
+    rejected(client.find_order(-1, std::time::Duration::ZERO).map(|_| ()), "find_order");
+
+    assert_eq!(request_message_count(&message_bus), 0, "nothing reaches the wire");
+}
+
 /// A server answer in the request range is refused, and does not raise the
 /// local order-id generator into it (#789).
 #[test]

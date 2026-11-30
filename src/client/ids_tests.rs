@@ -35,6 +35,27 @@ fn order_id_checked_rejects_request_range() {
     );
 }
 
+/// TWS refuses a negative order id with 103, and its replies for `-1` arrive under
+/// `UNSPECIFIED_REQUEST_ID` (live 2026-11-30). `checked` stays range-only: it also guards ids
+/// TWS hands out.
+#[test]
+fn order_id_checked_from_caller_rejects_negative_ids() {
+    for id in [-1, -5, i32::MIN] {
+        let err = OrderId::from(id).checked_from_caller().unwrap_err();
+        assert!(
+            matches!(&err, Error::Validation(crate::builder::ValidationError::InvalidField { field: "OrderId", value, .. }) if *value == id.to_string()),
+            "{id}: {err:?}"
+        );
+    }
+    for id in [0, 1, REQUEST_ID_FLOOR - 1] {
+        assert_eq!(OrderId::from(id).checked_from_caller().unwrap().value(), id);
+    }
+    assert!(matches!(
+        OrderId::from(REQUEST_ID_FLOOR).checked_from_caller(),
+        Err(Error::OrderIdInRequestRange { .. })
+    ));
+}
+
 #[test]
 fn display_is_the_raw_value() {
     assert_eq!(OrderId::from(42).to_string(), "42");

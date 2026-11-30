@@ -42,7 +42,7 @@ impl OrderKey {
     /// crate. Order id `0` is refused: TWS lists completed orders with no API
     /// id under id `0`, so it names no one order.
     pub(crate) fn id(client_id: i32, order_id: OrderId) -> Result<Self, Error> {
-        let order_id = order_id.checked()?;
+        let order_id = order_id.checked_from_caller()?;
         if order_id.value() == 0 {
             return Err(Error::Validation(ValidationError::InvalidField {
                 field: "order_id",

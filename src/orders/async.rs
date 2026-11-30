@@ -167,7 +167,7 @@ impl Client {
     ///
     /// # Errors
     /// - [`Error::OrderIdInRequestRange`] if `order_id`, or a `parent_id` or preset attached-order id on `order`, is at or above 1,500,000,000 (reserved for request ids).
-    /// - [`Error::Validation`], with nothing sent, for order id 0 (TWS rejects it with 10149) or an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
+    /// - [`Error::Validation`], with nothing sent, for order id 0 or a negative id, here or as a `parent_id` or preset attached-order id (TWS rejects them with 10149 and 103), or an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
     ///
     /// # Examples
     ///
@@ -225,7 +225,7 @@ impl Client {
     /// Every order is checked and encoded before the first is sent. Nothing is sent when one of
     /// these fails, for any order:
     /// - [`Error::Validation`] for an id repeated within the batch, preset attached-order ids
-    ///   included (TWS would silently apply the later order as a modify of the earlier one), order id 0 (TWS rejects it with 10149), or
+    ///   included (TWS would silently apply the later order as a modify of the earlier one), order id 0 or a negative id (TWS rejects them with 10149 and 103), or
     ///   an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
     /// - [`Error::OrderIdInRequestRange`] if an id, or a `parent_id` or preset attached-order id
     ///   on an order, is at or above 1,500,000,000 (reserved for request ids).
@@ -377,7 +377,7 @@ impl Client {
     ///
     /// # Errors
     /// - [`Error::OrderIdInRequestRange`] if `order_id`, or a `parent_id` or preset attached-order id on `order`, is at or above 1,500,000,000 (reserved for request ids).
-    /// - [`Error::Validation`], with nothing sent, for order id 0 (TWS rejects it with 10149) or an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
+    /// - [`Error::Validation`], with nothing sent, for order id 0 or a negative id, here or as a `parent_id` or preset attached-order id (TWS rejects them with 10149 and 103), or an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
     ///
     /// # Examples
     ///
@@ -433,7 +433,8 @@ impl Client {
     /// * `order_id` - ID of the [`crate::orders::Order`] to cancel.
     ///
     /// # Errors
-    /// [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000 (reserved for request ids).
+    /// [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000 (reserved for request ids);
+    /// [`Error::Validation`] if it is negative, which TWS refuses. Nothing is sent for either.
     ///
     /// # Examples
     ///
@@ -477,6 +478,7 @@ impl Client {
     ///
     /// # Errors
     /// - [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000 (reserved for request ids).
+    /// - [`Error::Validation`], with nothing sent, if `order_id` is negative, which TWS refuses.
     /// - [`Error::Validation`], with nothing sent, for an [`OrderCancel::ext_operator`] TWS would leave unanswered.
     ///
     /// # Examples
@@ -506,7 +508,7 @@ impl Client {
     /// }
     /// ```
     pub async fn cancel_order_with(&self, order_id: impl Into<OrderId>, order_cancel: &OrderCancel) -> Result<Subscription<CancelOrder>, Error> {
-        let order_id = order_id.into().checked()?;
+        let order_id = order_id.into().checked_from_caller()?;
         verify::verify_order_cancel(order_cancel)?;
         let request = encoders::encode_cancel_order(order_id.value(), order_cancel)?;
         let internal_subscription = self.send_order(order_id, request).await?;
@@ -819,7 +821,8 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000 (reserved for request ids).
+    /// [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000 (reserved for request ids);
+    /// [`Error::Validation`] if it is negative, which TWS refuses. Nothing is sent for either.
     ///
     /// # Examples
     ///
@@ -846,7 +849,10 @@ impl Client {
     /// }
     /// ```
     pub async fn order_status_stream(&self, order_id: impl Into<OrderId>) -> Result<Subscription<OrderStatus>, Error> {
-        let internal_subscription = self.message_bus.create_order_status_subscription(order_id.into().checked()?).await?;
+        let internal_subscription = self
+            .message_bus
+            .create_order_status_subscription(order_id.into().checked_from_caller()?)
+            .await?;
         Ok(Subscription::new_from_internal_simple(
             internal_subscription,
             self.message_bus.clone(),
@@ -883,6 +889,7 @@ impl Client {
     ///
     /// # Errors
     ///
+    /// [`Error::Validation`] if `order_id` is negative, which TWS refuses, with nothing sent;
     /// [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000
     /// (reserved for request ids), [`Error::Reconnecting`] if the connection is down,
     /// [`Error::ConnectionReset`] if it drops during the wait, [`Error::Shutdown`] if the
@@ -1021,7 +1028,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// [`Error::Validation`] if `order_id` is `0`, with nothing sent;
+    /// [`Error::Validation`] if `order_id` is `0` or negative, with nothing sent;
     /// [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000
     /// (reserved for request ids), [`Error::Timeout`] if a reply does not end
     /// in time, [`Error::Reconnecting`] if the send is refused while reconnecting,

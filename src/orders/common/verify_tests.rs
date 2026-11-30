@@ -171,6 +171,46 @@ fn verify_order_ids_rejects_order_id_zero() {
     );
 }
 
+/// A negative id draws 103 from TWS and creates nothing (live 2026-11-30), whether it is the
+/// order's own id or one the order carries.
+#[test]
+fn verify_order_ids_rejects_negative_ids() {
+    let cases = [
+        ("own id", -5, Order::default()),
+        (
+            "parent_id",
+            1,
+            Order {
+                parent_id: -5,
+                ..Order::default()
+            },
+        ),
+        (
+            "preset_stop_loss_order_id",
+            1,
+            Order {
+                preset_stop_loss_order_id: Some(-5),
+                ..Order::default()
+            },
+        ),
+        (
+            "preset_profit_taker_order_id",
+            1,
+            Order {
+                preset_profit_taker_order_id: Some(-5),
+                ..Order::default()
+            },
+        ),
+    ];
+    for (label, order_id, order) in cases {
+        let result = verify_order_ids(OrderId::from(order_id), &order);
+        assert!(
+            matches!(&result, Err(Error::Validation(ValidationError::InvalidField { field: "OrderId", value, .. })) if value == "-5"),
+            "{label}: {result:?}"
+        );
+    }
+}
+
 #[test]
 fn number_oca_orders_numbers_and_groups_every_order() {
     let elsewhere = Order {

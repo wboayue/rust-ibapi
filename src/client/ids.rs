@@ -59,7 +59,8 @@ impl fmt::Display for RequestId {
 ///
 /// Converts from any `i32`. Order ids must stay below 1,500,000,000, the
 /// range reserved for request ids: the order methods return
-/// [`Error::OrderIdInRequestRange`] for one at or above it.
+/// [`Error::OrderIdInRequestRange`] for one at or above it, and
+/// [`Error::Validation`] for a negative one, which TWS refuses.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct OrderId(pub i32);
@@ -91,6 +92,28 @@ impl OrderId {
             Ok(self)
         }
     }
+
+    /// [`checked`](Self::checked) for an id a caller passed in, which also refuses a negative
+    /// one with [`invalid_order_id`]. TWS answers an order under a negative id with 103
+    /// "Duplicate order id" and creates nothing, and its replies for `-1` come back under
+    /// [`UNSPECIFIED_REQUEST_ID`], so they never reach the order's subscription (live
+    /// 2026-11-30, `docs/wire-facts/orders.md`). Ids TWS hands out go through `checked` alone.
+    pub(crate) fn checked_from_caller(self) -> Result<Self, Error> {
+        if self.0 < 0 {
+            return Err(invalid_order_id(self.0, "TWS rejects negative order ids"));
+        }
+        self.checked()
+    }
+}
+
+/// [`Error::Validation`] with [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField)
+/// on `OrderId`: a caller's order id TWS would refuse or misapply.
+pub(crate) fn invalid_order_id(order_id: i32, reason: &str) -> Error {
+    Error::Validation(crate::builder::ValidationError::InvalidField {
+        field: "OrderId",
+        value: order_id.to_string(),
+        reason: reason.into(),
+    })
 }
 
 impl fmt::Display for OrderId {

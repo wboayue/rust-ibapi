@@ -8,9 +8,9 @@ triggers:
   - adding a request that allocates a request id
   - routing an inbound frame or error by its id
   - adding an Order field that carries another order's id
-symbols: [REQUEST_ID_FLOOR, RequestId, OrderId, WireId, WireId::classify, OrderId::checked, verify_and_reserve_order_ids, prepare_place_order, prepare_place_orders, carried_order_ids, Client::mint_request_id]
+symbols: [REQUEST_ID_FLOOR, RequestId, OrderId, WireId, WireId::classify, OrderId::checked, OrderId::checked_from_caller, verify_and_reserve_order_ids, prepare_place_order, prepare_place_orders, carried_order_ids, Client::mint_request_id]
 related: [proto-aware-accessors, id-parameters]
-precedents: ["#789", "#1069", "#1231", "#1335", "#1391"]
+precedents: ["#789", "#1069", "#1231", "#1335", "#1391", "#1392"]
 ---
 
 An error frame carries one integer for both requests and orders, so the two id domains must
@@ -31,9 +31,12 @@ are crate-minted only; callers read a live request's id from `Subscription::requ
 the order carries (`parent_id`, the preset attached-order ids, since TWS routes frames for those
 orders by them); the reserve moves the order-id generator past them
 so a client-allocated id never repeats one already sent. A bare id (`cancel_order`) takes
-`order_id.into().checked()?`. Both return `Error::OrderIdInRequestRange` for an id in the request range.
-The place-order checks also return `Error::Validation` for order id 0, which TWS rejects with
-10149, and `prepare_place_orders` returns it for an id repeated in the batch, preset ids
+`order_id.into().checked_from_caller()?`, as do the place-order checks for every id. It returns
+`Error::OrderIdInRequestRange` for an id in the request range and `Error::Validation` for a
+negative id: TWS refuses those with 103, and its replies for -1 arrive under
+`UNSPECIFIED_REQUEST_ID`, so they would never route back. `checked()` alone is for ids TWS hands
+out (`nextValidId`). The place-order checks also return `Error::Validation` for order id 0, which
+TWS rejects with 10149, and `prepare_place_orders` returns it for an id repeated in the batch, preset ids
 included, before reserving anything: TWS would apply the repeat as a silent modify. Check where the id
 enters the crate, never at `OrderId` construction. An `Order` field naming another order's id
 belongs in `carried_order_ids`, which checking and reserving both read.
@@ -75,3 +78,6 @@ only on user demand. The general form, for every id newtype, is [id parameters](
   before any of it is sent.
 - #1391 — made the batch entry point public (`submit_orders`), and added two Validation checks a
   live probe motivated: order id 0 on every place path, and a repeated id within a batch.
+- #1392 — a probe found TWS refuses negative order ids (103) and sends its replies for -1 under the
+  "no id" value, so a `cancel_order(-1)` subscription waited forever. Caller ids now go through
+  `checked_from_caller`, which refuses negatives; `checked` stays range-only for TWS-issued ids.
