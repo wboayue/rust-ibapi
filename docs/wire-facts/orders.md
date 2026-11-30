@@ -948,6 +948,7 @@ not by itself mean that: some codes in the 2026-11-30 run below left an order TW
 | 110 | AAPL BUY 1 LMT 1.001; EUR.USD BUY 20000 LMT 0.900001 | "The price does not conform to the minimum price variation for this contract." |
 | 103 | an id re-sent after a 110 for it; an id below the highest this client had used | "Duplicate order id: 1" |
 | 10244 | AAPL `cash_qty` 100 on LMT BUY, LMT SELL, STP BUY, MKT BUY and MKT SELL | "Cash Quantity cannot be used for this order" |
+| 10149 | order id 0 (paper Gateway, server 226, 2026-11-30; see [Linked orders, a repeated id, and order id 0](#linked-orders-a-repeated-id-and-order-id-0)) | "Invalid order id: 0" |
 | 10317 | EUR.USD MKT BUY `cash_qty` 0.229 | "The Cash Quantity size of 0.229 does not conform to minimum variation of 0.01 for this contract" |
 
 - Sequence for 110 (client 9602): 23:12:51.165 place sent; 23:12:51.335 notice 110 on both
@@ -1469,6 +1470,32 @@ requests returned 80 `Shortable` ticks (tick type 46).*
   "Warning:" line, 10349, or 161 came in any case.
 - **Not probed:** how a hold ends (none did in 90 s); a `Shortable` value of 1 or 1.5 (none among
   the 80 ticks); a market order above `ShortableShares`.
+
+### Linked orders, a repeated id, and order id 0
+
+*Live 2026-11-30 10:32 ET (RTH), paper Gateway, server 226; client 7311 sent AAPL orders one by
+one with `submit_order` and cancelled every order afterwards. The held-parent rows are from
+paper TWS, server 223, 2026-11-23 off-hours (#1272).*
+
+- A chain sent in order (parent BUY LMT 1.00 held, child SELL LMT 1000 held, child SELL STP 0.50
+  with `transmit` true, both children with `parent_id` set to the parent) was released whole by
+  the last child, 0.3 s after it was sent. The parent went PreSubmitted → Submitted, and the
+  children went PreSubmitted with `why_held` "child" and "child,trigger".
+- Cancelling the working parent cancelled both children: Cancelled plus 202 with an empty
+  reason for each, 70 ms after the parent's. A later cancel of a child drew 10148 (state
+  Cancelled).
+- TWS (#1272): cancelling a held parent left its held child in place. Cancelling that child by
+  its own id drew 202 ("discarded"), then 161. Re-sending a held parent with `transmit` true
+  released its held child.
+- The same id sent twice in a row, first held (BUY 1 LMT 1.00), then with `transmit` true
+  (BUY 2 LMT 1.01), drew no error. TWS kept one order (one perm id), modified to quantity 2 and
+  limit 1.01, and released it. So a repeated id in a batch silently overwrites the earlier order.
+- Order id 0 drew 10149 "Invalid order id: 0" 76 ms after `placeOrder`, with no OpenOrder or
+  OrderStatus. `submit_order` had returned `Ok(())`. A cancel of id 0 drew 10147 (not found), so
+  TWS created no order. `reqIds` afterwards returned 5, the same as without the id-0 send.
+- **Not probed:** id 0 on TWS; a negative id; a child sent before its parent; a repeated id
+  where the earlier order was already transmitted (a modify of a working order, see
+  [Order ids are per client id](#order-ids-are-per-client-id)).
 
 ### 161 after a discard, and a cancel while one is in flight
 

@@ -12,7 +12,7 @@ triggers:
   - triaging open PRs by where their code belongs
 symbols: [Quote, account_summary_snapshots, resubscribing, between, Notice]
 related: [review-claims, restrict-after-callers, narrow-reexports, param-budget]
-precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1385"]
+precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1272", "#1385"]
 ---
 
 A public item belongs in `ibapi` when at least one holds:
@@ -81,5 +81,10 @@ for the wire facts it rests on.
   observed. In under condition 1 (it needs the reconnect signal). The line runs through its
   extensions: reopening on a notice a probe recorded stays in, but timers and waits layered on
   it are policy and need a caller-settable knob or a companion crate.
+- #1272 (`scope:borderline`) — `submit_linked_orders` set `transmit` on the last order only, a
+  policy that strands every order but the last when the batch is not one chain. Thinned to a
+  public `submit_orders` that sends each order as built: the all-checked-before-sending preflight
+  needs crate-private checks and id reservation (condition 1), and the crate's OCA and bracket
+  submits call it (condition 2). The policy part became a sentence of rustdoc (#1391).
 - #1385 (open, tagged `scope:application`) — `OrderEvidence` has no in-crate caller and no
   named consumer. Update this line with how it ends.
