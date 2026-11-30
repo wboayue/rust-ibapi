@@ -953,7 +953,7 @@ impl Client {
     /// }
     /// ```
     pub fn find_order(&self, order_id: impl Into<OrderId>, within: Duration) -> Result<OrderLookup, Error> {
-        let key = OrderKey::id(self.client_id(), order_id.into())?;
+        let key = OrderKey::id(self.client_id(), order_id)?;
         let reply_wait = self.one_shot_timeout().unwrap_or(ONE_SHOT_TIMEOUT);
         self.look_up_order(key, within, || Some(reply_wait))
     }
