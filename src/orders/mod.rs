@@ -1264,14 +1264,73 @@ pub struct SoftDollarTier {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OrderData {
-    /// The order's unique id
-    pub order_id: i32,
     /// The order's Contract.
     pub contract: Contract,
-    /// The currently active order
+    /// The order. Its `order_id` is per API client: pair it with `order.client_id` to
+    /// identify an order across clients.
     pub order: Order,
     /// The order's OrderState
     pub order_state: OrderState,
+}
+
+/// A completed (terminal-state) order, as [`completed_orders`](crate::Client::completed_orders)
+/// returns it.
+///
+/// It has the fields of an [`OrderData`], but TWS fills them differently, so it is its own
+/// type. `order.total_quantity` is the quantity left unfilled, not the size ordered: `0` once
+/// filled. The size ordered is `total_quantity + filled_quantity`. `order.order_id` can be
+/// `0`; `order.perm_id` identifies the order.
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CompletedOrder {
+    /// The order's Contract.
+    pub contract: Contract,
+    /// The order. Its `total_quantity` is the quantity left unfilled.
+    pub order: Order,
+    /// The order's final OrderState.
+    pub order_state: OrderState,
+}
+
+impl CompletedOrder {
+    /// The order's [`OrderStatus`], with `filled` and `remaining` set from the record.
+    ///
+    /// `remaining` is `order.total_quantity` as is: `0` once filled, `400` for a 1000-share
+    /// order cancelled after 600 filled. The record has no fill prices, so
+    /// `average_fill_price` and `last_fill_price` are `None`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{CompletedOrder, Order, OrderState, OrderStatusKind};
+    ///
+    /// // 1000 shares ordered, cancelled after 600 filled.
+    /// let completed = CompletedOrder {
+    ///     order: Order { total_quantity: 400.0, filled_quantity: 600.0, ..Default::default() },
+    ///     order_state: OrderState { status: OrderStatusKind::Cancelled, ..Default::default() },
+    ///     ..Default::default()
+    /// };
+    ///
+    /// let status = completed.status();
+    /// assert_eq!(status.status, OrderStatusKind::Cancelled);
+    /// assert_eq!((status.filled, status.remaining), (600.0, 400.0));
+    /// assert_eq!(status.filled + status.remaining, 1000.0);
+    /// ```
+    pub fn status(&self) -> OrderStatus {
+        let order = &self.order;
+        OrderStatus {
+            order_id: order.order_id,
+            status: self.order_state.status.clone(),
+            filled: order.filled_quantity,
+            remaining: order.total_quantity,
+            average_fill_price: None,
+            perm_id: order.perm_id,
+            parent_id: order.parent_id,
+            last_fill_price: None,
+            client_id: order.client_id,
+            why_held: String::new(),
+            market_cap_price: None,
+        }
+    }
 }
 
 /// Provides an active order's current state.
@@ -1762,10 +1821,12 @@ pub enum CancelOrder {
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum Orders {
-    /// Detailed order data.
+    /// An open order.
     OrderData(OrderData),
     /// Order status update.
     OrderStatus(OrderStatus),
+    /// A completed order, from [`completed_orders`](crate::Client::completed_orders).
+    CompletedOrder(CompletedOrder),
 }
 
 /// Which completed orders [`completed_orders`](crate::Client::completed_orders) returns.
@@ -1979,4 +2040,5 @@ mod sync;
 mod r#async;
 
 #[cfg(test)]
+#[path = "mod_tests.rs"]
 mod tests;

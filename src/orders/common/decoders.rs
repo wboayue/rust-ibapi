@@ -6,7 +6,7 @@ use crate::orders::{
     OrderAllocation, OrderComboLeg, OrderCondition, OrderOpenClose, OrderOrigin, OrderState, OrderType, ReferencePriceType, Rule80A, ShortSaleSlot,
     TimeInForce, VolatilityType, WhatIfType,
 };
-use crate::orders::{CommissionAndFeesReport, ExecutionData, OrderBound, OrderData, OrderStatus};
+use crate::orders::{CommissionAndFeesReport, CompletedOrder, ExecutionData, OrderBound, OrderData, OrderStatus};
 use crate::proto;
 use crate::proto::decoders::{
     decode_soft_dollar_tier, optional_f64, parse_decimal_or_zero, parse_optional, parse_optional_decimal, parse_required, required, required_decimal,
@@ -52,7 +52,7 @@ pub(crate) fn decode_commission_and_fees_report(message: &ResponseMessage) -> Re
     decode_commission_and_fees_report_proto(message.proto()?)
 }
 
-pub(crate) fn decode_completed_order(message: &ResponseMessage) -> Result<OrderData, Error> {
+pub(crate) fn decode_completed_order(message: &ResponseMessage) -> Result<CompletedOrder, Error> {
     decode_completed_order_proto(message.proto()?)
 }
 
@@ -60,10 +60,12 @@ pub(crate) fn decode_completed_order(message: &ResponseMessage) -> Result<OrderD
 
 pub(crate) fn decode_open_order_proto(p: crate::proto::OpenOrder) -> Result<OrderData, Error> {
     let contract_proto = required(p.contract.as_ref(), "contract", "OpenOrder")?;
-    let mut order = decode_order(required(p.order.as_ref(), "order", "OpenOrder")?)?;
+    let order_proto = required(p.order.as_ref(), "order", "OpenOrder")?;
+    // OpenOrder also carries the id at the top level; the order's own id wins, as in the
+    // reference client.
+    let mut order = decode_order(order_proto, p.order_id)?;
     order.order_combo_legs = decode_order_combo_legs(contract_proto);
     Ok(OrderData {
-        order_id: p.order_id.unwrap_or_default(),
         contract: crate::proto::decoders::decode_contract(contract_proto)?,
         order,
         order_state: decode_order_state(required(p.order_state.as_ref(), "order_state", "OpenOrder")?)?,
@@ -94,17 +96,14 @@ pub(crate) fn decode_execution_data_proto(p: crate::proto::ExecutionDetails) -> 
     })
 }
 
-pub(crate) fn decode_completed_order_proto(p: crate::proto::CompletedOrder) -> Result<OrderData, Error> {
+pub(crate) fn decode_completed_order_proto(p: crate::proto::CompletedOrder) -> Result<CompletedOrder, Error> {
     let contract_proto = required(p.contract.as_ref(), "contract", "CompletedOrder")?;
     let contract = crate::proto::decoders::decode_contract(contract_proto)?;
-    let mut order = decode_order(required(p.order.as_ref(), "order", "CompletedOrder")?)?;
+    let mut order = decode_order(required(p.order.as_ref(), "order", "CompletedOrder")?, None)?;
     order.order_combo_legs = decode_order_combo_legs(contract_proto);
     let order_state = decode_order_state(required(p.order_state.as_ref(), "order_state", "CompletedOrder")?)?;
 
-    Ok(OrderData {
-        // Completed orders carry no live order_id; preserve the legacy text-decoder
-        // sentinel so v2 → v3 consumers see the same value.
-        order_id: -1,
+    Ok(CompletedOrder {
         contract,
         order,
         order_state,
@@ -157,14 +156,15 @@ fn decode_delta_neutral_hedge(proto: &proto::Order) -> Result<Option<DeltaNeutra
     }))
 }
 
-pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
+/// `fallback_id` is the order id when `proto` carries none; neither decodes as `0`.
+pub(crate) fn decode_order(proto: &proto::Order, fallback_id: Option<i32>) -> Result<Order, Error> {
     let mut order = Order {
         delta_neutral: decode_delta_neutral_hedge(proto)?,
         ..Order::default()
     };
 
     order.client_id = proto.client_id.unwrap_or_default();
-    order.order_id = proto.order_id.unwrap_or_default();
+    order.order_id = proto.order_id.or(fallback_id).unwrap_or_default();
     order.perm_id = proto.perm_id.unwrap_or_default();
     order.parent_id = proto.parent_id.unwrap_or_default();
 

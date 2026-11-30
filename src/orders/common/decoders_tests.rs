@@ -35,7 +35,6 @@ fn decode_open_order_proto_works() {
     };
 
     let result = decode_open_order_proto(proto_msg).unwrap();
-    assert_eq!(result.order_id, 42);
     assert_eq!(result.contract.contract_id, 265598);
     assert_eq!(result.contract.symbol.to_string(), "AAPL");
     assert_eq!(result.order.order_id, 42);
@@ -44,6 +43,24 @@ fn decode_open_order_proto_works() {
     assert_eq!(result.order.order_type, Some(OrderType::Limit));
     assert_eq!(result.order.limit_price, Some(150.0));
     assert_eq!(result.order_state.status, OrderStatusKind::Submitted);
+}
+
+/// `OpenOrder` carries the id twice, at the top level and on the order: the order's own
+/// id wins, and the top-level id fills it when the order leaves it out.
+#[test]
+fn decode_open_order_id_prefers_order_then_top_level() {
+    for (label, top_level, on_order, expected) in [
+        ("both", Some(7), Some(13), 13),
+        ("top level only", Some(7), None, 7),
+        ("order only", None, Some(13), 13),
+        ("neither", None, None, 0),
+    ] {
+        let mut proto_msg = crate::testdata::builders::orders::open_order().to_proto();
+        proto_msg.order_id = top_level;
+        proto_msg.order.as_mut().unwrap().order_id = on_order;
+        let result = decode_open_order_proto(proto_msg).unwrap();
+        assert_eq!(result.order.order_id, expected, "{label}");
+    }
 }
 
 /// TWS leaves `refFuturesConId` out of a stock order's frame (live, server 226); absent
@@ -215,8 +232,6 @@ fn decode_completed_order_proto_works() {
     };
 
     let result = decode_completed_order_proto(proto_msg).unwrap();
-    // Completed orders always report `order_id = -1` (legacy text-decoder sentinel).
-    assert_eq!(result.order_id, -1);
     assert_eq!(result.order.order_id, 200);
     assert_eq!(result.contract.contract_id, 265598);
     assert_eq!(result.contract.symbol, Symbol::from("AAPL"));
@@ -244,7 +259,7 @@ fn decode_open_order_proto_via_builder() {
         .to_proto();
 
     let result = super::decode_open_order_proto(p).unwrap();
-    assert_eq!(result.order_id, 42);
+    assert_eq!(result.order.order_id, 42);
     assert_eq!(result.contract.contract_id, 265598);
     assert_eq!(result.contract.symbol, Symbol::from("AAPL"));
     assert_eq!(result.order.action, Action::Buy);
@@ -672,7 +687,7 @@ fn proto_order() -> proto::Order {
 
 #[test]
 fn decode_order_absent_short_sale_slots_are_none() {
-    let order = decode_order(&proto_order()).unwrap();
+    let order = decode_order(&proto_order(), None).unwrap();
     assert_eq!(order.short_sale_slot, ShortSaleSlot::None);
     assert_eq!(order.delta_neutral, None);
 }
@@ -683,13 +698,13 @@ fn decode_order_maps_hedge_max_size() {
         hedge_max_size: Some(500),
         ..proto_order()
     };
-    let order = decode_order(&proto_order).unwrap();
+    let order = decode_order(&proto_order, None).unwrap();
     assert_eq!(order.hedge_max_size, Some(500));
 }
 
 #[test]
 fn decode_order_hedge_max_size_absent_is_none() {
-    let order = decode_order(&proto_order()).unwrap();
+    let order = decode_order(&proto_order(), None).unwrap();
     assert!(order.hedge_max_size.is_none());
 }
 
@@ -701,7 +716,7 @@ fn decode_order_keeps_the_up_to_mid_sentinel() {
         compete_against_best_offset: Some(f64::INFINITY),
         ..proto_order()
     };
-    let order = decode_order(&proto_order).unwrap();
+    let order = decode_order(&proto_order, None).unwrap();
     assert_eq!(order.compete_against_best_offset, Some(f64::INFINITY));
 }
 
@@ -713,13 +728,13 @@ fn decode_order_maps_deactivate() {
         deactivate: Some(true),
         ..proto_order()
     };
-    let order = decode_order(&proto_order).unwrap();
+    let order = decode_order(&proto_order, None).unwrap();
     assert!(order.deactivate);
 }
 
 #[test]
 fn decode_order_deactivate_absent_is_false() {
-    let order = decode_order(&proto_order()).unwrap();
+    let order = decode_order(&proto_order(), None).unwrap();
     assert!(!order.deactivate);
 }
 
@@ -735,7 +750,7 @@ fn decode_order_maps_additional_params() {
         what_if_type: Some(1),
         ..proto_order()
     };
-    let order = decode_order(&proto_order).unwrap();
+    let order = decode_order(&proto_order, None).unwrap();
     assert!(order.post_only);
     assert!(order.allow_pre_open);
     assert!(order.ignore_open_auction);
@@ -745,7 +760,7 @@ fn decode_order_maps_additional_params() {
 
 #[test]
 fn decode_order_additional_params_absent_are_unset() {
-    let order = decode_order(&proto_order()).unwrap();
+    let order = decode_order(&proto_order(), None).unwrap();
     assert!(!order.post_only);
     assert!(!order.allow_pre_open);
     assert!(!order.ignore_open_auction);
@@ -759,7 +774,7 @@ fn decode_order_seek_price_improvement_zero_is_false() {
         seek_price_improvement: Some(0),
         ..proto_order()
     };
-    let order = decode_order(&proto_order).unwrap();
+    let order = decode_order(&proto_order, None).unwrap();
     assert_eq!(order.seek_price_improvement, Some(false));
 }
 
@@ -775,7 +790,7 @@ fn decode_order_tri_state_flags() {
             use_price_mgmt_algo: wire,
             ..proto_order()
         };
-        let order = decode_order(&proto_order).unwrap();
+        let order = decode_order(&proto_order, None).unwrap();
         assert_eq!(order.route_marketable_to_bbo, expected, "route_marketable_to_bbo {wire:?}");
         assert_eq!(order.use_price_mgmt_algo, expected, "use_price_mgmt_algo {wire:?}");
     }
@@ -789,13 +804,13 @@ fn decode_order_maps_conditions_include_overnight() {
         conditions_include_overnight: Some(true),
         ..proto_order()
     };
-    let order = decode_order(&proto_order).unwrap();
+    let order = decode_order(&proto_order, None).unwrap();
     assert!(order.conditions_include_overnight);
 }
 
 #[test]
 fn decode_order_conditions_include_overnight_absent_is_false() {
-    let order = decode_order(&proto_order()).unwrap();
+    let order = decode_order(&proto_order(), None).unwrap();
     assert!(!order.conditions_include_overnight);
 }
 
@@ -810,7 +825,7 @@ fn decode_order_preserves_unknown_order_type() {
         ..proto_order()
     };
     assert_eq!(
-        decode_order(&proto_order).unwrap().order_type,
+        decode_order(&proto_order, None).unwrap().order_type,
         Some(OrderType::Unknown("SNAP MID".to_string()))
     );
 }
@@ -827,7 +842,7 @@ fn decode_order_unset_order_type_fields_are_none() {
             delta_neutral_order_type: raw.clone(),
             ..proto_order()
         };
-        let order = decode_order(&proto_order).unwrap();
+        let order = decode_order(&proto_order, None).unwrap();
         assert_eq!(
             (&order.order_type, &order.adjusted_order_type, &order.delta_neutral),
             (&None, &None, &None),
@@ -850,7 +865,7 @@ fn decode_order_adjusted_and_delta_neutral_order_types() {
         delta_neutral_order_type: Some("LMT".to_string()),
         ..proto_order()
     };
-    let order = decode_order(&proto_order).unwrap();
+    let order = decode_order(&proto_order, None).unwrap();
     assert_eq!(order.adjusted_order_type, Some(OrderType::TrailingStop));
     assert_eq!(order.delta_neutral.as_ref().map(|h| &h.order_type), Some(&OrderType::Limit));
     let encoded = crate::orders::common::encoders::encode_order(&order);
@@ -868,7 +883,7 @@ fn decode_order_preserves_unknown_tif() {
         tif: Some("GTZ".to_string()),
         ..proto_order()
     };
-    assert_eq!(decode_order(&proto_order).unwrap().tif, TimeInForce::Unknown("GTZ".to_string()));
+    assert_eq!(decode_order(&proto_order, None).unwrap().tif, TimeInForce::Unknown("GTZ".to_string()));
 }
 
 #[test]
@@ -877,20 +892,20 @@ fn decode_order_maps_known_tif() {
         tif: Some("GTX".to_string()),
         ..proto_order()
     };
-    assert_eq!(decode_order(&proto_order).unwrap().tif, TimeInForce::GoodTillCrossing);
+    assert_eq!(decode_order(&proto_order, None).unwrap().tif, TimeInForce::GoodTillCrossing);
 }
 
 #[test]
 fn decode_order_tif_absent_or_empty_is_day() {
     // Upstream omits an empty Tif rather than sending one, so neither form is
     // an unknown value to preserve (unlike action, which is required).
-    assert_eq!(decode_order(&proto_order()).unwrap().tif, TimeInForce::Day);
+    assert_eq!(decode_order(&proto_order(), None).unwrap().tif, TimeInForce::Day);
 
     let empty_tif = proto::Order {
         tif: Some(String::new()),
         ..proto_order()
     };
-    assert_eq!(decode_order(&empty_tif).unwrap().tif, TimeInForce::Day);
+    assert_eq!(decode_order(&empty_tif, None).unwrap().tif, TimeInForce::Day);
 }
 
 // === decimal wire fields are routed through parse_optional_decimal (issue #716) ===
@@ -901,7 +916,7 @@ fn decode_order_rejects_malformed_total_quantity() {
         total_quantity: Some("abc".into()),
         ..proto_order()
     };
-    assert_decimal_parse_error(decode_order(&proto_order), "abc");
+    assert_decimal_parse_error(decode_order(&proto_order, None), "abc");
 }
 
 #[test]
@@ -910,7 +925,7 @@ fn decode_order_preserves_fractional_total_quantity() {
         total_quantity: Some("0.5".into()),
         ..proto_order()
     };
-    assert_eq!(decode_order(&proto_order).unwrap().total_quantity, 0.5);
+    assert_eq!(decode_order(&proto_order, None).unwrap().total_quantity, 0.5);
 }
 
 // === decode_order enum fields go through parse_required / parse_optional ===
@@ -930,7 +945,7 @@ fn decode_order_rejects_missing_or_empty_action() {
         },
     ] {
         assert!(
-            matches!(decode_order(&proto_order), Err(Error::Parse { .. })),
+            matches!(decode_order(&proto_order, None), Err(Error::Parse { .. })),
             "expected Error::Parse for {proto_order:?}"
         );
     }
@@ -944,7 +959,7 @@ fn decode_order_rejects_unknown_action() {
         action: Some("NOTASIDE".into()),
         ..proto_order()
     };
-    assert!(matches!(decode_order(&proto_order), Err(Error::Parse { .. })));
+    assert!(matches!(decode_order(&proto_order, None), Err(Error::Parse { .. })));
 }
 
 #[test]
@@ -959,7 +974,7 @@ fn decode_order_preserves_unknown_string_codes() {
         delta_neutral_open_close: Some("Y".into()),
         ..proto_order()
     };
-    let order = decode_order(&proto_order).unwrap();
+    let order = decode_order(&proto_order, None).unwrap();
     assert_eq!(order.rule_80_a, Some(Rule80A::Unknown("Z".into())));
     assert_eq!(order.open_close, Some(OrderOpenClose::Unknown("X".into())));
     assert_eq!(order.delta_neutral.unwrap().open_close, Some(OrderOpenClose::Unknown("Y".into())));
@@ -974,7 +989,7 @@ fn decode_order_empty_optional_strings_are_none() {
         delta_neutral_open_close: Some(String::new()),
         ..proto_order()
     };
-    let order = decode_order(&proto_order).unwrap();
+    let order = decode_order(&proto_order, None).unwrap();
     assert_eq!(order.rule_80_a, None);
     assert_eq!(order.open_close, None);
     assert_eq!(order.delta_neutral.unwrap().open_close, None);
@@ -982,7 +997,7 @@ fn decode_order_empty_optional_strings_are_none() {
 
 #[test]
 fn decode_order_open_close_fields() {
-    let absent = decode_order(&proto_order()).unwrap();
+    let absent = decode_order(&proto_order(), None).unwrap();
     assert_eq!(absent.open_close, None);
     assert_eq!(absent.delta_neutral, None);
 
@@ -992,7 +1007,7 @@ fn decode_order_open_close_fields() {
         delta_neutral_open_close: Some("C".into()),
         ..proto_order()
     };
-    let order = decode_order(&proto_order).unwrap();
+    let order = decode_order(&proto_order, None).unwrap();
     assert_eq!(order.open_close, Some(OrderOpenClose::Open));
     assert_eq!(order.delta_neutral.unwrap().open_close, Some(OrderOpenClose::Close));
 }
@@ -1012,7 +1027,7 @@ fn decode_order_delta_neutral_hedge_round_trips() {
         delta_neutral_designated_location: Some("XYZ".into()),
         ..proto_order()
     };
-    let order = decode_order(&proto_order).unwrap();
+    let order = decode_order(&proto_order, None).unwrap();
     assert_eq!(
         order.delta_neutral,
         Some(DeltaNeutralHedge {
@@ -1053,7 +1068,7 @@ fn decode_order_ignores_hedge_fields_without_hedge_type() {
         delta_neutral_short_sale_slot: Some(1),
         ..proto_order()
     };
-    let order = decode_order(&proto_order).unwrap();
+    let order = decode_order(&proto_order, None).unwrap();
     assert_eq!(order.delta_neutral, None);
     assert!(!order.is_delta_neutral());
 }
@@ -1071,7 +1086,7 @@ fn decode_order_adjustable_trailing_unit() {
             adjustable_trailing_unit: wire,
             ..proto_order()
         };
-        assert_eq!(decode_order(&proto_order).unwrap().adjustable_trailing_unit, expected, "{wire:?}");
+        assert_eq!(decode_order(&proto_order, None).unwrap().adjustable_trailing_unit, expected, "{wire:?}");
     }
 }
 
@@ -1091,7 +1106,7 @@ fn decode_order_preserves_unknown_integer_codes() {
         adjustable_trailing_unit: Some(1),
         ..proto_order()
     };
-    let order = decode_order(&proto_order).unwrap();
+    let order = decode_order(&proto_order, None).unwrap();
     assert_eq!(order.oca_type, OcaType::Unknown(9));
     assert_eq!(order.adjustable_trailing_unit, AdjustableTrailingUnit::Unknown(1));
     assert_eq!(order.trigger_method, TriggerMethod::Unknown(99));
@@ -1119,7 +1134,7 @@ fn decode_order_condition_preserves_unknown_trigger_method() {
         }],
         ..proto_order()
     };
-    let order = decode_order(&proto_order).unwrap();
+    let order = decode_order(&proto_order, None).unwrap();
     match &order.conditions[..] {
         [OrderCondition::Price(price)] => assert_eq!(price.trigger_method, TriggerMethod::Unknown(99)),
         other => panic!("expected one price condition, got {other:?}"),
@@ -1157,7 +1172,7 @@ fn decode_order_preserves_unknown_condition_type() {
         ],
         ..proto_order()
     };
-    let order = decode_order(&proto_order).unwrap();
+    let order = decode_order(&proto_order, None).unwrap();
     assert_eq!(
         order.conditions,
         vec![
@@ -1191,7 +1206,7 @@ fn decode_order_condition_missing_type_is_parse_error() {
         conditions: vec![proto::OrderCondition::default()],
         ..proto_order()
     };
-    match decode_order(&proto_order).unwrap_err() {
+    match decode_order(&proto_order, None).unwrap_err() {
         Error::Parse { reason: msg, .. } => assert!(msg.contains("OrderCondition type"), "got: {msg}"),
         other => panic!("expected Error::Parse, got {other:?}"),
     }

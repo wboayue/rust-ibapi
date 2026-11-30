@@ -325,11 +325,14 @@ fn encode_unknown_condition_round_trips() {
         volume: Some(1000),
     };
     for wire in [sparse, populated] {
-        let order = decode_order(&proto::Order {
-            action: Some("BUY".into()),
-            conditions: vec![wire.clone()],
-            ..Default::default()
-        })
+        let order = decode_order(
+            &proto::Order {
+                action: Some("BUY".into()),
+                conditions: vec![wire.clone()],
+                ..Default::default()
+            },
+            None,
+        )
         .unwrap();
         assert!(matches!(order.conditions[..], [OrderCondition::Unknown(UnknownCondition { .. })]));
         assert_eq!(encode_condition(&order.conditions[0]), wire);
@@ -343,11 +346,14 @@ fn encode_unknown_condition_absent_conjunction_returns_as_and() {
         r#type: Some(2),
         ..Default::default()
     };
-    let order = decode_order(&proto::Order {
-        action: Some("BUY".into()),
-        conditions: vec![wire.clone()],
-        ..Default::default()
-    })
+    let order = decode_order(
+        &proto::Order {
+            action: Some("BUY".into()),
+            conditions: vec![wire.clone()],
+            ..Default::default()
+        },
+        None,
+    )
     .unwrap();
     let encoded = encode_condition(&order.conditions[0]);
     assert_eq!(encoded.is_conjunction_connection, Some(true));
