@@ -727,11 +727,12 @@ impl Client {
     /// statuses of orders that ended: TWS does not replay what happened while
     /// disconnected, so a working order's stream starts empty until its next
     /// status. If TWS refuses the
-    /// order with an error before any status (e.g. 110, a price off the
-    /// minimum tick), the stream yields that error as [`Error::Notice`] and
-    /// ends; a stream opened later starts with it. A refused cancel or modify
-    /// ([`NoticeCategory::OrderChangeRejection`](crate::NoticeCategory::OrderChangeRejection),
-    /// e.g. 10148 for a cancel of a filled order) neither starts nor ends it. A 1104 naming the order
+    /// order before any status with an order rejection
+    /// ([`Notice::is_order_rejection`](crate::Notice::is_order_rejection), e.g.
+    /// 110, a price off the minimum tick), the stream yields that error as
+    /// [`Error::Notice`] and ends; a stream opened later starts with it. Other
+    /// errors on the order (a refused cancel, or a code `Notice::category`
+    /// leaves at `Error`) do not reach the stream. A 1104 naming the order
     /// (TWS lost its connection to IB and has not created it yet) arrives as
     /// a [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem)
     /// and ends nothing; a stream opened later starts with it, until the
@@ -776,7 +777,9 @@ impl Client {
     /// Returns [`OrderOutcome::Filled`] when the order filled completely,
     /// [`OrderOutcome::Ended`] when it was cancelled or became inactive first,
     /// [`OrderOutcome::Rejected`] with TWS's error when TWS refused the order
-    /// without a status (e.g. 110, a price off the minimum tick),
+    /// with an order rejection
+    /// ([`Notice::is_order_rejection`](crate::Notice::is_order_rejection)) and
+    /// no status (e.g. 110, a price off the minimum tick),
     /// [`OrderOutcome::PendingCreation`] with the 1104 notice when TWS, having
     /// lost its connection to IB, names the order as not created yet, and
     /// [`OrderOutcome::TimedOut`] with the last status seen when time runs
