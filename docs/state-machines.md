@@ -37,7 +37,10 @@ that answers a cancel: what that one notice says about the order. The codes say 
 seem. A 161 follows a cancel that ended the order as well as one that changed nothing, and a 10148
 names the order's state only in its text. What became of the order can need the order's status
 updates too: a Cancelled status ends it, a 161 alone is inconclusive, and a reply to one cancel can
-reach another cancel's subscription. On IB Gateway, read the order lists before treating a 10147
+reach another cancel's subscription. A fill can overtake a cancel, and then no notice may come at
+all: the order's `Filled` status is the answer
+([A fill overtakes a cancel](wire-facts/orders.md#a-fill-overtakes-a-cancel)). The `cancel_order`
+subscription ends there, as it does after the 202 that follows a `Cancelled` status. On IB Gateway, read the order lists before treating a 10147
 as an order never created; a held order is in no list, so an unlisted order may still be held.
 
 This is a classifier, not a machine, so the table has no states: each row is a notice's code and
