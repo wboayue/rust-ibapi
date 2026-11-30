@@ -889,13 +889,15 @@ impl Client {
     ///
     /// Reads this client's [`open_orders`](Self::open_orders): an order they
     /// list with a status that is not [terminal](crate::orders::OrderStatusKind::is_terminal)
-    /// is [`OrderLookup::Working`]. Otherwise reads
+    /// is [`OrderLookup::Working`], including [`ApiPending`](crate::orders::OrderStatusKind::ApiPending)
+    /// and statuses this crate does not recognize. Otherwise reads
     /// [`completed_orders`](Self::completed_orders), which list every client's
     /// orders: a record of this client with this nonzero id is
     /// [`OrderLookup::Finished`]. Ids are unique only per client, so another
     /// client's order with the same id never matches. TWS can list a
-    /// completed order with client id and order id `0`; find such an order
-    /// with [`find_order_by_perm_id`](Self::find_order_by_perm_id).
+    /// completed order with client id and order id `0`, so id `0` names no one
+    /// order and is refused; find such an order with
+    /// [`find_order_by_perm_id`](Self::find_order_by_perm_id).
     ///
     /// A finished order leaves open orders before it reaches completed
     /// orders. Live, an order rejected with error 201 was gone from open
@@ -923,6 +925,7 @@ impl Client {
     ///
     /// # Errors
     ///
+    /// [`Error::Validation`] if `order_id` is `0`, with nothing sent;
     /// [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000
     /// (reserved for request ids), [`Error::Timeout`] if a reply does not end
     /// in time, [`Error::Reconnecting`] if the send is refused while reconnecting,
@@ -948,10 +951,7 @@ impl Client {
     /// }
     /// ```
     pub fn find_order(&self, order_id: impl Into<OrderId>, within: Duration) -> Result<OrderLookup, Error> {
-        let key = OrderKey::Id {
-            client_id: self.client_id(),
-            order_id: order_id.into().checked()?,
-        };
+        let key = OrderKey::id(self.client_id(), order_id.into())?;
         let reply_wait = self.one_shot_timeout().unwrap_or(ONE_SHOT_TIMEOUT);
         self.look_up_order(key, within, || Some(reply_wait))
     }

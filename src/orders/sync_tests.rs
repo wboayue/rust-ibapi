@@ -1764,23 +1764,36 @@ fn find_order_reports_each_outcome() {
 }
 
 #[test]
-fn find_order_with_order_id_zero() {
-    for case in crate::orders::common::test_tables::lookup_cases_with_order_id_zero() {
+fn find_order_by_perm_id_finds_a_record_without_an_api_id() {
+    for case in crate::orders::common::test_tables::lookup_cases_without_an_api_id() {
         let message_bus = Arc::new(MessageBusStub::with_responses_per_request(case.replies));
         let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES).with_client_id(0);
 
-        let result = match case.perm_id {
-            Some(perm_id) => client.find_order_by_perm_id(perm_id, case.within),
-            None => client.find_order(0, case.within),
-        };
+        let result = client.find_order_by_perm_id(case.perm_id.expect("looked up by perm id"), case.within);
 
         case.expected.check(case.name, result);
         assert_eq!(request_message_count(&message_bus), case.requests, "{}", case.name);
         assert_request(&message_bus, 0, &open_orders_request());
-        if case.requests == 2 {
-            assert_request(&message_bus, 1, &completed_orders_request().api_only(false));
-        }
+        assert_request(&message_bus, 1, &completed_orders_request().api_only(false));
     }
+}
+
+/// Order id 0 names no one order (TWS lists records without an API id under
+/// it), so it is refused before anything is sent.
+#[test]
+fn find_order_rejects_order_id_zero() {
+    let (client, message_bus) = create_blocking_test_client();
+
+    let result = client.find_order(0, std::time::Duration::ZERO);
+
+    assert!(
+        matches!(
+            &result,
+            Err(Error::Validation(crate::builder::ValidationError::InvalidField { field: "order_id", value, .. })) if value == "0"
+        ),
+        "{result:?}"
+    );
+    assert_eq!(request_message_count(&message_bus), 0, "nothing reaches the wire");
 }
 
 /// A perm id of 0 or below would match records that carry none, so it is

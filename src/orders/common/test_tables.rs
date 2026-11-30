@@ -544,46 +544,27 @@ pub(crate) fn lookup_cases() -> Vec<LookupCase> {
     ]
 }
 
-pub(crate) fn lookup_cases_with_order_id_zero() -> [LookupCase; 3] {
-    use OrderStatusKind::{Cancelled, Filled, Submitted};
+/// TWS can list a completed order with client id and order id `0`, so
+/// only its perm id finds it.
+pub(crate) fn lookup_cases_without_an_api_id() -> [LookupCase; 1] {
+    use OrderStatusKind::{Cancelled, Filled};
     let completed_rows = vec![
         completed(0, 0, 501, Cancelled, 600.0),
         completed(0, 0, 777, Filled, 1000.0),
         completed_orders_end(),
     ];
-    [
-        LookupCase {
-            name: "zero order id does not match completed orders",
-            replies: vec![vec![open_orders_end()], completed_rows.clone()],
-            perm_id: None,
-            within: Duration::ZERO,
-            expected: LookupExpected::NotFound,
-            requests: 2,
+    [LookupCase {
+        name: "perm id picks the right completed order without an API id",
+        replies: vec![vec![open_orders_end()], completed_rows],
+        perm_id: Some(501),
+        within: Duration::ZERO,
+        expected: LookupExpected::Finished {
+            status: Cancelled,
+            filled: 600.0,
+            remaining: 400.0,
+            client_id: 0,
+            perm_id: 501,
         },
-        LookupCase {
-            name: "perm id picks the right completed order without an API id",
-            replies: vec![vec![open_orders_end()], completed_rows],
-            perm_id: Some(501),
-            within: Duration::ZERO,
-            expected: LookupExpected::Finished {
-                status: Cancelled,
-                filled: 600.0,
-                remaining: 400.0,
-                client_id: 0,
-                perm_id: 501,
-            },
-            requests: 2,
-        },
-        LookupCase {
-            name: "zero order id matches a working order",
-            replies: vec![working(0, 0, 501)],
-            perm_id: None,
-            within: Duration::ZERO,
-            expected: LookupExpected::Working {
-                order_id: 0,
-                status: Submitted,
-            },
-            requests: 1,
-        },
-    ]
+        requests: 2,
+    }]
 }

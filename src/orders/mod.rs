@@ -1791,7 +1791,11 @@ pub enum OrderOutcome {
 #[allow(clippy::large_enum_variant)]
 pub enum OrderLookup {
     /// This client's open orders list the order, with a status that is not
-    /// [terminal](OrderStatusKind::is_terminal). Carries the last open-order
+    /// [terminal](OrderStatusKind::is_terminal): an
+    /// [active](OrderStatusKind::is_active) status,
+    /// [`ApiPending`](OrderStatusKind::ApiPending), or one this crate does not
+    /// recognize. Check `status` before treating the order as live at the
+    /// exchange. Carries the last open-order
     /// record and the last status they listed for it; at least one is set.
     Working {
         /// The open-order record.

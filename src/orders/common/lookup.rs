@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crate::builder::ValidationError;
 use crate::client::ids::OrderId;
-use crate::orders::{OrderData, OrderLookup, Orders};
+use crate::orders::{OrderLookup, Orders};
 use crate::Error;
 
 /// How often a lookup reads completed orders again while neither reply lists
@@ -38,6 +38,21 @@ pub(crate) enum OrderKey {
 }
 
 impl OrderKey {
+    /// The key for this client's `order_id`, checked where it enters the
+    /// crate. Order id `0` is refused: TWS lists completed orders with no API
+    /// id under id `0`, so it names no one order.
+    pub(crate) fn id(client_id: i32, order_id: OrderId) -> Result<Self, Error> {
+        let order_id = order_id.checked()?;
+        if order_id.value() == 0 {
+            return Err(Error::Validation(ValidationError::InvalidField {
+                field: "order_id",
+                value: "0".into(),
+                reason: "order ID 0 names no one order; look it up by perm ID".into(),
+            }));
+        }
+        Ok(OrderKey::Id { client_id, order_id })
+    }
+
     /// The key for `perm_id`, checked where it enters the crate. TWS assigns
     /// positive perm IDs. A zero key would match records that carry no perm ID.
     pub(crate) fn perm_id(perm_id: i64) -> Result<Self, Error> {
@@ -52,20 +67,19 @@ impl OrderKey {
     }
 
     /// [`OrderLookup::Working`] when an open-orders reply lists the order with
-    /// a status that is not terminal. A finished order can still be listed for
-    /// a few milliseconds with its final status (live: `Inactive`), which is
-    /// not working. An id matches only a row of its client: an `all_open_orders`
-    /// reply overlapping this one reaches the lookup too, and ids repeat across
-    /// clients.
+    /// a status that is not terminal, `ApiPending` and unrecognized statuses
+    /// included: TWS still holds the order, so it is not `NotFound`. A
+    /// finished order can still be listed for a few milliseconds with its
+    /// final status (live: `Inactive`), which is not working.
     pub(crate) fn working(&self, rows: Vec<Orders>) -> Option<OrderLookup> {
         let (mut order, mut status, mut last) = (None, None, None);
         for row in rows {
             match row {
-                Orders::OrderData(data) if self.matches_open(data.order.client_id, data.order.order_id, data.order.perm_id) => {
+                Orders::OrderData(data) if self.matches(data.order.client_id, data.order.order_id, data.order.perm_id) => {
                     last = Some(data.order_state.status.clone());
                     order = Some(data);
                 }
-                Orders::OrderStatus(row) if self.matches_open(row.client_id, row.order_id, row.perm_id) => {
+                Orders::OrderStatus(row) if self.matches(row.client_id, row.order_id, row.perm_id) => {
                     last = Some(row.status.clone());
                     status = Some(row);
                 }
@@ -76,10 +90,10 @@ impl OrderKey {
     }
 
     /// [`OrderLookup::Finished`] when a completed-orders reply lists the
-    /// order; the last match wins. An API id must be nonzero and belong to its client.
+    /// order; the last match wins.
     pub(crate) fn finished(&self, rows: Vec<Orders>) -> Option<OrderLookup> {
         rows.into_iter().rev().find_map(|row| match row {
-            Orders::OrderData(order) if self.matches_completed(&order) => {
+            Orders::OrderData(order) if self.matches(order.order.client_id, order.order.order_id, order.order.perm_id) => {
                 let status = order.completed_order_status();
                 Some(OrderLookup::Finished { order, status })
             }
@@ -87,19 +101,14 @@ impl OrderKey {
         })
     }
 
-    fn matches_open(&self, row_client_id: i32, order_id: i32, perm_id: i64) -> bool {
+    /// Whether a row is this order, the one rule for open and completed rows.
+    /// An id matches only a row of its client: ids repeat across clients, and
+    /// an overlapping `all_open_orders` reply reaches the lookup too. Id `0`
+    /// never matches, as TWS uses it for orders with no API id.
+    fn matches(&self, row_client_id: i32, row_order_id: i32, row_perm_id: i64) -> bool {
         match *self {
-            OrderKey::Id { client_id, order_id: id } => row_client_id == client_id && order_id == id.value(),
-            OrderKey::PermId(id) => perm_id == id,
-        }
-    }
-
-    fn matches_completed(&self, data: &OrderData) -> bool {
-        match *self {
-            OrderKey::Id { client_id, order_id } => {
-                order_id.value() != 0 && data.order.client_id == client_id && data.order.order_id == order_id.value()
-            }
-            OrderKey::PermId(id) => data.order.perm_id == id,
+            OrderKey::Id { client_id, order_id } => order_id.value() != 0 && row_client_id == client_id && row_order_id == order_id.value(),
+            OrderKey::PermId(id) => row_perm_id == id,
         }
     }
 }

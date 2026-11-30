@@ -1,9 +1,15 @@
 use super::*;
-use crate::orders::{OrderStatus, OrderStatusKind};
+use crate::orders::{OrderData, OrderStatus, OrderStatusKind};
 
 const BY_ID: OrderKey = OrderKey::Id {
     client_id: 7,
     order_id: OrderId(13),
+};
+
+/// Built directly: `OrderKey::id` refuses it, so this checks the matcher's own guard.
+const ZERO_ID: OrderKey = OrderKey::Id {
+    client_id: 7,
+    order_id: OrderId(0),
 };
 
 fn order_row(client_id: i32, order_id: i32, kind: OrderStatusKind, filled: f64) -> Orders {
@@ -55,6 +61,19 @@ fn working_matches_a_listed_order_that_is_not_terminal() {
         ("other order", vec![order_row(7, 14, Submitted, 0.0)], BY_ID, "none"),
         ("listed inactive", vec![order_row(7, 13, Inactive, 0.0)], BY_ID, "none"),
         (
+            "api pending is still held by TWS",
+            vec![order_row(7, 13, ApiPending, 0.0)],
+            BY_ID,
+            "Working",
+        ),
+        (
+            "unrecognized status is not terminal",
+            vec![order_row(7, 13, Unknown("Frozen".into()), 0.0)],
+            BY_ID,
+            "Working",
+        ),
+        ("id 0 names no one order", vec![order_row(7, 0, Submitted, 0.0)], ZERO_ID, "none"),
+        (
             "last status terminal",
             vec![order_row(7, 13, Submitted, 0.0), status_row(13, Inactive)],
             BY_ID,
@@ -104,6 +123,7 @@ fn finished_matches_client_and_order_or_perm_id() {
             Some(Filled),
         ),
         ("status rows are not records", vec![status_row(13, Filled)], BY_ID, None),
+        ("id 0 names no one order", vec![order_row(7, 0, Filled, 100.0)], ZERO_ID, None),
         ("empty reply", Vec::new(), BY_ID, None),
     ];
     for (name, rows, key, expected) in cases {
@@ -186,4 +206,15 @@ fn recheck_delay_ends_at_the_deadline_and_slows_after_the_window() {
     for (name, deadline, now, expected) in cases {
         assert_eq!(recheck_delay(deadline, start, now), expected, "{name}");
     }
+}
+
+#[test]
+fn id_refuses_order_id_zero() {
+    let result = OrderKey::id(7, OrderId(0));
+
+    assert!(
+        matches!(&result, Err(Error::Validation(ValidationError::InvalidField { field: "order_id", .. }))),
+        "{result:?}"
+    );
+    assert!(matches!(OrderKey::id(7, OrderId(-3)), Ok(OrderKey::Id { client_id: 7, order_id }) if order_id.value() == -3));
 }
