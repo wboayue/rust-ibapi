@@ -10,7 +10,7 @@ triggers:
   - adding an Order field that carries another order's id
 symbols: [REQUEST_ID_FLOOR, RequestId, OrderId, WireId, WireId::classify, OrderId::checked, verify_and_reserve_order_ids, prepare_place_order, prepare_place_orders, carried_order_ids, Client::mint_request_id]
 related: [proto-aware-accessors, id-parameters]
-precedents: ["#789", "#1069", "#1231", "#1335"]
+precedents: ["#789", "#1069", "#1231", "#1335", "#1391"]
 ---
 
 An error frame carries one integer for both requests and orders, so the two id domains must
@@ -31,7 +31,10 @@ are crate-minted only; callers read a live request's id from `Subscription::requ
 the order carries (`parent_id`, the preset attached-order ids, since TWS routes frames for those
 orders by them); the reserve moves the order-id generator past them
 so a client-allocated id never repeats one already sent. A bare id (`cancel_order`) takes
-`order_id.into().checked()?`. Both return `Error::OrderIdInRequestRange`. Check where the id
+`order_id.into().checked()?`. Both return `Error::OrderIdInRequestRange` for an id in the request range.
+The place-order checks also return `Error::Validation` for order id 0, which TWS rejects with
+10149, and `prepare_place_orders` returns it for an id repeated in the batch, preset ids
+included, before reserving anything: TWS would apply the repeat as a silent modify. Check where the id
 enters the crate, never at `OrderId` construction. An `Order` field naming another order's id
 belongs in `carried_order_ids`, which checking and reserving both read.
 
@@ -70,3 +73,5 @@ only on user demand. The general form, for every id newtype, is [id parameters](
   check failing on a later order left the earlier ones live. `prepare_place_order` (check, reserve
   and encode) is now the shared entry point, and `prepare_place_orders` prepares a whole batch
   before any of it is sent.
+- #1391 — made the batch entry point public (`submit_orders`), and added two Validation checks a
+  live probe motivated: order id 0 on every place path, and a repeated id within a batch.

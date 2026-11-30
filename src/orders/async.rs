@@ -224,8 +224,8 @@ impl Client {
     /// # Errors
     /// Every order is checked and encoded before the first is sent. Nothing is sent when one of
     /// these fails, for any order:
-    /// - [`Error::Validation`] for an id repeated within the batch (TWS would silently apply the
-    ///   later order as a modify of the earlier one), order id 0 (TWS rejects it with 10149), or
+    /// - [`Error::Validation`] for an id repeated within the batch, preset attached-order ids
+    ///   included (TWS would silently apply the later order as a modify of the earlier one), order id 0 (TWS rejects it with 10149), or
     ///   an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
     /// - [`Error::OrderIdInRequestRange`] if an id, or a `parent_id` or preset attached-order id
     ///   on an order, is at or above 1,500,000,000 (reserved for request ids).
@@ -339,7 +339,7 @@ impl Client {
     /// ```
     pub async fn submit_oca_orders(&self, group: impl Into<String>, oca_type: OcaType, orders: Vec<(Contract, Order)>) -> Result<Vec<i32>, Error> {
         let orders = verify::number_oca_orders(group.into(), oca_type, orders, || self.next_order_id())?;
-        self.submit_orders(orders.iter().map(|(contract, order)| (OrderId::from(order.order_id), contract, order)))
+        self.submit_orders(orders.iter().map(|(contract, order)| (order.order_id, contract, order)))
             .await?;
         Ok(orders.iter().map(|(_, order)| order.order_id).collect())
     }

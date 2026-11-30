@@ -1282,7 +1282,7 @@ async fn submit_orders_sends_nothing_for_an_empty_batch() {
 /// Each case fails one order's checks; none of the batch goes out, including the orders before it.
 #[tokio::test]
 async fn submit_orders_sends_nothing_when_an_order_fails_its_checks() {
-    let cases = [("repeated id", LINKED_ORDER_IDS[0]), ("id 0", 0), ("request-range id", REQUEST_ID_FLOOR)];
+    let cases = [("repeated id", LINKED_ORDER_IDS[1]), ("id 0", 0), ("request-range id", REQUEST_ID_FLOOR)];
     for (label, last_id) in cases {
         let (client, bus) = create_test_client();
         let mut orders = linked_orders();

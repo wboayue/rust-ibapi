@@ -43,14 +43,20 @@ pub(crate) fn prepare_place_order(
 /// [`prepare_place_order`]. Every order is checked and encoded before the caller sends the
 /// first, so an order that fails sends nothing; only sending can then stop partway, which
 /// [`Error::OrdersPartiallySent`] reports. A repeated id fails before any id is reserved: TWS
-/// would apply the later order as a silent modify of the earlier one. `submit_orders`, and
-/// through it the OCA and bracket submits (sync and async), send through this.
+/// would apply the later order as a silent modify of the earlier one. The preset attached-order
+/// ids count too, since TWS creates orders under them; `parent_id` does not, since it names
+/// another order. `submit_orders`, and through it the OCA and bracket submits (sync and async),
+/// send through this.
 pub(crate) fn prepare_place_orders<'a>(
     ids: &ClientIdManager,
     server_version: i32,
     orders: &[(OrderId, &'a Contract, &'a Order)],
 ) -> Result<Vec<Vec<u8>>, Error> {
-    verify_distinct_order_ids(orders.iter().map(|(order_id, _, _)| *order_id))?;
+    verify_distinct_order_ids(orders.iter().flat_map(|(order_id, _, order)| {
+        std::iter::once(order_id.value())
+            .chain(order.preset_stop_loss_order_id)
+            .chain(order.preset_profit_taker_order_id)
+    }))?;
     orders
         .iter()
         .map(|&(order_id, contract, order)| prepare_place_order(ids, server_version, order_id, contract, order).map(|(_, request)| request))
@@ -58,18 +64,26 @@ pub(crate) fn prepare_place_orders<'a>(
 }
 
 /// [`ValidationError::InvalidField`] on `OrderId` for the first id that repeats an earlier one.
-fn verify_distinct_order_ids(order_ids: impl IntoIterator<Item = OrderId>) -> Result<(), Error> {
+fn verify_distinct_order_ids(order_ids: impl IntoIterator<Item = i32>) -> Result<(), Error> {
     let mut seen = HashSet::new();
     for order_id in order_ids {
-        if !seen.insert(order_id.value()) {
-            return Err(Error::Validation(ValidationError::InvalidField {
-                field: "OrderId",
-                value: order_id.to_string(),
-                reason: "each order in a batch needs a distinct id".into(),
-            }));
+        if !seen.insert(order_id) {
+            return Err(invalid_order_id(
+                order_id,
+                "each order in a batch, preset attached orders included, needs a distinct id",
+            ));
         }
     }
     Ok(())
+}
+
+/// [`ValidationError::InvalidField`] on `OrderId`: an id TWS would refuse or misapply.
+fn invalid_order_id(order_id: i32, reason: &str) -> Error {
+    Error::Validation(ValidationError::InvalidField {
+        field: "OrderId",
+        value: order_id.to_string(),
+        reason: reason.into(),
+    })
 }
 
 /// Numbers each order from `next_id` and puts it in `oca_group` with `oca_type`, overwriting a
@@ -119,11 +133,7 @@ fn carried_order_ids(order: &Order) -> impl Iterator<Item = i32> {
 /// "Invalid order id: 0" and places nothing (live 2026-11-30, `docs/wire-facts/orders.md`).
 fn verify_order_ids(order_id: OrderId, order: &Order) -> Result<OrderId, Error> {
     if order_id.value() == 0 {
-        return Err(Error::Validation(ValidationError::InvalidField {
-            field: "OrderId",
-            value: "0".into(),
-            reason: "TWS rejects order id 0".into(),
-        }));
+        return Err(invalid_order_id(0, "TWS rejects order id 0"));
     }
     let order_id = order_id.checked()?;
     for id in carried_order_ids(order) {
