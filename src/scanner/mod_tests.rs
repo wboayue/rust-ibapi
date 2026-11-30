@@ -57,3 +57,23 @@ fn scanner_subscription_schema_describes_maturity_dates_as_strings() {
         assert!(property.get("format").is_none(), "{field}: {property}");
     }
 }
+
+#[test]
+fn scanner_subscription_deserializes_the_5x_unset_row_count_as_none() {
+    let mut json = serde_json::to_value(ScannerSubscription::new("STK", "TOP_PERC_GAIN")).unwrap();
+    let cases = [
+        (serde_json::json!(-1), None),
+        (serde_json::Value::Null, None),
+        (serde_json::json!(10), Some(10)),
+        (serde_json::json!(0), Some(0)),
+    ];
+    for (wire, expected) in cases {
+        json["number_of_rows"] = wire.clone();
+        let decoded: ScannerSubscription = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(decoded.number_of_rows, expected, "number_of_rows {wire}");
+    }
+
+    assert!(json.as_object_mut().unwrap().remove("number_of_rows").is_some());
+    let decoded: ScannerSubscription = serde_json::from_value(json).unwrap();
+    assert_eq!(decoded.number_of_rows, None, "number_of_rows missing");
+}

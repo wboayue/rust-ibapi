@@ -20,7 +20,7 @@ fn scanner_subscription_top_gainers() {
 
     let sub = ScannerSubscription {
         location_code: Some("STK.US.MAJOR".to_string()),
-        number_of_rows: 10,
+        number_of_rows: Some(10),
         ..ScannerSubscription::new("STK", "TOP_PERC_GAIN")
     };
 

@@ -36,8 +36,9 @@ impl Client {
     ///
     /// # Errors
     /// [`Error::Validation`] with [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField)
-    /// if `subscription.instrument` or `subscription.scan_code` is blank, which TWS would reject
-    /// with error 162.
+    /// if `subscription.instrument` or `subscription.scan_code` is blank, or
+    /// `subscription.number_of_rows` is below 1. TWS rejects a blank field, 0 and counts below -1
+    /// with error 162; `Some(-1)` is the 5.x "unset" value, which is `None` now.
     ///
     /// # Examples
     ///
@@ -52,7 +53,7 @@ impl Client {
     /// // Further customize the subscription object as needed, for example:
     /// // sub.above_price = Some(1.0);
     /// // sub.below_price = Some(100.0);
-    /// // sub.number_of_rows = 20;
+    /// // sub.number_of_rows = Some(20);
     /// // Filters without a field of their own go in `filter_options`:
     /// // sub.filter_options.push(TagValue { tag: "marketCapAbove".to_string(), value: "1000000000".to_string() });
     ///

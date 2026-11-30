@@ -40,8 +40,9 @@ impl Client {
     ///
     /// # Errors
     /// [`Error::Validation`] with [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField)
-    /// if `subscription.instrument` or `subscription.scan_code` is blank, which TWS would reject
-    /// with error 162.
+    /// if `subscription.instrument` or `subscription.scan_code` is blank, or
+    /// `subscription.number_of_rows` is below 1. TWS rejects a blank field, 0 and counts below -1
+    /// with error 162; `Some(-1)` is the 5.x "unset" value, which is `None` now.
     ///
     /// # Examples
     ///

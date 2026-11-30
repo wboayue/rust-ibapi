@@ -2084,3 +2084,35 @@ compiles unchanged; an `i32` variable needs `i64::from(..)`. What it does not ca
   than `YYYYMMDD`: dates serialize as `"20300101"`, as before, but are now parsed.
   `filter_options` is a new key, empty when missing.
 - `location_code` stays optional: TWS accepts a scan without one.
+
+### 64. `ScannerSubscription::number_of_rows` is `Option<i32>`
+
+`number_of_rows` was an `i32` with two meanings of "not set": `-1`, the default, was sent to
+TWS, and `i32::MAX` was left off the wire. Both get TWS's maximum of 50 rows
+([wire facts](wire-facts/scanner.md#scanner-row-count)), so the field is now `None` for that.
+
+| 5.x | 6.0 |
+|---|---|
+| `number_of_rows: i32`, default `-1` | `number_of_rows: Option<i32>`, `ScannerSubscription::new` sets `None` |
+| `number_of_rows: 10` | `number_of_rows: Some(10)` |
+| `number_of_rows: -1` or `i32::MAX` | `number_of_rows: None` |
+
+```rust,ignore
+// 5.x
+let subscription = ScannerSubscription { number_of_rows: 10, ..Default::default() };
+
+// 6.0
+let subscription = ScannerSubscription {
+    number_of_rows: Some(10),
+    ..ScannerSubscription::new("STK", "MOST_ACTIVE")
+};
+```
+
+The compiler reports a bare integer. What it does not catch:
+
+- `scanner_subscription` returns `Error::Validation` (`ValidationError::InvalidField`) for
+  `Some(n)` with `n < 1`. TWS answers 0 and counts below -1 with error 162 "Invalid response size
+  limit". It returns 50 rows for `-1`, but `Some(-1)` is rejected too, since `None` now means
+  "unset".
+- JSON written by 5.x has `"number_of_rows": -1` by default. It deserializes as `None`, so a
+  stored scan still gets TWS's maximum. Only `Some(-1)` built in code is rejected.

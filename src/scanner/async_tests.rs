@@ -104,7 +104,7 @@ async fn scanner_subscription() {
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
 
     let subscription_params = ScannerSubscription {
-        number_of_rows: 10,
+        number_of_rows: Some(10),
         instrument: "FUT".to_string(),
         location_code: Some("FUT.US".to_string()),
         scan_code: "TOP_PERC_GAIN".to_string(),
@@ -196,7 +196,7 @@ async fn scanner_subscription_drop_sends_cancel() {
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
 
     let subscription_params = ScannerSubscription {
-        number_of_rows: 1,
+        number_of_rows: Some(1),
         ..ScannerSubscription::new("STK", "TOP_PERC_GAIN")
     };
 
@@ -228,7 +228,7 @@ async fn scanner_subscription_no_double_cancel() {
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
 
     let subscription_params = ScannerSubscription {
-        number_of_rows: 1,
+        number_of_rows: Some(1),
         ..ScannerSubscription::new("STK", "TOP_PERC_GAIN")
     };
 

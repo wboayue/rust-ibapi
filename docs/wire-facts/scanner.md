@@ -51,3 +51,21 @@ Scanner subscriptions and their data rows. Format: [README](README.md).
 - This is why `ScannerSubscription::new` takes the instrument and the scan code, `location_code`
   stays optional, and the maturity dates are `time::Date`s sent as `YYYYMMDD`.
 - **Not probed:** other date-valued filters.
+
+### Scanner row count
+
+*Live 2026-11-29 23:46 ET (Sunday night), paper, server 226; #1383.*
+
+- `STK` / `STK.US.MAJOR` / `MOST_ACTIVE` and `BOND` / `BOND.US` / `NEAR_MATURITY_DATE`, one
+  request per `numberOfRows`, first `ScannerData` frame counted:
+  - absent → 50 rows; `-1` → 50 rows. The bond scan's 165 read "50 out of 18896 items
+    retrieved" for both.
+  - `1` → 1, `10` → 10, `50` → 50; `51`, `100` and `2147483646` → 50. TWS caps a scan at 50 rows.
+  - `0`, `-2`, `-50` and `-2147483648` → 162 "Historical Market Data Service error
+    message:Invalid response size limit".
+- The C# client defaults `NumberOfRows` to `-1` and sends it; leaving the field absent gets the
+  same rows. This is why `number_of_rows` is `Option<i32>` with `None` left off the wire, and
+  why `scanner_subscription` rejects `Some(n)` with `n < 1`.
+- **Not probed:** `2147483647` (`i32::MAX`, which the client left off the wire before #1383 and
+  now sends), whether the 50-row cap differs by account type or subscription, RTH, refreshes after
+  the first frame.
