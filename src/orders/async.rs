@@ -375,8 +375,9 @@ impl Client {
     /// [`order_status_stream`](Self::order_status_stream) or
     /// [`wait_for_fill`](Self::wait_for_fill). Before that (an order placed by an earlier
     /// connection, with no status since), a refusal can come with no status first (321 on
-    /// Gateway 226) and ends the stream and the wait as rejected although the order keeps
-    /// working (#1398).
+    /// Gateway 226). For an id below the next valid id TWS sent this connection at its
+    /// handshake, the stream yields it as a notice and ends nothing, and the wait looks the
+    /// order up and goes on while it is working (#1398).
     ///
     /// Some refusals come under request id 0 instead: a fractional quantity (10318 on Gateway 226,
     /// 10242 for stocks on TWS 223) and a size below a partly filled order's filled quantity (355,
