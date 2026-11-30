@@ -794,6 +794,40 @@ for 15 s, 2 min, 20 min (Wi-Fi) and 2 min (router uplink); AAPL BUY 1 LMT 1.00; 
   outage, i.e. whether a client's 1104 lists only its own orders (order ids are per client id,
   so another client's id would reach a same-numbered local order).
 
+### Order and execution lists during an internet cut
+
+*Live 2026-11-30 (Monday, US regular hours), paper TWS, server 223; internet cuts of 19.1 s to
+1503.1 s, runs A to F of [Internet cut](protocol.md#internet-cut-restore-notices-and-which-streams-resume);
+a resting AAPL BUY 1 LMT 1.00 order placed before the cut, none placed during it; #1300.*
+
+- **Open orders, executions, contract details**: a request sent after the 1100 was held until the
+  farms returned, then answered with its end marker. Open orders and executions came 101.9 and
+  101.7 s (C), 351.3 and 351.0 s (D), and 1174.1 and 1173.8 s (F) after send, 7.0 s (C, D) and
+  30.1 s (F) before the 1102. Contract details came 109.3 s (C), 358.6 s (D), and 1204.1 s (F)
+  after send, 0.2 to 0.3 s after the 1102. In B, whose 1100 lasted 6.7 s, the answers took 2.4 s
+  (executions), 2.7 s (open orders), and 5.8 s (contract details, 0.2 s after the 1102). In E,
+  none of the three ended in 1573.1 s.
+- **Completed orders**: every request sent between the 1100 and the first farm OK returned 0 rows in 0.0 to 0.8 s (B, C,
+  D, E, F; E 26 requests over 24 min), except one in B: sent 0.2 s before the 1102, it took 4.4 s
+  and returned 0 rows as well. Before the 1100 the same request returned 780 (B), 783 (D), 784
+  (E), and 785 (F) rows. The request sent at the first farm OK after the cut returned 779 (C),
+  781 (D), and 782 (F) rows, 4.8 to 27.6 s before the 1102. In C the pre-1100 reply held 2 rows
+  (one the client's own filled order), and the 779 rows after the farms returned held none of the
+  client's. In A, with no 1100, all 4 requests returned 0 rows, the first 5.2 s into the cut and
+  the last sent 31.4 s after the internet returned. The C and A results are unexplained.
+- **Order status**: the resting order showed `Submitted` in every open-order reply and never
+  changed status in any run. No 1104, 202, or other order notice came, until the probe's
+  own cancel at the end.
+- **Fill before the cut**: in C a market buy filled 0.8 s before the cut. All 4 `executions`
+  replies (5.1 s into the cut, held 101.7 s, at the first farm OK, 30 s after it) listed
+  that 1 execution and 1 commission report: no duplicate and no new fill.
+- Related: [positions](accounts.md#a-positions-request-during-an-internet-outage-gets-2151-then-nothing)
+  draw 2151 instead of being held.
+- **Not probed:** an order placed or cancelled during a cut (no 1104 came because none was
+  placed; see [Orders TWS names in 1104](#orders-tws-names-in-1104)); a fill during a cut; the
+  time a cancel took effect when sent into the cut (E: the cancel at the end drew no reply within
+  10 s, and 0 open orders remained after the run); a 1101.
+
 ### `reqAllOpenOrders` raises the caller's next valid order id
 
 *Live 2026-11-23 about 18:35Z and 21:19-21:20Z (after the US close), paper TWS, server 223.*
