@@ -656,6 +656,206 @@ pub mod source_scan {
     }
 }
 
+/// The evidence column of the state machine tables, and their mirror in
+/// `docs/state-machines.md`.
+pub mod spec_evidence {
+    /// Prefix of a row resting on an assumption; the probe after it must be
+    /// listed in `docs/block-issues.md`.
+    pub const ASSUMED: &str = "ASSUMED: ";
+    /// Prefix of a row whose event the library itself produces, with the reason
+    /// for its outcome; it makes no claim about TWS.
+    pub const LIBRARY: &str = "LIBRARY: ";
+
+    const BLOCK_ISSUES: &str = include_str!("../../docs/block-issues.md");
+    const STATE_MACHINES: &str = include_str!("../../docs/state-machines.md");
+
+    fn wire_facts(file: &str) -> &'static str {
+        match file {
+            "protocol.md" => include_str!("../../docs/wire-facts/protocol.md"),
+            "market-data.md" => include_str!("../../docs/wire-facts/market-data.md"),
+            "orders.md" => include_str!("../../docs/wire-facts/orders.md"),
+            "accounts.md" => include_str!("../../docs/wire-facts/accounts.md"),
+            other => panic!("add docs/wire-facts/{other} to spec_evidence::wire_facts"),
+        }
+    }
+
+    /// The GitHub anchor of a Markdown heading.
+    pub fn anchor(heading: &str) -> String {
+        heading
+            .to_lowercase()
+            .chars()
+            .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+            .map(|c| if c == ' ' { '-' } else { c })
+            .collect()
+    }
+
+    /// The `### ` heading of `text` whose GitHub anchor is `wanted`.
+    fn heading(text: &'static str, wanted: &str) -> Option<&'static str> {
+        text.lines()
+            .filter_map(|line| line.strip_prefix("### "))
+            .find(|heading| anchor(heading) == wanted)
+    }
+
+    /// Panics unless `evidence` is not empty and each item is a heading anchor
+    /// in `docs/wire-facts` (`file.md#anchor`), an [`ASSUMED`] probe that is a
+    /// heading in `docs/block-issues.md`, or a [`LIBRARY`] reason.
+    pub fn check(row: &str, evidence: &[&str]) {
+        assert!(!evidence.is_empty(), "{row}: no evidence");
+        for item in evidence {
+            if let Some(probe) = item.strip_prefix(ASSUMED) {
+                assert!(
+                    heading(BLOCK_ISSUES, &anchor(probe)).is_some(),
+                    "{row}: docs/block-issues.md has no heading for the probe \"{probe}\""
+                );
+            } else if item.strip_prefix(LIBRARY).is_some_and(|reason| !reason.is_empty()) {
+            } else {
+                let (file, wanted) = item
+                    .split_once('#')
+                    .unwrap_or_else(|| panic!("{row}: evidence {item:?} is not file.md#anchor"));
+                assert!(
+                    heading(wire_facts(file), wanted).is_some(),
+                    "{row}: no heading in docs/wire-facts/{file} has the anchor #{wanted}"
+                );
+            }
+        }
+    }
+
+    /// Panics unless `text` appears in the section under one of the wire-fact
+    /// headings `evidence` cites, with runs of whitespace (a line wrap) read as
+    /// one space: the row claims TWS sent it.
+    pub fn check_recorded(row: &str, text: &str, evidence: &[&str]) {
+        let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let found = evidence
+            .iter()
+            .filter(|item| !item.starts_with(ASSUMED) && !item.starts_with(LIBRARY))
+            .filter_map(|item| item.split_once('#'))
+            .any(|(file, wanted)| {
+                wire_facts(file)
+                    .split("\n### ")
+                    .find(|section| section.lines().next().is_some_and(|heading| anchor(heading) == wanted))
+                    .is_some_and(|section| words(section).contains(&words(text)))
+            });
+        assert!(found, "{row}: no cited wire fact records the text {text:?}");
+    }
+
+    /// One evidence cell for the Markdown mirror: a wire fact as a link named by
+    /// its heading, an [`ASSUMED`] probe as a link to it in `docs/block-issues.md`.
+    pub fn cell(evidence: &[&str]) -> String {
+        evidence
+            .iter()
+            .map(|item| {
+                if let Some(probe) = item.strip_prefix(ASSUMED) {
+                    format!("{ASSUMED}[{probe}](block-issues.md#{})", anchor(probe))
+                } else if item.starts_with(LIBRARY) {
+                    item.to_string()
+                } else {
+                    let (file, wanted) = item.split_once('#').unwrap_or_else(|| panic!("evidence {item:?} is not file.md#anchor"));
+                    let title =
+                        heading(wire_facts(file), wanted).unwrap_or_else(|| panic!("no heading in docs/wire-facts/{file} has the anchor #{wanted}"));
+                    format!("[{title}](wire-facts/{file}#{wanted})")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("<br>")
+    }
+
+    /// Panics unless `docs/state-machines.md` holds `table` verbatim, printing
+    /// the table to paste there.
+    pub fn assert_mirrored(machine: &str, table: &str) {
+        assert!(
+            STATE_MACHINES.contains(table),
+            "docs/state-machines.md does not mirror the {machine} table; replace it with:\n\n{table}"
+        );
+    }
+}
+
+/// The frame sequences TWS sends on an order's id after a cancel, live
+/// 2026-11-30 (`docs/wire-facts/orders.md#a-fill-overtakes-a-cancel`), shared
+/// by the sync and async dispatcher tests of the `cancel_order` subscription.
+pub mod cancel_outcomes {
+    use crate::messages::{CANCEL_REFUSED_STATE_CODE, ORDER_CANCELLED_CODE};
+    use crate::orders::{CancelOrder, OrderStatusKind};
+    use crate::subscriptions::SubscriptionItem;
+
+    /// One frame on the cancelled order's id.
+    #[derive(Clone, Debug)]
+    pub enum CancelFrame {
+        Status(OrderStatusKind),
+        Notice(i32),
+    }
+
+    /// A sequence and what the subscription does with it: it yields the first
+    /// `yielded` frames, the last of them `last`, then ends (`ends`) or stays open.
+    pub struct CancelOutcomeCase {
+        pub label: &'static str,
+        pub frames: Vec<CancelFrame>,
+        pub yielded: usize,
+        pub last: CancelFrame,
+        pub ends: bool,
+    }
+
+    pub fn cancel_outcome_cases() -> Vec<CancelOutcomeCase> {
+        use CancelFrame::{Notice, Status};
+        use OrderStatusKind::*;
+        let case = |label, frames, yielded, last, ends| CancelOutcomeCase {
+            label,
+            frames,
+            yielded,
+            last,
+            ends,
+        };
+        vec![
+            case(
+                "cancelled, then 202",
+                vec![Status(Cancelled), Notice(ORDER_CANCELLED_CODE)],
+                2,
+                Notice(ORDER_CANCELLED_CODE),
+                true,
+            ),
+            case(
+                "fill overtakes, no notice",
+                vec![Status(PendingCancel), Status(Filled), Status(Filled)],
+                2,
+                Status(Filled),
+                true,
+            ),
+            case(
+                "fill overtakes, then 10148",
+                vec![Status(PreSubmitted), Status(Filled), Notice(CANCEL_REFUSED_STATE_CODE)],
+                2,
+                Status(Filled),
+                true,
+            ),
+            case("never acknowledged", vec![Status(ApiCancelled)], 1, Status(ApiCancelled), true),
+            case(
+                "rejected while cancelling",
+                vec![Status(PendingCancel), Status(Inactive), Notice(201)],
+                2,
+                Status(Inactive),
+                true,
+            ),
+            case("pending cancel stays open", vec![Status(PendingCancel)], 1, Status(PendingCancel), false),
+        ]
+    }
+
+    /// The wire bytes of `frame` on `order_id`.
+    pub fn cancel_frame_bytes(client_id: i32, order_id: i32, frame: &CancelFrame) -> Vec<u8> {
+        match frame {
+            CancelFrame::Status(status) => super::helpers::order_status_frame(client_id, order_id, status.clone()),
+            CancelFrame::Notice(code) => super::helpers::error_frame(order_id, *code, "notice"),
+        }
+    }
+
+    /// Whether `item` is the subscription's rendering of `frame`.
+    pub fn is_frame(item: &SubscriptionItem<CancelOrder>, frame: &CancelFrame) -> bool {
+        match (item, frame) {
+            (SubscriptionItem::Data(CancelOrder::OrderStatus(status)), CancelFrame::Status(kind)) => status.status == *kind,
+            (SubscriptionItem::Notice(notice), CancelFrame::Notice(code)) => notice.code == *code,
+            _ => false,
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "test_utils_tests.rs"]
 mod tests;

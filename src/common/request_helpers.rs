@@ -207,7 +207,7 @@ mod sync_impl {
         encoder: impl Fn() -> Result<Vec<u8>, Error>,
         processor: impl Fn(&ResponseMessage) -> Result<Option<R>, Error>,
     ) -> Result<R, Error> {
-        let deadline = Instant::now() + client.one_shot_timeout().unwrap_or(super::ONE_SHOT_TIMEOUT);
+        let deadline = Instant::now() + client.one_shot_wait();
 
         crate::common::retry::blocking::retry_on_connection_reset(client, Some(deadline), || {
             check_deadline(Some(deadline))?;
@@ -347,7 +347,7 @@ mod async_impl {
         encoder: impl Fn() -> Result<Vec<u8>, Error>,
         processor: impl Fn(&ResponseMessage) -> Result<Option<R>, Error>,
     ) -> Result<R, Error> {
-        let deadline = Instant::now() + client.one_shot_timeout().unwrap_or(super::ONE_SHOT_TIMEOUT);
+        let deadline = Instant::now() + client.one_shot_wait();
 
         crate::common::retry::retry_on_connection_reset(client, Some(deadline), || async {
             check_deadline(Some(deadline))?;

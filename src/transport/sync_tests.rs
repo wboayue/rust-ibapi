@@ -4548,6 +4548,61 @@ fn order_status_stream_starts_with_earlier_rejection() -> Result<(), Error> {
     Ok(())
 }
 
+/// An error before any status that is not a `NoticeCategory::OrderRejection`
+/// does not start a later stream: `wait_for_fill` goes on to look the order up,
+/// or waits for its status, instead of reporting a rejection (#1382). A refused
+/// cancel (live: 10148 for an order that already filled) changed nothing; the
+/// uncategorized codes have no recording of TWS discarding the order.
+#[test]
+fn order_status_stream_skips_earlier_non_rejection_errors() -> Result<(), Error> {
+    let cases = [
+        (10148, "cannot be cancelled, state: Filled."),
+        (161, "Cancel attempted when order is not in a cancellable state."),
+        (100, "Max rate of messages per second has been exceeded."),
+        (10363, "Non-ASCII symbol in field PlaceOrderRequest.order.extOperator"),
+    ];
+    for (code, message) in cases {
+        let (stream, bus) = make_bus();
+
+        stream.push_inbound(helpers::error_frame(7, code, message));
+        bus.dispatch()?;
+
+        let statuses = bus.create_order_status_subscription(OrderId::from(7))?;
+        assert!(statuses.next_timeout(TICK).is_none(), "{code} started the stream");
+    }
+    Ok(())
+}
+
+/// After a reconnect whose handshake read `nextValidId` 10, a 321 before any
+/// status for order 9 may refuse a modify of an order placed on the earlier
+/// connection (live 2026-11-30): a later status stream starts with it as a
+/// notice. For order 10 it is this connection's own, and ends the stream (#1398).
+#[test]
+fn order_status_stream_unsettles_rejections_below_the_floor() -> Result<(), Error> {
+    let (stream, bus) = make_bus();
+    stream.push_inbound(b"xx".to_vec());
+    for frame in helpers::handshake_frames(crate::server_versions::PROTOBUF_REST_MESSAGES_3, "EST", 10) {
+        stream.push_inbound(frame);
+    }
+    bus.dispatch()?;
+    assert!(bus.is_connected(), "reconnected");
+
+    for id in [9, 10] {
+        stream.push_inbound(helpers::error_frame(id, 321, "The size value cannot be zero:"));
+        bus.dispatch()?;
+    }
+
+    let below = bus.create_order_status_subscription(OrderId::from(9))?;
+    assert!(
+        matches!(below.next_timeout_routed(TICK), Some(RoutedItem::Notice(n)) if n.code == 321),
+        "below the floor: a notice"
+    );
+    let at = bus.create_order_status_subscription(OrderId::from(10))?;
+    let item = at.next_timeout(TICK).expect("no item");
+    assert!(matches!(&item, Err(Error::Notice(n)) if n.code == 321), "at the floor: {item:?}");
+    Ok(())
+}
+
 /// The stream gets a copy: the `place_order` subscription for the same order
 /// and the order-update stream still receive the frame.
 #[test]
@@ -4950,7 +5005,7 @@ fn wait_for_fill_lookup_ends_do_not_end_next_requests() {
     let orders = client.completed_orders(crate::orders::ApiOnly::No).unwrap();
     let first = orders.next_timeout(Duration::from_secs(1));
     assert!(
-        matches!(&first, Some(Ok(SubscriptionItem::Data(Orders::OrderData(d)))) if d.order.order_id == 9),
+        matches!(&first, Some(Ok(SubscriptionItem::Data(d))) if d.order.order_id == 9),
         "{first:?}"
     );
     let orders = client.open_orders().unwrap();
@@ -5144,6 +5199,35 @@ fn pending_orders_notice_does_not_end_order_subscription() -> Result<(), Error> 
     Ok(())
 }
 
+/// 404 "Order held while securities are located" holds a short sale for a
+/// locate and TWS goes on with the order (live: TWS 223, 2026-11-30), so it
+/// reaches the order's subscription as a notice and leaves it open: a later
+/// frame on the order still arrives.
+#[test]
+fn locate_hold_does_not_end_order_subscription() -> Result<(), Error> {
+    use crate::messages::ORDER_HELD_FOR_LOCATE_CODE;
+    use crate::subscriptions::SubscriptionItem;
+
+    let (stream, bus, subscription) = make_order_subscription(OrderId::from(57))?;
+
+    stream.push_inbound(error_frame(57, ORDER_HELD_FOR_LOCATE_CODE, "Order held while securities are located."));
+    // A stand-in later frame, not a recorded sequence (TWS sent `Submitted`):
+    // it shows the subscription is still open after the 404.
+    stream.push_inbound(error_frame(57, 201, "Order rejected - reason:"));
+    bus.dispatch()?;
+    bus.dispatch()?;
+
+    match subscription.next_timeout(TICK) {
+        Some(Ok(SubscriptionItem::Notice(notice))) => assert_eq!(notice.code, ORDER_HELD_FOR_LOCATE_CODE),
+        other => panic!("expected the 404 notice, got {other:?}"),
+    }
+    match subscription.next_timeout(TICK) {
+        Some(Err(Error::Notice(notice))) => assert_eq!(notice.code, 201),
+        other => panic!("expected the later 201, got {other:?}"),
+    }
+    Ok(())
+}
+
 // ---- 2151: positions info not available yet (#1323) ----
 
 const POSITIONS_UNAVAILABLE_MSG: &str = "Positions info is not available yet.";
@@ -5199,5 +5283,38 @@ fn positions_unavailable_ends_only_pending_positions() -> Result<(), Error> {
     assert!(open_orders.try_next_routed().is_none(), "2151 reached open orders");
     let notice = notice_stream.next_timeout(TICK).expect("notice stream missed the 2151").expect_notice();
     assert_eq!(notice.code, POSITIONS_UNAVAILABLE_CODE);
+    Ok(())
+}
+
+// ---- cancel_order ends at the cancel's outcome ----
+
+/// Each cancel sequence TWS sends, through the production dispatcher: the
+/// subscription yields its frames up to the outcome, then ends, or stays open
+/// while the cancel is unanswered.
+#[test]
+fn cancel_order_subscription_ends_at_the_outcome() -> Result<(), Error> {
+    use crate::common::test_utils::cancel_outcomes::{cancel_frame_bytes, cancel_outcome_cases, is_frame};
+    use crate::orders::CancelOrder;
+
+    for case in cancel_outcome_cases() {
+        let label = case.label;
+        let (stream, bus) = make_bus();
+        let order_id = OrderId::from(7);
+        let internal = bus.send_order_request(order_id, &[])?;
+        let sub: crate::subscriptions::sync::Subscription<CancelOrder> = wrap_subscription(bus.clone(), internal);
+
+        for frame in &case.frames {
+            stream.push_inbound(cancel_frame_bytes(CLIENT_ID, order_id.value(), frame));
+            bus.dispatch()?;
+        }
+        for i in 0..case.yielded {
+            match sub.next_timeout(TICK) {
+                Some(Ok(item)) if i + 1 < case.yielded || is_frame(&item, &case.last) => {}
+                other => panic!("{label}: item {i}: got {other:?}"),
+            }
+        }
+        assert!(sub.next_timeout(TICK).is_none(), "{label}: expected no further item");
+        assert_eq!(sub.is_terminated(), case.ends, "{label}: ended");
+    }
     Ok(())
 }

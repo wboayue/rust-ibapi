@@ -1257,14 +1257,73 @@ pub struct SoftDollarTier {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OrderData {
-    /// The order's unique id
-    pub order_id: i32,
     /// The order's Contract.
     pub contract: Contract,
-    /// The currently active order
+    /// The order. Its `order_id` is per API client: pair it with `order.client_id` to
+    /// identify an order across clients.
     pub order: Order,
     /// The order's OrderState
     pub order_state: OrderState,
+}
+
+/// A completed (terminal-state) order, as [`completed_orders`](crate::Client::completed_orders)
+/// returns it.
+///
+/// It has the fields of an [`OrderData`], but TWS fills them differently, so it is its own
+/// type. `order.total_quantity` is the quantity left unfilled, not the size ordered: `0` once
+/// filled. The size ordered is `total_quantity + filled_quantity`. `order.order_id` can be
+/// `0`; `order.perm_id` identifies the order.
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CompletedOrder {
+    /// The order's Contract.
+    pub contract: Contract,
+    /// The order. Its `total_quantity` is the quantity left unfilled.
+    pub order: Order,
+    /// The order's final OrderState.
+    pub order_state: OrderState,
+}
+
+impl CompletedOrder {
+    /// The order's [`OrderStatus`], with `filled` and `remaining` set from the record.
+    ///
+    /// `remaining` is `order.total_quantity` as is: `0` once filled, `400` for a 1000-share
+    /// order cancelled after 600 filled. The record has no fill prices, so
+    /// `average_fill_price` and `last_fill_price` are `None`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{CompletedOrder, Order, OrderState, OrderStatusKind};
+    ///
+    /// // 1000 shares ordered, cancelled after 600 filled.
+    /// let completed = CompletedOrder {
+    ///     order: Order { total_quantity: 400.0, filled_quantity: 600.0, ..Default::default() },
+    ///     order_state: OrderState { status: OrderStatusKind::Cancelled, ..Default::default() },
+    ///     ..Default::default()
+    /// };
+    ///
+    /// let status = completed.status();
+    /// assert_eq!(status.status, OrderStatusKind::Cancelled);
+    /// assert_eq!((status.filled, status.remaining), (600.0, 400.0));
+    /// assert_eq!(status.filled + status.remaining, 1000.0);
+    /// ```
+    pub fn status(&self) -> OrderStatus {
+        let order = &self.order;
+        OrderStatus {
+            order_id: order.order_id,
+            status: self.order_state.status.clone(),
+            filled: order.filled_quantity,
+            remaining: order.total_quantity,
+            average_fill_price: None,
+            perm_id: order.perm_id,
+            parent_id: order.parent_id,
+            last_fill_price: None,
+            client_id: order.client_id,
+            why_held: String::new(),
+            market_cap_price: None,
+        }
+    }
 }
 
 /// Provides an active order's current state.
@@ -1410,6 +1469,14 @@ impl_wire_enum!(OrderOpenClose, fallback Unknown);
 /// [`order_update_stream`](crate::Client::order_update_stream)); index
 /// commissions by `execution_id` rather than by position in the stream.
 ///
+/// A combo fill is one combo-level execution and then one per leg, and only the leg
+/// executions get a report, live or in the [`executions`](crate::Client::executions) replay.
+/// Code that joins every execution to a report never finds one for the combo-level
+/// execution. Recognize it by [`ExecutionData::contract`]'s `security_type` being
+/// [`SecurityType::Spread`](crate::contracts::SecurityType::Spread) (wire `BAG`), and don't
+/// wait on a report for it. Evidence: `docs/wire-facts/orders.md`, sections "Combo (BAG)
+/// executions and commissions" and "Combo (BAG) executions on an MES calendar spread".
+///
 /// # Examples
 ///
 /// ```
@@ -1519,6 +1586,14 @@ impl_wire_code!(OptionExerciseType {
 });
 
 /// Describes an order's execution.
+///
+/// A combo fill arrives as one execution for the combo (net price, combo quantity, no
+/// [`CommissionAndFeesReport`]) and then one per leg. All of them share
+/// [`perm_id`](Execution::perm_id) and the first two dot-separated fields of
+/// [`execution_id`](Execution::execution_id). `Execution` alone can't tell them apart: the
+/// combo-level one has [`ExecutionData::contract`] of security type
+/// [`SecurityType::Spread`](crate::contracts::SecurityType::Spread) (wire `BAG`); see
+/// `docs/wire-facts/orders.md#combo-bag-executions-and-commissions`.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, Default)]
 pub struct Execution {
@@ -1724,8 +1799,10 @@ pub enum OrderOutcome {
     /// status seen, if any. The order is left alone; cancel it yourself if
     /// you no longer want it.
     TimedOut(Option<OrderStatus>),
-    /// TWS refused the order with an error and no status, so it never
-    /// worked (e.g. 110, a price off the minimum tick). A rejection TWS
+    /// TWS refused the order with an order rejection
+    /// ([`NoticeCategory::OrderRejection`](crate::NoticeCategory::OrderRejection))
+    /// and no status, so it never worked (e.g. 110, a price off the minimum
+    /// tick). An error in another category ends no wait. A rejection TWS
     /// reports with an [`Inactive`](OrderStatusKind::Inactive) status, such as
     /// 201 for insufficient margin, is [`Ended`](Self::Ended).
     Rejected(crate::Notice),
@@ -1739,6 +1816,49 @@ pub enum OrderOutcome {
     PendingCreation(crate::Notice),
 }
 
+/// What TWS reports about one order, as `Client::find_order` and
+/// `Client::find_order_by_perm_id` return it.
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[allow(clippy::large_enum_variant)]
+pub enum OrderLookup {
+    /// This client's open orders list the order, with a status that is not
+    /// [terminal](OrderStatusKind::is_terminal): an
+    /// [active](OrderStatusKind::is_active) status,
+    /// [`ApiPending`](OrderStatusKind::ApiPending), or one this crate does not
+    /// recognize. TWS has not accepted an `ApiPending` order yet: check
+    /// [`is_active`](OrderStatusKind::is_active) on the status kind before
+    /// treating the order as working at IB. Carries the last open-order
+    /// record and the last status they listed for it; at least one is set.
+    Working {
+        /// The open-order record.
+        order: Option<OrderData>,
+        /// The order's status.
+        status: Option<OrderStatus>,
+    },
+    /// Completed orders list the order. `status` is
+    /// [`order.status()`](CompletedOrder::status):
+    /// its `status` is [`Filled`](OrderStatusKind::Filled) for a filled order
+    /// and [`Cancelled`](OrderStatusKind::Cancelled) for one cancelled or
+    /// rejected (a rejection with error 201 is listed as `Cancelled`, filled
+    /// `0`); `filled` and `remaining` give the fill. TWS's reason is in
+    /// `order.order_state.completed_status`, such as `"Cancelled by Trader"`.
+    Finished {
+        /// The completed-order record.
+        order: CompletedOrder,
+        /// The order's final status, built from `order`.
+        status: OrderStatus,
+    },
+    /// This client's open orders did not list the order working, and no
+    /// completed-orders reply read before `within` ran out listed it. That
+    /// includes an order open orders listed with a terminal status (live:
+    /// `Inactive` right after a 201 rejection) that completed orders did not
+    /// list yet: it leaves open orders up to about 200 ms before it reaches
+    /// completed orders. Right after an order's last status, pass a `within`
+    /// of a few hundred milliseconds.
+    NotFound,
+}
+
 /// Enumerates possible results from cancelling an order.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug)]
@@ -1747,12 +1867,13 @@ pub enum CancelOrder {
     OrderStatus(OrderStatus),
 }
 
-/// Enumerates possible results from querying an [Order].
+/// A row of an open-orders reply, from `open_orders`, `all_open_orders` or
+/// `auto_open_orders`. Completed orders are [`CompletedOrder`]s.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum Orders {
-    /// Detailed order data.
+    /// An open order.
     OrderData(OrderData),
     /// Order status update.
     OrderStatus(OrderStatus),
@@ -1969,4 +2090,5 @@ mod sync;
 mod r#async;
 
 #[cfg(test)]
+#[path = "mod_tests.rs"]
 mod tests;
