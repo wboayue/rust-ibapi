@@ -444,10 +444,12 @@ impl Client {
     ///   a `Cancelled` status; [`Notice::cancel_reply`](crate::Notice::cancel_reply)
     ///   reads it;
     /// - after a `Filled` status, when a fill overtook the cancel (TWS often
-    ///   sends no notice then), an `ApiCancelled` status (an order TWS never
+    ///   sends no notice then, and a 10148 "state: Filled" that does follow is
+    ///   not yielded), an `ApiCancelled` status (an order TWS never
     ///   acknowledged), or an `Inactive` one (rejected while the cancel was
     ///   pending);
-    /// - on a refusal, 10147, 10148 or 161, as an [`Error::Notice`].
+    /// - on 10147 or 10148 (refusals) or 161 (inconclusive), as an
+    ///   [`Error::Notice`].
     ///
     /// A cancel TWS leaves in `PendingCancel` with no answer keeps it open.
     ///

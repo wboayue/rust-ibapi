@@ -3502,74 +3502,33 @@ async fn positions_unavailable_ends_only_pending_positions() {
 
 // ---- cancel_order ends at the cancel's outcome ----
 
-/// A frame TWS sends on a cancelled order's id, for the cancel tables below.
-#[derive(Clone, Debug)]
-enum CancelFrame {
-    Status(OrderStatusKind),
-    Notice(i32),
-}
-
-/// The frame sequences TWS sends after a cancel, live 2026-11-30
-/// (`docs/wire-facts/orders.md#a-fill-overtakes-a-cancel`), with the number of
-/// items the cancel subscription yields and whether it then ends.
-fn cancel_outcome_cases() -> Vec<(&'static str, Vec<CancelFrame>, usize, bool)> {
-    use crate::messages::{CANCEL_REFUSED_STATE_CODE, ORDER_CANCELLED_CODE};
-    use CancelFrame::{Notice, Status};
-    use OrderStatusKind::*;
-    vec![
-        ("cancelled, then 202", vec![Status(Cancelled), Notice(ORDER_CANCELLED_CODE)], 2, true),
-        (
-            "fill overtakes, no notice",
-            vec![Status(PendingCancel), Status(Filled), Status(Filled)],
-            2,
-            true,
-        ),
-        (
-            "fill overtakes, then 10148",
-            vec![Status(PreSubmitted), Status(Filled), Notice(CANCEL_REFUSED_STATE_CODE)],
-            2,
-            true,
-        ),
-        ("never acknowledged", vec![Status(ApiCancelled)], 1, true),
-        (
-            "rejected while cancelling",
-            vec![Status(PendingCancel), Status(Inactive), Notice(201)],
-            2,
-            true,
-        ),
-        ("pending cancel stays open", vec![Status(PendingCancel)], 1, false),
-    ]
-}
-
-fn cancel_frame_bytes(order_id: i32, frame: &CancelFrame) -> Vec<u8> {
-    match frame {
-        CancelFrame::Status(status) => order_status_frame(CLIENT_ID, order_id, status.clone()),
-        CancelFrame::Notice(code) => error_frame(order_id, *code, "notice"),
-    }
-}
-
+/// Each cancel sequence TWS sends, through the production dispatcher: the
+/// subscription yields its frames up to the outcome, then ends, or stays open
+/// while the cancel is unanswered.
 #[tokio::test]
 async fn cancel_order_subscription_ends_at_the_outcome() {
+    use crate::common::test_utils::cancel_outcomes::{cancel_frame_bytes, cancel_outcome_cases, is_frame};
     use crate::orders::CancelOrder;
 
-    for (label, frames, yielded, ends) in cancel_outcome_cases() {
+    for case in cancel_outcome_cases() {
+        let label = case.label;
         let (stream, bus) = make_bus();
         let order_id = OrderId::from(7);
         let internal = bus.send_order_request(order_id, vec![]).await.unwrap();
         let mut sub: Subscription<CancelOrder> =
             Subscription::new_from_internal(internal, bus.clone(), None, Some(order_id.value()), DecoderContext::default());
 
-        for frame in &frames {
-            stream.push_inbound(cancel_frame_bytes(order_id.value(), frame));
+        for frame in &case.frames {
+            stream.push_inbound(cancel_frame_bytes(CLIENT_ID, order_id.value(), frame));
             bus.read_and_route_message().await.unwrap();
         }
-        for i in 0..yielded {
+        for i in 0..case.yielded {
             match next_item(&mut sub).await {
-                Some(Ok(_)) => {}
-                other => panic!("{label}: item {i}: expected an item, got {other:?}"),
+                Some(Ok(item)) if i + 1 < case.yielded || is_frame(&item, &case.last) => {}
+                other => panic!("{label}: item {i}: got {other:?}"),
             }
         }
-        if ends {
+        if case.ends {
             assert!(next_item(&mut sub).await.is_none(), "{label}: expected the stream to end");
         } else {
             assert!(

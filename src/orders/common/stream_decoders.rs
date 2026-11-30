@@ -73,13 +73,11 @@ impl StreamDecoder<CancelOrder> for CancelOrder {
     /// fill that overtook the cancel (`Filled`, then often no notice), an order
     /// TWS never acknowledged (`ApiCancelled`, no 202), or one TWS rejected
     /// while the cancel was pending (`Inactive`, no `Cancelled` or 202). Live:
-    /// `docs/wire-facts/orders.md#a-fill-overtakes-a-cancel`.
+    /// `docs/wire-facts/orders.md#a-fill-overtakes-a-cancel`. Not probed: a
+    /// cancel of an order already resting `Inactive`.
     fn ends_request(&self) -> bool {
         let CancelOrder::OrderStatus(status) = self;
-        matches!(
-            status.status,
-            OrderStatusKind::Filled | OrderStatusKind::ApiCancelled | OrderStatusKind::Inactive
-        )
+        status.status.is_terminal() && status.status != OrderStatusKind::Cancelled
     }
 
     /// The 202 that follows a `Cancelled` status within a millisecond ends the
