@@ -1589,8 +1589,12 @@ paper TWS, server 223, 2026-11-23 off-hours (#1272).*
   cancel's subscription. Those for -1 arrived with id -1, TWS's "no id" value on error frames, so
   the crate routed them to `notice_stream` as unbound (`request_id: None`). The
   `cancel_order(-1)` subscription got no reply and ended only on the probe's 4 s deadline.
+- TWS itself creates delta-neutral hedge children under negative ids (-2, -3, ...), and their
+  frames route by those ids; see [VOL order with a delta-neutral hedge order type](#vol-order-with-a-delta-neutral-hedge-order-type).
+  So a negative id names a real order there, and only -1 collides with the "no id" value.
 - **Not probed:** TWS; a client whose next valid id is far above 1; `place_order(-1, ..)` (its
-  replies route by the same id, so expected to wait the same way).
+  replies route by the same id, so expected to wait the same way); cancel, status or modify of an
+  existing negative-id order (a hedge child, or a manual order bound through `auto_open_orders`).
 
 ### 161 after a discard, and a cancel while one is in flight
 

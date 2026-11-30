@@ -120,9 +120,10 @@ fn carried_order_ids(order: &Order) -> impl Iterator<Item = i32> {
 }
 
 /// `order_id` as an [`OrderId`], after checking it and every id in [`carried_order_ids`] with
-/// [`OrderId::checked_from_caller`]: below the request-id range, and not negative. Status and
-/// errors for the attached orders route by their ids. Order id 0 is [`ValidationError::InvalidField`]: TWS answers it with 10149
-/// "Invalid order id: 0" and places nothing (live 2026-11-30, `docs/wire-facts/orders.md`).
+/// [`OrderId::checked_from_caller`]: below the request-id range, and not `-1`, whose replies
+/// can't route back. Status and errors for the attached orders route by their ids. Order id 0
+/// is [`ValidationError::InvalidField`]: TWS answers it with 10149 "Invalid order id: 0" and
+/// places nothing (live 2026-11-30, `docs/wire-facts/orders.md`).
 fn verify_order_ids(order_id: OrderId, order: &Order) -> Result<OrderId, Error> {
     if order_id.value() == 0 {
         return Err(invalid_order_id(0, "TWS rejects order id 0"));

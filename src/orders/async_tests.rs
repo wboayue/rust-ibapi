@@ -1536,11 +1536,11 @@ async fn order_entry_points_reject_request_range_ids() {
     assert_eq!(request_message_count(&message_bus), 0, "nothing reaches the wire");
 }
 
-/// Negative order ids are refused before anything is sent: TWS answers 103 and creates nothing,
-/// and its replies for -1 arrive under the unspecified id, so the call's subscription would never
-/// see them (live 2026-11-30).
+/// Order id -1 is refused before anything is sent: TWS sends its replies for -1 under the "no id"
+/// value, so the call's subscription would never see them (live 2026-11-30). Other negative ids
+/// pass, since TWS creates hedge children under them.
 #[tokio::test]
-async fn order_entry_points_reject_negative_ids() {
+async fn order_entry_points_reject_order_id_minus_one() {
     let (client, message_bus) = create_test_client();
     let contract = Contract::stock("AAPL").build();
     let order = order_builder::market_order(Action::Buy, 100.0);
@@ -1557,9 +1557,13 @@ async fn order_entry_points_reject_negative_ids() {
 
     rejected(client.place_order(-1, &contract, &order).await.map(|_| ()), "place_order");
     rejected(client.place_order(1, &contract, &with_parent).await.map(|_| ()), "place_order parent_id");
-    rejected(client.submit_order(-5, &contract, &order).await, "submit_order");
-    rejected(client.submit_orders([(-5, &contract, &order)]).await, "submit_orders");
+    rejected(client.submit_order(-1, &contract, &order).await, "submit_order");
+    rejected(client.submit_orders([(-1, &contract, &order)]).await, "submit_orders");
     rejected(client.cancel_order(-1).await.map(|_| ()), "cancel_order");
+    rejected(
+        client.cancel_order_with(-1, &crate::orders::OrderCancel::default()).await.map(|_| ()),
+        "cancel_order_with",
+    );
     rejected(client.order_status_stream(-1).await.map(|_| ()), "order_status_stream");
     rejected(client.wait_for_fill(-1, std::time::Duration::ZERO).await.map(|_| ()), "wait_for_fill");
     rejected(client.find_order(-1, std::time::Duration::ZERO).await.map(|_| ()), "find_order");
@@ -1763,7 +1767,7 @@ async fn find_order_rejects_order_id_zero() {
     assert!(
         matches!(
             &result,
-            Err(Error::Validation(crate::builder::ValidationError::InvalidField { field: "order_id", value, .. })) if value == "0"
+            Err(Error::Validation(crate::builder::ValidationError::InvalidField { field: "OrderId", value, .. })) if value == "0"
         ),
         "{result:?}"
     );

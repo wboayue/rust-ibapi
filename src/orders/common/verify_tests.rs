@@ -171,17 +171,18 @@ fn verify_order_ids_rejects_order_id_zero() {
     );
 }
 
-/// A negative id draws 103 from TWS and creates nothing (live 2026-11-30), whether it is the
-/// order's own id or one the order carries.
+/// TWS replies for order `-1` arrive under its "no id" value and can't route back (live
+/// 2026-11-30), whether `-1` is the order's own id or one the order carries. Other negative ids
+/// pass: TWS creates hedge children under them.
 #[test]
-fn verify_order_ids_rejects_negative_ids() {
+fn verify_order_ids_rejects_minus_one() {
     let cases = [
-        ("own id", -5, Order::default()),
+        ("own id", -1, Order::default()),
         (
             "parent_id",
             1,
             Order {
-                parent_id: -5,
+                parent_id: -1,
                 ..Order::default()
             },
         ),
@@ -189,7 +190,7 @@ fn verify_order_ids_rejects_negative_ids() {
             "preset_stop_loss_order_id",
             1,
             Order {
-                preset_stop_loss_order_id: Some(-5),
+                preset_stop_loss_order_id: Some(-1),
                 ..Order::default()
             },
         ),
@@ -197,7 +198,7 @@ fn verify_order_ids_rejects_negative_ids() {
             "preset_profit_taker_order_id",
             1,
             Order {
-                preset_profit_taker_order_id: Some(-5),
+                preset_profit_taker_order_id: Some(-1),
                 ..Order::default()
             },
         ),
@@ -205,10 +206,17 @@ fn verify_order_ids_rejects_negative_ids() {
     for (label, order_id, order) in cases {
         let result = verify_order_ids(OrderId::from(order_id), &order);
         assert!(
-            matches!(&result, Err(Error::Validation(ValidationError::InvalidField { field: "OrderId", value, .. })) if value == "-5"),
+            matches!(&result, Err(Error::Validation(ValidationError::InvalidField { field: "OrderId", value, .. })) if value == "-1"),
             "{label}: {result:?}"
         );
     }
+
+    let hedge_child_parent = Order {
+        parent_id: -2,
+        ..Order::default()
+    };
+    assert!(verify_order_ids(OrderId::from(-2), &Order::default()).is_ok());
+    assert!(verify_order_ids(OrderId::from(1), &hedge_child_parent).is_ok());
 }
 
 #[test]

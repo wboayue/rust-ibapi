@@ -167,7 +167,7 @@ impl Client {
     ///
     /// # Errors
     /// - [`Error::OrderIdInRequestRange`] if `order_id`, or a `parent_id` or preset attached-order id on `order`, is at or above 1,500,000,000 (reserved for request ids).
-    /// - [`Error::Validation`], with nothing sent, for order id 0 or a negative id, here or as a `parent_id` or preset attached-order id (TWS rejects them with 10149 and 103), or an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
+    /// - [`Error::Validation`], with nothing sent, for order id 0 (TWS rejects it with 10149), for `-1` here or as a `parent_id` or preset attached-order id (TWS sends its replies under its "no id" value), or an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
     ///
     /// # Examples
     ///
@@ -225,7 +225,7 @@ impl Client {
     /// Every order is checked and encoded before the first is sent. Nothing is sent when one of
     /// these fails, for any order:
     /// - [`Error::Validation`] for an id repeated within the batch, preset attached-order ids
-    ///   included (TWS would silently apply the later order as a modify of the earlier one), order id 0 or a negative id (TWS rejects them with 10149 and 103), or
+    ///   included (TWS would silently apply the later order as a modify of the earlier one), order id 0 (TWS rejects it with 10149), `-1` (its replies can't route back), or
     ///   an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
     /// - [`Error::OrderIdInRequestRange`] if an id, or a `parent_id` or preset attached-order id
     ///   on an order, is at or above 1,500,000,000 (reserved for request ids).
@@ -377,7 +377,7 @@ impl Client {
     ///
     /// # Errors
     /// - [`Error::OrderIdInRequestRange`] if `order_id`, or a `parent_id` or preset attached-order id on `order`, is at or above 1,500,000,000 (reserved for request ids).
-    /// - [`Error::Validation`], with nothing sent, for order id 0 or a negative id, here or as a `parent_id` or preset attached-order id (TWS rejects them with 10149 and 103), or an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
+    /// - [`Error::Validation`], with nothing sent, for order id 0 (TWS rejects it with 10149), for `-1` here or as a `parent_id` or preset attached-order id (TWS sends its replies under its "no id" value), or an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
     ///
     /// # Examples
     ///
@@ -434,7 +434,8 @@ impl Client {
     ///
     /// # Errors
     /// [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000 (reserved for request ids);
-    /// [`Error::Validation`] if it is negative, which TWS refuses. Nothing is sent for either.
+    /// [`Error::Validation`] if it is `-1`, whose replies TWS sends under its "no id" value. Nothing
+    /// is sent for either.
     ///
     /// # Examples
     ///
@@ -478,7 +479,8 @@ impl Client {
     ///
     /// # Errors
     /// - [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000 (reserved for request ids).
-    /// - [`Error::Validation`], with nothing sent, if `order_id` is negative, which TWS refuses.
+    /// - [`Error::Validation`], with nothing sent, if `order_id` is `-1`, whose replies TWS sends under
+    ///   its "no id" value.
     /// - [`Error::Validation`], with nothing sent, for an [`OrderCancel::ext_operator`] TWS would leave unanswered.
     ///
     /// # Examples
@@ -822,7 +824,8 @@ impl Client {
     /// # Errors
     ///
     /// [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000 (reserved for request ids);
-    /// [`Error::Validation`] if it is negative, which TWS refuses. Nothing is sent for either.
+    /// [`Error::Validation`] if it is `-1`, whose replies TWS sends under its "no id" value. Nothing
+    /// is sent for either.
     ///
     /// # Examples
     ///
@@ -889,7 +892,8 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// [`Error::Validation`] if `order_id` is negative, which TWS refuses, with nothing sent;
+    /// [`Error::Validation`] if `order_id` is `-1`, whose replies TWS sends under its "no id"
+    /// value, with nothing sent;
     /// [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000
     /// (reserved for request ids), [`Error::Reconnecting`] if the connection is down,
     /// [`Error::ConnectionReset`] if it drops during the wait, [`Error::Shutdown`] if the
@@ -1028,7 +1032,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// [`Error::Validation`] if `order_id` is `0` or negative, with nothing sent;
+    /// [`Error::Validation`] if `order_id` is `0` or `-1`, with nothing sent;
     /// [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000
     /// (reserved for request ids), [`Error::Timeout`] if a reply does not end
     /// in time, [`Error::Reconnecting`] if the send is refused while reconnecting,

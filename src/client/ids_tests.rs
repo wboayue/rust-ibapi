@@ -35,19 +35,17 @@ fn order_id_checked_rejects_request_range() {
     );
 }
 
-/// TWS refuses a negative order id with 103, and its replies for `-1` arrive under
-/// `UNSPECIFIED_REQUEST_ID` (live 2026-11-30). `checked` stays range-only: it also guards ids
-/// TWS hands out.
+/// TWS replies for order `-1` arrive under `UNSPECIFIED_REQUEST_ID` (live 2026-11-30), so a
+/// caller's `-1` is refused. Other negative ids pass: TWS creates hedge children under them.
+/// `checked` stays range-only: it also guards ids TWS hands out.
 #[test]
-fn order_id_checked_from_caller_rejects_negative_ids() {
-    for id in [-1, -5, i32::MIN] {
-        let err = OrderId::from(id).checked_from_caller().unwrap_err();
-        assert!(
-            matches!(&err, Error::Validation(crate::builder::ValidationError::InvalidField { field: "OrderId", value, .. }) if *value == id.to_string()),
-            "{id}: {err:?}"
-        );
-    }
-    for id in [0, 1, REQUEST_ID_FLOOR - 1] {
+fn order_id_checked_from_caller_rejects_minus_one() {
+    let err = OrderId::from(UNSPECIFIED_REQUEST_ID).checked_from_caller().unwrap_err();
+    assert!(
+        matches!(&err, Error::Validation(crate::builder::ValidationError::InvalidField { field: "OrderId", value, .. }) if value == "-1"),
+        "{err:?}"
+    );
+    for id in [i32::MIN, -2, 0, 1, REQUEST_ID_FLOOR - 1] {
         assert_eq!(OrderId::from(id).checked_from_caller().unwrap().value(), id);
     }
     assert!(matches!(

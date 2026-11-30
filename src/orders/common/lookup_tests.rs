@@ -218,20 +218,16 @@ fn recheck_delay_ends_at_the_deadline_and_slows_after_the_window() {
 }
 
 #[test]
-fn id_refuses_order_id_zero_and_negative_ids() {
-    let zero = OrderKey::id(7, OrderId(0));
-    assert!(
-        matches!(&zero, Err(Error::Validation(ValidationError::InvalidField { field: "order_id", .. }))),
-        "{zero:?}"
-    );
-
-    // TWS refuses a negative order id with 103 and creates nothing (live 2026-11-30).
-    let negative = OrderKey::id(7, OrderId(-3));
-    assert!(
-        matches!(&negative, Err(Error::Validation(ValidationError::InvalidField { field: "OrderId", value, .. })) if value == "-3"),
-        "{negative:?}"
-    );
-    assert!(matches!(OrderKey::id(7, OrderId(3)), Ok(OrderKey::Id { client_id: 7, order_id }) if order_id.value() == 3));
+fn id_refuses_order_id_zero_and_minus_one() {
+    for id in [0, -1] {
+        let result = OrderKey::id(7, OrderId(id));
+        assert!(
+            matches!(&result, Err(Error::Validation(ValidationError::InvalidField { field: "OrderId", value, .. })) if *value == id.to_string()),
+            "{id}: {result:?}"
+        );
+    }
+    // TWS creates delta-neutral hedge children under negative ids (-2, -3, ...).
+    assert!(matches!(OrderKey::id(7, OrderId(-3)), Ok(OrderKey::Id { client_id: 7, order_id }) if order_id.value() == -3));
 }
 
 #[test]

@@ -2198,21 +2198,22 @@ record on `order.perm_id`.
 To read a completed record's status and quantities, use `CompletedOrder::status()`.
 A completed order's `order.total_quantity` is the quantity left unfilled, not the size ordered.
 
-### 67. Order id 0 and negative order ids are rejected before sending
+### 67. Order ids 0 and -1 are rejected before sending
 
 `place_order`, `submit_order` and `submit_orders` return
-`Error::Validation(ValidationError::InvalidField { field: "OrderId", .. })` for order id 0 or a
-negative id, and send nothing. In 5.x the send succeeded and TWS answered with a notice on the
-order's stream, placing no order: 10149 "Invalid order id: 0" for 0, 103 "Duplicate order id"
-for a negative id (live 2026-11-30). A negative `parent_id` or preset attached-order id is refused
-the same way.
+`Error::Validation(ValidationError::InvalidField { field: "OrderId", .. })` for order id 0 and
+send nothing. In 5.x the send succeeded and TWS answered with notice 10149 "Invalid order id: 0"
+on the order's stream, placing no order (live 2026-11-30).
 
-`cancel_order`, `cancel_order_with`, `order_status_stream`, `wait_for_fill` and `find_order`
-refuse a negative id the same way. TWS sends its replies for id -1 under its "no id" value, so in
-5.x a `cancel_order(-1)` subscription never got an answer.
+Order id -1 is refused the same way, by those three (as the order's own, parent or preset
+attached-order id) and by `cancel_order`, `cancel_order_with`, `order_status_stream`,
+`wait_for_fill` and `find_order`. TWS sends its replies for order -1 under -1, its "no id" value on
+error frames, so in 5.x they arrived on `notice_stream` as unbound notices and a
+`cancel_order(-1)` subscription never got an answer. Other negative ids are still sent: TWS
+creates delta-neutral hedge children under them (-2, -3, ...).
 
 Ids from `next_order_id()` follow the next valid id TWS sends, which no capture has shown as 0 or
-below, so the change reaches code that numbers orders itself from 0 or below.
+below, so the change reaches code that numbers orders itself.
 
 ```rust,ignore
 // 5.x: Ok(()), then 10149 arrives as a notice
