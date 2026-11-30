@@ -36,11 +36,15 @@ returns a [`CancelReply`](https://docs.rs/ibapi/latest/ibapi/enum.CancelReply.ht
 that answers a cancel: what that one notice says about the order. The codes say less than they
 seem. A 161 follows a cancel that ended the order as well as one that changed nothing, and a 10148
 names the order's state only in its text. What became of the order can need the order's status
-updates too: a Cancelled status ends it, a 161 alone is inconclusive, and a reply to one cancel can
-reach another cancel's subscription. A fill can overtake a cancel, and then no notice may come at
-all: the order's `Filled` status is the answer
-([A fill overtakes a cancel](wire-facts/orders.md#a-fill-overtakes-a-cancel)). The `cancel_order`
-subscription ends there, as it does after the 202 that follows a `Cancelled` status. On IB Gateway, read the order lists before treating a 10147
+updates too: a Cancelled status ends the order, a 161 alone is inconclusive, and a reply to one
+cancel can reach another cancel's subscription. Some cancels get no notice at all, and a status is
+the answer: `Filled` when a fill overtook the cancel, `ApiCancelled` for an order TWS never
+acknowledged, `Inactive` for one TWS rejected while the cancel was pending
+([A fill overtakes a cancel](wire-facts/orders.md#a-fill-overtakes-a-cancel)). The
+[`cancel_order`](https://docs.rs/ibapi/latest/ibapi/client/struct.Client.html#method.cancel_order)
+subscription ends on such a status, so a 10148 "state: Filled" that follows a fill is not yielded
+on it; after a `Cancelled` status the subscription ends on the 202 that follows. On IB
+Gateway, read the order lists before treating a 10147
 as an order never created; a held order is in no list, so an unlisted order may still be held.
 
 This is a classifier, not a machine, so the table has no states: each row is a notice's code and
