@@ -152,6 +152,24 @@ ending now, regular hours; wire dates read from a recording.*
 - **Not probed:** daily bars in this run; a holiday on a period's last weekday, so the last
   trading day is not separated from the last weekday; other instruments; the Gateway.
 
+### `HistoricalDataEnd` timestamps on TWS
+
+*Live 2026-11-30 12:49 UTC (Monday), paper TWS, server 223, default "instrument timezone" setting;
+raw capture of message 108; AAPL and MES, 1-minute bars over 1 hour and daily bars over 5 days.*
+
+```text
+AAPL 1 min  "20261130 06:49:07 US/Eastern"  "20261130 07:49:07 US/Eastern"
+MES  1 min  "20261130 05:49:27 US/Central"  "20261130 06:49:27 US/Central"
+AAPL daily  "20261125 07:49:47 US/Eastern"  "20261130 07:49:47 US/Eastern"
+MES  daily  "20261125 06:50:06 US/Central"  "20261130 06:50:06 US/Central"
+```
+
+- Start and end rendered `yyyymmdd HH:MM:SS <IANA zone>` with one space, in the instrument's zone.
+  No zone-less, two-space or dashed rendering came.
+- The bars of the same requests: an intraday bar's date is epoch seconds (`"1795798800"`) and a
+  daily bar's is `yyyymmdd` (`"20261120"`).
+- **Not probed:** the other API date and time settings; the Gateway.
+
 ### Historical bars for a continuous future take no end date
 
 *Live 2026-11-16 Mon 02:20 ET (CME Globex open), paper, server 223.*
