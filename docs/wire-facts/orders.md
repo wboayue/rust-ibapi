@@ -754,8 +754,11 @@ with `override_natural_action`.*
   (no status, no error).
 - After a session that stayed connected until the exercise finished, `nextValidId` did not
   repeat the id.
-- **Not probed:** whether a plain order (not an exercise) shows the same, whether it depends on
-  the client id, and whether TWS rejects the reused id later.
+- Plain orders did not repeat: on paper Gateway 226 (2026-11-30), a new connection's
+  `nextValidId` was past every id the earlier one used; see [Refused modifies from a new
+  connection](#refused-modifies-from-a-new-connection).
+- **Not probed:** whether it depends on the client id, and whether TWS rejects the reused id
+  later.
 
 ### Orders TWS names in 1104
 
@@ -834,7 +837,9 @@ connections, AAPL BUY 1 LMT 1.00 (rests), every order cancelled afterwards.*
 - Settles that the next valid id and the duplicate check run per client id. An id the client has
   used names that client's order with the id (a modify, or 104 once the order is finished); an
   unused id below the client's highest draws 103.
-- **Not probed:** client id 0, which can see other clients' orders; the Gateway.
+- Gateway 226 drew the same 103 from a new connection; see [Refused modifies from a new
+  connection](#refused-modifies-from-a-new-connection).
+- **Not probed:** client id 0, which can see other clients' orders.
 
 ### `ext_operator` and `manual_order_indicator` on orders and cancels
 
@@ -1196,32 +1201,41 @@ AAPL stop and the TSE limit were `PreSubmitted`.*
 
 ### Refused modifies from a new connection
 
-*Live 2026-11-30 14:00-14:02 ET (RTH), paper Gateway, server 226; client 7743, AAPL. Connection A
-placed BUY 1 LMT 1.00 orders (and a 1-share market buy, sold back), then disconnected. Connection
-B connected 3 s later with the same client id and sent each modify before any lookup, so it had
-seen no status for the order.*
+*Live 2026-11-30 14:00-14:02 ET (RTH), paper Gateway, server 226; client 7743, AAPL; #1398. Two
+runs. In each, connection A placed orders and disconnected; connection B connected 3 s later with
+the same client id and sent each request before any lookup, so it had seen no status for the
+order. Run 1: A placed BUY 1 LMT 1.00 as ids 2, 3 and 4 and cancelled 4. Run 2: A bought 1 at
+market (id 6) and sold it back (id 7), both filled.*
 
-| Order (placed on A)             | Sent from B         | Reply on B                                                                        |
-| ------------------------------- | ------------------- | --------------------------------------------------------------------------------- |
-| working                         | limit 1.00 -> 1.001 | OpenOrder and OrderStatus `Submitted` (old terms), then 201 "Invalid Price" 67 ms after the echo |
-| working                         | quantity 1 -> 0     | 321 "... The size value cannot be zero:", **no status before or after**           |
-| cancelled on A                  | limit 1.02          | 104 "Cannot modify a filled order."                                               |
-| filled                          | BUY 1 LMT 1.00      | 104 "Cannot modify a filled order."                                               |
-| none: id 1, unused, below the highest (7) | BUY 1 LMT 1.00 | 103 "Duplicate order id: 1"                                                    |
+| Run | Order (from A)           | Sent from B         | Reply on B                                                                                                  |
+| --- | ------------------------ | ------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 1   | id 2, working            | limit 1.00 -> 1.001 | OpenOrder and OrderStatus `Submitted` (old terms); 201 "Invalid Price" 67 ms later; then two more echo pairs |
+| 1   | id 3, working            | quantity 1 -> 0     | 321 "... The size value cannot be zero:", with no status before it                                          |
+| 1   | id 4, cancelled on A     | limit 1.02          | 104 "Cannot modify a filled order."                                                                         |
+| 2   | id 6, filled             | BUY 1 LMT 1.00      | 104 "Cannot modify a filled order."                                                                         |
+| 2   | id 1, never sent         | BUY 1 LMT 1.00      | 103 "Duplicate order id: 1"                                                                                 |
 
-- B's `nextValidId` was past every id A had used, in both runs (A 2-4 -> B 5; A 6-7 -> B 8).
-- The 201 came after a status for the order, as on the placing connection (above). The 321 came
-  with none, so a client that had seen no status for the order could not tell it from an order TWS
-  never created. `open_orders` listed the order working, with its old terms, after the 321.
+- The 201 came after a status echo, as on the placing connection ([above](#refused-modifies-leave-the-order-working)),
+  but 67 ms after it, not the 0 to 5.7 ms recorded there on TWS 223.
+- After the 321, nothing arrived for id 3 for 4 s, until a lookup solicited its frames:
+  `find_order(3)` (which reads `open_orders`) returned it `Working`, `Submitted` with limit 1.00
+  and quantity 1. A 321 for a new order also comes with no status, and that order never exists
+  ([Order rejections outside the 200-399 band](#order-rejections-outside-the-200-399-band)), so
+  a client that has seen no status for the order cannot tell the two apart.
+- The 103 for id 1 named an order that does not exist, as on TWS in [Order ids are per client
+  id](#order-ids-are-per-client-id): `find_order(1)` returned `NotFound`, `open_orders` listed
+  nothing, and a cancel of id 1 drew 10147 "... is not found."
+- A cancel of filled id 6 from B drew 10148 "... cannot be cancelled, state: Filled.", not the
+  10147 a contributor reported on Gateway 226 for that case (see [Cancel refusals](#cancel-refusals)).
 - TWS 223 answered a modify of a filled order from a new connection with 103, not 104 (the MES and
   EUR.USD run in [Cancel from a new connection of an order finished on an earlier
-  one](#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one)). Gateway 226 sent
-  104 here.
-- The 103 for the unused id named an order TWS never created: `completed_orders` and
-  `open_orders` listed no order 1 for the client.
-- **Not probed:** TWS (the 201 and 321 from a new connection); a 201 with a margin reason; other
-  band codes on a modify from a new connection (388 on the placing connection is above); a
-  reconnect inside one session; client id 0.
+  one](#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one)).
+- B's `nextValidId` was past every id A had used: 5 after A's 2-4, 8 after A's 6-7. Plain orders
+  only: after an exercise, TWS 223 repeated the exercise's id
+  ([`nextValidId` can repeat an exercise's order id after a disconnect](#nextvalidid-can-repeat-an-exercises-order-id-after-a-disconnect)).
+- **Not probed:** TWS (the 201 and 321 from a new connection, and a modify of a cancelled order);
+  a 201 with a margin reason; other band codes on a modify from a new connection (388 on the
+  placing connection is above); a reconnect inside one session; client id 0.
 
 ### Cancel sent after a refused modify
 
@@ -1285,7 +1299,10 @@ subscription (which ended on it) and `order_update_stream`, and came with no sta
   [`ext_operator`](#ext_operator-and-manual_order_indicator-on-orders-and-cancels).
 - A filled or cancelled order drew 10148, never 161, on the connection that had seen it. A
   contributor reports 10147 instead on paper Gateway (server 226, 2026-11-15) for an order
-  cancelled or filled on an earlier connection and cancelled from a new one. On TWS a cancelled
+  cancelled or filled on an earlier connection and cancelled from a new one. For a filled order
+  that did not reproduce: Gateway 226 drew 10148 "state: Filled" on 2026-11-30 ([Refused modifies
+  from a new connection](#refused-modifies-from-a-new-connection)); a cancelled one is unchecked
+  on the Gateway. On TWS a cancelled
   one draws 10148 from a new connection too; see
   [Cancel from a new connection of an order finished on an earlier one](#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one).
 - A held order that TWS lost in a restart draws 10147 as well; see
