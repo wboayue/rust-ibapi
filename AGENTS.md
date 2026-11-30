@@ -91,7 +91,7 @@ precedents.
 - **Adding a tracker, matcher or state machine a caller feeds, or a timer/retry policy, or a PR
   motivated by "every consumer writes this"** → [library scope](docs/rules/style/library-scope.md):
   in only if it needs crate-private access, the crate uses it, or it states a wire fact with no
-  policy; otherwise a companion crate
+  policy; otherwise a companion crate or the consumer
 
 ### Testing
 

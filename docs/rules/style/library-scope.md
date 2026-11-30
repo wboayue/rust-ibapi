@@ -10,23 +10,25 @@ triggers:
   - adding a timer, retry budget, grace window or polling cadence to a public API
   - reviewing a PR motivated by a downstream framework's needs
 symbols: [Quote, account_summary_snapshots, resubscribing, between, Notice]
-related: [review-claims, restrict-after-callers, param-budget]
-precedents: ["#837", "#957", "#1127", "#1135", "#1269", "#1385"]
+related: [review-claims, restrict-after-callers, narrow-reexports, param-budget]
+precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1385"]
 ---
 
 A public item belongs in `ibapi` when at least one holds:
 
 1. **It needs crate-private access**: routing, session generation, the order-id floor, the
-   dispatcher's farm state. A caller cannot build it from the public API.
-2. **The crate uses it itself.** Exposing an internal is a separate, smaller question.
+   reconnect signal. A caller cannot build it from the public API.
+2. **The crate uses it itself.** Whether to make it `pub` is then a visibility question:
+   [narrow re-exports](narrow-reexports.md) and [restrict after callers](../workflow/restrict-after-callers.md).
 3. **It states a wire fact with no policy**: what TWS sends, accepts, or means for one message,
    or the shape one request's replies fold into (`Notice::category`, `Quote`,
-   `account_summary_snapshots`, `between()` pages split at TWS's limit).
+   `account_summary_snapshots`, `historical_ticks(..).between()` paging past TWS's per-request
+   limit).
 
 Anything else goes to a companion crate or the consumer, even when every consumer writes it.
 That covers state spanning several requests or orders keyed by the caller's identity (per-order
 trackers, fill/commission ledgers across streams, combo fill assembly), and any behavior that
-rests on a timer or retry budget the caller would reasonably tune.
+rests on a timer or budget the library picks and the caller cannot set.
 
 ## Tests to apply
 
@@ -38,9 +40,8 @@ rests on a timer or retry budget the caller would reasonably tune.
 - **How many recordings back each rule?** A row resting on one paper session, or on IB's docs
   with no capture, is a guess. In the library every consumer inherits it, and a fix breaks every
   consumer.
-- **Who calls it?** No caller in the crate and no named consumer means the
-  [restrict after callers](../workflow/restrict-after-callers.md) problem in reverse: a public
-  surface nobody exercises.
+- **Who calls it?** A public item with no caller in the crate and no named consumer has nothing
+  testing its shape; the first real user finds the wrong one after it has shipped.
 
 ## Why
 
@@ -49,8 +50,7 @@ message means where a probe settles it. That contract is narrow enough to verify
 `docs/wire-facts/` and fixtures. An order-management layer is not: it encodes decisions (when an
 order counts as dead, how long to wait for a commission, when to reopen a stream) that differ
 per application and change when TWS does. Once public, each of those decisions is a breaking
-change to revise, and its tests and docs are maintained here, at several thousand lines
-per subsystem.
+change to revise, and its tests and docs are maintained here.
 
 "Every consumer writes this" is evidence of demand, not of placement. A companion crate serves
 the same demand without binding the client's release cycle to it, and can depend on `ibapi`
@@ -58,15 +58,19 @@ for the wire facts it rests on.
 
 ## Precedents
 
-- #1127 — `Quote` folds one market data stream's ticks into a value. One request, no timer: in.
+- #1127 — `Quote` folds one market data stream's ticks into a value. Caller-fed
+  (`Quote::apply`), but one stream and no number: in. Being fed by the caller does not
+  disqualify on its own; the line falls at several requests or orders, and at policy numbers.
 - #957 — `account_summary_snapshots` folds rows into a snapshot ending at the reply's `End`
-  marker: in.
-- #837 — `between()` returns the requested range; later splits at TWS's per-request limit are
-  a wire fact applied to one logical request: in.
+  marker, and completes a pushed update after a `quiet` window. The window is a caller-set
+  parameter, which keeps it in.
+- #837 — `historical_data(..).between()` picks a covering duration unit and trims bars to
+  `[start, end)`: one request, a wire fact: in.
+- #1262 — `historical_ticks(..).between()` pages every tick in a range across TWS's
+  per-request limit: one logical request split at a wire limit: in.
 - #1135 — `Client::resubscribing` reopens the caller's own request after a reconnect the crate
   observed. In under condition 1 (it needs the reconnect signal). The line runs through its
   extensions: reopening on a notice a probe recorded stays in, but timers and waits layered on
   it are policy and need a caller-settable knob or a companion crate.
-- #1269 → #1385 — `OrderEvidence` was moved out of `find_order` in review: no caller, and its
-  matching rules disagreed with `find_order`'s. It is the first instance of the "who calls it?"
-  test failing.
+- #1385 (open, tagged `scope:application`) — `OrderEvidence` has no in-crate caller and no
+  named consumer. Update this line with how it ends.
