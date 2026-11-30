@@ -9,6 +9,7 @@ triggers:
   - a PR says "every consumer writes this" as its motivation
   - adding a timer, retry budget, grace window or polling cadence to a public API
   - reviewing a PR motivated by a downstream framework's needs
+  - triaging open PRs by where their code belongs
 symbols: [Quote, account_summary_snapshots, resubscribing, between, Notice]
 related: [review-claims, restrict-after-callers, narrow-reexports, param-budget]
 precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1385"]
@@ -42,6 +43,14 @@ rests on a timer or budget the library picks and the caller cannot set.
   consumer.
 - **Who calls it?** A public item with no caller in the crate and no named consumer has nothing
   testing its shape; the first real user finds the wrong one after it has shipped.
+
+The number test is about public behavior. The transport's own fixed bounds (`STARTUP_STALL`,
+`MID_FRAME_STALL`) pass under condition 1: only the crate can hold them, and no caller feeds
+the machine they bound.
+
+Triage labels: `scope:library` (passes), `scope:borderline` (passes if thinned: a fixed number
+made caller-settable, an uncalled piece dropped), `scope:application` (companion crate or the
+consumer's framework, such as its execution engine).
 
 ## Why
 

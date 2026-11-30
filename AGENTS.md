@@ -91,15 +91,18 @@ precedents.
 - **Adding a tracker, matcher or state machine a caller feeds, or a timer/retry policy, or a PR
   motivated by "every consumer writes this"** → [library scope](docs/rules/style/library-scope.md):
   in only if it needs crate-private access, the crate uses it, or it states a wire fact with no
-  policy; otherwise a companion crate or the consumer
+  policy; otherwise a companion crate or the consumer. Triaging PRs against it: label
+  `scope:library` / `scope:borderline` / `scope:application`
 
 ### Testing
 
 - **Adding a `pub` / `pub(crate)` fn, or checking coverage before opening a PR** →
   [coverage floor](docs/rules/testing/coverage-floor.md); measuring or raising it is the `/coverage`
   skill ([`.claude/skills/coverage`](.claude/skills/coverage/SKILL.md))
-- **Reviewing a new test, or asserting on captured request bytes** →
-  [exercise production code](docs/rules/testing/exercise-production-code.md)
+- **Reviewing a new test, asserting on captured request bytes, or testing what the dispatcher
+  decides** (`order_status_stream`, `wait_for_fill`, anything in `OrderTaps`) →
+  [exercise production code](docs/rules/testing/exercise-production-code.md): `MessageBusStub`
+  skips the dispatcher, so a stub test there passes whatever the rule says
 - **Building a response test fixture** → [fixture builders](docs/rules/testing/fixture-builders.md)
 - **Writing a `#[cfg(test)] mod tests` block** → [sibling test files](docs/rules/testing/sibling-test-files.md)
 - **Asserting against a version-gated API** → [derive from constants](docs/rules/testing/derive-from-constants.md)
