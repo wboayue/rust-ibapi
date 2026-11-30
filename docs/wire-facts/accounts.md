@@ -77,7 +77,33 @@ Positions, PnL and account updates by model. End-marker behavior for account str
 - `positions()` ends a subscription that is still waiting for its `PositionEnd` on a 2151, with
   `Err(Error::Notice)`. A subscription that already has its `PositionEnd` yields the 2151 as a
   `Notice` and stays open (`PositionUpdate::notice_fails_initial_batch`).
+- *Live 2026-11-30 (US regular hours), paper TWS, server 223; internet cuts of 19.1 s to 1503.1
+  s, runs B to F of [Internet cut](protocol.md#internet-cut-restore-notices-and-which-streams-resume).*
+  Each positions request sent during the 1100 drew a 2151 after 30.1 to 31.0 s with no
+  `Position`: 52 of 52 (C 1, D 6, E 25, F 20), one request per minute. A request that the farms
+  reached sooner ended with all 16 position rows and `PositionEnd` instead: sent as the internet
+  returned, it ended after 16.1 s (C) and 21.5 s (D).
+- On those runs a request opened before the cut resumed with its 4 open positions (5 in C) and
+  no `PositionEnd`, 3.1 s (B), 7.1 s (C, D), and 30.2 s (F) before the 1102.
+- A request sent after the 1102 completed with all 16 rows and `PositionEnd` in 0.0 to 0.3 s on
+  clients whose earlier requests had drawn 2151 (C, D, F).
 - **Not probed:** two positions requests pending at once (one 2151 or one each), including one
-  still mid-dump when a newer request draws the 2151, which `positions()` also ends; whether a
-  request sent after the 1102 completes on a client whose earlier request got 2151;
+  still mid-dump when a newer request draws the 2151, which `positions()` also ends;
   `positions_multi` (which has a request id) during an outage.
+
+### A PnL stream can start with an all-zero frame
+
+*Live 2026-11-30 (US regular hours), paper TWS, server 223; 6 internet-cut runs (see
+[Internet cut](protocol.md#internet-cut-restore-notices-and-which-streams-resume)); #1300.*
+
+- The first frame of a `pnl` stream carried `daily 0.0, unrealized 0.0, realized 0.0` in three
+  situations. The frames after it carried real values wherever the stream stayed open:
+  - **New request at connect**: 2 of 18 streams (6 runs, 3 PnL streams each).
+  - **Old request after the outage**: 2 of 8 streams that resumed (B, C, D, F, two streams
+    each), the first frame after the silence, at N+17.0 s in C and N+34.8 s in F.
+  - **New request after the cut**: after a cancel and a farm notice, 5 of 15 answered requests:
+    B 2 of 3, C 2 of 2, F 1 of 5, D 0 of 2, A 0 of 3.
+- During the cut a `pnl` stream was silent for 21.0 s (B), 140.0 s (C), 388.0 s (D), and 1190.0 s
+  (F, after one frame 50 s into the cut), then resumed with the first item N+2.4, +17.0, +23.9,
+  and +34.8 s after the internet returned. N is the return of the internet.
+- **Not probed:** what makes TWS send the zero frame; a 1101; `pnl_single`.

@@ -427,3 +427,73 @@ close (17:58-18:05 ET), paper Gateway, server 226; the first two runs AAPL with 
 - **Not probed:** whether the 1000 cap depends on the account or its market data subscriptions
   (one paper account); a reply of more than one frame, which was not seen; non-US stocks; both
   anchors with bid/ask or midpoint ticks.
+
+### Real-time 5-second bars after an internet cut
+
+*Live 2026-11-30 (Monday, US regular hours), paper TWS, server 223; internet cut by switching
+Wi-Fi off, runs A to F of [Internet cut](protocol.md#internet-cut-restore-notices-and-which-streams-resume);
+EUR.USD and BTC/PAXOS; #1300.*
+
+- After the restore, the old request delivered every bar of the cut window in one burst: 5, 25,
+  74, and 242 bars for windows of 3, 24, 72, and 241 five-second slots (B, C, D, F: cuts of 19.1
+  s, 123.4 s, 364.6 s, 1205.6 s). EUR.USD and BTC counts were equal. The count exceeds the slots by 1 or
+  2 (bars at the window edges). 0 slots were missing and 0 frames were stale or repeated, in B, C,
+  D, and F. In A (19.1 s, no 1102), 5 EUR.USD bars came in two frames at 17:49:40 and 17:49:41, the
+  last stamped 17:49:35.
+- The burst arrived 0.2 to 0.3 s after the 2106 for the contract's HMDS farm (EUR.USD on cashhmds,
+  BTC on ushmds): N+0.9 and +1.0 s (B), +16.7 and +16.4 s (C), +23.0 and +22.9 s (D), +87.9 and
+  +92.9 s (F), with N the seconds after the internet returned. That is 30.0 s before the 1102 in
+  B and 24.3 s (EUR.USD) and 29.3 s (BTC) after it in F. The bars of one burst arrived within 0.1 s
+  in C, D, and F, and within 3.2 s in B.
+- A cancel followed by a new request after each farm notice returned only bars from the new
+  request on: 11, 29, 80, and 260 slots were missing after the restore (B, C, D, F, EUR.USD and
+  BTC alike).
+- E, where TWS never sent a restore notice, delivered no bar after the cut.
+- **Not probed:** a historical 5-second request across a cut, so whether a new historical
+  request returns the window's 5-second bars is unknown; a 1101; a cut over 20 min that
+  restores; market closed during the cut.
+
+### Keep-up-to-date bars after an internet cut
+
+*Live 2026-11-30 (Monday, US regular hours), paper TWS, server 223; same runs; 1-minute
+keep-up-to-date bars on EUR.USD and BTC/PAXOS; #1300.*
+
+- 10182 "Failed to request live updates (disconnected)." reached keep-up-to-date requests only. It
+  never reached market data, tick-by-tick, depth, or 5-second bars. It arrived within 5 ms of the
+  2105 for the contract's HMDS farm (EUR.USD on cashhmds, BTC on ushmds). The 2105 for euhmds
+  came in all 6 runs and drew none. A cut of 19.1 s that broke only ushmds (A) drew it
+  for the BTC requests alone; the EUR.USD keep-up-to-date request kept running with no notice.
+- It came 10.2 s (C), 19.0 s (B), 19.1 s (F), 53.7 s (D), and 63.8 s (E) after the cut began, and
+  20.3 s in A. Each run had 5 requests with 10182 (7 in C, 3 in A).
+- The old request never delivered again: it stopped at the last bar before the cut and stayed
+  silent to the end of the run, 3 to 35 minutes later (B, C, D, E, F). An explicit cancel after
+  the 10182 drew no reply (6 of 6 runs, up to 2083 s).
+- A new request for the same bars returned 31 bars (30 minutes plus the current one) holding
+  every outage minute: 2 of 2 (B), 3 of 3 (C), 7 of 7 (D), and 21 of 21 (F), for EUR.USD and
+  BTC. It was answered 0.2 to 1.0 s after the later of the 1102 and the contract's HMDS 2106 (B 0.8
+  and 1.0 s, C 0.2 s, D 0.3 and 0.5 s after the 1102; F 0.7 s and 0.4 s after cashhmds and ushmds,
+  24.8 s and 29.4 s after the 1102).
+- **Not probed:** 10182 after a 1101; keep-up-to-date TRADES; bar sizes other than 1 minute.
+
+### Historical requests sent during an internet cut are held
+
+*Live 2026-11-30 (Monday, US regular hours), paper TWS, server 223; same runs; EUR.USD, 1-minute
+bars over 1800 S, one request per minute of the cut; #1300.*
+
+- A request sent during the cut was held and answered, not refused. It carried 31 bars, up to the
+  minute of its own send: the request sent 5 s into a 1205.6 s cut returned 1 of the 21 outage
+  minutes, the one sent 1205 s in returned 21 of 21.
+- All held requests were answered together, 0.4 to 0.9 s after the 1102 in B, C, and D. In F they
+  were answered at 19:30:45.2 to 19:30:45.5, 0.4 to 0.7 s after cashhmds returned and 24.5 s
+  after the 1102. Hold times: 45.6 s (B), 81.5 and 141.4 s (C), 88.1 to 388.1 s (D, 6 requests),
+  88.9 to 1288.7 s (F, 21 requests). In A, whose cashhmds never broke, the request sent 5.2 s
+  into the cut was answered 14.2 s later, 0.3 s after the internet returned.
+- A request sent at the first farm OK was answered 2.5 s (C) and 2.4 s (D) later, 2.3 s and 1.7 s
+  after cashhmds returned. In F it waited 53.3 s, until cashhmds returned 0.4 s earlier.
+- E (internet back after 25 min, no restore notice): none of 26 requests was answered by the end
+  of the run, up to 1609.6 s after send.
+- No 162 or 366 refusal reached any request, and no log carried pacing text. Both codes came only
+  as no-recipient replies: 162 "API historical data query cancelled" (2 to 11 per run) and 366 "No
+  historical data query found" (5 to 178 per run).
+- **Not probed:** 5-second historical requests across a cut; the client's own timeout; a 1101.
+
