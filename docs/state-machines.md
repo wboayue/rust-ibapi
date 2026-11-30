@@ -2,7 +2,7 @@
 
 Interactive Brokers documents what each TWS message means, not the order TWS sends messages in,
 so a client that recovers streams or tracks connectivity has to encode what TWS was seen to do.
-Where this client's behaviour depends on that order, the behaviour is a table on this page. Each
+Where this client's behavior depends on that order, the behavior is a table on this page. Each
 row says what the client does on one event in one state, and cites a recording in
 [`docs/wire-facts`](wire-facts/README.md) or the probe that would settle it. A test compares
 every row with what the code does, and fails when they disagree or when this page does not hold
@@ -13,7 +13,7 @@ To read a row: in these states, on this event, the next state and the action are
 
 Each item in an Evidence column is one of:
 
-- a link to a heading in `docs/wire-facts`: behaviour recorded on a live TWS or IB Gateway;
+- a link to a heading in `docs/wire-facts`: behavior recorded on a live TWS or IB Gateway;
 - `ASSUMED:` with a link to a probe in [`docs/block-issues.md`](block-issues.md#state-machines-open-assumptions):
   not yet recorded; the probe says what to run to settle it;
 - `LIBRARY:` with a reason: an event the library itself produces, or a choice that makes no claim
@@ -38,7 +38,7 @@ seem. A 161 follows a cancel that ended the order as well as one that changed no
 names the order's state only in its text. What became of the order can need the order's status
 updates too: a Cancelled status ends it, a 161 alone is inconclusive, and a reply to one cancel can
 reach another cancel's subscription. On IB Gateway, read the order lists before treating a 10147
-as an order never created.
+as an order never created; a held order is in no list, so an unlisted order may still be held.
 
 This is a classifier, not a machine, so the table has no states: each row is a notice's code and
 text, and the reply `cancel_reply` returns for it (table in `notice_tests.rs`). The rows are
@@ -56,7 +56,7 @@ a cited wire fact.
 | 10148 | OrderId 1 that needs to be cancelled cannot be cancelled, state: Cancelled. | yes | `InState { state: Some(Cancelled) }` | [Held orders: listings, cancel sequence, other clients, release](wire-facts/orders.md#held-orders-listings-cancel-sequence-other-clients-release)<br>[Cancel from a new connection of an order finished on an earlier one](wire-facts/orders.md#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one) |
 | 10148 | OrderId 5 that needs to be cancelled cannot be cancelled, state: PendingCancel. | yes | `InState { state: Some(PendingCancel) }` | [161 after a discard, and a cancel while one is in flight](wire-facts/orders.md#161-after-a-discard-and-a-cancel-while-one-is-in-flight)<br>[`ext_operator` and `manual_order_indicator` on orders and cancels](wire-facts/orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels) |
 | 161 | Cancel attempted when order is not in a cancellable state.  Order permId =1567012359 | yes | `Inconclusive` | [Held orders: listings, cancel sequence, other clients, release](wire-facts/orders.md#held-orders-listings-cancel-sequence-other-clients-release)<br>[161 after a discard, and a cancel while one is in flight](wire-facts/orders.md#161-after-a-discard-and-a-cancel-while-one-is-in-flight)<br>[`ext_operator` and `manual_order_indicator` on orders and cancels](wire-facts/orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels) |
-| 10363 | Non-ASCII symbol in field CancelOrderRequest.orderCancel.extOperator | no | `Refused` | [`ext_operator` and `manual_order_indicator` on orders and cancels](wire-facts/orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels) |
+| 10363 | Non-ASCII symbol in field CancelOrderRequest.orderCancel.extOperator | no | none: not a cancel reply | [`ext_operator` and `manual_order_indicator` on orders and cancels](wire-facts/orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels) |
 | 10363 | Non-ASCII symbol in field PlaceOrderRequest.order.extOperator | yes | none: not a cancel reply | [`ext_operator` and `manual_order_indicator` on orders and cancels](wire-facts/orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels) |
 | 10242 | Fractional-sized order cannot be modified via API. | no | none: not a cancel reply | [Refused modifies leave the order working](wire-facts/orders.md#refused-modifies-leave-the-order-working) |
 | 10148 | OrderId 1 that needs to be cancelled cannot be cancelled, state: Filled. Order permId =1 | no | `InState { state: Some(Filled) }` | LIBRARY: the state is the word after "state:" |

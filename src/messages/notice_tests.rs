@@ -611,7 +611,7 @@ fn cancel_reply_rows() -> Vec<CancelReplyRow> {
             10363,
             "Non-ASCII symbol in field CancelOrderRequest.orderCancel.extOperator",
             false,
-            Some(CancelReply::Refused),
+            None,
             &[EXT_OPERATOR],
         ),
         (

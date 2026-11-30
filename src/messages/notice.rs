@@ -37,6 +37,18 @@ pub struct Notice {
 /// Error code indicating an order was cancelled (confirmation, not an error).
 pub const ORDER_CANCELLED_CODE: i32 = 202;
 
+/// "OrderId 52 that needs to be cancelled is not found.": TWS does not know the order for this
+/// client id ([`CancelReply::NotFound`]).
+pub(crate) const CANCEL_NOT_FOUND_CODE: i32 = 10147;
+
+/// "OrderId 1 that needs to be cancelled cannot be cancelled, state: Filled.": the order is in a
+/// state TWS cancels nothing in ([`CancelReply::InState`]).
+pub(crate) const CANCEL_REFUSED_STATE_CODE: i32 = 10148;
+
+/// "Cancel attempted when order is not in a cancellable state.": inconclusive by itself
+/// ([`CancelReply::Inconclusive`]).
+pub(crate) const NOT_CANCELLABLE_CODE: i32 = 161;
+
 /// Generic order-message code whose text determines whether TWS reports a warning or an error.
 pub const ORDER_MESSAGE_CODE: i32 = 399;
 
@@ -287,9 +299,9 @@ const ORDER_CODE_CATEGORIES: &[(i32, NoticeCategory)] = &[
     // docs/wire-facts/orders.md#refused-modifies-leave-the-order-working
     (10242, NoticeCategory::OrderChangeRejection),
     // docs/wire-facts/orders.md#cancel-refusals
-    (10147, NoticeCategory::OrderChangeRejection),
+    (CANCEL_NOT_FOUND_CODE, NoticeCategory::OrderChangeRejection),
     // docs/wire-facts/orders.md#cancel-refusals
-    (10148, NoticeCategory::OrderChangeRejection),
+    (CANCEL_REFUSED_STATE_CODE, NoticeCategory::OrderChangeRejection),
 ];
 
 /// Log a subscription that fell behind its broadcast channel and had
@@ -528,9 +540,9 @@ pub struct DataFarm {
 /// order. Each reply arrives with the order id as its request id, and a reply to
 /// one cancel can reach the subscription of another cancel of the same order.
 /// `discarded` and the 10148 state are read from TWS's English text; a TWS set
-/// to another language was not probed. The variants cite
-/// `docs/wire-facts/orders.md`; `docs/state-machines.md` lists them with their
-/// evidence.
+/// to another language was not probed. The variants cite headings of
+/// `docs/wire-facts/orders.md` (`orders.md#…`); `docs/state-machines.md` lists
+/// them with their evidence.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CancelReply {
@@ -539,9 +551,9 @@ pub enum CancelReply {
     /// for it. `discarded` is set when the reason says TWS discarded the order
     /// rather than cancel it at the exchange: a held order (`transmit` false),
     /// or one TWS discarded (461, 10311, a VOL order). A working order's cancel
-    /// draws an empty reason (`#held-orders-listings-cancel-sequence-other-clients-release`,
-    /// `#161-after-a-discard-and-a-cancel-while-one-is-in-flight`,
-    /// `#orders-tws-discards-461-and-10311`).
+    /// draws an empty reason (`orders.md#held-orders-listings-cancel-sequence-other-clients-release`,
+    /// `orders.md#161-after-a-discard-and-a-cancel-while-one-is-in-flight`,
+    /// `orders.md#orders-tws-discards-461-and-10311`).
     Cancelled {
         /// The reason names a discard.
         discarded: bool,
@@ -554,10 +566,11 @@ pub enum CancelReply {
     /// working order is not probed. A cancelled order
     /// cancelled again from a new connection drew 10148 on TWS, not 10147; a
     /// contributor saw 10147 for that on paper Gateway, and the filled case is
-    /// not probed (`#cancel-refusals`, `#orders-tws-names-in-1104`,
-    /// `#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one`).
+    /// not probed (`orders.md#cancel-refusals`, `orders.md#orders-tws-names-in-1104`,
+    /// `orders.md#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one`).
     /// On Gateway, read the order lists before treating the order as never
-    /// created.
+    /// created. A listed order was created; an unlisted one may still be a held
+    /// order (`transmit` false), which no list shows.
     NotFound,
     /// 10148 "OrderId 1 that needs to be cancelled cannot be cancelled, state:
     /// Filled.": the order is in a state TWS cancels nothing in, and keeps it.
@@ -565,9 +578,9 @@ pub enum CancelReply {
     /// finished order, also from a new connection on TWS, and `PendingCancel`
     /// for an order with a cancel in flight, which a second cancel 1 ms after
     /// the first drew, or with an earlier cancel TWS left unanswered, which can
-    /// later go back to working (`#cancel-refusals`,
-    /// `#161-after-a-discard-and-a-cancel-while-one-is-in-flight`,
-    /// `#ext_operator-and-manual_order_indicator-on-orders-and-cancels`).
+    /// later go back to working (`orders.md#cancel-refusals`,
+    /// `orders.md#161-after-a-discard-and-a-cancel-while-one-is-in-flight`,
+    /// `orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels`).
     /// `None` when the text names no state.
     InState {
         /// The order's state, from the message text.
@@ -579,9 +592,9 @@ pub enum CancelReply {
     /// the order (a held order's discard); otherwise the order did not change,
     /// as for a global cancel of a PendingCancel order. A working order's cancel
     /// draws Cancelled and 202 and no 161
-    /// (`#held-orders-listings-cancel-sequence-other-clients-release`,
-    /// `#161-after-a-discard-and-a-cancel-while-one-is-in-flight`,
-    /// `#ext_operator-and-manual_order_indicator-on-orders-and-cancels`).
+    /// (`orders.md#held-orders-listings-cancel-sequence-other-clients-release`,
+    /// `orders.md#161-after-a-discard-and-a-cancel-while-one-is-in-flight`,
+    /// `orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels`).
     ///
     /// A handler that keeps only the last notice gets this wrong: it takes the
     /// Cancelled status, then the 161 that follows in the same millisecond, and
@@ -589,6 +602,7 @@ pub enum CancelReply {
     /// undo them:
     ///
     /// ```
+    /// use ibapi::orders::OrderStatusKind;
     /// use ibapi::CancelReply;
     ///
     /// #[derive(Debug, PartialEq)]
@@ -597,7 +611,9 @@ pub enum CancelReply {
     /// fn on_reply(order: Order, reply: CancelReply) -> Order {
     ///     match reply {
     ///         CancelReply::Cancelled { .. } => Order::Ended,
-    ///         // A 161, like any other reply, leaves the order as it was.
+    ///         // A finished order: the cancel changed nothing, but the order is over.
+    ///         CancelReply::InState { state: Some(OrderStatusKind::Filled | OrderStatusKind::Cancelled) } => Order::Ended,
+    ///         // A 161 never undoes a Cancelled; alone it leaves the order as it was.
     ///         _ => order,
     ///     }
     /// }
@@ -609,11 +625,6 @@ pub enum CancelReply {
     /// assert_eq!(on_reply(Order::Working, CancelReply::Inconclusive), Order::Working);
     /// ```
     Inconclusive,
-    /// 10363 "Non-ASCII symbol in field CancelOrderRequest.orderCancel...":
-    /// TWS refused the cancel request for a field it carried, and the order
-    /// keeps working (`#ext_operator-and-manual_order_indicator-on-orders-and-cancels`).
-    /// A 10363 about an order request is not a cancel reply.
-    Refused,
 }
 
 impl From<&ResponseMessage> for Notice {
@@ -881,8 +892,9 @@ impl Notice {
 
     /// What this notice says about a cancel of an order: 202 (cancelled), 10147
     /// (not found), 10148 (in a state it cannot be cancelled in, which the text
-    /// names), 161 (inconclusive by itself) or 10363 on a cancel request (the
-    /// cancel refused); `None` for every other notice. See [`CancelReply`] for
+    /// names) or 161 (inconclusive by itself); `None` for every other notice. A
+    /// 10363 on a cancel request is not a reply here: the client rejects a
+    /// non-ASCII `ext_operator`, the one field seen to draw it, before sending. See [`CancelReply`] for
     /// what each says and what to combine it with.
     ///
     /// # Examples
@@ -913,8 +925,8 @@ impl Notice {
                     .split_once("reason:")
                     .is_some_and(|(_, reason)| reason.to_lowercase().contains("discarded")),
             }),
-            10147 => Some(CancelReply::NotFound),
-            10148 => {
+            CANCEL_NOT_FOUND_CODE => Some(CancelReply::NotFound),
+            CANCEL_REFUSED_STATE_CODE => {
                 let state = self
                     .message
                     .split_once("state:")
@@ -924,8 +936,7 @@ impl Notice {
                     .and_then(|state| state.parse().ok());
                 Some(CancelReply::InState { state })
             }
-            161 => Some(CancelReply::Inconclusive),
-            10363 if self.message.contains("CancelOrderRequest") => Some(CancelReply::Refused),
+            NOT_CANCELLABLE_CODE => Some(CancelReply::Inconclusive),
             _ => None,
         }
     }

@@ -27,8 +27,9 @@ Placement, echoes, status, executions and completed orders. Format: [README](REA
 - `nextValidId` after the reconnect is past the held order's id.
 - So after a bracket submit stops partway, the held parent and take-profit are reachable only by
   their ids.
-- **Not probed:** a longer gap, a different client id, a gateway restart, TWS (vs Gateway), and
-  whether re-sending with `transmit=true` releases a held order.
+- **Not probed:** a longer gap and a gateway restart. A different client id, TWS, and release by
+  re-sending with `transmit=true` were probed later on TWS; see
+  [Held orders: listings, cancel sequence, other clients, release](#held-orders-listings-cancel-sequence-other-clients-release).
 
 ### Bracket children get an OCA group; echoed `ocaType` defaults to 3
 
@@ -747,16 +748,8 @@ subscription (which ended on it) and `order_update_stream`, and came with no sta
   cancelled or filled on an earlier connection and cancelled from a new one. On TWS a cancelled
   one draws 10148 from a new connection too; see
   [Cancel from a new connection of an order finished on an earlier one](#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one).
-- A held order that TWS lost in a restart draws 10147 as well (live 2026-11-29 07:07 UTC, Sunday,
-  paper TWS, server 223; an automatic TWS restart at 07:07:00 UTC, the held order placed before it
-  and cancelled after it on the same client id; #1315 records the run). The same session's held
-  order that survived a 3 s client disconnect and reconnect drew Cancelled, 202 and 161 at
-  07:04:15.153:
-
-  ```text
-  07:07:21.902 [order] order 71000037 cancel reply: error code=10147 req=71000037 "OrderId 71000037 that needs to be cancelled is not found." (ends the subscription)
-  ```
-
+- A held order that TWS lost in a restart draws 10147 as well; see
+  [Held orders: listings, cancel sequence, other clients, release](#held-orders-listings-cancel-sequence-other-clients-release).
 - **Not probed:** a cancel of a partly filled order, or one sent while a fill is in flight; a
   filled order cancelled from a new connection.
 
@@ -781,7 +774,8 @@ reconnect with the same client id after 3 s, cancel again.*
 ### Held orders: listings, cancel sequence, other clients, release
 
 *Live 2026-11-28 weekend, paper TWS, server 223; AAPL BUY 1 LMT 1.00 with `transmit` false, one
-client id and a second one.*
+client id and a second one. The TWS run of [Held orders survive a reconnect](#held-orders-survive-a-reconnect)
+(Gateway) and of the Held row of [Cancel refusals](#cancel-refusals).*
 
 - A held order gets no status or `openOrder` frame, and is absent from the open, all-open and
   completed order listings.
@@ -811,7 +805,18 @@ client id and a second one.*
 
 - A later, unrelated order with `transmit` true does not release a held order. Re-sending the held
   order's own id with `transmit` true does: it went PreSubmitted.
-- **Not probed:** a TWS restart; IB Gateway; client id 0.
+- A held order that TWS lost in a restart draws 10147 as well (live 2026-11-29 07:07 UTC, Sunday,
+  paper TWS, server 223; an automatic TWS restart at 07:07:00 UTC, the held order placed before it
+  and cancelled after it on the same client id; #1315 records the run). The same session's held
+  order that survived a 3 s client disconnect and reconnect drew Cancelled, 202 and 161 at
+  07:04:15.153:
+
+  ```text
+  07:07:21.902 [order] order 71000037 cancel reply: error code=10147 req=71000037 "OrderId 71000037 that needs to be cancelled is not found." (ends the subscription)
+  ```
+
+- **Not probed:** a Gateway restart; on IB Gateway, everything here but the reconnect
+  ([Held orders survive a reconnect](#held-orders-survive-a-reconnect)); client id 0.
 
 ### 161 after a discard, and a cancel while one is in flight
 

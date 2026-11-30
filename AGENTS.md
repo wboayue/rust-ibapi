@@ -32,7 +32,7 @@ The async client is on by default; features are additive:
 - [**Extending the API**](docs/extending-api.md) - Adding new TWS API functionality
 - [**Wire Facts**](docs/wire-facts/README.md) - Live-verified TWS behavior: what the gateway sends, accepts and rejects
 - [**Blocked Issues**](docs/block-issues.md) - Work waiting on a gateway capture or paper-account setup
-- [**State Machines**](docs/state-machines.md) - Explicit machines for TWS behaviour: states, events, transition tables with evidence
+- [**State Machines**](docs/state-machines.md) - Explicit machines for TWS behavior: states, events, transition tables with evidence
 
 ## Versioning and branches
 
