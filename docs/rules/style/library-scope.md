@@ -85,6 +85,6 @@ for the wire facts it rests on.
   policy that strands every order but the last when the batch is not one chain. Thinned to a
   public `submit_orders` that sends each order as built: the all-checked-before-sending preflight
   needs crate-private checks and id reservation (condition 1), and the crate's OCA and bracket
-  submits call it (condition 2). The policy part became a sentence of rustdoc.
+  submits call it (condition 2). The policy part became a sentence of rustdoc (#1391).
 - #1385 (open, tagged `scope:application`) — `OrderEvidence` has no in-crate caller and no
   named consumer. Update this line with how it ends.
