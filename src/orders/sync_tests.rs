@@ -78,7 +78,7 @@ fn place_order() {
     let notifications = result.unwrap();
 
     if let Some(Ok(PlaceOrder::OpenOrder(open_order))) = notifications.next_data() {
-        assert_eq!(open_order.order_id, 13, "open_order.order_id");
+        assert_eq!(open_order.order.order_id, 13, "open_order.order.order_id");
         assert_eq!(open_order.order_state.status, OrderStatusKind::PreSubmitted, "order_state.status");
     } else {
         assert!(false, "message[0] expected an open order notification");
@@ -388,22 +388,22 @@ fn completed_orders() {
     assert!(results.is_ok(), "failed to request completed orders: {}", results.err().unwrap());
 
     let results = results.unwrap();
-    if let Some(Ok(Orders::OrderData(order_data))) = results.next_data() {
-        assert_eq!(order_data.contract.symbol, Symbol::from("AAPL"), "contract.symbol");
-        assert_eq!(order_data.contract.security_type, Some(SecurityType::Stock), "contract.security_type");
-        assert_eq!(order_data.order.action, Action::Buy, "order.action");
-        assert_eq!(order_data.order.total_quantity, 0.0, "order.total_quantity");
-        assert_eq!(order_data.order.trail_stop_price, Some(150.25), "order.trail_stop_price");
+    if let Some(Ok(completed)) = results.next_data() {
+        assert_eq!(completed.contract.symbol, Symbol::from("AAPL"), "contract.symbol");
+        assert_eq!(completed.contract.security_type, Some(SecurityType::Stock), "contract.security_type");
+        assert_eq!(completed.order.action, Action::Buy, "order.action");
+        assert_eq!(completed.order.total_quantity, 0.0, "order.total_quantity");
+        assert_eq!(completed.order.trail_stop_price, Some(150.25), "order.trail_stop_price");
         assert_eq!(
-            order_data.order.shareholder, "Not an insider or substantial shareholder",
+            completed.order.shareholder, "Not an insider or substantial shareholder",
             "order.shareholder"
         );
-        assert_eq!(order_data.order_state.status, OrderStatusKind::Filled, "order_state.status");
+        assert_eq!(completed.order_state.status, OrderStatusKind::Filled, "order_state.status");
         assert_eq!(
-            order_data.order_state.completed_time, "20231122 10:30:00 America/Los_Angeles",
+            completed.order_state.completed_time, "20231122 10:30:00 America/Los_Angeles",
             "order_state.completed_time"
         );
-        assert_eq!(order_data.order_state.completed_status, "Filled", "order_state.completed_status");
+        assert_eq!(completed.order_state.completed_status, "Filled", "order_state.completed_status");
     } else {
         assert!(false, "expected order data");
     }
@@ -695,7 +695,7 @@ fn order_update_stream() {
     let notifications = stream.unwrap();
 
     if let Some(Ok(OrderUpdate::OpenOrder(open_order))) = notifications.next_data() {
-        assert_eq!(open_order.order_id, 13, "open_order.order_id");
+        assert_eq!(open_order.order.order_id, 13, "open_order.order.order_id");
         assert_eq!(open_order.contract.symbol, Symbol::from("TSLA"), "contract.symbol");
         assert_eq!(open_order.order.action, Action::Buy, "order.action");
         assert_eq!(open_order.order.total_quantity, 100.0, "order.total_quantity");
@@ -798,7 +798,7 @@ fn order_update_stream_survives_unknown_condition() {
         other => panic!("expected OpenOrder, got {other:?}"),
     }
     match stream.next_data() {
-        Some(Ok(OrderUpdate::OpenOrder(o))) => assert_eq!(o.order_id, 2),
+        Some(Ok(OrderUpdate::OpenOrder(o))) => assert_eq!(o.order.order_id, 2),
         other => panic!("stream did not survive the unknown condition, got {other:?}"),
     }
 }
@@ -909,7 +909,7 @@ fn order_update_stream_survives_unknown_security_id_type() {
         other => panic!("expected OpenOrder with Unknown security_id_type, got {other:?}"),
     }
     match stream.next_data() {
-        Some(Ok(OrderUpdate::OpenOrder(o))) => assert_eq!(o.order_id, 2),
+        Some(Ok(OrderUpdate::OpenOrder(o))) => assert_eq!(o.order.order_id, 2),
         other => panic!("stream did not survive the unknown security_id_type, got {other:?}"),
     }
 }

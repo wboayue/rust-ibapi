@@ -4630,7 +4630,7 @@ fn wait_for_fill_lookup_ends_do_not_end_next_requests() {
     let orders = client.completed_orders(crate::orders::ApiOnly::No).unwrap();
     let first = orders.next_timeout(Duration::from_secs(1));
     assert!(
-        matches!(&first, Some(Ok(SubscriptionItem::Data(Orders::OrderData(d)))) if d.order.order_id == 9),
+        matches!(&first, Some(Ok(SubscriptionItem::Data(d))) if d.order.order_id == 9),
         "{first:?}"
     );
     let orders = client.open_orders().unwrap();
