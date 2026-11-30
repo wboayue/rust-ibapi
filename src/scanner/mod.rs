@@ -51,13 +51,13 @@ pub struct ScannerSubscription {
     /// The number of rows to be returned for the query
     pub number_of_rows: i32,
     /// The instrument's type for the scan. I.e. STK, FUT.HK, etc. Required: TWS rejects a scan
-    /// without one with error 162, so `scanner_subscription` rejects an empty one with
+    /// without one with error 162, so `scanner_subscription` rejects a blank one with
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) (`docs/wire-facts/scanner.md#scanner-required-fields-and-maturity-filters`).
     pub instrument: String,
     /// The request's location (STK.US, STK.US.MAJOR, etc). TWS accepts a scan without one.
     pub location_code: Option<String>,
     /// Same as TWS Market Scanner's "parameters" field, for example: TOP_PERC_GAIN. Required:
-    /// TWS rejects a scan without one with error 162, so `scanner_subscription` rejects an empty
+    /// TWS rejects a scan without one with error 162, so `scanner_subscription` rejects a blank
     /// one with [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField).
     pub scan_code: String,
     /// Filters out Contracts which price is below this value
