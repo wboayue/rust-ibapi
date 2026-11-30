@@ -94,7 +94,8 @@ impl Client {
     ///    id it lists, so the client's own counter falls behind and its next
     ///    order is refused with 103 (duplicate order id).
     /// 2. [`Self::completed_orders`]`(ApiOnly::No)`: orders that filled or were
-    ///    cancelled during the gap.
+    ///    cancelled during the gap. Not during an internet outage (after a 1100
+    ///    and before the 1102): TWS then answers with no records.
     /// 3. [`Self::executions`] with a default [`ExecutionFilter`]: fills and
     ///    their commissions. The default covers the current day only; set
     ///    `last_n_days` when the gap may span midnight, as the daily gateway
@@ -655,6 +656,10 @@ impl Client {
     /// cancelled orders, `docs/wire-facts/orders.md#completed-order-ids-can-be-0`); match on
     /// `order.perm_id` to find one order.
     ///
+    /// During an internet outage, from TWS's 1100 until its first data farm reports OK again,
+    /// TWS answers at once with no records (live: 2026-11-30, TWS 223). An empty reply then does
+    /// not mean no order finished; ask again after the 1102.
+    ///
     /// # Arguments
     /// * `api_only` - [`ApiOnly::Yes`] for only orders placed through the API, [`ApiOnly::No`] for orders submitted from TWS as well.
     ///
@@ -936,6 +941,9 @@ impl Client {
     /// never created, and the wait returns [`OrderOutcome::Rejected`]. A
     /// lookup cut short (the deadline, a closed channel) leaves the wait to
     /// its timeout.
+    /// During an internet outage (after a 1100) TWS holds the open-orders
+    /// reply until its data farms return, so the lookup can take the whole
+    /// `timeout` (live: 2026-11-30, TWS 223).
     ///
     /// # Errors
     ///
