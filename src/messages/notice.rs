@@ -127,8 +127,10 @@ pub(crate) fn classify(code: i32, message: &str) -> NoticeCategory {
         NoticeCategory::SystemMessage
     } else if REQUEST_ERROR_CODES.contains(&code) {
         NoticeCategory::RequestError
-    } else if let Some(&(_, category)) = ORDER_CODE_CATEGORIES.iter().find(|(c, _)| *c == code) {
-        category
+    } else if ORDER_REJECTION_CODES.contains(&code) {
+        NoticeCategory::OrderRejection
+    } else if ORDER_CHANGE_REJECTION_CODES.contains(&code) {
+        NoticeCategory::OrderChangeRejection
     } else if ORDER_REJECTION_CODE_RANGE.contains(&code) {
         NoticeCategory::OrderRejection
     } else {
@@ -266,43 +268,34 @@ fn farm_entry(code: i32) -> Option<(DataFarmKind, ConnectivityStatus)> {
 /// [`NoticeCategory`] for the precedence chain.
 pub const ORDER_REJECTION_CODE_RANGE: std::ops::RangeInclusive<i32> = 200..=399;
 
-/// Order codes outside [`ORDER_REJECTION_CODE_RANGE`] whose meaning was verified live, with their
-/// category. Every entry answered an order request with no change of status; all but 10242
-/// carried the order id.
+/// Order rejections outside [`ORDER_REJECTION_CODE_RANGE`], each verified live: TWS created
+/// no order, or assigned a perm id and discarded it. Classified
+/// [`NoticeCategory::OrderRejection`].
 ///
 /// Leave a code out until a live probe settles whether it rejects the order or only the
-/// request: a code wrongly
-/// classified as an [`OrderRejection`](NoticeCategory::OrderRejection) makes a consumer drop an
-/// order that is still working. 161 stays [`Error`](NoticeCategory::Error): it answered a refused
-/// cancel, and also a cancel that ended the order (`docs/wire-facts/orders.md#cancel-refusals`).
-const ORDER_CODE_CATEGORIES: &[(i32, NoticeCategory)] = &[
-    // docs/wire-facts/orders.md#order-rejections-outside-the-200-399-band
-    (103, NoticeCategory::OrderRejection),
-    // docs/wire-facts/orders.md#order-rejections-outside-the-200-399-band
-    (110, NoticeCategory::OrderRejection),
-    // docs/wire-facts/orders.md#order-rejections-outside-the-200-399-band
-    (10244, NoticeCategory::OrderRejection),
-    // docs/wire-facts/orders.md#order-rejections-outside-the-200-399-band
-    (10317, NoticeCategory::OrderRejection),
-    // docs/wire-facts/orders.md#orders-tws-discards-461-and-10311
-    (461, NoticeCategory::OrderRejection),
-    // docs/wire-facts/orders.md#orders-tws-discards-461-and-10311
-    (10311, NoticeCategory::OrderRejection),
-    // docs/wire-facts/orders.md#refused-modifies-leave-the-order-working
-    (104, NoticeCategory::OrderChangeRejection),
-    // docs/wire-facts/orders.md#refused-modifies-leave-the-order-working
-    (105, NoticeCategory::OrderChangeRejection),
-    // docs/wire-facts/orders.md#refused-modifies-leave-the-order-working
-    (10067, NoticeCategory::OrderChangeRejection),
-    // docs/wire-facts/orders.md#refused-modifies-leave-the-order-working
-    (10241, NoticeCategory::OrderChangeRejection),
-    // docs/wire-facts/orders.md#refused-modifies-leave-the-order-working
-    (10242, NoticeCategory::OrderChangeRejection),
-    // docs/wire-facts/orders.md#cancel-refusals
-    (CANCEL_NOT_FOUND_CODE, NoticeCategory::OrderChangeRejection),
-    // docs/wire-facts/orders.md#cancel-refusals
-    (CANCEL_REFUSED_STATE_CODE, NoticeCategory::OrderChangeRejection),
-];
+/// request: a code wrongly classified as an order rejection makes a consumer drop an order
+/// that is still working. 161 stays [`NoticeCategory::Error`]: it answered a refused cancel,
+/// and also a cancel that ended the order (`docs/wire-facts/orders.md#cancel-refusals`).
+///
+/// Evidence: 103, 110, 10244 and 10317 in
+/// `docs/wire-facts/orders.md#order-rejections-outside-the-200-399-band`; 461 and 10311 in
+/// `docs/wire-facts/orders.md#orders-tws-discards-461-and-10311`.
+///
+/// A slice rather than an array so that adding a code is not a type change
+/// for callers that bind the constant explicitly.
+pub const ORDER_REJECTION_CODES: &[i32] = &[103, 110, 10244, 10317, 461, 10311];
+
+/// A refused cancel or modify, each verified live: the request changed nothing. Classified
+/// [`NoticeCategory::OrderChangeRejection`]. Every code answered an order request with no
+/// change of status; all but 10242 carried the order id.
+///
+/// Evidence: 104, 105, 10067, 10241 and 10242 in
+/// `docs/wire-facts/orders.md#refused-modifies-leave-the-order-working`; 10147 and 10148 in
+/// `docs/wire-facts/orders.md#cancel-refusals`.
+///
+/// A slice rather than an array so that adding a code is not a type change
+/// for callers that bind the constant explicitly.
+pub const ORDER_CHANGE_REJECTION_CODES: &[i32] = &[104, 105, 10067, 10241, 10242, CANCEL_NOT_FOUND_CODE, CANCEL_REFUSED_STATE_CODE];
 
 /// Log a subscription that fell behind its broadcast channel and had
 /// `skipped` frames evicted. The subscription yields
@@ -339,9 +332,9 @@ pub(crate) fn log_order_lag(skipped: u64) {
 /// 5. [`RequestError`](Self::RequestError) — [`REQUEST_ERROR_CODES`]. Ahead of
 ///    [`ORDER_REJECTION_CODE_RANGE`], which they sit inside.
 /// 6. Order codes outside the band, each verified live:
-///    [`OrderRejection`](Self::OrderRejection) for 103, 110, 461, 10244, 10311 and 10317;
-///    [`OrderChangeRejection`](Self::OrderChangeRejection) for 104, 105, 10067,
-///    10147, 10148, 10241 and 10242.
+///    [`OrderRejection`](Self::OrderRejection) for [`ORDER_REJECTION_CODES`],
+///    [`OrderChangeRejection`](Self::OrderChangeRejection) for
+///    [`ORDER_CHANGE_REJECTION_CODES`].
 /// 7. [`OrderRejection`](Self::OrderRejection) — [`ORDER_REJECTION_CODE_RANGE`],
 ///    excluding the cases above.
 /// 8. [`Error`](Self::Error) — everything else.
@@ -378,7 +371,7 @@ pub enum NoticeCategory {
     /// Connectivity / system status (codes 1100, 1101, 1102, 1104, 1300).
     SystemMessage,
     /// TWS rejected an order request ([`ORDER_REJECTION_CODE_RANGE`] excluding the
-    /// cases above it in the precedence chain, and 103, 110, 461, 10244, 10311, 10317).
+    /// cases above it in the precedence chain, and [`ORDER_REJECTION_CODES`]).
     ///
     /// For a new order, TWS created no order. For a modify of a working order, TWS
     /// rejected the modification only: the order goes on working with its previous
@@ -387,14 +380,14 @@ pub enum NoticeCategory {
     /// Only the caller knows which request the order id answers, so check for a status
     /// already seen for the order before treating it as gone.
     OrderRejection,
-    /// TWS refused a request to cancel or modify an existing order, and the request
-    /// changed nothing. The order keeps the state it had: still working (105, 10067,
-    /// 10241, 10242), finished (104, 10148), or not found (10147): never created, and,
-    /// as a contributor saw on paper Gateway (server 226), an order cancelled or filled on an
-    /// earlier connection, cancelled from a new one. Its statuses, or `open_orders`, tell
-    /// which.
+    /// TWS refused a cancel or modify of an order id, and the request changed nothing
+    /// ([`ORDER_CHANGE_REJECTION_CODES`]). The order keeps the state it had: still
+    /// working (105, 10067, 10241, 10242), finished (104, 10148), or unknown to TWS
+    /// (10147: never created, or on paper Gateway 226 finished on an earlier
+    /// connection). Its statuses, or `open_orders`, tell which.
     ///
-    /// 10242 arrives with request id 0, not the order id
+    /// 10242 arrives with request id 0, so it is reported against order id 0, not the
+    /// modified order, whose `place_order` subscription gets no reply
     /// (`docs/wire-facts/orders.md#refused-modifies-leave-the-order-working`). 161 is
     /// not in this category: one live cancel drew it after it ended the order.
     OrderChangeRejection,

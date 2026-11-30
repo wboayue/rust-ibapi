@@ -738,7 +738,9 @@ impl Client {
     /// status. If TWS refuses the
     /// order with an error before any status (e.g. 110, a price off the
     /// minimum tick), the stream yields that error as [`Error::Notice`] and
-    /// ends; a stream opened later starts with it. A 1104 naming the order
+    /// ends; a stream opened later starts with it. A refused cancel or modify
+    /// ([`NoticeCategory::OrderChangeRejection`](crate::NoticeCategory::OrderChangeRejection),
+    /// e.g. 10148 for a cancel of a filled order) neither starts nor ends it. A 1104 naming the order
     /// (TWS lost its connection to IB and has not created it yet) arrives as
     /// a [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem)
     /// and ends nothing; a stream opened later starts with it, until the

@@ -2127,15 +2127,21 @@ Each was verified against a paper account (`docs/wire-facts/orders.md`):
 | 103, 110, 461, 10244, 10311, 10317 | `OrderRejection` | TWS rejected a new order and created none |
 | 104, 105, 10067, 10147, 10148, 10241, 10242 | `OrderChangeRejection` (new) | TWS refused a cancel or modify, and the request changed nothing |
 
+The two sets are public as `ORDER_REJECTION_CODES` and `ORDER_CHANGE_REJECTION_CODES`.
+
 `NoticeCategory` is `#[non_exhaustive]`, so a `match` compiles unchanged, but a
 `NoticeCategory::Error` arm no longer sees these codes. `is_error()` is still
 true for all of them, and they still end the `place_order` or `cancel_order` subscription that
-receives them, except 10242, which arrives with request id 0 and so reaches no order
-subscription. A wildcard arm is where the seven `OrderChangeRejection` codes now land.
+receives them, except 10242. TWS sends it with request id 0, so it is reported against order id 0,
+not the modified order: `order_update_stream` sees it tagged as order 0, the modified order's
+`place_order` subscription gets no reply, and only a subscription for an order 0 the caller placed
+would receive it. A wildcard arm is where the seven `OrderChangeRejection` codes now land.
 
 Check code that drops an order on `is_order_rejection()`. On a modify of a working order, TWS also
 answers with an `OrderRejection` code (201, 321), and the order goes on working with its earlier
-terms. Treat the order as gone only when no status has been seen for it. For an
+terms. Treat the order as gone only when no status has been seen for it and the request was a new
+order; for an order from an earlier connection, which has no status on this one, look it up
+(`open_orders`, `completed_orders`) first. For an
 `OrderChangeRejection`, the order keeps its state; read its statuses or `open_orders` to learn it.
 
 A refused cancel or modify that arrives before any status for the order no longer starts an
