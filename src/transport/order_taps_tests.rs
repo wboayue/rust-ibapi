@@ -137,6 +137,8 @@ fn first_rejection_is_kept() {
     let (receiver, _lease) = status_stream(&taps, 7);
     next_rejection(&receiver);
 
+    // A second order rejection (103); a refused cancel such as 10147 is no
+    // longer a rejection at all, so it can't test this.
     reject(&taps, 7, 103);
 
     assert!(receiver.try_recv().is_err(), "no second rejection");

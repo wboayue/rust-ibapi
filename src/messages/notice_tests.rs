@@ -378,7 +378,7 @@ fn notice_category_partition() {
         (10147, NoticeCategory::OrderChangeRejection),    // cancel of an order not found
         (10148, NoticeCategory::OrderChangeRejection),    // cancel of a finished order
         (161, NoticeCategory::Error),                     // also follows a cancel that ended the order
-        (10318, NoticeCategory::Error),                   // not verified against a cancel
+        (10318, NoticeCategory::Error),                   // 10317's neighbor: drawn by a fractional EUR cash quantity, but not settled as a rejection
         (ORDER_PRESET_TIF_CODE, NoticeCategory::Warning), // 10349: TWS goes on with the order
         (ORDER_PRESET_TIF_CODE + 1, NoticeCategory::Error),
         (100, NoticeCategory::Error),
