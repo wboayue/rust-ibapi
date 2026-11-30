@@ -3060,7 +3060,6 @@ async fn order_status_stream_skips_earlier_non_rejection_errors() {
         (161, "Cancel attempted when order is not in a cancellable state."),
         (100, "Max rate of messages per second has been exceeded."),
         (10363, "Non-ASCII symbol in field PlaceOrderRequest.order.extOperator"),
-        (404, "Order held while securities are located."),
     ];
     for (code, message) in cases {
         let (stream, bus) = make_bus();
@@ -3478,6 +3477,33 @@ async fn pending_orders_notice_does_not_end_order_subscription() {
     match next_item(&mut subscription).await {
         Some(Err(Error::Notice(notice))) => assert_eq!(notice.code, 200),
         other => panic!("expected the 200 rejection, got {other:?}"),
+    }
+}
+
+/// 404 "Order held while securities are located" holds a short sale for a
+/// locate and TWS goes on with the order (live: TWS 223, 2026-11-30), so it
+/// reaches the order's subscription as a notice and leaves it open: a later
+/// frame on the order still arrives.
+#[tokio::test]
+async fn locate_hold_does_not_end_order_subscription() {
+    use crate::messages::ORDER_HELD_FOR_LOCATE_CODE;
+
+    let (stream, bus, mut subscription) = make_order_subscription(OrderId::from(57)).await;
+
+    stream.push_inbound(error_frame(57, ORDER_HELD_FOR_LOCATE_CODE, "Order held while securities are located."));
+    // A stand-in later frame, not a recorded sequence (TWS sent `Submitted`):
+    // it shows the subscription is still open after the 404.
+    stream.push_inbound(error_frame(57, 201, "Order rejected - reason:"));
+    bus.read_and_route_message().await.unwrap();
+    bus.read_and_route_message().await.unwrap();
+
+    match next_item(&mut subscription).await {
+        Some(Ok(SubscriptionItem::Notice(notice))) => assert_eq!(notice.code, ORDER_HELD_FOR_LOCATE_CODE),
+        other => panic!("expected the 404 notice, got {other:?}"),
+    }
+    match next_item(&mut subscription).await {
+        Some(Err(Error::Notice(notice))) => assert_eq!(notice.code, 201),
+        other => panic!("expected the later 201, got {other:?}"),
     }
 }
 

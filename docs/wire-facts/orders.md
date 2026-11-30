@@ -1648,8 +1648,8 @@ requests returned 80 `Shortable` ticks (tick type 46).*
   `Submitted` in the open and all-open lists. TWS sent no frame between the polls and the order was
   not in the completed list. A modify to 1,000 shares at 90 s drew one `Submitted` open-order frame,
   and the order stayed listed `Submitted`. The cancel drew `Cancelled` 86 ms later and 202 with an
-  empty reason. In the library, the 404 arrives as an error that ends the `place_order` subscription
-  while the order goes on and its frames continue on the update stream.
+  empty reason. So the 404 reports a hold, not a rejection: the library classifies it as a
+  warning, and the `place_order` subscription goes on to the order's frames.
 - **Other replies**: WOLF SELL 1,000,000 LMT drew `Inactive` frames and 201 "...Equity with Loan
   Value [...] must exceed the new total Initial Margin of [...]." No 399
   "Warning:" line, 10349, or 161 came in any case.
