@@ -795,3 +795,16 @@ fn log_level_follows_category() {
         assert_eq!(Notice::synthesized(code, String::new()).log_level(), log::Level::Error, "code {code}");
     }
 }
+
+/// The public code sets and `classify` agree: every listed code lands in its
+/// set's category, and no code is in both sets.
+#[test]
+fn order_code_sets_match_their_category() {
+    for &code in ORDER_REJECTION_CODES {
+        assert_eq!(classify(code, ""), NoticeCategory::OrderRejection, "{code}");
+        assert!(!ORDER_CHANGE_REJECTION_CODES.contains(&code), "{code} in both sets");
+    }
+    for &code in ORDER_CHANGE_REJECTION_CODES {
+        assert_eq!(classify(code, ""), NoticeCategory::OrderChangeRejection, "{code}");
+    }
+}
