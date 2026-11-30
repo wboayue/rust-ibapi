@@ -611,7 +611,7 @@ for update in updates.iter_data() {
 
 A notice's code or a status does not always say what became of the order: a 201 rejects a new
 order and also refuses a change to a working one. `orders::order_meaning` reads a notice, an
-`OrderStatus`, or a row of an order list (`OrderFrame::Listed`) together with what the caller knows
+`OrderStatus`, or a row of an order list (`OrderFrame::Open`, `OrderFrame::Completed`) together with what the caller knows
 of the order, the last status TWS sent for it and the request of its own that is still open, and
 returns an `OrderMeaning`. An order has one pending slot, and `OrderContext::pending` says when a
 request is open: a `Place` ends at the first status or notice, a `Cancel` at a `Filled`,

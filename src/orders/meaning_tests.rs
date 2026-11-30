@@ -12,7 +12,7 @@ use super::*;
 use crate::common::state_machine::take_gaps;
 use crate::common::test_utils::helpers::test_notice;
 use crate::common::test_utils::spec_evidence;
-use crate::orders::{Order, OrderState};
+use crate::orders::{CompletedOrder, Order, OrderState};
 
 const NAMES_1104: &str = "orders.md#orders-tws-names-in-1104";
 const OUTAGE: &str = "orders.md#orders-during-an-internet-outage";
@@ -2344,19 +2344,48 @@ fn list_rows() -> Vec<ListRow> {
     rows
 }
 
-fn listed_input(kind: Kind, fill: Fill, completed: bool, text: &str) -> OrderData {
-    OrderData {
-        order: Order {
-            filled_quantity: fill_amount(fill),
+/// A row of an order list, owned so a test can lend it to `order_meaning` as an [`OrderFrame`].
+enum ListedRow {
+    Open(OrderData),
+    Completed(CompletedOrder),
+}
+
+impl ListedRow {
+    fn new(completed: bool, status: OrderStatusKind, filled_quantity: f64, text: &str) -> ListedRow {
+        let order = Order {
+            filled_quantity,
             ..Default::default()
-        },
-        order_state: OrderState {
-            status: status_kind(kind),
-            completed_status: if completed { text.to_string() } else { String::new() },
+        };
+        let order_state = OrderState {
+            status,
+            completed_status: text.to_string(),
             ..Default::default()
-        },
-        ..Default::default()
+        };
+        if completed {
+            ListedRow::Completed(CompletedOrder {
+                order,
+                order_state,
+                ..Default::default()
+            })
+        } else {
+            ListedRow::Open(OrderData {
+                order,
+                order_state,
+                ..Default::default()
+            })
+        }
     }
+
+    fn frame(&self) -> OrderFrame<'_> {
+        match self {
+            ListedRow::Open(data) => OrderFrame::Open(data),
+            ListedRow::Completed(completed) => OrderFrame::Completed(completed),
+        }
+    }
+}
+
+fn listed_input(kind: Kind, fill: Fill, completed: bool, text: &str) -> ListedRow {
+    ListedRow::new(completed, status_kind(kind), fill_amount(fill), if completed { text } else { "" })
 }
 
 impl ListRow {
@@ -2434,13 +2463,7 @@ fn every_listed_row_and_context_meets_exactly_one_row() {
                                 last_status: last_status.as_ref(),
                                 pending,
                             };
-                            let meaning = order_meaning(
-                                OrderFrame::Listed {
-                                    order: &data,
-                                    completed: listing == Listing::Completed,
-                                },
-                                &context,
-                            );
+                            let meaning = order_meaning(data.frame(), &context);
                             assert_eq!(meaning, Some(covering[0].meaning.clone()), "{case}: row {:?}", covering[0].name);
                             combinations += 1;
                         }
@@ -2625,18 +2648,7 @@ fn each_listing_row_has_an_example_that_the_function_answers() {
         );
     }
     for (name, completed, kind, filled, text, last, pending, expected) in examples {
-        let data = OrderData {
-            order: Order {
-                filled_quantity: filled,
-                ..Default::default()
-            },
-            order_state: OrderState {
-                status: kind,
-                completed_status: text.to_string(),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
+        let data = ListedRow::new(completed, kind, filled, text);
         let last_status = last.map(|(kind, why)| OrderStatus {
             status: kind,
             why_held: why.to_string(),
@@ -2647,7 +2659,7 @@ fn each_listing_row_has_an_example_that_the_function_answers() {
             pending,
         };
 
-        let meaning = order_meaning(OrderFrame::Listed { order: &data, completed }, &context);
+        let meaning = order_meaning(data.frame(), &context);
 
         assert_eq!(meaning, Some(expected), "{name}");
     }
@@ -2788,19 +2800,7 @@ impl Caller {
     }
 
     fn listed(&self, kind: OrderStatusKind, filled: f64, text: &str, completed: bool, context: &OrderContext<'_>) -> Option<OrderMeaning> {
-        let data = OrderData {
-            order: Order {
-                filled_quantity: filled,
-                ..Default::default()
-            },
-            order_state: OrderState {
-                status: kind,
-                completed_status: text.to_string(),
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        order_meaning(OrderFrame::Listed { order: &data, completed }, context)
+        order_meaning(ListedRow::new(completed, kind, filled, text).frame(), context)
     }
 }
 

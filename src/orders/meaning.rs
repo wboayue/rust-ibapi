@@ -1,4 +1,4 @@
-use super::{OrderData, OrderStatus, OrderStatusKind};
+use super::{CompletedOrder, OrderData, OrderStatus, OrderStatusKind};
 use crate::common::state_machine::warn_spec_gap;
 use crate::messages::{CancelReply, Notice, NoticeCategory, ORDER_CREATION_PENDING_CODE};
 
@@ -10,7 +10,7 @@ pub enum OrderFrame<'a> {
     Notice(&'a Notice),
     /// An `OrderStatus` frame for the order.
     Status(&'a OrderStatus),
-    /// A row of an open-orders or completed-orders reply.
+    /// A row of an open-orders reply ([`Orders::OrderData`](super::Orders::OrderData)).
     ///
     /// A row carries no `why_held`. TWS follows each open row with the order's `OrderStatus`, in the
     /// same reply and when it lists the open orders at connect (`#overlapping-open-order-requests`
@@ -18,17 +18,14 @@ pub enum OrderFrame<'a> {
     /// `reqAllOpenOrders` drew an order, its status and an end marker, and at connect TWS sent the
     /// resting order, its status and an `OpenOrderEnd`), and that status carries the `why_held`. Pass the status as a
     /// [`Status`](Self::Status) frame too. An open row alone, with no status known for the order,
-    /// says the order is listed and not whether it is held, and is `Unsettled`. A completed row is
-    /// final and needs no context.
+    /// says the order is listed and not whether it is held, and is `Unsettled`.
     ///
     /// A held order (`transmit` false) is in no list. The function cannot read an absence: what
     /// a missing order means depends on when the caller read the lists, and the caller decides.
-    Listed {
-        /// The row.
-        order: &'a OrderData,
-        /// The row is from a completed-orders reply.
-        completed: bool,
-    },
+    Open(&'a OrderData),
+    /// A row of a completed-orders reply ([`Orders::CompletedOrder`](super::Orders::CompletedOrder)).
+    /// A completed row is final and needs no context.
+    Completed(&'a CompletedOrder),
 }
 
 /// What the caller knows of an order when a frame about it arrives, for [`order_meaning`].
@@ -227,7 +224,8 @@ pub fn order_meaning(frame: OrderFrame<'_>, context: &OrderContext<'_>) -> Optio
     match frame {
         OrderFrame::Notice(notice) => notice_meaning(notice, context),
         OrderFrame::Status(status) => Some(status_meaning(status, context)),
-        OrderFrame::Listed { order, completed } => Some(listed_meaning(order, completed, context)),
+        OrderFrame::Open(data) => Some(open_meaning(data, context)),
+        OrderFrame::Completed(completed) => Some(completed_meaning(completed)),
     }
 }
 
@@ -421,25 +419,27 @@ fn status_meaning(status: &OrderStatus, context: &OrderContext<'_>) -> OrderMean
     }
 }
 
-fn listed_meaning(data: &OrderData, completed: bool, context: &OrderContext<'_>) -> OrderMeaning {
+fn completed_meaning(completed: &CompletedOrder) -> OrderMeaning {
+    let filled = completed.order.filled_quantity > 0.0;
+    let text = completed.order_state.completed_status.as_str();
+    match &completed.order_state.status {
+        OrderStatusKind::Filled if filled => OrderMeaning::Filled,
+        OrderStatusKind::Cancelled if text == "Cancelled by Trader" || text.starts_with("Cancelled by System:") => {
+            OrderMeaning::Cancelled { discarded: false }
+        }
+        OrderStatusKind::Cancelled if !filled && text.starts_with("Rejected by System:") => OrderMeaning::Rejected { created: true },
+        _ => OrderMeaning::Finished,
+    }
+}
+
+fn open_meaning(data: &OrderData, context: &OrderContext<'_>) -> OrderMeaning {
     let last = context.last_status.map(|status| &status.status);
     let last_held = context.last_status.map(|status| status.why_held.as_str());
     let pending = context.pending;
     let status = &data.order_state.status;
     let filled = data.order.filled_quantity > 0.0;
-    let text = data.order_state.completed_status.as_str();
     let quiet = last_held.is_none_or(str::is_empty);
 
-    if completed {
-        return match status {
-            OrderStatusKind::Filled if filled => OrderMeaning::Filled,
-            OrderStatusKind::Cancelled if text == "Cancelled by Trader" || text.starts_with("Cancelled by System:") => {
-                OrderMeaning::Cancelled { discarded: false }
-            }
-            OrderStatusKind::Cancelled if !filled && text.starts_with("Rejected by System:") => OrderMeaning::Rejected { created: true },
-            _ => OrderMeaning::Finished,
-        };
-    }
     if let OrderStatusKind::Unknown(_) = status {
         return OrderMeaning::Unmodeled;
     }
