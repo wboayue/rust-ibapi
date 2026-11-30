@@ -1536,6 +1536,41 @@ fn order_entry_points_reject_request_range_ids() {
     assert_eq!(request_message_count(&message_bus), 0, "nothing reaches the wire");
 }
 
+/// Order id -1 is refused before anything is sent: TWS sends its replies for -1 under the "no id"
+/// value, so the call's subscription would never see them (live 2026-11-30). Other negative ids
+/// pass, since TWS creates hedge children under them.
+#[test]
+fn order_entry_points_reject_order_id_minus_one() {
+    let (client, message_bus) = create_blocking_test_client();
+    let contract = Contract::stock("AAPL").build();
+    let order = order_builder::market_order(Action::Buy, 100.0);
+    let with_parent = crate::orders::Order {
+        parent_id: -1,
+        ..order.clone()
+    };
+    let rejected = |result: Result<(), Error>, what: &str| {
+        assert!(
+            matches!(&result, Err(Error::Validation(ValidationError::InvalidField { field: "OrderId", .. }))),
+            "{what}: {result:?}"
+        )
+    };
+
+    rejected(client.place_order(-1, &contract, &order).map(|_| ()), "place_order");
+    rejected(client.place_order(1, &contract, &with_parent).map(|_| ()), "place_order parent_id");
+    rejected(client.submit_order(-1, &contract, &order), "submit_order");
+    rejected(client.submit_orders([(-1, &contract, &order)]), "submit_orders");
+    rejected(client.cancel_order(-1).map(|_| ()), "cancel_order");
+    rejected(
+        client.cancel_order_with(-1, &crate::orders::OrderCancel::default()).map(|_| ()),
+        "cancel_order_with",
+    );
+    rejected(client.order_status_stream(-1).map(|_| ()), "order_status_stream");
+    rejected(client.wait_for_fill(-1, std::time::Duration::ZERO).map(|_| ()), "wait_for_fill");
+    rejected(client.find_order(-1, std::time::Duration::ZERO).map(|_| ()), "find_order");
+
+    assert_eq!(request_message_count(&message_bus), 0, "nothing reaches the wire");
+}
+
 /// A server answer in the request range is refused, and does not raise the
 /// local order-id generator into it (#789).
 #[test]
@@ -1909,7 +1944,7 @@ fn find_order_rejects_order_id_zero() {
     assert!(
         matches!(
             &result,
-            Err(Error::Validation(crate::builder::ValidationError::InvalidField { field: "order_id", value, .. })) if value == "0"
+            Err(Error::Validation(crate::builder::ValidationError::InvalidField { field: "OrderId", value, .. })) if value == "0"
         ),
         "{result:?}"
     );

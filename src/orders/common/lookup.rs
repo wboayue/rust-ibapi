@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use crate::builder::ValidationError;
-use crate::client::ids::OrderId;
+use crate::client::ids::{invalid_order_id, OrderId};
 use crate::orders::{CompletedOrder, OrderLookup, Orders};
 use crate::Error;
 
@@ -42,13 +42,9 @@ impl OrderKey {
     /// crate. Order id `0` is refused: TWS lists completed orders with no API
     /// id under id `0`, so it names no one order.
     pub(crate) fn id(client_id: i32, order_id: OrderId) -> Result<Self, Error> {
-        let order_id = order_id.checked()?;
+        let order_id = order_id.checked_from_caller()?;
         if order_id.value() == 0 {
-            return Err(Error::Validation(ValidationError::InvalidField {
-                field: "order_id",
-                value: "0".into(),
-                reason: "order ID 0 names no one order; look it up by perm ID".into(),
-            }));
+            return Err(invalid_order_id(0, "order ID 0 names no one order; look it up by perm ID"));
         }
         Ok(OrderKey::Id { client_id, order_id })
     }
