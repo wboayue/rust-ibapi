@@ -378,7 +378,7 @@ fn notice_category_partition() {
         (10147, NoticeCategory::OrderChangeRejection),    // cancel of an order not found
         (10148, NoticeCategory::OrderChangeRejection),    // cancel of a finished order
         (161, NoticeCategory::Error),                     // also follows a cancel that ended the order
-        (10318, NoticeCategory::Error),                   // not verified against a cancel
+        (10318, NoticeCategory::Error),                   // 10317's neighbor: drawn by a fractional EUR cash quantity, but not settled as a rejection
         (ORDER_PRESET_TIF_CODE, NoticeCategory::Warning), // 10349: TWS goes on with the order
         (ORDER_PRESET_TIF_CODE + 1, NoticeCategory::Error),
         (100, NoticeCategory::Error),
@@ -793,5 +793,18 @@ fn log_level_follows_category() {
         10000,
     ] {
         assert_eq!(Notice::synthesized(code, String::new()).log_level(), log::Level::Error, "code {code}");
+    }
+}
+
+/// The public code sets and `classify` agree: every listed code lands in its
+/// set's category, and no code is in both sets.
+#[test]
+fn order_code_sets_match_their_category() {
+    for &code in ORDER_REJECTION_CODES {
+        assert_eq!(classify(code, ""), NoticeCategory::OrderRejection, "{code}");
+        assert!(!ORDER_CHANGE_REJECTION_CODES.contains(&code), "{code} in both sets");
+    }
+    for &code in ORDER_CHANGE_REJECTION_CODES {
+        assert_eq!(classify(code, ""), NoticeCategory::OrderChangeRejection, "{code}");
     }
 }
