@@ -54,7 +54,7 @@ Scanner subscriptions and their data rows. Format: [README](README.md).
 
 ### Scanner row count
 
-*Live 2026-11-29 23:46 ET (Sunday night), paper, server 226; #PRNUM.*
+*Live 2026-11-29 23:46 ET (Sunday night), paper, server 226; #1383.*
 
 - `STK` / `STK.US.MAJOR` / `MOST_ACTIVE` and `BOND` / `BOND.US` / `NEAR_MATURITY_DATE`, one
   request per `numberOfRows`, first `ScannerData` frame counted:
