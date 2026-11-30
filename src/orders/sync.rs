@@ -115,21 +115,27 @@ impl Client {
     /// ```no_run
     /// use ibapi::client::blocking::Client;
     /// use ibapi::subscriptions::SubscriptionItem;
+    /// use ibapi::{CancelReply, Error};
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     ///
     /// let order_id = 15;
     /// let subscription = client.cancel_order(order_id).expect("request failed");
     /// for item in &subscription {
-    ///     match item {
-    ///         Ok(SubscriptionItem::Data(status)) => println!("status: {status:?}"),
-    ///         Ok(SubscriptionItem::Notice(n)) if n.is_cancellation() => {
-    ///             println!("cancelled: {n}");
-    ///             break;
-    ///         }
-    ///         Ok(SubscriptionItem::Notice(n)) => println!("notice: {n}"),
-    ///         Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
+    ///     let notice = match item {
+    ///         Ok(SubscriptionItem::Data(status)) => { println!("status: {status:?}"); continue; }
+    ///         Ok(SubscriptionItem::Gap(gap)) => { eprintln!("gap: {gap}"); continue; }
+    ///         Ok(SubscriptionItem::Notice(n)) => n,
+    ///         // 10147, 10148 and 161 end the subscription as an error.
+    ///         Err(Error::Notice(n)) => n,
     ///         Err(e) => { eprintln!("cancel err: {e:?}"); break; }
+    ///     };
+    ///     match notice.cancel_reply() {
+    ///         Some(CancelReply::Cancelled { .. }) => { println!("cancelled"); break; }
+    ///         // A 161 alone says nothing: let a Cancelled status decide.
+    ///         Some(CancelReply::Inconclusive) => println!("161: wait for a status, or read the order lists"),
+    ///         Some(reply) => { println!("not cancelled: {reply:?}"); break; }
+    ///         None => println!("notice: {notice}"),
     ///     }
     /// }
     /// ```
@@ -155,6 +161,7 @@ impl Client {
     /// use ibapi::client::blocking::Client;
     /// use ibapi::orders::OrderCancel;
     /// use ibapi::subscriptions::SubscriptionItem;
+    /// use ibapi::CancelReply;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     ///
@@ -166,7 +173,7 @@ impl Client {
     /// let subscription = client.cancel_order_with(15, &order_cancel).expect("request failed");
     /// for item in &subscription {
     ///     match item {
-    ///         Ok(SubscriptionItem::Notice(n)) if n.is_cancellation() => {
+    ///         Ok(SubscriptionItem::Notice(n)) if matches!(n.cancel_reply(), Some(CancelReply::Cancelled { .. })) => {
     ///             println!("cancelled: {n}");
     ///             break;
     ///         }
