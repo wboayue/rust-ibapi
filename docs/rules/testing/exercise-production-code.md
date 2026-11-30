@@ -75,7 +75,7 @@ of its file usually go with it (#750, then #1054 deleted `src/orders/builder/tes
 - #734 — deleted decoder tests as "covered elsewhere"; two were a public API's only error-path
   coverage, restored in #735.
 - #735 — moved `analyze` off its shadow and taught `MessageBusStub` to classify error frames.
-- #1387 (open) — narrowing the rejection latch in `OrderTaps`: the first `wait_for_fill` tests on
+- #1387 — narrowing the rejection latch in `OrderTaps`: the first `wait_for_fill` tests on
   `Client::stubbed` passed with and without the change. Moved to the taps and the
   `MemoryStream` dispatcher, where restoring the old rule fails all three.
 - #750 — deleted the `submit` shadows and their mock client; 12 shadow tests became 14 against
