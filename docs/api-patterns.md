@@ -610,23 +610,26 @@ for update in updates.iter_data() {
 ### Reading what a frame means for an order
 
 A notice's code or a status does not always say what became of the order: a 201 rejects a new
-order and also refuses a change to a working one. `orders::order_meaning` reads a notice, an
-`OrderStatus`, or a row of an order list (`OrderFrame::Open`, `OrderFrame::Completed`) together with what the caller knows
-of the order, the last status TWS sent for it and the request of its own that is still open, and
-returns an `OrderMeaning`. An order has one pending slot, and `OrderContext::pending` says when a
-request is open: a `Place` ends at the first status or notice, a `Cancel` at a `Filled`,
-`Cancelled` or `ApiCancelled` status or a refusal, and a `Modify` at a refusal, a `Cancelled`,
-`ApiCancelled` or `Inactive` status, the first notice after `Filled`, or the next request. The
-function gives a definite meaning only for the contexts a recording shows; otherwise it returns
-`Unsettled`, and the caller reads the order lists. A completed row is final: it is `Finished` when
-no row reads how it ended. `docs/state-machines.md` lists each frame with its meaning and
-the recording behind it.
+order and also refuses a change to a working one. `orders::OrderTracker` reads the frames of one
+order, a notice, an `OrderStatus`, or a row of an order list (`OrderFrame::Open`,
+`OrderFrame::Completed`), into an `OrderMeaning`. It keeps what the meaning depends on: the last
+status TWS sent for the order and the caller's own request that is still open. Tell it each
+request you send with `send`; it closes the request by the rules on `OrderTracker` (a `Place` at
+the first status or notice, a `Cancel` at a `Filled`, `Cancelled` or `ApiCancelled` status or a
+refusal, a `Modify` at a refusal, a `Cancelled`, `ApiCancelled` or `Inactive` status, or the first
+notice after `Filled`). An accepted modify draws no answer, so close it after a wait of your
+choosing with `end_pending`. The tracker gives a definite meaning only for the contexts a
+recording shows; otherwise it returns `Unsettled`, and the caller reads the order lists. A
+completed row is final: it is `Finished` when no row reads how it ended. `docs/state-machines.md`
+lists each frame with its meaning and the recording behind it.
 
 ```rust
-use ibapi::orders::{order_meaning, OrderContext, OrderFrame, OrderMeaning, OrderRequest};
+use ibapi::orders::{OrderFrame, OrderMeaning, OrderRequest, OrderTracker};
 
-let context = OrderContext { last_status: last_status.as_ref(), pending: Some(OrderRequest::Modify) };
-match order_meaning(OrderFrame::Notice(&notice), &context) {
+let mut tracker = OrderTracker::new();      // one per order
+tracker.send(OrderRequest::Place);
+// ... place_order, then for each frame about this order:
+match tracker.observe(OrderFrame::Notice(&notice)) {
     Some(OrderMeaning::ModifyRefused { .. }) => println!("TWS refused the change; the order is as it was"),
     Some(OrderMeaning::Rejected { created }) => println!("TWS rejected the order (record at TWS: {created})"),
     Some(OrderMeaning::Unsettled) => println!("read the order lists"),
@@ -635,11 +638,11 @@ match order_meaning(OrderFrame::Notice(&notice), &context) {
 }
 ```
 
-The caller keeps `last_status`. A stale status gives a wrong meaning, and the function cannot check
-it. Pass a 1104 only for an order it names (`Notice::pending_order_ids`). A 355 or a 10242 arrives
-under request id 0 and names no order: pass it to an order only when the caller has exactly one
-request pending across all its orders and that request is a `Modify`; otherwise it cannot be
-attributed, so read the order lists.
+Routing frames to the order's tracker stays with the caller. Pass a 1104 only to the orders it
+names (`Notice::pending_order_ids`). A 355 or a 10242 arrives under request id 0 and names no
+order: pass it to an order only when exactly one tracker has a request pending and that request is
+a `Modify`; otherwise it cannot be attributed, so read the order lists. `orders::order_meaning` is
+the stateless layer underneath, for a caller that keeps the `OrderContext` another way.
 
 ### Concurrent Subscriptions
 ```rust

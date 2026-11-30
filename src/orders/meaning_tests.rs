@@ -2720,15 +2720,6 @@ fn docs_mirror_the_listing_table() {
     spec_evidence::assert_mirrored("order frames, listings", &table);
 }
 
-/// A caller that keeps `OrderContext` by the rules on `OrderContext::pending`, and the frames
-/// it sees for one order. It has one pending slot, and a request it sends replaces the open one.
-struct Caller {
-    last: Option<OrderStatus>,
-    pending: Option<OrderRequest>,
-    /// A `Filled` status arrived, and no notice has followed it yet.
-    after_filled: bool,
-}
-
 enum Seen {
     Status(OrderStatusKind, &'static str, f64),
     Notice(i32, &'static str),
@@ -2737,77 +2728,32 @@ enum Seen {
     Completed(OrderStatusKind, f64, &'static str),
 }
 
-impl Caller {
-    fn new() -> Caller {
-        Caller {
-            last: None,
-            pending: None,
-            after_filled: false,
+/// Pass `seen` to `tracker`, and return what it says for it.
+fn see(tracker: &mut OrderTracker, seen: Seen) -> Option<OrderMeaning> {
+    match seen {
+        Seen::Send(request) => {
+            tracker.send(request);
+            None
         }
-    }
-
-    /// Apply `seen`, and return what `order_meaning` says for it in the context before it.
-    fn see(&mut self, seen: Seen) -> Option<OrderMeaning> {
-        let context = OrderContext {
-            last_status: self.last.as_ref(),
-            pending: self.pending,
-        };
-        match seen {
-            Seen::Send(request) => {
-                self.pending = Some(request);
-                None
-            }
-            Seen::Status(kind, why_held, filled) => {
-                let status = OrderStatus {
-                    status: kind.clone(),
-                    why_held: why_held.to_string(),
-                    filled,
-                    ..Default::default()
-                };
-                let meaning = order_meaning(OrderFrame::Status(&status), &context);
-                match (self.pending, &kind) {
-                    (Some(OrderRequest::Place), _) => self.pending = None,
-                    (Some(OrderRequest::Modify), OrderStatusKind::Cancelled | OrderStatusKind::ApiCancelled | OrderStatusKind::Inactive) => {
-                        self.pending = None
-                    }
-                    (Some(OrderRequest::Cancel), OrderStatusKind::Filled | OrderStatusKind::Cancelled | OrderStatusKind::ApiCancelled) => {
-                        self.pending = None
-                    }
-                    _ => {}
-                }
-                if kind == OrderStatusKind::Filled {
-                    self.after_filled = true;
-                }
-                self.last = Some(status);
-                meaning
-            }
-            Seen::Notice(code, text) => {
-                let notice = test_notice(code, text);
-                let meaning = order_meaning(OrderFrame::Notice(&notice), &context);
-                match (self.pending, &meaning) {
-                    (Some(OrderRequest::Place), _) => self.pending = None,
-                    (Some(OrderRequest::Modify), Some(OrderMeaning::ModifyRefused { .. })) => self.pending = None,
-                    (Some(OrderRequest::Modify), _) if self.after_filled => self.pending = None,
-                    (Some(OrderRequest::Cancel), Some(OrderMeaning::CancelRefused(_))) => self.pending = None,
-                    _ => {}
-                }
-                self.after_filled = false;
-                meaning
-            }
-            Seen::Open(kind, filled, text) => self.listed(kind, filled, text, false, &context),
-            Seen::Completed(kind, filled, text) => self.listed(kind, filled, text, true, &context),
+        Seen::Status(kind, why_held, filled) => {
+            let status = OrderStatus {
+                status: kind,
+                why_held: why_held.to_string(),
+                filled,
+                ..Default::default()
+            };
+            tracker.observe(OrderFrame::Status(&status))
         }
-    }
-
-    fn listed(&self, kind: OrderStatusKind, filled: f64, text: &str, completed: bool, context: &OrderContext<'_>) -> Option<OrderMeaning> {
-        order_meaning(ListedRow::new(completed, kind, filled, text).frame(), context)
+        Seen::Notice(code, text) => tracker.observe(OrderFrame::Notice(&test_notice(code, text))),
+        Seen::Open(kind, filled, text) => tracker.observe(ListedRow::new(false, kind, filled, text).frame()),
+        Seen::Completed(kind, filled, text) => tracker.observe(ListedRow::new(true, kind, filled, text).frame()),
     }
 }
 
 fn walk(steps: Vec<(Seen, Option<OrderMeaning>)>) {
-    let mut caller = Caller::new();
+    let mut tracker = OrderTracker::new();
     for (index, (seen, expected)) in steps.into_iter().enumerate() {
-        assert_eq!(caller.see(seen), expected, "step {index}");
+        assert_eq!(see(&mut tracker, seen), expected, "step {index}");
     }
 }
 
@@ -2987,12 +2933,142 @@ fn a_reconnecting_caller_reads_an_open_row_and_then_its_status() {
 #[test]
 fn a_reconnecting_caller_reads_a_completed_row_whatever_it_remembers() {
     use OrderStatusKind::{Cancelled, Submitted};
-    let mut caller = Caller::new();
-    caller.last = Some(status(&Submitted));
-    caller.pending = Some(OrderRequest::Cancel);
+    let mut tracker = OrderTracker::new();
+    tracker.observe(OrderFrame::Status(&status(&Submitted)));
+    tracker.send(OrderRequest::Cancel);
 
-    assert_eq!(caller.see(Seen::Completed(Cancelled, 0.0, "Cancelled by Trader")), Some(cancelled(false)));
+    assert_eq!(
+        see(&mut tracker, Seen::Completed(Cancelled, 0.0, "Cancelled by Trader")),
+        Some(cancelled(false))
+    );
 
-    caller.pending = Some(OrderRequest::Modify);
-    assert_eq!(caller.see(Seen::Completed(Cancelled, 0.0, "")), Some(OrderMeaning::Finished));
+    tracker.send(OrderRequest::Modify);
+    assert_eq!(see(&mut tracker, Seen::Completed(Cancelled, 0.0, "")), Some(OrderMeaning::Finished));
+}
+
+/// Each rule that opens or closes the pending slot, from a fresh tracker: the steps, then the
+/// request left open.
+#[test]
+fn tracker_keeps_the_pending_slot_by_its_rules() {
+    use OrderRequest::{Cancel, Modify, Place};
+    use OrderStatusKind::{ApiCancelled, Cancelled, Filled, Inactive, Submitted};
+    let cases: Vec<(&str, Vec<Seen>, Option<OrderRequest>)> = vec![
+        ("a request opens the slot", vec![Seen::Send(Place)], Some(Place)),
+        ("a later request replaces it", vec![Seen::Send(Place), Seen::Send(Cancel)], Some(Cancel)),
+        (
+            "place: the first status ends it",
+            vec![Seen::Send(Place), Seen::Status(Submitted, "", 0.0)],
+            None,
+        ),
+        (
+            "place: the first notice ends it",
+            vec![Seen::Send(Place), Seen::Notice(201, "Order rejected - reason:x")],
+            None,
+        ),
+        (
+            "place: a notice about no order leaves it",
+            vec![Seen::Send(Place), Seen::Notice(2104, "Market data farm connection is OK:usfarm")],
+            Some(Place),
+        ),
+        (
+            "place: a listed row leaves it",
+            vec![Seen::Send(Place), Seen::Open(Submitted, 0.0, "")],
+            Some(Place),
+        ),
+        (
+            "modify: a working status leaves it",
+            vec![Seen::Status(Submitted, "", 0.0), Seen::Send(Modify), Seen::Status(Submitted, "", 0.0)],
+            Some(Modify),
+        ),
+        (
+            "modify: Cancelled ends it",
+            vec![Seen::Status(Submitted, "", 0.0), Seen::Send(Modify), Seen::Status(Cancelled, "", 0.0)],
+            None,
+        ),
+        (
+            "modify: ApiCancelled ends it",
+            vec![Seen::Status(Submitted, "", 0.0), Seen::Send(Modify), Seen::Status(ApiCancelled, "", 0.0)],
+            None,
+        ),
+        (
+            "modify: Inactive ends it",
+            vec![Seen::Status(Submitted, "", 0.0), Seen::Send(Modify), Seen::Status(Inactive, "", 0.0)],
+            None,
+        ),
+        (
+            "modify: a refusal ends it",
+            vec![
+                Seen::Status(Submitted, "", 0.0),
+                Seen::Send(Modify),
+                Seen::Notice(201, "Order rejected - reason:x"),
+            ],
+            None,
+        ),
+        (
+            "modify: Filled leaves it",
+            vec![Seen::Status(Submitted, "", 0.0), Seen::Send(Modify), Seen::Status(Filled, "", 100.0)],
+            Some(Modify),
+        ),
+        (
+            "modify: the first notice after Filled ends it",
+            vec![
+                Seen::Status(Submitted, "", 0.0),
+                Seen::Send(Modify),
+                Seen::Status(Filled, "", 100.0),
+                Seen::Notice(10349, "x"),
+            ],
+            None,
+        ),
+        (
+            "cancel: a working status leaves it",
+            vec![Seen::Status(Submitted, "", 0.0), Seen::Send(Cancel), Seen::Status(Submitted, "", 0.0)],
+            Some(Cancel),
+        ),
+        (
+            "cancel: Filled ends it",
+            vec![Seen::Status(Submitted, "", 0.0), Seen::Send(Cancel), Seen::Status(Filled, "", 100.0)],
+            None,
+        ),
+        (
+            "cancel: Cancelled ends it",
+            vec![Seen::Status(Submitted, "", 0.0), Seen::Send(Cancel), Seen::Status(Cancelled, "", 0.0)],
+            None,
+        ),
+        (
+            "cancel: ApiCancelled ends it",
+            vec![Seen::Status(Submitted, "", 0.0), Seen::Send(Cancel), Seen::Status(ApiCancelled, "", 0.0)],
+            None,
+        ),
+    ];
+    for (name, steps, expected) in cases {
+        let mut tracker = OrderTracker::new();
+        for seen in steps {
+            see(&mut tracker, seen);
+        }
+        assert_eq!(tracker.pending(), expected, "{name}");
+    }
+}
+
+#[test]
+fn tracker_end_pending_makes_a_late_refusal_unsettled() {
+    let mut tracker = OrderTracker::new();
+    see(&mut tracker, Seen::Status(OrderStatusKind::Submitted, "", 0.0));
+    tracker.send(OrderRequest::Modify);
+    tracker.end_pending();
+
+    assert_eq!(tracker.pending(), None);
+    assert_eq!(
+        see(&mut tracker, Seen::Notice(201, "Order rejected - reason:x")),
+        Some(OrderMeaning::Unsettled)
+    );
+}
+
+#[test]
+fn tracker_keeps_the_last_status() {
+    let mut tracker = OrderTracker::new();
+    see(&mut tracker, Seen::Status(OrderStatusKind::Submitted, "trigger", 0.0));
+    see(&mut tracker, Seen::Open(OrderStatusKind::Cancelled, 0.0, ""));
+
+    let last = tracker.last_status().expect("a status");
+    assert_eq!((&last.status, last.why_held.as_str()), (&OrderStatusKind::Submitted, "trigger"));
 }

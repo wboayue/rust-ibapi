@@ -71,9 +71,12 @@ what a frame TWS sent about an order means, as an
 notice, an `OrderStatus`, or a row of an open-orders or completed-orders reply. A frame's code or
 status often does not settle the order: a 201 rejects a new order and also refuses a change to a
 working one, a 161 follows a cancel that ended the order as well as one that changed nothing, and
-an `Inactive` status is a rejection, a hold for a locate, or neither yet known. The caller passes an
+an `Inactive` status is a rejection, a hold for a locate, or neither yet known. It reads the frame in an
 [`OrderContext`](https://docs.rs/ibapi/latest/ibapi/orders/struct.OrderContext.html): the last
-status TWS sent for the order, and the request of its own that is still open. For a cancel code
+status TWS sent for the order, and the caller's own request that is still open.
+[`OrderTracker`](https://docs.rs/ibapi/latest/ibapi/orders/struct.OrderTracker.html) keeps that
+context for one order by the pending-request rules below; the caller tells it each request it sends
+and passes it the order's frames. For a cancel code
 the function calls [`Notice::cancel_reply`](#cancel-replies) and adds the meanings that need the
 context.
 
@@ -90,13 +93,13 @@ row or more than one, or when the function returns another meaning than the row 
 `meaning_tests.rs`). An example of each row is tested, and tests walk sequences of frames for a
 plain fill, a rejection, a warning before the first status, a refused new order, a cancel, a
 discarded held order, a refused and an accepted modify, a modify replaced by a cancel, a
-reconnecting caller, and an exercise. They keep the context with a caller that follows the rules
-below; one of them, a 201 before the `Inactive` status, walks an order of arrival no recording
+reconnecting caller, and an exercise. They keep the context with `OrderTracker`, and a table
+test runs each rule below that opens or closes the pending slot; one of them, a 201 before the `Inactive` status, walks an order of arrival no recording
 shows. A row that rests on no recording and cannot be forced, the 201 for a working order with
 nothing pending and the 135, logs `spec gap: order frames` when it meets a frame, so a log shows
 the next recording.
 
-**Pending request**: an order has one pending slot, and a request the caller sends replaces the open
+**Pending request**: `OrderTracker` keeps these rules. An order has one pending slot, and a request the caller sends replaces the open
 one. A notice refuses a request when `order_meaning` answers it with `ModifyRefused` or
 `CancelRefused`. A request is open from the moment the caller sends it.
 

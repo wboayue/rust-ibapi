@@ -35,37 +35,36 @@ pub enum OrderFrame<'a> {
 /// while a modify is pending, rejects only that change, and the order goes on working. The last
 /// status TWS sent for the order and the request that is still open tell the two apart.
 ///
-/// Both fields are the caller's to keep. A stale `last_status` gives a wrong meaning, and the
-/// function cannot check it. A caller that keeps `pending` by the rules on the field is in the
-/// contexts the table lists; any other context gets [`Unsettled`](OrderMeaning::Unsettled).
+/// [`OrderTracker`] keeps both fields by the rules the table assumes; a caller that keeps them
+/// itself must follow the same rules (see [`OrderTracker`]). A stale `last_status` gives a wrong
+/// meaning, and the function cannot check it. Any context the rules don't produce gets
+/// [`Unsettled`](OrderMeaning::Unsettled).
 #[derive(Clone, Copy, Debug, Default)]
+#[non_exhaustive]
 pub struct OrderContext<'a> {
     /// The last status TWS sent for the order before this frame, or `None` when TWS sent none.
     pub last_status: Option<&'a OrderStatus>,
-    /// The caller's own request for the order that is still open, or `None`. An order has one
-    /// pending slot: a request the caller sends replaces an open one. A notice refuses a request
-    /// when `order_meaning` answers it with [`ModifyRefused`](OrderMeaning::ModifyRefused) or
-    /// [`CancelRefused`](OrderMeaning::CancelRefused). A request is open from the moment the
-    /// caller sends it:
-    ///
-    /// - [`Place`](OrderRequest::Place): until the first status for the order, or the first
-    ///   notice for it, arrives. Either one ends it, so a status that follows a notice finds
-    ///   `None`.
-    /// - [`Modify`](OrderRequest::Modify): until a notice refuses it, a `Cancelled`,
-    ///   `ApiCancelled` or `Inactive` status arrives, the first notice after a `Filled` status
-    ///   arrives, or the caller sends another request. An accepted modify draws no positive
-    ///   answer, and a status that echoes it proves nothing: TWS refused modifies with a 201 after
-    ///   echoing statuses, and after `Filled`. A caller may end `Modify` after a bounded wait of
-    ///   its choosing. Ending it early is safe: a late refusal then reads
-    ///   [`Unsettled`](OrderMeaning::Unsettled). The probe on the delay between a modify's echoed
-    ///   status and its refusal (`docs/block-issues.md`) will size that wait.
-    /// - [`Cancel`](OrderRequest::Cancel): until a `Filled`, `Cancelled` or `ApiCancelled` status
-    ///   arrives, a notice refuses it, or the caller sends another request. A notice that follows
-    ///   the terminal status, such as a 202 or a 161, finds `None`.
+    /// The caller's own request for the order that is still open, or `None`.
     pub pending: Option<OrderRequest>,
 }
 
-/// A request the caller sent for an order, in [`OrderContext::pending`].
+impl<'a> OrderContext<'a> {
+    /// A context of the last status TWS sent for the order and the caller's open request.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{OrderContext, OrderRequest};
+    ///
+    /// let context = OrderContext::new(None, Some(OrderRequest::Place));
+    /// assert_eq!(context.pending, Some(OrderRequest::Place));
+    /// ```
+    pub fn new(last_status: Option<&'a OrderStatus>, pending: Option<OrderRequest>) -> Self {
+        Self { last_status, pending }
+    }
+}
+
+/// A request the caller sent for an order, for [`OrderTracker::send`] and [`OrderContext::pending`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OrderRequest {
     /// A new order sent with `place_order` under an order id TWS has not seen, or an exercise
@@ -160,6 +159,9 @@ pub enum Hold {
 /// What `frame` means for an order, given what the caller knows of it, or `None` when the
 /// frame concerns no order.
 ///
+/// This is the stateless layer under [`OrderTracker`], which keeps `context` for one order.
+/// Call it directly only when keeping the context another way.
+///
 /// A frame's meaning often depends on context. The notice 201 rejects a new order and also
 /// refuses a change to a working one, and a 161 follows a cancel that ended the order as well
 /// as one that changed nothing. `context` supplies the last status and the pending request that
@@ -184,11 +186,7 @@ pub enum Hold {
 /// The rows are in [`docs/state-machines.md`](https://github.com/wboayue/rust-ibapi/blob/main/docs/state-machines.md#order-frames),
 /// each with the recording that shows it, or a note that none does yet.
 ///
-/// Pass a 1104 only for an order it names ([`Notice::pending_order_ids`]); the notice carries
-/// the ids in its text and nowhere else. A 355 and a 10242 arrive under request id 0 and name no
-/// order: pass one to an order only when the caller has exactly one request pending across all its
-/// orders and that request is a [`Modify`](OrderRequest::Modify). Otherwise the notice cannot be
-/// attributed to an order, and the caller reads the order lists.
+/// Route a 1104, a 355 or a 10242 to an order by the rules on [`OrderTracker`].
 ///
 /// # Examples
 ///
@@ -206,7 +204,7 @@ pub enum Hold {
 ///
 /// // The order was working and the caller had sent a change: the change is refused.
 /// let working = OrderStatus { status: OrderStatusKind::Submitted, ..Default::default() };
-/// let context = OrderContext { last_status: Some(&working), pending: Some(OrderRequest::Modify) };
+/// let context = OrderContext::new(Some(&working), Some(OrderRequest::Modify));
 /// assert_eq!(
 ///     order_meaning(OrderFrame::Notice(&notice), &context),
 ///     Some(OrderMeaning::ModifyRefused { finished: false })
@@ -214,7 +212,7 @@ pub enum Hold {
 ///
 /// // The order had an Inactive status, which ended the new-order request: TWS rejected the order.
 /// let inactive = OrderStatus { status: OrderStatusKind::Inactive, ..Default::default() };
-/// let context = OrderContext { last_status: Some(&inactive), pending: None };
+/// let context = OrderContext::new(Some(&inactive), None);
 /// assert_eq!(
 ///     order_meaning(OrderFrame::Notice(&notice), &context),
 ///     Some(OrderMeaning::Rejected { created: true })
@@ -226,6 +224,202 @@ pub fn order_meaning(frame: OrderFrame<'_>, context: &OrderContext<'_>) -> Optio
         OrderFrame::Status(status) => Some(status_meaning(status, context)),
         OrderFrame::Open(data) => Some(open_meaning(data, context)),
         OrderFrame::Completed(completed) => Some(completed_meaning(completed)),
+    }
+}
+
+/// Reads the frames TWS sends about one order, and the caller's own requests for it, into
+/// [`OrderMeaning`]s.
+///
+/// It keeps the [`OrderContext`] that [`order_meaning`] needs: the last status TWS sent for the
+/// order, and the caller's open request. The caller routes frames to the order's tracker and tells
+/// it each request it sends ([`send`](Self::send)). An order has one pending slot: a request
+/// replaces an open one. A request stays open:
+///
+/// - [`Place`](OrderRequest::Place): until the first status or the first notice for the order.
+/// - [`Modify`](OrderRequest::Modify): until a notice refuses it, a `Cancelled`, `ApiCancelled`
+///   or `Inactive` status arrives, or the first notice after a `Filled` status arrives. An
+///   accepted modify draws no positive answer, and a status that echoes it proves nothing: TWS
+///   refused modifies with a 201 after echoing statuses, and after `Filled`. End it after a wait of
+///   your choosing with [`end_pending`](Self::end_pending); a late refusal then reads
+///   [`Unsettled`](OrderMeaning::Unsettled). The probe on the delay between a modify's echoed
+///   status and its refusal (`docs/block-issues.md`) will size that wait.
+/// - [`Cancel`](OrderRequest::Cancel): until a `Filled`, `Cancelled` or `ApiCancelled` status
+///   arrives, or a notice refuses it. A notice that follows the terminal status, such as a 202 or
+///   a 161, finds nothing pending.
+///
+/// A notice [`order_meaning`] answers `None` for concerns no order and changes nothing. Listed
+/// rows ([`OrderFrame::Open`], [`OrderFrame::Completed`]) are read in the context and change
+/// nothing either.
+///
+/// Routing stays with the caller. Pass a 1104 only to the trackers of the orders it names
+/// ([`Notice::pending_order_ids`]). A 355 and a 10242 arrive under request id 0 and name no order:
+/// pass one to a tracker only when exactly one tracker has a request pending and that request is a
+/// `Modify`; otherwise the notice cannot be attributed, and the caller reads the order lists.
+///
+/// # Examples
+///
+/// ```
+/// use ibapi::orders::{OrderFrame, OrderMeaning, OrderRequest, OrderStatus, OrderStatusKind, OrderTracker};
+/// use ibapi::Notice;
+///
+/// let mut tracker = OrderTracker::new();
+/// tracker.send(OrderRequest::Place);
+///
+/// let submitted = OrderStatus { status: OrderStatusKind::Submitted, ..Default::default() };
+/// assert_eq!(tracker.observe(OrderFrame::Status(&submitted)), Some(OrderMeaning::Working { hold: None }));
+///
+/// // A change to the working order, which TWS refuses.
+/// tracker.send(OrderRequest::Modify);
+/// let notice = Notice {
+///     request_id: Some(7),
+///     code: 201,
+///     message: "Order rejected - reason:Invalid Price".into(),
+///     error_time: None,
+///     advanced_order_reject_json: String::new(),
+/// };
+/// assert_eq!(
+///     tracker.observe(OrderFrame::Notice(&notice)),
+///     Some(OrderMeaning::ModifyRefused { finished: false })
+/// );
+/// assert_eq!(tracker.pending(), None);
+/// ```
+#[derive(Clone, Debug, Default)]
+pub struct OrderTracker {
+    last_status: Option<OrderStatus>,
+    pending: Option<OrderRequest>,
+    /// A `Filled` status arrived, and no notice has followed it yet.
+    after_filled: bool,
+}
+
+impl OrderTracker {
+    /// A tracker for an order TWS has sent nothing about and the caller has sent no request for.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::OrderTracker;
+    ///
+    /// let tracker = OrderTracker::new();
+    /// assert!(tracker.last_status().is_none() && tracker.pending().is_none());
+    /// ```
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record a request the caller sent for the order. It replaces the open one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{OrderRequest, OrderTracker};
+    ///
+    /// let mut tracker = OrderTracker::new();
+    /// tracker.send(OrderRequest::Place);
+    /// tracker.send(OrderRequest::Cancel);
+    /// assert_eq!(tracker.pending(), Some(OrderRequest::Cancel));
+    /// ```
+    pub fn send(&mut self, request: OrderRequest) {
+        self.pending = Some(request);
+    }
+
+    /// Close the open request without an answer from TWS, such as a `Modify` after a bounded
+    /// wait. A late answer to it then reads [`Unsettled`](OrderMeaning::Unsettled).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{OrderRequest, OrderTracker};
+    ///
+    /// let mut tracker = OrderTracker::new();
+    /// tracker.send(OrderRequest::Modify);
+    /// tracker.end_pending();
+    /// assert_eq!(tracker.pending(), None);
+    /// ```
+    pub fn end_pending(&mut self) {
+        self.pending = None;
+    }
+
+    /// What `frame` means for the order, read in the context before it, or `None` when the frame
+    /// concerns no order. Updates the context by the rules on [`OrderTracker`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{OrderFrame, OrderMeaning, OrderRequest, OrderStatus, OrderStatusKind, OrderTracker};
+    ///
+    /// let mut tracker = OrderTracker::new();
+    /// tracker.send(OrderRequest::Place);
+    /// let submitted = OrderStatus { status: OrderStatusKind::Submitted, ..Default::default() };
+    /// assert_eq!(tracker.observe(OrderFrame::Status(&submitted)), Some(OrderMeaning::Working { hold: None }));
+    /// assert_eq!(tracker.pending(), None); // the first status answered the Place
+    ///
+    /// let filled = OrderStatus { status: OrderStatusKind::Filled, filled: 100.0, ..Default::default() };
+    /// assert_eq!(tracker.observe(OrderFrame::Status(&filled)), Some(OrderMeaning::Filled));
+    /// assert_eq!(tracker.last_status(), Some(&filled));
+    /// ```
+    pub fn observe(&mut self, frame: OrderFrame<'_>) -> Option<OrderMeaning> {
+        let meaning = order_meaning(frame, &OrderContext::new(self.last_status.as_ref(), self.pending));
+        match frame {
+            OrderFrame::Status(status) => {
+                use OrderStatusKind::{ApiCancelled, Cancelled, Filled, Inactive};
+                let ends = match self.pending {
+                    Some(OrderRequest::Place) => true,
+                    Some(OrderRequest::Modify) => matches!(status.status, Cancelled | ApiCancelled | Inactive),
+                    Some(OrderRequest::Cancel) => matches!(status.status, Filled | Cancelled | ApiCancelled),
+                    None => false,
+                };
+                if ends {
+                    self.pending = None;
+                }
+                if status.status == Filled {
+                    self.after_filled = true;
+                }
+                self.last_status = Some(status.clone());
+            }
+            OrderFrame::Notice(_) if meaning.is_some() => {
+                let ends = match (self.pending, &meaning) {
+                    (Some(OrderRequest::Place), _) => true,
+                    (Some(OrderRequest::Modify), Some(OrderMeaning::ModifyRefused { .. })) => true,
+                    (Some(OrderRequest::Modify), _) => self.after_filled,
+                    (Some(OrderRequest::Cancel), Some(OrderMeaning::CancelRefused(_))) => true,
+                    _ => false,
+                };
+                if ends {
+                    self.pending = None;
+                }
+                self.after_filled = false;
+            }
+            OrderFrame::Notice(_) | OrderFrame::Open(_) | OrderFrame::Completed(_) => {}
+        }
+        meaning
+    }
+
+    /// The last status TWS sent for the order, or `None` when it sent none.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::OrderTracker;
+    ///
+    /// assert!(OrderTracker::new().last_status().is_none());
+    /// ```
+    pub fn last_status(&self) -> Option<&OrderStatus> {
+        self.last_status.as_ref()
+    }
+
+    /// The caller's request for the order that is still open, or `None`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{OrderRequest, OrderTracker};
+    ///
+    /// let mut tracker = OrderTracker::new();
+    /// tracker.send(OrderRequest::Place);
+    /// assert_eq!(tracker.pending(), Some(OrderRequest::Place));
+    /// ```
+    pub fn pending(&self) -> Option<OrderRequest> {
+        self.pending
     }
 }
 
