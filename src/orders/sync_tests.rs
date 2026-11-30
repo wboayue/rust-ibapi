@@ -1834,6 +1834,19 @@ fn find_order_by_perm_id_rejects_a_perm_id_below_one() {
     assert_eq!(request_message_count(&message_bus), 0, "nothing reaches the wire");
 }
 
+/// A reply that does not reach its end marker in time is an error, never
+/// `NotFound`: the open-orders read times out here.
+#[test]
+fn find_order_open_orders_timeout_is_an_error() {
+    let message_bus = Arc::new(MessageBusStub::with_responses_per_request(vec![vec![]]).keeping_channels_open());
+    let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES).with_one_shot_timeout(std::time::Duration::from_millis(50));
+
+    let result = client.find_order(13, std::time::Duration::from_secs(5));
+
+    assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+    assert_eq!(request_message_count(&message_bus), 1, "no completed-orders request after the timeout");
+}
+
 /// The bound is a deadline from the call: completed orders are re-read on a
 /// fixed interval until it passes, then the answer is `NotFound`.
 #[test]

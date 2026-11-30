@@ -165,6 +165,12 @@ impl Client {
         self.one_shot_timeout
     }
 
+    /// How long a one-shot request waits for TWS's answer: the caller's bound, or
+    /// [`ONE_SHOT_TIMEOUT`](crate::common::request_helpers::ONE_SHOT_TIMEOUT).
+    pub(crate) fn one_shot_wait(&self) -> Duration {
+        self.one_shot_timeout.unwrap_or(crate::common::request_helpers::ONE_SHOT_TIMEOUT)
+    }
+
     /// Allocates a request ID for a request this crate sends.
     pub(crate) fn mint_request_id(&self) -> RequestId {
         self.id_manager.next_request_id()

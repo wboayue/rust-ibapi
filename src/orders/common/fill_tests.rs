@@ -88,12 +88,6 @@ fn notice_ends_the_wait_only_for_1104() {
     }
 }
 
-#[test]
-fn lookup_wait_is_at_least_the_minimum() {
-    assert_eq!(lookup_wait(Instant::now()), LOOKUP_MIN_WAIT);
-    assert!(lookup_wait(Instant::now() + Duration::from_secs(30)) > Duration::from_secs(29));
-}
-
 /// A completed record's status alone decides, so a `totalQuantity` TWS left
 /// out (decoded `0`) can't turn a partly filled, cancelled order into a fill.
 #[test]

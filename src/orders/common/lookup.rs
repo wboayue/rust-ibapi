@@ -112,6 +112,18 @@ impl OrderKey {
     }
 }
 
+/// The least time `wait_for_fill` gives each lookup reply (open orders, then
+/// completed orders) to reach its end marker, even past the deadline. TWS
+/// sends it milliseconds after the orders; read through it, a later request
+/// of the same kind cannot end on this one's marker.
+pub(crate) const LOOKUP_MIN_WAIT: Duration = Duration::from_secs(1);
+
+/// How long to read a lookup reply for, waiting until `deadline` but at least
+/// [`LOOKUP_MIN_WAIT`].
+pub(crate) fn lookup_wait(deadline: Instant) -> Duration {
+    deadline.saturating_duration_since(Instant::now()).max(LOOKUP_MIN_WAIT)
+}
+
 /// How long to wait at `now` before reading completed orders again for a
 /// lookup that began at `start`, or `None` once `deadline` has passed. The
 /// interval is [`LOOKUP_RECHECK_INTERVAL`] during [`LOOKUP_RECHECK_WINDOW`],

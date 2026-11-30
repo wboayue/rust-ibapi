@@ -1,22 +1,8 @@
 //! Shared state of one `wait_for_fill` (#951), for the sync and async clients.
 
-use std::time::{Duration, Instant};
-
 use crate::messages::ORDER_CREATION_PENDING_CODE;
 use crate::orders::{OrderOutcome, OrderStatus, OrderStatusKind};
 use crate::{Error, Notice};
-
-/// The least time `wait_for_fill` gives each lookup reply (open orders, then
-/// completed orders) to reach its end marker, even past the deadline. TWS
-/// sends it milliseconds after the orders; read through it, a later request
-/// of the same kind cannot end on this one's marker.
-pub(crate) const LOOKUP_MIN_WAIT: Duration = Duration::from_secs(1);
-
-/// How long to read a lookup reply for, waiting until `deadline` but at least
-/// [`LOOKUP_MIN_WAIT`].
-pub(crate) fn lookup_wait(deadline: Instant) -> Duration {
-    deadline.saturating_duration_since(Instant::now()).max(LOOKUP_MIN_WAIT)
-}
 
 /// The last status seen, and whether a status ends the wait.
 #[derive(Debug, Default)]

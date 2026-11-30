@@ -1,15 +1,15 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::common::fill::{lookup_wait, FillTracker};
-use super::common::lookup::{recheck_delay, OrderKey};
+use super::common::fill::FillTracker;
+use super::common::lookup::{lookup_wait, recheck_delay, OrderKey};
 use super::common::{decoders, encoders, verify};
 use super::{
     ApiOnly, AutoBind, CancelOrder, ClientBound, ExecutionFilter, Executions, ExerciseOptionsBuilder, OcaType, OrderBuilder, OrderCancel,
     OrderLookup, OrderOutcome, OrderStatus, OrderUpdate, Orders, PlaceOrder,
 };
 use crate::client::blocking::Subscription;
-use crate::common::request_helpers::{self, expect_proto, ONE_SHOT_TIMEOUT};
+use crate::common::request_helpers::{self, expect_proto};
 use crate::contracts::Contract;
 use crate::messages::OutgoingMessages;
 use crate::orders::OrderId;
@@ -886,6 +886,8 @@ impl Client {
     /// working (their statuses reach the order's status streams like any
     /// other) or neither reply does.
     fn find_finished(&self, order_id: OrderId, deadline: Option<Instant>) -> Result<Option<OrderStatus>, Error> {
+        // Not `OrderKey::id`: `wait_for_fill` accepts order id 0, which matches
+        // no row, so the lookup finds nothing and the wait goes on.
         let key = OrderKey::Id {
             client_id: self.client_id(),
             order_id,
@@ -893,15 +895,16 @@ impl Client {
         match self.look_up_order(key, Duration::ZERO, || deadline.map(lookup_wait)) {
             Ok(OrderLookup::Finished { status, .. }) => Ok(Some(status)),
             Ok(_) => Ok(None),
-            // A reply cut short (deadline, closed channel, TWS error) proves
-            // nothing: keep waiting.
+            // A reply cut short (deadline, closed channel) proves nothing: keep
+            // waiting. `Notice` is defensive: neither reply's decoder opts into
+            // `notice_fails_initial_batch`, so a read does not end on one today.
             Err(Error::Timeout | Error::UnexpectedEndOfStream | Error::Notice(_)) => Ok(None),
             Err(error) => Err(error),
         }
     }
 
     /// Looks up one of this client's orders by its API order id: still
-    /// working, finished, or not known to TWS.
+    /// working, finished, or not found.
     ///
     /// Reads this client's [`open_orders`](Self::open_orders): an order they
     /// list with a status that is not [terminal](crate::orders::OrderStatusKind::is_terminal)
@@ -970,12 +973,12 @@ impl Client {
     /// ```
     pub fn find_order(&self, order_id: impl Into<OrderId>, within: Duration) -> Result<OrderLookup, Error> {
         let key = OrderKey::id(self.client_id(), order_id.into())?;
-        let reply_wait = self.one_shot_timeout().unwrap_or(ONE_SHOT_TIMEOUT);
+        let reply_wait = self.one_shot_wait();
         self.look_up_order(key, within, || Some(reply_wait))
     }
 
     /// Looks up an order of any client by its TWS permanent id (`perm_id`):
-    /// still working, finished, or not known to TWS.
+    /// still working, finished, or not found.
     ///
     /// [`find_order`](Self::find_order) with the order matched by `perm_id`,
     /// on open orders and completed orders alike. Completed orders list every
@@ -1012,7 +1015,7 @@ impl Client {
     /// ```
     pub fn find_order_by_perm_id(&self, perm_id: i64, within: Duration) -> Result<OrderLookup, Error> {
         let key = OrderKey::perm_id(perm_id)?;
-        let reply_wait = self.one_shot_timeout().unwrap_or(ONE_SHOT_TIMEOUT);
+        let reply_wait = self.one_shot_wait();
         self.look_up_order(key, within, || Some(reply_wait))
     }
 

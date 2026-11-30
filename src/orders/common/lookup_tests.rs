@@ -227,3 +227,9 @@ fn id_refuses_order_id_zero() {
     );
     assert!(matches!(OrderKey::id(7, OrderId(-3)), Ok(OrderKey::Id { client_id: 7, order_id }) if order_id.value() == -3));
 }
+
+#[test]
+fn lookup_wait_is_at_least_the_minimum() {
+    assert_eq!(lookup_wait(Instant::now()), LOOKUP_MIN_WAIT);
+    assert!(lookup_wait(Instant::now() + Duration::from_secs(30)) > Duration::from_secs(29));
+}

@@ -454,6 +454,28 @@ pub(crate) fn lookup_cases() -> Vec<LookupCase> {
             requests: 2,
         },
         LookupCase {
+            name: "listed inactive, no completed record yet: NotFound, not Working",
+            replies: vec![
+                vec![
+                    proto_response(
+                        IncomingMessages::OpenOrder,
+                        open_order()
+                            .order_id(13)
+                            .client_id(LOOKUP_CLIENT_ID)
+                            .perm_id(501)
+                            .status(Inactive)
+                            .encode_proto(),
+                    ),
+                    open_orders_end(),
+                ],
+                vec![completed_orders_end()],
+            ],
+            perm_id: None,
+            within: Duration::ZERO,
+            expected: LookupExpected::NotFound,
+            requests: 2,
+        },
+        LookupCase {
             name: "found on a later re-check within the bound",
             replies: vec![
                 vec![open_orders_end()],
