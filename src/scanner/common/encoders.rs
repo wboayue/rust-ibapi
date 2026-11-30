@@ -44,14 +44,15 @@ fn verify_required(field: &'static str, value: &str) -> Result<(), Error> {
     .into())
 }
 
-/// Rejects a row count below 1: TWS answers 0 and every negative count, `-1` included, with error
-/// 162 "Invalid response size limit" (`docs/wire-facts/scanner.md#scanner-row-count`).
+/// Rejects a row count below 1. TWS answers 0 and counts below -1 with error 162 "Invalid response
+/// size limit" (`docs/wire-facts/scanner.md#scanner-row-count`). It treats `-1` as absent, but `-1`
+/// was the 5.x and C# "unset" value, which is `None` now, so it is rejected too.
 fn verify_row_count(number_of_rows: Option<i32>) -> Result<(), Error> {
     match number_of_rows {
         Some(rows) if rows < 1 => Err(ValidationError::InvalidField {
             field: "ScannerSubscription::number_of_rows",
             value: rows.to_string(),
-            reason: "must be at least 1; None asks for TWS's maximum (50)".to_owned(),
+            reason: "must be at least 1; use None for TWS's maximum (-1 was the 5.x unset value)".to_owned(),
         }
         .into()),
         _ => Ok(()),

@@ -51,8 +51,9 @@ pub struct ScannerSubscription {
     /// The number of rows to return, at least 1. `None` asks for TWS's maximum, which is also
     /// what it returns for a larger count: 50 rows (live: 2026-11-29, paper).
     /// `scanner_subscription` rejects `Some(n)` with `n < 1` with
-    /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField), since TWS
-    /// answers it with error 162 (`docs/wire-facts/scanner.md#scanner-row-count`).
+    /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField): TWS answers
+    /// 0 and counts below -1 with error 162, and `Some(-1)`, the 5.x "unset" value, is `None` now
+    /// (`docs/wire-facts/scanner.md#scanner-row-count`).
     pub number_of_rows: Option<i32>,
     /// The instrument's type for the scan. I.e. STK, FUT.HK, etc. Required: TWS rejects a scan
     /// without one with error 162, so `scanner_subscription` rejects a blank one with
@@ -113,7 +114,7 @@ pub struct ScannerSubscription {
 
 impl ScannerSubscription {
     /// A scan of `instrument` (`"STK"`) by `scan_code` (`"TOP_PERC_GAIN"`), the two fields TWS
-    /// requires, with no location, no filters and no row count (TWS's maximum, 50).
+    /// requires, with no location, no filters and no row count (TWS's maximum: 50 rows on paper).
     pub fn new(instrument: impl Into<String>, scan_code: impl Into<String>) -> Self {
         ScannerSubscription {
             number_of_rows: None,

@@ -2,22 +2,22 @@ use super::*;
 use crate::contracts::TagValue;
 
 #[test]
-fn encode_subscription_params_omits_the_unset_row_count() {
-    let unset = ScannerSubscription::new("STK", "TOP_PERC_GAIN");
-    assert_eq!(encode_subscription_params(&unset).number_of_rows, None);
-
-    let ten = ScannerSubscription {
-        number_of_rows: Some(10),
-        ..ScannerSubscription::new("STK", "TOP_PERC_GAIN")
-    };
-    assert_eq!(encode_subscription_params(&ten).number_of_rows, Some(10));
+fn encode_subscription_params_sends_a_row_count_as_given() {
+    // i32::MAX was once the "omit" sentinel; it is now an ordinary count.
+    for rows in [1, 10, i32::MAX] {
+        let subscription = ScannerSubscription {
+            number_of_rows: Some(rows),
+            ..ScannerSubscription::new("STK", "TOP_PERC_GAIN")
+        };
+        assert_eq!(encode_subscription_params(&subscription).number_of_rows, Some(rows));
+    }
 }
 
 #[test]
 fn encode_scanner_subscription_rejects_a_row_count_below_one() {
     use crate::builder::ValidationError;
 
-    for rows in [0, -1, i32::MIN] {
+    for rows in [0, -1, -2, i32::MIN] {
         let subscription = ScannerSubscription {
             number_of_rows: Some(rows),
             ..ScannerSubscription::new("STK", "TOP_PERC_GAIN")

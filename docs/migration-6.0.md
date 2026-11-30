@@ -2111,7 +2111,8 @@ let subscription = ScannerSubscription {
 The compiler reports a bare integer. What it does not catch:
 
 - `scanner_subscription` returns `Error::Validation` (`ValidationError::InvalidField`) for
-  `Some(n)` with `n < 1`, which TWS answers with error 162 "Invalid response size limit". That
-  includes `Some(-1)`.
+  `Some(n)` with `n < 1`. TWS answers 0 and counts below -1 with error 162 "Invalid response size
+  limit". It returns 50 rows for `-1`, but `Some(-1)` is rejected too, since `None` now means
+  "unset".
 - JSON written by 5.x has `"number_of_rows": -1` by default. It deserializes as `Some(-1)`, which
   the client then rejects. Rewrite it as `null` or a count.

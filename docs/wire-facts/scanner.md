@@ -66,5 +66,6 @@ Scanner subscriptions and their data rows. Format: [README](README.md).
 - The C# client defaults `NumberOfRows` to `-1` and sends it; leaving the field absent gets the
   same rows. This is why `number_of_rows` is `Option<i32>` with `None` left off the wire, and
   why `scanner_subscription` rejects `Some(n)` with `n < 1`.
-- **Not probed:** whether the 50-row cap differs by account type or subscription, RTH,
-  refreshes after the first frame.
+- **Not probed:** `2147483647` (`i32::MAX`, which the client left off the wire before #1383 and
+  now sends), whether the 50-row cap differs by account type or subscription, RTH, refreshes after
+  the first frame.
