@@ -1783,12 +1783,12 @@ pub enum OrderOutcome {
     /// status seen, if any. The order is left alone; cancel it yourself if
     /// you no longer want it.
     TimedOut(Option<OrderStatus>),
-    /// TWS refused the order with an error and no status, so it never
-    /// worked (e.g. 110, a price off the minimum tick). A rejection TWS
+    /// TWS refused the order with an order rejection
+    /// ([`NoticeCategory::OrderRejection`](crate::NoticeCategory::OrderRejection))
+    /// and no status, so it never worked (e.g. 110, a price off the minimum
+    /// tick). An error in another category ends no wait. A rejection TWS
     /// reports with an [`Inactive`](OrderStatusKind::Inactive) status, such as
-    /// 201 for insufficient margin, is [`Ended`](Self::Ended). A refused cancel or
-    /// modify ([`NoticeCategory::OrderChangeRejection`](crate::NoticeCategory::OrderChangeRejection))
-    /// ends no wait.
+    /// 201 for insufficient margin, is [`Ended`](Self::Ended).
     Rejected(crate::Notice),
     /// TWS lost its connection to IB (notice 1100) and named the order in a
     /// 1104, "Pending to create N orders: …": it has neither created nor
