@@ -25,15 +25,17 @@ pub(crate) const TERMINAL_SCANNER_ERRORS: &[(i32, &str)] = &[(309, "Maximum numb
 /// Subscriptions `scanner_subscription` rejects before sending, each with the field its
 /// `ValidationError::InvalidField` names: a blank required field, or a row count below 1.
 pub(crate) fn invalid_subscriptions() -> Vec<(ScannerSubscription, &'static str)> {
-    let rows = |number_of_rows| ScannerSubscription {
+    let with_rows = |number_of_rows| ScannerSubscription {
         number_of_rows: Some(number_of_rows),
         ..ScannerSubscription::new("STK", "TOP_PERC_GAIN")
     };
     vec![
         (ScannerSubscription::new("", "TOP_PERC_GAIN"), "ScannerSubscription::instrument"),
+        (ScannerSubscription::new(" ", "TOP_PERC_GAIN"), "ScannerSubscription::instrument"),
+        (ScannerSubscription::new("STK", ""), "ScannerSubscription::scan_code"),
         (ScannerSubscription::new("STK", " "), "ScannerSubscription::scan_code"),
-        (rows(0), "ScannerSubscription::number_of_rows"),
-        (rows(-1), "ScannerSubscription::number_of_rows"),
+        (with_rows(0), "ScannerSubscription::number_of_rows"),
+        (with_rows(-1), "ScannerSubscription::number_of_rows"),
     ]
 }
 
