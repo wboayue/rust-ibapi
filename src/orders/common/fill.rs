@@ -1,41 +1,8 @@
 //! Shared state of one `wait_for_fill` (#951), for the sync and async clients.
 
-use std::time::{Duration, Instant};
-
-use crate::client::ids::OrderId;
 use crate::messages::ORDER_CREATION_PENDING_CODE;
-use crate::orders::{CompletedOrder, OrderOutcome, OrderStatus, OrderStatusKind, Orders};
+use crate::orders::{OrderOutcome, OrderStatus, OrderStatusKind};
 use crate::{Error, Notice};
-
-/// The least time `wait_for_fill` gives each lookup reply (open orders, then
-/// completed orders) to reach its end marker, even past the deadline. TWS
-/// sends it milliseconds after the orders; read through it, a later request
-/// of the same kind cannot end on this one's marker.
-pub(crate) const LOOKUP_MIN_WAIT: Duration = Duration::from_secs(1);
-
-/// How long to read a lookup reply for, waiting until `deadline` but at least
-/// [`LOOKUP_MIN_WAIT`].
-pub(crate) fn lookup_wait(deadline: Instant) -> Duration {
-    deadline.saturating_duration_since(Instant::now()).max(LOOKUP_MIN_WAIT)
-}
-
-/// Whether an open-orders reply lists `order_id`, so the order is working.
-pub(crate) fn lists_order(rows: &[Orders], order_id: OrderId) -> bool {
-    rows.iter().any(|row| match row {
-        Orders::OrderData(data) => data.order.order_id == order_id.value(),
-        Orders::OrderStatus(status) => status.order_id == order_id.value(),
-    })
-}
-
-/// The status of `order_id`, placed by `client_id`, in a completed-orders
-/// reply; the last match wins. Built by
-/// [`CompletedOrder::status`](crate::orders::CompletedOrder::status) (#1116).
-pub(crate) fn completed_status(rows: &[CompletedOrder], client_id: i32, order_id: OrderId) -> Option<OrderStatus> {
-    rows.iter()
-        .rev()
-        .find(|completed| completed.order.client_id == client_id && completed.order.order_id == order_id.value())
-        .map(CompletedOrder::status)
-}
 
 /// The last status seen, and whether a status ends the wait.
 #[derive(Debug, Default)]
@@ -53,7 +20,8 @@ impl FillTracker {
         outcome
     }
 
-    /// Take the status built from a completed-order record ([`completed_status`]).
+    /// Take the status built from a completed-order record
+    /// ([`CompletedOrder::status`](crate::orders::CompletedOrder::status)).
     /// Its status is final, so the status alone decides: unlike a live status,
     /// nothing remaining after a fill doesn't mean filled here, since a
     /// `totalQuantity` TWS left out decodes as `0`.

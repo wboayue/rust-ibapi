@@ -1800,6 +1800,49 @@ pub enum OrderOutcome {
     PendingCreation(crate::Notice),
 }
 
+/// What TWS reports about one order, as `Client::find_order` and
+/// `Client::find_order_by_perm_id` return it.
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[allow(clippy::large_enum_variant)]
+pub enum OrderLookup {
+    /// This client's open orders list the order, with a status that is not
+    /// [terminal](OrderStatusKind::is_terminal): an
+    /// [active](OrderStatusKind::is_active) status,
+    /// [`ApiPending`](OrderStatusKind::ApiPending), or one this crate does not
+    /// recognize. TWS has not accepted an `ApiPending` order yet: check
+    /// [`is_active`](OrderStatusKind::is_active) on the status kind before
+    /// treating the order as working at IB. Carries the last open-order
+    /// record and the last status they listed for it; at least one is set.
+    Working {
+        /// The open-order record.
+        order: Option<OrderData>,
+        /// The order's status.
+        status: Option<OrderStatus>,
+    },
+    /// Completed orders list the order. `status` is
+    /// [`order.status()`](CompletedOrder::status):
+    /// its `status` is [`Filled`](OrderStatusKind::Filled) for a filled order
+    /// and [`Cancelled`](OrderStatusKind::Cancelled) for one cancelled or
+    /// rejected (a rejection with error 201 is listed as `Cancelled`, filled
+    /// `0`); `filled` and `remaining` give the fill. TWS's reason is in
+    /// `order.order_state.completed_status`, such as `"Cancelled by Trader"`.
+    Finished {
+        /// The completed-order record.
+        order: CompletedOrder,
+        /// The order's final status, built from `order`.
+        status: OrderStatus,
+    },
+    /// This client's open orders did not list the order working, and no
+    /// completed-orders reply read before `within` ran out listed it. That
+    /// includes an order open orders listed with a terminal status (live:
+    /// `Inactive` right after a 201 rejection) that completed orders did not
+    /// list yet: it leaves open orders up to about 200 ms before it reaches
+    /// completed orders. Right after an order's last status, pass a `within`
+    /// of a few hundred milliseconds.
+    NotFound,
+}
+
 /// Enumerates possible results from cancelling an order.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug)]

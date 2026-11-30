@@ -165,6 +165,12 @@ impl Client {
         self.one_shot_timeout
     }
 
+    /// How long a one-shot request waits for TWS's answer: the caller's bound, or
+    /// [`ONE_SHOT_TIMEOUT`](crate::common::request_helpers::ONE_SHOT_TIMEOUT).
+    pub(crate) fn one_shot_wait(&self) -> Duration {
+        self.one_shot_timeout.unwrap_or(crate::common::request_helpers::ONE_SHOT_TIMEOUT)
+    }
+
     /// Allocates a request ID for a request this crate sends.
     pub(crate) fn mint_request_id(&self) -> RequestId {
         self.id_manager.next_request_id()
@@ -456,6 +462,12 @@ impl Client {
             id_manager: Arc::new(ClientIdManager::new(crate::common::test_utils::helpers::TEST_ORDER_ID_SEED).expect("sub-floor test seed")),
             one_shot_timeout: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_client_id(mut self, client_id: i32) -> Client {
+        self.client_id = client_id;
+        self
     }
 
     /// [`stubbed`](Self::stubbed) with `ClientBuilder::one_shot_timeout` set.
