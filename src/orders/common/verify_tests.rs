@@ -79,19 +79,59 @@ fn prepare_place_orders_returns_nothing_when_a_later_order_fails() {
     let ok = prepare_place_orders(
         &ids,
         server_versions::ATTACHED_ORDERS,
-        [(OrderId::from(1), &contract, &order), (OrderId::from(2), &contract, &order)],
+        &[(OrderId::from(1), &contract, &order), (OrderId::from(2), &contract, &order)],
     );
     assert_eq!(ok.expect("both orders prepare").len(), 2);
 
     let result = prepare_place_orders(
         &ids,
         server_versions::ATTACHED_ORDERS,
-        [
+        &[
             (OrderId::from(3), &contract, &order),
             (OrderId::from(REQUEST_ID_FLOOR), &contract, &order),
         ],
     );
     assert!(matches!(result, Err(Error::OrderIdInRequestRange { .. })), "{result:?}");
+}
+
+/// TWS applies a repeated id as a silent modify of the earlier order (live 2026-11-30).
+#[test]
+fn prepare_place_orders_rejects_a_repeated_id_before_reserving() {
+    let ids = ClientIdManager::new(1).unwrap();
+    let contract = Contract::default();
+    let order = Order::default();
+
+    let result = prepare_place_orders(
+        &ids,
+        server_versions::ATTACHED_ORDERS,
+        &[
+            (OrderId::from(5), &contract, &order),
+            (OrderId::from(6), &contract, &order),
+            (OrderId::from(5), &contract, &order),
+        ],
+    );
+
+    assert!(
+        matches!(&result, Err(Error::Validation(ValidationError::InvalidField { field: "OrderId", value, .. })) if value == "5"),
+        "{result:?}"
+    );
+    assert_eq!(ids.next_order_id(), OrderId::from(1), "a rejected batch reserves nothing");
+}
+
+#[test]
+fn prepare_place_orders_accepts_an_empty_batch() {
+    let ids = ClientIdManager::new(1).unwrap();
+    assert!(prepare_place_orders(&ids, server_versions::ATTACHED_ORDERS, &[]).unwrap().is_empty());
+}
+
+/// TWS answers order id 0 with 10149 "Invalid order id: 0" (live 2026-11-30).
+#[test]
+fn verify_order_ids_rejects_order_id_zero() {
+    let result = verify_order_ids(OrderId::from(0), &Order::default());
+    assert!(
+        matches!(&result, Err(Error::Validation(ValidationError::InvalidField { field: "OrderId", value, .. })) if value == "0"),
+        "{result:?}"
+    );
 }
 
 #[test]

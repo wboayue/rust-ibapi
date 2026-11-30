@@ -9,6 +9,7 @@ use crate::contracts::{Contract, SecurityIdType, SecurityType};
 use crate::contracts::{Currency, Exchange, OptionRight, Symbol};
 use crate::messages::IncomingMessages;
 use crate::orders::builder::{BracketPrices, TrailBy};
+use crate::orders::common::test_tables::{as_batch, assert_batch_requests, linked_orders, LINKED_ORDER_IDS};
 use crate::orders::{OcaType, OrderStatusKind, OrderType, TimeInForce};
 use crate::proto;
 use crate::stubs::MessageBusStub;
@@ -1244,6 +1245,121 @@ async fn submit_oca_orders_reports_the_orders_sent_when_a_send_fails() {
         matches!(&result, Err(Error::OrdersPartiallySent { sent, not_sent, .. }) if *sent == [9300, 9301] && not_sent.is_empty()),
         "{result:?}"
     );
+}
+
+#[tokio::test]
+async fn submit_orders_sends_each_order_as_given() {
+    let (client, bus) = create_test_client();
+    let orders = linked_orders();
+
+    client.submit_orders(as_batch(&orders)).await.expect("batch sends");
+
+    assert_batch_requests(&bus, &orders, 3);
+    assert_eq!(client.next_order_id(), 9410, "the generator moves past the highest id");
+}
+
+/// Nothing is rewritten: a batch whose last order is held goes out held.
+#[tokio::test]
+async fn submit_orders_leaves_transmit_as_given() {
+    let (client, bus) = create_test_client();
+    let mut orders = linked_orders();
+    orders[2].2.transmit = false;
+
+    client.submit_orders(as_batch(&orders)).await.expect("batch sends");
+
+    assert_batch_requests(&bus, &orders, 3);
+}
+
+#[tokio::test]
+async fn submit_orders_sends_nothing_for_an_empty_batch() {
+    let (client, bus) = create_test_client();
+
+    client.submit_orders(Vec::<(i32, &Contract, &Order)>::new()).await.expect("empty batch");
+
+    assert_eq!(request_message_count(&bus), 0);
+}
+
+/// Each case fails one order's checks; none of the batch goes out, including the orders before it.
+#[tokio::test]
+async fn submit_orders_sends_nothing_when_an_order_fails_its_checks() {
+    let cases = [("repeated id", LINKED_ORDER_IDS[0]), ("id 0", 0), ("request-range id", REQUEST_ID_FLOOR)];
+    for (label, last_id) in cases {
+        let (client, bus) = create_test_client();
+        let mut orders = linked_orders();
+        orders[2].0 = last_id;
+
+        let err = client.submit_orders(as_batch(&orders)).await.expect_err(label);
+
+        let rejected = match &err {
+            Error::Validation(ValidationError::InvalidField { field: "OrderId", value, .. }) => *value == last_id.to_string(),
+            Error::OrderIdInRequestRange { order_id } => *order_id == last_id,
+            _ => false,
+        };
+        assert!(rejected, "{label}: {err:?}");
+        assert!(err.is_unsent(), "{label}");
+        assert_eq!(request_message_count(&bus), 0, "{label}");
+    }
+}
+
+/// A send failing at each position reports every order up to the failed one as possibly at TWS.
+#[tokio::test]
+async fn submit_orders_reports_the_orders_sent_when_a_send_fails() {
+    for sends_before_failure in 0..LINKED_ORDER_IDS.len() {
+        let bus = Arc::new(MessageBusStub::default().with_sends_failing_after(sends_before_failure));
+        let client = Client::stubbed(bus.clone(), server_versions::SIZE_RULES);
+        let orders = linked_orders();
+
+        let err = client.submit_orders(as_batch(&orders)).await.expect_err("send fails");
+
+        let Error::OrdersPartiallySent { sent, not_sent, source } = err else {
+            panic!("{sends_before_failure}: expected OrdersPartiallySent, got {err:?}");
+        };
+        let (expected_sent, expected_not_sent) = LINKED_ORDER_IDS.split_at(sends_before_failure + 1);
+        assert_eq!(sent, expected_sent);
+        assert_eq!(not_sent, expected_not_sent);
+        assert!(matches!(*source, Error::ConnectionReset), "{source:?}");
+        assert_batch_requests(&bus, &orders, sends_before_failure + 1);
+    }
+}
+
+#[tokio::test]
+async fn submit_orders_returns_a_refused_first_send_bare() {
+    let bus = Arc::new(MessageBusStub::default().with_refused_sends());
+    let client = Client::stubbed(bus.clone(), server_versions::SIZE_RULES);
+    let orders = linked_orders();
+
+    let err = client.submit_orders(as_batch(&orders)).await.expect_err("refused");
+
+    assert!(matches!(err, Error::Reconnecting), "{err:?}");
+    assert_eq!(request_message_count(&bus), 0);
+}
+
+#[tokio::test]
+async fn dropping_submit_orders_stops_after_the_write_in_flight() {
+    let bus = Arc::new(MessageBusStub::default().with_stalled_sends());
+    let client = Client::stubbed(bus.clone(), server_versions::SIZE_RULES);
+    let orders = linked_orders();
+
+    let mut submitting = Box::pin(client.submit_orders(as_batch(&orders)));
+    assert!(futures::poll!(&mut submitting).is_pending());
+    drop(submitting);
+
+    assert_batch_requests(&bus, &orders, 1);
+}
+
+#[tokio::test]
+async fn submit_order_rejects_order_id_zero() {
+    let (client, bus) = create_test_client();
+    let contract = Contract::stock("AAPL").build();
+    let order = client.order(&contract).buy(100).limit(50.0).build_order().expect("order should build");
+
+    let result = client.submit_order(0, &contract, &order).await;
+
+    assert!(
+        matches!(result, Err(Error::Validation(ValidationError::InvalidField { field: "OrderId", .. }))),
+        "{result:?}"
+    );
+    assert_eq!(request_message_count(&bus), 0);
 }
 
 /// A single order is not a batch: its send failure comes back as is.

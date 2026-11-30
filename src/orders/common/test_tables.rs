@@ -1,9 +1,9 @@
 //! Table-driven test data for orders module tests
 
-use crate::common::test_utils::helpers::{proto_error_response, proto_response};
+use crate::common::test_utils::helpers::{decode_request_proto, proto_error_response, proto_response, request_message_count};
 use crate::contracts::{Contract, SecurityType};
 use crate::messages::{IncomingMessages, ResponseMessage, ORDER_PRESET_TIF_CODE};
-use crate::orders::{OptionExerciseType, Order, OrderLookup, OrderStatusKind, OrderType, PlaceOrder, WhatIfType};
+use crate::orders::{Action, OptionExerciseType, Order, OrderLookup, OrderStatusKind, OrderType, PlaceOrder, WhatIfType};
 use crate::server_versions;
 use crate::subscriptions::SubscriptionItem;
 use crate::testdata::builders::orders::{
@@ -11,6 +11,7 @@ use crate::testdata::builders::orders::{
 };
 use crate::testdata::builders::ResponseProtoEncoder;
 use crate::Error;
+use crate::{proto, stubs::MessageBusStub};
 use std::time::Duration;
 
 /// An order field gated above the connection floor: the server version it needs and the
@@ -636,4 +637,56 @@ pub(crate) fn wait_for_fill_lookup_cases() -> [WaitLookupCase; 2] {
             expected: |result| matches!(result, Err(Error::ProtobufDecode(_))),
         },
     ]
+}
+
+/// Caller-assigned ids for [`linked_orders`]: a parent and two children, not consecutive.
+pub(crate) const LINKED_ORDER_IDS: [i32; 3] = [9400, 9404, 9409];
+
+/// A parent with two children under [`LINKED_ORDER_IDS`], held except for the last: the batch a
+/// caller passes to `submit_orders` for a chain TWS releases on the last order.
+pub(crate) fn linked_orders() -> Vec<(i32, Contract, Order)> {
+    let [parent, take_profit, stop_loss] = LINKED_ORDER_IDS;
+    let contract = Contract::stock("AAPL").build();
+    let entry = super::order_builder::limit_order(Action::Buy, 1.0, 1.0);
+    let profit = super::order_builder::limit_order(Action::Sell, 1.0, 5.0);
+    let stop = super::order_builder::stop(Action::Sell, 1.0, 0.5);
+    vec![
+        (parent, contract.clone(), Order { transmit: false, ..entry }),
+        (
+            take_profit,
+            contract.clone(),
+            Order {
+                parent_id: parent,
+                transmit: false,
+                ..profit
+            },
+        ),
+        (
+            stop_loss,
+            contract,
+            Order {
+                parent_id: parent,
+                transmit: true,
+                ..stop
+            },
+        ),
+    ]
+}
+
+/// `orders` borrowed in the shape `submit_orders` takes.
+pub(crate) fn as_batch(orders: &[(i32, Contract, Order)]) -> Vec<(i32, &Contract, &Order)> {
+    orders.iter().map(|(id, contract, order)| (*id, contract, order)).collect()
+}
+
+/// The first `count` requests on `bus` are `orders`' place-order frames, in order and as given:
+/// the paired id, the order's own `parent_id` and `transmit` (sent only when true).
+pub(crate) fn assert_batch_requests(bus: &MessageBusStub, orders: &[(i32, Contract, Order)], count: usize) {
+    assert_eq!(request_message_count(bus), count);
+    for (index, (id, _, order)) in orders.iter().take(count).enumerate() {
+        let frame: proto::PlaceOrderRequest = decode_request_proto(bus, index);
+        assert_eq!(frame.order_id, Some(*id), "frame {index}");
+        let sent = frame.order.expect("order");
+        assert_eq!(sent.parent_id, (order.parent_id != 0).then_some(order.parent_id), "frame {index}");
+        assert_eq!(sent.transmit, order.transmit.then_some(true), "frame {index}");
+    }
 }
