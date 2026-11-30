@@ -138,6 +138,14 @@ impl<S: AsyncStream> AsyncConnection<S> {
         metadata
     }
 
+    /// This connection's order-id floor: the `nextValidId` its handshake read.
+    /// No earlier connection with this client id used an id at or above it
+    /// (live 2026-11-30, Gateway 226); an exercise's id can repeat after a
+    /// disconnect (live 2026-11-13, TWS 223).
+    pub(crate) async fn order_id_floor(&self) -> i32 {
+        self.connection_metadata.lock().await.next_order_id
+    }
+
     /// Get the server version (lock-free; cached after handshake)
     pub(crate) fn server_version(&self) -> i32 {
         self.server_version_cache.load(Ordering::Acquire)

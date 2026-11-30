@@ -2154,6 +2154,24 @@ it now reaches neither, and the wait ends on the order's status or at its timeou
 `place_order` subscription still yields it as `Err(Error::Notice)`. Code that relied on the old
 `Rejected` for such a code reads it from that subscription, or from `order_update_stream`.
 
+An `OrderRejection` before any status no longer ends them either when the order id is below the
+next valid id TWS gave the connection at its handshake (#1398). Such an order may have been placed
+on an earlier connection, and the rejection may refuse a modify of it: a modify to size 0 from a
+new connection drew 321 with no status while the order went on working (live 2026-11-30). The
+stream yields it as `SubscriptionItem::Notice` and goes on; `wait_for_fill` looks the order up and
+returns `OrderOutcome::Rejected` only when neither `open_orders` nor `completed_orders` lists it.
+Code that matched `Err(Error::Notice)` on the stream for such an order matches the notice instead:
+
+```rust,ignore
+match item {
+    Err(Error::Notice(notice)) => { /* rejected: TWS created no order */ }
+    Ok(SubscriptionItem::Notice(notice)) if notice.is_order_rejection() => {
+        // may be a refused modify of an older order: settle with find_order
+    }
+    _ => {}
+}
+```
+
 ### 66. `OrderData::order_id` is removed; `completed_orders` returns `Subscription<CompletedOrder>`
 
 `OrderData::order_id` duplicated `order.order_id`. For an open order both held the same id; for a

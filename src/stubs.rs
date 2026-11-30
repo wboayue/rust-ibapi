@@ -40,7 +40,7 @@ pub(crate) struct MessageBusStub {
     pub ordered_responses: Vec<ResponseMessage>,
     /// Responses for each request in turn, served before `ordered_responses`. See
     /// [`MessageBusStub::with_responses_per_request`].
-    request_responses: Mutex<VecDeque<Vec<ResponseMessage>>>,
+    request_responses: Mutex<VecDeque<Vec<RoutedItem>>>,
     /// The `limit` of each bounded `send_request_capped` call, in order. The stub
     /// doesn't enforce it; overflow is tested on the real buses.
     pub buffer_limits: RwLock<Vec<usize>>,
@@ -159,8 +159,21 @@ impl MessageBusStub {
     /// Answer the first requests with their own responses, one entry per request in order; later
     /// requests get none. For a request API that pages over several requests.
     pub fn with_responses_per_request(responses: Vec<Vec<ResponseMessage>>) -> Self {
+        Self::with_items_per_request(
+            responses
+                .into_iter()
+                .map(|responses| responses.into_iter().map(classify_like_dispatcher).collect())
+                .collect(),
+        )
+    }
+
+    /// [`Self::with_responses_per_request`] with the items as the dispatcher
+    /// routes them, for an item no response classifies to on its own: an
+    /// order status stream's unsettled rejection, which `OrderTaps` sends as
+    /// a notice.
+    pub(crate) fn with_items_per_request(items: Vec<Vec<RoutedItem>>) -> Self {
         let stub = Self::default();
-        *stub.request_responses.lock().unwrap() = responses.into();
+        *stub.request_responses.lock().unwrap() = items.into();
         stub
     }
 
@@ -277,8 +290,8 @@ impl MessageBusStub {
             self.connection_resets.store(remaining - 1, Ordering::SeqCst);
             return vec![RoutedItem::Error(Error::ConnectionReset)];
         }
-        if let Some(responses) = self.request_responses.lock().unwrap().pop_front() {
-            return responses.into_iter().map(classify_like_dispatcher).collect();
+        if let Some(items) = self.request_responses.lock().unwrap().pop_front() {
+            return items;
         }
         self.routed_items()
     }
@@ -308,7 +321,7 @@ impl MessageBusStub {
 /// map, so the routing *target* is irrelevant here — only the classification is,
 /// and it covers both types the dispatcher intercepts before routing
 /// (`DISPATCHER_INTERCEPTED` in `src/subscriptions/response_message_ids_tests.rs`).
-fn classify_like_dispatcher(message: ResponseMessage) -> RoutedItem {
+pub(crate) fn classify_like_dispatcher(message: ResponseMessage) -> RoutedItem {
     match determine_routing(&message) {
         RoutingDecision::Error(payload) => match classify_error(payload) {
             // A request-scoped error or warning goes to its subscription.

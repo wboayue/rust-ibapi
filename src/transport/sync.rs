@@ -711,7 +711,8 @@ impl<S: Stream> TcpMessageBus<S> {
                 self.connection.notice_broadcaster.broadcast(notice);
             }
             ErrorDisposition::Route(id, item) => {
-                self.order_taps.publish_rejection(id, &item);
+                let floor = OrderId::from(self.connection.order_id_floor());
+                self.order_taps.publish_rejection(id, &item, floor);
                 self.deliver(id, item, sent_to_update_stream);
             }
         }

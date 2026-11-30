@@ -639,6 +639,71 @@ pub(crate) fn wait_for_fill_lookup_cases() -> [WaitLookupCase; 2] {
     ]
 }
 
+/// A `wait_for_fill` whose status stream starts with an unsettled rejection:
+/// a 321 for order 13 before any status, below the connection's order-id
+/// floor, which `OrderTaps` sends as a notice. The wait looks the order up.
+pub(crate) struct WaitUnsettledCase {
+    pub name: &'static str,
+    /// Open-orders then completed-orders replies, after the status stream's.
+    pub replies: Vec<Vec<ResponseMessage>>,
+    pub expected: fn(&Result<crate::orders::OrderOutcome, Error>) -> bool,
+    /// Lookup requests written: open orders, then completed orders unless
+    /// open orders found the order working.
+    pub requests: usize,
+}
+
+/// The 321 that refused a modify to size 0 from a new connection (live
+/// 2026-11-30, Gateway 226), as the status stream carries it.
+pub(crate) fn unsettled_rejection() -> crate::transport::RoutedItem {
+    crate::transport::RoutedItem::Notice(crate::messages::Notice {
+        code: 321,
+        message: "Error validating request.-'v' : cause - The size value cannot be zero:".to_string(),
+        request_id: Some(13),
+        error_time: None,
+        advanced_order_reject_json: String::new(),
+    })
+}
+
+/// How `wait_for_fill` settles an unsettled rejection, shared by the sync and
+/// async tests (#1398).
+pub(crate) fn wait_for_fill_unsettled_cases() -> [WaitUnsettledCase; 3] {
+    use crate::orders::OrderOutcome;
+    [
+        WaitUnsettledCase {
+            name: "working: a refused modify, the wait goes on",
+            replies: vec![vec![
+                proto_response(
+                    IncomingMessages::OpenOrder,
+                    open_order()
+                        .order_id(13)
+                        .client_id(7)
+                        .perm_id(913)
+                        .status(OrderStatusKind::Submitted)
+                        .encode_proto(),
+                ),
+                open_orders_end(),
+            ]],
+            expected: |result| matches!(result, Ok(OrderOutcome::TimedOut(None))),
+            requests: 1,
+        },
+        WaitUnsettledCase {
+            name: "finished: the completed order decides",
+            replies: vec![
+                vec![open_orders_end()],
+                vec![completed(7, 13, 913, OrderStatusKind::Filled, 1000.0), completed_orders_end()],
+            ],
+            expected: |result| matches!(result, Ok(OrderOutcome::Filled(status)) if status.filled == 1000.0),
+            requests: 2,
+        },
+        WaitUnsettledCase {
+            name: "not found: TWS never created it, the rejection stands",
+            replies: vec![vec![open_orders_end()], vec![completed_orders_end()]],
+            expected: |result| matches!(result, Ok(OrderOutcome::Rejected(notice)) if notice.code == 321),
+            requests: 2,
+        },
+    ]
+}
+
 /// Caller-assigned ids for [`linked_orders`]: a parent and two children, not consecutive.
 pub(crate) const LINKED_ORDER_IDS: [i32; 3] = [9400, 9404, 9409];
 

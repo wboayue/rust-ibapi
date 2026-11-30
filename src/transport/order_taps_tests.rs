@@ -83,8 +83,17 @@ fn publish_ignores_other_frames() {
     assert!(receiver.try_recv().is_err());
 }
 
-/// Route an error frame with `code` for `id`, as the dispatcher does.
+/// The order-id floor the tests' connection read at its handshake: ids at
+/// or above it are this connection's own.
+const FLOOR: i32 = 1;
+
+/// Route an error frame with `code` for `id`, as the dispatcher does, on a
+/// connection whose order-id floor is [`FLOOR`].
 fn reject(taps: &Taps, id: i32, code: i32) {
+    reject_with_floor(taps, id, code, FLOOR);
+}
+
+fn reject_with_floor(taps: &Taps, id: i32, code: i32, floor: i32) {
     let payload = crate::transport::routing::DecodedError {
         request_id: id,
         error_code: code,
@@ -95,7 +104,7 @@ fn reject(taps: &Taps, id: i32, code: i32) {
         crate::transport::routing::ErrorDisposition::Route(_, item) => item,
         other => panic!("{id} should route, got {other:?}"),
     };
-    taps.publish_rejection(WireId::classify(id).expect("routable id"), &item);
+    taps.publish_rejection(WireId::classify(id).expect("routable id"), &item, OrderId::from(floor));
 }
 
 fn next_rejection(receiver: &Receiver<RoutedItem>) -> Notice {
@@ -173,6 +182,49 @@ fn only_order_rejections_end_the_stream() {
     assert!(status_stream(&taps, 7).0.try_recv().is_err(), "nothing starts a later stream");
     reject(&taps, 7, 110);
     assert_eq!(next_rejection(&open).code, 110, "a rejection still follows");
+}
+
+fn next_notice(receiver: &Receiver<RoutedItem>) -> Notice {
+    match receiver.try_recv() {
+        Ok(RoutedItem::Notice(notice)) => notice,
+        other => panic!("expected a notice, got {other:?}"),
+    }
+}
+
+/// Below the connection's order-id floor, a rejection with no status may
+/// refuse a modify of an order placed on an earlier connection (321, live
+/// 2026-11-30): it reaches the streams as a notice, which ends none (#1398).
+/// At the floor the order is this connection's own, and the rejection ends
+/// them as before.
+#[test]
+fn rejection_below_the_floor_is_unsettled() {
+    let taps = taps();
+    let (below, _a) = status_stream(&taps, 9);
+    let (at, _b) = status_stream(&taps, 10);
+
+    reject_with_floor(&taps, 9, 321, 10);
+    reject_with_floor(&taps, 10, 321, 10);
+
+    assert_eq!(next_notice(&below).code, 321, "below the floor");
+    assert_eq!(next_notice(&status_stream(&taps, 9).0).code, 321, "a later stream starts with it");
+    assert_eq!(next_rejection(&at).code, 321, "at the floor");
+}
+
+/// An unsettled rejection is not final: the order's next status replaces it,
+/// a later rejection replaces it, and a reconnect drops it.
+#[test]
+fn unsettled_rejection_is_replaced_or_dropped() {
+    let taps = taps();
+    reject_with_floor(&taps, 9, 321, 10);
+    publish(&taps, 9, OrderStatusKind::Submitted);
+    assert_eq!(next_response(&status_stream(&taps, 9).0).order_id(), Some(9), "status replaces it");
+
+    reject_with_floor(&taps, 8, 321, 10);
+    reject_with_floor(&taps, 8, 103, 10);
+    assert_eq!(next_notice(&status_stream(&taps, 8).0).code, 103, "a later rejection replaces it");
+
+    taps.reset();
+    assert!(status_stream(&taps, 8).0.try_recv().is_err(), "a reconnect drops it");
 }
 
 #[test]

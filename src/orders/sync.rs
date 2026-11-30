@@ -831,7 +831,14 @@ impl Client {
     /// 110, a price off the minimum tick), the stream yields that error as
     /// [`Error::Notice`] and ends; a stream opened later starts with it. Other
     /// errors on the order (a refused cancel, or a code `Notice::category`
-    /// leaves at `Error`) do not reach the stream. A 1104 naming the order
+    /// leaves at `Error`) do not reach the stream. An order rejection before
+    /// any status for an order id below the next valid id TWS sent this
+    /// connection at its handshake arrives as a
+    /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem)
+    /// and ends nothing: the order may be one placed on an earlier connection,
+    /// and the rejection a refused modify (live: 321 for a modify to size 0,
+    /// which left the order working). Call [`find_order`](Self::find_order) to
+    /// tell. A 1104 naming the order
     /// (TWS lost its connection to IB and has not created it yet) arrives as
     /// a [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem)
     /// and ends nothing; a stream opened later starts with it, until the
@@ -882,7 +889,9 @@ impl Client {
     /// [`OrderOutcome::Rejected`] with TWS's error when TWS refused the order
     /// with an order rejection
     /// ([`Notice::is_order_rejection`](crate::Notice::is_order_rejection)) and
-    /// no status (e.g. 110, a price off the minimum tick),
+    /// no status (e.g. 110, a price off the minimum tick) for an order id at
+    /// or above this connection's handshake next valid id (below it, see the
+    /// lookup below),
     /// [`OrderOutcome::PendingCreation`] with the 1104 notice when TWS, having
     /// lost its connection to IB, names the order as not created yet, and
     /// [`OrderOutcome::TimedOut`] with the last status seen when time runs
@@ -900,7 +909,12 @@ impl Client {
     /// reads its replies to the end, which can add a round trip to `timeout`.
     /// With client id 0, the open-orders request also binds manual TWS orders
     /// to this client. An order placed by another client, or one in neither
-    /// reply, waits out the timeout.
+    /// reply, waits out the timeout. An order rejection with no status for an
+    /// order id below this connection's handshake next valid id (see
+    /// [`order_status_stream`](Self::order_status_stream)) is looked up the
+    /// same way: an order still working was refused a modify, and the wait
+    /// goes on; one finished ends the wait as above; one in neither reply was
+    /// never created, and the wait returns [`OrderOutcome::Rejected`].
     ///
     /// # Errors
     ///
@@ -943,10 +957,8 @@ impl Client {
         // placed on an earlier connection). Look it up.
         let mut first = statuses.try_next();
         if first.is_none() {
-            if let Some(status) = self.find_finished(order_id, deadline)? {
-                if let Some(outcome) = tracker.observe_completed(status) {
-                    return Ok(outcome);
-                }
+            if let Some(outcome) = tracker.looked_up(self.look_up_for_wait(order_id, deadline)?, None) {
+                return Ok(outcome);
             }
         }
         loop {
@@ -958,6 +970,14 @@ impl Client {
             match item {
                 Some(Ok(SubscriptionItem::Data(status))) => {
                     if let Some(outcome) = tracker.observe(status) {
+                        return Ok(outcome);
+                    }
+                }
+                // An order rejection arrives as a notice only when it is
+                // unsettled: it may have refused a modify of an order this
+                // connection has no status for. Look the order up.
+                Some(Ok(SubscriptionItem::Notice(notice))) if notice.is_order_rejection() => {
+                    if let Some(outcome) = tracker.looked_up(self.look_up_for_wait(order_id, deadline)?, Some(notice)) {
                         return Ok(outcome);
                     }
                 }
@@ -976,11 +996,11 @@ impl Client {
         }
     }
 
-    /// Look up an order this client has no status for: its status from
-    /// completed orders, or `None` when this client's open orders list it
-    /// working (their statuses reach the order's status streams like any
-    /// other) or neither reply does.
-    fn find_finished(&self, order_id: OrderId, deadline: Option<Instant>) -> Result<Option<OrderStatus>, Error> {
+    /// Look up an order this client has no status for, for `wait_for_fill`.
+    /// `None` when a reply was cut short (deadline, closed channel), which
+    /// proves nothing. The statuses open orders list reach the order's status
+    /// streams like any other.
+    fn look_up_for_wait(&self, order_id: OrderId, deadline: Option<Instant>) -> Result<Option<OrderLookup>, Error> {
         // Not `OrderKey::id`: `wait_for_fill` accepts order id 0, which matches
         // no row, so the lookup finds nothing and the wait goes on.
         let key = OrderKey::Id {
@@ -988,10 +1008,8 @@ impl Client {
             order_id,
         };
         match self.look_up_order(key, Duration::ZERO, || deadline.map(lookup_wait)) {
-            Ok(OrderLookup::Finished { status, .. }) => Ok(Some(status)),
-            Ok(_) => Ok(None),
-            // A reply cut short (deadline, closed channel) proves nothing: keep
-            // waiting. `Notice` is defensive: neither reply's decoder opts into
+            Ok(lookup) => Ok(Some(lookup)),
+            // `Notice` is defensive: neither reply's decoder opts into
             // `notice_fails_initial_batch`, so a read does not end on one today.
             Err(Error::Timeout | Error::UnexpectedEndOfStream | Error::Notice(_)) => Ok(None),
             Err(error) => Err(error),
