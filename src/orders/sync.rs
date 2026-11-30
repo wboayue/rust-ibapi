@@ -95,10 +95,20 @@ impl Client {
 
     /// Cancels an active [`crate::orders::Order`] placed by the same API client ID.
     ///
-    /// The confirmation (TWS code 202) arrives as a non-terminal
-    /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem);
-    /// the subscription stays open until dropped, so break once cancellation
-    /// is observed.
+    /// The subscription ends at the cancel's outcome (live: 2026-11-30):
+    ///
+    /// - after the 202 "Order Canceled" [`Notice`](crate::Notice) that follows
+    ///   a `Cancelled` status; [`Notice::cancel_reply`](crate::Notice::cancel_reply)
+    ///   reads it;
+    /// - after a `Filled` status, when a fill overtook the cancel (TWS often
+    ///   sends no notice then, and a 10148 "state: Filled" that does follow is
+    ///   not yielded), an `ApiCancelled` status (an order TWS never
+    ///   acknowledged), or an `Inactive` one (rejected while the cancel was
+    ///   pending);
+    /// - on 10147 or 10148 (refusals) or 161 (inconclusive), as an
+    ///   [`Error::Notice`].
+    ///
+    /// A cancel TWS leaves in `PendingCancel` with no answer keeps it open.
     ///
     /// Sends an immediate cancel with default [`OrderCancel`] fields (no manual cancel
     /// time, operator ID or manual order indicator). To set any of them, use
@@ -108,12 +118,15 @@ impl Client {
     /// * `order_id` - ID of the [`crate::orders::Order`] to cancel.
     ///
     /// # Errors
-    /// [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000 (reserved for request ids).
+    /// [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000 (reserved for request ids);
+    /// [`Error::Validation`] if it is `-1`, whose replies TWS sends under its "no id" value. Nothing
+    /// is sent for either.
     ///
     /// # Examples
     ///
     /// ```no_run
     /// use ibapi::client::blocking::Client;
+    /// use ibapi::orders::CancelOrder;
     /// use ibapi::subscriptions::SubscriptionItem;
     /// use ibapi::{CancelReply, Error};
     ///
@@ -121,21 +134,21 @@ impl Client {
     ///
     /// let order_id = 15;
     /// let subscription = client.cancel_order(order_id).expect("request failed");
+    /// // Ends at the outcome: no break needed.
     /// for item in &subscription {
-    ///     let notice = match item {
-    ///         Ok(SubscriptionItem::Data(status)) => { println!("status: {status:?}"); continue; }
-    ///         Ok(SubscriptionItem::Gap(gap)) => { eprintln!("gap: {gap}"); continue; }
-    ///         Ok(SubscriptionItem::Notice(n)) => n,
-    ///         // 10147, 10148 and 161 end the subscription as an error.
-    ///         Err(Error::Notice(n)) => n,
-    ///         Err(e) => { eprintln!("cancel err: {e:?}"); break; }
-    ///     };
-    ///     match notice.cancel_reply() {
-    ///         Some(CancelReply::Cancelled { .. }) => { println!("cancelled"); break; }
-    ///         // A 161 alone says nothing: let a Cancelled status decide.
-    ///         Some(CancelReply::Inconclusive) => println!("161: wait for a status, or read the order lists"),
-    ///         Some(reply) => { println!("not cancelled: {reply:?}"); break; }
-    ///         None => println!("notice: {notice}"),
+    ///     match item {
+    ///         Ok(SubscriptionItem::Data(CancelOrder::OrderStatus(status))) => println!("status: {}", status.status),
+    ///         Ok(SubscriptionItem::Notice(notice)) => match notice.cancel_reply() {
+    ///             Some(CancelReply::Cancelled { discarded }) => println!("cancelled (discarded: {discarded})"),
+    ///             _ => println!("notice: {notice}"),
+    ///         },
+    ///         Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
+    ///         Err(Error::Notice(notice)) => match notice.cancel_reply() {
+    ///             // A 161 alone says nothing: read the order lists.
+    ///             Some(CancelReply::Inconclusive) => println!("161: read the order lists"),
+    ///             reply => println!("not cancelled: {reply:?}"),
+    ///         },
+    ///         Err(e) => eprintln!("cancel err: {e:?}"),
     ///     }
     /// }
     /// ```
@@ -153,6 +166,8 @@ impl Client {
     ///
     /// # Errors
     /// - [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000 (reserved for request ids).
+    /// - [`Error::Validation`], with nothing sent, if `order_id` is `-1`, whose replies TWS sends under
+    ///   its "no id" value.
     /// - [`Error::Validation`], with nothing sent, for an [`OrderCancel::ext_operator`] TWS would leave unanswered.
     ///
     /// # Examples
@@ -183,7 +198,7 @@ impl Client {
     /// }
     /// ```
     pub fn cancel_order_with(&self, order_id: impl Into<OrderId>, order_cancel: &OrderCancel) -> Result<Subscription<CancelOrder>, Error> {
-        let order_id = order_id.into().checked()?;
+        let order_id = order_id.into().checked_from_caller()?;
         verify::verify_order_cancel(order_cancel)?;
         let request = encoders::encode_cancel_order(order_id.value(), order_cancel)?;
         let subscription = self.send_order(order_id, request)?;
@@ -414,6 +429,25 @@ impl Client {
     /// re-sending it. In the paper probes, an order placed before the 1100 never appeared
     /// in them, and cancelling it drew 10147 (live: 2026-11-26).
     ///
+    /// # Refused modifies
+    ///
+    /// A modify (this call with a working order's id) that TWS refuses leaves the order working
+    /// with its earlier terms. A refusal under the order's id ends this subscription as an
+    /// [`Error::Notice`] (388 for a size below the lot; live: 2026-11-30, Gateway 226). Once this
+    /// connection has seen a status for the order, the refusal does not reach the order's
+    /// [`order_status_stream`](Self::order_status_stream) or
+    /// [`wait_for_fill`](Self::wait_for_fill). Before that (an order placed by an earlier
+    /// connection, with no status since), a refusal can come with no status first (321 on
+    /// Gateway 226). For an id below the next valid id TWS sent this connection at its
+    /// handshake, the stream yields it as a notice and ends nothing, and the wait looks the
+    /// order up and goes on while it is working (#1398).
+    ///
+    /// Some refusals come under request id 0 instead: a fractional quantity (10318 on Gateway 226,
+    /// 10242 for stocks on TWS 223) and a size below a partly filled order's filled quantity (355,
+    /// TWS 223). This subscription then receives nothing and may never end on its own; bound the
+    /// wait (`next_timeout`), and watch [`order_update_stream`](Self::order_update_stream), where the notice
+    /// arrives.
+    ///
     /// # Arguments
     /// * `order_id` - ID for [`crate::orders::Order`]. Get next valid ID using [Client::next_order_id].
     ///   The client's order-ID generator moves past this ID and every ID the order carries
@@ -425,7 +459,7 @@ impl Client {
     ///
     /// # Errors
     /// - [`Error::OrderIdInRequestRange`] if `order_id`, or a `parent_id` or preset attached-order id on `order`, is at or above 1,500,000,000 (reserved for request ids).
-    /// - [`Error::Validation`], with nothing sent, for an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
+    /// - [`Error::Validation`], with nothing sent, for order id 0 (TWS rejects it with 10149), for `-1` here or as a `parent_id` or preset attached-order id (TWS sends its replies under its "no id" value), or an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
     ///
     /// # Examples
     ///
@@ -487,7 +521,7 @@ impl Client {
     ///
     /// # Errors
     /// - [`Error::OrderIdInRequestRange`] if `order_id`, or a `parent_id` or preset attached-order id on `order`, is at or above 1,500,000,000 (reserved for request ids).
-    /// - [`Error::Validation`], with nothing sent, for an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
+    /// - [`Error::Validation`], with nothing sent, for order id 0 (TWS rejects it with 10149), for `-1` here or as a `parent_id` or preset attached-order id (TWS sends its replies under its "no id" value), or an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
     ///
     /// # Examples
     ///
@@ -530,12 +564,68 @@ impl Client {
         self.send_message(request)
     }
 
-    /// Sends a batch of orders, each under the id paired with it, after
-    /// [`verify::prepare_place_orders`] has checked and encoded all of them. A failed send stops
-    /// the loop and returns [`Error::OrdersPartiallySent`] with the ids that may be at TWS.
-    pub(crate) fn submit_orders<'a>(&self, orders: impl IntoIterator<Item = (OrderId, &'a Contract, &'a super::Order)>) -> Result<(), Error> {
-        let orders: Vec<_> = orders.into_iter().collect();
-        let requests = verify::prepare_place_orders(self.id_manager(), self.server_version(), orders.iter().copied())?;
+    /// Submits a batch of orders, each under the id paired with it, in the order given.
+    ///
+    /// Each order is sent exactly as built: `transmit`, `parent_id` and `oca_group` are not
+    /// changed, and [`Order::order_id`](crate::orders::Order::order_id) is ignored in favor of
+    /// the paired id, as in [`submit_order`](Client::submit_order). Use it for orders whose ids
+    /// you assign, such as a parent with children of your own design. TWS holds an order sent
+    /// with `transmit` false until a later order in its chain transmits, so set `transmit` false
+    /// on every order but the last of a chain. Held orders get no status and are absent from
+    /// [`open_orders`](Client::open_orders); they are reachable only by id.
+    ///
+    /// The client's order-id generator moves past every id in the batch, as with `submit_order`.
+    /// An empty batch sends nothing and returns `Ok(())`.
+    ///
+    /// # Errors
+    /// Every order is checked and encoded before the first is sent. Nothing is sent when one of
+    /// these fails, for any order:
+    /// - [`Error::Validation`] for an id repeated within the batch, preset attached-order ids
+    ///   included (TWS would silently apply the later order as a modify of the earlier one), order id 0 (TWS rejects it with 10149), `-1` (its replies can't route back), or
+    ///   an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
+    /// - [`Error::OrderIdInRequestRange`] if an id, or a `parent_id` or preset attached-order id
+    ///   on an order, is at or above 1,500,000,000 (reserved for request ids).
+    /// - [`Error::ServerVersion`] if an order sets a field the connected server doesn't support.
+    ///
+    /// Only a transport error then stops partway. That returns [`Error::OrdersPartiallySent`]:
+    /// its `sent` ids may be at TWS (cancel them by id after reconnecting with the same client
+    /// id), and its `not_sent` ids were never written. If the first send is refused while the
+    /// client reconnects, nothing was sent, and the error is [`Error::Reconnecting`].
+    ///
+    /// # Examples
+    ///
+    /// A parent with two exits, released together by the last one:
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    ///
+    /// # fn main() -> Result<(), ibapi::Error> {
+    /// let client = Client::connect("127.0.0.1:4002", 100)?;
+    /// let contract = Contract::stock("AAPL").build();
+    ///
+    /// let (parent_id, first_id, last_id) = (client.next_order_id(), client.next_order_id(), client.next_order_id());
+    ///
+    /// let mut entry = client.order(&contract).buy(100).limit(150.0).build_order()?;
+    /// entry.transmit = false;
+    /// let mut first_exit = client.order(&contract).sell(50).limit(160.0).parent(parent_id).build_order()?;
+    /// first_exit.transmit = false;
+    /// let last_exit = client.order(&contract).sell(50).limit(170.0).parent(parent_id).build_order()?;
+    ///
+    /// client.submit_orders([
+    ///     (parent_id, &contract, &entry),
+    ///     (first_id, &contract, &first_exit),
+    ///     (last_id, &contract, &last_exit),
+    /// ])?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn submit_orders<'a, I: Into<OrderId>>(&self, orders: impl IntoIterator<Item = (I, &'a Contract, &'a super::Order)>) -> Result<(), Error> {
+        let orders: Vec<_> = orders
+            .into_iter()
+            .map(|(order_id, contract, order)| (order_id.into(), contract, order))
+            .collect();
+        let requests = verify::prepare_place_orders(self.id_manager(), self.server_version(), &orders)?;
         for (i, request) in requests.into_iter().enumerate() {
             if let Err(source) = self.send_message(request) {
                 return Err(Error::orders_partially_sent(
@@ -590,7 +680,7 @@ impl Client {
     /// ```
     pub fn submit_oca_orders(&self, group: impl Into<String>, oca_type: OcaType, orders: Vec<(Contract, super::Order)>) -> Result<Vec<i32>, Error> {
         let orders = verify::number_oca_orders(group.into(), oca_type, orders, || self.next_order_id())?;
-        self.submit_orders(orders.iter().map(|(contract, order)| (OrderId::from(order.order_id), contract, order)))?;
+        self.submit_orders(orders.iter().map(|(contract, order)| (order.order_id, contract, order)))?;
         Ok(orders.iter().map(|(_, order)| order.order_id).collect())
     }
 
@@ -742,7 +832,15 @@ impl Client {
     /// 110, a price off the minimum tick), the stream yields that error as
     /// [`Error::Notice`] and ends; a stream opened later starts with it. Other
     /// errors on the order (a refused cancel, or a code `Notice::category`
-    /// leaves at `Error`) do not reach the stream. A 1104 naming the order
+    /// leaves at `Error`) do not reach the stream. An order rejection before
+    /// any status for an order id below the next valid id TWS sent this
+    /// connection at its handshake arrives as a
+    /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem)
+    /// and ends nothing, even when TWS never created the order: the order may
+    /// be one placed on an earlier connection, and the rejection a refused
+    /// modify (live: 321 for a modify to size 0, which left the order
+    /// working). Call [`find_order`](Self::find_order) to tell;
+    /// [`wait_for_fill`](Self::wait_for_fill) does. A 1104 naming the order
     /// (TWS lost its connection to IB and has not created it yet) arrives as
     /// a [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem)
     /// and ends nothing; a stream opened later starts with it, until the
@@ -756,7 +854,9 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000 (reserved for request ids).
+    /// [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000 (reserved for request ids);
+    /// [`Error::Validation`] if it is `-1`, whose replies TWS sends under its "no id" value. Nothing
+    /// is sent for either.
     ///
     /// # Examples
     ///
@@ -778,7 +878,9 @@ impl Client {
     /// }
     /// ```
     pub fn order_status_stream(&self, order_id: impl Into<OrderId>) -> Result<Subscription<OrderStatus>, Error> {
-        let subscription = self.message_bus.create_order_status_subscription(order_id.into().checked()?)?;
+        let subscription = self
+            .message_bus
+            .create_order_status_subscription(order_id.into().checked_from_caller()?)?;
         Ok(Subscription::new(Arc::clone(&self.message_bus), subscription, self.decoder_context()))
     }
 
@@ -789,7 +891,9 @@ impl Client {
     /// [`OrderOutcome::Rejected`] with TWS's error when TWS refused the order
     /// with an order rejection
     /// ([`Notice::is_order_rejection`](crate::Notice::is_order_rejection)) and
-    /// no status (e.g. 110, a price off the minimum tick),
+    /// no status (e.g. 110, a price off the minimum tick) for an order id at
+    /// or above this connection's handshake next valid id (below it, see the
+    /// lookup below),
     /// [`OrderOutcome::PendingCreation`] with the 1104 notice when TWS, having
     /// lost its connection to IB, names the order as not created yet, and
     /// [`OrderOutcome::TimedOut`] with the last status seen when time runs
@@ -807,10 +911,19 @@ impl Client {
     /// reads its replies to the end, which can add a round trip to `timeout`.
     /// With client id 0, the open-orders request also binds manual TWS orders
     /// to this client. An order placed by another client, or one in neither
-    /// reply, waits out the timeout.
+    /// reply, waits out the timeout. An order rejection with no status for an
+    /// order id below this connection's handshake next valid id (see
+    /// [`order_status_stream`](Self::order_status_stream)) is looked up the
+    /// same way: an order still working was refused a modify, and the wait
+    /// goes on; one finished ends the wait as above; one in neither reply was
+    /// never created, and the wait returns [`OrderOutcome::Rejected`]. A
+    /// lookup cut short (the deadline, a closed channel) leaves the wait to
+    /// its timeout.
     ///
     /// # Errors
     ///
+    /// [`Error::Validation`] if `order_id` is `-1`, whose replies TWS sends under its "no id"
+    /// value, with nothing sent;
     /// [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000
     /// (reserved for request ids), [`Error::Reconnecting`] if the connection is down,
     /// [`Error::ConnectionReset`] if it drops during the wait, [`Error::Shutdown`] if the
@@ -848,10 +961,8 @@ impl Client {
         // placed on an earlier connection). Look it up.
         let mut first = statuses.try_next();
         if first.is_none() {
-            if let Some(status) = self.find_finished(order_id, deadline)? {
-                if let Some(outcome) = tracker.observe_completed(status) {
-                    return Ok(outcome);
-                }
+            if let Some(outcome) = tracker.looked_up(self.look_up_for_wait(order_id, deadline)?, None) {
+                return Ok(outcome);
             }
         }
         loop {
@@ -863,6 +974,14 @@ impl Client {
             match item {
                 Some(Ok(SubscriptionItem::Data(status))) => {
                     if let Some(outcome) = tracker.observe(status) {
+                        return Ok(outcome);
+                    }
+                }
+                // An order rejection arrives as a notice only when it is
+                // unsettled: it may have refused a modify of an order this
+                // connection has no status for. Look the order up.
+                Some(Ok(SubscriptionItem::Notice(notice))) if notice.is_order_rejection() => {
+                    if let Some(outcome) = tracker.looked_up(self.look_up_for_wait(order_id, deadline)?, Some(notice)) {
                         return Ok(outcome);
                     }
                 }
@@ -881,11 +1000,11 @@ impl Client {
         }
     }
 
-    /// Look up an order this client has no status for: its status from
-    /// completed orders, or `None` when this client's open orders list it
-    /// working (their statuses reach the order's status streams like any
-    /// other) or neither reply does.
-    fn find_finished(&self, order_id: OrderId, deadline: Option<Instant>) -> Result<Option<OrderStatus>, Error> {
+    /// Look up an order this client has no status for, for `wait_for_fill`.
+    /// `None` when a reply was cut short (deadline, closed channel), which
+    /// proves nothing. The statuses open orders list reach the order's status
+    /// streams like any other.
+    fn look_up_for_wait(&self, order_id: OrderId, deadline: Option<Instant>) -> Result<Option<OrderLookup>, Error> {
         // Not `OrderKey::id`: `wait_for_fill` accepts order id 0, which matches
         // no row, so the lookup finds nothing and the wait goes on.
         let key = OrderKey::Id {
@@ -893,10 +1012,9 @@ impl Client {
             order_id,
         };
         match self.look_up_order(key, Duration::ZERO, || deadline.map(lookup_wait)) {
-            Ok(OrderLookup::Finished { status, .. }) => Ok(Some(status)),
-            Ok(_) => Ok(None),
-            // A reply cut short (deadline, closed channel) proves nothing: keep
-            // waiting. `Notice` is defensive: neither reply's decoder opts into
+            Ok(lookup) => Ok(Some(lookup)),
+            // A reply cut short proves nothing: keep waiting. `Notice` is
+            // defensive: neither reply's decoder opts into
             // `notice_fails_initial_batch`, so a read does not end on one today.
             Err(Error::Timeout | Error::UnexpectedEndOfStream | Error::Notice(_)) => Ok(None),
             Err(error) => Err(error),
@@ -946,7 +1064,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// [`Error::Validation`] if `order_id` is `0`, with nothing sent;
+    /// [`Error::Validation`] if `order_id` is `0` or `-1`, with nothing sent;
     /// [`Error::OrderIdInRequestRange`] if `order_id` is at or above 1,500,000,000
     /// (reserved for request ids), [`Error::Timeout`] if a reply does not end
     /// in time, [`Error::Reconnecting`] if the send is refused while reconnecting,

@@ -456,6 +456,17 @@ pub(crate) trait StreamDecoder<T> {
         false
     }
 
+    /// Whether a notice bound to this subscription is the last thing TWS sends
+    /// for the request: the stream yields it as a
+    /// [`SubscriptionItem::Notice`] and then ends, as for
+    /// [`ends_request`](Self::ends_request). A notice that
+    /// [`notice_fails_initial_batch`](Self::notice_fails_initial_batch) turns
+    /// into an error ends the stream anyway. Opt in only where wire-verified.
+    /// Default: `false`.
+    fn notice_ends_request(_notice: &Notice) -> bool {
+        false
+    }
+
     /// Returns true if this decoded value is an end marker that closes a batch
     /// on a stream that stays open, such as the `End` after an initial dump.
     /// [`next_batch`](crate::subscriptions::Subscription::next_batch) closes a

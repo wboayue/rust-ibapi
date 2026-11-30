@@ -381,6 +381,7 @@ fn notice_category_partition() {
         (10318, NoticeCategory::Error),                   // 10317's neighbor: drawn by a fractional EUR cash quantity, but not settled as a rejection
         (ORDER_PRESET_TIF_CODE, NoticeCategory::Warning), // 10349: TWS goes on with the order
         (ORDER_PRESET_TIF_CODE + 1, NoticeCategory::Error),
+        (ORDER_HELD_FOR_LOCATE_CODE, NoticeCategory::Warning), // 404: TWS holds the order for a locate and goes on
         (100, NoticeCategory::Error),
         (502, NoticeCategory::Error),
         (10000, NoticeCategory::Error),

@@ -2127,7 +2127,8 @@ Each was verified against a paper account (`docs/wire-facts/orders.md`):
 | 103, 110, 461, 10244, 10311, 10317 | `OrderRejection` | TWS rejected a new order and created none |
 | 104, 105, 10067, 10147, 10148, 10241, 10242 | `OrderChangeRejection` (new) | TWS refused a cancel or modify, and the request changed nothing |
 
-The two sets are public as `ORDER_REJECTION_CODES` and `ORDER_CHANGE_REJECTION_CODES`.
+The two sets are public as `ORDER_REJECTION_CODES` and `ORDER_CHANGE_REJECTION_CODES`. One more
+order code outside the band, 404 (held for a locate), moves to `Warning`; see §69.
 
 `NoticeCategory` is `#[non_exhaustive]`, so a `match` compiles unchanged, but a
 `NoticeCategory::Error` arm no longer sees these codes. `is_error()` is still
@@ -2148,11 +2149,30 @@ A refused cancel or modify that arrives before any status for the order no longe
 `order_status_stream`, so `wait_for_fill` does not report it as `OrderOutcome::Rejected`.
 
 Only an `OrderRejection` does (#1382). An error still classified as `NoticeCategory::Error`,
-such as 161 (not cancellable), 100 (message rate), 10363 (non-ASCII `ext_operator`) or 404 (held
-for a locate), used to end the stream and the wait as `Rejected` when it came before any status;
-it now reaches neither, and the wait ends on the order's status or at its timeout. The
+such as 161 (not cancellable), 100 (message rate) or 10363 (non-ASCII `ext_operator`), used to
+end the stream and the wait as `Rejected` when it came before any status; it now reaches neither, and the wait ends on the order's status or at its timeout. The
 `place_order` subscription still yields it as `Err(Error::Notice)`. Code that relied on the old
 `Rejected` for such a code reads it from that subscription, or from `order_update_stream`.
+
+An `OrderRejection` before any status no longer ends them either when the order id is below the
+next valid id TWS gave the connection at its handshake (#1398). Such an order may have been placed
+on an earlier connection, and the rejection may refuse a modify of it: a modify to size 0 from a
+new connection drew 321 with no status while the order went on working (live 2026-11-30). The
+stream yields it as `SubscriptionItem::Notice` and goes on; `wait_for_fill` looks the order up and
+returns `OrderOutcome::Rejected` only when neither `open_orders` nor `completed_orders` lists it
+(a lookup cut short leaves the wait to its timeout). The stream does not end on such a rejection,
+even when TWS never created the order: a reader of the stream alone calls `find_order`.
+Code that matched `Err(Error::Notice)` on the stream for such an order matches the notice instead:
+
+```rust,ignore
+match item {
+    Err(Error::Notice(notice)) => { /* rejected: TWS created no order */ }
+    Ok(SubscriptionItem::Notice(notice)) if notice.is_order_rejection() => {
+        // may be a refused modify of an older order: settle with find_order
+    }
+    _ => {}
+}
+```
 
 ### 66. `OrderData::order_id` is removed; `completed_orders` returns `Subscription<CompletedOrder>`
 
@@ -2197,3 +2217,82 @@ record on `order.perm_id`.
 
 To read a completed record's status and quantities, use `CompletedOrder::status()`.
 A completed order's `order.total_quantity` is the quantity left unfilled, not the size ordered.
+
+### 67. Order ids 0 and -1 are rejected before sending
+
+`place_order`, `submit_order` and `submit_orders` return
+`Error::Validation(ValidationError::InvalidField { field: "OrderId", .. })` for order id 0 and
+send nothing. In 5.x the send succeeded and TWS answered with notice 10149 "Invalid order id: 0"
+on the order's stream, placing no order (live 2026-11-30).
+
+Order id -1 is refused the same way, by those three (as the order's own, parent or preset
+attached-order id) and by `cancel_order`, `cancel_order_with`, `order_status_stream`,
+`wait_for_fill` and `find_order`. TWS sends its replies for order -1 under -1, its "no id" value on
+error frames, so in 5.x they arrived on `notice_stream` as unbound notices and a
+`cancel_order(-1)` subscription never got an answer. Other negative ids are still sent: TWS
+creates delta-neutral hedge children under them (-2, -3, ...).
+
+Ids from `next_order_id()` follow the next valid id TWS sends, which no capture has shown as 0 or
+below, so the change reaches code that numbers orders itself.
+
+```rust,ignore
+// 5.x: Ok(()), then 10149 arrives as a notice
+client.submit_order(0, &contract, &order)?;
+
+// 6.0: the call fails, nothing is sent
+assert!(matches!(client.submit_order(0, &contract, &order), Err(Error::Validation(_))));
+```
+
+### 68. `cancel_order` ends at the cancel's outcome
+
+The `cancel_order` and `cancel_order_with` subscriptions (sync and async) used to stay open until
+dropped, so a loop over one had to break on its own. It now ends at the cancel's outcome: after
+the 202 notice that follows a `Cancelled` status, or after a `Filled`, `ApiCancelled` or `Inactive`
+status. 10147, 10148 and 161 still end it as an error.
+
+A loop that broke only on notices never ended when a fill overtook the cancel: TWS then sends
+`Filled` and, in 3 of 4 paper Gateway trials, no notice (live 2026-11-30). A loop that breaks on
+the 202 or a terminal status works unchanged. Code that read later statuses from the cancel
+subscription stops at the outcome; use `order_status_stream` or `order_update_stream` for those.
+
+```rust,ignore
+// 5.x: never ends after a Filled with no notice
+for item in &client.cancel_order(order_id, "")? {
+    if let Ok(SubscriptionItem::Notice(n)) = &item {
+        if n.code == 202 { break; }
+    }
+}
+
+// 6.0: ends on its own
+for item in &client.cancel_order(order_id)? {
+    println!("{item:?}");
+}
+```
+
+### 69. 404 "held for a locate" is a warning
+
+Notice 404 "Order held while securities are located." was `NoticeCategory::Error`. It is now
+`NoticeCategory::Warning`, so `Notice::is_warning()` is `true` for it, and the `place_order`
+subscription yields it as `SubscriptionItem::Notice` and stays open instead of ending with
+`Err(Error::Notice)`.
+
+TWS sends 404 for a short sale above the shares it can borrow at once, holds the order for a
+locate, and goes on with it: `Submitted` followed, the order stayed listed and working, and a
+modify and a cancel were accepted (live 2026-11-30, paper TWS 223). The 5.x subscription ended on
+the 404, so a caller lost the order's later frames on that subscription.
+
+```rust,ignore
+// 5.x: the stream ends on the hold
+for item in &client.place_order(order_id, &contract, &order)? {
+    if let Err(Error::Notice(n)) = &item {
+        if n.code == 404 { /* the stream ends here, but the order is working */ }
+    }
+}
+
+// 6.0: the hold is a notice; the order's statuses follow
+for item in &client.place_order(order_id, &contract, &order)? {
+    if let Ok(SubscriptionItem::Notice(n)) = &item {
+        if n.code == 404 { println!("held for a locate"); }
+    }
+}
+```

@@ -9,6 +9,7 @@ use crate::contracts::{Contract, SecurityIdType, SecurityType};
 use crate::contracts::{Currency, Exchange, OptionRight, Symbol};
 use crate::messages::IncomingMessages;
 use crate::orders::builder::{BracketPrices, TrailBy};
+use crate::orders::common::test_tables::{as_batch, assert_batch_requests, linked_orders, LINKED_ORDER_IDS};
 use crate::orders::{OcaType, OrderStatusKind, OrderType, TimeInForce};
 use crate::proto;
 use crate::stubs::MessageBusStub;
@@ -207,34 +208,32 @@ async fn cancel_order() {
 }
 
 #[tokio::test]
-async fn cancel_order_delivers_202_as_non_terminal_notice() {
-    // The cancellation confirmation (202) must arrive as a Notice and leave
-    // the stream open: the OrderStatus frame queued behind it still arrives.
+async fn cancel_order_ends_on_the_202_after_cancelled() {
+    // TWS sends Cancelled, then the 202 (live: 2026-11-30). The 202 arrives as
+    // a Notice, so its reason reaches the caller.
     let order_id = 1;
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
-        proto_error_response(order_id, crate::messages::ORDER_CANCELLED_CODE, "Order Canceled - reason:"),
         proto_response(
             IncomingMessages::OrderStatus,
             order_status().order_id(order_id).status(OrderStatusKind::Cancelled).encode_proto(),
         ),
+        proto_error_response(order_id, crate::messages::ORDER_CANCELLED_CODE, "Order Canceled - reason:"),
     ]));
 
     let client = Client::stubbed(message_bus, server_versions::SIZE_RULES);
     let mut subscription = client.cancel_order(order_id).await.expect("cancel_order failed");
 
     match subscription.next().await {
-        Some(Ok(SubscriptionItem::Notice(notice))) => {
-            assert!(notice.is_cancellation(), "expected cancellation notice, got {notice:?}");
-        }
-        other => panic!("expected non-terminal cancellation Notice, got {other:?}"),
+        Some(Ok(SubscriptionItem::Data(CancelOrder::OrderStatus(status)))) => assert_eq!(status.status, OrderStatusKind::Cancelled),
+        other => panic!("expected the Cancelled status, got {other:?}"),
     }
-
     match subscription.next().await {
-        Some(Ok(SubscriptionItem::Data(CancelOrder::OrderStatus(status)))) => {
-            assert_eq!(status.status, OrderStatusKind::Cancelled);
-        }
-        other => panic!("expected OrderStatus after the 202 notice, got {other:?}"),
+        Some(Ok(SubscriptionItem::Notice(notice))) => assert!(notice.is_cancellation(), "expected the 202, got {notice:?}"),
+        other => panic!("expected the 202 notice, got {other:?}"),
     }
+    // That the stream then ends is asserted through the dispatcher in
+    // `transport::*::tests::cancel_order_subscription_ends_at_the_outcome`:
+    // this stub ends once its responses run out, whatever the rule.
 }
 
 #[tokio::test]
@@ -1246,6 +1245,121 @@ async fn submit_oca_orders_reports_the_orders_sent_when_a_send_fails() {
     );
 }
 
+#[tokio::test]
+async fn submit_orders_sends_each_order_as_given() {
+    let (client, bus) = create_test_client();
+    let orders = linked_orders();
+
+    client.submit_orders(as_batch(&orders)).await.expect("batch sends");
+
+    assert_batch_requests(&bus, &orders, 3);
+    assert_eq!(client.next_order_id(), 9410, "the generator moves past the highest id");
+}
+
+/// Nothing is rewritten: a batch whose last order is held goes out held.
+#[tokio::test]
+async fn submit_orders_leaves_transmit_as_given() {
+    let (client, bus) = create_test_client();
+    let mut orders = linked_orders();
+    orders[2].2.transmit = false;
+
+    client.submit_orders(as_batch(&orders)).await.expect("batch sends");
+
+    assert_batch_requests(&bus, &orders, 3);
+}
+
+#[tokio::test]
+async fn submit_orders_sends_nothing_for_an_empty_batch() {
+    let (client, bus) = create_test_client();
+
+    client.submit_orders(Vec::<(i32, &Contract, &Order)>::new()).await.expect("empty batch");
+
+    assert_eq!(request_message_count(&bus), 0);
+}
+
+/// Each case fails one order's checks; none of the batch goes out, including the orders before it.
+#[tokio::test]
+async fn submit_orders_sends_nothing_when_an_order_fails_its_checks() {
+    let cases = [("repeated id", LINKED_ORDER_IDS[1]), ("id 0", 0), ("request-range id", REQUEST_ID_FLOOR)];
+    for (label, last_id) in cases {
+        let (client, bus) = create_test_client();
+        let mut orders = linked_orders();
+        orders[2].0 = last_id;
+
+        let err = client.submit_orders(as_batch(&orders)).await.expect_err(label);
+
+        let rejected = match &err {
+            Error::Validation(ValidationError::InvalidField { field: "OrderId", value, .. }) => *value == last_id.to_string(),
+            Error::OrderIdInRequestRange { order_id } => *order_id == last_id,
+            _ => false,
+        };
+        assert!(rejected, "{label}: {err:?}");
+        assert!(err.is_unsent(), "{label}");
+        assert_eq!(request_message_count(&bus), 0, "{label}");
+    }
+}
+
+/// A send failing at each position reports every order up to the failed one as possibly at TWS.
+#[tokio::test]
+async fn submit_orders_reports_the_orders_sent_when_a_send_fails() {
+    for sends_before_failure in 0..LINKED_ORDER_IDS.len() {
+        let bus = Arc::new(MessageBusStub::default().with_sends_failing_after(sends_before_failure));
+        let client = Client::stubbed(bus.clone(), server_versions::SIZE_RULES);
+        let orders = linked_orders();
+
+        let err = client.submit_orders(as_batch(&orders)).await.expect_err("send fails");
+
+        let Error::OrdersPartiallySent { sent, not_sent, source } = err else {
+            panic!("{sends_before_failure}: expected OrdersPartiallySent, got {err:?}");
+        };
+        let (expected_sent, expected_not_sent) = LINKED_ORDER_IDS.split_at(sends_before_failure + 1);
+        assert_eq!(sent, expected_sent);
+        assert_eq!(not_sent, expected_not_sent);
+        assert!(matches!(*source, Error::ConnectionReset), "{source:?}");
+        assert_batch_requests(&bus, &orders, sends_before_failure + 1);
+    }
+}
+
+#[tokio::test]
+async fn submit_orders_returns_a_refused_first_send_bare() {
+    let bus = Arc::new(MessageBusStub::default().with_refused_sends());
+    let client = Client::stubbed(bus.clone(), server_versions::SIZE_RULES);
+    let orders = linked_orders();
+
+    let err = client.submit_orders(as_batch(&orders)).await.expect_err("refused");
+
+    assert!(matches!(err, Error::Reconnecting), "{err:?}");
+    assert_eq!(request_message_count(&bus), 0);
+}
+
+#[tokio::test]
+async fn dropping_submit_orders_stops_after_the_write_in_flight() {
+    let bus = Arc::new(MessageBusStub::default().with_stalled_sends());
+    let client = Client::stubbed(bus.clone(), server_versions::SIZE_RULES);
+    let orders = linked_orders();
+
+    let mut submitting = Box::pin(client.submit_orders(as_batch(&orders)));
+    assert!(futures::poll!(&mut submitting).is_pending());
+    drop(submitting);
+
+    assert_batch_requests(&bus, &orders, 1);
+}
+
+#[tokio::test]
+async fn submit_order_rejects_order_id_zero() {
+    let (client, bus) = create_test_client();
+    let contract = Contract::stock("AAPL").build();
+    let order = client.order(&contract).buy(100).limit(50.0).build_order().expect("order should build");
+
+    let result = client.submit_order(0, &contract, &order).await;
+
+    assert!(
+        matches!(result, Err(Error::Validation(ValidationError::InvalidField { field: "OrderId", .. }))),
+        "{result:?}"
+    );
+    assert_eq!(request_message_count(&bus), 0);
+}
+
 /// A single order is not a batch: its send failure comes back as is.
 #[tokio::test]
 async fn submit_order_returns_a_failed_send_unwrapped() {
@@ -1420,6 +1534,41 @@ async fn order_entry_points_reject_request_range_ids() {
     assert_eq!(request_message_count(&message_bus), 0, "nothing reaches the wire");
 }
 
+/// Order id -1 is refused before anything is sent: TWS sends its replies for -1 under the "no id"
+/// value, so the call's subscription would never see them (live 2026-11-30). Other negative ids
+/// pass, since TWS creates hedge children under them.
+#[tokio::test]
+async fn order_entry_points_reject_order_id_minus_one() {
+    let (client, message_bus) = create_test_client();
+    let contract = Contract::stock("AAPL").build();
+    let order = order_builder::market_order(Action::Buy, 100.0);
+    let with_parent = crate::orders::Order {
+        parent_id: -1,
+        ..order.clone()
+    };
+    let rejected = |result: Result<(), Error>, what: &str| {
+        assert!(
+            matches!(&result, Err(Error::Validation(ValidationError::InvalidField { field: "OrderId", .. }))),
+            "{what}: {result:?}"
+        )
+    };
+
+    rejected(client.place_order(-1, &contract, &order).await.map(|_| ()), "place_order");
+    rejected(client.place_order(1, &contract, &with_parent).await.map(|_| ()), "place_order parent_id");
+    rejected(client.submit_order(-1, &contract, &order).await, "submit_order");
+    rejected(client.submit_orders([(-1, &contract, &order)]).await, "submit_orders");
+    rejected(client.cancel_order(-1).await.map(|_| ()), "cancel_order");
+    rejected(
+        client.cancel_order_with(-1, &crate::orders::OrderCancel::default()).await.map(|_| ()),
+        "cancel_order_with",
+    );
+    rejected(client.order_status_stream(-1).await.map(|_| ()), "order_status_stream");
+    rejected(client.wait_for_fill(-1, std::time::Duration::ZERO).await.map(|_| ()), "wait_for_fill");
+    rejected(client.find_order(-1, std::time::Duration::ZERO).await.map(|_| ()), "find_order");
+
+    assert_eq!(request_message_count(&message_bus), 0, "nothing reaches the wire");
+}
+
 /// A server answer in the request range is refused, and does not raise the
 /// local order-id generator into it (#789).
 #[tokio::test]
@@ -1558,6 +1707,27 @@ async fn wait_for_fill_reads_its_lookup() {
     }
 }
 
+/// A rejection the status stream carries as a notice is unsettled: it may
+/// have refused a modify of an order this connection has no status for
+/// (#1398). The wait looks the order up instead of reporting it. The stub
+/// skips `OrderTaps`, so the notice is put on the status stream directly;
+/// the taps and transport tests cover how a 321 becomes that notice.
+#[tokio::test]
+async fn wait_for_fill_settles_an_unsettled_rejection() {
+    use crate::orders::common::test_tables::{unsettled_rejection, wait_for_fill_unsettled_cases};
+
+    for case in wait_for_fill_unsettled_cases() {
+        let message_bus = Arc::new(MessageBusStub::with_items_then_responses(vec![unsettled_rejection()], case.replies));
+        let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES).with_client_id(7);
+
+        let result = client.wait_for_fill(13, std::time::Duration::from_millis(50)).await;
+
+        assert!((case.expected)(&result), "{}: {result:?}", case.name);
+        assert_eq!(request_message_count(&message_bus), case.requests, "{}", case.name);
+        assert_request(&message_bus, 0, &open_orders_request());
+    }
+}
+
 #[tokio::test]
 async fn wait_for_fill_fails_on_connection_reset() {
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![]).with_connection_resets(1));
@@ -1616,7 +1786,7 @@ async fn find_order_rejects_order_id_zero() {
     assert!(
         matches!(
             &result,
-            Err(Error::Validation(crate::builder::ValidationError::InvalidField { field: "order_id", value, .. })) if value == "0"
+            Err(Error::Validation(crate::builder::ValidationError::InvalidField { field: "OrderId", value, .. })) if value == "0"
         ),
         "{result:?}"
     );

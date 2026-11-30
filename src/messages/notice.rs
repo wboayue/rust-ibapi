@@ -77,6 +77,12 @@ pub(crate) const HMDS_QUERY_MESSAGE_CODE: i32 = 165;
 /// request, and goes on with the order, so it is a warning.
 pub(crate) const ORDER_PRESET_TIF_CODE: i32 = 10349;
 
+/// "Order held while securities are located." A short sale above the shares
+/// TWS can borrow at once: TWS holds the order for a locate and goes on with it
+/// (`Submitted` follows), so it is a warning. Live: TWS 223, 2026-11-30
+/// (`docs/wire-facts/orders.md#short-sales-locate-hold-and-not-available-for-short-sale`).
+pub(crate) const ORDER_HELD_FOR_LOCATE_CODE: i32 = 404;
+
 /// "No security definition has been found for the request".
 pub(crate) const NO_SECURITY_DEFINITION_CODE: i32 = 200;
 
@@ -102,10 +108,12 @@ pub const WARNING_CODE_RANGE: std::ops::RangeInclusive<i32> = 2100..=2199;
 /// falls back to the same default, so code 0 never carries a hard error.
 ///
 /// Code 165 ([`HMDS_QUERY_MESSAGE_CODE`]) reports on a query TWS goes on with.
-/// Code 10349 ([`ORDER_PRESET_TIF_CODE`]) reports an order TWS goes on with.
+/// Code 10349 ([`ORDER_PRESET_TIF_CODE`]) and code 404 ([`ORDER_HELD_FOR_LOCATE_CODE`])
+/// report an order TWS goes on with.
 pub(crate) fn is_warning_message(code: i32, message: &str) -> bool {
     code == 0
         || code == ORDER_PRESET_TIF_CODE
+        || code == ORDER_HELD_FOR_LOCATE_CODE
         || WARNING_CODE_RANGE.contains(&code)
         || (code == ORDER_MESSAGE_CODE && message.lines().any(|line| line.trim_start().starts_with("Warning:")))
         || code == HMDS_QUERY_MESSAGE_CODE
@@ -325,8 +333,9 @@ pub(crate) fn log_order_lag(skipped: u64) {
 ///    the ranges: 317 is inside [`ORDER_REJECTION_CODE_RANGE`] and 2188 inside
 ///    [`WARNING_CODE_RANGE`].
 /// 3. [`Warning`](Self::Warning) — [`WARNING_CODE_RANGE`], code 399 with a `Warning:`
-///    line, code 10349 (order TIF set from the order preset), or code 0 (a frame
-///    whose `error_code` field was absent on the wire).
+///    line, code 10349 (order TIF set from the order preset), code 404 (order held
+///    for a locate), or code 0 (a frame whose `error_code` field was absent on the
+///    wire).
 /// 4. [`SystemMessage`](Self::SystemMessage) — [`SYSTEM_MESSAGE_CODES`]: 1100, 1101, 1102,
 ///    1104, 1300.
 /// 5. [`RequestError`](Self::RequestError) — [`REQUEST_ERROR_CODES`]. Ahead of
@@ -366,7 +375,8 @@ pub enum NoticeCategory {
     Cancellation,
     /// Informational warning ([`WARNING_CODE_RANGE`], code 399 with a `Warning:`
     /// line, code 165 "Historical Market Data Service query message", code 10349 "Order
-    /// TIF was set to DAY based on order preset", or code 0 — a code-less frame).
+    /// TIF was set to DAY based on order preset", code 404 "Order held while securities
+    /// are located", or code 0 — a code-less frame).
     Warning,
     /// Connectivity / system status (codes 1100, 1101, 1102, 1104, 1300).
     SystemMessage,
@@ -588,6 +598,8 @@ pub enum CancelReply {
     /// (`orders.md#held-orders-listings-cancel-sequence-other-clients-release`,
     /// `orders.md#161-after-a-discard-and-a-cancel-while-one-is-in-flight`,
     /// `orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels`).
+    /// The `cancel_order` subscription ends on the 202, so it never yields that
+    /// trailing 161; `order_update_stream` does.
     ///
     /// A handler that keeps only the last notice gets this wrong: it takes the
     /// Cancelled status, then the 161 that follows in the same millisecond, and
@@ -658,9 +670,9 @@ impl Notice {
     /// Returns `true` if this is a warning message.
     ///
     /// Warnings are [`WARNING_CODE_RANGE`], code 399 with a `Warning:` line, code
-    /// 10349 (order TIF set from the order preset), and code 0 — a frame whose
-    /// `error_code` field was absent on the wire, which
-    /// IB Gateway sends for informational notices. Same as
+    /// 10349 (order TIF set from the order preset), code 404 (order held for a
+    /// locate), and code 0 — a frame whose `error_code` field was absent on the
+    /// wire, which IB Gateway sends for informational notices. Same as
     /// `category() == NoticeCategory::Warning`.
     pub fn is_warning(&self) -> bool {
         self.category() == NoticeCategory::Warning

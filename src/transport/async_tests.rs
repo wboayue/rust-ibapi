@@ -3060,7 +3060,6 @@ async fn order_status_stream_skips_earlier_non_rejection_errors() {
         (161, "Cancel attempted when order is not in a cancellable state."),
         (100, "Max rate of messages per second has been exceeded."),
         (10363, "Non-ASCII symbol in field PlaceOrderRequest.order.extOperator"),
-        (404, "Order held while securities are located."),
     ];
     for (code, message) in cases {
         let (stream, bus) = make_bus();
@@ -3072,6 +3071,43 @@ async fn order_status_stream_skips_earlier_non_rejection_errors() {
         let item = tokio::time::timeout(TICK, statuses.next_routed()).await;
         assert!(item.is_err(), "{code} started the stream: {item:?}");
     }
+}
+
+/// After a reconnect whose handshake read `nextValidId` 10, a 321 before any
+/// status for order 9 may refuse a modify of an order placed on the earlier
+/// connection (live 2026-11-30): a later status stream starts with it as a
+/// notice. For order 10 it is this connection's own, and ends the stream (#1398).
+#[tokio::test]
+async fn order_status_stream_unsettles_rejections_below_the_floor() {
+    let stream = MemoryStream::default();
+    let connection = AsyncConnection::stubbed(stream.clone(), CLIENT_ID);
+    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+    stream.push_inbound(b"xx".to_vec());
+    for frame in handshake_frames(server_versions::PROTOBUF_REST_MESSAGES_3, "EST", 10) {
+        stream.push_inbound(frame);
+    }
+    for id in [9, 10] {
+        stream.push_inbound(helpers::error_frame(id, 321, "The size value cannot be zero:"));
+    }
+    let bus = Arc::new(AsyncTcpMessageBus::new(connection));
+    let mut notices = bus.connection.notice_broadcaster.subscribe();
+    bus.clone().process_messages().expect("process_messages");
+    tokio::time::timeout(Duration::from_secs(2), notices.recv())
+        .await
+        .expect("no reconnect")
+        .expect("notice stream closed");
+
+    let mut below = bus.create_order_status_subscription(OrderId::from(9)).await.unwrap();
+    let mut at = bus.create_order_status_subscription(OrderId::from(10)).await.unwrap();
+    assert!(
+        matches!(next_routed(&mut below).await, RoutedItem::Notice(n) if n.code == 321),
+        "below the floor: a notice"
+    );
+    let item = next_routed(&mut at).await;
+    assert!(
+        matches!(&item, RoutedItem::Error(Error::Notice(n)) if n.code == 321),
+        "at the floor: {item:?}"
+    );
 }
 
 /// The stream gets a copy: the `place_order` subscription for the same order
@@ -3444,6 +3480,33 @@ async fn pending_orders_notice_does_not_end_order_subscription() {
     }
 }
 
+/// 404 "Order held while securities are located" holds a short sale for a
+/// locate and TWS goes on with the order (live: TWS 223, 2026-11-30), so it
+/// reaches the order's subscription as a notice and leaves it open: a later
+/// frame on the order still arrives.
+#[tokio::test]
+async fn locate_hold_does_not_end_order_subscription() {
+    use crate::messages::ORDER_HELD_FOR_LOCATE_CODE;
+
+    let (stream, bus, mut subscription) = make_order_subscription(OrderId::from(57)).await;
+
+    stream.push_inbound(error_frame(57, ORDER_HELD_FOR_LOCATE_CODE, "Order held while securities are located."));
+    // A stand-in later frame, not a recorded sequence (TWS sent `Submitted`):
+    // it shows the subscription is still open after the 404.
+    stream.push_inbound(error_frame(57, 201, "Order rejected - reason:"));
+    bus.read_and_route_message().await.unwrap();
+    bus.read_and_route_message().await.unwrap();
+
+    match next_item(&mut subscription).await {
+        Some(Ok(SubscriptionItem::Notice(notice))) => assert_eq!(notice.code, ORDER_HELD_FOR_LOCATE_CODE),
+        other => panic!("expected the 404 notice, got {other:?}"),
+    }
+    match next_item(&mut subscription).await {
+        Some(Err(Error::Notice(notice))) => assert_eq!(notice.code, 201),
+        other => panic!("expected the later 201, got {other:?}"),
+    }
+}
+
 // ---- 2151: positions info not available yet (#1323) ----
 
 const POSITIONS_UNAVAILABLE_MSG: &str = "Positions info is not available yet.";
@@ -3498,4 +3561,43 @@ async fn positions_unavailable_ends_only_pending_positions() {
     assert!(try_next_routed(&mut open_orders).await.is_none(), "2151 reached open orders");
     let notice = tokio::time::timeout(TICK, notice_stream.next()).await.unwrap().unwrap().expect_notice();
     assert_eq!(notice.code, POSITIONS_UNAVAILABLE_CODE);
+}
+
+// ---- cancel_order ends at the cancel's outcome ----
+
+/// Each cancel sequence TWS sends, through the production dispatcher: the
+/// subscription yields its frames up to the outcome, then ends, or stays open
+/// while the cancel is unanswered.
+#[tokio::test]
+async fn cancel_order_subscription_ends_at_the_outcome() {
+    use crate::common::test_utils::cancel_outcomes::{cancel_frame_bytes, cancel_outcome_cases, is_frame};
+    use crate::orders::CancelOrder;
+
+    for case in cancel_outcome_cases() {
+        let label = case.label;
+        let (stream, bus) = make_bus();
+        let order_id = OrderId::from(7);
+        let internal = bus.send_order_request(order_id, vec![]).await.unwrap();
+        let mut sub: Subscription<CancelOrder> =
+            Subscription::new_from_internal(internal, bus.clone(), None, Some(order_id.value()), DecoderContext::default());
+
+        for frame in &case.frames {
+            stream.push_inbound(cancel_frame_bytes(CLIENT_ID, order_id.value(), frame));
+            bus.read_and_route_message().await.unwrap();
+        }
+        for i in 0..case.yielded {
+            match next_item(&mut sub).await {
+                Some(Ok(item)) if i + 1 < case.yielded || is_frame(&item, &case.last) => {}
+                other => panic!("{label}: item {i}: got {other:?}"),
+            }
+        }
+        if case.ends {
+            assert!(next_item(&mut sub).await.is_none(), "{label}: expected the stream to end");
+        } else {
+            assert!(
+                tokio::time::timeout(TICK, sub.next()).await.is_err(),
+                "{label}: expected the stream to stay open"
+            );
+        }
+    }
 }

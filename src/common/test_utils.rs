@@ -769,6 +769,93 @@ pub mod spec_evidence {
     }
 }
 
+/// The frame sequences TWS sends on an order's id after a cancel, live
+/// 2026-11-30 (`docs/wire-facts/orders.md#a-fill-overtakes-a-cancel`), shared
+/// by the sync and async dispatcher tests of the `cancel_order` subscription.
+pub mod cancel_outcomes {
+    use crate::messages::{CANCEL_REFUSED_STATE_CODE, ORDER_CANCELLED_CODE};
+    use crate::orders::{CancelOrder, OrderStatusKind};
+    use crate::subscriptions::SubscriptionItem;
+
+    /// One frame on the cancelled order's id.
+    #[derive(Clone, Debug)]
+    pub enum CancelFrame {
+        Status(OrderStatusKind),
+        Notice(i32),
+    }
+
+    /// A sequence and what the subscription does with it: it yields the first
+    /// `yielded` frames, the last of them `last`, then ends (`ends`) or stays open.
+    pub struct CancelOutcomeCase {
+        pub label: &'static str,
+        pub frames: Vec<CancelFrame>,
+        pub yielded: usize,
+        pub last: CancelFrame,
+        pub ends: bool,
+    }
+
+    pub fn cancel_outcome_cases() -> Vec<CancelOutcomeCase> {
+        use CancelFrame::{Notice, Status};
+        use OrderStatusKind::*;
+        let case = |label, frames, yielded, last, ends| CancelOutcomeCase {
+            label,
+            frames,
+            yielded,
+            last,
+            ends,
+        };
+        vec![
+            case(
+                "cancelled, then 202",
+                vec![Status(Cancelled), Notice(ORDER_CANCELLED_CODE)],
+                2,
+                Notice(ORDER_CANCELLED_CODE),
+                true,
+            ),
+            case(
+                "fill overtakes, no notice",
+                vec![Status(PendingCancel), Status(Filled), Status(Filled)],
+                2,
+                Status(Filled),
+                true,
+            ),
+            case(
+                "fill overtakes, then 10148",
+                vec![Status(PreSubmitted), Status(Filled), Notice(CANCEL_REFUSED_STATE_CODE)],
+                2,
+                Status(Filled),
+                true,
+            ),
+            case("never acknowledged", vec![Status(ApiCancelled)], 1, Status(ApiCancelled), true),
+            case(
+                "rejected while cancelling",
+                vec![Status(PendingCancel), Status(Inactive), Notice(201)],
+                2,
+                Status(Inactive),
+                true,
+            ),
+            case("pending cancel stays open", vec![Status(PendingCancel)], 1, Status(PendingCancel), false),
+        ]
+    }
+
+    /// The wire bytes of `frame` on `order_id`.
+    pub fn cancel_frame_bytes(client_id: i32, order_id: i32, frame: &CancelFrame) -> Vec<u8> {
+        match frame {
+            CancelFrame::Status(status) => super::helpers::order_status_frame(client_id, order_id, status.clone()),
+            CancelFrame::Notice(code) => super::helpers::error_frame(order_id, *code, "notice"),
+        }
+    }
+
+    /// Whether `item` is the subscription's rendering of `frame`.
+    pub fn is_frame(item: &SubscriptionItem<CancelOrder>, frame: &CancelFrame) -> bool {
+        match (item, frame) {
+            (SubscriptionItem::Data(CancelOrder::OrderStatus(status)), CancelFrame::Status(kind)) => status.status == *kind,
+            (SubscriptionItem::Notice(notice), CancelFrame::Notice(code)) => notice.code == *code,
+            _ => false,
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "test_utils_tests.rs"]
 mod tests;

@@ -123,7 +123,7 @@ STK LSE, VOD OPT ICEEU Dec 2026 100 C, Z FUT 202612):
 | Option computation `optPrice` | currency | `0.07875` | `0.0525` |
 | Option computation `undPrice` | currency | `4.4875` | `1.0293` |
 | `calculateOptionPrice` underlying price | currency | `4.49` gives `0.0767`; `449` treats the option as deep in the money | not tried |
-| `minTick` | currency (ZC's quarter-cent tick is `0.0025`) | `0.0025` / `0.00125` | `0.000001` / `0.0025` |
+| `minTick` | currency for ZC (its quarter-cent tick is `0.0025`); sub-unit (pence) for the VOD stock, per the 2026-11-30 14:06 run below | `0.0025` / `0.00125` | `0.000001` / `0.0025` |
 
 - Price × multiplier / magnifier gives the notional value: ZC `449` × `5000` / `100` =
   $22,450. Z on ICEEU quotes index points (`10524`) with magnifier `100` and multiplier `1000`,
@@ -133,9 +133,66 @@ STK LSE, VOD OPT ICEEU Dec 2026 100 C, Z FUT 202612):
   returned bars. A delayed market-data request accepted it with strike `4.5`.
 - IB's documentation says the magnifier is not used for futures-option strikes from TWS 972.
   That holds only for the strike in contract details.
-- **Not probed:** orders and executions (no orders placed), HKD and JPY products with a
-  magnifier above 1 (none found), real-time market data (no CME or LSE subscription; values
-  are delayed-frozen).
+- **Not probed:** orders and executions for products other than VOD on LSE (see below), HKD and
+  JPY products with a magnifier above 1 (none found), real-time market data (no CME or LSE
+  subscription; values are delayed-frozen).
+
+*Live 2026-11-30 12:44 UTC (Monday; LSE open), paper TWS, server 223; VOD on LSE in GBP
+(conid 140148322): contract details, market rules, a delayed quote, a resting BUY 1 LMT 52.4, then
+BUY 1 and SELL 1 at market.*
+
+- `priceMagnifier` 100, `minTick` `1e-06`, market rules 1918 (six exchanges) and 3060, time zone
+  `GB-Eire`. Rule 1918 bands run from `0` (`1e-06`) through `50` (`0.02`), `100` (`0.05`), `200`
+  (`0.1`) and `500` (`0.2`).
+- Delayed quote: bid 104.8, ask 104.9, last 105.175. The limit 52.4 was accepted and echoed as
+  52.4 (`PreSubmitted`).
+- BUY 1 at market: `Bought 1 @ 105.2` on `LSE`, status `Filled` with average price 105.2. The
+  SELL filled `Sold 1 @ 105.15`, average 105.15, `Execution.time` `20261130 12:45:00 GB-Eire`.
+- So order limit prices, execution prices and average fill prices were in the same units as the
+  quote, about 105: the wire applied no magnifier, and these are the units the table above calls
+  sub-unit. `minTick` is the smallest increment of the rule's table, not the tick at the current
+  price.
+- The unit of the rule's edges and increments is pence; the 14:06 run below settles it (this run
+  could not: at about 105 both readings give 0.05 pence). Open conflict: the Diageo prices recorded
+  in #1342 sit on a grid that only the pounds reading gives, and no run has explained it.
+- **Not probed:** an LSE order with a price off the rule's grid (the 14:06 run below sent one); other
+  LSE stocks.
+
+*Live 2026-11-30 14:06-14:08 UTC (Monday; LSE open, US stocks pre-market), paper TWS, server 223; two
+overlapping runs with raw captures: contract details, market rules, and delayed quotes for five LSE
+instruments, VOD limit orders, and CSPX and VUSA market round trips.*
+
+| Instrument    | Currency | `priceMagnifier` | Rule at the quote    | Bid, ask         |
+| ------------- | -------- | ---------------- | -------------------- | ---------------- |
+| VOD (LSE)     | GBP      | 100              | 1918, band 100: 0.05 | 104.80, 104.90   |
+| ISF (LSEETF)  | GBP      | 100              | 1919, band 500: 0.1  | 1047.6, 1048.2   |
+| VUSA (LSEETF) | GBP      | 1                | 753, band 0: 0.0025  | 106.485, 106.505 |
+| CSPX (LSEETF) | USD      | 1                | 983, band 25: 0.01   | 790.86, 790.97   |
+| IWDA (LSEETF) | USD      | 1                | 983, band 25: 0.01   | 139.74, 139.77   |
+
+- **Unit**: for a GBP stock with `priceMagnifier` 100 (VOD, ISF), every price on the wire was in
+  pence: the rule's edges and increments, `minTick`, quotes, limit prices, and fill prices. With
+  magnifier 1, prices were in the contract currency: VUSA in pounds, CSPX and IWDA in dollars.
+- **Grid**: VOD bid 104.8 and ask 104.9 are multiples of 0.05, the increment of band 100 in rule
+  1918. ISF bid 1047.6 and ask 1048.2 are multiples of 0.1, the increment of band 500 in rule 1919.
+  `minTick` is the smallest increment of the rule: `1e-06` for VOD and ISF (pence), `0.0025` for
+  VUSA, `0.0005` for CSPX and IWDA.
+- **Cross-check**: the VOD ADR (NASDAQ, USD) quoted 13.62 / 13.65 and GBP.USD 1.30311. At an assumed
+  10 ordinary shares per ADR, the ADR mid 13.635 USD is 104.6 pence per share. The LSE quote read
+  104.8 / 104.9. Pounds would read 1.05.
+- **Limit prices**: VOD BUY 1 LMT 1.05 drew `PreSubmitted` with limit 1.05 (+310 ms),
+  `PendingCancel` twice (+389 and +472 ms), `Cancelled` (+479 ms), and 202 "Order Canceled -
+  reason:Order limit price is too far from market (probably because of currency units misuse)". TWS
+  read 1.05 as 1.05 pence and cancelled the order itself. BUY 1 LMT 52.4 drew `PreSubmitted` with
+  52.4 echoed and stayed listed `PreSubmitted` at 4 s; the caller's cancel drew `Cancelled` and 202
+  with an empty reason. BUY 1 LMT 52.43 drew 110 "The price does not conform to the minimum price
+  variation for this contract." 2.3 ms after the place, with no other frame, and the cancel drew
+  10147. 52.43 is off the 0.02 increment of band 50 in rule 1918, a pence grid.
+- **Fills**: CSPX BUY 1 at market filled at 790.91 and SELL 1 at 790.68 (USD). VUSA filled at 106.57
+  and 106.55 (GBP). `Execution.time` for the CSPX fills read `20261130 15:07:57 MET`. VOD,
+  CSPX, and VUSA positions were 0 before and after.
+- **Not probed:** an order on ISF or IWDA; a GBP common stock with magnifier 1; HKD and JPY products
+  with a magnifier above 1 (none found).
 
 ### Option chain `exchange` is a futures-options filter
 
