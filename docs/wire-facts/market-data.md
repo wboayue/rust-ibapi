@@ -42,7 +42,8 @@ for 30 s on AAPL Dec 2026 350 call and put, Nov 27 350 call and Dec 500 call, an
 - Delayed data (type 3): `DelayedBidOption` (80), `DelayedAskOption` (81), `DelayedLastOption`
   (82) and `DelayedModelOption` (83), 172 frames in all. Bid, ask and last arrived 6 to 12 times
   per contract in 30 s, the model 1 to 4 times. No real-time computation tick (10 to 13) came.
-- Real-time data (type 1) on the AAPL options and the ES option: 354, and no computation tick.
+- Real-time data (type 1) on the AAPL options and the ES option: error 354 (not subscribed), and no
+  computation tick.
 - A field TWS has not computed is sent as a value, never left out: `-1` for implied volatility
   and the option price, `-2` for delta, gamma, vega and theta. Every frame carried all eleven
   fields. 20 of the 158 bid, ask and last frames carried `-1` and `-2` for implied volatility
@@ -55,7 +56,8 @@ for 30 s on AAPL Dec 2026 350 call and put, Nov 27 350 call and Dec 500 call, an
   computed for a greek.
 - `tick_attribute` was `0` (return based) on every frame. `underlying_price` was always set.
 - **Not probed:** real-time computations (no option data permission); snapshots during US
-  hours; index options.
+  hours; index options. Whether a real greek of exactly `-2` (theta near `-1.9` was seen) is
+  sent as `-2` and so read as not computed.
 
 ### TickEFP is never sent
 
@@ -628,7 +630,9 @@ instead of TRADES" on crypto, "Expected what to show is TRADES ..." on others. W
 
 *Live 2026-11-25 01:38-05:00 UTC (SEHK and HKFE trading, lunch 04:00-05:00 UTC), paper TWS,
 server 223; `realtime_bars` (5-second TRADES bars, all trading hours) on 700 (SEHK) and the HSI
-December future (HKFE), both with real-time permission.*
+December future (HKFE), both with real-time permission. The run fell inside the
+[TWS stall](protocol.md#a-tws-stall-leaves-historical-contract-detail-and-completed-order-requests-unanswered),
+during which market data kept working; re-probe on a healthy session before relying on it.*
 
 - During the session TWS sent a bar every 5 seconds, 5 to 6 s after the bar's start, including
   bars with volume 0 at the last price (700 at 03:58:00, 03:58:15; HSI at 03:59:50, 03:59:55).
@@ -639,7 +643,7 @@ December future (HKFE), both with real-time permission.*
   per bar before it.
 - **Not probed:** the SEHK closing auction (08:00-08:10 UTC); RTH-only realtime bars;
   keep-up-to-date historical bars across the same break (historical requests went unanswered
-  from 00:55 UTC that night, with no error, while market data kept working).
+  from 00:55 UTC that night in the stall above).
 
 ### EUR.USD depth rows are fixed positions
 
@@ -650,8 +654,8 @@ Reported downstream the same day: a 3-minute recording with 10 rows.*
   46,775.
 - An update replaces the price and size of the row at `position`: 2,052 of the updates changed
   the row's price, so a row is a slot, not a price level.
-- Every insert after the first dump landed above every row present on its side, that is at the
-  end of the side (73 here, all 1,322 downstream).
+- Every insert after the first dump landed at a `position` past every row present on its side,
+  that is at the end of the side (73 here, all 1,322 downstream).
 - Deletes target the last row and arrive with price 0 and size 0 (124 of 124). Here 64 removed
   the side's last row and 60 repeated a delete of a row already gone, at the same position.
   Downstream, 1,292 removed the last row, 17 a lower row and 18 an absent one.

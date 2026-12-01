@@ -283,12 +283,11 @@ pub struct Reroute {
 
 /// How a [`MarketDepth`] / [`MarketDepthL2`] row changes the book.
 ///
-/// On EUR.USD depth from IDEALPRO, rows behaved as fixed slots rather than a list that shifts:
-/// TWS inserted rows only at the end of a side, re-priced rows in place with `Update`, and almost
-/// always deleted the last row (17 of 1,327 deletes in a downstream recording hit a lower row). In
-/// that recording, shifting the rows after `position` on an insert or delete left a side unsorted
-/// after 31,049 operations, against 3,775 transient states for fixed slots. Other instruments and
-/// SMART depth were not probed (live: 2026-11-25, server 223;
+/// On EUR.USD depth from IDEALPRO, treat `position` as a fixed slot: `Insert` and `Update` set
+/// the row at `position`, and `Delete` clears it. TWS inserted rows only past the end of a side,
+/// re-priced rows in place with `Update`, and deleted the last row; a longer downstream
+/// recording showed a few deletes of a lower row, where a model that shifts rows went unsorted.
+/// Other instruments and SMART depth were not probed (live: 2026-11-25, server 223;
 /// `docs/wire-facts/market-data.md#eurusd-depth-rows-are-fixed-positions`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DepthOperation {

@@ -165,14 +165,14 @@ that kept the API socket up (#1300, #1315, #1323).*
 | Position, AAPL and MSFT stock           | `NASDAQ`                                                                                                           | empty                      |
 | Position, SPY                           | `ARCA`                                                                                                             | empty                      |
 | Position, ES future and futures options | `CME`                                                                                                              | empty                      |
-| Execution (129 of the day's)            | the executing venue: `IEX`, `IBKRATS`, `ARCA` for AAPL stock; `MX2`, `BOX`, `PHLX`, `ISE`, `EDGX` for AAPL options | empty                      |
+| Execution (129 of the day's)            | the executing venue: `IEX`, `IBKRATS`, `ARCA` for AAPL stock; `MX2`, `BOX`, `PHLX`, `ISE`, `EDGX` for AAPL options; `SMART` for an exercise | empty                      |
 | OpenOrder echo                          | the exchange the order was sent with: `SMART` for AAPL, VOD and 7203; `SEHK`, `HKFE` when sent there               | as sent                    |
 
 - A position names a listing exchange, not where the position traded: AAPL options came back
   with `AMEX` whatever venue filled them, stocks with their primary listing in `exchange` and an
   empty `primaryExchange`. Match a position to an order or execution by `conId`, not by
   exchange.
-- An execution's `contract.exchange` equalled `execution.exchange` (the venue that filled) in all
+- An execution's `contract.exchange` equaled `execution.exchange` (the venue that filled) in all
   129. The pair from an exercise of an AAPL 2026-11-27 340 call (the option sold at 0, 100 AAPL
   bought at 340) reported `SMART` in both.
 - 2026-11-25 (US RTH): AAPL echoes for orders sent to SMART and IEX carried that exchange and an
