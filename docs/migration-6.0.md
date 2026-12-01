@@ -2544,7 +2544,8 @@ SEHK. The default is now empty, which leaves the currency to TWS
 
 The builders are unchanged: `Contract::stock`, `Contract::call`/`put`, `Contract::option`,
 `Contract::futures`, `Contract::continuous_futures`, `Contract::crypto` and `Contract::spread`
-still default to USD, and `Contract::forex` and `Contract::index` set the currency themselves.
+still default to USD, `Contract::forex` sets the currency from its pair, and `Contract::index`
+sends none unless `in_currency` sets one.
 
 What changes for a struct literal that leaves `currency` unset:
 
