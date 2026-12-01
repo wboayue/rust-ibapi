@@ -53,7 +53,7 @@ fn validation_error_display() {
                 end: time::macros::datetime!(2026-04-08 0:00 UTC),
                 reason: "end must be after start",
             },
-            "Invalid range [2026-04-15 0:00:00.0 +00:00:00, 2026-04-08 0:00:00.0 +00:00:00): end must be after start",
+            "Invalid range [2026-04-15T00:00:00Z, 2026-04-08T00:00:00Z): end must be after start",
         ),
     ];
     for (err, expected) in cases {

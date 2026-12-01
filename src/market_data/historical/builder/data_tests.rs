@@ -290,13 +290,12 @@ mod sync_tests {
         let (client, _bus) = create_blocking_test_client_with_version(server_versions::SIZE_RULES);
         let contract = Contract::stock("AAPL").build();
 
-        let result = client
-            .historical_data(&contract, BarSize::Hour)
-            .between(datetime!(2026-04-15 0:00 UTC), datetime!(2026-04-08 0:00 UTC))
-            .fetch();
+        let (start, end) = (datetime!(2026-04-15 0:00 UTC), datetime!(2026-04-08 0:00 UTC));
+
+        let result = client.historical_data(&contract, BarSize::Hour).between(start, end).fetch();
 
         assert!(
-            matches!(result, Err(Error::Validation(ValidationError::InvalidRange { .. }))),
+            matches!(result, Err(Error::Validation(ValidationError::InvalidRange { start: s, end: e, .. })) if s == start && e == end),
             "expected InvalidRange, got: {result:?}"
         );
     }

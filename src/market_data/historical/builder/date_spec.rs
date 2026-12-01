@@ -149,12 +149,7 @@ mod sealed {
         fn resolve(&self, contract: &Contract) -> Result<Resolved, Error> {
             let Between { start, end } = *self;
             if end <= start {
-                return Err(ValidationError::InvalidRange {
-                    start,
-                    end,
-                    reason: "end must be after start",
-                }
-                .into());
+                return Err(ValidationError::reversed_range(start, end).into());
             }
             let (end_date, duration) = if contract.security_type == Some(SecurityType::ContinuousFuture) {
                 continuous_future_range(start, end, OffsetDateTime::now_utc())?

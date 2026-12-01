@@ -443,8 +443,8 @@ let spx = index.build();
 
 ## Error Handling
 
-The API validates inputs and returns errors for invalid data. A bad value a caller can
-correct at runtime (a strike, a date) is an `ibapi::builder::ValidationError`, wrapped in
+The API validates inputs and returns errors for invalid data. A data value that fails a check
+(a strike, a date) is an `ibapi::builder::ValidationError`, wrapped in
 `Error::Validation` when a `build()` returns it. A missing required field (an option strike,
 a spread's legs) is caught at compile time where a typed builder can, and is
 `Error::InvalidArgument` where it can't (`ContractBuilder` without a symbol):

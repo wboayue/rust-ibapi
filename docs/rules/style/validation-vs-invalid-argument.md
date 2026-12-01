@@ -8,7 +8,7 @@ triggers:
   - adding a check on a field of a caller-built Order, Contract or request
   - about to write Error::InvalidArgument(format!(..))
 symbols: [Error::Validation, Error::InvalidArgument, ValidationError, ibapi::builder]
-related: [builder-enum-coverage, param-budget]
+related: [builder-enum-coverage, param-budget, id-partition]
 precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428"]
 ---
 
@@ -18,9 +18,11 @@ to fix it:
 - **A data value fails a check on its value.** Data is what the request is about: a quantity,
   price or strike, an expiry, a date or a date range (`between` with `end <= start`), a symbol,
   an id, a field of a caller-built `Order` or `Contract`, text parsed into a request parameter.
-  That is a typed `ibapi::builder::ValidationError` variant: returned bare from a
-  constructor or `FromStr` (`Result<Self, ValidationError>`), wrapped as `Error::Validation` by
-  anything returning `ibapi::Error`.
+  An id check that has its own `Error` variant keeps it (`OrderIdInRequestRange`, see
+  [id partition](../wire/id-partition.md)). Otherwise it is a typed
+  `ibapi::builder::ValidationError` variant: returned bare from a constructor or `FromStr`
+  (`Result<Self, ValidationError>`), wrapped as `Error::Validation` by anything returning
+  `ibapi::Error`.
 - **The request's shape or the client's configuration is wrong**: a missing or conflicting call
   the type can't track, a call that no value makes valid for this request (`.ending()` on a
   continuous future, `AdjustedLast` with an end date), or a tuning knob (`buffer_limit(0)`,

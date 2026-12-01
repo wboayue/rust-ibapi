@@ -53,8 +53,8 @@ pub enum Error {
         feature: String,
     },
 
-    /// The call itself is wrong, a caller bug no one recovers from at runtime:
-    /// a builder missing a required field (`ContractBuilder` without a symbol,
+    /// The request's shape or the client's configuration is wrong, which no
+    /// other value fixes: a builder missing a required field (`ContractBuilder` without a symbol,
     /// `OrderBuilder::order_type(..)` without the price that type needs), a call
     /// no value makes valid (`historical_data(..).ending()` on a continuous
     /// future), a bad `ClientBuilder` setting, `buffer_limit(0)`. Fix the code;
@@ -62,21 +62,23 @@ pub enum Error {
     /// call in its type (`OrderBuilder`, `Contract::spread`, `historical_data`),
     /// a missing or conflicting one is a compile error instead.
     ///
-    /// A bad *value* a caller may correct at runtime is [`Error::Validation`].
+    /// A data value that fails a check on its value is [`Error::Validation`].
     #[error("InvalidArgument: {0}")]
     InvalidArgument(String),
 
-    /// A runtime value was rejected before anything was sent: data a caller may
-    /// correct, such as a quantity or price, a strike, a date parsed from user or
-    /// file input, a date range (`between` with an end not after its start), or a
-    /// field on a caller-built `Order` / `OrderCancel`
-    /// (`ext_operator`). Returned by the order builders' `submit`, by `place_order`,
-    /// `submit_order`, `cancel_order_with` and `global_cancel_with`, by option
-    /// `build()` and `ContractBuilder::build()` for a bad strike or expiry, and by
-    /// `?` on a [`ValidationError`]. Match its variants instead of parsing a message.
+    /// A data value failed a check on its value before anything was sent, such
+    /// as a quantity or price, a strike, a date parsed from user or file input,
+    /// a date range (`between` with an end not after its start), or a field on a
+    /// caller-built `Order` / `OrderCancel` (`ext_operator`). Returned by the
+    /// order builders' `submit`, by `place_order`, `submit_order`,
+    /// `cancel_order_with` and `global_cancel_with`, by option `build()` and
+    /// `ContractBuilder::build()` for a bad strike or expiry, by the
+    /// `historical_data(..).between(..)` and `historical_ticks(..).between(..)`
+    /// terminals for a bad range, and by `?` on a [`ValidationError`]. Match its
+    /// variants instead of parsing a message.
     ///
-    /// A caller bug (wrong call, missing required builder field) is
-    /// [`Error::InvalidArgument`].
+    /// A wrong request shape or setting (wrong call, missing required builder
+    /// field) is [`Error::InvalidArgument`].
     #[error("validation error: {0}")]
     Validation(#[from] ValidationError),
 
@@ -510,7 +512,7 @@ impl Error {
     /// | Variant | Raised by |
     /// |---|---|
     /// | [`Validation`](Error::Validation) | a value check: an order builder's inputs, an `ext_operator` TWS would reject, a reversed date range |
-    /// | [`InvalidArgument`](Error::InvalidArgument) | a caller-bug check before the write |
+    /// | [`InvalidArgument`](Error::InvalidArgument) | a request-shape or setting check before the write |
     /// | [`OrderIdInRequestRange`](Error::OrderIdInRequestRange) | an order id at or above the request-id range |
     /// | [`ServerVersion`](Error::ServerVersion) | an order field the connected server does not support |
     /// | [`AlreadySubscribed`](Error::AlreadySubscribed) | a second order update stream (not an order call), which writes nothing |

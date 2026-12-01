@@ -77,12 +77,7 @@ impl<T: PagedTick> TickPages<T> {
     pub(crate) fn new(start: Option<OffsetDateTime>, end: OffsetDateTime, limit: Option<usize>) -> Result<Self, TicksBetweenError<T>> {
         if let Some(start) = start.filter(|&start| end <= start) {
             return Err(TicksBetweenError {
-                error: ValidationError::InvalidRange {
-                    start,
-                    end,
-                    reason: "end must be after start",
-                }
-                .into(),
+                error: ValidationError::reversed_range(start, end).into(),
                 ticks: Vec::new(),
                 from: None,
             });
