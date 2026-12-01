@@ -60,8 +60,9 @@ Positions, PnL and account updates by model. End-marker behavior for account str
 
 ### A positions request during an internet outage gets 2151, then nothing
 
-*Live 2026-11-25 and 2026-11-26 around 12:00 UTC (off-hours, US pre-market), paper TWS, server
-223; internet outages of 15 s to 20 min that kept the API socket up (#1300, #1315, #1323).*
+*Live 2026-11-25 around 12:00 UTC (US pre-market) and 2026-11-26 around 12:00 UTC (US
+Thanksgiving holiday, FX open), paper TWS, server 223; internet outages of 15 s to 20 min
+that kept the API socket up (#1300, #1315, #1323).*
 
 - `reqPositions` sent after the 1100 drew one 2151 with request id -1, then no `Position` and no
   `PositionEnd`. Nothing more came in 323 s, 1554 s and 348 s, and none came after the restore:
@@ -106,4 +107,18 @@ Positions, PnL and account updates by model. End-marker behavior for account str
 - During the cut a `pnl` stream was silent for 21.0 s (B), 140.0 s (C), 388.0 s (D), and 1190.0 s
   (F, after one frame 50 s into the cut), then resumed with the first item N+2.4, +17.0, +23.9,
   and +34.8 s after the internet returned. N is the return of the internet.
+- Earlier runs (*live 2026-11-25, US pre-market, and 2026-11-26, US Thanksgiving holiday with FX
+  open; paper TWS, server 223; Wi-Fi off for 15 s, 2 min, 6 min and 20 min, router uplink unplugged
+  for 2 min; #1315*): PnL resumed on the same subscription with no action, and pushed twice during
+  the 6-minute outage. At restore one client's stream carried one value far off (unrealized -63,090
+  between values near -86,000); a `reqPnL` sent at restore first answered all zeros.
+- 2026-11-26: at the restore every PnL stream, old or new, carried one item with all values zero,
+  then normal values within 1 s (2 of 2 runs). The 2026-11-30 runs above saw it on 2 of 8 resumed
+  streams:
+
+  ```text
+  12:34:01.191 [pnl/raw] data n=1 last=daily=Some(0.0) unrealized=Some(0.0) realized=Some(0.0)
+  12:34:02.192 [pnl/raw] data n=1 last=daily=Some(16966.52181) unrealized=Some(-21835.02651958752) realized=Some(-227.25718285)
+  ```
+
 - **Not probed:** what makes TWS send the zero frame; a 1101; `pnl_single`.
