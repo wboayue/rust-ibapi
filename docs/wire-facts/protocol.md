@@ -79,8 +79,18 @@ the cancel; types whose code is verified here now skip it, so the reply no longe
   was written after a 10182 in the 2026-11-30 runs, so their reply is not observed; see
   [Keep-up-to-date bars after an internet
   cut](market-data.md#keep-up-to-date-bars-after-an-internet-cut).
-- **Not probed:** 354 and 10168 on market data during RTH; the cancel reply after 10197; market depth 354
-  on a stock.
+- **During US hours** (*live 2026-12-01 10:07-10:10 ET, paper Gateway, server 226; raw request
+  and cancel from a temporary test*): 354 on market data (SAP IBIS, 700 SEHK, VOD LSE, 7203
+  TSEJ; stream and snapshot) → cancel 300 "Can't find EId" 70-250 ms later. 354 on market depth
+  for stocks (IBM ARCA, SAP IBIS, 700 SEHK) → cancel 310 "Can't find the subscribed market
+  depth". Both match the table above.
+  - ES, IBM and MSFT streamed on this account, so none drew 354 or 10168. With
+    the delayed type, SEHK, LSE and ASX streamed delayed quotes, while SAP and 7203 still drew
+    354; 7203 then drew 10197 "No market data during competing live session" 2.5 s after the
+    300.
+  - Depth for AAPL on NASDAQ and IBM on NYSE: no frame and no error in 4 s, then the cancel
+    drew 310. TWS dropped the request without an error. On SMART, AAPL and IBM drew 10092.
+- **Not probed:** 10168 (no contract drew it); the cancel reply after 10197.
 
 ### Cancel after a rejected keepUpToDate historical request
 
@@ -218,6 +228,8 @@ connectivity flaps; #1209 (`FARM_CODES`, `Notice::data_farm` in `src/messages/no
   available upon demand.cashfarm`, about 2.5 min after the cashfarm quote was cancelled. It
   arrived as two identical frames (both in the raw capture, so TWS sends it twice).
   `Notice::data_farm` parsed every notice above to the right kind, status and name.
+- Gateway 226, 2026-12-01 RTH: `2108 Market data farm connection is inactive but should be
+  available upon demand.usopt` (four times in one log), the same `.` form.
 - **Not probed:** 2107 (HMDS inactive): `ushmds` stayed up through 30 min idle after one
   head-timestamp request. Farms other than those named above.
 - Later: non-OK codes on TWS are settled in

@@ -55,8 +55,31 @@ Contract details and option chains. Format: [README](README.md).
 - So TWS normalizes tag 4 to the last trading day: a contract sent as a month comes back as a
   date, and the open-order echo carries no time or zone. `Expiry` therefore doesn't promise the
   variant round-trips.
-- **Not probed:** positions and portfolio (the account held no FUT/OPT), executions (need a
-  fill), and live TWS.
+- **Positions and executions** (*live 2026-12-01 10:00-10:15 ET RTH, paper Gateway, server
+  226*): tag 4 is the date alone there too. Positions: ES and NQ (flat) `20261218`, SPY OPT
+  `20261204`. Executions: 18 ES/NQ fills `20261218`, one SPY OPT fill `20261204`.
+- **Not probed:** portfolio (`account_updates`), and live TWS.
+
+### `settlementMethod` values
+
+*Live 2026-12-01 10:12 ET RTH, paper Gateway, server 226; #1045.*
+
+- `contract_details`: `"Cash"` for ES and VIX futures and an SPX option; `"Physical Delivery"`
+  for GC and ZN futures, an SPY option and ES futures options; `""` for AAPL stock.
+- C#'s comment and the proto's ("Physical" and "Cash") are wrong about the physical value.
+- **Not probed:** bonds, forex, CFDs, and non-US products.
+
+### Fund fields 42 and 43 are omitted
+
+*Live 2026-12-01 10:11 ET RTH, paper Gateway, server 226; #1071.*
+
+- `contract_details` for four US mutual funds on FUNDSERV (VFIAX, FXAIX, PIMIX, AGTHX) and two
+  stocks (AAPL, SPY): no frame carried `fundDistributionPolicyIndicator` (42) or
+  `fundAssetType` (43); `protoc --decode_raw` of each frame. No literal `"None"`, which C#
+  would show (`values[0]`).
+- The other fund fields were present (name, family, loads, fees, minimums, blue-sky lists);
+  `fundType` was `"Bond"` for PIMIX and empty for the rest.
+- **Not probed:** non-US funds (UCITS) and ETFs, where 42 and 43 may be set.
 
 ### Bond contract details on a paper account
 

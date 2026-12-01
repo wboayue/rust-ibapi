@@ -109,6 +109,11 @@ Placement, echoes, status, executions and completed orders. Format: [README](REA
   `aux_price = 0.0` too.
 - PEG BEST on SMART with `not_held` → 10297 "Not Held attribute is invalid for this order".
 - **Caveat:** weekend PreSubmitted is not validation at the open.
+- *Live 2026-12-01 10:04 ET RTH, paper Gateway, server 226; #1399:* AAPL BUY 1 LMT 1.00 on
+  IBKRATS, `not_held` false, no 10311 this time: OpenOrder and OrderStatus `Inactive` (+214 ms),
+  then 201 "Order rejected - reason:IBKRATS order must be a not-held" (+285 ms). So the October
+  silent `Inactive` now ends in a 201. A cancel 3 s later drew 10148 "cannot be cancelled,
+  state: Cancelled" alone, with no `Inactive` echo and no 202.
 
 ### VOL order volatility is percent
 
@@ -154,6 +159,24 @@ Placement, echoes, status, executions and completed orders. Format: [README](REA
   on `SMART`; #1275:* a combo buy sent while a single-leg sell of one of its legs was still
   working → OrderStatus `Inactive`, then 201 "Order rejected - reason:Cannot have open orders
   on both sides of the same US Option contract."
+
+- *Live 2026-12-01 10:12 ET RTH, paper Gateway, server 226; #1243.* Stock combo `QQQ,SPY`
+  sent with legs QQQ (320227571) Buy, then SPY (756733) Sell, `NonGuaranteed`, BUY 1 LMT,
+  per-leg prices in `orderComboLegs`:
+  - First leg priced only (1.0, none) → 321 "The combo details for leg '1' are invalid. ...
+    m_code=10056 m_msg=All leg prices are needed when specifying per-leg prices."
+  - Second leg priced only (none, 2000.0), combo limit -1000 → `PreSubmitted`; the echo
+    carried no `perLegPrice` on either leg. TWS dropped the one price without an error.
+  - Both legs priced with a combo limit → 321 "Cannot specify combo price when using per-leg
+    prices."
+  - Both priced (1.0, 2000.0), no combo limit → accepted, and the echo listed the legs as SPY
+    then QQQ: conid order, not the order sent. Each leg kept its own `perLegPrice` (SPY 2000,
+    QQQ 1). Absent on no leg, so an unpriced leg in a priced order was never observed.
+  - That order **filled at once**: the echo's `lmtPrice` was 0, and buying the spread
+    (QQQ − SPY ≈ −72.9) at 0 is marketable. SPY sold at 735.91 against its 2000 leg price,
+    QQQ bought at 663.01 against 1.0. On paper, the per-leg prices did not hold back the
+    fill.
+  - **Not probed:** option combos; whether a live account enforces per-leg prices.
 
 ### Combo (BAG) executions and commissions
 
@@ -713,6 +736,17 @@ One run with `executions()` 4 s after each fill; 20 runs with 40 `executions()` 
 - **Not probed:** a captured live report inside a reply, before its end marker; a later
   corrected report, which would reach only `executions` requests.
 
+### `optExerciseOrLapseType` is `-1` on an ordinary fill
+
+*Live 2026-12-01 10:15 ET RTH, paper Gateway, server 226; #1175.*
+
+- `executions` for the day: 25 leg and single-contract Execution frames (ES 16, NQ 2, F 2,
+  QQQ 2, SPY stock 2, an SPY option buy 1), decoded with `protoc --decode_raw`. Every frame carried tag 21 as varint
+  `18446744073709551615`, an `int32` -1. TWS sends -1; it does not omit the field.
+  `Execution::option_exercise_type` reads it as `OptionExerciseType::None`.
+- Exercises carry 1: [`exercise_options` replies](#exercise_options-replies).
+- **Not probed:** a lapse, and an assignment.
+
 ### `Execution.time` rendering
 
 *Live 2026-11-11 overnight (02:17Z to 03:09Z), paper Gateway, server 226; #1225.*
@@ -900,6 +934,17 @@ with `override_natural_action`.*
   exchange closed.
 - **Not probed:** whether the cancel completes at the Sunday 18:00 ET CME open or reverts at the
   daily reset, as the hyphen wedge did.
+
+- **IB Gateway** (*live 2026-12-01 10:02-10:11 ET RTH, paper Gateway, server 226; #1210;
+  SPY 20261204 704 call, 2 held, `cargo run --example async_options_exercise`, then the sync
+  example*): 10349, OpenOrder (BUY LMT 0, quantity 1), OrderStatus `PreSubmitted`, then nothing
+  else, waiting 140 s (async) and 7 min (sync). No execution; the option position stayed at 2. A
+  new connection's `all_open_orders` did not list the exercise, and the next connect drew 2133
+  "Warning: 1 order(s) were excluded because they represent option exercise instructions". The
+  exercise was still pending at the gateway, not lost. Unlike the paper TWS 223 runs above,
+  paper Gateway does not exercise in real time.
+  - **Not probed:** when (or whether) the pending exercise runs: at the close, overnight, or
+    never.
 
 ### `nextValidId` can repeat an exercise's order id after a disconnect
 
@@ -1911,6 +1956,24 @@ for 12 s.*
   `Filled`, which ended the `cancel_order` subscription.
 - So a cancel that a fill overtakes may draw no reply after `Filled`, on Gateway as on TWS. The
   `cancel_order` subscription ends on `Filled` for that reason.
+
+### `conditions_include_overnight` and `include_overnight` on a conditional order
+
+*Live 2026-12-01 10:11 ET RTH, paper Gateway, server 226; #1045.* AAPL BUY 1 LMT 1.00 on
+SMART, one price condition (AAPL last above 1000).
+
+- `conditions_include_overnight` with `include_overnight` → 10371 "Condition 'Include
+  Overnight' is not supported for this instrument or is not enabled for this account." No
+  order was created (the cancel drew 10147).
+- `conditions_include_overnight` without `include_overnight` → the same 10371. So TWS checks the
+  flag alone; it does not wait for `include_overnight`.
+- `include_overnight` with the condition → OpenOrder and OrderStatus `Inactive`, then 201
+  "Order rejected - reason:Conditional orders not supported for this combination of exchange
+  and security type." The echo carried `includeOvernight` true.
+- Controls: the conditional order with neither flag → `PreSubmitted`; `include_overnight`
+  without a condition → `Submitted`, echoed `true` in `open_orders`. Both cancelled with 202.
+- **Not probed:** an instrument or account where 10371 does not fire, so whether TWS echoes
+  `conditionsIncludeOvernight`, is still open.
 
 ### `outside_rth` draws 2109 where TWS ignores it
 

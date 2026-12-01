@@ -719,7 +719,8 @@ pub struct ContractDetails {
     pub last_trade_time: String,
     /// Stock type.
     pub stock_type: String,
-    /// How the product settles on expiry: "Physical" or "Cash". Empty when TWS omits it.
+    /// How the product settles on expiry: `"Cash"` or `"Physical Delivery"`. Empty for a stock
+    /// and when TWS omits it (live: 2026-12-01, server 226; `docs/wire-facts/contracts.md`).
     pub settlement_method: String,
     /// The nine-character bond CUSIP. For Bonds only. Receiving CUSIPs requires a CUSIP market data subscription.
     pub cusip: String,
