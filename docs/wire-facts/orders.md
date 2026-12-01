@@ -943,8 +943,13 @@ with `override_natural_action`.*
   "Warning: 1 order(s) were excluded because they represent option exercise instructions". The
   exercise was still pending at the gateway, not lost. Unlike the paper TWS 223 runs above,
   paper Gateway does not exercise in real time.
+  - **Cancel** (*13:55 ET, same session*): both exercises were still `PreSubmitted`, unexercised,
+    3 h 45 min after they were sent. `cancel_order` from the client that placed them (client id
+    100) drew OrderStatus `Cancelled` (filled 0, remaining 1), then 202 "Order Canceled -
+    reason:", for each. A second cancel of the same id drew 10148 "cannot be cancelled, state:
+    Cancelled." The option position stayed at 2 until a separate sell closed it.
   - **Not probed:** when (or whether) the pending exercise runs: at the close, overnight, or
-    never.
+    never; a cancel from another client id.
 
 ### `nextValidId` can repeat an exercise's order id after a disconnect
 
