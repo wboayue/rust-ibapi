@@ -61,7 +61,8 @@ Positions, PnL and account updates by model. End-marker behavior for account str
 ### A positions request during an internet outage gets 2151, then nothing
 
 *Live 2026-11-25 around 12:00 UTC (US pre-market) and 2026-11-26 around 12:00 UTC (US
-Thanksgiving holiday, FX open), paper TWS, server 223; internet outages of 15 s to 20 min that kept the API socket up (#1300, #1315, #1323).*
+Thanksgiving holiday, FX open), paper TWS, server 223; internet outages of 15 s to 20 min
+that kept the API socket up (#1300, #1315, #1323).*
 
 - `reqPositions` sent after the 1100 drew one 2151 with request id -1, then no `Position` and no
   `PositionEnd`. Nothing more came in 323 s, 1554 s and 348 s, and none came after the restore:
