@@ -430,10 +430,13 @@ pub struct Order {
     ///   <br/>Value = The upper price    
     pub smart_combo_routing_params: Vec<TagValue>,
     /// List of Per-leg price following the same sequence combo legs are added. The combo price must be left unspecified when using per-leg prices.
+    /// Price every leg: TWS rejects a first leg priced alone with 321, and drops the prices
+    /// without an error when the first leg has none (live: 2026-12-01, server 226).
     ///
     /// On an order TWS sends back (any open-order or completed-order message, including those
     /// on a `place_order` stream), one entry per combo leg of the order's contract, `price:
-    /// None` for a leg TWS sent without one; empty for a non-combo contract.
+    /// None` for a leg TWS sent without one; empty for a non-combo contract. The entries follow
+    /// the echoed contract's legs, which TWS may list in another order than the one sent.
     pub order_combo_legs: Vec<OrderComboLeg>,
     /// For internal use only. Use the default value XYZ.
     pub order_misc_options: Vec<TagValue>,
@@ -555,6 +558,8 @@ pub struct Order {
     pub conditions_cancel_order: bool,
     /// Indicates whether or not conditions will also be valid during the OVERNIGHT trading session.
     /// Takes effect with [`include_overnight`](Self::include_overnight). Requires server version 226.
+    /// A paper account drew 10371 for it on a US stock, with or without `include_overnight`
+    /// (live: 2026-12-01, server 226; `docs/wire-facts/orders.md`).
     pub conditions_include_overnight: bool,
     /// Define the Soft Dollar Tier used for the order. Only provided for registered professional advisors and hedge and mutual funds.
     pub soft_dollar_tier: SoftDollarTier,

@@ -27,8 +27,11 @@ Positions, PnL and account updates by model. End-marker behavior for account str
   was an explicit `0.0`. Each frame came after a 2150 notice.
 - No frame carried `f64::MAX`. The C# decoder substitutes `double.MaxValue` for a missing
   field (`HasUnrealizedPnL` false), so the sentinel C# callers see is the client's, not TWS's.
-- **Not probed:** an open (non-flat) position, and RTH updates. Which figures TWS omits for a
-  held position is unknown.
+- **Held positions** (*live 2026-12-01 10:00 ET RTH, paper Gateway, server 226*): `pnl_single`
+  on AAPL (100 shares, 11 frames in 12 s) and F (1 share, 1 frame) carried tags 1, 2, 3, 4, 6
+  and no tag 5: `realizedPnL` is left out when nothing was realized that day. Daily, unrealized
+  and value were all present and finite; no `f64::MAX`.
+- **Not probed:** a held position with a realized gain or loss the same day.
 
 ### `ledgerAndNLV = true` selects the ledger keys; a TWS setting decides the `$LEDGER-` prefix
 

@@ -13,7 +13,22 @@ Generic ticks, option computations, tick types and historical bars. Format: [REA
   1–4 per 20–60s). Nothing outside RTH.
 - `614` → accepted, but no tick 98/99 in 60s SPY / 45s QQQ during RTH, no error.
 - `623` → nothing in RTH (expected: frozen value, after close).
-- **Not probed:** 623 → tick 97 after close with Frozen; 614 over a longer window (#946).
+- `614` over 20 min (*live 2026-12-01 10:10-10:30 ET RTH, paper Gateway, server 226*; SPY,
+  QQQ, IWM, GLD, TLT, 614 alone): no tick 98 or 99, no error, while ~17,500 other ticks arrived.
+  TWS accepts 614 and sends nothing for it, at least in the first hour after the open.
+- **Not probed:** 623 → tick 97 after close with Frozen; 614 near the close or with Frozen
+  data (#946).
+
+### Generic ticks 760 and 787 on server 226
+
+*Live 2026-12-01 10:16 ET RTH, paper Gateway, server 226; #1156.*
+
+- `760` (combo implied bid/ask, server 227) → 321 "Incorrect generic tick list of 760. Legal
+  ones for (BAG) are: ..." on a `QQQ,SPY` BAG, and the same with "(STK)" on AAPL. TWS rejects
+  it; it does not ignore it. The BAG without generic ticks streamed (bid, ask, sizes, high,
+  low, close, volume).
+- `787` (odd lot) on AAPL streamed odd-lot bid, ask, sizes and exchanges.
+- **Not probed:** 760 on server 227 or later (ticks 112/113); 787 below server 225.
 
 ### Option computation volatility is a fraction
 
