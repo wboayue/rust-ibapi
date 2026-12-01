@@ -30,6 +30,8 @@ pub mod r#async;
 
 pub(crate) mod order_taps;
 pub(crate) mod rate_limiter;
+#[cfg(any(feature = "sync", feature = "async"))]
+pub(crate) mod route_table;
 
 // Internal channel envelope shared across sync/async transports.
 #[cfg(any(feature = "sync", feature = "async"))]

@@ -606,7 +606,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         // A signal can be processed arbitrarily long after the drop that sent
         // it — including after a newer subscription registered under the same
         // key — so removal is gated on the registration holding the signal's
-        // lease, and that lease being dead. See `SenderHash::release` and
+        // lease, and that lease being dead. See `RouteTable::release` and
         // `AsyncInternalSubscription::send_cleanup_signal`.
         task::spawn(async move {
             let mut receiver = cleanup_receiver;
@@ -615,11 +615,13 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
                 drop(cleanup_gate.lock().await);
                 match signal {
                     CleanupSignal::Request(request_id, lease) => {
-                        requests.release(request_id, &lease, "request");
+                        let removed = requests.release(request_id, &lease);
+                        debug!("cleanup request channel {request_id}: removed={removed}");
                         requested_executions.prune_dead();
                     }
                     CleanupSignal::Order(order_id, lease) => {
-                        orders.release(order_id, &lease, "order");
+                        let removed = orders.release(order_id, &lease);
+                        debug!("cleanup order channel {order_id}: removed={removed}");
                         executions.prune_dead();
                     }
                     CleanupSignal::Shared(ticket) => {
