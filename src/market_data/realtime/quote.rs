@@ -43,9 +43,9 @@ pub struct Quote {
     pub low: Option<f64>,
     /// Previous session's closing price.
     pub close: Option<f64>,
-    /// Size at the bid. `None` while TWS reports no bid.
+    /// Size at the bid. A no-quote bid tick sets it to `None`; a later size tick sets it again.
     pub bid_size: Option<f64>,
-    /// Size at the ask. `None` while TWS reports no ask.
+    /// Size at the ask. A no-quote ask tick sets it to `None`; a later size tick sets it again.
     pub ask_size: Option<f64>,
     /// Size of the last trade. `None` while TWS reports no last price.
     pub last_size: Option<f64>,

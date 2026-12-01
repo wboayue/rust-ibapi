@@ -89,7 +89,8 @@ of `"0"`:
 - **Not probed:** `pre_open` during a real-time pre-open or halt (no such data on this account;
   delayed ticks carry no attributes); empty sides in tick-by-tick bid/ask or last (no real-time
   data on an illiquid contract); real-time equity and option quotes in US hours (this account has
-  no real-time US equity or option data; US markets were closed on the 2026-11-26 run).
+  no real-time US equity or option data; US markets were closed on the 2026-11-26 run); a
+  size-only tick for a side after its no-quote price tick.
 
 ### Option computation ticks during US hours
 

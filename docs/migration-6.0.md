@@ -2598,4 +2598,4 @@ let bid = quote.bid; // None while TWS reports no bid
 
 The compiler catches none of this. Code that read the placeholder from `Quote` to detect an empty
 side sees `None` instead. The `TickPrice` and `TickPriceSize` ticks still carry the placeholder;
-`QuoteSide::new(price, size)` applies the same rule to them.
+`QuoteSide::new(tick.price, tick.size)` applies the same rule to a `TickPriceSize`.

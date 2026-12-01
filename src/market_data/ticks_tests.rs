@@ -43,7 +43,7 @@ fn tick_midpoint_default_is_zero_at_epoch() {
 }
 
 #[test]
-fn quote_side_rejects_placeholder() {
+fn quote_side_classifies_placeholder() {
     let cases = [
         ("quote", 1.09, 2e6, Some(QuoteSide { price: 1.09, size: 2e6 })),
         ("negative combo price", -71.0, 1.0, Some(QuoteSide { price: -71.0, size: 1.0 })),
