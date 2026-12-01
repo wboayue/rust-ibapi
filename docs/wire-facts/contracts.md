@@ -340,10 +340,23 @@ in GBP (conid 3310674, `priceMagnifier` 100, rule 1918 on LSE), BUY 1 limit orde
   0.01, CTXR 0.0001, 7203 0.1, DGE and VOD 0.000001 (pounds), 700 and 5 0.001, ES 0.25, ZC 0.0025, CL
   0.01, NG 0.001, GC 0.1, and 718 ES options 0.05. It is not the increment at the contract's
   price.
-- Which rule `minTick` follows when a contract's rules have different first bands is open: on
-  2026-12-01 (paper Gateway, server 226) every contract checked with more than one rule had the
-  same first band in each (DGE, VOD, SHEL: 0.000001; SAP, BMW: 0.0001; 7203: 0.1 in both 1460
-  and 3407).
+- When a contract's rules have different first bands, `minTick` is the first band of the rule
+  for the exchange in the request, which the reply echoes as `contract.exchange`. Live 2026-12-01
+  02:15 ET (US closed), paper IB Gateway, server 226, the same conid queried on each exchange:
+
+  | Contract | Rules (first band) | Query exchange: `minTick` |
+  | --- | --- | --- |
+  | SNDL 2026-12-18 2 C (conid 935148169) | 32 (0.01) on SMART, NASDAQOM, NASDAQBX, IBUSOPT; 110 (0.05) on the other 18 | SMART, NASDAQOM, NASDAQBX: 0.01; CBOE, AMEX, ISE: 0.05 |
+  | WOLF stock (conid 817815740) | 557 (0.0001) on 26 venues including SMART; 26 (0.01) on TXSE | SMART, NASDAQ, ARCA: 0.0001; TXSE: 0.01 |
+
+  - Not the majority venue's rule: SNDL with SMART reports 0.01 though 18 of its 22 venues use
+    rule 110. A scan of about 50 contracts found differing first bands only on low-priced US
+    stocks (WOLF: TXSE) and on low-priced option classes (SNDL, BKKT, OCGN, CTXR, ACB: rule 110),
+    and in each SMART carried the finer rule. Stocks elsewhere, CFDs, crypto, forex and liquid
+    option classes had equal first bands (DGE, VOD, SHEL: 0.000001; SAP, BMW: 0.0001; 7203: 0.1
+    in both 1460 and 3407).
+  - **Not probed:** a contract whose SMART rule is coarser than another venue's (none found);
+    futures and futures options listed on more than one exchange.
 
 | Rule                | Contracts                             | Bands (low edge: increment)              |
 | ------------------- | ------------------------------------- | ---------------------------------------- |
