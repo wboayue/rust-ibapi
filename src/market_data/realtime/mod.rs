@@ -282,6 +282,13 @@ pub struct Reroute {
 }
 
 /// How a [`MarketDepth`] / [`MarketDepthL2`] row changes the book.
+///
+/// On EUR.USD depth from IDEALPRO, treat `position` as a fixed slot: `Insert` and `Update` set
+/// the row at `position`, and `Delete` clears it. TWS inserted rows only past the end of a side,
+/// re-priced rows in place with `Update`, and deleted the last row; a longer downstream
+/// recording showed a few deletes of a lower row, where a model that shifts rows went unsorted.
+/// Other instruments and SMART depth were not probed (live: 2026-11-25, server 223;
+/// `docs/wire-facts/market-data.md#eurusd-depth-rows-are-fixed-positions`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DepthOperation {
     /// Insert a new row at `position`. Wire code `0`. Also the value when TWS omits the field.
@@ -289,7 +296,7 @@ pub enum DepthOperation {
     Insert,
     /// Update the row at `position`. Wire code `1`.
     Update,
-    /// Delete the row at `position`. Wire code `2`.
+    /// Delete the row at `position`. On EUR.USD depth TWS sent price and size 0. Wire code `2`.
     Delete,
     /// Operation code not modeled by this version of the API.
     Unknown(i32),
