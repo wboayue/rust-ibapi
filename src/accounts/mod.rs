@@ -384,7 +384,8 @@ pub struct AccountValue {
 pub struct AccountPortfolioValue {
     /// Contract for the position
     pub contract: Contract,
-    /// Number of shares held
+    /// Number of shares held. `0` after a close: TWS keeps resending a closed position at
+    /// zero, so filter on `position != 0` for open positions (live: 2026-12-01).
     pub position: f64,
     /// Current market price of the contract
     pub market_price: f64,

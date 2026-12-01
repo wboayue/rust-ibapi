@@ -13,8 +13,8 @@ Positions, PnL and account updates by model. End-marker behavior for account str
 - PnLSingle on the flat position also sent `"0"`.
 - `pnl_single` for a never-held conid sends no frame at all (held ones get a 2150 notice
   first).
-- **Not probed:** PortfolioValue (forex is not in the portfolio; needs STK in RTH). Probed
-  later: see [a closed position stays in the account updates](#a-closed-position-stays-in-the-account-updates-as-a-zero-row).
+- **Not probed:** PortfolioValue (forex is not in the portfolio; needs STK in RTH). A position
+  close was probed later: see [a closed position stays in the account updates](#a-closed-position-stays-in-the-account-updates-as-a-zero-row).
 
 ### Unset PnL figures are omitted, not `f64::MAX`
 
@@ -175,20 +175,22 @@ three runs; #1312.*
 
 ### A closed position stays in the account updates as a zero row
 
-*Live 2026-12-01 14:58-15:04 UTC RTH, paper IB Gateway, server 226, single account, async.*
+*Live 2026-12-01 14:58-15:04 UTC RTH, paper IB Gateway, server 226, single account, async;
+#1415.*
 
 - `reqAccountUpdates` live, then a 1-share F market buy: 1 s after the fill, one
   `PortfolioValue` with `position = 1`. A market sell 62 s later: 1 s after its fill, one
   `PortfolioValue` with `position = 0`, `marketValue = 0`, `averageCost = 0`,
-  `unrealizedPNL = 0` and the realized loss (`-0.25`). No other frame marks the close.
+  `unrealizedPNL = 0` and the realized loss (`-0.25`). No frame removes the row; the zero
+  `PortfolioValue` is the only portfolio signal of the close.
 - Each later portfolio refresh on the live stream (21 s, 43 s and 221 s after the close) resent
   the F row at `position = 0` with a moving `marketPrice`, beside two futures rows (ES, NQ)
   closed earlier in the session, also at zero.
 - A fresh `reqAccountUpdates` on a second connection 240 s after the close dumped all three
   zero rows with the open positions before `AccountDownloadEnd`.
-- So a closed position stays in the portfolio, at zero, for the rest of the TWS session; a
-  zero-position row means flat, not "removed", and a second subscriber seeded from the
-  client's copy sees the same rows a fresh dump would.
+- So a closed position stays in the portfolio at zero: seen for at least 240 s, and the ES and
+  NQ rows closed earlier in the session were still there. A zero-position row means flat, and
+  a second subscriber seeded from the client's copy sees the same rows a fresh dump would.
 - **Not probed:** whether the zero rows survive the daily reset or a gateway restart; a partial
   close; a short position closed; an FA account.
 
