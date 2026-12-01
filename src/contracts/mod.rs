@@ -627,10 +627,10 @@ pub struct ContractDetails {
     pub market_name: String,
     /// The minimum allowed price variation. Note that many securities vary their minimum tick size according to their price. This value will only show the smallest of the different minimum tick sizes regardless of the product's price. Full information about the minimum increment price structure can be obtained with the reqMarketRule function or the IB Contract and Security Search site.
     ///
-    /// It is the increment of the first band of the market rule for the exchange in the request
-    /// (echoed as `contract.exchange`), whatever the price. A contract can carry different rules
-    /// per exchange: an SNDL option reports 0.01 from SMART and 0.05 from CBOE (live: 2026-12-01,
-    /// server 226). Within a rule, 7203 on TSEJ (rule
+    /// It is the increment of the first band of the rule that
+    /// `market_rule_id(&details.contract.exchange)` returns, whatever the price. A contract can
+    /// carry different rules per exchange: an SNDL option queried on SMART reports 0.01, and
+    /// queried on CBOE 0.05 (live: 2026-12-01, server 226). Within a rule, 7203 on TSEJ (rule
     /// 1460: 0.1 below 1,000 JPY, 0.5 from 1,000) reports 0.1 while trading near 2,000, and ES
     /// options (rule 235: 0.05 below 5, up to 0.5 from 100) report 0.05. To check a price, use
     /// the band for that price in the rule from [`market_rule_id`](Self::market_rule_id), scaled

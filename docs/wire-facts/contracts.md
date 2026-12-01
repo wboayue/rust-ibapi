@@ -320,7 +320,7 @@ in GBP (conid 3310674, `priceMagnifier` 100, rule 1918 on LSE), BUY 1 limit orde
 
 *Live 2026-11-25 19:13-19:16 UTC (US RTH; TSE, SEHK and LSE closed), paper TWS, server 223;
 `contract_details`, `market_rule` and orders. First seen 2026-11-10 on paper Gateway, server
-226; #1198.*
+226; #1198. Re-probed 2026-12-01 (US closed), paper Gateway, server 226; #1418.*
 
 - `contract_details` for STK (AAPL SMART and any exchange, SAP@IBIS, 7203@TSEJ), FUT (ES,
   GC), OPT (SPY 20261120), FOP (ES 202612), CASH, CRYPTO, IND, CFD, CMDTY and FUND on
@@ -341,7 +341,7 @@ in GBP (conid 3310674, `priceMagnifier` 100, rule 1918 on LSE), BUY 1 limit orde
   0.01, NG 0.001, GC 0.1, and 718 ES options 0.05. It is not the increment at the contract's
   price.
 - When a contract's rules have different first bands, `minTick` is the first band of the rule
-  for the exchange in the request, which the reply echoes as `contract.exchange`. Live 2026-12-01
+  for the row's `contract.exchange`, the exchange the request named. Live 2026-12-01
   02:15 ET (US closed), paper IB Gateway, server 226, the same conid queried on each exchange:
 
   | Contract | Rules (first band) | Query exchange: `minTick` |
@@ -355,8 +355,6 @@ in GBP (conid 3310674, `priceMagnifier` 100, rule 1918 on LSE), BUY 1 limit orde
     and in each SMART carried the finer rule. Stocks elsewhere, CFDs, crypto, forex and liquid
     option classes had equal first bands (DGE, VOD, SHEL: 0.000001; SAP, BMW: 0.0001; 7203: 0.1
     in both 1460 and 3407).
-  - **Not probed:** a contract whose SMART rule is coarser than another venue's (none found);
-    futures and futures options listed on more than one exchange.
 
 | Rule                | Contracts                             | Bands (low edge: increment)              |
 | ------------------- | ------------------------------------- | ---------------------------------------- |
@@ -366,7 +364,9 @@ in GBP (conid 3310674, `priceMagnifier` 100, rule 1918 on LSE), BUY 1 limit orde
 | 235                 | ES options (FOP, 718 rows for 202612) | 0: 0.05, 5: 0.1, 20: 0.25, 100: 0.5      |
 
 - **Not probed:** bonds, warrants, structured products; contracts with no market rule; an order
-  on JPNNEXT.
+  on JPNNEXT; a contract whose SMART rule is coarser than another venue's (none found); futures
+  and futures options listed on more than one exchange; `minTick` on rows from a request with an
+  empty exchange.
 
 ### Event-contract, `minAlgoSize` and precision fields
 
