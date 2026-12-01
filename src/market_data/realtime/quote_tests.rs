@@ -1,6 +1,25 @@
 use super::*;
 use crate::market_data::realtime::{TickGeneric, TickPrice, TickPriceSize, TickRequestParameters, TickSize, TickString};
 
+fn price_size(price_tick_type: TickType, price: f64, size: f64) -> TickTypes {
+    let size_tick_type = match price_tick_type {
+        TickType::Bid => TickType::BidSize,
+        TickType::Ask => TickType::AskSize,
+        TickType::DelayedBid => TickType::DelayedBidSize,
+        TickType::DelayedAsk => TickType::DelayedAskSize,
+        TickType::Last => TickType::LastSize,
+        TickType::DelayedLast => TickType::DelayedLastSize,
+        other => panic!("no size tick for {other:?}"),
+    };
+    TickTypes::PriceSize(TickPriceSize {
+        price_tick_type,
+        price,
+        size_tick_type,
+        size,
+        ..Default::default()
+    })
+}
+
 fn price(tick_type: TickType, price: f64) -> TickTypes {
     TickTypes::Price(TickPrice {
         tick_type,
@@ -159,4 +178,79 @@ fn from_ticks_matches_sequential_apply() {
 
     assert_eq!(Quote::from_ticks(&ticks), applied);
     assert_eq!(Quote::from_ticks(ticks.iter()), applied);
+}
+
+/// Live-observed empty sides (`docs/wire-facts/market-data.md#no-quote-sides`) read `None`.
+#[test]
+fn empty_sides_read_none() {
+    let cases = [
+        ("option bid, delayed", TickType::DelayedBid, -1.0),
+        ("magnifier 100 bid", TickType::DelayedBid, -100.0),
+        ("combo bid", TickType::Bid, 0.0),
+        ("option ask, delayed", TickType::DelayedAsk, -1.0),
+        ("combo ask", TickType::Ask, 0.0),
+        ("option last, delayed", TickType::DelayedLast, -1.0),
+        ("magnifier 100 last", TickType::Last, -100.0),
+    ];
+    for (label, tick_type, placeholder) in cases {
+        let quote = Quote::from_ticks(&[price_size(tick_type, placeholder, 0.0)]);
+        let sides = [(quote.bid, quote.bid_size), (quote.ask, quote.ask_size), (quote.last, quote.last_size)];
+        assert_eq!(sides, [(None, None); 3], "{label}");
+    }
+}
+
+/// A side that loses its quote reads `None`, not the placeholder; the other sides keep what TWS
+/// sent.
+#[test]
+fn no_quote_tick_clears_only_its_side() {
+    let quote = Quote::from_ticks(&[
+        price_size(TickType::Bid, 5.0, 3.0),
+        price_size(TickType::Ask, 5.5, 4.0),
+        price_size(TickType::Last, 5.2, 1.0),
+        price_size(TickType::Bid, -1.0, 0.0),
+    ]);
+
+    assert_eq!((quote.bid, quote.bid_size), (None, None));
+    assert_eq!((quote.ask, quote.ask_size), (Some(5.5), Some(4.0)));
+    assert_eq!((quote.last, quote.last_size), (Some(5.2), Some(1.0)));
+}
+
+/// Only a price of `0` or below with size `0` is a placeholder. A real negative combo quote has a
+/// size, and EUR.USD sends real last prices with size `0`.
+#[test]
+fn real_quotes_are_kept() {
+    let cases = [
+        ("calendar spread bid", TickType::DelayedBid, -71.0, 1.0),
+        ("EUR.USD last", TickType::Last, 1.0906, 0.0),
+        ("positive bid, size 0", TickType::Bid, 1.0906, 0.0),
+    ];
+    for (label, tick_type, price, size) in cases {
+        let quote = Quote::from_ticks(&[price_size(tick_type, price, size)]);
+        let side = match tick_type {
+            TickType::Last => (quote.last, quote.last_size),
+            _ => (quote.bid, quote.bid_size),
+        };
+        assert_eq!(side, (Some(price), Some(size)), "{label}");
+    }
+}
+
+/// A side that returns after a placeholder reads the new quote.
+#[test]
+fn side_returns_after_placeholder() {
+    let quote = Quote::from_ticks(&[price_size(TickType::Bid, -1.0, 0.0), price_size(TickType::Bid, 5.0, 3.0)]);
+
+    assert_eq!((quote.bid, quote.bid_size), (Some(5.0), Some(3.0)));
+}
+
+/// A far out-of-the-money option on delayed-frozen data: an offer and no bid.
+#[test]
+fn one_sided_quote() {
+    let quote = Quote::from_ticks(&[
+        price_size(TickType::DelayedBid, -1.0, 0.0),
+        price_size(TickType::DelayedAsk, -1.0, 0.0),
+        price_size(TickType::DelayedAsk, 0.01, 5.0),
+    ]);
+
+    assert_eq!((quote.bid, quote.bid_size), (None, None));
+    assert_eq!((quote.ask, quote.ask_size), (Some(0.01), Some(5.0)));
 }
