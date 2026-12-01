@@ -1949,7 +1949,7 @@ async fn cleanup_signal_follows_lease_release() {
     let (_, bus) = make_bus();
     let request_id = RequestId::nth(5);
     let mut sub = bus.send_request(request_id, vec![]).await.unwrap();
-    let is_live = || bus.requests.with_route(&request_id, |route| route.lease.is_live());
+    let is_live = || bus.requests.newest(&request_id, |route| route.lease.is_live());
     assert_eq!(is_live(), Some(true));
 
     sub.send_cleanup_signal();
