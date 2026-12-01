@@ -3905,6 +3905,7 @@ fn bound(limit: usize) -> BufferBound {
     BufferBound {
         limit,
         end: &[IncomingMessages::ContractDataEnd],
+        continues: |_| false,
     }
 }
 
@@ -4012,6 +4013,44 @@ fn overflowed_subscription_cancels_on_drop() -> Result<(), Error> {
     )?
     .expect("type has a cancel");
     assert_eq!(count_frames(&stream.captured(), &cancel), 1, "overflow leaves the cancel to drop");
+    Ok(())
+}
+
+/// A `buffer_limit` route stays open after an error its decoder continues after: the
+/// subscription yields 10299 as a notice, then the bars TWS sends after it.
+#[test]
+fn bounded_historical_route_delivers_the_bars_after_10299() -> Result<(), Error> {
+    use crate::market_data::historical::HistoricalDataFrame;
+    use crate::subscriptions::sync::Subscription;
+    use crate::subscriptions::{DecoderContext, SubscriptionItem};
+
+    let request_id = RequestId::nth(0);
+    let context = DecoderContext::new(crate::server_versions::PROTOBUF_HISTORICAL_DATA);
+    let (stream, bus) = make_bus();
+    let bound = BufferBound::for_stream::<HistoricalDataFrame>(Some(4))?;
+    let internal = bus.send_request_capped(request_id, &[], bound)?;
+    let subscription: Subscription<HistoricalDataFrame> = Subscription::new(bus.clone(), internal, context);
+
+    for frame in helpers::substituted_bar_frames(request_id.raw()) {
+        stream.push_inbound(frame);
+        bus.dispatch()?;
+    }
+    let notice = subscription.next_timeout(TICK);
+    let bars = subscription.next_timeout(TICK);
+    let end = subscription.next_timeout(TICK);
+
+    assert!(
+        matches!(&notice, Some(Ok(SubscriptionItem::Notice(n))) if n.code == 10299),
+        "got {notice:?}"
+    );
+    assert!(
+        matches!(&bars, Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::Bars(b)))) if b.len() == 1 && b[0].close == 185.75),
+        "got {bars:?}"
+    );
+    assert!(
+        matches!(&end, Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::End { .. })))),
+        "got {end:?}"
+    );
     Ok(())
 }
 

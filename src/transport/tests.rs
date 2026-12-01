@@ -78,16 +78,50 @@ fn response(kind: crate::messages::IncomingMessages) -> RoutedItem {
 fn admit_without_an_end_marker_closes_only_on_error_or_overflow() {
     use crate::messages::IncomingMessages::{HistoricalData, HistoricalDataEnd};
 
-    let state = BoundState::new(BufferBound { limit: 2, end: &[] });
+    let state = BoundState::new(BufferBound {
+        limit: 2,
+        end: &[],
+        continues: |_| false,
+    });
     assert_eq!(state.admit(&response(HistoricalData), 0), Admit::Deliver);
     assert_eq!(state.admit(&response(HistoricalDataEnd), 1), Admit::Deliver);
     assert!(!state.closed(), "no response is terminal without an end marker");
     assert_eq!(state.admit(&response(HistoricalData), 2), Admit::Overflow);
     assert_eq!(state.admit(&response(HistoricalData), 0), Admit::Discard);
 
-    let state = BoundState::new(BufferBound { limit: 2, end: &[] });
+    let state = BoundState::new(BufferBound {
+        limit: 2,
+        end: &[],
+        continues: |_| false,
+    });
     assert_eq!(state.admit(&Error::ConnectionReset.into(), 0), Admit::Deliver);
     assert!(state.closed(), "an error is terminal");
+}
+
+/// An error the decoder continues after (10299 on historical bars) is queued like data:
+/// the route stays open, and past the cap it overflows. Any other error still closes it.
+#[test]
+fn admit_keeps_the_route_open_after_an_error_the_decoder_continues() {
+    use crate::market_data::historical::HistoricalDataFrame;
+    use crate::messages::IncomingMessages::HistoricalData;
+    use crate::messages::Notice;
+
+    let error = |code| RoutedItem::Error(Error::Notice(Notice::synthesized(code, String::new())));
+    let bound = || BufferBound::for_stream::<HistoricalDataFrame>(Some(2)).unwrap().unwrap();
+
+    let state = BoundState::new(bound());
+    assert_eq!(state.admit(&error(10299), 0), Admit::Deliver);
+    assert!(!state.closed(), "10299 does not end a historical request");
+    assert_eq!(state.admit(&response(HistoricalData), 1), Admit::Deliver);
+    assert_eq!(state.admit(&error(162), 2), Admit::Deliver);
+    assert!(state.closed(), "162 does");
+
+    let state = BoundState::new(bound());
+    assert_eq!(
+        state.admit(&error(10299), 2),
+        Admit::Overflow,
+        "a continuing error counts against the cap"
+    );
 }
 
 #[test]
@@ -98,6 +132,7 @@ fn admit_closes_on_any_of_several_end_markers() {
         let state = BoundState::new(BufferBound {
             limit: 1,
             end: &[OpenOrderEnd, CompletedOrdersEnd],
+            continues: |_| false,
         });
         assert_eq!(state.admit(&response(OpenOrder), 0), Admit::Deliver);
         // At the cap, an end marker still gets through.

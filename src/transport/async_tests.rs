@@ -2705,6 +2705,7 @@ pub(super) fn bound(limit: usize) -> BufferBound {
     BufferBound {
         limit,
         end: &[IncomingMessages::ContractDataEnd],
+        continues: |_| false,
     }
 }
 
@@ -2800,6 +2801,42 @@ async fn reset_skips_overflowed_route() {
         try_next_routed(&mut at_limit).await,
         Some(RoutedItem::Error(Error::ConnectionReset))
     ));
+}
+
+/// A `buffer_limit` route stays open after an error its decoder continues after: the
+/// subscription yields 10299 as a notice, then the bars TWS sends after it.
+#[tokio::test]
+async fn bounded_historical_route_delivers_the_bars_after_10299() {
+    use crate::market_data::historical::HistoricalDataFrame;
+
+    let request_id = RequestId::nth(0);
+    let context = DecoderContext::new(server_versions::PROTOBUF_HISTORICAL_DATA);
+    let (stream, bus) = make_bus();
+    let bound = BufferBound::for_stream::<HistoricalDataFrame>(Some(4)).unwrap();
+    let internal = bus.send_request_capped(request_id, vec![], bound).await.unwrap();
+    let mut subscription: Subscription<HistoricalDataFrame> =
+        Subscription::new_from_internal(internal, bus.clone(), Some(request_id.raw()), None, context);
+
+    for frame in helpers::substituted_bar_frames(request_id.raw()) {
+        stream.push_inbound(frame);
+        bus.read_and_route_message().await.unwrap();
+    }
+    let notice = next_item(&mut subscription).await;
+    let bars = next_item(&mut subscription).await;
+    let end = next_item(&mut subscription).await;
+
+    assert!(
+        matches!(&notice, Some(Ok(SubscriptionItem::Notice(n))) if n.code == 10299),
+        "got {notice:?}"
+    );
+    assert!(
+        matches!(&bars, Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::Bars(b)))) if b.len() == 1 && b[0].close == 185.75),
+        "got {bars:?}"
+    );
+    assert!(
+        matches!(&end, Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::End { .. })))),
+        "got {end:?}"
+    );
 }
 
 #[tokio::test]

@@ -45,6 +45,10 @@ pub(crate) struct BufferBound {
     /// a result that fills the cap exactly still ends normally. Empty: only an
     /// error ends the stream.
     pub end: &'static [crate::messages::IncomingMessages],
+    /// The decoder's `error_continues_request`. An error it accepts is not
+    /// terminal: TWS goes on sending data after it, so the route stays open
+    /// and the error counts against the cap like data.
+    pub continues: fn(&crate::messages::Notice) -> bool,
 }
 
 /// The largest `buffer_limit`. The async client allocates its channel's slots
@@ -65,7 +69,11 @@ impl BufferBound {
                 "buffer_limit must be 1..={MAX_BUFFER_LIMIT}, got {limit}"
             )));
         }
-        Ok(Some(Self { limit, end: T::END_MESSAGES }))
+        Ok(Some(Self {
+            limit,
+            end: T::END_MESSAGES,
+            continues: T::error_continues_request,
+        }))
     }
 }
 
@@ -85,9 +93,10 @@ pub(crate) enum Admit {
 #[derive(Debug)]
 pub(crate) struct BoundState {
     bound: BufferBound,
-    /// Set once a terminal item (end marker, error, or the overflow error)
-    /// was queued: the stream has ended, so later items are discarded and
-    /// at most one item ever uses the slot past the cap.
+    /// Set once a terminal item (end marker, an error the decoder does not
+    /// continue after, or the overflow error) was queued: the stream has
+    /// ended, so later items are discarded and at most one item ever uses the
+    /// slot past the cap.
     closed: std::sync::atomic::AtomicBool,
 }
 
@@ -104,13 +113,15 @@ impl BoundState {
     }
 
     /// Decide `item`'s fate with `unread` items queued. End markers and
-    /// errors always get through; anything else past the cap overflows.
+    /// terminal errors always get through; anything else past the cap,
+    /// including an error the request continues after, overflows.
     pub(crate) fn admit(&self, item: &RoutedItem, unread: usize) -> Admit {
         use std::sync::atomic::Ordering;
         if self.closed() {
             return Admit::Discard;
         }
         let terminal = match item {
+            RoutedItem::Error(Error::Notice(notice)) => !(self.bound.continues)(notice),
             RoutedItem::Error(_) => true,
             RoutedItem::Response(message) => self.bound.end.contains(&message.message_type()),
             RoutedItem::Notice(_) | RoutedItem::Gap(_) => false,

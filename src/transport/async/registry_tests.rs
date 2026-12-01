@@ -41,6 +41,7 @@ fn fail_all_skips_a_closed_bounded_route() {
     let bound = BufferBound {
         limit: 1,
         end: &[IncomingMessages::ContractDataEnd],
+        continues: |_| false,
     };
     let lease = Lease::new();
     let route = Route::bounded(sender, lease.downgrade(), bound, Arc::new(AtomicUsize::new(0)));

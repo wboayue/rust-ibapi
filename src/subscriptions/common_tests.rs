@@ -366,6 +366,19 @@ fn for_earlier_subscription_turns_only_a_tws_error_into_a_notice() {
     assert!(matches!(from_response, RoutedItem::Response(_)));
 }
 
+/// Only the historical bar decoders read on after 10299: TWS sends their series anyway. Another
+/// terminal code still ends them, and other decoders still end on 10299.
+#[test]
+fn error_continues_request_only_for_10299_on_historical_bars() {
+    use crate::market_data::historical::HistoricalDataFrame;
+    use crate::market_data::realtime::TickTypes;
+
+    let continues = |hook: fn(&Notice) -> bool, code| hook(&Notice::synthesized(code, String::new()));
+    assert!(continues(HistoricalDataFrame::error_continues_request, 10299));
+    assert!(!continues(HistoricalDataFrame::error_continues_request, 162));
+    assert!(!continues(TickTypes::error_continues_request, 10299));
+}
+
 /// `notice_outcome`: only an opted-in notice before the batch end becomes a
 /// terminal error; everything else stays a `Notice`.
 #[test]
