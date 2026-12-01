@@ -9,7 +9,7 @@ triggers:
   - about to write Error::InvalidArgument(format!(..))
 symbols: [Error::Validation, Error::InvalidArgument, ValidationError, ibapi::builder]
 related: [builder-enum-coverage, param-budget]
-precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1360"]
+precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428"]
 ---
 
 Classify by what the check rejects, not by where the value probably came from or who is likely
@@ -56,7 +56,7 @@ data value needs a variant to match on, because it can come from a user, a file 
 response, and the caller re-prompts, skips or clamps it. A wrong request shape or setting only
 needs a message that says what to change, because no value fixes it and no one catches it.
 
-Until #1360 the directive asked "who fixes it", and the node listed a date from user input on the
+Until #1428 the directive asked "who fixes it", and the node listed a date from user input on the
 `Validation` side and a `historical_data` range on the `InvalidArgument` side, both of which
 describe `between(start, end)`. Asking what the check rejects gives one answer for it.
 
@@ -116,7 +116,7 @@ fields still pays for typestate only in the setters that change the state.
   most guesses drew 200. `IndexBuilder<E = Missing>` holds the exchange in its parameter and
   gets `build()` only after `on_exchange`; with nothing left to check, `build()` returns
   `Contract`, not a `Result`.
-- #1360 — counter-example to the #1249, #1333 and #1374 calls on date ranges: `between` with
+- #1428 — counter-example to the #1249, #1333 and #1374 calls on date ranges: `between` with
   `end <= start` (`historical_data` and `historical_ticks`) and a continuous-future `between`
   starting at or after now moved from `InvalidArgument` to `ValidationError::InvalidRange
   { start, end, reason }`. A backfill resuming from its last tick computes the range at runtime
