@@ -908,3 +908,84 @@ async fn realtime_bars_rejected_with_unprobed_420_still_cancels() {
     subscription.cancel().await;
     assert_eq!(message_bus.request_messages().len(), 2, "request, then the cancel");
 }
+
+#[tokio::test]
+async fn market_data_rejected_with_10089_skips_cancel() {
+    let (message_bus, client) = rejecting_client_with(
+        10089,
+        "Requested market data requires additional subscription for API. Delayed market data is available.",
+    );
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.market_data(&contract).subscribe().await.expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 10089).await;
+}
+
+#[tokio::test]
+async fn market_data_snapshot_rejected_with_10089_skips_cancel() {
+    let (message_bus, client) = rejecting_client_with(
+        10089,
+        "Requested market data requires additional subscription for API. Delayed market data is available.",
+    );
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.market_data(&contract).snapshot().subscribe().await.expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 10089).await;
+}
+
+#[tokio::test]
+async fn realtime_bars_rejected_with_10089_skips_cancel() {
+    let (message_bus, client) = rejecting_client_with(
+        10089,
+        "Requested market data requires additional subscription for API. Delayed market data is available.",
+    );
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.realtime_bars(&contract).subscribe().await.expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 10089).await;
+}
+
+#[tokio::test]
+async fn tick_by_tick_rejected_with_10089_skips_cancel() {
+    let (message_bus, client) = rejecting_client_with(
+        10089,
+        "Requested market data requires additional subscription for API. Delayed market data is available.",
+    );
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.tick_by_tick(&contract, 0).mid_point().await.expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 10089).await;
+}
+
+#[tokio::test]
+async fn market_depth_rejected_with_10089_skips_cancel() {
+    let (message_bus, client) = rejecting_client_with(
+        10089,
+        "Requested market data requires additional subscription for API. Delayed market data is available.",
+    );
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.market_depth(&contract, 5).subscribe().await.expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 10089).await;
+}
+
+/// 10167 reports the delayed data that follows it: the stream stays open and yields the ticks.
+#[tokio::test]
+async fn market_data_10167_is_a_notice_before_delayed_ticks() {
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        proto_error_response(
+            TEST_REQ_ID_FIRST,
+            10167,
+            "Requested market data is not subscribed. Displaying delayed market data.",
+        ),
+        // tick_type 66 = DelayedBid
+        proto_response(
+            IncomingMessages::TickPrice,
+            tick_price().tick_type(66).price(185.50).size(100.0).encode_proto(),
+        ),
+    ]));
+    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+    let contract = Contract::stock("AAPL").build();
+    let mut subscription = client.market_data(&contract).subscribe().await.expect("subscribe failed");
+
+    assert!(matches!(subscription.next().await, Some(Ok(SubscriptionItem::Notice(n))) if n.code == 10167));
+    match subscription.next().await {
+        Some(Ok(SubscriptionItem::Data(TickTypes::PriceSize(tick)))) => assert_eq!(tick.price_tick_type, TickType::DelayedBid),
+        other => panic!("expected the delayed bid, got {other:?}"),
+    }
+}
