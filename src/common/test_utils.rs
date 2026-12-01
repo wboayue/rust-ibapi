@@ -409,6 +409,19 @@ pub mod helpers {
         assert_eq!(wire_msg_id(bytes), Some(expected as i32 + crate::messages::PROTOBUF_MSG_ID));
     }
 
+    /// The payloads of the length-prefixed frames a `MemoryStream` captured, in write order.
+    pub fn captured_frames(captured: &[u8]) -> Vec<&[u8]> {
+        let mut rest = captured;
+        let mut frames = Vec::new();
+        while rest.len() >= 4 {
+            let len = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
+            let (frame, tail) = rest[4..].split_at(len);
+            frames.push(frame);
+            rest = tail;
+        }
+        frames
+    }
+
     /// Counts how many messages in `messages` carry the given protobuf message id (variant + `PROTOBUF_MSG_ID` offset).
     pub fn count_proto_msgs(messages: &[Vec<u8>], expected: crate::messages::OutgoingMessages) -> usize {
         let target = Some(expected as i32 + crate::messages::PROTOBUF_MSG_ID);

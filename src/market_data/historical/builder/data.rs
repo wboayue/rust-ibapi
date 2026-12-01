@@ -473,7 +473,8 @@ impl HistoricalDataBuilder<'_, crate::client::sync::Client, DurationOnly> {
     /// never serves the request again, not even after the 1102. The
     /// subscription ends with it as [`Error::Notice`]. Once the 1102 has come
     /// and the farm reports OK, open a new request: its `Bars` hold the
-    /// outage's bars. Dropping the old subscription still writes a cancel,
+    /// outage's bars. [`Client::resubscribing`](crate::client::blocking::Client::resubscribing) does
+    /// that for you. Dropping the old subscription still writes a cancel,
     /// which TWS leaves unanswered (live: 2026-11-30, TWS 223;
     /// `docs/wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut`).
     ///
@@ -738,7 +739,8 @@ impl HistoricalDataBuilder<'_, crate::client::r#async::Client, DurationOnly> {
     /// never serves the request again, not even after the 1102. The
     /// subscription ends with it as [`Error::Notice`]. Once the 1102 has come
     /// and the farm reports OK, open a new request: its `Bars` hold the
-    /// outage's bars. Dropping the old subscription still writes a cancel,
+    /// outage's bars. [`Client::resubscribing`](crate::Client::resubscribing) does
+    /// that for you. Dropping the old subscription still writes a cancel,
     /// which TWS leaves unanswered (live: 2026-11-30, TWS 223;
     /// `docs/wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut`).
     ///

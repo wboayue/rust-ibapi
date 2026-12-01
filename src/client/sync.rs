@@ -321,6 +321,25 @@ impl Client {
     /// It ends after yielding any other error, the error `wait_connected` returns when the
     /// reconnect gave up, or when the subscription itself ends (a snapshot that finished).
     ///
+    /// Historical bars with live updates (`subscribe_with_updates`) also come back after an
+    /// outage that ends the request without dropping the connection. When the request's HMDS
+    /// farm breaks, TWS sends error 10182
+    /// ([`LIVE_UPDATES_DISCONNECTED_CODE`](crate::LIVE_UPDATES_DISCONNECTED_CODE)) and never
+    /// serves that request again. The wrapper logs the 10182 at `warn`, waits until TWS reports
+    /// a recovery, calls `open` again, and yields
+    /// [`Gap::LiveUpdatesLost`](crate::subscriptions::Gap::LiveUpdatesLost) before the new
+    /// request's first item. Its `Bars` hold the outage's bars and overlap the bars already
+    /// received: replace them, don't append. The recoveries probed are the 1102 and the HMDS
+    /// farm's OK; a 1101, or a broken farm going inactive, is treated the same, unprobed.
+    ///
+    /// The wait has no time limit: a request sent before TWS recovers is held until it does,
+    /// and in the probe where TWS reported no recovery it answered no request for 27 minutes.
+    /// The blocking iterator waits inside `next()`; to stop it,
+    /// [`disconnect`](Self::disconnect) the client from another thread, which ends the stream
+    /// with an error. A reconnect while waiting reopens with
+    /// [`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected), as above (live:
+    /// 2026-11-30, TWS 223; `docs/wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut`).
+    ///
     /// [`filter_data`](crate::subscriptions::SubscriptionItemIterExt::filter_data) drops notices and the gap; match the
     /// items to see it.
     ///

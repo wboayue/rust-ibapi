@@ -12,7 +12,7 @@ triggers:
   - triaging open PRs by where their code belongs
 symbols: [Quote, account_summary_snapshots, resubscribing, between, Notice]
 related: [review-claims, restrict-after-callers, narrow-reexports, param-budget]
-precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1272", "#1385", "#1401"]
+precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1272", "#1385", "#1401", "#1408"]
 ---
 
 A public item belongs in `ibapi` when at least one holds:
@@ -81,6 +81,12 @@ for the wire facts it rests on.
   observed. In under condition 1 (it needs the reconnect signal). The line runs through its
   extensions: reopening on a notice a probe recorded stays in, but timers and waits layered on
   it are policy and need a caller-settable knob or a companion crate.
+- #1408 (thinned from #1315, `scope:borderline`) — reopening keep-up-to-date bars after 10182.
+  #1315 added a 15-minute limit and a 30 s minimum. #1408 dropped both: the wait ends on a
+  recovery TWS reports, which is the wire fact (a request sent earlier is held, and one sent while
+  TWS never reports recovery goes unanswered). No knob was needed once the probe showed the timers
+  bought nothing. One unprobed choice remains, kept because it fails safe: a lagged notice stream
+  reopens at once (TWS holds a request sent early).
 - #1272 (`scope:borderline`) — `submit_linked_orders` set `transmit` on the last order only, a
   policy that strands every order but the last when the batch is not one chain. Thinned to a
   public `submit_orders` that sends each order as built: the all-checked-before-sending preflight
