@@ -3,7 +3,7 @@
 use super::TickTypes;
 use crate::contracts::tick_types::TickType;
 use crate::contracts::OptionComputation;
-use crate::market_data::MarketDataType;
+use crate::market_data::{MarketDataType, QuoteSide};
 
 /// Latest known market data for one contract, folded from [`TickTypes`].
 ///
@@ -17,8 +17,10 @@ use crate::market_data::MarketDataType;
 /// String, generic, snapshot-end, request-parameter and reroute ticks, and tick types without a
 /// field here, are ignored.
 ///
-/// Values are stored as TWS sends them: TWS may report a missing bid or ask as `-1.0` rather
-/// than omitting it.
+/// A bid, ask or last price tick that reports no quote (see [`QuoteSide::new`]) sets that
+/// side's price and size to `None`. Other values are stored as TWS sends them. The
+/// [`TickPrice`](super::TickPrice) and [`TickPriceSize`](super::TickPriceSize) ticks keep the
+/// placeholder.
 ///
 /// The struct is `#[non_exhaustive]` so fields can be added; outside this crate, build one with
 /// [`Quote::default`] plus [`apply`](Self::apply), or with [`from_ticks`](Self::from_ticks).
@@ -26,11 +28,12 @@ use crate::market_data::MarketDataType;
 #[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Quote {
-    /// Highest bid price.
+    /// Highest bid price. `None` while TWS reports no bid.
     pub bid: Option<f64>,
-    /// Lowest ask price.
+    /// Lowest ask price. `None` while TWS reports no ask.
     pub ask: Option<f64>,
-    /// Last traded price.
+    /// Last price. `None` while TWS reports no last price. Can come with a
+    /// [`last_size`](Self::last_size) of `0`: EUR.USD sends real last prices that way.
     pub last: Option<f64>,
     /// Session opening price.
     pub open: Option<f64>,
@@ -40,11 +43,11 @@ pub struct Quote {
     pub low: Option<f64>,
     /// Previous session's closing price.
     pub close: Option<f64>,
-    /// Size at the bid.
+    /// Size at the bid. A no-quote bid tick sets it to `None`; a later size tick sets it again.
     pub bid_size: Option<f64>,
-    /// Size at the ask.
+    /// Size at the ask. A no-quote ask tick sets it to `None`; a later size tick sets it again.
     pub ask_size: Option<f64>,
-    /// Size of the last trade.
+    /// Size of the last trade. `None` while TWS reports no last price.
     pub last_size: Option<f64>,
     /// Session volume.
     pub volume: Option<f64>,
@@ -116,6 +119,11 @@ impl Quote {
             TickTypes::PriceSize(tick) => {
                 self.set_price(tick.price_tick_type, tick.price);
                 self.set_size(tick.size_tick_type, tick.size);
+                // Every bid, ask and last price tick seen on the wire carried its size, so a
+                // size-less `TickTypes::Price` is never a placeholder to clear.
+                if QuoteSide::new(tick.price, tick.size).is_none() {
+                    self.clear_side(tick.price_tick_type);
+                }
             }
             TickTypes::OptionComputation(computation) => self.set_greeks(computation),
             TickTypes::MarketDataType(market_data_type) => self.market_data_type = Some(*market_data_type),
@@ -135,6 +143,18 @@ impl Quote {
             _ => return,
         };
         *slot = Some(price);
+    }
+
+    /// Clears the price and size of the side a no-quote price tick names.
+    fn clear_side(&mut self, price_tick_type: TickType) {
+        let (price, size) = match price_tick_type {
+            TickType::Bid | TickType::DelayedBid => (&mut self.bid, &mut self.bid_size),
+            TickType::Ask | TickType::DelayedAsk => (&mut self.ask, &mut self.ask_size),
+            TickType::Last | TickType::DelayedLast => (&mut self.last, &mut self.last_size),
+            _ => return,
+        };
+        *price = None;
+        *size = None;
     }
 
     fn set_size(&mut self, tick_type: TickType, size: f64) {

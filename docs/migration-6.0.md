@@ -2577,3 +2577,25 @@ sent as before, so nothing changes on the wire for a numeric id. What it does no
 
 `market_data(..)` can no longer send the news tokens `mdoff` and `292:<provider>`, which share
 the generic tick field; use `Client::contract_news` or `Client::broad_tape_news`.
+
+### 78. `Quote` reads `None` for a side with no quote
+
+TWS reports a side with no quote as a price tick with size `0` and a placeholder price: `-1` for
+options and indices, `-1` times the price magnifier (`-100`) for a magnified contract, and `0`
+for combos. `Quote::apply` stored it, so `quote.bid` read `Some(-1.0)` although the field's
+`Option` says "no bid" with `None`. A bid, ask or last price tick with size `0` and a price of `0`
+or below now sets that side's price and size to `None`. Neither value alone identifies the
+placeholder: a calendar spread's real bid can be `-71` (with a size), and EUR.USD sends real last
+prices with size `0`, which are still stored as sent.
+
+```rust,ignore
+// 5.x
+let bid = quote.bid.filter(|&price| price > 0.0 || quote.bid_size != Some(0.0));
+
+// 6.0
+let bid = quote.bid; // None while TWS reports no bid
+```
+
+The compiler catches none of this. Code that read the placeholder from `Quote` to detect an empty
+side sees `None` instead. The `TickPrice` and `TickPriceSize` ticks still carry the placeholder;
+`QuoteSide::new(tick.price, tick.size)` applies the same rule to a `TickPriceSize`.
