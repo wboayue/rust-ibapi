@@ -136,6 +136,13 @@ impl Client {
     ///
     /// The market rule for an instrument on a particular exchange provides details about how the minimum price increment changes with price.
     ///
+    /// The band edges and increments are in the contract's currency. For a contract whose
+    /// [`price_magnifier`](crate::contracts::ContractDetails::price_magnifier) is above 1, such as
+    /// an LSE stock quoted and ordered in pence, multiply them by the magnifier before comparing
+    /// them with an order or market data price: DGE's rule 1918 has a 0.005 GBP increment from
+    /// 10 GBP, and TWS refused a limit of 1800.2 pence with 110 and accepted 1800.5 (live:
+    /// 2026-12-01, server 226; `docs/wire-facts/contracts.md#price-magnifier-units`).
+    ///
     /// # Arguments
     /// * `market_rule_id` - The market rule ID to query
     ///
