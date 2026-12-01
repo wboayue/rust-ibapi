@@ -3419,7 +3419,7 @@ async fn executions_replies_and_live_fills_reach_their_own_streams() {
     let live = ["ExecutionData", "CommissionsAndFeesReport"];
     // (name, frames, order route and update stream, request)
     type Case<'a> = (&'a str, &'a [Frame], &'a [&'a str], &'a [&'a str]);
-    let cases: [Case; 4] = [
+    let cases: [Case; 5] = [
         (
             "reply after the live pair",
             &[Live, Commission, Reply, Commission, End],
@@ -3441,6 +3441,19 @@ async fn executions_replies_and_live_fills_reach_their_own_streams() {
             &["ExecutionData", "CommissionsAndFeesReport", "ExecutionDataEnd"],
         ),
         ("live pair, no reply", &[Live, Commission], &live, &[]),
+        (
+            // Not seen on the wire; the reply's report is not gated, and the
+            // later live pair still reaches the live streams once.
+            "reply before the live fill",
+            &[Reply, Commission, End, Live, Commission],
+            &live,
+            &[
+                "ExecutionData",
+                "CommissionsAndFeesReport",
+                "ExecutionDataEnd",
+                "CommissionsAndFeesReport",
+            ],
+        ),
     ];
     for (name, frames, live_expected, request_expected) in cases {
         let (stream, bus) = make_bus();
@@ -3463,6 +3476,36 @@ async fn executions_replies_and_live_fills_reach_their_own_streams() {
         assert_eq!(routed_labels(&mut updates), live_expected, "{name}: update stream");
         assert_eq!(routed_labels(&mut request), request_expected, "{name}: request");
     }
+}
+
+/// Mirror of the sync test: a commission report carries only its execution
+/// id, so two `executions` replies open at once that list one execution each
+/// receive both reports.
+#[tokio::test]
+async fn overlapping_replies_each_receive_both_reports() {
+    let (stream, bus) = make_bus();
+    let (first_id, second_id) = (RequestId::nth(98), RequestId::nth(99));
+    let mut first = bus.send_request(first_id, vec![]).await.unwrap();
+    let mut second = bus.send_request(second_id, vec![]).await.unwrap();
+
+    stream.push_inbound(execution_data_frame(CLIENT_ID, first_id.raw(), 7, "exec-1"));
+    stream.push_inbound(execution_data_frame(CLIENT_ID, second_id.raw(), 7, "exec-1"));
+    stream.push_inbound(commission_frame("exec-1"));
+    stream.push_inbound(commission_frame("exec-1"));
+    stream.push_inbound(execution_data_end_frame(first_id));
+    stream.push_inbound(execution_data_end_frame(second_id));
+    for _ in 0..6 {
+        bus.read_and_route_message().await.unwrap();
+    }
+
+    let expected = [
+        "ExecutionData",
+        "CommissionsAndFeesReport",
+        "CommissionsAndFeesReport",
+        "ExecutionDataEnd",
+    ];
+    assert_eq!(routed_labels(&mut first), expected, "first");
+    assert_eq!(routed_labels(&mut second), expected, "second");
 }
 
 #[tokio::test]

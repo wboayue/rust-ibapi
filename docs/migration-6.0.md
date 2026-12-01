@@ -2351,5 +2351,5 @@ every commission report in a reply, other clients' included, to `order_update_st
 - **`order_update_stream` and `place_order`**: receive this client's live executions and the
   first commission report for each, once. Code that deduplicated the copies `executions()`
   replies added can drop that. On a master client, other clients' commission reports no longer
-  reach `order_update_stream`; request them with `executions()` and an `ExecutionFilter` naming
-  the client.
+  reach `order_update_stream`, and 6.0 has no live feed of them: poll `executions()`, with an
+  `ExecutionFilter` naming the client, for a snapshot.

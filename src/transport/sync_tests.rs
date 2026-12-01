@@ -4569,7 +4569,7 @@ fn executions_replies_and_live_fills_reach_their_own_streams() -> Result<(), Err
     let live = ["ExecutionData", "CommissionsAndFeesReport"];
     // (name, frames, order route and update stream, request)
     type Case<'a> = (&'a str, &'a [Frame], &'a [&'a str], &'a [&'a str]);
-    let cases: [Case; 4] = [
+    let cases: [Case; 5] = [
         (
             "reply after the live pair",
             &[Live, Commission, Reply, Commission, End],
@@ -4591,6 +4591,19 @@ fn executions_replies_and_live_fills_reach_their_own_streams() -> Result<(), Err
             &["ExecutionData", "CommissionsAndFeesReport", "ExecutionDataEnd"],
         ),
         ("live pair, no reply", &[Live, Commission], &live, &[]),
+        (
+            // Not seen on the wire; the reply's report is not gated, and the
+            // later live pair still reaches the live streams once.
+            "reply before the live fill",
+            &[Reply, Commission, End, Live, Commission],
+            &live,
+            &[
+                "ExecutionData",
+                "CommissionsAndFeesReport",
+                "ExecutionDataEnd",
+                "CommissionsAndFeesReport",
+            ],
+        ),
     ];
     for (name, frames, live_expected, request_expected) in cases {
         let (stream, bus) = make_bus();
@@ -4613,6 +4626,36 @@ fn executions_replies_and_live_fills_reach_their_own_streams() -> Result<(), Err
         assert_eq!(routed_labels(&updates), live_expected, "{name}: update stream");
         assert_eq!(routed_labels(&request), request_expected, "{name}: request");
     }
+    Ok(())
+}
+
+/// A commission report carries only its execution id, so two `executions`
+/// replies open at once that list one execution each receive both reports.
+#[test]
+fn overlapping_replies_each_receive_both_reports() -> Result<(), Error> {
+    let (stream, bus) = make_bus();
+    let (first_id, second_id) = (RequestId::nth(98), RequestId::nth(99));
+    let first = bus.send_request(first_id, &[])?;
+    let second = bus.send_request(second_id, &[])?;
+
+    stream.push_inbound(execution_data_frame(CLIENT_ID, first_id.raw(), 7, "exec-1"));
+    stream.push_inbound(execution_data_frame(CLIENT_ID, second_id.raw(), 7, "exec-1"));
+    stream.push_inbound(commission_frame("exec-1"));
+    stream.push_inbound(commission_frame("exec-1"));
+    stream.push_inbound(execution_data_end_frame(first_id));
+    stream.push_inbound(execution_data_end_frame(second_id));
+    for _ in 0..6 {
+        bus.dispatch()?;
+    }
+
+    let expected = [
+        "ExecutionData",
+        "CommissionsAndFeesReport",
+        "CommissionsAndFeesReport",
+        "ExecutionDataEnd",
+    ];
+    assert_eq!(routed_labels(&first), expected, "first");
+    assert_eq!(routed_labels(&second), expected, "second");
     Ok(())
 }
 

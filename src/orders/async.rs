@@ -839,11 +839,12 @@ impl Client {
     /// (see the [`CommissionAndFeesReport`] docs) — the commission follows its execution.
     ///
     /// The reply reaches only this subscription, never `place_order` or
-    /// `order_update_stream`, also for an order whose `place_order` subscription
+    /// `order_update_stream`, even for an order whose `place_order` subscription
     /// is open. It carries a commission report for each execution it lists,
     /// except one TWS has not yet reported live: a reply that lands between a
     /// fill and its commission report lists the execution without one, and that
-    /// report reaches `order_update_stream` and `place_order` after the reply ends.
+    /// report reaches `order_update_stream` and `place_order` after the reply
+    /// ends. This subscription has ended by then and does not yield it.
     /// Overlapping `executions` calls that list one execution can each receive
     /// the other's report for it; key on `execution_id`.
     ///

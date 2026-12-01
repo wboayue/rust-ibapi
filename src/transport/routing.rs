@@ -173,6 +173,21 @@ pub(crate) enum OrderRoutingStrategy {
     Ignore,
 }
 
+impl OrderRoutingStrategy {
+    /// Whether this client's frame is copied to the order update stream
+    /// before its route. An `executions` reply row and end marker never are,
+    /// and a commission report only when it is the first for a live fill, a
+    /// decision its arm makes. Exhaustive, so a new strategy decides too.
+    /// The async dispatcher reads it; the blocking one decides per arm.
+    #[cfg(feature = "async")]
+    pub(crate) fn copies_to_update_stream(&self) -> bool {
+        match self {
+            Self::OrderUpdateOnly | Self::ExecutionData | Self::OrderAndShared | Self::SharedOnly | Self::ByOrderId | Self::Ignore => true,
+            Self::ExecutionDataEnd | Self::ByExecutionId | Self::ByRequestId => false,
+        }
+    }
+}
+
 /// Whether `message` reports another client's order: its client id is set
 /// and is not `client_id`. A frame without one is taken as this client's.
 pub(crate) fn is_foreign(message: &ResponseMessage, client_id: i32) -> bool {

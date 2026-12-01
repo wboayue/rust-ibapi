@@ -923,6 +923,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         // Execution aliases hold sender clones; clear them or the channels stay open.
         self.executions.clear();
         self.requested_executions.clear();
+        self.live_executions.clear();
         self.shared_channels.close(|| Error::Shutdown.into());
         self.order_taps.close();
 
@@ -1001,14 +1002,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         let message_order_id = message.order_id().map(OrderId::from);
         let message_request_id = message.request_id().and_then(RequestId::from_raw);
         let strategy = order_routing_strategy(message.message_type(), foreign, message_request_id.is_some());
-        // A reply row, its end marker and a commission report reach the
-        // order update stream only as their arms decide.
-        let routed = !foreign
-            && !matches!(
-                strategy,
-                OrderRoutingStrategy::ByRequestId | OrderRoutingStrategy::ExecutionDataEnd | OrderRoutingStrategy::ByExecutionId
-            )
-            && self.send_order_update(&message);
+        let routed = !foreign && strategy.copies_to_update_stream() && self.send_order_update(&message);
 
         if !foreign {
             self.order_taps.publish_status(&message);
@@ -1059,10 +1053,14 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
                     warn!("commission report without an execution id {message:?}");
                     return Ok(());
                 };
-                let live = self.live_executions.take(&execution_id);
-                let live_routed = live && {
+                // Only the first report for a live fill reaches the live streams;
+                // the copies in `executions` replies reach only the requests.
+                let live_routed = if self.live_executions.take(&execution_id) {
                     let sent_to_update_stream = self.send_order_update(&message);
-                    self.executions.deliver(&execution_id, message.clone().into()).is_ok() || sent_to_update_stream
+                    let delivered = self.executions.deliver(&execution_id, message.clone().into()).is_ok();
+                    delivered || sent_to_update_stream
+                } else {
+                    false
                 };
                 let requested = self.requested_executions.deliver(&execution_id, message.into()).is_ok();
                 if !live_routed && !requested {

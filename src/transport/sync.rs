@@ -406,6 +406,7 @@ impl<S: Stream> TcpMessageBus<S> {
         // Aliases of the routes just failed.
         self.executions.clear();
         self.requested_executions.clear();
+        self.live_executions.clear();
         self.connection.notice_broadcaster.close();
 
         // Both latch: the connection signal releases every `wait_connected`
@@ -828,10 +829,14 @@ impl<S: Stream> TcpMessageBus<S> {
                     warn!("commission report without an execution id {message:?}");
                     return;
                 };
-                let live = self.live_executions.take(&execution_id);
-                let live_routed = live && {
+                // Only the first report for a live fill reaches the live streams;
+                // the copies in `executions` replies reach only the requests.
+                let live_routed = if self.live_executions.take(&execution_id) {
                     let sent_to_update_stream = self.send_order_update(&message);
-                    self.executions.deliver(&execution_id, message.clone().into()).is_ok() || sent_to_update_stream
+                    let delivered = self.executions.deliver(&execution_id, message.clone().into()).is_ok();
+                    delivered || sent_to_update_stream
+                } else {
+                    false
                 };
                 let requested = self.requested_executions.deliver(&execution_id, message.into()).is_ok();
                 if !live_routed && !requested {

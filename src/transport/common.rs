@@ -252,7 +252,8 @@ impl FibonacciBackoff {
 }
 
 /// How many live executions can await their commission report. Past it the
-/// oldest is dropped, and its report reaches no live stream.
+/// oldest is dropped, and its report reaches no live stream. Bounds the ids
+/// whose report never comes, which otherwise stay until a reset.
 pub(crate) const LIVE_EXECUTIONS_CAPACITY: usize = 10_000;
 
 /// This client's live executions still awaiting their commission report.
