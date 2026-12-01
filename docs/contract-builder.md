@@ -228,22 +228,27 @@ let eth = Contract::crypto("ETH")
 
 ### Index
 
-Market indices with smart exchange and currency defaults.
+Market indices. The host exchange is required and differs by index (VIX on `SMART` drew
+error 200). The currency is optional: without it, contract details, historical bars and ticks,
+head timestamps and delayed market data matched the index's own currency, and a different
+currency drew error 200 in the two cases probed. See
+[wire facts](wire-facts/contracts.md#index-exchanges-that-resolve) for the indices and requests
+probed and what was not settled.
 
 ```rust
 use ibapi::contracts::Contract;
 
-// S&P 500 - automatically uses CBOE exchange and USD
-let spx = Contract::index("SPX");
+// S&P 500 on CBOE
+let spx = Contract::index("SPX").on_exchange("CBOE").build();
 
-// DAX - automatically uses EUREX exchange and EUR
-let dax = Contract::index("DAX");
+// Nasdaq-100 on NASDAQ (not CBOE)
+let ndx = Contract::index("NDX").on_exchange("NASDAQ").build();
 
-// FTSE - automatically uses FTSE exchange and GBP  
-let ftse = Contract::index("FTSE");
+// DAX on EUREX, currency stated
+let dax = Contract::index("DAX").on_exchange("EUREX").in_currency("EUR").build();
 
-// Custom index
-let custom = Contract::index("VIX");  // Defaults to SMART/USD
+// `build()` is not available until `on_exchange` is called
+// let vix = Contract::index("VIX").build();  // does not compile
 ```
 
 ### Bonds
@@ -366,6 +371,15 @@ let contract = Contract::stock("AAPL")
 
 IBKR supports trading in many currencies. The Currency type provides constants for major currencies and supports any currency code.
 
+`Currency::default()` is `USD`, and so is the currency of a `Contract` struct literal that ends in
+`..Default::default()`, as with the stock, option and futures builders. A contract listed only in
+another currency (an HSI future on HKFE, `700` on SEHK) draws error 200 "No security definition
+has been found" until its currency is set. An empty currency lets TWS resolve a contract with one
+listing, but is ambiguous for a stock on `SMART` listed in several currencies (error 200).
+
+A `..Default::default()` literal also takes exchange `SMART` and leaves the security type unset.
+`ContractBuilder::new()` leaves the exchange empty unless `.exchange(..)` sets one.
+
 ```rust
 use ibapi::contracts::Currency;
 
@@ -419,12 +433,18 @@ use ibapi::contracts::{HasLegs, SpreadBuilder};
 let spread: SpreadBuilder<Missing> = Contract::spread("AAPL");
 let spread: SpreadBuilder<HasLegs> = spread.vertical(11111, 22222);
 let combo = spread.build()?;
+
+// An index needs its exchange; the type parameter holds it once set
+use ibapi::contracts::{Exchange, IndexBuilder};
+let index: IndexBuilder<Missing> = Contract::index("SPX");
+let index: IndexBuilder<Exchange> = index.on_exchange("CBOE");
+let spx = index.build();
 ```
 
 ## Error Handling
 
-The API validates inputs and returns errors for invalid data. A bad value a caller can
-correct at runtime (a strike, a date) is an `ibapi::builder::ValidationError`, wrapped in
+The API validates inputs and returns errors for invalid data. A data value that fails a check
+(a strike, a date) is an `ibapi::builder::ValidationError`, wrapped in
 `Error::Validation` when a `build()` returns it. A missing required field (an option strike,
 a spread's legs) is caught at compile time where a typed builder can, and is
 `Error::InvalidArgument` where it can't (`ContractBuilder` without a symbol):

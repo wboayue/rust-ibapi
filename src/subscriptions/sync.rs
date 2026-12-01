@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use log::{debug, error, warn};
 
 use super::common::{
-    cancel_frame, collect_step, debug_assert_request_id_routable, drain_outcome, filter_notice, is_undeclared, notice_outcome, Bound, CollectStop,
-    DecoderContext, Drained, RoutedItem, SubscriptionItem,
+    cancel_frame, collect_step, continuing_error_as_notice, debug_assert_request_id_routable, drain_outcome, filter_notice, is_undeclared,
+    notice_outcome, Bound, CollectStop, DecoderContext, Drained, RoutedItem, SubscriptionItem,
 };
 use super::{log_cancel_error, StreamDecoder};
 use crate::client::ids::RequestId;
@@ -338,12 +338,13 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// ```no_run
     /// use ibapi::client::blocking::Client;
     /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::realtime::GenericTick;
     /// use ibapi::subscriptions::SubscriptionItem;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     /// let contract = Contract::stock("AAPL").build();
     /// let subscription = client.market_data(&contract)
-    ///     .generic_ticks(&["233"])
+    ///     .generic_ticks([GenericTick::RT_VOLUME])
     ///     .subscribe()
     ///     .expect("market data request failed");
     ///
@@ -370,6 +371,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     }
 
     fn handle_response(&self, response: Option<RoutedItem>) -> NextAction<Result<SubscriptionItem<T>, Error>> {
+        let response = response.map(|item| continuing_error_as_notice::<T>(item, &self.context));
         match response {
             Some(RoutedItem::Response(message)) if is_undeclared(T::RESPONSE_MESSAGE_IDS, &message) => {
                 log::trace!("skipping {:?} — not declared by this subscription's decoder", message.message_type());
@@ -405,11 +407,15 @@ impl<T: StreamDecoder<T>> Subscription<T> {
                 }
             },
             Some(RoutedItem::Notice(notice)) => {
+                let ends = T::notice_ends_request(&notice);
                 let item = notice_outcome(notice, self.batch_ended.load(Ordering::Relaxed));
                 // No `note_rejection`: that TWS ended the request is unverified,
                 // so drop still writes the cancel.
                 if item.is_err() {
                     self.stream_ended.store(true, Ordering::Relaxed);
+                } else if ends {
+                    self.stream_ended.store(true, Ordering::Relaxed);
+                    self.ended_natively.store(true, Ordering::Relaxed);
                 }
                 NextAction::Return(Some(item))
             }

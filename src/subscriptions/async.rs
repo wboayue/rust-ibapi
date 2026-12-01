@@ -13,8 +13,8 @@ use futures::StreamExt;
 use log::{debug, warn};
 
 use super::common::{
-    cancel_frame, collect_step, drain_outcome, filter_notice, is_undeclared, notice_outcome, Bound, CollectStop, DecoderContext, Drained, RoutedItem,
-    SubscriptionItem,
+    cancel_frame, collect_step, continuing_error_as_notice, drain_outcome, filter_notice, is_undeclared, notice_outcome, Bound, CollectStop,
+    DecoderContext, Drained, RoutedItem, SubscriptionItem,
 };
 use super::{log_cancel_error, StreamDecoder};
 use crate::messages::Notice;
@@ -360,7 +360,7 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// | `quiet` passed after a row | `Some(Ok(rows))` |
     /// | Stream ended | `Some(Ok(rows))` if any were read, else `None` |
     /// | Terminal error | `Some(Err(_))`; rows of the partial batch are dropped |
-    /// | Consumer fell behind and frames were dropped | `Some(Err(`[`Error::Gap`]`))` with [`Gap::Lagged`](crate::subscriptions::Gap::Lagged); the stream stays open for the next batch |
+    /// | Consumer fell behind and frames were dropped | `Some(Err(`[`Error::Gap`]`))` with [`Gap::Lagged`](crate::subscriptions::Gap::Lagged); the stream stays open for the next batch, unless it was still skipping an earlier shared reply, which ends it |
     /// | Transport reconnected (`order_update_stream` only) | `Some(Err(`[`Error::Gap`]`))` with [`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected); the stream stays open for the next batch |
     ///
     /// Notices are logged at `warn!`.
@@ -624,7 +624,7 @@ impl<T: StreamDecoder<T> + Send + 'static> Stream for Subscription<T> {
                 Poll::Pending => return Poll::Pending,
             };
 
-            match routed {
+            match continuing_error_as_notice::<T>(routed, context) {
                 RoutedItem::Response(message) => {
                     if is_undeclared(T::RESPONSE_MESSAGE_IDS, &message) {
                         log::trace!("skipping {:?} — not declared by this subscription's decoder", message.message_type());
@@ -657,11 +657,15 @@ impl<T: StreamDecoder<T> + Send + 'static> Stream for Subscription<T> {
                     }
                 }
                 RoutedItem::Notice(notice) => {
+                    let ends = T::notice_ends_request(&notice);
                     let item = notice_outcome(notice, batch_ended.load(Ordering::Relaxed));
                     // No `note_rejection`: that TWS ended the request is unverified,
                     // so drop still writes the cancel.
                     if item.is_err() {
                         stream_ended.store(true, Ordering::Relaxed);
+                    } else if ends {
+                        stream_ended.store(true, Ordering::Relaxed);
+                        ended_natively.store(true, Ordering::Relaxed);
                     }
                     return Poll::Ready(Some(item));
                 }
@@ -686,6 +690,9 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// next poll yields `Err(Error::Cancelled)`, frames not yet read are
     /// skipped, and the stream ends. A clone already waiting in `next()` is
     /// woken to yield it. Idempotent.
+    ///
+    /// A shared-channel cancel (`positions`, account updates) keeps running if
+    /// the caller stops waiting.
     pub async fn cancel(&self) {
         // The route itself is released at drop, by liveness.
         let request = &self.request;
@@ -700,6 +707,15 @@ impl<T: StreamDecoder<T>> Subscription<T> {
 
         let id = request.id();
         let message = request.pending_cancel(id);
+        // A shared cancel also releases the stream's count, which later
+        // requests of the type depend on, so it runs to completion even when
+        // this future is dropped. Other cancels only write the cancel frame.
+        if request.shared.is_some() {
+            if let Err(e) = request.spawn_cancel(id, message).await {
+                warn!("shared subscription cancel task failed: {e}");
+            }
+            return;
+        }
         if let Err(e) = send_cancel(&request.message_bus, id, request.shared, message).await {
             log_cancel_error("subscription", &e);
         }
@@ -723,6 +739,16 @@ impl<T: StreamDecoder<T>> Subscription<T> {
 
 #[allow(private_bounds)]
 impl<T: StreamDecoder<T>> RequestState<T> {
+    fn spawn_cancel(&self, id: Option<i32>, message: Option<Vec<u8>>) -> tokio::task::JoinHandle<()> {
+        let message_bus = self.message_bus.clone();
+        let shared = self.shared;
+        self.message_bus.runtime_handle().spawn(async move {
+            if let Err(e) = send_cancel(&message_bus, id, shared, message).await {
+                log_cancel_error("subscription", &e);
+            }
+        })
+    }
+
     /// The id a cancel names: the request id, else the order id.
     fn id(&self) -> Option<i32> {
         self.request_id.or(self.order_id)
@@ -832,12 +858,7 @@ impl<T: StreamDecoder<T>> Drop for RequestState<T> {
         }
         // Drop can't be async; the cancel is spawned on the bus's runtime,
         // which works from any thread, runtime or not.
-        let message_bus = self.message_bus.clone();
-        self.message_bus.runtime_handle().spawn(async move {
-            if let Err(e) = send_cancel(&message_bus, id, shared, message).await {
-                log_cancel_error("subscription", &e);
-            }
-        });
+        self.spawn_cancel(id, message);
     }
 }
 

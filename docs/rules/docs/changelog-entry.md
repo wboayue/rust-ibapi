@@ -20,6 +20,7 @@ entry under `## [Unreleased]` **in the same PR**.
 - One bullet per change, ending with the PR number, leading with the effect a user would notice
   rather than the mechanism. From `CHANGELOG.md`:
   `- Delayed-data advisories (codes 10089/10167) no longer terminate a market-data subscription before its data arrives (#677).`
+  The model is the shape, not the fact: its 10089 half was later reversed (#1297).
 - Breaking changes go under `Changed` or `Removed` **and** get a migration-guide section — see
   [user docs sync](user-docs-sync.md) for which guide.
 

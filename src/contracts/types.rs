@@ -99,6 +99,18 @@ impl_str_partial_eq!(Symbol);
 ///
 /// IBKR supports 160+ exchanges worldwide. This type provides a lightweight wrapper
 /// around exchange codes.
+///
+/// The default is `SMART`, IB's smart router, which a `Contract` struct literal ending in
+/// `..Default::default()` takes for `exchange` (its `primary_exchange` stays empty).
+/// [`ContractBuilder::new`](crate::contracts::ContractBuilder::new) builds an empty exchange
+/// unless [`exchange`](crate::contracts::ContractBuilder::exchange) sets one.
+///
+/// ```
+/// use ibapi::contracts::{Contract, Exchange};
+///
+/// assert_eq!(Exchange::default().as_str(), "SMART");
+/// assert_eq!(Contract::default().exchange, Exchange::default());
+/// ```
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Exchange(pub String);
@@ -162,6 +174,20 @@ impl_str_partial_eq!(Exchange);
 ///
 /// IBKR supports trading in many currencies worldwide. This type provides a lightweight
 /// wrapper around currency codes.
+///
+/// The default is `USD`, which a `Contract` struct literal ending in `..Default::default()` takes.
+/// A contract listed only in another currency (an HSI future on HKFE, `700` on SEHK) then draws
+/// error 200 "No security definition has been found". Set its currency, or set an empty one
+/// (`Currency::from("")`) to let TWS resolve a contract whose other fields name one listing.
+/// An empty currency is ambiguous for a stock on `SMART` listed in several currencies (AAPL also
+/// lists in CHF and CAD): market data and orders on it fail with error 200.
+///
+/// ```
+/// use ibapi::contracts::{Contract, Currency};
+///
+/// assert_eq!(Currency::default().as_str(), "USD");
+/// assert_eq!(Contract::default().currency, Currency::default());
+/// ```
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Currency(pub String);

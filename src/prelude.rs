@@ -41,7 +41,7 @@
 pub use crate::Client;
 pub use crate::ClientBuilder;
 pub use crate::Error;
-pub use crate::{ConnectivityStatus, DataFarm, DataFarmKind, Notice, NoticeCategory};
+pub use crate::{CancelReply, ConnectivityStatus, DataFarm, DataFarmKind, Notice, NoticeCategory};
 
 // Contract types
 pub use crate::contracts::{
@@ -58,14 +58,14 @@ pub use crate::market_data::historical::{
 
 // Market data types - realtime
 pub use crate::market_data::realtime::{
-    MarketDataBuilder, MarketDepthBuilder, Quote, RealtimeBarsBuilder, TickByTickBuilder, TickTypes, WhatToShow as RealtimeWhatToShow,
+    GenericTick, MarketDataBuilder, MarketDepthBuilder, Quote, RealtimeBarsBuilder, TickByTickBuilder, TickTypes, WhatToShow as RealtimeWhatToShow,
 };
 pub use crate::market_data::{IgnoreSize, MarketDataType, SmartDepth, TradingHours};
 
 // Order types
 pub use crate::orders::{
-    order_builder, Action, ApiOnly, AutoBind, ExecutionFilter, ExecutionFilterSide, ExecutionSide, OrderCancel, OrderOutcome, OrderUpdate, Orders,
-    PlaceOrder,
+    order_builder, Action, ApiOnly, AutoBind, CompletedOrder, ExecutionFilter, ExecutionFilterSide, ExecutionSide, OrderCancel, OrderLookup,
+    OrderOutcome, OrderUpdate, Orders, PlaceOrder,
 };
 
 // Account types

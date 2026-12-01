@@ -4,7 +4,7 @@
 //! between sync and async versions, avoiding code duplication.
 
 use crate::common::error_helpers;
-use crate::common::request_helpers::CancellableOneShot;
+use crate::common::request_helpers::{CancellableOneShot, OneShotKind};
 use crate::messages::{IncomingMessages, ResponseMessage};
 use crate::subscriptions::{DecoderContext, StreamDecoder};
 use crate::wsh::*;
@@ -31,6 +31,7 @@ pub(crate) enum WshMetadataRequest {}
 impl CancellableOneShot for WshMetadataRequest {
     type Proto = crate::proto::WshMetaData;
     type Output = WshMetadata;
+    const KIND: OneShotKind = OneShotKind::Lookup;
 
     fn decode(payload: Self::Proto) -> Result<WshMetadata, Error> {
         decoders::decode_wsh_metadata_proto(payload)
@@ -47,6 +48,7 @@ pub(crate) enum WshEventDataRequest {}
 impl CancellableOneShot for WshEventDataRequest {
     type Proto = crate::proto::WshEventData;
     type Output = WshEventData;
+    const KIND: OneShotKind = OneShotKind::Lookup;
 
     fn decode(payload: Self::Proto) -> Result<WshEventData, Error> {
         decoders::decode_wsh_event_data_proto(payload)

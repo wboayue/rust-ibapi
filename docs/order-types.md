@@ -53,6 +53,7 @@ let order = Order::builder().buy(100).limit(150.0).build()?;
   - [Bracket Orders](#bracket-orders)
   - [Preset Attached Orders](#preset-attached-orders)
   - [One-Cancels-All (OCA)](#one-cancels-all-oca)
+  - [Custom Linked Orders](#custom-linked-orders)
 - [Algorithmic Orders](#algorithmic-orders)
   - [VWAP](#vwap)
   - [TWAP](#twap)
@@ -960,6 +961,35 @@ All orders are checked before any is sent: if one fails (an empty group, an id i
 range), none goes out.
 
 **When to use:** When you want multiple entry strategies but only one execution.
+
+### Custom Linked Orders
+
+For a parent and children that a bracket doesn't cover, such as several exits, assign the ids
+yourself and send the chain with `submit_orders`. Each order goes out as built: set `transmit`
+false on every order but the last, and TWS holds the chain until the last one releases it.
+
+```rust
+let (parent_id, first_id, last_id) = (client.next_order_id(), client.next_order_id(), client.next_order_id());
+
+let mut entry = client.order(&contract).buy(100).limit(150.0).build_order()?;
+entry.transmit = false;
+let mut first_exit = client.order(&contract).sell(50).limit(160.0).parent(parent_id).build_order()?;
+first_exit.transmit = false;
+let last_exit = client.order(&contract).sell(50).limit(170.0).parent(parent_id).build_order()?;
+
+client.submit_orders([
+    (parent_id, &contract, &entry),
+    (first_id, &contract, &first_exit),
+    (last_id, &contract, &last_exit),
+])?;
+```
+
+All orders are checked before any is sent: a repeated id, id 0 or an id in the request range
+sends none. A held order gets no status and isn't listed by `open_orders`, so keep the ids: if a
+send fails partway, `Error::OrdersPartiallySent` names the ids that may be at TWS, and you cancel
+them by id after reconnecting.
+
+**When to use:** When your framework assigns order ids, or the chain isn't a single bracket.
 
 ## Algorithmic Orders
 

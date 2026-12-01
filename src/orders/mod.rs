@@ -131,6 +131,12 @@ pub struct Order {
     /// Intended for institutional customers only, although all customers may use it to identify the API client that sent the order when multiple API clients are running.
     pub order_ref: String,
     /// Specifies whether the order will be transmitted by TWS. If set to false, the order will be created at TWS but will not be sent.
+    ///
+    /// A held order sends no frames and is not listed by `all_open_orders`. A later unrelated
+    /// order does not release it; a transmitted child that names it as
+    /// [`parent_id`](Self::parent_id) does, and so does re-sending it under the same id with
+    /// `transmit` true (live: 2026-11-25 and 2026-11-30, server 223;
+    /// `docs/wire-facts/orders.md#held-orders-listings-cancel-sequence-other-clients-release`).
     pub transmit: bool,
     /// If set to true, the order is de-activated (inactive). Since TWS 10.48, `reqOpenOrders`
     /// returns de-activated orders; this flag distinguishes them from active orders.
@@ -156,6 +162,12 @@ pub struct Order {
     /// Requires TWS/Gateway server version 216 (`ADDITIONAL_ORDER_PARAMS_1`) or later.
     pub ignore_open_auction: bool,
     /// The order ID of the parent order, used for bracket and auto trailing stop orders.
+    ///
+    /// A child larger than its parent is cut to the parent's
+    /// [`total_quantity`](Self::total_quantity) without an error: a SELL LMT child of 5,000,000
+    /// on a parent of 1 was echoed as 1 (live: 2026-11-25, TWS 223; other child sizes and types
+    /// and IB Gateway not probed;
+    /// `docs/wire-facts/orders.md#bracket-child-quantity-follows-the-parent`).
     pub parent_id: i32,
     /// Order ID for a stop-loss that TWS attaches to this order from its order presets.
     ///
@@ -418,10 +430,13 @@ pub struct Order {
     ///   <br/>Value = The upper price    
     pub smart_combo_routing_params: Vec<TagValue>,
     /// List of Per-leg price following the same sequence combo legs are added. The combo price must be left unspecified when using per-leg prices.
+    /// Price every leg: TWS rejects a first leg priced alone with 321, and drops the prices
+    /// without an error when the first leg has none (live: 2026-12-01, server 226).
     ///
     /// On an order TWS sends back (any open-order or completed-order message, including those
     /// on a `place_order` stream), one entry per combo leg of the order's contract, `price:
-    /// None` for a leg TWS sent without one; empty for a non-combo contract.
+    /// None` for a leg TWS sent without one; empty for a non-combo contract. The entries follow
+    /// the echoed contract's legs, which TWS may list in another order than the one sent.
     pub order_combo_legs: Vec<OrderComboLeg>,
     /// For internal use only. Use the default value XYZ.
     pub order_misc_options: Vec<TagValue>,
@@ -441,7 +456,11 @@ pub struct Order {
     /// paper). See
     /// `docs/wire-facts/orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels`.
     pub ext_operator: String,
-    /// The native cash quantity.
+    /// The order's size in the quote currency (USD for EUR.USD) instead of
+    /// [`total_quantity`](Self::total_quantity), which may then be `0`. TWS echoes its estimate of
+    /// the quantity, and a filled order reports `Filled` with the unfilled rest of that estimate in
+    /// `remaining`. EUR.USD accepted it; AAPL stock, an AAPL option and ES drew error 10244, and
+    /// for BTC only a market buy passed that check (live: 2026-11-23 and 2026-11-24, paper). See `docs/wire-facts/orders.md#cash-quantity`.
     pub cash_qty: Option<f64>,
     /// Identifies a person as the responsible party for investment decisions within the firm. Orders covered by MiFID 2 (Markets in Financial Instruments Directive 2) must include either Mifid2DecisionMaker or Mifid2DecisionAlgo field (but not both). Requires TWS 969+.
     pub mifid2_decision_maker: String,
@@ -539,6 +558,8 @@ pub struct Order {
     pub conditions_cancel_order: bool,
     /// Indicates whether or not conditions will also be valid during the OVERNIGHT trading session.
     /// Takes effect with [`include_overnight`](Self::include_overnight). Requires server version 226.
+    /// A paper account drew 10371 for it on a US stock, with or without `include_overnight`
+    /// (live: 2026-12-01, server 226; `docs/wire-facts/orders.md`).
     pub conditions_include_overnight: bool,
     /// Define the Soft Dollar Tier used for the order. Only provided for registered professional advisors and hedge and mutual funds.
     pub soft_dollar_tier: SoftDollarTier,
@@ -920,6 +941,11 @@ pub enum TimeInForce {
     Auction,
     /// Good until Crossing (GTX).
     GoodTillCrossing,
+    /// Minutes: the order is cancelled after a few minutes if it has not filled. IB uses it for
+    /// cryptocurrency limit orders on PAXOS, which it cancels after 5 minutes; a crypto BUY order
+    /// must be `Minutes` or [`ImmediateOrCancel`](Self::ImmediateOrCancel). The wire text is
+    /// `Minutes`.
+    Minutes,
     /// Time-in-force string not modeled by this version of the API. Carries the
     /// raw wire value so callers can log, store, or act on it, rather than
     /// having an unrecognized value silently decode as [`Day`](Self::Day).
@@ -944,6 +970,7 @@ impl TimeInForce {
             TimeInForce::DayTillCanceled => "DTC",
             TimeInForce::Auction => "AUC",
             TimeInForce::GoodTillCrossing => "GTX",
+            TimeInForce::Minutes => "Minutes",
             TimeInForce::Unknown(raw) => raw,
         }
     }
@@ -959,6 +986,7 @@ impl TimeInForce {
             "DTC" => Some(TimeInForce::DayTillCanceled),
             "AUC" => Some(TimeInForce::Auction),
             "GTX" => Some(TimeInForce::GoodTillCrossing),
+            "Minutes" => Some(TimeInForce::Minutes),
             _ => None,
         }
     }
@@ -1257,14 +1285,73 @@ pub struct SoftDollarTier {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OrderData {
-    /// The order's unique id
-    pub order_id: i32,
     /// The order's Contract.
     pub contract: Contract,
-    /// The currently active order
+    /// The order. Its `order_id` is per API client: pair it with `order.client_id` to
+    /// identify an order across clients.
     pub order: Order,
     /// The order's OrderState
     pub order_state: OrderState,
+}
+
+/// A completed (terminal-state) order, as [`completed_orders`](crate::Client::completed_orders)
+/// returns it.
+///
+/// It has the fields of an [`OrderData`], but TWS fills them differently, so it is its own
+/// type. `order.total_quantity` is the quantity left unfilled, not the size ordered: `0` once
+/// filled. The size ordered is `total_quantity + filled_quantity`. `order.order_id` can be
+/// `0`; `order.perm_id` identifies the order.
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CompletedOrder {
+    /// The order's Contract.
+    pub contract: Contract,
+    /// The order. Its `total_quantity` is the quantity left unfilled.
+    pub order: Order,
+    /// The order's final OrderState.
+    pub order_state: OrderState,
+}
+
+impl CompletedOrder {
+    /// The order's [`OrderStatus`], with `filled` and `remaining` set from the record.
+    ///
+    /// `remaining` is `order.total_quantity` as is: `0` once filled, `400` for a 1000-share
+    /// order cancelled after 600 filled. The record has no fill prices, so
+    /// `average_fill_price` and `last_fill_price` are `None`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{CompletedOrder, Order, OrderState, OrderStatusKind};
+    ///
+    /// // 1000 shares ordered, cancelled after 600 filled.
+    /// let completed = CompletedOrder {
+    ///     order: Order { total_quantity: 400.0, filled_quantity: 600.0, ..Default::default() },
+    ///     order_state: OrderState { status: OrderStatusKind::Cancelled, ..Default::default() },
+    ///     ..Default::default()
+    /// };
+    ///
+    /// let status = completed.status();
+    /// assert_eq!(status.status, OrderStatusKind::Cancelled);
+    /// assert_eq!((status.filled, status.remaining), (600.0, 400.0));
+    /// assert_eq!(status.filled + status.remaining, 1000.0);
+    /// ```
+    pub fn status(&self) -> OrderStatus {
+        let order = &self.order;
+        OrderStatus {
+            order_id: order.order_id,
+            status: self.order_state.status.clone(),
+            filled: order.filled_quantity,
+            remaining: order.total_quantity,
+            average_fill_price: None,
+            perm_id: order.perm_id,
+            parent_id: order.parent_id,
+            last_fill_price: None,
+            client_id: order.client_id,
+            why_held: String::new(),
+            market_cap_price: None,
+        }
+    }
 }
 
 /// Provides an active order's current state.
@@ -1410,6 +1497,14 @@ impl_wire_enum!(OrderOpenClose, fallback Unknown);
 /// [`order_update_stream`](crate::Client::order_update_stream)); index
 /// commissions by `execution_id` rather than by position in the stream.
 ///
+/// A combo fill is one combo-level execution and then one per leg, and only the leg
+/// executions get a report, live or in the [`executions`](crate::Client::executions) replay.
+/// Code that joins every execution to a report never finds one for the combo-level
+/// execution. Recognize it by [`ExecutionData::contract`]'s `security_type` being
+/// [`SecurityType::Spread`](crate::contracts::SecurityType::Spread) (wire `BAG`), and don't
+/// wait on a report for it. Evidence: `docs/wire-facts/orders.md`, sections "Combo (BAG)
+/// executions and commissions" and "Combo (BAG) executions on an MES calendar spread".
+///
 /// # Examples
 ///
 /// ```
@@ -1519,6 +1614,14 @@ impl_wire_code!(OptionExerciseType {
 });
 
 /// Describes an order's execution.
+///
+/// A combo fill arrives as one execution for the combo (net price, combo quantity, no
+/// [`CommissionAndFeesReport`]) and then one per leg. All of them share
+/// [`perm_id`](Execution::perm_id) and the first two dot-separated fields of
+/// [`execution_id`](Execution::execution_id). `Execution` alone can't tell them apart: the
+/// combo-level one has [`ExecutionData::contract`] of security type
+/// [`SecurityType::Spread`](crate::contracts::SecurityType::Spread) (wire `BAG`); see
+/// `docs/wire-facts/orders.md#combo-bag-executions-and-commissions`.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, Default)]
 pub struct Execution {
@@ -1648,7 +1751,9 @@ pub struct OrderStatus {
     pub status: OrderStatusKind,
     /// Number of filled positions.
     pub filled: f64,
-    /// The remnant positions.
+    /// The remnant positions. `0` once `Filled`, except for a cash-quantity order: TWS sizes it
+    /// by an estimate, cancels the unfilled rest, and `Filled` keeps that rest here (live:
+    /// 2026-11-24, paper EUR.USD; see `docs/wire-facts/orders.md#cash-quantity`).
     pub remaining: f64,
     /// Average filling price. `None` when IBKR did not send a value (UNSET_DOUBLE on text protocol; missing optional field on protobuf).
     pub average_fill_price: Option<f64>,
@@ -1660,7 +1765,11 @@ pub struct OrderStatus {
     pub last_fill_price: Option<f64>,
     /// API client which submitted the order.
     pub client_id: i32,
-    /// This field is used to identify an order held when TWS is trying to locate shares for a short sell. The value used to indicate this is 'locate'.
+    /// Why TWS holds the order, or empty; a comma-joined list such as `child,trigger`. Seen:
+    /// `trigger` on a simulated trailing stop (`PreSubmitted`) and `child` on a child waiting on
+    /// its parent. IB documents `locate` for a short sale waiting for shares, but an order TWS held
+    /// for a locate drew notice 404 and kept `why_held` empty; watch for the 404 (live:
+    /// 2026-11-23 and 2026-11-30, paper; see `docs/wire-facts/orders.md#why_held-values`).
     pub why_held: String,
     /// If an order has been capped, this indicates the current capped price. Requires TWS 967+ and API v973.04+. Python API specifically requires API v973.06+. `None` when IBKR did not send a value.
     pub market_cap_price: Option<f64>,
@@ -1724,8 +1833,10 @@ pub enum OrderOutcome {
     /// status seen, if any. The order is left alone; cancel it yourself if
     /// you no longer want it.
     TimedOut(Option<OrderStatus>),
-    /// TWS refused the order with an error and no status, so it never
-    /// worked (e.g. 110, a price off the minimum tick). A rejection TWS
+    /// TWS refused the order with an order rejection
+    /// ([`NoticeCategory::OrderRejection`](crate::NoticeCategory::OrderRejection))
+    /// and no status, so it never worked (e.g. 110, a price off the minimum
+    /// tick). An error in another category ends no wait. A rejection TWS
     /// reports with an [`Inactive`](OrderStatusKind::Inactive) status, such as
     /// 201 for insufficient margin, is [`Ended`](Self::Ended).
     Rejected(crate::Notice),
@@ -1739,6 +1850,49 @@ pub enum OrderOutcome {
     PendingCreation(crate::Notice),
 }
 
+/// What TWS reports about one order, as `Client::find_order` and
+/// `Client::find_order_by_perm_id` return it.
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[allow(clippy::large_enum_variant)]
+pub enum OrderLookup {
+    /// This client's open orders list the order, with a status that is not
+    /// [terminal](OrderStatusKind::is_terminal): an
+    /// [active](OrderStatusKind::is_active) status,
+    /// [`ApiPending`](OrderStatusKind::ApiPending), or one this crate does not
+    /// recognize. TWS has not accepted an `ApiPending` order yet: check
+    /// [`is_active`](OrderStatusKind::is_active) on the status kind before
+    /// treating the order as working at IB. Carries the last open-order
+    /// record and the last status they listed for it; at least one is set.
+    Working {
+        /// The open-order record.
+        order: Option<OrderData>,
+        /// The order's status.
+        status: Option<OrderStatus>,
+    },
+    /// Completed orders list the order. `status` is
+    /// [`order.status()`](CompletedOrder::status):
+    /// its `status` is [`Filled`](OrderStatusKind::Filled) for a filled order
+    /// and [`Cancelled`](OrderStatusKind::Cancelled) for one cancelled or
+    /// rejected (a rejection with error 201 is listed as `Cancelled`, filled
+    /// `0`); `filled` and `remaining` give the fill. TWS's reason is in
+    /// `order.order_state.completed_status`, such as `"Cancelled by Trader"`.
+    Finished {
+        /// The completed-order record.
+        order: CompletedOrder,
+        /// The order's final status, built from `order`.
+        status: OrderStatus,
+    },
+    /// This client's open orders did not list the order working, and no
+    /// completed-orders reply read before `within` ran out listed it. That
+    /// includes an order open orders listed with a terminal status (live:
+    /// `Inactive` right after a 201 rejection) that completed orders did not
+    /// list yet: it leaves open orders up to about 200 ms before it reaches
+    /// completed orders. Right after an order's last status, pass a `within`
+    /// of a few hundred milliseconds.
+    NotFound,
+}
+
 /// Enumerates possible results from cancelling an order.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug)]
@@ -1747,12 +1901,13 @@ pub enum CancelOrder {
     OrderStatus(OrderStatus),
 }
 
-/// Enumerates possible results from querying an [Order].
+/// A row of an open-orders reply, from `open_orders`, `all_open_orders` or
+/// `auto_open_orders`. Completed orders are [`CompletedOrder`]s.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum Orders {
-    /// Detailed order data.
+    /// An open order.
     OrderData(OrderData),
     /// Order status update.
     OrderStatus(OrderStatus),
@@ -1919,6 +2074,11 @@ pub struct ExecutionFilter {
     /// `time` filters within the days the filter covers and never extends them: with
     /// [`last_n_days`](Self::last_n_days) at 0 that is today only, so a `time` on an earlier
     /// day returns nothing unless `last_n_days` reaches back to it.
+    ///
+    /// TWS 223 accepts a `time` from 1978-01-01 00:00 UTC on; an earlier one, such as
+    /// `OffsetDateTime::UNIX_EPOCH`, draws error 10314 (IB Gateway not probed). To ask for every execution in the window,
+    /// leave `time` at `None` (live: 2026-11-25, server 223;
+    /// `docs/wire-facts/orders.md#executions-last_n_days-and-specific_dates`).
     pub time: Option<time::OffsetDateTime>,
     /// The instrument's symbol
     pub symbol: String,
@@ -1969,4 +2129,5 @@ mod sync;
 mod r#async;
 
 #[cfg(test)]
+#[path = "mod_tests.rs"]
 mod tests;

@@ -95,6 +95,9 @@ impl Client {
     /// Display Groups are a TWS-only feature (not available in IB Gateway).
     /// Pass an id to [`subscribe_to_group_events`](Self::subscribe_to_group_events).
     ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
+    ///
     /// # Examples
     ///
     /// ```no_run

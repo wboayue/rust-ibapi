@@ -10,6 +10,8 @@ links from commits, PRs and code comments still lead somewhere.
 
 - [HistoricalDataEnd timestamp renderings](#historicaldataend-timestamp-renderings-904) (#904): needs a raw capture of a new rendering
 - [Preset attached orders: child lifecycle](#preset-attached-orders-child-lifecycle-905) (#905): needs order presets defined on the paper account
+- [Overlapping replies during an internet outage](#overlapping-replies-during-an-internet-outage): needs live runs of the probes below
+- [State machines: open assumptions](#state-machines-open-assumptions): needs live runs of the probes below
 
 ## HistoricalDataEnd timestamp renderings (#904)
 
@@ -22,7 +24,7 @@ shape below, with the gateway version and API date/time setting that produced it
 
 | Rendering | Source | Resolution |
 | --- | --- | --- |
-| `20260101 09:30:00 US/Eastern` | default "instrument timezone" setting; fixtures since 2.x | wall clock in the named zone; the zone is everything after the time (`China Standard Time` works) |
+| `20260101 09:30:00 US/Eastern` | default "instrument timezone" setting; fixtures since 2.x; TWS 223 in [`HistoricalDataEnd` timestamps on TWS](wire-facts/market-data.md#historicaldataend-timestamps-on-tws) | wall clock in the named zone; the zone is everything after the time (`China Standard Time` works) |
 | `20260910-04:33:56` | IB Gateway 10.50, "Send instrument-specific attributes ... in: UTC format", raw capture in #808 | UTC |
 
 ### Candidates (rejected today: parse error)
@@ -69,3 +71,64 @@ Define stock presets with an attached stop-loss and profit-taker in TWS (Global 
 ### Harness
 
 Rebuild the probe as a temporary `#[ignore]`d in-crate async test: open `order_update_stream()`, place a far-from-market parent via `.preset_stop_loss().preset_profit_taker().submit()`, print every item for ~6 s, cancel the parent, print again, then cancel the child ids.
+
+## Overlapping replies during an internet outage
+
+**Unblocked by:** a live run of each probe below, recorded in `docs/wire-facts/`.
+
+### Two positions requests outstanding at once during an outage
+
+- **Assumes:** one 2151 for each request
+  ([A positions request during an internet outage gets 2151, then nothing](wire-facts/accounts.md#a-positions-request-during-an-internet-outage-gets-2151-then-nothing)).
+  Two requests sent one after the other each drew their own 2151; two outstanding at once have
+  not been tried.
+- **Run on paper TWS:** after the 1100, write two `reqPositions` back to back, one of them from a
+  subscription dropped at once, and count the 2151s and how long each request waits.
+- **When:** needs an outage; a weekend is fine.
+
+### A held order-list reply and the reply to a later request
+
+- **Assumes:** replies sharing an end marker come in the order the requests were sent
+  ([Overlapping open-order requests](wire-facts/orders.md#overlapping-open-order-requests)).
+- **Run on paper TWS:** send `reqOpenOrders` 1 s after the 1100 and a second one 30 s later, both
+  held, and record which reply arrives first. Change a resting order between the two to see
+  whether a held reply lists the orders as they were when it was sent or when it was answered.
+- **When:** needs an outage; a weekend is fine.
+
+## State machines: open assumptions
+
+**Unblocked by:** a live run of each probe below, recorded in `docs/wire-facts/`.
+
+A row of a table in [`docs/state-machines.md`](state-machines.md) that rests on an assumption
+carries `ASSUMED:` and links to its probe here, and a test fails when the probe has no heading
+here. When a probe runs, record the wire fact, point the rows at its heading, and delete the probe.
+
+### Cancel from a new connection an order filled on an earlier one (TWS and Gateway), and on Gateway one cancelled on an earlier one
+
+- **Rows:** cancel replies: 10147 is `NotFound`, not "never created".
+- **Settled on paper TWS (2026-11-30):** a filled EUR.USD or MES order cancelled from a new
+  connection drew 10148 "state: Filled", and another client id drew 10147 for a working and for
+  a filled order
+  ([cancel from a new connection](wire-facts/orders.md#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one)).
+- **Still open, IB Gateway only:** fill 20,000 EUR.USD, flatten it, reconnect with the same
+  client id, and cancel the filled order: 10148 "state: Filled" or 10147? Also cancel a cancelled
+  order from a new connection (on TWS that drew 10148), and a working order from another client
+  id (on TWS 10147, as for a held order).
+- **When:** needs FX open and an IB Gateway.
+
+### A broken HMDS farm that goes inactive (2107) instead of OK
+
+- **Rows:** resubscribing after 10182: a 2107 for a broken HMDS farm counts as its recovery.
+- **Probe:** open keep-up-to-date bars, cut the gateway host's internet until 10182, restore it,
+  and record whether the broken farm reports 2106 or 2107, and whether a request sent at a 2107
+  is answered. No run has shown a 2107 after a 2105
+  ([data-farm notices](wire-facts/protocol.md#data-farm-notices)).
+- **When:** any session with HMDS data; the cut must be at the gateway host, not the client's.
+
+### Keep-up-to-date bars ended by 10182, then a 1101
+
+- **Rows:** resubscribing after 10182: a 1101 counts as a recovery, as the 1102 does.
+- **Probe:** as above, with a cut long enough for TWS to restore with 1101 "data lost": record
+  whether a request sent at the 1101 is answered. No run has shown a 1101
+  ([internet cut](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)).
+- **When:** any session with HMDS data; the cut must be at the gateway host.
