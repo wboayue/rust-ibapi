@@ -79,19 +79,144 @@ fn prepare_place_orders_returns_nothing_when_a_later_order_fails() {
     let ok = prepare_place_orders(
         &ids,
         server_versions::ATTACHED_ORDERS,
-        [(OrderId::from(1), &contract, &order), (OrderId::from(2), &contract, &order)],
+        &[(OrderId::from(1), &contract, &order), (OrderId::from(2), &contract, &order)],
     );
     assert_eq!(ok.expect("both orders prepare").len(), 2);
 
     let result = prepare_place_orders(
         &ids,
         server_versions::ATTACHED_ORDERS,
-        [
+        &[
             (OrderId::from(3), &contract, &order),
             (OrderId::from(REQUEST_ID_FLOOR), &contract, &order),
         ],
     );
     assert!(matches!(result, Err(Error::OrderIdInRequestRange { .. })), "{result:?}");
+}
+
+/// TWS applies a repeated id as a silent modify of the earlier order (live 2026-11-30), and
+/// creates attached orders under the preset ids, so those count. Table: the third order of a
+/// batch whose first two are ids 5 and 6.
+#[test]
+fn prepare_place_orders_rejects_a_repeated_id_before_reserving() {
+    let plain = Order::default();
+    let stop_loss_on_5 = Order {
+        preset_stop_loss_order_id: Some(5),
+        ..Order::default()
+    };
+    let profit_taker_on_6 = Order {
+        preset_profit_taker_order_id: Some(6),
+        ..Order::default()
+    };
+    let cases = [
+        ("paired id repeats", 5, &plain, "5"),
+        ("preset stop-loss id repeats", 7, &stop_loss_on_5, "5"),
+        ("preset profit-taker id repeats", 7, &profit_taker_on_6, "6"),
+    ];
+    let contract = Contract::default();
+    for (label, third_id, third, rejected) in cases {
+        let ids = ClientIdManager::new(1).unwrap();
+
+        let result = prepare_place_orders(
+            &ids,
+            server_versions::ATTACHED_ORDERS,
+            &[
+                (OrderId::from(5), &contract, &plain),
+                (OrderId::from(6), &contract, &plain),
+                (OrderId::from(third_id), &contract, third),
+            ],
+        );
+
+        assert!(
+            matches!(&result, Err(Error::Validation(ValidationError::InvalidField { field: "OrderId", value, .. })) if value == rejected),
+            "{label}: {result:?}"
+        );
+        assert_eq!(ids.next_order_id(), OrderId::from(1), "{label}: a rejected batch reserves nothing");
+    }
+}
+
+/// `parent_id` names another order, so a child naming an earlier order in the batch is the point.
+#[test]
+fn prepare_place_orders_accepts_a_parent_id_from_the_batch() {
+    let ids = ClientIdManager::new(1).unwrap();
+    let contract = Contract::default();
+    let parent = Order::default();
+    let child = Order {
+        parent_id: 5,
+        ..Order::default()
+    };
+
+    let requests = prepare_place_orders(
+        &ids,
+        server_versions::ATTACHED_ORDERS,
+        &[(OrderId::from(5), &contract, &parent), (OrderId::from(6), &contract, &child)],
+    );
+
+    assert_eq!(requests.expect("batch prepares").len(), 2);
+}
+
+#[test]
+fn prepare_place_orders_accepts_an_empty_batch() {
+    let ids = ClientIdManager::new(1).unwrap();
+    assert!(prepare_place_orders(&ids, server_versions::ATTACHED_ORDERS, &[]).unwrap().is_empty());
+}
+
+/// TWS answers order id 0 with 10149 "Invalid order id: 0" (live 2026-11-30).
+#[test]
+fn verify_order_ids_rejects_order_id_zero() {
+    let result = verify_order_ids(OrderId::from(0), &Order::default());
+    assert!(
+        matches!(&result, Err(Error::Validation(ValidationError::InvalidField { field: "OrderId", value, .. })) if value == "0"),
+        "{result:?}"
+    );
+}
+
+/// TWS replies for order `-1` arrive under its "no id" value and can't route back (live
+/// 2026-11-30), whether `-1` is the order's own id or one the order carries. Other negative ids
+/// pass: TWS creates hedge children under them.
+#[test]
+fn verify_order_ids_rejects_minus_one() {
+    let cases = [
+        ("own id", -1, Order::default()),
+        (
+            "parent_id",
+            1,
+            Order {
+                parent_id: -1,
+                ..Order::default()
+            },
+        ),
+        (
+            "preset_stop_loss_order_id",
+            1,
+            Order {
+                preset_stop_loss_order_id: Some(-1),
+                ..Order::default()
+            },
+        ),
+        (
+            "preset_profit_taker_order_id",
+            1,
+            Order {
+                preset_profit_taker_order_id: Some(-1),
+                ..Order::default()
+            },
+        ),
+    ];
+    for (label, order_id, order) in cases {
+        let result = verify_order_ids(OrderId::from(order_id), &order);
+        assert!(
+            matches!(&result, Err(Error::Validation(ValidationError::InvalidField { field: "OrderId", value, .. })) if value == "-1"),
+            "{label}: {result:?}"
+        );
+    }
+
+    let hedge_child_parent = Order {
+        parent_id: -2,
+        ..Order::default()
+    };
+    assert!(verify_order_ids(OrderId::from(-2), &Order::default()).is_ok());
+    assert!(verify_order_ids(OrderId::from(1), &hedge_child_parent).is_ok());
 }
 
 #[test]

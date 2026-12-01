@@ -115,6 +115,14 @@ impl Client {
     /// Requests details about a given market rule
     ///
     /// The market rule for an instrument on a particular exchange provides details about how the minimum price increment changes with price.
+    ///
+    /// The band edges and increments are in the contract's currency. For a contract whose
+    /// [`price_magnifier`](crate::contracts::ContractDetails::price_magnifier) is above 1, such as
+    /// an LSE stock quoted and ordered in pence, multiply them by the magnifier before comparing
+    /// them with an order or market data price: DGE's rule 1918 has a 0.005 GBP increment from
+    /// 10 GBP, and TWS refused a limit of 1800.2 pence with 110 and accepted 1800.5 (live:
+    /// 2026-12-01, server 226; `docs/wire-facts/contracts.md#price-magnifier-units`).
+    ///
     /// A list of market rule ids can be obtained by invoking [Self::contract_details()] for a particular contract.
     /// The returned market rule ID list will provide the market rule ID for the instrument in the correspond valid exchange list in [`crate::contracts::ContractDetails`].
     ///
@@ -159,6 +167,9 @@ impl Client {
     /// # Arguments
     /// * `bbo_exchange` - The BBO exchange token (e.g. `"a6"`).
     ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -192,6 +203,9 @@ impl Client {
     /// against TWS limits should count each reconnect (see the notice stream) as
     /// a possible extra request.
     ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -220,6 +234,9 @@ impl Client {
     /// * `volatility`      - Hypothetical annualized volatility as a fraction (`0.2` = 20%).
     /// * `underlying_price` - Hypothetical price of the underlying asset.
     ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -244,6 +261,9 @@ impl Client {
     /// * `contract`        - The [Contract] object representing the option for which the calculation is being requested.
     /// * `option_price`    - Hypothetical option price.
     /// * `underlying_price` - Hypothetical price of the underlying asset.
+    ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
     ///
     /// # Examples
     ///

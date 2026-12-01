@@ -233,32 +233,45 @@ fn crypto_builder() {
     assert_eq!(btc.currency, Currency::from("USD"));
 }
 
+/// (case, built contract, expected exchange, expected currency)
+type IndexCase = (&'static str, Contract, &'static str, &'static str);
+
 #[test]
-fn index_contract() {
-    // SPX should get CBOE and USD
-    let spx = Contract::index("SPX");
-    assert_eq!(spx.symbol, Symbol::from("SPX"));
-    assert_eq!(spx.security_type, Some(SecurityType::Index));
-    assert_eq!(spx.exchange, Exchange::from("CBOE"));
-    assert_eq!(spx.currency, Currency::from("USD"));
+fn index_builder() {
+    let cases: Vec<IndexCase> = vec![
+        ("exchange only", Contract::index("SPX").on_exchange("CBOE").build(), "CBOE", ""),
+        (
+            "exchange and currency",
+            Contract::index("SPX").on_exchange("EUREX").in_currency("EUR").build(),
+            "EUREX",
+            "EUR",
+        ),
+        (
+            "currency before exchange",
+            Contract::index("SPX").in_currency("EUR").on_exchange("EUREX").build(),
+            "EUREX",
+            "EUR",
+        ),
+        (
+            "second on_exchange replaces the first",
+            Contract::index("SPX").on_exchange("CBOE").on_exchange("NASDAQ").build(),
+            "NASDAQ",
+            "",
+        ),
+        (
+            "IndexBuilder::new",
+            IndexBuilder::new(String::from("SPX")).on_exchange("CBOE").build(),
+            "CBOE",
+            "",
+        ),
+    ];
 
-    // DAX should get EUREX and EUR
-    let dax = Contract::index("DAX");
-    assert_eq!(dax.symbol, Symbol::from("DAX"));
-    assert_eq!(dax.exchange, Exchange::from("EUREX"));
-    assert_eq!(dax.currency, Currency::from("EUR"));
-
-    // FTSE should get LSE and GBP
-    let ftse = Contract::index("FTSE");
-    assert_eq!(ftse.symbol, Symbol::from("FTSE"));
-    assert_eq!(ftse.exchange, Exchange::from("LSE"));
-    assert_eq!(ftse.currency, Currency::from("GBP"));
-
-    // Unknown should get SMART and USD
-    let unknown = Contract::index("XYZ");
-    assert_eq!(unknown.symbol, Symbol::from("XYZ"));
-    assert_eq!(unknown.exchange, Exchange::from("SMART"));
-    assert_eq!(unknown.currency, Currency::from("USD"));
+    for (case, contract, exchange, currency) in cases {
+        assert_eq!(contract.symbol, Symbol::from("SPX"), "{case}: symbol");
+        assert_eq!(contract.security_type, Some(SecurityType::Index), "{case}: security_type");
+        assert_eq!(contract.exchange, Exchange::from(exchange), "{case}: exchange");
+        assert_eq!(contract.currency, Currency::from(currency), "{case}: currency");
+    }
 }
 
 #[test]
@@ -413,7 +426,7 @@ fn contract_month_formatting() {
 #[test]
 fn default_implementations() {
     assert_eq!(Exchange::default().as_str(), "SMART");
-    assert_eq!(Currency::default().as_str(), "USD");
+    assert_eq!(Currency::default().as_str(), "");
 }
 
 #[test]

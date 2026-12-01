@@ -24,8 +24,10 @@ use time::{Date, OffsetDateTime};
 
 use crate::builder::ValidationError;
 use crate::common::error_helpers;
-use crate::common::request_helpers::CancellableOneShot;
-use crate::messages::{IncomingMessages, Notice, ResponseMessage, NO_SECURITY_DEFINITION_CODE};
+use crate::common::request_helpers::{CancellableOneShot, OneShotKind};
+use crate::messages::{
+    IncomingMessages, Notice, ResponseMessage, NO_SECURITY_DEFINITION_CODE, REQUEST_VALIDATION_CODE, WHAT_TO_SHOW_SUBSTITUTED_CODE,
+};
 use crate::protocol::Features;
 use crate::subscriptions::{DecoderContext, StreamDecoder};
 use crate::{Error, ToField};
@@ -664,6 +666,9 @@ impl StreamDecoder<HistoricalDataFrame> for HistoricalDataFrame {
         cancel_historical_data(request_id).map(Some)
     }
 
+    /// Live: keep-up-to-date requests draw 10182 when their HMDS farm breaks.
+    const ENDED_BY_FARM_LOSS: bool = true;
+
     /// `End` ends the request only without `keep_up_to_date`; with it, updates
     /// follow and drop must still cancel.
     fn is_snapshot_end(&self, context: &DecoderContext) -> bool {
@@ -672,10 +677,21 @@ impl StreamDecoder<HistoricalDataFrame> for HistoricalDataFrame {
 
     /// Without `keep_up_to_date`, any error: a one-shot query has nothing to
     /// continue after one. Verified live for 162, 200 and 10314, where TWS
-    /// answers a cancel with 366 (no query found). With it, only 200, after
-    /// which TWS answers the cancel with 366.
+    /// answers a cancel with 366 (no query found). With it, only 200 and 321
+    /// ("Source price not supported with live updates"): no frame followed
+    /// either for 65 s, and TWS answered the cancel with 366. 162 still
+    /// cancels: four of its texts behaved the same, but a pacing violation,
+    /// also a 162, could not be provoked to check.
     fn rejection_ends_request(notice: &Notice, context: &DecoderContext) -> bool {
-        !context.keep_up_to_date || notice.code == NO_SECURITY_DEFINITION_CODE
+        !context.keep_up_to_date || matches!(notice.code, NO_SECURITY_DEFINITION_CODE | REQUEST_VALIDATION_CODE)
+    }
+
+    /// Live: after 10299 TWS sends the bars of the series the error names
+    /// (AGGTRADES for crypto `TRADES`, TRADES for AGGTRADES on stocks and
+    /// futures), then the window. With `keep_up_to_date` it streams the
+    /// updates too, and a later cancel draws 162.
+    fn error_continues_request(notice: &Notice, _context: &DecoderContext) -> bool {
+        notice.code == WHAT_TO_SHOW_SUBSTITUTED_CODE
     }
 }
 
@@ -685,6 +701,7 @@ pub(crate) enum HeadTimestampRequest {}
 impl CancellableOneShot for HeadTimestampRequest {
     type Proto = crate::proto::HeadTimestamp;
     type Output = OffsetDateTime;
+    const KIND: OneShotKind = OneShotKind::Download;
 
     fn decode(payload: Self::Proto) -> Result<OffsetDateTime, Error> {
         common::decoders::decode_head_timestamp_proto(payload)
@@ -701,6 +718,7 @@ pub(crate) enum HistogramRequest {}
 impl CancellableOneShot for HistogramRequest {
     type Proto = crate::proto::HistogramData;
     type Output = Vec<HistogramEntry>;
+    const KIND: OneShotKind = OneShotKind::Download;
 
     fn decode(payload: Self::Proto) -> Result<Vec<HistogramEntry>, Error> {
         common::decoders::decode_histogram_data_proto(payload)
@@ -718,6 +736,7 @@ pub(crate) enum ScheduleRequest {}
 impl CancellableOneShot for ScheduleRequest {
     type Proto = crate::proto::HistoricalSchedule;
     type Output = Schedule;
+    const KIND: OneShotKind = OneShotKind::Download;
 
     fn decode(payload: Self::Proto) -> Result<Schedule, Error> {
         common::decoders::decode_historical_schedule_proto(payload)
@@ -772,8 +791,11 @@ pub enum WhatToShow {
     BidAsk,
     /// Aggregated trade data (wire value `AGGTRADES`).
     ///
-    /// Required for crypto contracts: TWS rejects `TRADES` for crypto with
-    /// error 10299, so crypto trade-price series must be requested as `AGGTRADES`.
+    /// Crypto's trade-price series. A crypto `TRADES` bar request draws error 10299 and TWS
+    /// serves the AGGTRADES series anyway; `AGGTRADES` on a stock or future draws 10299 and TWS
+    /// serves TRADES. With live updates (`subscribe_with_updates()`) crypto `AGGTRADES` draws 321, so crypto
+    /// bars stream only as `TRADES`. Historical ticks get nothing after 10299
+    /// (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`).
     AggTrades,
     /// Historical volatility computed by IB.
     HistoricalVolatility,

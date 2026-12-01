@@ -1,6 +1,6 @@
 use super::*;
 use crate::common::test_utils::helpers::{
-    assert_request, assert_request_proto, proto_response, request_message_count, text_response, TEST_REQ_ID_FIRST,
+    assert_request, assert_request_proto, proto_error_response, proto_response, request_message_count, text_response, TEST_REQ_ID_FIRST,
 };
 use crate::contracts::tick_types::TickType;
 use crate::contracts::{ComboLeg, Contract, Currency, DeltaNeutralContract, Exchange, LegAction, SecurityType, Symbol};
@@ -9,6 +9,7 @@ use crate::market_data::{IgnoreSize, MarketDataType, SmartDepth, TradingHours};
 use crate::messages::IncomingMessages;
 use crate::server_versions;
 use crate::stubs::MessageBusStub;
+use crate::subscriptions::SubscriptionItem;
 use crate::testdata::builders::market_data::{
     depth_market_data_description, market_data_request, market_depth_exchanges_request, market_depth_request, market_depth_response,
     mkt_depth_exchanges_response, realtime_bar_tick, realtime_bars_request, reroute_market_data, reroute_market_depth, tick_bid_ask,
@@ -440,10 +441,18 @@ fn basic_market_data() {
 
     let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
     let contract = Contract::stock("AAPL").build();
-    let generic_ticks = &["100", "101", "104", "106"]; // Option Volume, OI, Historical Vol, Implied Vol
+    let generic_ticks = &["100", "101", "104", "106"];
 
     // Test subscription creation
-    let result = client.market_data(&contract).generic_ticks(generic_ticks).subscribe();
+    let result = client
+        .market_data(&contract)
+        .generic_ticks([
+            GenericTick::OPTION_VOLUME,
+            GenericTick::OPTION_OPEN_INTEREST,
+            GenericTick::OPTION_HISTORICAL_VOLATILITY,
+            GenericTick::OPTION_IMPLIED_VOLATILITY,
+        ])
+        .subscribe();
 
     // Test receiving data
     let subscription = result.expect("Failed to create market data subscription");
@@ -509,7 +518,10 @@ fn market_data_with_combo_legs() {
     let generic_ticks: Vec<&str> = vec!["233", "456"];
 
     // Test subscription creation
-    let result = client.market_data(&contract).generic_ticks(&generic_ticks).subscribe();
+    let result = client
+        .market_data(&contract)
+        .generic_ticks([GenericTick::RT_VOLUME, GenericTick::IB_DIVIDENDS])
+        .subscribe();
     assert!(result.is_ok(), "Failed to create market data subscription with combo legs");
 
     assert_eq!(request_message_count(&message_bus), 1);
@@ -534,21 +546,13 @@ fn market_data_with_delta_neutral() {
         delta: 0.5,
         price: 100.0,
     });
-    let generic_ticks: Vec<&str> = vec![];
 
     // Test subscription creation
-    let result = client.market_data(&contract).generic_ticks(&generic_ticks).subscribe();
+    let result = client.market_data(&contract).subscribe();
     assert!(result.is_ok(), "Failed to create market data subscription with delta neutral");
 
     assert_eq!(request_message_count(&message_bus), 1);
-    assert_request(
-        &message_bus,
-        0,
-        &market_data_request()
-            .request_id(TEST_REQ_ID_FIRST)
-            .contract(&contract)
-            .generic_ticks(&generic_ticks),
-    );
+    assert_request(&message_bus, 0, &market_data_request().request_id(TEST_REQ_ID_FIRST).contract(&contract));
 }
 
 #[test]
@@ -564,15 +568,9 @@ fn market_data_regulatory_snapshot() {
         last_trade_date_or_contract_month: Some("202303".parse().unwrap()),
         ..Contract::default()
     };
-    let generic_ticks: Vec<&str> = vec![];
 
     // Test subscription creation
-    let result = client
-        .market_data(&contract)
-        .generic_ticks(&generic_ticks)
-        .snapshot()
-        .regulatory_snapshot()
-        .subscribe();
+    let result = client.market_data(&contract).snapshot().regulatory_snapshot().subscribe();
     assert!(result.is_ok(), "Failed to create regulatory snapshot market data subscription");
 
     assert_eq!(request_message_count(&message_bus), 1);
@@ -582,7 +580,6 @@ fn market_data_regulatory_snapshot() {
         &market_data_request()
             .request_id(TEST_REQ_ID_FIRST)
             .contract(&contract)
-            .generic_ticks(&generic_ticks)
             .snapshot(true)
             .regulatory_snapshot(true),
     );
@@ -718,4 +715,120 @@ fn market_depth_reroute_ends_without_cancel() {
     assert!(subscription.is_terminated());
     subscription.cancel();
     assert_eq!(message_bus.request_messages().len(), 1, "TWS ended the request: no cancel");
+}
+
+/// A request TWS refused with a terminal error that ends it at TWS: the
+/// subscription yields the error, ends, and its drop writes no cancel (TWS
+/// would answer one with 300 or 310).
+fn assert_rejection_ends_without_cancel<T: StreamDecoder<T> + std::fmt::Debug>(
+    message_bus: &MessageBusStub,
+    subscription: Subscription<T>,
+    code: i32,
+) {
+    match subscription.next() {
+        Some(Err(Error::Notice(notice))) => assert_eq!(notice.code, code),
+        other => panic!("expected the {code} rejection, got {other:?}"),
+    }
+    assert!(subscription.is_terminated());
+    drop(subscription);
+    assert_eq!(message_bus.request_messages().len(), 1, "TWS ended the request: no cancel");
+}
+
+fn rejecting_client(code: i32) -> (Arc<MessageBusStub>, Client) {
+    rejecting_client_with(code, "rejected")
+}
+
+fn rejecting_client_with(code: i32, message: &str) -> (Arc<MessageBusStub>, Client) {
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![proto_error_response(
+        TEST_REQ_ID_FIRST,
+        code,
+        message,
+    )]));
+    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+    (message_bus, client)
+}
+
+#[test]
+fn market_data_rejected_with_10168_skips_cancel() {
+    let (message_bus, client) = rejecting_client(10168);
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.market_data(&contract).snapshot().subscribe().expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 10168);
+}
+
+#[test]
+fn tick_by_tick_rejected_with_10189_skips_cancel() {
+    let (message_bus, client) = rejecting_client(10189);
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.tick_by_tick(&contract, 0).bid_ask(IgnoreSize::No).expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 10189);
+}
+
+#[test]
+fn realtime_bars_rejected_with_354_skips_cancel() {
+    let (message_bus, client) = rejecting_client(354);
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.realtime_bars(&contract).subscribe().expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 354);
+}
+
+#[test]
+fn realtime_bars_rejected_with_420_skips_cancel() {
+    let (message_bus, client) = rejecting_client_with(420, "Invalid Real-time Query:No market data permissions for NYSE STK");
+    let contract = Contract::stock("IBM").build();
+    let subscription = client.realtime_bars(&contract).subscribe().expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 420);
+}
+
+#[test]
+fn market_depth_rejected_with_354_skips_cancel() {
+    let (message_bus, client) = rejecting_client(354);
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.market_depth(&contract, 5).subscribe().expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 354);
+}
+
+/// A snapshot still ends on 10197 (unprobed there), and keeps its cancel.
+#[test]
+fn market_data_snapshot_ends_on_10197_and_still_cancels() {
+    let (message_bus, client) = rejecting_client(10197);
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.market_data(&contract).snapshot().subscribe().expect("subscribe failed");
+    assert!(matches!(subscription.next(), Some(Err(Error::Notice(n))) if n.code == 10197));
+    drop(subscription);
+    assert_eq!(message_bus.request_messages().len(), 2, "request, then the cancel");
+}
+
+/// On a stream, TWS resumes the ticks after 10197 (live, internet outage): the
+/// subscription yields it as a notice and reads on; drop still cancels.
+#[test]
+fn market_data_stream_reads_on_after_10197() {
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        proto_error_response(TEST_REQ_ID_FIRST, 10197, "No market data during competing live session"),
+        proto_response(
+            IncomingMessages::TickPrice,
+            tick_price().tick_type(1).price(185.50).size(100.0).encode_proto(),
+        ),
+    ]));
+    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.market_data(&contract).subscribe().expect("subscribe failed");
+
+    let notice = subscription.next();
+    assert!(matches!(&notice, Some(Ok(SubscriptionItem::Notice(n))) if n.code == 10197), "{notice:?}");
+    let tick = subscription.next();
+    assert!(matches!(&tick, Some(Ok(SubscriptionItem::Data(_)))), "{tick:?}");
+    drop(subscription);
+    assert_eq!(message_bus.request_messages().len(), 2, "request, then the cancel");
+}
+
+/// A 420 with a text not probed (a pacing violation) keeps the cancel.
+#[test]
+fn realtime_bars_rejected_with_unprobed_420_still_cancels() {
+    let (message_bus, client) = rejecting_client_with(420, "Invalid Real-time Query:Historical data request pacing violation");
+    let contract = Contract::stock("IBM").build();
+    let subscription = client.realtime_bars(&contract).subscribe().expect("subscribe failed");
+    assert!(matches!(subscription.next(), Some(Err(Error::Notice(n))) if n.code == 420));
+    drop(subscription);
+    assert_eq!(message_bus.request_messages().len(), 2, "request, then the cancel");
 }

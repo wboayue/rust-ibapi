@@ -37,6 +37,7 @@
 
 use std::time::Duration;
 
+use crate::common::request_helpers::OneShotTimeout;
 use crate::connection::common::{ConnectionConfig, Endpoint, StartupCallback};
 use crate::errors::Error;
 use crate::transport::common::MAX_RECONNECT_ATTEMPTS;
@@ -59,8 +60,7 @@ pub(super) struct BuilderState {
     pub(super) max_reconnect_attempts: Option<u32>,
     /// `None` (the default) sends without limit.
     pub(super) rate_limiter: Option<RateLimiter>,
-    /// `None` (the default) leaves request-id one-shots unbounded.
-    pub(super) one_shot_timeout: Option<Duration>,
+    pub(super) one_shot_timeout: OneShotTimeout,
 }
 
 impl Default for BuilderState {
@@ -74,7 +74,7 @@ impl Default for BuilderState {
             startup_callback: None,
             max_reconnect_attempts: Some(MAX_RECONNECT_ATTEMPTS),
             rate_limiter: None,
-            one_shot_timeout: None,
+            one_shot_timeout: OneShotTimeout::Unset,
         }
     }
 }
@@ -84,7 +84,7 @@ impl Default for BuilderState {
 pub(crate) struct ClientConfig {
     pub(crate) connection: ConnectionConfig,
     pub(crate) rate_limiter: Option<RateLimiter>,
-    pub(crate) one_shot_timeout: Option<Duration>,
+    pub(crate) one_shot_timeout: OneShotTimeout,
 }
 
 impl BuilderState {
@@ -94,8 +94,10 @@ impl BuilderState {
                 "ClientBuilder: rate_limiter must allow at least 1 message per second".into(),
             ));
         }
-        if self.one_shot_timeout == Some(Duration::ZERO) {
-            return Err(Error::InvalidArgument("ClientBuilder: one_shot_timeout must be longer than zero".into()));
+        if self.one_shot_timeout == OneShotTimeout::Fixed(Duration::ZERO) {
+            return Err(Error::InvalidArgument(
+                "ClientBuilder: one_shot_timeout must be longer than zero; no_one_shot_timeout removes the limit".into(),
+            ));
         }
         let endpoint = self.endpoint()?;
         Ok(ClientConfig {
@@ -139,7 +141,7 @@ pub mod sync_impl {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use super::BuilderState;
+    use super::{BuilderState, OneShotTimeout};
     use crate::client::sync::Client;
     use crate::connection::common::StartupMessage;
     use crate::errors::Error;
@@ -261,17 +263,22 @@ pub mod sync_impl {
 
         /// Fail a one-shot request, one that returns a value rather than a
         /// subscription, with [`Error::Timeout`] when TWS hasn't answered
-        /// within `timeout`. Default: requests answered on their own request id,
-        /// such as `historical_data(..).fetch()`, `head_timestamp` and the
-        /// option calculations, wait without a limit; the rest fail after 30 s.
+        /// within `timeout`. Default: historical downloads (bars, ticks,
+        /// histograms, `head_timestamp`, schedules and news headlines) fail
+        /// after 30 minutes; every other one-shot fails after 30 s.
+        /// [`no_one_shot_timeout`](Self::no_one_shot_timeout) removes the limit
+        /// for requests answered on their own request id.
         ///
         /// The clock starts when the call does and keeps running across a
         /// reconnect and the resends after it: a reconnect that outlasts the
         /// timeout ends the call with [`Error::Timeout`]. A request TWS can
         /// cancel is cancelled on timeout.
+        /// One bound covers every kind: raising it for a long download also
+        /// lengthens every lookup's wait.
         /// Subscriptions are not affected: bound those with
         /// `collect_to_end_within`. `timeout` must be longer than zero, or the
-        /// connect fails with [`Error::InvalidArgument`].
+        /// connect fails with [`Error::InvalidArgument`]. Overrides an earlier
+        /// `no_one_shot_timeout`.
         ///
         /// # Examples
         ///
@@ -286,7 +293,29 @@ pub mod sync_impl {
         ///     .connect();
         /// ```
         pub fn one_shot_timeout(mut self, timeout: Duration) -> Self {
-            self.state.one_shot_timeout = Some(timeout);
+            self.state.one_shot_timeout = OneShotTimeout::Fixed(timeout);
+            self
+        }
+
+        /// Let one-shots answered on their own request id, such as
+        /// `historical_data(..).fetch()`, `head_timestamp` and
+        /// `matching_symbols`, wait for TWS's answer without a time limit.
+        /// Requests answered without a request id (`server_time`,
+        /// `managed_accounts`, `request_fa`, ...) still fail after 30 s: a TWS
+        /// error can't end their wait.
+        /// Overrides an earlier [`one_shot_timeout`](Self::one_shot_timeout).
+        ///
+        /// A request TWS neither answers nor rejects then blocks the calling
+        /// thread.
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// # use ibapi::client::blocking::Client;
+        /// let _ = Client::builder().address("127.0.0.1:4002").client_id(100).no_one_shot_timeout().connect();
+        /// ```
+        pub fn no_one_shot_timeout(mut self) -> Self {
+            self.state.one_shot_timeout = OneShotTimeout::Unbounded;
             self
         }
 
@@ -305,7 +334,7 @@ pub mod sync_impl {
         ///     .address("127.0.0.1:4002")
         ///     .client_id(100)
         ///     .startup_callback(|msg| if let StartupMessage::OpenOrder(o) = msg {
-        ///         println!("startup open order: {}", o.order_id);
+        ///         println!("startup open order: {}", o.order.order_id);
         ///     })
         ///     .connect();
         /// ```
@@ -390,7 +419,7 @@ pub mod async_impl {
     use tokio::io::{AsyncRead, AsyncWrite};
     use tokio::sync::broadcast;
 
-    use super::BuilderState;
+    use super::{BuilderState, OneShotTimeout};
     use crate::client::r#async::Client;
     use crate::connection::common::StartupMessage;
     use crate::errors::Error;
@@ -609,17 +638,22 @@ pub mod async_impl {
 
         /// Fail a one-shot request, one that returns a value rather than a
         /// subscription, with [`Error::Timeout`] when TWS hasn't answered
-        /// within `timeout`. Default: requests answered on their own request id,
-        /// such as `historical_data(..).fetch()`, `head_timestamp` and the
-        /// option calculations, wait without a limit; the rest fail after 30 s.
+        /// within `timeout`. Default: historical downloads (bars, ticks,
+        /// histograms, `head_timestamp`, schedules and news headlines) fail
+        /// after 30 minutes; every other one-shot fails after 30 s.
+        /// [`no_one_shot_timeout`](Self::no_one_shot_timeout) removes the limit
+        /// for requests answered on their own request id.
         ///
         /// The clock starts when the call does and keeps running across a
         /// reconnect and the resends after it: a reconnect that outlasts the
         /// timeout ends the call with [`Error::Timeout`]. A request TWS can
         /// cancel is cancelled on timeout.
+        /// One bound covers every kind: raising it for a long download also
+        /// lengthens every lookup's wait.
         /// Subscriptions are not affected: bound those with
         /// `collect_to_end_within`. `timeout` must be longer than zero, or the
-        /// connect fails with [`Error::InvalidArgument`].
+        /// connect fails with [`Error::InvalidArgument`]. Overrides an earlier
+        /// `no_one_shot_timeout`.
         ///
         /// # Examples
         ///
@@ -637,7 +671,31 @@ pub mod async_impl {
         /// # Ok(()) }
         /// ```
         pub fn one_shot_timeout(mut self, timeout: Duration) -> Self {
-            self.state.one_shot_timeout = Some(timeout);
+            self.state.one_shot_timeout = OneShotTimeout::Fixed(timeout);
+            self
+        }
+
+        /// Let one-shots answered on their own request id, such as
+        /// `historical_data(..).fetch()`, `head_timestamp` and
+        /// `matching_symbols`, wait for TWS's answer without a time limit.
+        /// Requests answered without a request id (`server_time`,
+        /// `managed_accounts`, `request_fa`, ...) still fail after 30 s: a TWS
+        /// error can't end their wait.
+        /// Overrides an earlier [`one_shot_timeout`](Self::one_shot_timeout).
+        ///
+        /// A request TWS neither answers nor rejects then never completes; to
+        /// bound one call, wrap its future in `tokio::time::timeout`.
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// # async fn run() -> Result<(), ibapi::Error> {
+        /// use ibapi::Client;
+        /// let _client = Client::builder().address("127.0.0.1:4002").client_id(100).no_one_shot_timeout().connect().await?;
+        /// # Ok(()) }
+        /// ```
+        pub fn no_one_shot_timeout(mut self) -> Self {
+            self.state.one_shot_timeout = OneShotTimeout::Unbounded;
             self
         }
 
@@ -656,7 +714,7 @@ pub mod async_impl {
         ///     .address("127.0.0.1:4002")
         ///     .client_id(100)
         ///     .startup_callback(|msg| if let StartupMessage::OpenOrder(o) = msg {
-        ///         println!("startup open order: {}", o.order_id);
+        ///         println!("startup open order: {}", o.order.order_id);
         ///     })
         ///     .connect()
         ///     .await?;

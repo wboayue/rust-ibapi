@@ -179,7 +179,7 @@ fn check_all() -> Roster {
     use crate::market_data::realtime::{Bar, MarketDepths, TickTypes};
     use crate::market_data::{TickBidAsk, TickLast, TickMidpoint};
     use crate::news::{HistoricalNewsFrame, NewsArticle, NewsBulletin};
-    use crate::orders::{CancelOrder, Executions, OrderStatus, OrderUpdate, Orders, PlaceOrder};
+    use crate::orders::{CancelOrder, CompletedOrder, Executions, OrderStatus, OrderUpdate, Orders, PlaceOrder};
     use crate::scanner::ScannerData;
     use crate::wsh::WshEventData;
 
@@ -210,6 +210,7 @@ fn check_all() -> Roster {
     check_stream::<Executions>(&mut roster);
     check_stream::<OrderUpdate>(&mut roster);
     check_stream::<Orders>(&mut roster);
+    check_stream::<CompletedOrder>(&mut roster);
     check_stream::<PlaceOrder>(&mut roster);
     check_stream::<Vec<ScannerData>>(&mut roster);
     check_stream::<WshEventData>(&mut roster);
