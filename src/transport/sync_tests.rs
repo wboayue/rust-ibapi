@@ -2289,17 +2289,17 @@ fn notice_stream_closes_on_shutdown() -> Result<(), Error> {
 
 // ---- order-routing strategy tests ----
 //
-// `process_orders` dispatches by `order_routing_strategy(message_type)`. Each
-// strategy has a different fallback order (order_id → request_id, by execution_id,
-// shared-only). For each strategy we cover the positive route, every fallback,
-// and the orphan-fallthrough.
+// `process_orders` dispatches by `order_routing_strategy(message_type, ..)`.
+// Each strategy has its own route (order_id, request_id, by execution_id,
+// shared-only). For each strategy we cover the positive route and the
+// orphan-fallthrough.
 
 #[test]
 fn execution_data_routes_to_order_channel() -> Result<(), Error> {
     let (stream, bus) = make_bus();
     let sub = bus.send_order_request(OrderId::from(7), &[])?;
 
-    stream.push_inbound(execution_data_frame(CLIENT_ID, RequestId::nth(99).raw(), 7, "exec-1"));
+    stream.push_inbound(execution_data_frame(CLIENT_ID, -1, 7, "exec-1"));
     bus.dispatch()?;
 
     let msg = sub.next_timeout(TICK).expect("order sub got no message")?;
@@ -2309,7 +2309,7 @@ fn execution_data_routes_to_order_channel() -> Result<(), Error> {
 }
 
 #[test]
-fn execution_data_falls_back_to_request_channel() -> Result<(), Error> {
+fn execution_data_reply_routes_to_request_channel() -> Result<(), Error> {
     let (stream, bus) = make_bus();
     let request_id = RequestId::nth(99);
     let sub = bus.send_request(request_id, &[])?;
@@ -2323,26 +2323,7 @@ fn execution_data_falls_back_to_request_channel() -> Result<(), Error> {
 }
 
 #[test]
-fn execution_data_end_routes_to_order_channel() -> Result<(), Error> {
-    let (stream, bus) = make_bus();
-    let sub = bus.send_order_request(OrderId::from(7), &[])?;
-
-    stream.push_inbound(binary_proto(
-        crate::messages::IncomingMessages::ExecutionDataEnd as i32,
-        &crate::proto::ExecutionDetailsEnd { req_id: Some(7) },
-    ));
-    bus.dispatch()?;
-
-    let msg = sub.next_timeout(TICK).expect("order sub got no end")?;
-    assert_eq!(msg.message_type(), crate::messages::IncomingMessages::ExecutionDataEnd);
-    Ok(())
-}
-
-/// ExecutionDataEnd's `req_id` doubles as the order_id key for the router; a
-/// request-range id misses the order channel and falls back to the request
-/// channel.
-#[test]
-fn execution_data_end_falls_back_to_request_channel() -> Result<(), Error> {
+fn execution_data_end_routes_to_request_channel() -> Result<(), Error> {
     let (stream, bus) = make_bus();
     let request_id = RequestId::nth(7);
     let sub = bus.send_request(request_id, &[])?;
@@ -2367,7 +2348,7 @@ fn commission_and_fees_report_routes_via_execution_id_mapping() -> Result<(), Er
     let (stream, bus) = make_bus();
     let sub = bus.send_order_request(OrderId::from(7), &[])?;
 
-    stream.push_inbound(execution_data_frame(CLIENT_ID, RequestId::nth(99).raw(), 7, "exec-abc"));
+    stream.push_inbound(execution_data_frame(CLIENT_ID, -1, 7, "exec-abc"));
     stream.push_inbound(binary_proto(
         crate::messages::IncomingMessages::CommissionsAndFeesReport as i32,
         &crate::proto::CommissionAndFeesReport {
@@ -2904,16 +2885,20 @@ fn execution_aliases_pruned_when_subscriptions_drop() -> Result<(), Error> {
     stream.push_inbound(execution_data_frame(CLIENT_ID, RequestId::nth(99).raw(), 0, "exec-request"));
     bus.dispatch()?;
     bus.dispatch()?;
-    assert_eq!(bus.executions.len(), 2, "both executions mapped");
+    assert!(bus.executions.contains(&"exec-order".to_string()), "order execution mapped");
+    assert!(bus.requested_executions.contains(&"exec-request".to_string()), "reply execution mapped");
 
     drop(order);
     drain_cleanup_signals(&bus);
-    assert!(!bus.executions.contains(&"exec-order".to_string()), "order alias leaked");
-    assert!(bus.executions.contains(&"exec-request".to_string()), "live request alias pruned");
+    assert_eq!(bus.executions.len(), 0, "order alias leaked");
+    assert!(
+        bus.requested_executions.contains(&"exec-request".to_string()),
+        "live request alias pruned"
+    );
 
     drop(executions);
     drain_cleanup_signals(&bus);
-    assert_eq!(bus.executions.len(), 0, "request alias leaked");
+    assert_eq!(bus.requested_executions.len(), 0, "request alias leaked");
 
     bus.request_shutdown();
     handle.join().expect("cleanup thread join");
@@ -4538,7 +4523,8 @@ fn foreign_execution_answers_requests_only() -> Result<(), Error> {
     stream.push_inbound(execution_data_frame(CLIENT_ID + 1, request_id.raw(), 7, "exec-1"));
     stream.push_inbound(commission_frame("exec-1"));
     stream.push_inbound(execution_data_frame(CLIENT_ID + 1, -1, 7, "exec-2"));
-    for _ in 0..3 {
+    stream.push_inbound(commission_frame("exec-2"));
+    for _ in 0..4 {
         bus.dispatch()?;
     }
 
@@ -4547,10 +4533,129 @@ fn foreign_execution_answers_requests_only() -> Result<(), Error> {
         .collect();
     assert_eq!(types, [IncomingMessages::ExecutionData, IncomingMessages::CommissionsAndFeesReport]);
     assert!(order_route.next_timeout(TICK).is_none(), "order route got it");
-    let updates: Vec<_> = std::iter::from_fn(|| updates.next_timeout(TICK))
-        .map(|m| m.unwrap().message_type())
-        .collect();
-    assert!(!updates.contains(&IncomingMessages::ExecutionData), "update stream got {updates:?}");
+    assert!(updates.next_timeout(TICK).is_none(), "update stream got it");
+    Ok(())
+}
+
+fn routed_labels(sub: &InternalSubscription) -> Vec<String> {
+    std::iter::from_fn(|| sub.next_timeout_routed(TICK)).map(routed_label).collect()
+}
+
+fn execution_data_end_frame(request_id: RequestId) -> Vec<u8> {
+    binary_proto(
+        IncomingMessages::ExecutionDataEnd as i32,
+        &crate::proto::ExecutionDetailsEnd {
+            req_id: Some(request_id.raw()),
+        },
+    )
+}
+
+/// How the live fill, its commission report, an `executions` reply listing
+/// the fill (row, report, end marker) and the order's streams interleave.
+/// TWS sends one report for the live fill plus one inside each reply that
+/// lists it; a reply row carries the request's id, a live fill -1
+/// (`docs/wire-facts/orders.md`). The live streams get the fill and its first
+/// report once; the request gets its rows, the reports for them, and its end.
+#[test]
+fn executions_replies_and_live_fills_reach_their_own_streams() -> Result<(), Error> {
+    #[derive(Clone, Copy)]
+    enum Frame {
+        Live,
+        Reply,
+        Commission,
+        End,
+    }
+    use Frame::*;
+    let live = ["ExecutionData", "CommissionsAndFeesReport"];
+    // (name, frames, order route and update stream, request)
+    type Case<'a> = (&'a str, &'a [Frame], &'a [&'a str], &'a [&'a str]);
+    let cases: [Case; 5] = [
+        (
+            "reply after the live pair",
+            &[Live, Commission, Reply, Commission, End],
+            &live,
+            &["ExecutionData", "CommissionsAndFeesReport", "ExecutionDataEnd"],
+        ),
+        (
+            // The reply lists the fill without a report; the live report
+            // follows its end marker and still reaches the open request.
+            "reply racing the live report",
+            &[Live, Reply, End, Commission],
+            &live,
+            &["ExecutionData", "ExecutionDataEnd", "CommissionsAndFeesReport"],
+        ),
+        (
+            "reply with no live fill this session",
+            &[Reply, Commission, End],
+            &[],
+            &["ExecutionData", "CommissionsAndFeesReport", "ExecutionDataEnd"],
+        ),
+        ("live pair, no reply", &[Live, Commission], &live, &[]),
+        (
+            // Not seen on the wire; the reply's report is not gated, and the
+            // later live pair still reaches the live streams once.
+            "reply before the live fill",
+            &[Reply, Commission, End, Live, Commission],
+            &live,
+            &[
+                "ExecutionData",
+                "CommissionsAndFeesReport",
+                "ExecutionDataEnd",
+                "CommissionsAndFeesReport",
+            ],
+        ),
+    ];
+    for (name, frames, live_expected, request_expected) in cases {
+        let (stream, bus) = make_bus();
+        let order_route = bus.send_order_request(OrderId::from(7), &[])?;
+        let updates = bus.create_order_update_subscription()?;
+        let request_id = RequestId::nth(99);
+        let request = bus.send_request(request_id, &[])?;
+
+        for frame in frames {
+            stream.push_inbound(match frame {
+                Live => execution_data_frame(CLIENT_ID, -1, 7, "exec-1"),
+                Reply => execution_data_frame(CLIENT_ID, request_id.raw(), 7, "exec-1"),
+                Commission => commission_frame("exec-1"),
+                End => execution_data_end_frame(request_id),
+            });
+            bus.dispatch()?;
+        }
+
+        assert_eq!(routed_labels(&order_route), live_expected, "{name}: order route");
+        assert_eq!(routed_labels(&updates), live_expected, "{name}: update stream");
+        assert_eq!(routed_labels(&request), request_expected, "{name}: request");
+    }
+    Ok(())
+}
+
+/// A commission report carries only its execution id, so two `executions`
+/// replies open at once that list one execution each receive both reports.
+#[test]
+fn overlapping_replies_each_receive_both_reports() -> Result<(), Error> {
+    let (stream, bus) = make_bus();
+    let (first_id, second_id) = (RequestId::nth(98), RequestId::nth(99));
+    let first = bus.send_request(first_id, &[])?;
+    let second = bus.send_request(second_id, &[])?;
+
+    stream.push_inbound(execution_data_frame(CLIENT_ID, first_id.raw(), 7, "exec-1"));
+    stream.push_inbound(execution_data_frame(CLIENT_ID, second_id.raw(), 7, "exec-1"));
+    stream.push_inbound(commission_frame("exec-1"));
+    stream.push_inbound(commission_frame("exec-1"));
+    stream.push_inbound(execution_data_end_frame(first_id));
+    stream.push_inbound(execution_data_end_frame(second_id));
+    for _ in 0..6 {
+        bus.dispatch()?;
+    }
+
+    let expected = [
+        "ExecutionData",
+        "CommissionsAndFeesReport",
+        "CommissionsAndFeesReport",
+        "ExecutionDataEnd",
+    ];
+    assert_eq!(routed_labels(&first), expected, "first");
+    assert_eq!(routed_labels(&second), expected, "second");
     Ok(())
 }
 

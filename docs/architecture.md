@@ -91,6 +91,11 @@ sequenceDiagram
    that placed the order. A TWS error on the order id ends only the newest subscription whose
    request was written; the others receive it as a notice and keep receiving the order's
    updates.
+   - A live execution carries request id -1. It reaches its order's subscriptions and the
+     order update stream, which also receive its first commission report.
+   - An execution row in an `executions` reply carries its request's id and reaches only that
+     request, with the commission reports for the executions it lists. Commission reports carry
+     only the execution id, so the transport routes them by execution id (`LiveExecutions`).
 
 ## Module Structure
 

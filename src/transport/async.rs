@@ -38,7 +38,7 @@ use crate::messages::{is_cancel_frame, IncomingMessages, OutgoingMessages, Respo
 use crate::subscriptions::{Gap, NoticeEvent};
 use crate::Error;
 
-use super::common::{lock, log_orphan, report_unroutable_frame, Lease, LeaseRef};
+use super::common::{lock, log_orphan, report_unroutable_frame, Lease, LeaseRef, LiveExecutions};
 use super::order_taps::{NewTap, OrderTaps};
 use super::rate_limiter::RateLimiter;
 use super::routing::{
@@ -493,10 +493,14 @@ pub struct AsyncTcpMessageBus<S: AsyncStream = AsyncSocket> {
     connection: Arc<AsyncConnection<S>>,
     requests: Arc<SenderHash<RequestId>>,
     orders: Arc<SenderHash<OrderId>>,
-    /// Execution-id aliases of request and order routes, for the commission
-    /// reports that follow an execution. Pruned when the owning request or
-    /// order subscription is cleaned up.
+    /// Order routes aliased under their live executions' ids, for the
+    /// commission reports that follow. Pruned when the owning order
+    /// subscription is cleaned up.
     executions: Arc<SenderHash<String>>,
+    /// `executions` request routes aliased under the ids their replies list.
+    /// Pruned when the owning request subscription is cleaned up.
+    requested_executions: Arc<SenderHash<String>>,
+    live_executions: LiveExecutions,
     shared_channels: SharedChannels,
     /// The order-update stream and the per-order status streams. A std lock
     /// inside, like the registries', so shutdown can close it from `Drop`.
@@ -572,6 +576,8 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
             requests: Arc::new(SenderHash::new()),
             orders: Arc::new(SenderHash::new()),
             executions: Arc::new(SenderHash::new()),
+            requested_executions: Arc::new(SenderHash::new()),
+            live_executions: LiveExecutions::default(),
             shared_channels: SharedChannels::new(|request| ChannelClass::of_shared(request).capacity(channel_capacity)),
             order_taps,
             channel_capacity,
@@ -592,6 +598,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         let requests = message_bus.requests.clone();
         let orders = message_bus.orders.clone();
         let executions = message_bus.executions.clone();
+        let requested_executions = message_bus.requested_executions.clone();
         let order_taps = message_bus.order_taps.clone();
         #[cfg(test)]
         let cleanup_gate = message_bus.cleanup_gate.clone();
@@ -609,7 +616,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
                 match signal {
                     CleanupSignal::Request(request_id, lease) => {
                         requests.release(request_id, &lease, "request");
-                        executions.prune_dead();
+                        requested_executions.prune_dead();
                     }
                     CleanupSignal::Order(order_id, lease) => {
                         orders.release(order_id, &lease, "order");
@@ -878,6 +885,8 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         self.orders.fail_all(|| Error::ConnectionReset.into());
         // Aliases of the routes just failed.
         self.executions.clear();
+        self.requested_executions.clear();
+        self.live_executions.clear();
         // Shared channels too, mirroring sync's `fail_all`: an in-flight
         // open_orders/positions subscription awaits an end marker only the
         // pre-reconnect request could produce, so it would hang forever.
@@ -913,6 +922,8 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         self.orders.fail_all(|| Error::Shutdown.into());
         // Execution aliases hold sender clones; clear them or the channels stay open.
         self.executions.clear();
+        self.requested_executions.clear();
+        self.live_executions.clear();
         self.shared_channels.close(|| Error::Shutdown.into());
         self.order_taps.close();
 
@@ -988,10 +999,10 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
     /// Route message to order-specific channel
     async fn route_to_order_channel(&self, order_id: i32, message: ResponseMessage) -> Result<(), Error> {
         let foreign = is_foreign(&message, self.connection.client_id);
-        let routed = !foreign && self.send_order_update(&message);
-        let strategy = order_routing_strategy(message.message_type(), foreign);
         let message_order_id = message.order_id().map(OrderId::from);
         let message_request_id = message.request_id().and_then(RequestId::from_raw);
+        let strategy = order_routing_strategy(message.message_type(), foreign, message_request_id.is_some());
+        let routed = !foreign && strategy.copies_to_update_stream() && self.send_order_update(&message);
 
         if !foreign {
             self.order_taps.publish_status(&message);
@@ -1001,14 +1012,27 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
             OrderRoutingStrategy::OrderUpdateOnly => {}
             OrderRoutingStrategy::ExecutionData => {
                 let execution_id = message.execution_id();
-                if let Err(item) = self.deliver_to_order_or_request(message_order_id, message_request_id, message.into(), execution_id.as_ref()) {
+                if let Some(execution_id) = &execution_id {
+                    self.live_executions.insert(execution_id);
+                }
+                let unrouted = match message_order_id {
+                    Some(order_id) => self
+                        .orders
+                        .deliver_aliased(&order_id, message.into(), execution_id.as_ref(), &self.executions),
+                    None => Err(message.into()),
+                };
+                if let Err(item) = unrouted {
                     if !routed {
                         warn!("could not route ExecutionData message {item:?}");
                     }
                 }
             }
             OrderRoutingStrategy::ExecutionDataEnd => {
-                if let Err(item) = self.deliver_to_order_or_request(message_order_id, message_request_id, message.into(), None) {
+                let unrouted = match message_request_id {
+                    Some(request_id) => self.requests.deliver(&request_id, message.into()),
+                    None => Err(message.into()),
+                };
+                if let Err(item) = unrouted {
                     warn!("could not route ExecutionDataEnd message {item:?}");
                 }
             }
@@ -1025,14 +1049,22 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
                 }
             }
             OrderRoutingStrategy::ByExecutionId => {
-                let unrouted = match message.execution_id() {
-                    Some(execution_id) => self.executions.deliver(&execution_id, message.into()),
-                    None => Err(message.into()),
+                let Some(execution_id) = message.execution_id() else {
+                    warn!("commission report without an execution id {message:?}");
+                    return Ok(());
                 };
-                if let Err(item) = unrouted {
-                    if !routed {
-                        warn!("could not route commission report {item:?}");
-                    }
+                // Only the first report for a live fill reaches the live streams;
+                // the copies in `executions` replies reach only the requests.
+                let live_routed = if self.live_executions.take(&execution_id) {
+                    let sent_to_update_stream = self.send_order_update(&message);
+                    let delivered = self.executions.deliver(&execution_id, message.clone().into()).is_ok();
+                    delivered || sent_to_update_stream
+                } else {
+                    false
+                };
+                let requested = self.requested_executions.deliver(&execution_id, message.into()).is_ok();
+                if !live_routed && !requested {
+                    debug!("commission report for an execution nothing awaits: {execution_id}");
                 }
             }
             OrderRoutingStrategy::SharedOnly => {
@@ -1042,8 +1074,14 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
             }
             OrderRoutingStrategy::ByRequestId => {
                 let execution_id = message.execution_id();
-                if let Err(item) = self.deliver_to_order_or_request(None, message_request_id, message.into(), execution_id.as_ref()) {
-                    debug!("another client's execution answers no request: {item:?}");
+                let unrouted = match message_request_id {
+                    Some(request_id) => self
+                        .requests
+                        .deliver_aliased(&request_id, message.into(), execution_id.as_ref(), &self.requested_executions),
+                    None => Err(message.into()),
+                };
+                if let Err(item) = unrouted {
+                    debug!("execution answers no request: {item:?}");
                 }
             }
             OrderRoutingStrategy::Ignore => {}
@@ -1062,26 +1100,6 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         }
 
         Ok(())
-    }
-
-    /// Deliver to `order_id`'s route, else `request_id`'s, aliasing the route
-    /// under `execution_id` for the commission report that follows. Hands
-    /// the item back when neither is registered.
-    fn deliver_to_order_or_request(
-        &self,
-        order_id: Option<OrderId>,
-        request_id: Option<RequestId>,
-        item: RoutedItem,
-        execution_id: Option<&String>,
-    ) -> Result<(), RoutedItem> {
-        match order_id {
-            Some(id) => self.orders.deliver_aliased(&id, item, execution_id, &self.executions),
-            None => Err(item),
-        }
-        .or_else(|item| match request_id {
-            Some(id) => self.requests.deliver_aliased(&id, item, execution_id, &self.executions),
-            None => Err(item),
-        })
     }
 
     /// Register a channel of `class` under `id` in `routes`, optionally with

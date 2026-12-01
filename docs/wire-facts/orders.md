@@ -594,6 +594,50 @@ and sold at market; MSFT orders of 500 shares filled in 7 to 9 parts.*
 - **Not probed:** futures; a later corrected report; a raw capture of `realized_pnl`; the
   Gateway.
 
+### Executions: request id on replies and live fills
+
+*Live 2026-11-23 23:56Z off-hours, paper TWS, server 223; EUR.USD BUY 20,000 MKT, then
+`executions(ExecutionFilter::default())`; #1283.*
+
+- The live `ExecutionData` frame carried request id -1; the same execution in the
+  `executions` reply carried the request's id (`1500000000`). The request id alone tells a
+  reply from a live fill.
+- The reply carried a commission report for each execution, other clients' executions
+  included. A commission report carries no request id or client id, so only the execution id
+  links it to its execution.
+
+*Live 2026-11-24 00:26Z–00:32Z off-hours, paper TWS, server 223; raw captures; EUR.USD BUY
+20,000 MKT with `executions()` sent on the live execution (5 runs), before the fill (2 runs),
+and every 10 ms across the fill (5 runs, 40 requests each); #1283.*
+
+- TWS sends one commission report for the live fill and one more inside each reply that lists
+  the fill, before that reply's end marker.
+- In 5 runs a reply landed between the live execution and its commission report. Each time that
+  reply listed the execution without a report, its end marker followed, and then the live
+  report arrived on its own. The fill's reports matched the replies that listed it one for one
+  (38 replies, 38 reports in one run): the live one stood in for the racing reply's.
+- A reply sent before the fill does not list it, and the fill's live report follows as usual.
+- So the first report after a live execution is the live one; ibapi sends only that one to
+  `place_order` and `order_update_stream`.
+
+*Live 2026-12-01 04:09Z–04:15Z off-hours, paper Gateway, server 226; #1407's branch; EUR.USD
+BUY 20,000 MKT with `place_order` and `order_update_stream` held, then SELL 20,000 MKT to flatten.
+One run with `executions()` 4 s after each fill; 20 runs with 40 `executions()` 10 ms apart, sent
+0 to 300 ms after the BUY, 10 of them with raw captures.*
+
+- The same split as on TWS 223: live `ExecutionData` with request id -1, reply rows with the
+  request's id (`1500000000` up).
+- In every run `place_order` and `order_update_stream` each got the live execution and one
+  commission report, once per fill, and no reply row. Requests got every row of their reply.
+- Two captured runs (and at least one uncaptured) hit the race: the first reply listed the fill
+  without a report, its end marker followed, then the live report. Each later reply carried its
+  own report before its end marker: 41 rows for the fill (1 live, 40 replies) and 40 reports.
+- One uncaptured run had a reply list the fill 6 ms after the live execution, then one report
+  130 ms later, before that reply's end marker. The live streams and the reply each got it
+  once. Without a capture, whether TWS sent one report or two (live and reply) is unknown.
+- **Not probed:** a captured live report inside a reply, before its end marker; a later
+  corrected report, which would reach only `executions` requests.
+
 ### `Execution.time` rendering
 
 *Live 2026-11-11 overnight (02:17Z to 03:09Z), paper Gateway, server 226; #1225.*

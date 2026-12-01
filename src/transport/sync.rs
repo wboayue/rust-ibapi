@@ -19,7 +19,9 @@ use crate::client::ids::{OrderId, RequestId, WireId};
 use crate::connection::common::STARTUP_STALL;
 use crate::connection::sync::Connection;
 
-use super::common::{error_target, lock, log_orphan, read_lock, report_unroutable_frame, validate_frame_length, write_lock, Lease, LeaseRef};
+use super::common::{
+    error_target, lock, log_orphan, read_lock, report_unroutable_frame, validate_frame_length, write_lock, Lease, LeaseRef, LiveExecutions,
+};
 use super::order_taps::{NewTap, OrderTaps};
 use super::rate_limiter::RateLimiter;
 use super::raw_capture::RawFrameTap;
@@ -314,7 +316,11 @@ pub struct TcpMessageBus<S: Stream> {
     handles: Mutex<Vec<JoinHandle<()>>>,
     requests: SenderHash<RequestId, RoutedItem>,
     orders: SenderHash<OrderId, RoutedItem>,
+    /// Order routes aliased under their live executions' ids.
     executions: SenderHash<String, RoutedItem>,
+    /// `executions` request routes aliased under the ids their replies list.
+    requested_executions: SenderHash<String, RoutedItem>,
+    live_executions: LiveExecutions,
     shared_channels: SharedChannels,
     signals_send: Sender<Signal>,
     signals_recv: Receiver<Signal>,
@@ -358,6 +364,8 @@ impl<S: Stream> TcpMessageBus<S> {
             requests: SenderHash::new(),
             orders: SenderHash::new(),
             executions: SenderHash::new(),
+            requested_executions: SenderHash::new(),
+            live_executions: LiveExecutions::default(),
             shared_channels: SharedChannels::new(),
             signals_send,
             signals_recv,
@@ -397,6 +405,8 @@ impl<S: Stream> TcpMessageBus<S> {
         self.shared_channels.fail_all(|| Error::Shutdown.into());
         // Aliases of the routes just failed.
         self.executions.clear();
+        self.requested_executions.clear();
+        self.live_executions.clear();
         self.connection.notice_broadcaster.close();
 
         // Both latch: the connection signal releases every `wait_connected`
@@ -496,6 +506,8 @@ impl<S: Stream> TcpMessageBus<S> {
         self.shared_channels.reset_counts();
         // Aliases of the routes just failed.
         self.executions.clear();
+        self.requested_executions.clear();
+        self.live_executions.clear();
         self.order_taps.reset();
     }
 
@@ -514,7 +526,7 @@ impl<S: Stream> TcpMessageBus<S> {
 
     fn clean_request(&self, request_id: RequestId, lease: &LeaseRef) {
         let removed = self.requests.remove_if_same(request_id, lease);
-        let aliases = self.executions.remove_all_same(lease);
+        let aliases = self.requested_executions.remove_all_same(lease);
         debug!(
             "cleanup request_id {request_id}: removed={removed}, aliases={aliases}, requests.len()={}",
             self.requests.len()
@@ -760,9 +772,9 @@ impl<S: Stream> TcpMessageBus<S> {
 
     fn process_orders(&self, message: ResponseMessage) {
         let foreign = is_foreign(&message, self.connection.client_id);
-        let strategy = order_routing_strategy(message.message_type(), foreign);
         let message_order_id = message.order_id().map(OrderId::from);
         let message_request_id = message.request_id().and_then(RequestId::from_raw);
+        let strategy = order_routing_strategy(message.message_type(), foreign, message_request_id.is_some());
 
         if !foreign {
             self.order_taps.publish_status(&message);
@@ -775,14 +787,27 @@ impl<S: Stream> TcpMessageBus<S> {
             OrderRoutingStrategy::ExecutionData => {
                 let sent_to_update_stream = self.send_order_update(&message);
                 let execution_id = message.execution_id();
-                if let Err(item) = self.deliver_to_order_or_request(message_order_id, message_request_id, message.into(), execution_id.as_ref()) {
+                if let Some(execution_id) = &execution_id {
+                    self.live_executions.insert(execution_id);
+                }
+                let unrouted = match message_order_id {
+                    Some(order_id) => self
+                        .orders
+                        .deliver_aliased(&order_id, message.into(), execution_id.as_ref(), &self.executions),
+                    None => Err(message.into()),
+                };
+                if let Err(item) = unrouted {
                     if !sent_to_update_stream {
                         warn!("could not route message {item:?}");
                     }
                 }
             }
             OrderRoutingStrategy::ExecutionDataEnd => {
-                if let Err(item) = self.deliver_to_order_or_request(message_order_id, message_request_id, message.into(), None) {
+                let unrouted = match message_request_id {
+                    Some(request_id) => self.requests.deliver(&request_id, message.into()),
+                    None => Err(message.into()),
+                };
+                if let Err(item) = unrouted {
                     warn!("could not route message {item:?}");
                 }
             }
@@ -800,16 +825,22 @@ impl<S: Stream> TcpMessageBus<S> {
                 }
             }
             OrderRoutingStrategy::ByExecutionId => {
-                let sent_to_update_stream = self.send_order_update(&message);
-
-                let unrouted = match message.execution_id() {
-                    Some(execution_id) => self.executions.deliver(&execution_id, message.into()),
-                    None => Err(message.into()),
+                let Some(execution_id) = message.execution_id() else {
+                    warn!("commission report without an execution id {message:?}");
+                    return;
                 };
-                if let Err(item) = unrouted {
-                    if !sent_to_update_stream {
-                        warn!("could not route commission report {item:?}");
-                    }
+                // Only the first report for a live fill reaches the live streams;
+                // the copies in `executions` replies reach only the requests.
+                let live_routed = if self.live_executions.take(&execution_id) {
+                    let sent_to_update_stream = self.send_order_update(&message);
+                    let delivered = self.executions.deliver(&execution_id, message.clone().into()).is_ok();
+                    delivered || sent_to_update_stream
+                } else {
+                    false
+                };
+                let requested = self.requested_executions.deliver(&execution_id, message.into()).is_ok();
+                if !live_routed && !requested {
+                    debug!("commission report for an execution nothing awaits: {execution_id}");
                 }
             }
             OrderRoutingStrategy::SharedOnly => {
@@ -817,8 +848,14 @@ impl<S: Stream> TcpMessageBus<S> {
             }
             OrderRoutingStrategy::ByRequestId => {
                 let execution_id = message.execution_id();
-                if let Err(item) = self.deliver_to_order_or_request(None, message_request_id, message.into(), execution_id.as_ref()) {
-                    debug!("another client's execution answers no request: {item:?}");
+                let unrouted = match message_request_id {
+                    Some(request_id) => self
+                        .requests
+                        .deliver_aliased(&request_id, message.into(), execution_id.as_ref(), &self.requested_executions),
+                    None => Err(message.into()),
+                };
+                if let Err(item) = unrouted {
+                    debug!("execution answers no request: {item:?}");
                 }
             }
             OrderRoutingStrategy::Ignore => {}
@@ -864,26 +901,6 @@ impl<S: Stream> TcpMessageBus<S> {
             .build();
 
         Ok(subscription)
-    }
-
-    /// Deliver to `order_id`'s route, else `request_id`'s, aliasing the route
-    /// under `execution_id` for the commission report that follows. Hands
-    /// the item back when neither is registered.
-    fn deliver_to_order_or_request(
-        &self,
-        order_id: Option<OrderId>,
-        request_id: Option<RequestId>,
-        item: RoutedItem,
-        execution_id: Option<&String>,
-    ) -> Result<(), RoutedItem> {
-        match order_id {
-            Some(id) => self.orders.deliver_aliased(&id, item, execution_id, &self.executions),
-            None => Err(item),
-        }
-        .or_else(|item| match request_id {
-            Some(id) => self.requests.deliver_aliased(&id, item, execution_id, &self.executions),
-            None => Err(item),
-        })
     }
 
     // Sends an order update message to the order update stream if it exists.

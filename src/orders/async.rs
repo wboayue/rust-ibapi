@@ -54,6 +54,11 @@ impl Client {
     /// `execution_id` — the commission follows its execution and shares that key. See
     /// the [`CommissionAndFeesReport`] docs for the idiom.
     ///
+    /// The stream carries this client's live executions and the first commission
+    /// report for each. [`executions`](Self::executions) replies, and the
+    /// commission reports inside them, reach only the request. On a master
+    /// client, another client's commission reports do not reach it.
+    ///
     /// # Gaps and recovery
     ///
     /// TWS does not replay order events, so two situations leave a gap the
@@ -832,6 +837,16 @@ impl Client {
     /// [`CommissionAndFeesReport`] are delivered on this
     /// stream. Join a commission to its execution by `execution_id`
     /// (see the [`CommissionAndFeesReport`] docs) — the commission follows its execution.
+    ///
+    /// The reply reaches only this subscription, never `place_order` or
+    /// `order_update_stream`, even for an order whose `place_order` subscription
+    /// is open. It carries a commission report for each execution it lists,
+    /// except one TWS has not yet reported live: a reply that lands between a
+    /// fill and its commission report lists the execution without one, and that
+    /// report reaches `order_update_stream` and `place_order` after the reply
+    /// ends. This subscription has ended by then and does not yield it.
+    /// Overlapping `executions` calls that list one execution can each receive
+    /// the other's report for it; key on `execution_id`.
     ///
     /// # Examples
     ///
