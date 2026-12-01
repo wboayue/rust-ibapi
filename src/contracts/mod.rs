@@ -632,7 +632,8 @@ pub struct ContractDetails {
     /// options (rule 235: 0.05 below 5, up to 0.5 from 100) report 0.05. To check a price, use
     /// the band for that price in the rule from [`market_rule_id`](Self::market_rule_id), scaled
     /// by [`price_magnifier`](Self::price_magnifier) (live: 2026-11-25, server 223;
-    /// `docs/wire-facts/contracts.md#market-rule-ids-align-with-valid-exchanges`).
+    /// `docs/wire-facts/contracts.md#market-rule-ids-align-with-valid-exchanges`; scaling: live
+    /// 2026-12-01, server 226, `docs/wire-facts/contracts.md#price-magnifier-units`).
     pub min_tick: f64,
     /// How many market-data price units make one currency unit: `100` for a contract quoted in
     /// a sub-unit, such as CBOT corn in cents or an LSE stock in pence, otherwise `1`. TWS sent

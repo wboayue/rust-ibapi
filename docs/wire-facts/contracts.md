@@ -131,7 +131,7 @@ STK LSE, VOD OPT ICEEU Dec 2026 100 C, Z FUT 202612):
 | Option computation `optPrice` | currency | `0.07875` | `0.0525` |
 | Option computation `undPrice` | currency | `4.4875` | `1.0293` |
 | `calculateOptionPrice` underlying price | currency | `4.49` gives `0.0767`; `449` treats the option as deep in the money | not tried |
-| `minTick` | currency for ZC (its quarter-cent tick is `0.0025`) and for the LSE stocks, whose rule is in pounds (2026-12-01 run below) | `0.0025` / `0.00125` | `0.000001` / `0.0025` |
+| `minTick` | currency for ZC (its quarter-cent tick is `0.0025`); for the VOD stock, pounds, inferred from its rule being in pounds (2026-12-01 run below) | `0.0025` / `0.00125` | `0.000001` / `0.0025` |
 
 - Price × multiplier / magnifier gives the notional value: ZC `449` × `5000` / `100` =
   $22,450. Z on ICEEU quotes index points (`10524`) with magnifier `100` and multiplier `1000`,
@@ -169,10 +169,10 @@ BUY 1 and SELL 1 at market.*
 overlapping runs with raw captures: contract details, market rules, and delayed quotes for five LSE
 instruments, VOD limit orders, and CSPX and VUSA market round trips.*
 
-| Instrument    | Currency | `priceMagnifier` | Rule at the quote    | Bid, ask         |
+| Instrument    | Currency | `priceMagnifier` | Rule at the quote (band and increment in the currency) | Bid, ask |
 | ------------- | -------- | ---------------- | -------------------- | ---------------- |
-| VOD (LSE)     | GBP      | 100              | 1918, band 100: 0.05 | 104.80, 104.90   |
-| ISF (LSEETF)  | GBP      | 100              | 1919, band 500: 0.1  | 1047.6, 1048.2   |
+| VOD (LSE)     | GBP      | 100              | 1918, band 1: 0.0005 | 104.80, 104.90   |
+| ISF (LSEETF)  | GBP      | 100              | 1919, band 10: 0.002 | 1047.6, 1048.2   |
 | VUSA (LSEETF) | GBP      | 1                | 753, band 0: 0.0025  | 106.485, 106.505 |
 | CSPX (LSEETF) | USD      | 1                | 983, band 25: 0.01   | 790.86, 790.97   |
 | IWDA (LSEETF) | USD      | 1                | 983, band 25: 0.01   | 139.74, 139.77   |
@@ -180,11 +180,11 @@ instruments, VOD limit orders, and CSPX and VUSA market round trips.*
 - **Unit**: for a GBP stock with `priceMagnifier` 100 (VOD, ISF), quotes, limit prices, and fill
   prices were in pence. With magnifier 1, prices were in the contract currency: VUSA in pounds,
   CSPX and IWDA in dollars. This run read the rule's edges and increments as pence too; the
-  2026-12-01 run below shows they are in pounds. Below 500 pence the two readings give the same
-  grid, so nothing here could tell them apart.
+  [2026-12-01 run below](#price-magnifier-units) shows they are in pounds. Below 1000 pence the
+  two readings of rule 1918 give the same grid, so VOD could not tell them apart.
 - **Grid**: VOD bid 104.8 and ask 104.9 are multiples of 0.05 (rule 1918: band 1 GBP, 0.0005 GBP).
-  ISF bid 1047.6 and ask 1048.2 are multiples of 0.2 (rule 1919: band 10 GBP, 0.002 GBP), and also
-  of 0.1, which the pence reading gave. `minTick` is the smallest increment of the rule: `1e-06`
+  ISF bid 1047.6 and ask 1048.2 are multiples of 0.2 (rule 1919: band 10 GBP, 0.002 GBP), as the
+  pounds reading gives; the pence reading (band 500: 0.1) allows them too. No ISF order was sent. `minTick` is the smallest increment of the rule: `1e-06`
   for VOD and ISF, `0.0025` for VUSA, `0.0005` for CSPX and IWDA.
 - **Cross-check**: the VOD ADR (NASDAQ, USD) quoted 13.62 / 13.65 and GBP.USD 1.30311. At an assumed
   10 ordinary shares per ADR, the ADR mid 13.635 USD is 104.6 pence per share. The LSE quote read
@@ -205,7 +205,7 @@ instruments, VOD limit orders, and CSPX and VUSA market round trips.*
   with a magnifier above 1 (none found).
 
 *Live 2026-12-01 06:38-06:39 UTC (Tuesday; LSE closed), paper IB Gateway, server 226; DGE on LSE
-in GBP (conid 3310674, `priceMagnifier` 100, rule 1918 on LSE), BUY 1 limit orders, each cancelled.*
+in GBP (conid 3310674, `priceMagnifier` 100, rule 1918 on LSE), BUY 1 limit orders, each canceled after its reply.*
 
 | Limit (pence) | Pounds reading: band, grid | Pence reading: band, grid | Reply |
 | ------------- | -------------------------- | ------------------------- | ----- |
@@ -222,11 +222,17 @@ in GBP (conid 3310674, `priceMagnifier` 100, rule 1918 on LSE), BUY 1 limit orde
   `priceMagnifier` to get the pence grid. The grid steps from 0.5 to 1 pence at 2000 pence, the 20
   GBP edge; the pence reading has no edge there and would have accepted 1800.2 and 2000.4.
 - That explains the Diageo ticks recorded in #1342, every one on a 0.5 pence grid at about 1930
-  pence. Rule 1918's bands repeat every factor of 100 below its top band (0.5 GBP: 0.0002 GBP is
-  50 pence: 0.02 pence), so the readings differ only from 500 pence up.
+  pence. Rule 1918's bands (GBP) are `0: 0.000001, 0.001: 0.000001, 0.002: 0.000001, 0.005:
+  0.000002, 0.01: 0.000005, 0.02: 0.00001, 0.05: 0.00002, 0.1: 0.00005, 0.2: 0.0001, 0.5: 0.0002,
+  1: 0.0005, 2: 0.001, 5: 0.002, 10: 0.005, 20: 0.01, 50: 0.02, 100: 0.05, 200: 0.1, 500: 0.2`.
+  From 0.005 to 5 GBP each band is a band of the 0.5 to 500 range scaled by 1/100, so both
+  readings give the same pence grid below 1000 pence (5 GBP: 0.002 GBP and 500 pence: 0.2 pence
+  are both 0.2 pence). From 1000 pence (10 GBP: 0.005) they differ.
 - An accepted order went `PreSubmitted`, then `Submitted`; a refused one drew 110 alone, within
-  100 ms. 1999.5 and 2001 also drew 2161: IB caps the limit at 1965.00, its reference price.
-- **Not probed:** other LSE rules above 500 pence (1919 on ISF and SHEL); a SELL; LSE open.
+  100 ms. 1999.5 and 2001 also drew 2161, saying IB will cap the limit at 1965.00; the open order
+  still echoed the limit as sent (1999.5, 2001), so the grid check ran on the caller's price.
+- **Not probed:** other LSE rules above 1000 pence by order (1919 on ISF and SHEL); a SELL; LSE
+  open.
 
 ### Option chain `exchange` is a futures-options filter
 
@@ -336,7 +342,7 @@ in GBP (conid 3310674, `priceMagnifier` 100, rule 1918 on LSE), BUY 1 limit orde
   price.
 - Which rule `minTick` follows when a contract's rules have different first bands is open: on
   2026-12-01 (paper Gateway, server 226) every contract checked with more than one rule had the
-  same first band in each (DGE, VOD, SHEL, SAP, BMW: 0.000001 or 0.0001; 7203: 0.1 in both 1460
+  same first band in each (DGE, VOD, SHEL: 0.000001; SAP, BMW: 0.0001; 7203: 0.1 in both 1460
   and 3407).
 
 | Rule                | Contracts                             | Bands (low edge: increment)              |
@@ -435,7 +441,7 @@ historical ticks and bars.*
 | 7203 (TSEJ)                                                    | 1460             | 0: 0.1, 1,000: 0.5, 3,000: 1, 10,000: 5, 30,000: 10, ... 30,000,000: 10,000 |
 | 7203 (SMART, JPNNEXT)                                          | 3407             | 0: 0.1, 10,000: 0.5, 30,000: 1, 100,000: 5, 300,000: 10, 1,000,000: 100     |
 | 700, 5 (SEHK)                                                  | 1910, 1852       | 0: 0.001, 0.25: 0.005, 10: 0.01, 20: 0.02, 50: 0.05, 100: 0.1, ... 5,000: 5 |
-| VOD (LSE and 5 others; EUIBSI 3060)                            | 1918             | 0: 0.000001, ... 1: 0.0005, 2: 0.001, ... 500: 0.2                          |
+| VOD (LSE and 5 others; EUIBSI 3060)                            | 1918             | in GBP, not pence: 0: 0.000001, ... 1: 0.0005, 2: 0.001, ... 500: 0.2       |
 | HSI future and options; N225 future; N225M future; K200 future | 68, 197, 380, 11 | one band: 1, 10, 5, 0.05                                                    |
 
 - `minTick` is the first band's increment (7203: 0.1, SEHK: 0.001); see
@@ -444,11 +450,10 @@ historical ticks and bars.*
 - Off-tick prices drew 110 "The price does not conform to the minimum price variation": 700 LMT
   320.01 (HKD band 0.2 above 200), 7203 TSEJ LMT 2000.1 (band 0.5 above 1,000).
 - LSE stocks are quoted and ordered in pence (`priceMagnifier` 100, currency `GBP`; IB sends no
-  `GBX`), while their rule's bands are in pounds: multiply a band's edges and increment by
-  `priceMagnifier` before comparing them with an order or market-data price. Settled by DGE
-  orders on 2026-12-01 (see [price magnifier units](#price-magnifier-units)).
-- Diageo (DGE, rule 1918) prices first showed it. On 2026-11-25 (LSE closed, historical data), 9,066 historical bid/ask ticks on LSE, from nine
-  1,000-tick windows over the session, quoted 18,132 prices in [1921, 1946.5] pence. Every one sits
+  `GBX`), while their rule's bands are in pounds; scale them as
+  [price magnifier units](#price-magnifier-units) says (settled by DGE orders on 2026-12-01).
+- Diageo (DGE, rule 1918) prices first showed it. On 2026-11-25 (LSE closed, historical data),
+  9,066 historical bid/ask ticks on LSE, from nine 1,000-tick windows over the session, quoted 18,132 prices in [1921, 1946.5] pence. Every one sits
   on a 0.5 pence grid, which is rule 1918 read in pounds (GBP 19.21 is in the 10: 0.005 band).
   Read in pence, the rule gives 0.2 pence (the 500: 0.2 band), and 9,453 half-pence prices such as
   1921.5 are off that grid.
