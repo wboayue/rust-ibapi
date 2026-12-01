@@ -80,6 +80,10 @@ of `"0"`:
 - Price tick attributes: none of 170 delayed price ticks (ES, ZC, OZC, SPX, US stocks and options,
   BAGs) set any flag, `can_auto_execute` included. Real-time EUR.USD bid and ask set
   `can_auto_execute` (10 of 12 ticks; XAUUSD did not); `pre_open` was never set.
+- *Live 2026-12-01 Tue 17:30 ET, paper Gateway, server 226, real-time snapshots after US close:*
+  the empty bid and ask of AAPL Dec 2026 110 put and 400 call came as `-1` x `0` with
+  `can_auto_execute` set, so a placeholder can carry attributes. AAPL, SPX and EUR.USD real
+  quotes set no flag in this run.
 - Real-time EUR.USD (IDEALPRO) for 10 minutes (*live 2026-11-26 16:28-16:38 UTC, US
   Thanksgiving holiday, paper TWS, server 223*): 427 bid and ask `TickPrice` ticks and 1157
   `BidSize` / `AskSize` ticks, none with size `0` and none with a price of `0` or below.
