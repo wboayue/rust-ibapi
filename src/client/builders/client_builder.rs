@@ -74,7 +74,7 @@ impl Default for BuilderState {
             startup_callback: None,
             max_reconnect_attempts: Some(MAX_RECONNECT_ATTEMPTS),
             rate_limiter: None,
-            one_shot_timeout: OneShotTimeout::Default,
+            one_shot_timeout: OneShotTimeout::Unset,
         }
     }
 }
@@ -263,11 +263,11 @@ pub mod sync_impl {
 
         /// Fail a one-shot request, one that returns a value rather than a
         /// subscription, with [`Error::Timeout`] when TWS hasn't answered
-        /// within `timeout`. Default: requests answered on their own request id,
-        /// such as `historical_data(..).fetch()`, `head_timestamp` and the
-        /// option calculations, fail after 30 minutes; the rest fail after 30 s.
-        /// [`no_one_shot_timeout`](Self::no_one_shot_timeout) removes the
-        /// first limit.
+        /// within `timeout`. Default: historical downloads (bars, ticks,
+        /// histograms, `head_timestamp`, schedules and news headlines) fail
+        /// after 30 minutes; every other one-shot fails after 30 s.
+        /// [`no_one_shot_timeout`](Self::no_one_shot_timeout) removes the limit
+        /// for requests answered on their own request id.
         ///
         /// The clock starts when the call does and keeps running across a
         /// reconnect and the resends after it: a reconnect that outlasts the
@@ -295,10 +295,11 @@ pub mod sync_impl {
             self
         }
 
-        /// Let requests answered on their own request id, such as
-        /// `historical_data(..).fetch()` and `head_timestamp`, wait for TWS's
-        /// answer without a time limit. The rest still fail after 30 s: their
-        /// answer carries no request id, so a TWS error can't end the wait.
+        /// Requests answered without a request id (`server_time`,
+        /// `managed_accounts`, `request_fa`, ...) still fail after 30 s: a TWS
+        /// error can't end their wait. Every other one-shot, such as
+        /// `historical_data(..).fetch()`, `head_timestamp` and
+        /// `matching_symbols`, waits for TWS's answer without a time limit.
         /// Overrides an earlier [`one_shot_timeout`](Self::one_shot_timeout).
         ///
         /// A request TWS neither answers nor rejects then blocks the calling
@@ -330,7 +331,7 @@ pub mod sync_impl {
         ///     .address("127.0.0.1:4002")
         ///     .client_id(100)
         ///     .startup_callback(|msg| if let StartupMessage::OpenOrder(o) = msg {
-        ///         println!("startup open order: {}", o.order_id);
+        ///         println!("startup open order: {}", o.order.order_id);
         ///     })
         ///     .connect();
         /// ```
@@ -634,11 +635,11 @@ pub mod async_impl {
 
         /// Fail a one-shot request, one that returns a value rather than a
         /// subscription, with [`Error::Timeout`] when TWS hasn't answered
-        /// within `timeout`. Default: requests answered on their own request id,
-        /// such as `historical_data(..).fetch()`, `head_timestamp` and the
-        /// option calculations, fail after 30 minutes; the rest fail after 30 s.
-        /// [`no_one_shot_timeout`](Self::no_one_shot_timeout) removes the
-        /// first limit.
+        /// within `timeout`. Default: historical downloads (bars, ticks,
+        /// histograms, `head_timestamp`, schedules and news headlines) fail
+        /// after 30 minutes; every other one-shot fails after 30 s.
+        /// [`no_one_shot_timeout`](Self::no_one_shot_timeout) removes the limit
+        /// for requests answered on their own request id.
         ///
         /// The clock starts when the call does and keeps running across a
         /// reconnect and the resends after it: a reconnect that outlasts the
@@ -669,10 +670,11 @@ pub mod async_impl {
             self
         }
 
-        /// Let requests answered on their own request id, such as
-        /// `historical_data(..).fetch()` and `head_timestamp`, wait for TWS's
-        /// answer without a time limit. The rest still fail after 30 s: their
-        /// answer carries no request id, so a TWS error can't end the wait.
+        /// Requests answered without a request id (`server_time`,
+        /// `managed_accounts`, `request_fa`, ...) still fail after 30 s: a TWS
+        /// error can't end their wait. Every other one-shot, such as
+        /// `historical_data(..).fetch()`, `head_timestamp` and
+        /// `matching_symbols`, waits for TWS's answer without a time limit.
         /// Overrides an earlier [`one_shot_timeout`](Self::one_shot_timeout).
         ///
         /// A request TWS neither answers nor rejects then never completes; to
@@ -706,7 +708,7 @@ pub mod async_impl {
         ///     .address("127.0.0.1:4002")
         ///     .client_id(100)
         ///     .startup_callback(|msg| if let StartupMessage::OpenOrder(o) = msg {
-        ///         println!("startup open order: {}", o.order_id);
+        ///         println!("startup open order: {}", o.order.order_id);
         ///     })
         ///     .connect()
         ///     .await?;

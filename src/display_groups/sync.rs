@@ -82,7 +82,7 @@ impl Client {
     /// Pass an id to [`subscribe_to_group_events`](Self::subscribe_to_group_events).
     ///
     /// # Errors
-    /// [`Error::Timeout`] if TWS sends no answer within 30 minutes, or within [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout) when set; not after [`no_one_shot_timeout`](crate::client::blocking::ClientBuilder::no_one_shot_timeout).
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
     ///
     /// # Examples
     ///

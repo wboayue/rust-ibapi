@@ -1,25 +1,26 @@
-//! The async bus's channel registries, the counterparts of the sync
-//! `SenderHash` and `SharedChannels`. Each owns its map and lock, so routing
-//! and teardown are one call per registry instead of open-coded per map.
+//! The async bus's channel registries: its [`Route`] for the shared
+//! [`RouteTable`], and [`SharedChannels`], the counterpart of the sync
+//! `SharedChannels`. Each owns its map and lock, so routing and teardown are
+//! one call per registry instead of open-coded per map.
 //!
 //! The maps sit behind std locks, which no caller holds across an `.await`,
 //! so teardown needs no runtime: `Client::drop` runs the whole shutdown.
 
-use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::fmt::{Debug, Display};
 use std::future::Future;
-use std::hash::Hash;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use log::{debug, trace};
+use log::trace;
 use tokio::sync::{broadcast, Mutex};
 
 use crate::accounts::types::AccountId;
 use crate::messages::{shared_channel_configuration, IncomingMessages, OutgoingMessages, ResponseMessage};
-use crate::transport::common::{read_lock, write_lock, LeaseRef};
-use crate::transport::{Admit, BoundState, BufferBound, RoutedItem, SharedCounts, SharedTicket};
+use crate::transport::account_snapshot::AccountSnapshot;
+use crate::transport::common::{lock, read_lock, write_lock, LeaseRef};
+use crate::transport::route_table::{Registration, RouteTable, WriteState};
+use crate::transport::{Admit, BoundState, BufferBound, ReplySkip, RoutedItem, SharedCounts, SharedTicket, UnansweredReplies};
 use crate::Error;
 
 pub(super) type BroadcastSender = broadcast::Sender<RoutedItem>;
@@ -31,6 +32,7 @@ pub(super) struct Route {
     pub(super) sender: BroadcastSender,
     pub(super) lease: LeaseRef,
     bound: Option<RouteBound>,
+    state: WriteState,
 }
 
 #[derive(Debug)]
@@ -52,7 +54,12 @@ impl RouteBound {
 
 impl Route {
     pub(super) fn unbounded(sender: BroadcastSender, lease: LeaseRef) -> Self {
-        Self { sender, lease, bound: None }
+        Self {
+            sender,
+            lease,
+            bound: None,
+            state: WriteState::default(),
+        }
     }
 
     /// A bounded route's channel has one slot more than `bound.limit`, for the
@@ -69,27 +76,32 @@ impl Route {
             sender,
             lease,
             bound: Some(bound),
+            state: WriteState::default(),
         }
+    }
+}
+
+impl Registration for Route {
+    fn lease(&self) -> &LeaseRef {
+        &self.lease
+    }
+
+    fn write_state(&self) -> WriteState {
+        self.state
+    }
+
+    fn write_state_mut(&mut self) -> &mut WriteState {
+        &mut self.state
     }
 
     fn closed(&self) -> bool {
         self.bound.as_ref().is_some_and(|bound| bound.state.closed())
     }
 
-    /// An unbounded route sharing this one's channel and lease.
-    fn alias(&self) -> Self {
-        Self::unbounded(self.sender.clone(), self.lease.clone())
-    }
-
-    /// Whether this route holds `lease` and every holder of it is gone.
-    pub(super) fn released(&self, lease: &LeaseRef) -> bool {
-        self.lease.is(lease) && !self.lease.is_live()
-    }
-
     /// Send `item`, subject to a bounded route's cap ([`BoundState::admit`]).
     /// The dispatcher is the only producer, so the unread check cannot race
     /// another send. Never blocks.
-    pub(super) fn deliver(&self, id: impl Display, item: RoutedItem) {
+    fn deliver(&self, id: &(impl Debug + Display), item: RoutedItem) {
         let item = match &self.bound {
             Some(bound) => match bound.state.admit(&item, bound.unread()) {
                 Admit::Deliver => {
@@ -106,164 +118,29 @@ impl Route {
         };
         let _ = self.sender.send(item);
     }
+
+    fn fail(&self, item: RoutedItem) {
+        let _ = self.sender.send(item);
+    }
+
+    fn alias(&self) -> Self {
+        Self::unbounded(self.sender.clone(), self.lease.clone())
+    }
 }
 
 /// Routes keyed by request id, order id, or execution id.
-#[derive(Debug)]
-pub(super) struct SenderHash<K> {
-    routes: RwLock<HashMap<K, Route>>,
-}
+pub(super) type SenderHash<K> = RouteTable<K, Route>;
 
-impl<K: Hash + Eq + Display + Debug> SenderHash<K> {
-    pub(super) fn new() -> Self {
-        Self {
-            routes: RwLock::new(HashMap::new()),
-        }
-    }
-
-    fn read(&self) -> RwLockReadGuard<'_, HashMap<K, Route>> {
-        read_lock(&self.routes)
-    }
-
-    fn write(&self) -> RwLockWriteGuard<'_, HashMap<K, Route>> {
-        write_lock(&self.routes)
-    }
-
-    /// Registers `route` under `id`, replacing any earlier registration.
-    pub(super) fn insert(&self, id: K, route: Route) {
-        self.write().insert(id, route);
-    }
-
-    /// Run `f` on `id`'s route while holding the read lock, so no removal can
-    /// land between the lookup and `f`.
-    #[cfg(test)]
-    pub(super) fn with_route<R>(&self, id: &K, f: impl FnOnce(&Route) -> R) -> Option<R> {
-        self.read().get(id).map(f)
-    }
-
-    /// Deliver `item` to `id`'s route; hands it back when nothing is
-    /// registered under `id`.
-    pub(super) fn deliver(&self, id: &K, item: RoutedItem) -> Result<(), RoutedItem> {
-        self.deliver_then(id, item, |_| {})
-    }
-
-    /// Deliver `item` to `id`'s route, then alias that route under `alias`
-    /// in `aliases` while still holding `id`'s read lock, so a concurrent
-    /// clear can't land between the delivery and the alias. Lock order:
-    /// `self` (read), then `aliases` (write); nothing takes them the other
-    /// way round. Hands the item back when nothing is registered under `id`.
-    pub(super) fn deliver_aliased<A: Hash + Eq + Clone + Display + Debug>(
-        &self,
-        id: &K,
-        item: RoutedItem,
-        alias: Option<&A>,
-        aliases: &SenderHash<A>,
-    ) -> Result<(), RoutedItem> {
-        self.deliver_then(id, item, |route| {
-            if let Some(alias) = alias {
-                aliases.insert(alias.clone(), route.alias());
-            }
-        })
-    }
-
-    /// Deliver `item` to `id`'s route and run `then` on it, both under the
-    /// read lock.
-    fn deliver_then(&self, id: &K, item: RoutedItem, then: impl FnOnce(&Route)) -> Result<(), RoutedItem> {
-        let routes = self.read();
-        let Some(route) = routes.get(id) else {
-            return Err(item);
-        };
-        route.deliver(id, item);
-        then(route);
-        Ok(())
-    }
-
-    /// Whether a route is registered under `id`.
-    #[cfg(test)]
-    pub(super) fn contains(&self, id: &K) -> bool {
-        self.read().contains_key(id)
-    }
-
-    /// Remove `id`'s registration if it matches `pred`; returns whether it
-    /// was removed.
-    fn remove_if(&self, id: K, pred: impl FnOnce(&Route) -> bool) -> bool {
-        match self.write().entry(id) {
-            Entry::Occupied(route) if pred(route.get()) => {
-                route.remove();
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// Remove `id`'s registration only if it holds `lease`, so a newer
-    /// registration under the same id survives.
-    pub(super) fn remove_if_same(&self, id: K, lease: &LeaseRef) {
-        self.remove_if(id, |route| route.lease.is(lease));
-    }
-
-    /// Remove `id`'s registration only if it holds `lease` and that lease is
-    /// dead — every subscription and clone holding it is gone. A stale drop
-    /// signal that finds a replacement under the same key, or a clone's drop
-    /// while others live, is a no-op; the last holder's signal performs the
-    /// removal. A dropping subscription releases its lease before signalling,
-    /// so its own signal always sees it dead.
-    pub(super) fn release(&self, id: K, lease: &LeaseRef, kind: &str) {
-        let label = id.to_string();
-        let removed = self.remove_if(id, |route| route.released(lease));
-        debug!("cleanup {kind} channel {label}: removed={removed}");
-    }
-
-    /// Drop every route whose lease is dead, so a dropped subscription's
-    /// sender (and anything buffered in it) is released. Same liveness rule
-    /// as [`release`](Self::release).
-    pub(super) fn prune_dead(&self) {
-        if self.read().is_empty() {
-            return;
-        }
-        let mut routes = self.write();
-        let before = routes.len();
-        routes.retain(|_, route| route.lease.is_live());
-        debug!("pruned {} dead routes", before - routes.len());
-    }
-
-    /// Send `item()` to every route, then clear them all, under one write lock
-    /// so a route registered meanwhile can't be cleared unnotified. A closed
-    /// bounded route is skipped: its stream already ended.
-    pub(super) fn fail_all(&self, item: impl Fn() -> RoutedItem) {
-        let mut routes = self.write();
-        for route in routes.values().filter(|route| !route.closed()) {
-            let _ = route.sender.send(item());
-        }
-        routes.clear();
-    }
-
-    /// Clear every route without notifying. For aliases, whose owners are
-    /// failed through their own registry.
-    pub(super) fn clear(&self) {
-        self.write().clear();
-    }
-
-    #[cfg(test)]
+#[cfg(test)]
+impl<K: std::hash::Hash + Eq + Debug + Display> RouteTable<K, Route> {
     pub(super) fn sender(&self, id: &K) -> Option<BroadcastSender> {
-        self.with_route(id, |route| route.sender.clone())
-    }
-
-    #[cfg(test)]
-    pub(super) fn len(&self) -> usize {
-        self.read().len()
-    }
-
-    #[cfg(test)]
-    pub(super) fn is_empty(&self) -> bool {
-        self.read().is_empty()
+        self.newest(id, |route| route.sender.clone())
     }
 }
 
-/// One persistent broadcast channel per shared request type, from
-/// `CHANNEL_MAPPINGS`. Each is allocated on its first subscription (tokio
-/// preallocates every slot) and kept from then on; every live subscription
-/// of a type reads the same channel from its own receiver.
+/// One broadcast channel per shared request type and session. Senders are
+/// allocated on the first subscription and retired on reset so that old
+/// receivers, including their clones, cannot get the next session's frames.
 #[derive(Debug)]
 pub(super) struct SharedChannels {
     /// One entry per request type; emptied at shutdown, which closes them.
@@ -273,6 +150,123 @@ pub(super) struct SharedChannels {
     /// Live subscriptions per request type; see [`SharedCounts`].
     /// A tokio lock: it spans the request write.
     counts: Mutex<SharedCounts>,
+    /// Held across end dispatch and receiver creation so the reply cursor
+    /// and the receiver agree on which end markers the receiver can see.
+    replies: Arc<std::sync::Mutex<SharedReplies>>,
+}
+
+#[derive(Debug, Default)]
+struct SharedReplies {
+    unanswered: UnansweredReplies,
+    dispatched: HashMap<IncomingMessages, usize>,
+    generation: u64,
+    resetting: bool,
+    /// Request-less refusals delivered per request type; see
+    /// [`SharedReplySkip::refusals`].
+    refusals: HashMap<OutgoingMessages, usize>,
+    /// The live account-updates stream's latest frames, recorded under the
+    /// lock that broadcasts them, so a seeded receiver neither misses nor
+    /// repeats a frame.
+    account: AccountSnapshot,
+}
+
+/// A new shared subscription, from [`SharedChannels::subscribe`].
+pub(super) struct SharedSubscription {
+    pub(super) receiver: broadcast::Receiver<RoutedItem>,
+    pub(super) ticket: SharedTicket,
+    pub(super) skip: SharedReplySkip,
+    /// Frames the subscription reads before its receiver: a second
+    /// account-updates subscription's copy of the live stream.
+    pub(super) seed: Vec<ResponseMessage>,
+}
+
+#[derive(Default)]
+pub(super) struct SharedReplySkip {
+    skip: ReplySkip,
+    cursor: Option<ReplyCursor>,
+    pub(super) finished: bool,
+    /// Refusals delivered to the channel while this subscription's request
+    /// was still being written. They answer earlier requests, so the
+    /// subscription passes over them.
+    refusals: usize,
+}
+
+#[derive(Clone)]
+struct ReplyCursor {
+    replies: Arc<std::sync::Mutex<SharedReplies>>,
+    skip_through: usize,
+    generation: u64,
+}
+
+impl SharedReplySkip {
+    pub(super) fn resubscribe(&self, receiver: &broadcast::Receiver<RoutedItem>) -> (broadcast::Receiver<RoutedItem>, Self) {
+        let Some(cursor) = &self.cursor else {
+            return (receiver.resubscribe(), Self::default());
+        };
+        // The new receiver starts after every end already dispatched, even
+        // when the source receiver has not consumed those frames.
+        let replies = lock(&cursor.replies);
+        let receiver = receiver.resubscribe();
+        let mut skip = ReplySkip::default();
+        if replies.generation == cursor.generation {
+            if let Some(end) = self.skip.end {
+                let dispatched = replies.dispatched.get(&end).copied().unwrap_or(0);
+                skip = ReplySkip {
+                    end: Some(end),
+                    remaining: cursor.skip_through.saturating_sub(dispatched),
+                    reply: self.skip.reply,
+                };
+            }
+        }
+        (
+            receiver,
+            Self {
+                skip,
+                cursor: self.cursor.clone(),
+                finished: false,
+                // The clone's receiver starts after them.
+                refusals: 0,
+            },
+        )
+    }
+
+    pub(super) fn session_reset(&self) -> bool {
+        self.cursor
+            .as_ref()
+            .is_some_and(|cursor| lock(&cursor.replies).generation != cursor.generation)
+    }
+
+    pub(super) fn waiting_for_end(&self) -> bool {
+        self.skip.remaining > 0
+    }
+
+    pub(super) fn skips(&mut self, message_type: IncomingMessages) -> bool {
+        self.skip.skips(message_type)
+    }
+
+    /// `true` for a refusal that answers an earlier request (see `refusals`).
+    pub(super) fn skips_refusal(&mut self) -> bool {
+        if self.refusals == 0 {
+            return false;
+        }
+        self.refusals -= 1;
+        true
+    }
+}
+
+/// Withdraws a counted request from [`UnansweredReplies`] when dropped.
+struct Withdraw<'a> {
+    replies: &'a std::sync::Mutex<SharedReplies>,
+    message_type: OutgoingMessages,
+    started: &'a AtomicBool,
+}
+
+impl Drop for Withdraw<'_> {
+    fn drop(&mut self) {
+        if !self.started.load(Ordering::Relaxed) {
+            lock(self.replies).unanswered.withdraw(self.message_type);
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -307,44 +301,147 @@ impl SharedChannels {
         Self {
             channels: RwLock::new(channels),
             counts: Mutex::new(SharedCounts::default()),
+            replies: Arc::new(std::sync::Mutex::new(SharedReplies::default())),
         }
     }
 
     /// Runs `write` for a new subscription of `message_type` and counts it on
-    /// success; returns the receiver and the ticket. The count lock spans the
-    /// write so the count and the wire agree. `account` is the account-updates
-    /// account, checked before the write.
+    /// success; returns the receiver, the ticket, the earlier replies the
+    /// receiver passes over, and the frames it starts from. The count lock spans the write so the count and
+    /// the wire agree; the receiver is created under it, before the write, so
+    /// unanswered requests are counted in wire order. `account` is the
+    /// account-updates account, checked before the write. `write` sets
+    /// `started` once a byte reaches the writer: a request dropped before
+    /// then is uncounted, one dropped after stays counted. A second
+    /// subscription to the live account writes nothing: TWS answers a
+    /// repeated subscribe with nothing, so it starts from the stream's
+    /// latest frames instead.
     pub(super) async fn subscribe<F: Future<Output = Result<(), Error>>>(
         &self,
         message_type: OutgoingMessages,
         account: Option<&AccountId>,
+        started: &AtomicBool,
         write: impl FnOnce() -> F,
-    ) -> Result<(broadcast::Receiver<RoutedItem>, SharedTicket), Error> {
-        let receiver = self
-            .channels()
-            .get(&message_type)
-            .map(SharedChannel::subscribe)
-            .ok_or_else(|| Error::InvalidArgument(format!("No shared channel configured for message type: {message_type:?}")))?;
-
+    ) -> Result<SharedSubscription, Error> {
         let mut counts = self.counts.lock().await;
         counts.check_account_updates(account)?;
-        write().await?;
-        Ok((receiver, counts.subscribe(message_type, account)))
+        let live = account.is_some_and(|account| counts.is_account_updates_live(account));
+        let mut seed = Vec::new();
+        let refusals_before;
+        let dispatched_before;
+        let (receiver, mut skip) = {
+            let mut replies = lock(&self.replies);
+            if replies.resetting {
+                return Err(Error::Reconnecting);
+            }
+            let receiver = self
+                .channels()
+                .get(&message_type)
+                .map(SharedChannel::subscribe)
+                .ok_or_else(|| Error::InvalidArgument(format!("No shared channel configured for message type: {message_type:?}")))?;
+            if message_type == OutgoingMessages::RequestAccountData {
+                if live {
+                    seed = replies.account.seed();
+                } else {
+                    replies.account.start();
+                }
+            }
+            let skip = replies.unanswered.add(message_type);
+            refusals_before = replies.refusals.get(&message_type).copied().unwrap_or(0);
+            dispatched_before = skip.end.and_then(|end| replies.dispatched.get(&end).copied()).unwrap_or(0);
+            let skip_through = skip
+                .end
+                .filter(|_| skip.remaining > 0)
+                .map_or(0, |end| *replies.dispatched.entry(end).or_default() + skip.remaining);
+            let cursor = ReplyCursor {
+                replies: Arc::clone(&self.replies),
+                skip_through,
+                generation: replies.generation,
+            };
+            (
+                receiver,
+                SharedReplySkip {
+                    skip,
+                    cursor: Some(cursor),
+                    finished: false,
+                    refusals: 0,
+                },
+            )
+        };
+        // Keep an ambiguous request counted until its End or session reset:
+        // a custom writer can expose bytes to TWS before its flush completes.
+        let pending = Withdraw {
+            replies: &self.replies,
+            message_type,
+            started,
+        };
+        if !live {
+            if let Err(e) = write().await {
+                if account.is_some() {
+                    lock(&self.replies).account.stop();
+                }
+                return Err(e);
+            }
+        }
+        let mut replies = lock(&self.replies);
+        if replies.resetting {
+            return Err(Error::ConnectionReset);
+        }
+        std::mem::forget(pending);
+        if let (Some(ahead), Some(end)) = (replies.unanswered.written(message_type, skip.skip.reply), skip.skip.end) {
+            if skip.skip.remaining > 0 {
+                // The receiver still holds the end markers dispatched during
+                // the write; a refusal meanwhile retired replies without one.
+                let dispatched = replies.dispatched.get(&end).copied().unwrap_or(0);
+                skip.skip.remaining = ahead + (dispatched - dispatched_before);
+                if let Some(cursor) = &mut skip.cursor {
+                    cursor.skip_through = dispatched + ahead;
+                }
+            }
+        }
+        // Refusals delivered while the write ran answer earlier requests;
+        // the receiver passes over them.
+        skip.refusals = replies.refusals.get(&message_type).copied().unwrap_or(0) - refusals_before;
+        Ok(SharedSubscription {
+            receiver,
+            ticket: counts.subscribe(message_type, account, skip.skip.reply),
+            skip,
+            seed,
+        })
     }
 
     /// Uncounts `ticket`'s subscription; runs `write` (the cancel) only when
-    /// `SharedCounts::unsubscribe` says so.
+    /// `SharedCounts::unsubscribe` says so. The request's reply stays counted:
+    /// TWS still sends it after the cancel.
     pub(super) async fn unsubscribe<F: Future<Output = Result<(), Error>>>(
         &self,
         ticket: SharedTicket,
         write: impl FnOnce() -> F,
     ) -> Result<(), Error> {
         let mut counts = self.counts.lock().await;
-        if counts.unsubscribe(ticket) {
-            write().await
-        } else {
-            Ok(())
+        let resetting = {
+            let mut replies = lock(&self.replies);
+            replies.unanswered.abandon(ticket);
+            replies.resetting
+        };
+        if resetting || !counts.unsubscribe(ticket) {
+            return Ok(());
         }
+        if ticket.message_type == OutgoingMessages::RequestAccountData {
+            lock(&self.replies).account.stop();
+        }
+        write().await
+    }
+
+    /// Delivers `item()`, a request-less refusal of `request`, to its channel
+    /// and retires the replies it refuses (see [`UnansweredReplies::refused`]),
+    /// under one lock: a subscription made meanwhile neither gets the refusal
+    /// nor loses its reply to it.
+    pub(super) fn refuse(&self, request: OutgoingMessages, item: impl Fn() -> RoutedItem) {
+        let mut replies = lock(&self.replies);
+        self.send_to_request(request, item);
+        *replies.refusals.entry(request).or_default() += 1;
+        replies.unanswered.refused(request);
     }
 
     fn channels(&self) -> RwLockReadGuard<'_, HashMap<OutgoingMessages, SharedChannel>> {
@@ -355,10 +452,29 @@ impl SharedChannels {
         write_lock(&self.channels)
     }
 
+    /// Ends the session's shared channels: their senders are dropped, so
+    /// every receiver, clones included, ends instead of reading the next
+    /// session's frames, and subscribing is refused until `reset_counts`.
+    pub(super) fn retire_session(&self) {
+        let mut replies = lock(&self.replies);
+        replies.resetting = true;
+        replies.generation += 1;
+        for channel in self.channels_mut().values_mut() {
+            drop(channel.sender.take());
+        }
+    }
+
     /// Every live shared subscription has just been failed: start a new
-    /// generation so their later drops cannot touch the next session's counts.
+    /// generation so their later drops cannot touch the next session's
+    /// counts, and forget the replies the old session never sent.
     pub(super) async fn reset_counts(&self) {
-        self.counts.lock().await.reset();
+        let mut counts = self.counts.lock().await;
+        let mut replies = lock(&self.replies);
+        counts.reset();
+        replies.unanswered.clear();
+        replies.dispatched.clear();
+        replies.account.stop();
+        replies.resetting = false;
     }
 
     /// Sends `item()` once to every channel selected by `filter`; returns how
@@ -379,7 +495,14 @@ impl SharedChannels {
     /// Deliver `message` to every channel whose request maps `message_type`.
     /// Returns `false` when no channel maps it (or after shutdown).
     pub(super) fn send_message(&self, message_type: IncomingMessages, message: &ResponseMessage) -> bool {
-        self.send_to(|_, channel| channel.responses.contains(&message_type), || message.clone().into()) > 0
+        let mut replies = lock(&self.replies);
+        let selected = self.send_to(|_, channel| channel.responses.contains(&message_type), || message.clone().into());
+        replies.unanswered.answered(message_type);
+        replies.account.record(message_type, message);
+        if let Some(dispatched) = replies.dispatched.get_mut(&message_type) {
+            *dispatched += 1;
+        }
+        selected > 0
     }
 
     /// Deliver `item()` to `request`'s channel.
@@ -388,6 +511,7 @@ impl SharedChannels {
     }
 
     /// Deliver `item()` once to every channel.
+    #[cfg(test)]
     pub(super) fn notify_all(&self, item: impl Fn() -> RoutedItem) {
         self.send_to(|_, _| true, item);
     }
@@ -418,6 +542,11 @@ impl SharedChannels {
     #[cfg(test)]
     pub(super) async fn live(&self, message_type: OutgoingMessages) -> usize {
         self.counts.lock().await.live(message_type)
+    }
+
+    #[cfg(test)]
+    pub(super) fn unanswered(&self, end: IncomingMessages) -> usize {
+        lock(&self.replies).unanswered.pending(end)
     }
 
     #[cfg(test)]

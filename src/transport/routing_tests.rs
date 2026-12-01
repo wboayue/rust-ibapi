@@ -737,8 +737,26 @@ fn order_routing_strategy_for_own_and_foreign_frames() {
         (M::OpenOrderEnd, S::SharedOnly, S::SharedOnly),
     ];
     for (message_type, own, foreign) in cases {
-        assert_eq!(order_routing_strategy(message_type, false), own, "{message_type:?} own");
-        assert_eq!(order_routing_strategy(message_type, true), foreign, "{message_type:?} foreign");
+        assert_eq!(order_routing_strategy(message_type, false, false), own, "{message_type:?} own");
+        assert_eq!(order_routing_strategy(message_type, true, false), foreign, "{message_type:?} foreign");
+    }
+}
+
+#[test]
+fn order_routing_strategy_for_requested_executions() {
+    use IncomingMessages as M;
+    use OrderRoutingStrategy as S;
+    // (message type, foreign, request id in the request range, strategy)
+    let cases = [
+        ("live fill (-1)", M::ExecutionData, false, false, S::ExecutionData),
+        ("executions reply row", M::ExecutionData, false, true, S::ByRequestId),
+        ("foreign reply row", M::ExecutionData, true, true, S::ByRequestId),
+        ("reply end marker", M::ExecutionDataEnd, false, true, S::ExecutionDataEnd),
+        // Only `ExecutionData` reads the flag.
+        ("status", M::OrderStatus, false, true, S::OrderAndShared),
+    ];
+    for (name, message_type, foreign, requested, expected) in cases {
+        assert_eq!(order_routing_strategy(message_type, foreign, requested), expected, "{name}");
     }
 }
 

@@ -13,7 +13,7 @@ impl Client {
     /// Fetch Wall Street Horizon metadata table with retry semantics.
     ///
     /// # Errors
-    /// [`Error::Timeout`] if TWS sends no answer within 30 minutes, or within [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout) when set; not after [`no_one_shot_timeout`](crate::ClientBuilder::no_one_shot_timeout).
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
     ///
     /// # Examples
     ///

@@ -13,7 +13,8 @@ Positions, PnL and account updates by model. End-marker behavior for account str
 - PnLSingle on the flat position also sent `"0"`.
 - `pnl_single` for a never-held conid sends no frame at all (held ones get a 2150 notice
   first).
-- **Not probed:** PortfolioValue (forex is not in the portfolio; needs STK in RTH).
+- **Not probed:** PortfolioValue (forex is not in the portfolio; needs STK in RTH). A position
+  close was probed later: see [a closed position stays in the account updates](#a-closed-position-stays-in-the-account-updates-as-a-zero-row).
 
 ### Unset PnL figures are omitted, not `f64::MAX`
 
@@ -60,8 +61,9 @@ Positions, PnL and account updates by model. End-marker behavior for account str
 
 ### A positions request during an internet outage gets 2151, then nothing
 
-*Live 2026-11-25 and 2026-11-26 around 12:00 UTC (off-hours, US pre-market), paper TWS, server
-223; internet outages of 15 s to 20 min that kept the API socket up (#1300, #1315, #1323).*
+*Live 2026-11-25 around 12:00 UTC (US pre-market), 2026-11-26 around 12:00 UTC (US
+Thanksgiving holiday, FX open) and 2026-11-28 22:31-22:37 UTC (weekend), paper TWS, server 223;
+internet outages of 15 s to 20 min that kept the API socket up (#1300, #1315, #1323).*
 
 - `reqPositions` sent after the 1100 drew one 2151 with request id -1, then no `Position` and no
   `PositionEnd`. Nothing more came in 323 s, 1554 s and 348 s, and none came after the restore:
@@ -77,7 +79,176 @@ Positions, PnL and account updates by model. End-marker behavior for account str
 - `positions()` ends a subscription that is still waiting for its `PositionEnd` on a 2151, with
   `Err(Error::Notice)`. A subscription that already has its `PositionEnd` yields the 2151 as a
   `Notice` and stays open (`PositionUpdate::notice_fails_initial_batch`).
+- A request-less 2151 retires outstanding positions replies in the client's count, since TWS
+  sent nothing more for the request it answered: one for each subscription it ends, and one
+  when it ends none (`UnansweredReplies::refused`).
+- 2026-11-28: two requests sent one after the other during the outage, the second when the
+  first ended, each ended on its own 2151, 31.2 s and 30.2 s after it was sent. After the 1102 a
+  request on the same client got its 4 positions and `PositionEnd` 260 ms after it was sent:
+
+  ```text
+  22:32:10.701 [notice/client] code=1100 req=- "Connectivity between IBKR and Trader Workstation has been lost."
+  22:32:42.916 [positions] first request after the 1100: 0 positions, ended by error 2151 "Positions info is not available yet." after 31186 ms
+  22:33:13.117 [positions] second request after the 1100: 0 positions, ended by error 2151 "Positions info is not available yet." after 30201 ms
+  22:37:08.130 [notice/client] code=1102 req=- "Connectivity between IBKR and Trader Workstation has been restored - data maintained. All data farms are connected: cashfarm; usopt; usfarm; cashhmds; ushmds; secdefnj."
+  22:37:08.472 [positions] right after the restore: 4 positions, PositionEnd after 260 ms
+  ```
+
+- So TWS sends one 2151 per positions request when the requests are sent one after the other.
+  ASSUMED for two requests outstanding at once (both sent before either drew its 2151): one 2151
+  each. The count relies on it only for a request whose subscription was cancelled or dropped,
+  whose reply only a 2151 of its own retires; a single 2151 for several requests would leave that
+  reply counted, and later positions requests wait until a reconnect. Probe: two positions
+  requests written back to back during an internet cut, counting the 2151s.
+- *Live 2026-11-30 (US regular hours), paper TWS, server 223; internet cuts of 19.1 s to 1503.1
+  s, runs B to F of [Internet cut](protocol.md#internet-cut-restore-notices-and-which-streams-resume).*
+  Each positions request sent during the 1100 drew a 2151 after 30.1 to 31.0 s with no
+  `Position`: 52 of 52 (C 1, D 6, E 25, F 20), one request per minute. A request sent as the
+  internet returned, before the farms' OKs, ended with all 16 position rows and `PositionEnd`
+  instead, after 16.1 s (C) and 21.5 s (D).
+- On those runs a request opened before the cut resumed with its 4 open positions (5 in C) and
+  no `PositionEnd`, 3.1 s (B), 7.1 s (C, D), and 30.2 s (F) before the 1102.
+- A request sent after the 1102 completed with all 16 rows and `PositionEnd` in 0.0 to 0.3 s on
+  clients whose earlier requests had drawn 2151 (C, D, F).
 - **Not probed:** two positions requests pending at once (one 2151 or one each), including one
   still mid-dump when a newer request draws the 2151, which `positions()` also ends; whether a
-  request sent after the 1102 completes on a client whose earlier request got 2151;
-  `positions_multi` (which has a request id) during an outage.
+  `PositionEnd` for a request that drew 2151 can still arrive later than the 1554 s watched
+  (ASSUMED that none does; probe: `positions_cancel_and_outage --outage`); `positions_multi`
+  (which has a request id) during an outage.
+
+### `cancelPositions` does not stop the reply it cancels
+
+*Live 2026-11-28 15:55-15:58 UTC weekend, paper TWS, server 223, one client, 4 open positions;
+three runs; #1312.*
+
+- `reqPositions`, then `cancelPositions` written 91, 95, and 149 microseconds after it. In the
+  runs at 95 and 149 microseconds, all 5 frames of the reply, 4 `Position` and `PositionEnd`,
+  arrived after the cancel. The run at 91 microseconds logged below trace level, where the
+  client reports a frame no subscription reads, so it could not show those frames. A baseline
+  request on the same client got its 4 positions and `PositionEnd` within 2 ms.
+- A `reqPositions` written right after the cancel got 5 frames within 1 ms and ended. A client
+  that had uncounted the cancelled request handed it the cancelled request's 5 frames, and its
+  own 5 then arrived with no subscription to read them:
+
+  ```text
+  15:57:27.690 TRACE ibapi::transport::r#async::registry: no shared subscription for RequestPositions
+  ```
+
+- So a cancelled positions request stays counted until its `PositionEnd` (or a 2151, or a
+  reset), and the next request passes over its reply.
+- **Not probed:** a cancel sent after some `Position` frames arrived; a cancel with a busier
+  account whose reply takes longer than the cancel's round trip; IB Gateway.
+
+### A second `reqAccountUpdates` for the subscribed account draws no reply unless unsubscribed first
+
+*Live 2026-11-25 10:20-10:28 UTC off-hours, paper TWS, server 223, single account, sync.*
+
+- `reqAccountUpdates(true, account)` gets the initial dump: 242 `AccountValue`, 12
+  `PortfolioValue`, 13 `AccountUpdateTime`, then `AccountDownloadEnd`.
+- The same request again on the same connection while the first is live, after its
+  `AccountDownloadEnd`: no frame in the next 6 s. Two written back to back (the second before
+  the first dump ends): one dump only.
+- `reqAccountUpdates(false)` then `true` back to back while subscribed: TWS sends a request-less
+  2100 "API client has been unsubscribed from account data.", then the full dump again with its
+  `AccountDownloadEnd` (same counts). Written right after the first `true`, before its dump
+  ended: two full dumps, each with its end marker.
+- `false`, a 5 s wait, then `true`: 2100, nothing during the wait, then the full dump.
+- `true` for another account code (`DU0000000`) while subscribed: no frame and no error; `true`
+  for the subscribed account after it: no frame either, so TWS still counted that account as
+  subscribed.
+- So a second `reqAccountUpdates` for the subscribed account draws no initial values unless an
+  unsubscribe goes out first, and an unsubscribe would put a second dump, its end marker and the
+  2100 on every live subscription. `account_updates` sends neither for a second caller: it
+  starts that caller from the latest frames the client recorded on the stream
+  (`transport::account_snapshot`).
+- Follow-up (*live 2026-11-26 23:59 UTC, paper TWS, server 223, single account*): the last
+  subscriber's cancel sends an explicit `subscribe=false` with the account field omitted.
+  Sending `true` then that cancel before reading produced the initial dump and
+  `AccountDownloadEnd`, followed by 2100. A replacement `true` produced a second complete dump
+  whether it was sent immediately after the cancel or after a 3 s wait. A named unsubscribe
+  (`false` with the account) also produced the first end marker before 2100 and the second dump
+  afterward.
+- **Not probed:** updates for the subscribed account after the other-account request (the
+  account has no second account to switch to, and no change happened in the window), an FA
+  account, RTH, or an unsubscribe while a dump is stalled. A position that closes while the
+  stream is live: [a zero row](#a-closed-position-stays-in-the-account-updates-as-a-zero-row).
+
+### A closed position stays in the account updates as a zero row
+
+*Live 2026-12-01 14:58-15:04 UTC RTH, paper IB Gateway, server 226, single account, async;
+#1415.*
+
+- `reqAccountUpdates` live, then a 1-share F market buy: 1 s after the fill, one
+  `PortfolioValue` with `position = 1`. A market sell 62 s later: 1 s after its fill, one
+  `PortfolioValue` with `position = 0`, `marketValue = 0`, `averageCost = 0`,
+  `unrealizedPNL = 0` and the realized loss (`-0.25`). No frame removes the row; the zero
+  `PortfolioValue` is the only portfolio signal of the close.
+- Each later portfolio refresh on the live stream (21 s, 43 s and 221 s after the close) resent
+  the F row at `position = 0` with a moving `marketPrice`, beside two futures rows (ES, NQ)
+  closed earlier in the session, also at zero.
+- A fresh `reqAccountUpdates` on a second connection 240 s after the close dumped all three
+  zero rows with the open positions before `AccountDownloadEnd`.
+- So a closed position stays in the portfolio at zero: seen for at least 240 s, and the ES and
+  NQ rows closed earlier in the session were still there. A zero-position row means flat, and
+  a second subscriber seeded from the client's copy sees the same rows a fresh dump would.
+- **Not probed:** whether the zero rows survive the daily reset or a gateway restart; a partial
+  close; a short position closed; an FA account.
+
+### A PnL stream can start with an all-zero frame
+
+*Live 2026-11-30 (US regular hours), paper TWS, server 223; 6 internet-cut runs (see
+[Internet cut](protocol.md#internet-cut-restore-notices-and-which-streams-resume)); #1300.*
+
+- The first frame of a `pnl` stream carried `daily 0.0, unrealized 0.0, realized 0.0` in three
+  situations. The frames after it carried real values wherever the stream stayed open:
+  - **New request at connect**: 2 of 18 streams (6 runs, 3 PnL streams each).
+  - **Old request after the outage**: 2 of 8 streams that resumed (B, C, D, F, two streams
+    each), the first frame after the silence, at N+17.0 s in C and N+34.8 s in F.
+  - **New request after the cut**: after a cancel and a farm notice, 5 of 15 answered requests:
+    B 2 of 3, C 2 of 2, F 1 of 5, D 0 of 2, A 0 of 3.
+- During the cut a `pnl` stream was silent for 21.0 s (B), 140.0 s (C), 388.0 s (D), and 1190.0 s
+  (F, after one frame 50 s into the cut), then resumed with the first item N+2.4, +17.0, +23.9,
+  and +34.8 s after the internet returned. N is the return of the internet.
+- Earlier runs (*live 2026-11-25, US pre-market, and 2026-11-26, US Thanksgiving holiday with FX
+  open; paper TWS, server 223; Wi-Fi off for 15 s, 2 min, 6 min and 20 min, router uplink unplugged
+  for 2 min; #1315*): PnL resumed on the same subscription with no action, and pushed twice during
+  the 6-minute outage. At restore one client's stream carried one value far off (unrealized -63,090
+  between values near -86,000); a `reqPnL` sent at restore first answered all zeros.
+- 2026-11-26: at the restore every PnL stream, old or new, carried one item with all values zero,
+  then normal values within 1 s (2 of 2 runs). The 2026-11-30 runs above saw it on 2 of 8 resumed
+  streams:
+
+  ```text
+  12:34:01.191 [pnl/raw] data n=1 last=daily=Some(0.0) unrealized=Some(0.0) realized=Some(0.0)
+  12:34:02.192 [pnl/raw] data n=1 last=daily=Some(16966.52181) unrealized=Some(-21835.02651958752) realized=Some(-227.25718285)
+  ```
+
+- **Not probed:** what makes TWS send the zero frame; a 1101; `pnl_single`.
+
+### Exchange on positions, executions and order echoes
+
+*Live 2026-11-24 21:45-22:10 UTC (US closed), paper TWS, server 223; `positions`,
+`executions` with an empty filter, and order replies.*
+
+| Frame                                   | `contract.exchange`                                                                                                | `contract.primaryExchange` |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------- |
+| Position, AAPL options (3 contracts)    | `AMEX`                                                                                                             | empty                      |
+| Position, AAPL and MSFT stock           | `NASDAQ`                                                                                                           | empty                      |
+| Position, SPY                           | `ARCA`                                                                                                             | empty                      |
+| Position, ES future and futures options | `CME`                                                                                                              | empty                      |
+| Execution (129 of the day's)            | the executing venue: `IEX`, `IBKRATS`, `ARCA` for AAPL stock; `MX2`, `BOX`, `PHLX`, `ISE`, `EDGX` for AAPL options; `SMART` for an exercise | empty                      |
+| OpenOrder echo                          | the exchange the order was sent with: `SMART` for AAPL, VOD and 7203; `SEHK`, `HKFE` when sent there               | as sent                    |
+
+- A position names a listing exchange, not where the position traded: AAPL options came back
+  with `AMEX` whatever venue filled them, stocks with their primary listing in `exchange` and an
+  empty `primaryExchange`. Match a position to an order or execution by `conId`, not by
+  exchange.
+- An execution's `contract.exchange` equaled `execution.exchange` (the venue that filled) in all
+  129. The pair from an exercise of an AAPL 2026-11-27 340 call (the option sold at 0, 100 AAPL
+  bought at 340) reported `SMART` in both.
+- 2026-11-25 (US RTH): AAPL echoes for orders sent to SMART and IEX carried that exchange and an
+  empty `primaryExchange`; EUR.USD fills reported `IDEALPRO` in both exchange fields. A downstream
+  adapter reported stock executions on `EUDARK`, `TGATE`, `FWB`, `IEX` and `ARCA` the same day;
+  not re-probed (no stock fills placed).
+- **Not probed:** positions in non-US contracts (none held); a stock whose primary listing is
+  not its usual SMART destination.

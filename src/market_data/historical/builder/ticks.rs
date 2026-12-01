@@ -46,8 +46,8 @@ mod tests;
 ///   marks the reply complete.
 /// - [`Error::UnexpectedTickKind`] if TWS answers with ticks of another kind,
 ///   as it does when the contract has none of the requested kind.
-/// - [`Error::Timeout`] if the reply isn't complete within 30 minutes, or
-///   within the client's `one_shot_timeout` when set.
+/// - [`Error::Timeout`] if the reply isn't complete within the client's
+///   one-shot bound (`ClientBuilder::one_shot_timeout`).
 /// - [`Error::ConnectionReset`] or [`Error::Reconnecting`] if the connection
 ///   is still down after the request is resent.
 /// - [`Error::Gap`] (async only) if the client fell behind and lost a frame of
@@ -118,9 +118,9 @@ impl<'a, C> HistoricalTicksBuilder<'a, C> {
     ///   (at over 1000 ticks a second, one per second of range), and TWS may slow its answers
     ///   or reject one for pacing; resume from `from` as above.
     /// - Each request is resent after a connection reset. It fails with [`Error::Timeout`] when
-    ///   TWS has not finished its answer within 30 minutes, or the client's `one_shot_timeout`
-    ///   when set, and is then cancelled at TWS; after `no_one_shot_timeout`, it waits without
-    ///   a limit.
+    ///   TWS has not finished its answer within the client's one-shot bound
+    ///   (`ClientBuilder::one_shot_timeout`), and is then cancelled at TWS; after
+    ///   `no_one_shot_timeout`, it waits without a limit.
     /// - [`limit`](HistoricalTicksBetweenBuilder::limit) keeps only the latest ticks;
     ///   [`latest`](Self::latest) pages with no start.
     /// - The range is complete: `between` takes no anchor or count.

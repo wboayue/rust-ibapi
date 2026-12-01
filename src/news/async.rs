@@ -3,7 +3,7 @@
 use super::common::{self, decoders, encoders};
 use super::*;
 use crate::client::{ClientRequestBuilders, SubscriptionBuilderExt};
-use crate::common::request_helpers::{self, expect_proto};
+use crate::common::request_helpers::{self, expect_proto, OneShotKind};
 use crate::common::retry::retry_on_connection_reset;
 use crate::contracts::Contract;
 use crate::contracts::ContractId;
@@ -106,7 +106,7 @@ impl Client {
     /// `article_text` as TWS sent it.
     ///
     /// # Errors
-    /// [`Error::Timeout`] if TWS sends no answer within 30 minutes, or within [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout) when set; not after [`no_one_shot_timeout`](crate::ClientBuilder::no_one_shot_timeout).
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
     ///
     /// # Examples
     ///
@@ -194,7 +194,7 @@ pub(super) async fn historical_news_subscription(request: &HistoricalNewsBuilder
 /// The page behind [`HistoricalNewsBuilder::page`].
 pub(super) async fn historical_news_page(request: &HistoricalNewsBuilder<'_, Client>) -> Result<HistoricalNewsPage, Error> {
     let client = request.client;
-    let deadline = request_helpers::one_shot_deadline(client);
+    let deadline = request_helpers::one_shot_deadline(client, OneShotKind::Download);
     retry_on_connection_reset(client, deadline, || async {
         request_helpers::check_deadline(deadline)?;
         let builder = client.request();

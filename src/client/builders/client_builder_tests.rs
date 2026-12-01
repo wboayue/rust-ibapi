@@ -69,7 +69,7 @@ fn validate_rejects_zero_rate_limit() {
 
 #[test]
 fn validate_passes_one_shot_timeout_through() {
-    assert_eq!(connectable().validate().expect("validate").one_shot_timeout, OneShotTimeout::Default);
+    assert_eq!(connectable().validate().expect("validate").one_shot_timeout, OneShotTimeout::Unset);
 
     let mut state = connectable();
     state.one_shot_timeout = OneShotTimeout::Fixed(std::time::Duration::from_secs(60));
@@ -133,7 +133,7 @@ mod sync_tests {
     #[test]
     fn one_shot_timeout_configurators_set_state() {
         let five = std::time::Duration::from_secs(5);
-        assert_eq!(ClientBuilder::default().state.one_shot_timeout, OneShotTimeout::Default);
+        assert_eq!(ClientBuilder::default().state.one_shot_timeout, OneShotTimeout::Unset);
         assert_eq!(
             ClientBuilder::default().one_shot_timeout(five).state.one_shot_timeout,
             OneShotTimeout::Fixed(five)
@@ -239,7 +239,7 @@ mod async_tests {
     #[test]
     fn one_shot_timeout_configurators_set_state() {
         let five = std::time::Duration::from_secs(5);
-        assert_eq!(ClientBuilder::default().state.one_shot_timeout, OneShotTimeout::Default);
+        assert_eq!(ClientBuilder::default().state.one_shot_timeout, OneShotTimeout::Unset);
         assert_eq!(
             ClientBuilder::default().one_shot_timeout(five).state.one_shot_timeout,
             OneShotTimeout::Fixed(five)

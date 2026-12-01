@@ -14,20 +14,32 @@ use crate::Error;
 /// otherwise block the caller for good.
 pub(crate) const ONE_SHOT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// How long a one-shot answered on its own request id waits for its answer
-/// when the caller sets no `ClientBuilder::one_shot_timeout`. A TWS error on
-/// the id ends the wait sooner; this bounds a request TWS neither answers nor
-/// rejects.
-pub(crate) const REQUEST_ID_ONE_SHOT_TIMEOUT: Duration = Duration::from_secs(1800);
+/// How long a historical download waits for its answer when the caller sets
+/// no `ClientBuilder::one_shot_timeout`. A TWS error on the request id ends the
+/// wait sooner; this bounds a request TWS neither answers nor rejects. The
+/// slowest answer probed took 341 s (`docs/wire-facts/market-data.md`).
+pub(crate) const DOWNLOAD_ONE_SHOT_TIMEOUT: Duration = Duration::from_secs(1800);
+
+/// What a request-id one-shot asks for, which sets its default bound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OneShotKind {
+    /// A lookup TWS answers from what it holds (`matching_symbols`,
+    /// `user_info`, the option calculations, ...): [`ONE_SHOT_TIMEOUT`].
+    Lookup,
+    /// A query of the historical data or news farm (bars, ticks, histograms,
+    /// head timestamps, schedules, news headlines), which can take minutes:
+    /// [`DOWNLOAD_ONE_SHOT_TIMEOUT`].
+    Download,
+}
 
 /// The client's one-shot timeout setting, from `ClientBuilder`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum OneShotTimeout {
-    /// Nothing set: [`REQUEST_ID_ONE_SHOT_TIMEOUT`] for request-id one-shots,
-    /// [`ONE_SHOT_TIMEOUT`] for shared ones.
+    /// Nothing set: each kind's default bound; [`ONE_SHOT_TIMEOUT`] for
+    /// shared one-shots.
     #[default]
-    Default,
-    /// `one_shot_timeout(timeout)`: `timeout` for both.
+    Unset,
+    /// `one_shot_timeout(timeout)`: `timeout` for every one-shot.
     Fixed(Duration),
     /// `no_one_shot_timeout()`: no bound for request-id one-shots,
     /// [`ONE_SHOT_TIMEOUT`] for shared ones.
@@ -35,12 +47,13 @@ pub(crate) enum OneShotTimeout {
 }
 
 impl OneShotTimeout {
-    /// The bound on a request-id one-shot; `None` waits without a limit.
-    pub(crate) fn request_id(self) -> Option<Duration> {
-        match self {
-            Self::Default => Some(REQUEST_ID_ONE_SHOT_TIMEOUT),
-            Self::Fixed(timeout) => Some(timeout),
-            Self::Unbounded => None,
+    /// The bound on a request-id one-shot of `kind`; `None` waits without a limit.
+    pub(crate) fn request_id(self, kind: OneShotKind) -> Option<Duration> {
+        match (self, kind) {
+            (Self::Unset, OneShotKind::Lookup) => Some(ONE_SHOT_TIMEOUT),
+            (Self::Unset, OneShotKind::Download) => Some(DOWNLOAD_ONE_SHOT_TIMEOUT),
+            (Self::Fixed(timeout), _) => Some(timeout),
+            (Self::Unbounded, _) => None,
         }
     }
 
@@ -49,7 +62,7 @@ impl OneShotTimeout {
     pub(crate) fn shared(self) -> Duration {
         match self {
             Self::Fixed(timeout) => timeout,
-            Self::Default | Self::Unbounded => ONE_SHOT_TIMEOUT,
+            Self::Unset | Self::Unbounded => ONE_SHOT_TIMEOUT,
         }
     }
 }
@@ -149,6 +162,9 @@ pub(crate) trait CancellableOneShot: 'static {
     type Proto: ProtoPayload;
     type Output: Send + 'static;
 
+    /// Sets the request's default bound.
+    const KIND: OneShotKind;
+
     fn decode(payload: Self::Proto) -> Result<Self::Output, Error>;
 
     fn cancel(request_id: i32) -> Result<Vec<u8>, Error>;
@@ -200,7 +216,7 @@ mod tests;
 mod sync_impl {
     use std::time::Instant;
 
-    use super::{CancellableOneShot, OneShot};
+    use super::{CancellableOneShot, OneShot, OneShotKind};
     use crate::client::blocking::ClientRequestBuilders;
     use crate::client::sync::Client;
     use crate::messages::{OutgoingMessages, ResponseMessage};
@@ -209,18 +225,11 @@ mod sync_impl {
     use crate::subscriptions::StreamDecoder;
     use crate::Error;
 
-    /// Deadline for a request-id one-shot starting now: `one_shot_timeout`
-    /// from now, [`REQUEST_ID_ONE_SHOT_TIMEOUT`](super::REQUEST_ID_ONE_SHOT_TIMEOUT)
-    /// when unset, `None` after `no_one_shot_timeout`. Taken once, before the
-    /// retry, so the bound covers every resend.
-    pub fn one_shot_deadline(client: &Client) -> Option<Instant> {
-        client.one_shot_timeout().request_id().map(|timeout| Instant::now() + timeout)
-    }
-
-    /// Deadline for a shared one-shot starting now: `one_shot_timeout` from
-    /// now, else [`ONE_SHOT_TIMEOUT`](super::ONE_SHOT_TIMEOUT).
-    pub fn shared_deadline(client: &Client) -> Instant {
-        Instant::now() + client.one_shot_timeout().shared()
+    /// Deadline for a request-id one-shot of `kind` starting now; `None` after
+    /// `no_one_shot_timeout`. Taken once, before the retry, so the bound covers
+    /// every resend.
+    pub fn one_shot_deadline(client: &Client, kind: OneShotKind) -> Option<Instant> {
+        client.one_shot_bound(kind).map(|timeout| Instant::now() + timeout)
     }
 
     /// `Error::Timeout` once `deadline` has passed. Checked before each
@@ -254,7 +263,7 @@ mod sync_impl {
         encoder: impl Fn() -> Result<Vec<u8>, Error>,
         processor: impl Fn(&ResponseMessage) -> Result<Option<R>, Error>,
     ) -> Result<R, Error> {
-        let deadline = shared_deadline(client);
+        let deadline = Instant::now() + client.one_shot_wait();
 
         crate::common::retry::blocking::retry_on_connection_reset(client, Some(deadline), || {
             check_deadline(Some(deadline))?;
@@ -280,7 +289,7 @@ mod sync_impl {
         encoder: impl Fn(i32) -> Result<Vec<u8>, Error>,
         processor: impl Fn(&ResponseMessage) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        let deadline = one_shot_deadline(client);
+        let deadline = one_shot_deadline(client, OneShotKind::Lookup);
 
         crate::common::retry::blocking::retry_on_connection_reset(client, deadline, || {
             check_deadline(deadline)?;
@@ -302,7 +311,7 @@ mod sync_impl {
     /// [`one_shot_by_request_id`] for a request TWS can cancel: dropped before
     /// its answer, the request is cancelled at TWS.
     pub fn one_shot_cancelling<K: CancellableOneShot>(client: &Client, encoder: impl Fn(i32) -> Result<Vec<u8>, Error>) -> Result<K::Output, Error> {
-        let deadline = one_shot_deadline(client);
+        let deadline = one_shot_deadline(client, K::KIND);
 
         crate::common::retry::blocking::retry_on_connection_reset(client, deadline, || {
             check_deadline(deadline)?;
@@ -348,7 +357,7 @@ mod async_impl {
     use futures::StreamExt;
     use tokio::time::Instant;
 
-    use super::{CancellableOneShot, OneShot};
+    use super::{CancellableOneShot, OneShot, OneShotKind};
     use crate::client::{Client, ClientRequestBuilders};
     use crate::messages::{OutgoingMessages, ResponseMessage};
     use crate::subscriptions::common::{filter_notice, gap_as_error};
@@ -356,18 +365,11 @@ mod async_impl {
     use crate::subscriptions::StreamDecoder;
     use crate::Error;
 
-    /// Deadline for a request-id one-shot starting now: `one_shot_timeout`
-    /// from now, [`REQUEST_ID_ONE_SHOT_TIMEOUT`](super::REQUEST_ID_ONE_SHOT_TIMEOUT)
-    /// when unset, `None` after `no_one_shot_timeout`. Taken once, before the
-    /// retry, so the bound covers every resend.
-    pub fn one_shot_deadline(client: &Client) -> Option<Instant> {
-        client.one_shot_timeout().request_id().map(|timeout| Instant::now() + timeout)
-    }
-
-    /// Deadline for a shared one-shot starting now: `one_shot_timeout` from
-    /// now, else [`ONE_SHOT_TIMEOUT`](super::ONE_SHOT_TIMEOUT).
-    pub fn shared_deadline(client: &Client) -> Instant {
-        Instant::now() + client.one_shot_timeout().shared()
+    /// Deadline for a request-id one-shot of `kind` starting now; `None` after
+    /// `no_one_shot_timeout`. Taken once, before the retry, so the bound covers
+    /// every resend.
+    pub fn one_shot_deadline(client: &Client, kind: OneShotKind) -> Option<Instant> {
+        client.one_shot_bound(kind).map(|timeout| Instant::now() + timeout)
     }
 
     /// `Error::Timeout` once `deadline` has passed. Checked before each
@@ -401,7 +403,7 @@ mod async_impl {
         encoder: impl Fn() -> Result<Vec<u8>, Error>,
         processor: impl Fn(&ResponseMessage) -> Result<Option<R>, Error>,
     ) -> Result<R, Error> {
-        let deadline = shared_deadline(client);
+        let deadline = Instant::now() + client.one_shot_wait();
 
         crate::common::retry::retry_on_connection_reset(client, Some(deadline), || async {
             check_deadline(Some(deadline))?;
@@ -428,7 +430,7 @@ mod async_impl {
         encoder: impl Fn(i32) -> Result<Vec<u8>, Error>,
         processor: impl Fn(&ResponseMessage) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        let deadline = one_shot_deadline(client);
+        let deadline = one_shot_deadline(client, OneShotKind::Lookup);
 
         crate::common::retry::retry_on_connection_reset(client, deadline, || async {
             check_deadline(deadline)?;
@@ -453,7 +455,7 @@ mod async_impl {
         client: &Client,
         encoder: impl Fn(i32) -> Result<Vec<u8>, Error>,
     ) -> Result<K::Output, Error> {
-        let deadline = one_shot_deadline(client);
+        let deadline = one_shot_deadline(client, K::KIND);
 
         crate::common::retry::retry_on_connection_reset(client, deadline, || async {
             check_deadline(deadline)?;
