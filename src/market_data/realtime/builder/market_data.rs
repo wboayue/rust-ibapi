@@ -125,6 +125,12 @@ impl<'a> MarketDataBuilder<'a, crate::client::sync::Client> {
     ///
     /// Returns a subscription that yields TickTypes as market data arrives.
     ///
+    /// During an internet outage TWS sends error 10197 ("No market data during competing live
+    /// session") and resumes the ticks on the same request once its farms are back (live:
+    /// 2026-11-30, TWS 223). A stream yields the 10197 as a
+    /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice) and reads on;
+    /// a [`snapshot`](Self::snapshot) still ends on it with `Err(Error::Notice)`.
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -191,6 +197,12 @@ impl<'a> MarketDataBuilder<'a, crate::client::r#async::Client> {
     /// Subscribe to market data
     ///
     /// Returns a subscription that yields TickTypes as market data arrives.
+    ///
+    /// During an internet outage TWS sends error 10197 ("No market data during competing live
+    /// session") and resumes the ticks on the same request once its farms are back (live:
+    /// 2026-11-30, TWS 223). A stream yields the 10197 as a
+    /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice) and reads on;
+    /// a [`snapshot`](Self::snapshot) still ends on it with `Err(Error::Notice)`.
     ///
     /// # Examples
     ///

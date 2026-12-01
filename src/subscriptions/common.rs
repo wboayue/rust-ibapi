@@ -321,9 +321,9 @@ pub(crate) fn is_undeclared(ids: &[IncomingMessages], message: &ResponseMessage)
 /// else passes through.
 ///
 /// Shared by both drivers for the same reason as [`is_undeclared`].
-pub(crate) fn continuing_error_as_notice<T: StreamDecoder<T>>(item: RoutedItem) -> RoutedItem {
+pub(crate) fn continuing_error_as_notice<T: StreamDecoder<T>>(item: RoutedItem, context: &DecoderContext) -> RoutedItem {
     match item {
-        RoutedItem::Error(Error::Notice(notice)) if T::error_continues_request(&notice) => RoutedItem::Notice(notice),
+        RoutedItem::Error(Error::Notice(notice)) if T::error_continues_request(&notice, context) => RoutedItem::Notice(notice),
         item => item,
     }
 }
@@ -355,7 +355,7 @@ pub(crate) fn notice_outcome<T: StreamDecoder<T>>(notice: Notice, batch_ended: b
 }
 
 /// Context for decoding responses, providing all necessary state for decoders.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct DecoderContext {
     /// Server version for protocol compatibility
     pub server_version: i32,
@@ -366,6 +366,9 @@ pub struct DecoderContext {
     /// Whether this is a historical bar request with `keepUpToDate`: its
     /// `End` frame is mid-stream rather than the end of the request.
     pub keep_up_to_date: bool,
+    /// Whether this is a market data snapshot (`snapshot` or regulatory
+    /// snapshot) rather than a stream.
+    pub snapshot: bool,
 }
 
 impl DecoderContext {
@@ -376,6 +379,7 @@ impl DecoderContext {
             request_type: None,
             is_smart_depth: false,
             keep_up_to_date: false,
+            snapshot: false,
         }
     }
 
@@ -395,6 +399,12 @@ impl DecoderContext {
     /// Set the historical bar `keepUpToDate` flag
     pub fn with_keep_up_to_date(mut self, keep_up_to_date: bool) -> Self {
         self.keep_up_to_date = keep_up_to_date;
+        self
+    }
+
+    /// Set the market data snapshot flag
+    pub fn with_snapshot(mut self, snapshot: bool) -> Self {
+        self.snapshot = snapshot;
         self
     }
 }
@@ -449,7 +459,7 @@ pub(crate) trait StreamDecoder<T> {
     /// data line, a scanner slot). Default: `false`, the cancel is written.
     ///
     /// Match the codes verified live, not every error: an unverified terminal
-    /// code (10197 on market data) must keep its cancel. A
+    /// code (10197 on a market data snapshot) must keep its cancel. A
     /// one-shot query with nothing to continue (`HistoricalDataFrame` without
     /// `keep_up_to_date`) may accept any error.
     ///
@@ -462,11 +472,12 @@ pub(crate) trait StreamDecoder<T> {
     /// Whether TWS goes on serving the request after this error, so the
     /// subscription yields it as a `SubscriptionItem::Notice` and keeps reading
     /// instead of ending. Opt in only where wire-verified that data follows the
-    /// error (10299 on historical bars). Default: `false`, the error ends the
-    /// stream. Takes no request context, unlike
-    /// [`rejection_ends_request`](Self::rejection_ends_request): no verified
-    /// rule depends on one, and the transport's `buffer_limit` route reads it.
-    fn error_continues_request(_notice: &Notice) -> bool {
+    /// error (10299 on historical bars, 10197 on a market data stream).
+    /// Default: `false`, the error ends the stream.
+    ///
+    /// `context` is the subscription's request context, as for
+    /// [`rejection_ends_request`](Self::rejection_ends_request).
+    fn error_continues_request(_notice: &Notice, _context: &DecoderContext) -> bool {
         false
     }
 

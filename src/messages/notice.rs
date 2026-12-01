@@ -134,6 +134,11 @@ pub(crate) const TICK_BY_TICK_FAILED_CODE: i32 = 10189;
 /// and sends that series (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`).
 pub(crate) const WHAT_TO_SHOW_SUBSTITUTED_CODE: i32 = 10299;
 
+/// "No market data during competing live session". During an internet outage it reached every
+/// market data stream, and TWS resumed the ticks on the same request once its farms were back
+/// (`docs/wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume`).
+pub(crate) const COMPETING_LIVE_SESSION_CODE: i32 = 10197;
+
 /// Range of error codes that are considered warnings: the whole `21xx` band.
 ///
 /// IB's published table stops at 2169, but the gateway keeps adding codes above
