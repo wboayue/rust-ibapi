@@ -26,9 +26,9 @@ impl Client {
     /// The stream ends with `Err(Error::Notice)` of code
     /// [`POSITIONS_UNAVAILABLE_CODE`](crate::POSITIONS_UNAVAILABLE_CODE) (2151, "Positions info is
     /// not available yet.") if TWS answers that before the first `PositionEnd`. TWS sends it during
-    /// an internet outage (after a 1100) and then nothing more for the request. A new request
-    /// sent after the 1102 is expected to be answered; that is unverified on a client whose
-    /// earlier request got 2151. A stream that already has its `PositionEnd` yields the 2151 as a notice
+    /// an internet outage (after a 1100), about 30 s after the request, and then nothing more for
+    /// it. A new request sent after the 1102 is answered, including on a client whose earlier
+    /// request got 2151. A stream that already has its `PositionEnd` yields the 2151 as a notice
     /// and stays open. To bound the wait for `PositionEnd` itself, wrap each `next()` in
     /// `tokio::time::timeout`.
     ///
@@ -50,6 +50,7 @@ impl Client {
     ///             Ok(SubscriptionItem::Data(PositionUpdate::Position(position))) => println!("{position:?}"),
     ///             Ok(SubscriptionItem::Data(PositionUpdate::PositionEnd))        => println!("initial set of positions received"),
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => eprintln!("Error: {e}"),
     ///         }
     ///     }
@@ -312,6 +313,7 @@ impl Client {
     ///                 }
     ///             }
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => eprintln!("Error: {e}"),
     ///         }
     ///     }
@@ -365,6 +367,7 @@ impl Client {
     ///                 }
     ///             }
     ///             SubscriptionItem::Notice(n) => eprintln!("notice: {n}"),
+    ///             SubscriptionItem::Gap(gap) => eprintln!("gap: {gap}"),
     ///         }
     ///     }
     ///     Ok(())
@@ -674,8 +677,8 @@ impl AccountSummarySnapshots {
     /// Not cancel-safe: dropping the future, as `tokio::select!` does with the branches that lose,
     /// drops the rows of a batch still being read.
     ///
-    /// If the consumer falls behind, frames are dropped and this returns `Error::Notice` with
-    /// [`SUBSCRIPTION_LAG_CODE`](crate::SUBSCRIPTION_LAG_CODE). Later snapshots may then hold
+    /// If the consumer falls behind, frames are dropped and this returns
+    /// [`Error::Gap`] with [`Gap::Lagged`](crate::subscriptions::Gap::Lagged). Later snapshots may then hold
     /// values the dropped frames updated, since TWS resends only changed tags: cancel and
     /// resubscribe for a fresh snapshot.
     pub async fn next(&mut self) -> Option<Result<AccountSummarySnapshot, Error>> {

@@ -2,11 +2,11 @@ use crate::messages::ResponseMessage;
 use crate::orders::conditions::TriggerMethod;
 use crate::orders::order_type::is_unset_order_type;
 use crate::orders::{
-    Action, AdjustableTrailingUnit, Execution, ExecutionSide, Liquidity, OcaType, OptionExerciseType, Order, OrderAllocation, OrderComboLeg,
-    OrderCondition, OrderOpenClose, OrderOrigin, OrderState, OrderType, ReferencePriceType, Rule80A, ShortSaleSlot, TimeInForce, VolatilityType,
-    WhatIfType,
+    Action, AdjustableTrailingUnit, DeltaNeutralHedge, Execution, ExecutionSide, HedgeShortSale, Liquidity, OcaType, OptionExerciseType, Order,
+    OrderAllocation, OrderComboLeg, OrderCondition, OrderOpenClose, OrderOrigin, OrderState, OrderType, ReferencePriceType, Rule80A, ShortSaleSlot,
+    TimeInForce, VolatilityType, WhatIfType,
 };
-use crate::orders::{CommissionAndFeesReport, ExecutionData, OrderBound, OrderData, OrderStatus};
+use crate::orders::{CommissionAndFeesReport, CompletedOrder, ExecutionData, OrderBound, OrderData, OrderStatus};
 use crate::proto;
 use crate::proto::decoders::{
     decode_soft_dollar_tier, optional_f64, parse_decimal_or_zero, parse_optional, parse_optional_decimal, parse_required, required, required_decimal,
@@ -15,7 +15,7 @@ use crate::proto::decoders::{
 use crate::Error;
 
 /// An order-type field as TWS sends it. Absent, empty and `"None"` in any case (how TWS
-/// echoes an unset `adjusted_order_type` or `delta_neutral_order_type`; `docs/wire-facts/orders.md`)
+/// echoes an unset adjusted or delta-neutral hedge order type; `docs/wire-facts/orders.md`)
 /// are `None`; a code this version does not list is `Some(OrderType::Unknown(code))`.
 fn parse_order_type(opt: Option<&str>, field: &'static str) -> Result<Option<OrderType>, Error> {
     parse_optional(opt.filter(|code| !is_unset_order_type(code)), field)
@@ -52,7 +52,7 @@ pub(crate) fn decode_commission_and_fees_report(message: &ResponseMessage) -> Re
     decode_commission_and_fees_report_proto(message.proto()?)
 }
 
-pub(crate) fn decode_completed_order(message: &ResponseMessage) -> Result<OrderData, Error> {
+pub(crate) fn decode_completed_order(message: &ResponseMessage) -> Result<CompletedOrder, Error> {
     decode_completed_order_proto(message.proto()?)
 }
 
@@ -60,10 +60,15 @@ pub(crate) fn decode_completed_order(message: &ResponseMessage) -> Result<OrderD
 
 pub(crate) fn decode_open_order_proto(p: crate::proto::OpenOrder) -> Result<OrderData, Error> {
     let contract_proto = required(p.contract.as_ref(), "contract", "OpenOrder")?;
-    let mut order = decode_order(required(p.order.as_ref(), "order", "OpenOrder")?)?;
+    let order_proto = required(p.order.as_ref(), "order", "OpenOrder")?;
+    let mut order = decode_order(order_proto)?;
+    // OpenOrder also carries the id at the top level; the order's own id wins, as in the
+    // reference client (`EDecoderUtils.decodeOrder`).
+    if order_proto.order_id.is_none() {
+        order.order_id = p.order_id.unwrap_or_default();
+    }
     order.order_combo_legs = decode_order_combo_legs(contract_proto);
     Ok(OrderData {
-        order_id: p.order_id.unwrap_or_default(),
         contract: crate::proto::decoders::decode_contract(contract_proto)?,
         order,
         order_state: decode_order_state(required(p.order_state.as_ref(), "order_state", "OpenOrder")?)?,
@@ -94,17 +99,14 @@ pub(crate) fn decode_execution_data_proto(p: crate::proto::ExecutionDetails) -> 
     })
 }
 
-pub(crate) fn decode_completed_order_proto(p: crate::proto::CompletedOrder) -> Result<OrderData, Error> {
+pub(crate) fn decode_completed_order_proto(p: crate::proto::CompletedOrder) -> Result<CompletedOrder, Error> {
     let contract_proto = required(p.contract.as_ref(), "contract", "CompletedOrder")?;
     let contract = crate::proto::decoders::decode_contract(contract_proto)?;
     let mut order = decode_order(required(p.order.as_ref(), "order", "CompletedOrder")?)?;
     order.order_combo_legs = decode_order_combo_legs(contract_proto);
     let order_state = decode_order_state(required(p.order_state.as_ref(), "order_state", "CompletedOrder")?)?;
 
-    Ok(OrderData {
-        // Completed orders carry no live order_id; preserve the legacy text-decoder
-        // sentinel so v2 → v3 consumers see the same value.
-        order_id: -1,
+    Ok(CompletedOrder {
         contract,
         order,
         order_state,
@@ -135,11 +137,33 @@ fn decode_order_combo_legs(contract: &proto::Contract) -> Vec<OrderComboLeg> {
     contract.combo_legs.iter().map(|leg| OrderComboLeg { price: leg.per_leg_price }).collect()
 }
 
-// Linted for the first time after leaving proto/'s blanket allow; struct-literal rewrite
-// tracked in #1084.
-#[allow(clippy::field_reassign_with_default)]
+/// The hedge order type decides whether the order has a hedge. Without one, TWS drops the
+/// hedge fields it is sent (`docs/wire-facts/orders.md`), and the C# client sends and reads every hedge field but the aux price only under a hedge order type.
+fn decode_delta_neutral_hedge(proto: &proto::Order) -> Result<Option<DeltaNeutralHedge>, Error> {
+    let Some(order_type) = parse_order_type(proto.delta_neutral_order_type.as_deref(), "delta_neutral_order_type")? else {
+        return Ok(None);
+    };
+    Ok(Some(DeltaNeutralHedge {
+        order_type,
+        aux_price: optional_f64(proto.delta_neutral_aux_price),
+        con_id: proto.delta_neutral_con_id.unwrap_or_default(),
+        settling_firm: s(&proto.delta_neutral_settling_firm),
+        clearing_account: s(&proto.delta_neutral_clearing_account),
+        clearing_intent: s(&proto.delta_neutral_clearing_intent),
+        open_close: parse_optional::<OrderOpenClose>(proto.delta_neutral_open_close.as_deref(), "delta_neutral_open_close")?,
+        short_sale: HedgeShortSale::from_wire(
+            proto.delta_neutral_short_sale.unwrap_or_default(),
+            ShortSaleSlot::from(proto.delta_neutral_short_sale_slot.unwrap_or_default()),
+            s(&proto.delta_neutral_designated_location),
+        ),
+    }))
+}
+
 pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
-    let mut order = Order::default();
+    let mut order = Order {
+        delta_neutral: decode_delta_neutral_hedge(proto)?,
+        ..Order::default()
+    };
 
     order.client_id = proto.client_id.unwrap_or_default();
     order.order_id = proto.order_id.unwrap_or_default();
@@ -200,13 +224,6 @@ pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     order.volatility_type = proto.volatility_type.map(VolatilityType::from);
     order.continuous_update = proto.continuous_update.unwrap_or_default();
     order.reference_price_type = proto.reference_price_type.map(ReferencePriceType::from);
-    order.delta_neutral_order_type = parse_order_type(proto.delta_neutral_order_type.as_deref(), "delta_neutral_order_type")?;
-    order.delta_neutral_aux_price = optional_f64(proto.delta_neutral_aux_price);
-    order.delta_neutral_con_id = proto.delta_neutral_con_id.unwrap_or_default();
-    order.delta_neutral_open_close = s(&proto.delta_neutral_open_close);
-    order.delta_neutral_short_sale = proto.delta_neutral_short_sale.unwrap_or_default();
-    order.delta_neutral_short_sale_slot = ShortSaleSlot::from(proto.delta_neutral_short_sale_slot.unwrap_or_default());
-    order.delta_neutral_designated_location = s(&proto.delta_neutral_designated_location);
 
     // scale orders
     order.scale_init_level_size = proto.scale_init_level_size;
@@ -250,9 +267,6 @@ pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     order.short_sale_slot = ShortSaleSlot::from(proto.short_sale_slot.unwrap_or_default());
     order.designated_location = s(&proto.designated_location);
     order.exempt_code = proto.exempt_code.unwrap_or(-1);
-    order.delta_neutral_settling_firm = s(&proto.delta_neutral_settling_firm);
-    order.delta_neutral_clearing_account = s(&proto.delta_neutral_clearing_account);
-    order.delta_neutral_clearing_intent = s(&proto.delta_neutral_clearing_intent);
 
     // SMART routing
     order.discretionary_amt = proto.discretionary_amt.unwrap_or_default();

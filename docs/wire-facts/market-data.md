@@ -86,8 +86,8 @@ Generic ticks, option computations, tick types and historical bars. Format: [REA
   values. EUR.USD TRADES draws 420 (no Last data for CASH).
 - `reqHistoricalData` MIDPOINT and BID, 1-hour bars, AAPL, EUR.USD and ES: `volume` and `WAP`
   **sent** as `"-1"`, `barCount` as `-1`. TRADES sends real values.
-- Settles that the two bar types differ: realtime leaves the fields out, historical sends a
-  `-1` sentinel. C# reads an absent realtime value as unset (`decimal.MaxValue`).
+- In these server 226 captures, realtime bars omit volume and WAP, while historical bars send
+  the `-1` sentinel. C# reads an absent realtime value as unset (`decimal.MaxValue`).
 
 *Live 2026-11-16, paper, server 226; raw capture; #1247.*
 
@@ -107,6 +107,28 @@ Generic ticks, option computations, tick types and historical bars. Format: [REA
 - **Not probed:** AAPL realtime bars (no data overnight); a keep-up-to-date TRADES update bar
   without `bar_count` (#1057), for which stocks and futures need up-to-the-second data (2188 on
   the probing account).
+
+*Live 2026-11-23 Mon 18:55-19:05 ET (FX, crypto and CME Globex open, US equities after
+hours), paper TWS, server 223; raw capture; #1285.*
+
+- `reqRealTimeBars` MIDPOINT, BID and ASK, EUR.USD, XAUUSD and BTC (PAXOS): `volume` (7) and
+  `WAP` (8) **sent** as `"-1"` and `count` as `-1` in every frame, where server 226 left volume
+  and WAP out. TRADES and AGGTRADES on BTC send real values.
+- `reqHistoricalData` MIDPOINT, BID, ASK and BID_ASK, 1-hour bars (AAPL, ES, EUR.USD, an AAPL
+  option, a CBOT corn option, the IBUS500 CFD, XAUUSD, BTC) and daily bars (AAPL, ES,
+  EUR.USD): `-1` for all three, as on server 226. An SPX TRADES bar sends `volume` and `WAP`
+  as `"0"` with a real `barCount`.
+- The corn option (OZC, price magnifier 100) sends the non-TRADES `WAP` as `"-100"`, `-1` times
+  the magnifier. `volume` and `barCount` stay `-1`.
+- Volatility and adjusted bars (2026-11-25 Wed 11:10 ET, US equities open, same server; decoded
+  values, 1-hour bars over 2 days, AAPL): ADJUSTED_LAST sent real volume, WAP and count, the
+  same as TRADES (9 bars). HISTORICAL_VOLATILITY (1 bar) and OPTION_IMPLIED_VOLATILITY (10 bars)
+  sent volume `1` and count `0` on every bar, with the WAP a volatility (`0.289`, `0.260`), as
+  on server 226.
+- Settles that a realtime bar can carry either form, and that the WAP sentinel scales with the
+  price magnifier, so only a volume test can tell it from a price.
+- **Not probed:** realtime bars on a magnified contract; TRADES `keepUpToDate` updates (BTC draws
+  10299 for TRADES and 321 "Source price not supported with live updates" for AGGTRADES).
 
 ### One-second bars reach back at most 2000 S
 
@@ -151,6 +173,24 @@ ending now, regular hours; wire dates read from a recording.*
   documents both rules (#1267).
 - **Not probed:** daily bars in this run; a holiday on a period's last weekday, so the last
   trading day is not separated from the last weekday; other instruments; the Gateway.
+
+### `HistoricalDataEnd` timestamps on TWS
+
+*Live 2026-11-30 12:49 UTC (Monday), paper TWS, server 223, default "instrument timezone" setting;
+raw capture of message 108; AAPL and MES, 1-minute bars over 1 hour and daily bars over 5 days.*
+
+```text
+AAPL 1 min  "20261130 06:49:07 US/Eastern"  "20261130 07:49:07 US/Eastern"
+MES  1 min  "20261130 05:49:27 US/Central"  "20261130 06:49:27 US/Central"
+AAPL daily  "20261125 07:49:47 US/Eastern"  "20261130 07:49:47 US/Eastern"
+MES  daily  "20261125 06:50:06 US/Central"  "20261130 06:50:06 US/Central"
+```
+
+- Start and end rendered `yyyymmdd HH:MM:SS <IANA zone>` with one space, in the instrument's zone.
+  No zone-less, two-space or dashed rendering came.
+- The bars of the same requests: an intraday bar's date is epoch seconds (`"1795798800"`) and a
+  daily bar's is `yyyymmdd` (`"20261120"`).
+- **Not probed:** the other API date and time settings; the Gateway.
 
 ### Historical bars for a continuous future take no end date
 
@@ -202,6 +242,47 @@ hours, TRADES.*
   `now - start`: a 1-second `between` on a continuous future must start no more than about
   2000 s before now, however short the range.
 - **Not probed:** ranges starting between 2000 and 2500 s back; other bar sizes.
+
+### Historical tick pages: whole seconds, but one tick of a quote page's earliest second
+
+*Live 2026-11-13 Fri near the US cash open (ES Z6, trades) and 2026-11-23 Mon 04:30 ET (ES
+Z6, all three types, extended hours), paper TWS, server 223.*
+
+- The end is read to the whole second and its second is excluded: ending at 14:30:00 returns
+  trades up to 14:29:59, and ending at 14:28:35.5 returns the same ticks as 14:28:35. Ending
+  at 09:17:01.5 and at 09:17:01 return the same bid/ask, midpoint and trade ticks.
+- A trade page holds whole seconds, so it can exceed the count asked for: 100 trades ending
+  09:17:01 returned 115, the earliest second (09:16:36) holding all 21 of its trades.
+- A bid/ask or midpoint page holds whole seconds after its earliest second, but only one tick of
+  that second. In all 12 quote pages probed (2 ends, 100 and 1000 ticks, both types) the
+  earliest second held 1 tick; the same seconds hold 4 to 95 when they are not the earliest.
+- So a page that ends where the previous page's earliest second begins loses that second's
+  quotes but no trades. Over 09:16:46.5 to 09:18:46.5, paging that way returned 4345 bid/ask
+  ticks with 100-tick pages and 5852 with 1000-tick pages; refetching the earliest second
+  returned 6185 with both, and the same 511 trades and 992 midpoints with both.
+- A stock pages the same way: AAPL trades over 2026-11-23 15:00 to 15:02 UTC (RTH) returned
+  the same 5845 trades with 100-tick and 1000-tick pages.
+- A request ending in a closed market returns the ticks before it: AAPL trades over Saturday
+  2026-11-21 15:00 to 15:02 UTC (RTH) paged to `start` with no ticks in the range. A request
+  ending before TWS's tick history returns no ticks: AAPL trades over 2005-01-03 15:00 to
+  15:02 UTC (extended hours) got an empty first page. *Live 2026-11-23, paper TWS.*
+- A quote page holds every tick of its latest second even when that second holds more than
+  the count asked for, plus one tick of the second before it, so it always spans two seconds.
+  AAPL quotes ending 2026-11-25 15:00:10 UTC (RTH): with 1 and with 10 ticks asked, midpoint
+  pages held 13 ticks of 15:00:09 and 1 of 15:00:08, and bid/ask pages held 41 and 1; with
+  100, midpoint held 13, 111 and 1 tick of 15:00:09, :08 and :07, and bid/ask 41, 192 and 1.
+  `between(15:00:00, 15:00:10)` returned the same 463 midpoints and 821 bid/asks, the same
+  per second, with 1-, 10- and 1000-tick pages, all `ReachedStart`. *Live 2026-11-28 Sat,
+  paper Gateway, server 226; #1262.*
+- Settles the paging rules of `HistoricalTicksBuilder::between` and `latest`, and when they
+  report `PagingStop::ReachedStart` or `PagingStop::EmptyPage`. A quote page whose ticks all
+  fall in one second has no partial earliest second (its latest second is whole), as at the
+  start of TWS's history.
+- Pacing: the two-minute ES Z6 run with 100-tick pages sent its requests back to back. After
+  the first 20 or so, TWS answered about every 6 s, with no pacing error (as reported on #1262,
+  2026-11-23).
+- **Not probed:** `IgnoreSize::Yes` pages, trade pages smaller than one second's trades,
+  whether the single tick is the first or the last of its second.
 
 ### Size fields are always sent
 
@@ -276,6 +357,29 @@ server 223.*
 - **Not probed:** real-time `Volume` (8) (no real-time US equity permission on this account);
   delayed volume during regular hours; other markets.
 
+### Historical ticks of another kind
+
+*Live 2026-11-24 00:46Z (Monday 19:46 ET, off-hours), paper TWS, server 223; raw capture.*
+
+- `reqHistoricalTicks` TRADES, 50 ticks ending 2026-11-23 20:00 UTC, for EUR.USD (IDEALPRO),
+  XAUUSD (CMDTY, SMART) and the IBUS500 CFD: one `HistoricalTick` (midpoint) frame each, with
+  `isDone` true, then nothing for 20 s. No `HistoricalTickLast` frame and no error. EUR.USD
+  sent the same 56 ticks for TRADES and for MIDPOINT (first tick 1.09043, `size` `"0"`).
+  1,000 ticks and a `startDateTime` request instead of an end date answered the same way.
+- AAPL TRADES got one `HistoricalTickLast` frame (114 ticks, `isDone` true). An AAPL TRADES
+  window with no ticks (start 2026-11-24 00:30 UTC, regular hours) got one
+  `HistoricalTickLast` frame with no ticks and `isDone` true: an empty answer keeps the
+  requested kind, so a frame of another kind means TWS has none of the requested kind.
+- BID_ASK and MIDPOINT were each answered with their own kind for all four contracts. Earlier
+  the same day (23:56Z), SPX index BID_ASK and MIDPOINT drew error 10187 and BTC (PAXOS)
+  TRADES drew 10299 ("Expected what to show is AGGTRADES"): errors, not another kind.
+- So `historical_ticks(..)`'s terminals end with `Error::UnexpectedTickKind` on a frame of
+  another kind. Before, the frame was skipped and the call waited forever (or until
+  `one_shot_timeout`), because the channel stays open.
+- **Not probed:** a BID_ASK or MIDPOINT request answered with another kind (none provoked);
+  futures, options and bonds TRADES without trades; whether the substitute frame is ever
+  split across several frames with `isDone` false.
+
 ### Tick-by-tick sizes and `IgnoreSize`
 
 *Live 2026-11-16 03:33Z (Sunday evening ET), paper Gateway, server 226, BTC/PAXOS; #1244.*
@@ -301,3 +405,197 @@ server 223.*
   drops size-only updates here too.
 - ES and EUR.USD tick-by-tick sizes, all sent: [Size fields are always sent](#size-fields-are-always-sent).
 - **Not probed:** live stock ticks during RTH, live accounts, TWS rather than the Gateway.
+
+### Historical ticks reply
+
+*Live 2026-11-15 weekend (Sunday 08:27 ET), 2026-11-16 RTH (09:58 ET) and 2026-11-16 after the
+close (17:58-18:05 ET), paper Gateway, server 226; the first two runs AAPL with `ending`
+2026-11-13 20:00 UTC, the third AAPL, SEB, ES, EUR.USD and BTC/PAXOS with `starting` or `ending`;
+#1317.*
+
+- Every answered request (23) got one frame with `is_done` true. With `ending`: 10 trades asked
+  → one `HistoricalTickLast` of 14 ticks; 1000 asked → 1004; 10 midpoints → one `HistoricalTick`
+  of 19; 10 bid/asks → one `HistoricalTickBidAsk` of 17. Notice 2188 preceded each AAPL frame.
+- TWS returns whole seconds, so a reply can be much longer than asked. AAPL trades with
+  `starting` at the open (2026-11-13 14:30:00 UTC): 10 asked → 332 ticks, all in that second;
+  1000 asked → 2058 ticks over three seconds. Ticks arrive oldest first.
+- A midpoint or bid/ask reply holds one tick of its earliest second. That was so in all 10
+  distinct replies with more than a few ticks per second (12 frames, the 20:00 requests being
+  repeated in two runs), where later seconds held up to 385. With `starting`, that tick is
+  stamped before the start (14:29:59 for a 14:30:00 start; 14:28:56 on the thin ES 202712). A
+  trades reply with `starting` returned its first second whole: the open's second held 332 ticks
+  whether 10 or 1000 were asked.
+- A contract with no trades in the window gets one frame with no ticks (ES 202712).
+- 1001 and 5000 trades asked → 10187 "Failed to request historical ticks:Max length exceeded"
+  and no frame. 0 asked → 321 "... Number of ticks must be > 0". IB's historical-ticks page
+  (interactivebrokers.com/docs/tws-api/doc/md/historical-ticks.md) reads "Max is 1000 per
+  request".
+- Trades asked for a forex pair (EUR.USD): no error, and the reply is a `HistoricalTick`
+  (midpoint) frame, not `HistoricalTickLast`, so `last()` fails with
+  `Error::UnexpectedTickKind`; see [Historical ticks of another kind](#historical-ticks-of-another-kind).
+  Use `mid_point()` or `bid_ask(..)` for forex. BTC/PAXOS trades
+  → 10299 "Expected what to show is AGGTRADES".
+- The reply is finite and one frame here, which is why `historical_ticks` returns a `Vec`; the
+  crate still reads frames until `is_done`, so a reply TWS split would be returned whole.
+- Anchors (*live 2026-11-29 03:53Z (Saturday 22:53 ET), paper Gateway, server 226; #1374*),
+  AAPL trades of 2026-11-25 (UTC, RTH), 1000 asked:
+  - Neither a start nor an end → 10187 "Failed to request historical ticks:2 out of
+    startTime/endTime/timeLength parameters have to be specified".
+  - Start 15:00:00 alone → 1011 ticks, 15:00:00 to 15:00:16.
+  - Start 15:00:00 with an end of 15:00:02, or of 16:00:00 → the same 1011 ticks.
+  - Start 15:00:02 with end 15:00:00 (end before start) → answered from 15:00:02.
+  - So TWS ignores the end when a start is given, which is why `HistoricalTicksBuilder` takes
+    exactly one anchor.
+- **Not probed:** whether the 1000 cap depends on the account or its market data subscriptions
+  (one paper account); a reply of more than one frame, which was not seen; non-US stocks; both
+  anchors with bid/ask or midpoint ticks.
+
+### Real-time 5-second bars after an internet cut
+
+*Live 2026-11-30 (Monday, US regular hours), paper TWS, server 223; internet cut by switching
+Wi-Fi off, runs A to F of [Internet cut](protocol.md#internet-cut-restore-notices-and-which-streams-resume);
+EUR.USD and BTC/PAXOS; #1300.*
+
+- After the restore, the old request delivered every bar of the cut window in one burst: 5, 25,
+  74, and 242 bars for windows of 3, 24, 72, and 241 five-second slots (B, C, D, F: cuts of 19.1
+  s, 123.4 s, 364.6 s, 1205.6 s). EUR.USD and BTC counts were equal. The count exceeds the slots by 1 or
+  2 (bars at the window edges). 0 slots were missing and 0 frames were stale or repeated, in B, C,
+  D, and F. In A (19.1 s, no 1102), 5 EUR.USD bars came in two frames at 17:49:40 and 17:49:41, the
+  last stamped 17:49:35.
+- The burst arrived 0.2 to 0.3 s after the 2106 for the contract's HMDS farm (EUR.USD on cashhmds,
+  BTC on ushmds): N+0.9 and +1.0 s (B), +16.7 and +16.4 s (C), +23.0 and +22.9 s (D), +87.9 and
+  +92.9 s (F), with N the seconds after the internet returned. That is 30.0 s before the 1102 in
+  B and 24.3 s (EUR.USD) and 29.3 s (BTC) after it in F. The bars of one burst arrived within 0.1 s
+  in C, D, and F, and within 3.2 s in B.
+- A cancel followed by a new request after each farm notice returned only bars from the new
+  request on: 11, 29, 80, and 260 slots were missing after the restore (B, C, D, F, EUR.USD and
+  BTC alike).
+- E, where TWS never sent a restore notice, delivered no bar after the cut.
+- Earlier runs (*live 2026-11-25, US pre-market, and 2026-11-26, US Thanksgiving holiday with FX
+  open; paper TWS, server 223; EUR.USD IDEALPRO; Wi-Fi off for 15 s, 2 min, 6 min and 20 min, router
+  uplink unplugged for 2 min; #1315*): TWS sent every missed 5-second bar on the original request in
+  one burst, 5, 30 and 81 bars with no slot missing; 2026-11-26, 244 bars from 12:00:50 to 12:21:05
+  and 27 bars, no slot missing. A re-request delivered only new bars. Across a TWS restart nothing
+  was back-filled; see [TWS restart and reconnect](protocol.md#tws-restart-and-reconnect).
+- **Not probed:** a historical 5-second request across a cut, so whether a new historical
+  request returns the window's 5-second bars is unknown; a 1101; a cut over 20 min that
+  restores; market closed during the cut.
+
+### Keep-up-to-date bars after an internet cut
+
+*Live 2026-11-30 (Monday, US regular hours), paper TWS, server 223; same runs; 1-minute
+keep-up-to-date bars on EUR.USD and BTC/PAXOS; #1300.*
+
+- 10182 "Failed to request live updates (disconnected)." reached keep-up-to-date requests only. It
+  never reached market data, tick-by-tick, depth, or 5-second bars. It arrived within 5 ms of the
+  2105 for the contract's HMDS farm (EUR.USD on cashhmds, BTC on ushmds). The 2105 for euhmds
+  came in all 6 runs and drew none. A cut of 19.1 s that broke only ushmds (A) drew it
+  for the BTC requests alone; the EUR.USD keep-up-to-date request kept running with no notice.
+- It came 10.2 s (C), 19.0 s (B), 19.1 s (F), 53.7 s (D), and 63.8 s (E) after the cut began, and
+  20.3 s in A. Each run had 5 requests with 10182 (7 in C, 3 in A).
+- The old request never delivered again: it stopped at the last bar before the cut and stayed
+  silent to the end of the run, 3 to 35 minutes later (B, C, D, E, F). An explicit cancel after
+  the 10182 drew no reply (6 of 6 runs, up to 2083 s). The 2026-11-26 runs below differ: there
+  the cancel drew 366 in 4 of 4 cases. The runs do not show why.
+- A new request for the same bars returned 31 bars (30 minutes plus the current one) holding
+  every outage minute: 2 of 2 (B), 3 of 3 (C), 7 of 7 (D), and 21 of 21 (F), for EUR.USD and
+  BTC. It was answered 0.2 to 1.0 s after the later of the 1102 and the contract's HMDS 2106 (B 0.8
+  and 1.0 s, C 0.2 s, D 0.3 and 0.5 s after the 1102; F 0.7 s and 0.4 s after cashhmds and ushmds,
+  24.8 s and 29.4 s after the 1102).
+- **Not probed:** 10182 after a 1101; keep-up-to-date TRADES; bar sizes other than 1 minute.
+
+*Earlier runs: live 2026-11-25 12:40-13:08 UTC (US pre-market) and 2026-11-26 12:00-12:35 UTC
+(US Thanksgiving holiday, FX open), paper TWS, server 223; EUR.USD IDEALPRO; Wi-Fi off for 15 s,
+2 min, 6 min and 20 min, router uplink unplugged for 2 min; one client never cancelled or
+re-requested; #1300, #1315.*
+
+- 10182 arrived in the same millisecond as 2105 for `cashhmds`, after it, every run, every client
+  (one also got 165); 2026-11-26, about 1 ms after it. No frame followed in 270 s, 389 s, 635 s,
+  1587 s and 390 s.
+- **Cancel reply, differs from the 2026-11-30 runs above:** on 2026-11-26 (a 20-minute Wi-Fi cut
+  and a 2-minute router uplink cut), a cancel after the 10182 drew 366 within 3 ms of the
+  cancel in 4 of 4 cases. In the captured one the cancel went 3 ms after the 10182:
+
+  ```text
+  12:01:30.656 [10182] Failed to request live updates (disconnected).   (request 1500000003)
+  12:01:30.659 -> cancelHistoricalData 1500000003
+  12:01:30.660 no recipient for error (id=1500000003): [366] No historical data query found for ticker id:1500000003
+  ```
+
+  The 2026-11-30 runs drew no reply in 6 of 6, and the 2026-11-27 run below drew no 366 for a
+  cancel 1 s after the 10182. All are paper TWS 223 with the cut by Wi-Fi or uplink; the runs
+  differ in date, session (US holiday (2026-11-26) vs regular hours (2026-11-30); 2026-11-27
+  session not recorded) and cut length, and in how soon the cancel followed the 10182 where that
+  was recorded (3 ms, 1 s). Which of these matters is not known.
+- A new request after the restore returned a batch covering every outage minute, 2.5 to 3.7 s
+  after the 1102. One sent at the first HMDS OK was answered 0.6 s after the 1102, one sent at the
+  second HMDS OK 0.1 s before it.
+- 20-minute run (2026-11-26): 10182 on request 1500000003 at 12:01:30.656. A new keep-up-to-date
+  request sent at 12:16:30.660, with the HMDS farms still broken, got no frame. At 12:21:11.428
+  (2106 `cashhmds` OK) it was cancelled and another request sent; the cancel drew 366 at
+  12:21:11.960, and the new request's batch, holding 21 of 21 outage minutes, came at
+  12:21:12.490, 0.1 s before the 1102.
+- *Live 2026-11-27 (session not recorded), paper TWS, server 223; EUR.USD IDEALPRO; a 5-minute Wi-Fi
+  cut.* 10182 arrived just after the `cashhmds` 2105 and 12.2 s before the 1100. A new
+  keep-up-to-date request sent 5 s after that 10182, with HMDS still down, stayed outstanding. Its
+  first batch arrived after the 2106 and 0.24 s after the 1102: 121 one-minute bars covering all six
+  affected minute closes, followed by further updates. A cancel of the ended request 1 s after the
+  10182 drew no matching 366. The active re-request probe separately saw 366 on other request IDs.
+- **Not probed** (in these earlier runs): the path where an HMDS farm goes inactive (2107)
+  instead of reporting OK; stocks, futures.
+
+### Historical requests sent during an internet cut are held
+
+*Live 2026-11-30 (Monday, US regular hours), paper TWS, server 223; same runs; EUR.USD, 1-minute
+bars over 1800 S, one request per minute of the cut; #1300.*
+
+- A request sent during the cut was held and answered, not refused. It carried 31 bars, up to the
+  minute of its own send: the request sent 5 s into a 1205.6 s cut returned 1 of the 21 outage
+  minutes, the one sent 1205 s in returned 21 of 21.
+- Held requests were released with the 1102, or, when the 1102 listed their HMDS farm as not
+  connected (F), with that farm's OK. A request sent at a farm OK did not wait for the 1102.
+- All held requests were answered together, 0.4 to 0.9 s after the 1102 in B, C, and D. In F they
+  were answered at 19:30:45.2 to 19:30:45.5, 0.4 to 0.7 s after cashhmds returned and 24.5 s
+  after the 1102. Hold times: 45.6 s (B), 81.5 and 141.4 s (C), 88.1 to 388.1 s (D, 6 requests),
+  88.9 to 1288.7 s (F, 21 requests). In A, whose cashhmds never broke, the request sent 5.2 s
+  into the cut was answered 14.2 s later, 0.3 s after the internet returned.
+- A request sent at the first farm OK was answered 2.5 s (C) and 2.4 s (D) later, 2.3 s and 1.7 s
+  after cashhmds returned. In F it waited 53.3 s, until cashhmds returned 0.4 s earlier.
+- E (internet back after 25 min, no restore notice): none of 26 requests was answered by the end
+  of the run, up to 1609.6 s after send.
+- No 162 or 366 refusal reached any request, and no log carried pacing text. Both codes came only
+  as no-recipient replies: 162 "API historical data query cancelled" (2 to 11 per run) and 366 "No
+  historical data query found" (5 to 178 per run).
+- Earlier runs (*live 2026-11-25, US pre-market, and 2026-11-26, US Thanksgiving holiday with FX
+  open; paper TWS, server 223; Wi-Fi and router uplink cuts; #1315*): 2026-11-25, historical bar
+  requests sent during the outage were answered 0.4 to 0.5 s after the 1102 (waits up to 146 s),
+  each reply ending at the minute the request was sent. 2026-11-26, historical bar requests sent
+  1 s after the 1100 were answered 0.3 to 0.6 s after the 1102.
+- **Not probed:** 5-second historical requests across a cut; the client's own timeout; a 1101.
+
+### 10299 `whatToShow` substitution
+
+*Live 2026-11-24 10:20-10:35 UTC, paper TWS, server 223; #1286.*
+
+10299 names the `whatToShow` TWS expects: "Expected what to show is AGGTRADES, please use that
+instead of TRADES" on crypto, "Expected what to show is TRADES ..." on others. What follows it:
+
+| Request | Contract, `whatToShow` | After 10299 |
+| --- | --- | --- |
+| Historical bars (`fetch`, `subscribe`) | BTC, ETH (PAXOS) `TRADES` | the bars and `HistoricalDataEnd`; bars identical to an `AGGTRADES` request |
+| Historical bars | AAPL, ES `AGGTRADES` | the `TRADES` bars and `HistoricalDataEnd` |
+| Historical bars | EUR.USD `AGGTRADES` | 162 "No historical market data" |
+| `keepUpToDate` bars (`subscribe_with_updates`) | BTC, ETH `TRADES` | the bars, `HistoricalDataEnd`, then updates every few seconds; a cancel draws 162 (cancelled) |
+| `keepUpToDate` bars | AAPL, EUR.USD, ES `AGGTRADES` | 321 "Source price not supported with live updates" at once (AAPL, again 2026-11-26: same millisecond, then nothing for 65 s); a cancel draws 366 |
+| Historical ticks | BTC, ETH `TRADES` | nothing for 20 s; a cancel draws no reply |
+
+- Without 10299: crypto `AGGTRADES` bars come with no notice; crypto `AGGTRADES` with
+  `keepUpToDate` draws 321 and nothing else, so `TRADES` is the only way to stream crypto bars.
+- `head_timestamp` with crypto `TRADES` or `AGGTRADES` answers with no 10299 (2019-03-13 for
+  BTC). With `AGGTRADES` on AAPL, EUR.USD and ES it draws 162. `histogram_data` takes no
+  `whatToShow` and answers for BTC and ETH.
+- A cancel sent within ~1 ms of the 10299 on a crypto `TRADES` `keepUpToDate` request (earlier
+  run) drew 366 while the updates kept coming: TWS had not yet set up the substituted query.
+  One sent seconds later drew 162 and stopped them.
+- **Not probed:** other crypto venues (ZEROHASH), RTH equities, bar sizes other than 1 hour
+  and 1 minute.

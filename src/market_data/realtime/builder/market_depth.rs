@@ -98,6 +98,7 @@ impl<'a> MarketDepthBuilder<'a, crate::client::r#async::Client> {
     ///         match item {
     ///             Ok(SubscriptionItem::Data(row)) => println!("{row:?}"),
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => { eprintln!("error: {e}"); break; }
     ///         }
     ///     }

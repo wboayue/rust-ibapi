@@ -30,7 +30,7 @@ use std::collections::BTreeSet;
 
 use super::{DecoderContext, StreamDecoder};
 use crate::errors::Error;
-use crate::market_data::historical::TickDecoder;
+use crate::market_data::historical::{tick_kind, TickDecoder, TickFrame};
 use crate::messages::{IncomingMessages, ResponseMessage};
 
 /// Discriminants to probe. Assigned ids run `-2..=111`; the range is a
@@ -151,14 +151,20 @@ fn check_stream<D: StreamDecoder<D>>(roster: &mut Roster) {
     ));
 }
 
-/// The tick driver (`market_data/historical/common/tick.rs::classify`) filters on
-/// the same const through the same `is_undeclared` helper, so it is subject to
-/// the same contract.
+/// A tick type decodes the one historical tick kind its `WHAT_TO_SHOW` names,
+/// out of the kinds `TickFrame`'s `StreamDecoder` impl declares to the
+/// subscription drivers, and is subject to the same contract.
 fn check_tick<T: TickDecoder<T>>(roster: &mut Roster) {
     roster.tick += 1;
+    let declared: Vec<IncomingMessages> = <TickFrame<T> as StreamDecoder<TickFrame<T>>>::RESPONSE_MESSAGE_IDS
+        .iter()
+        .copied()
+        .filter(|message_type| tick_kind(*message_type) == Some(T::WHAT_TO_SHOW))
+        .collect();
+    assert_eq!(declared.len(), 1, "{} reads exactly one kind", std::any::type_name::<T>());
     roster
         .failures
-        .extend(check_decoder(std::any::type_name::<T>(), T::RESPONSE_MESSAGE_IDS, &[], |message| {
+        .extend(check_decoder(std::any::type_name::<T>(), &declared, &[], |message| {
             <T as TickDecoder<T>>::decode(message).map(|_| ())
         }));
 }
@@ -173,7 +179,7 @@ fn check_all() -> Roster {
     use crate::market_data::realtime::{Bar, MarketDepths, TickTypes};
     use crate::market_data::{TickBidAsk, TickLast, TickMidpoint};
     use crate::news::{HistoricalNewsFrame, NewsArticle, NewsBulletin};
-    use crate::orders::{CancelOrder, Executions, OrderStatus, OrderUpdate, Orders, PlaceOrder};
+    use crate::orders::{CancelOrder, CompletedOrder, Executions, OrderStatus, OrderUpdate, Orders, PlaceOrder};
     use crate::scanner::ScannerData;
     use crate::wsh::WshEventData;
 
@@ -204,6 +210,7 @@ fn check_all() -> Roster {
     check_stream::<Executions>(&mut roster);
     check_stream::<OrderUpdate>(&mut roster);
     check_stream::<Orders>(&mut roster);
+    check_stream::<CompletedOrder>(&mut roster);
     check_stream::<PlaceOrder>(&mut roster);
     check_stream::<Vec<ScannerData>>(&mut roster);
     check_stream::<WshEventData>(&mut roster);

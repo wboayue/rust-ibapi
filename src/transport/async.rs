@@ -4,6 +4,7 @@ mod connection_signal;
 mod io;
 mod registry;
 mod shutdown;
+use super::route_table::Registration;
 pub(crate) use connection_signal::ConnectionSignal;
 /// The frame reader itself, for tests that drive it over an in-memory cursor
 /// rather than a socket. Production callers reach it through `AsyncIo`.
@@ -13,12 +14,12 @@ pub(crate) use io::read_framed_message;
 #[cfg(test)]
 pub(crate) use io::{AsyncIo, AsyncReconnect};
 pub(crate) use io::{AsyncSocket, AsyncStream, Connector};
-use registry::{Route, SenderHash, SharedChannels};
+use registry::{Route, SenderHash, SharedChannels, SharedReplySkip};
 pub(crate) use shutdown::ShutdownSignal;
 
 use std::fmt::{Debug, Display};
 use std::hash::Hash;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
@@ -34,10 +35,11 @@ use crate::accounts::types::AccountId;
 use crate::client::handshake_state::HandshakeState;
 use crate::client::ids::{OrderId, RequestId, WireId};
 use crate::connection::r#async::AsyncConnection;
-use crate::messages::{is_cancel_frame, transport_reconnect_notice, IncomingMessages, Notice, OutgoingMessages, ResponseMessage};
+use crate::messages::{is_cancel_frame, IncomingMessages, OutgoingMessages, ResponseMessage};
+use crate::subscriptions::{Gap, NoticeEvent};
 use crate::Error;
 
-use super::common::{lock, log_orphan, report_unroutable_frame, Lease, LeaseRef};
+use super::common::{lock, log_orphan, report_unroutable_frame, Lease, LeaseRef, LiveExecutions};
 use super::order_taps::{NewTap, OrderTaps};
 use super::rate_limiter::RateLimiter;
 use super::routing::{
@@ -50,7 +52,7 @@ use super::{BufferBound, RoutedItem, SharedTicket};
 /// per-client override from `ClientBuilder::channel_capacity`; the notice
 /// fan-out channels always use this default. When a consumer falls behind by
 /// more than the capacity, the channel evicts the oldest frames and a data
-/// subscription receives a `SUBSCRIPTION_LAG_CODE` notice naming the count.
+/// subscription receives a `Gap::Lagged` naming the count.
 pub(crate) const BROADCAST_CHANNEL_CAPACITY: usize = 1024;
 
 /// Capacity floor for order-class request routes: one per order
@@ -111,17 +113,17 @@ impl ChannelClass {
 #[derive(Debug)]
 pub(crate) struct NoticeBroadcaster {
     /// `None` once closed.
-    sender: std::sync::Mutex<Option<broadcast::Sender<Notice>>>,
+    sender: std::sync::Mutex<Option<broadcast::Sender<NoticeEvent>>>,
 }
 
 impl super::common::NoticeSink for NoticeBroadcaster {
-    fn deliver(&self, notice: Notice) {
-        self.broadcast(notice);
+    fn deliver(&self, event: NoticeEvent) {
+        self.broadcast(event);
     }
 }
 
 impl NoticeBroadcaster {
-    pub(crate) fn new(sender: broadcast::Sender<Notice>) -> Self {
+    pub(crate) fn new(sender: broadcast::Sender<NoticeEvent>) -> Self {
         Self {
             sender: std::sync::Mutex::new(Some(sender)),
         }
@@ -129,16 +131,16 @@ impl NoticeBroadcaster {
 
     /// After `close`, the returned receiver is already at end-of-stream,
     /// like the ones `close` ended.
-    pub(crate) fn subscribe(&self) -> broadcast::Receiver<Notice> {
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<NoticeEvent> {
         match lock(&self.sender).as_ref() {
             Some(sender) => sender.subscribe(),
             None => broadcast::channel(1).1,
         }
     }
 
-    pub(crate) fn broadcast(&self, notice: Notice) {
+    pub(crate) fn broadcast(&self, event: impl Into<NoticeEvent>) {
         if let Some(sender) = lock(&self.sender).as_ref() {
-            let _ = sender.send(notice);
+            let _ = sender.send(event.into());
         }
     }
 
@@ -277,6 +279,9 @@ pub struct AsyncInternalSubscription {
     lease: Option<(Lease, RouteKey)>,
     /// The shared-channel ticket, for a shared-channel subscription.
     shared: Option<SharedTicket>,
+    /// The earlier replies a shared-channel subscription passes over; see
+    /// `UnansweredReplies`.
+    skip: SharedReplySkip,
     /// The bus session generation the request was sent in; see
     /// [`AsyncMessageBus::session_generation`].
     session: u64,
@@ -286,7 +291,7 @@ pub struct AsyncInternalSubscription {
     /// `template_receiver` never reads. Only the original handle counts;
     /// clones start at the tail with `None`.
     reads: Option<Arc<AtomicUsize>>,
-    /// The class of the channel read, which picks the lag notice: on an
+    /// The class of the channel read, which picks how a lag is logged: on an
     /// order channel a lag means lost order state and is logged as an error.
     class: ChannelClass,
 }
@@ -297,7 +302,7 @@ impl Clone for AsyncInternalSubscription {
         // the broadcast channel — clones see future messages, not the
         // original's history.
         let new_template = self.template_receiver.resubscribe();
-        let new_polling = self.template_receiver.resubscribe();
+        let (new_polling, skip) = self.skip.resubscribe(&self.template_receiver);
         Self {
             template_receiver: new_template,
             stream: BroadcastStream::new(new_polling),
@@ -306,6 +311,7 @@ impl Clone for AsyncInternalSubscription {
             // no-op while another clone still holds the lease.
             lease: self.lease.clone(),
             shared: self.shared,
+            skip,
             session: self.session,
             reads: None,
             class: self.class,
@@ -334,6 +340,7 @@ impl AsyncInternalSubscription {
             cleanup_sender: None,
             lease: None,
             shared: None,
+            skip: SharedReplySkip::default(),
             session: 0,
             reads: None,
             class: ChannelClass::default(),
@@ -348,6 +355,7 @@ impl AsyncInternalSubscription {
             cleanup_sender: Some(cleanup_sender),
             lease: None,
             shared: None,
+            skip: SharedReplySkip::default(),
             session: 0,
             reads: None,
             class: ChannelClass::default(),
@@ -360,9 +368,11 @@ impl AsyncInternalSubscription {
         self
     }
 
-    /// Mark this a subscription to the shared channel `ticket` names.
-    fn shared(mut self, ticket: SharedTicket) -> Self {
+    /// Mark this a subscription to the shared channel `ticket` names, which
+    /// passes over the earlier replies `skip` counts.
+    fn shared(mut self, ticket: SharedTicket, skip: SharedReplySkip) -> Self {
         self.shared = Some(ticket);
+        self.skip = skip;
         self
     }
 
@@ -385,28 +395,54 @@ impl AsyncInternalSubscription {
     }
 
     /// Poll the underlying broadcast stream, converting a `Lagged` error into
-    /// an in-band [`SUBSCRIPTION_LAG_CODE`](crate::messages::SUBSCRIPTION_LAG_CODE)
-    /// notice (which also logs: `error!` on an order-class channel, else
-    /// `warn!`). The single place lag is handled — every
-    /// consumer polls through here, so none can reintroduce a silent swallow.
+    /// an in-band [`Gap::Lagged`](crate::subscriptions::Gap::Lagged), or into a
+    /// terminal [`Error::Gap`] while waiting for an earlier shared reply's end
+    /// marker (and logging it: `error!` on an order-class channel, else
+    /// `warn!`). The single place lag is handled — every consumer polls
+    /// through here, so none can reintroduce a silent swallow.
     pub(crate) fn poll_next_routed(&mut self, cx: &mut std::task::Context<'_>) -> std::task::Poll<Option<RoutedItem>> {
         use std::task::Poll;
-        match std::pin::Pin::new(&mut self.stream).poll_next(cx) {
-            Poll::Ready(Some(Ok(item))) => {
-                if let Some(reads) = &self.reads {
-                    reads.fetch_add(1, Ordering::Relaxed);
+        if self.skip.finished {
+            return Poll::Ready(None);
+        }
+        loop {
+            let item = match std::pin::Pin::new(&mut self.stream).poll_next(cx) {
+                Poll::Ready(Some(Ok(item))) => item,
+                Poll::Ready(Some(Err(BroadcastStreamRecvError::Lagged(skipped)))) => {
+                    match self.class {
+                        ChannelClass::MarketData => crate::messages::log_subscription_lag(skipped),
+                        ChannelClass::Order | ChannelClass::OrderStream => crate::messages::log_order_lag(skipped),
+                    }
+                    let gap = crate::subscriptions::Gap::Lagged { skipped };
+                    if self.skip.waiting_for_end() {
+                        // A dropped frame could be the End that separates our
+                        // reply from the earlier one.
+                        self.skip.finished = true;
+                        let error = if self.skip.session_reset() {
+                            Error::ConnectionReset
+                        } else {
+                            Error::Gap(gap)
+                        };
+                        return Poll::Ready(Some(RoutedItem::Error(error)));
+                    }
+                    return Poll::Ready(Some(RoutedItem::Gap(gap)));
                 }
-                Poll::Ready(Some(item))
+                Poll::Ready(None) if self.skip.session_reset() => {
+                    self.skip.finished = true;
+                    return Poll::Ready(Some(RoutedItem::Error(Error::ConnectionReset)));
+                }
+                Poll::Ready(None) => return Poll::Ready(None),
+                Poll::Pending => return Poll::Pending,
+            };
+            if let Some(reads) = &self.reads {
+                reads.fetch_add(1, Ordering::Relaxed);
             }
-            Poll::Ready(Some(Err(BroadcastStreamRecvError::Lagged(skipped)))) => {
-                let notice = match self.class {
-                    ChannelClass::MarketData => crate::messages::subscription_lag_notice(skipped),
-                    ChannelClass::Order | ChannelClass::OrderStream => crate::messages::order_lag_notice(skipped),
-                };
-                Poll::Ready(Some(RoutedItem::Notice(notice)))
+            if let RoutedItem::Response(message) = &item {
+                if self.skip.skips(message.message_type()) {
+                    continue;
+                }
             }
-            Poll::Ready(None) => Poll::Ready(None),
-            Poll::Pending => Poll::Pending,
+            return Poll::Ready(Some(item));
         }
     }
 
@@ -419,7 +455,7 @@ impl AsyncInternalSubscription {
     pub async fn next(&mut self) -> Option<Result<ResponseMessage, Error>> {
         loop {
             let item = std::future::poll_fn(|cx| self.poll_next_routed(cx)).await?;
-            // A lag notice maps to `None` here (`into_legacy` drops notices);
+            // A lag gap maps to `None` here (`into_legacy` drops gaps and notices);
             // its `warn!` already fired inside `poll_next_routed`. Only
             // single-frame one-shots read through here: a request-id channel
             // holding one frame can't lag, and a shared one-shot whose frame
@@ -431,7 +467,7 @@ impl AsyncInternalSubscription {
         }
     }
 
-    /// Receive the next typed envelope (Response / Notice / Error) without
+    /// Receive the next typed envelope (Response / Notice / Gap / Error) without
     /// the legacy projection. Kept because `src/transport/async_tests.rs`
     /// stub fixtures drive the channel directly via this helper.
     #[cfg(test)]
@@ -492,10 +528,14 @@ pub struct AsyncTcpMessageBus<S: AsyncStream = AsyncSocket> {
     connection: Arc<AsyncConnection<S>>,
     requests: Arc<SenderHash<RequestId>>,
     orders: Arc<SenderHash<OrderId>>,
-    /// Execution-id aliases of request and order routes, for the commission
-    /// reports that follow an execution. Pruned when the owning request or
-    /// order subscription is cleaned up.
+    /// Order routes aliased under their live executions' ids, for the
+    /// commission reports that follow. Pruned when the owning order
+    /// subscription is cleaned up.
     executions: Arc<SenderHash<String>>,
+    /// `executions` request routes aliased under the ids their replies list.
+    /// Pruned when the owning request subscription is cleaned up.
+    requested_executions: Arc<SenderHash<String>>,
+    live_executions: LiveExecutions,
     shared_channels: SharedChannels,
     /// The order-update stream and the per-order status streams. A std lock
     /// inside, like the registries', so shutdown can close it from `Drop`.
@@ -571,6 +611,8 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
             requests: Arc::new(SenderHash::new()),
             orders: Arc::new(SenderHash::new()),
             executions: Arc::new(SenderHash::new()),
+            requested_executions: Arc::new(SenderHash::new()),
+            live_executions: LiveExecutions::default(),
             shared_channels: SharedChannels::new(|request| ChannelClass::of_shared(request).capacity(channel_capacity)),
             order_taps,
             channel_capacity,
@@ -591,6 +633,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         let requests = message_bus.requests.clone();
         let orders = message_bus.orders.clone();
         let executions = message_bus.executions.clone();
+        let requested_executions = message_bus.requested_executions.clone();
         let order_taps = message_bus.order_taps.clone();
         #[cfg(test)]
         let cleanup_gate = message_bus.cleanup_gate.clone();
@@ -598,7 +641,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         // A signal can be processed arbitrarily long after the drop that sent
         // it — including after a newer subscription registered under the same
         // key — so removal is gated on the registration holding the signal's
-        // lease, and that lease being dead. See `SenderHash::release` and
+        // lease, and that lease being dead. See `RouteTable::release` and
         // `AsyncInternalSubscription::send_cleanup_signal`.
         task::spawn(async move {
             let mut receiver = cleanup_receiver;
@@ -607,11 +650,13 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
                 drop(cleanup_gate.lock().await);
                 match signal {
                     CleanupSignal::Request(request_id, lease) => {
-                        requests.release(request_id, &lease, "request");
-                        executions.prune_dead();
+                        let removed = requests.release(request_id, &lease);
+                        debug!("cleanup request channel {request_id}: removed={removed}");
+                        requested_executions.prune_dead();
                     }
                     CleanupSignal::Order(order_id, lease) => {
-                        orders.release(order_id, &lease, "order");
+                        let removed = orders.release(order_id, &lease);
+                        debug!("cleanup order channel {order_id}: removed={removed}");
                         executions.prune_dead();
                     }
                     CleanupSignal::Shared(ticket) => {
@@ -686,11 +731,6 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
                                 // reconnect can run for minutes.
                                 message_bus.reset_channels().await;
 
-                                // Fail any write still on the dead
-                                // connection, so the gate below need not wait
-                                // for a peer that stopped reading.
-                                message_bus.connection.socket.sever();
-
                                 // Waits out writes whose state check passed
                                 // before the flip (a write stuck on the dead
                                 // socket must not delay the failures above);
@@ -728,12 +768,12 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
                                         // land there), but TWS never sends socket reconnect
                                         // notices itself and does not replay restoration
                                         // notices on the new connection — so publish the
-                                        // reconnect there the same way `report_unroutable_frame`
-                                        // publishes decode failures: as a synthesized notice.
+                                        // reconnect there as `Gap::Reconnected`.
                                         // Published after the session is live so a consumer
                                         // that resubscribes on it lands on the new session,
                                         // into maps the reset above can no longer wipe.
-                                        message_bus.connection.notice_broadcaster.broadcast(transport_reconnect_notice());
+                                        message_bus.connection.notice_broadcaster.broadcast(Gap::Reconnected);
+                                        message_bus.order_taps.reconnected();
                                     }
                                     // Shutdown was requested while reconnecting:
                                     // not a failure, and the flag is already
@@ -877,14 +917,11 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         self.orders.fail_all(|| Error::ConnectionReset.into());
         // Aliases of the routes just failed.
         self.executions.clear();
-        // Shared channels too, mirroring sync's `fail_all`: an in-flight
-        // open_orders/positions subscription awaits an end marker only the
-        // pre-reconnect request could produce, so it would hang forever.
-        // Unfiltered on purpose — `fail_one_shot_channels`' one-shot filter
-        // protects live streams from *unrelated* errors, but a reset
-        // terminates every stream by definition. The channels persist across
-        // sessions, so they are not closed.
-        self.shared_channels.notify_all(|| Error::ConnectionReset.into());
+        self.requested_executions.clear();
+        self.live_executions.clear();
+        self.shared_channels.retire_session();
+        // Shared writes can hold the count lock until their flush returns.
+        self.connection.socket.sever();
         self.shared_channels.reset_counts().await;
         self.order_taps.reset();
     }
@@ -912,6 +949,8 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         self.orders.fail_all(|| Error::Shutdown.into());
         // Execution aliases hold sender clones; clear them or the channels stay open.
         self.executions.clear();
+        self.requested_executions.clear();
+        self.live_executions.clear();
         self.shared_channels.close(|| Error::Shutdown.into());
         self.order_taps.close();
 
@@ -952,7 +991,8 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
                 self.connection.notice_broadcaster.broadcast(notice);
             }
             ErrorDisposition::Route(id, item) => {
-                self.order_taps.publish_rejection(id, &item);
+                let floor = OrderId::from(self.connection.order_id_floor());
+                self.order_taps.publish_rejection(id, &item, floor);
                 self.deliver(id, item, sent_to_update_stream).await;
             }
         }
@@ -986,10 +1026,10 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
     /// Route message to order-specific channel
     async fn route_to_order_channel(&self, order_id: i32, message: ResponseMessage) -> Result<(), Error> {
         let foreign = is_foreign(&message, self.connection.client_id);
-        let routed = !foreign && self.send_order_update(&message);
-        let strategy = order_routing_strategy(message.message_type(), foreign);
         let message_order_id = message.order_id().map(OrderId::from);
         let message_request_id = message.request_id().and_then(RequestId::from_raw);
+        let strategy = order_routing_strategy(message.message_type(), foreign, message_request_id.is_some());
+        let routed = !foreign && strategy.copies_to_update_stream() && self.send_order_update(&message);
 
         if !foreign {
             self.order_taps.publish_status(&message);
@@ -999,14 +1039,27 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
             OrderRoutingStrategy::OrderUpdateOnly => {}
             OrderRoutingStrategy::ExecutionData => {
                 let execution_id = message.execution_id();
-                if let Err(item) = self.deliver_to_order_or_request(message_order_id, message_request_id, message.into(), execution_id.as_ref()) {
+                if let Some(execution_id) = &execution_id {
+                    self.live_executions.insert(execution_id);
+                }
+                let unrouted = match message_order_id {
+                    Some(order_id) => self
+                        .orders
+                        .deliver_aliased(&order_id, message.into(), execution_id.as_ref(), &self.executions),
+                    None => Err(message.into()),
+                };
+                if let Err(item) = unrouted {
                     if !routed {
                         warn!("could not route ExecutionData message {item:?}");
                     }
                 }
             }
             OrderRoutingStrategy::ExecutionDataEnd => {
-                if let Err(item) = self.deliver_to_order_or_request(message_order_id, message_request_id, message.into(), None) {
+                let unrouted = match message_request_id {
+                    Some(request_id) => self.requests.deliver(&request_id, message.into()),
+                    None => Err(message.into()),
+                };
+                if let Err(item) = unrouted {
                     warn!("could not route ExecutionDataEnd message {item:?}");
                 }
             }
@@ -1023,14 +1076,22 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
                 }
             }
             OrderRoutingStrategy::ByExecutionId => {
-                let unrouted = match message.execution_id() {
-                    Some(execution_id) => self.executions.deliver(&execution_id, message.into()),
-                    None => Err(message.into()),
+                let Some(execution_id) = message.execution_id() else {
+                    warn!("commission report without an execution id {message:?}");
+                    return Ok(());
                 };
-                if let Err(item) = unrouted {
-                    if !routed {
-                        warn!("could not route commission report {item:?}");
-                    }
+                // Only the first report for a live fill reaches the live streams;
+                // the copies in `executions` replies reach only the requests.
+                let live_routed = if self.live_executions.take(&execution_id) {
+                    let sent_to_update_stream = self.send_order_update(&message);
+                    let delivered = self.executions.deliver(&execution_id, message.clone().into()).is_ok();
+                    delivered || sent_to_update_stream
+                } else {
+                    false
+                };
+                let requested = self.requested_executions.deliver(&execution_id, message.into()).is_ok();
+                if !live_routed && !requested {
+                    debug!("commission report for an execution nothing awaits: {execution_id}");
                 }
             }
             OrderRoutingStrategy::SharedOnly => {
@@ -1040,8 +1101,14 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
             }
             OrderRoutingStrategy::ByRequestId => {
                 let execution_id = message.execution_id();
-                if let Err(item) = self.deliver_to_order_or_request(None, message_request_id, message.into(), execution_id.as_ref()) {
-                    debug!("another client's execution answers no request: {item:?}");
+                let unrouted = match message_request_id {
+                    Some(request_id) => self
+                        .requests
+                        .deliver_aliased(&request_id, message.into(), execution_id.as_ref(), &self.requested_executions),
+                    None => Err(message.into()),
+                };
+                if let Err(item) = unrouted {
+                    debug!("execution answers no request: {item:?}");
                 }
             }
             OrderRoutingStrategy::Ignore => {}
@@ -1062,26 +1129,6 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         Ok(())
     }
 
-    /// Deliver to `order_id`'s route, else `request_id`'s, aliasing the route
-    /// under `execution_id` for the commission report that follows. Hands
-    /// the item back when neither is registered.
-    fn deliver_to_order_or_request(
-        &self,
-        order_id: Option<OrderId>,
-        request_id: Option<RequestId>,
-        item: RoutedItem,
-        execution_id: Option<&String>,
-    ) -> Result<(), RoutedItem> {
-        match order_id {
-            Some(id) => self.orders.deliver_aliased(&id, item, execution_id, &self.executions),
-            None => Err(item),
-        }
-        .or_else(|item| match request_id {
-            Some(id) => self.requests.deliver_aliased(&id, item, execution_id, &self.executions),
-            None => Err(item),
-        })
-    }
-
     /// Register a channel of `class` under `id` in `routes`, optionally with
     /// an unread-item cap (which sets the capacity), then write the request.
     /// `key` names the registration for the cleanup signal that releases it.
@@ -1094,6 +1141,12 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         class: ChannelClass,
         bound: Option<BufferBound>,
     ) -> Result<AsyncInternalSubscription, Error> {
+        // Throttle before registering, so a modify or cancel waiting on the
+        // rate limiter holds no route on the order id meanwhile. Order ids
+        // are the only keys with several routes; for the others the order
+        // makes no difference.
+        self.ensure_connected()?;
+        self.throttle(&message).await;
         // Read before the gate: a reset after this read leaves the
         // subscription in the old session, which is where its request went.
         let session = self.session_generation();
@@ -1108,7 +1161,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
             (Some(bound), Some(reads)) => Route::bounded(sender, lease_ref.clone(), bound, reads.clone()),
             _ => Route::unbounded(sender, lease_ref.clone()),
         };
-        routes.insert(id, route);
+        routes.insert(id, route.unwritten());
 
         // Owned before the write: a caller that drops this future while the
         // write is pending (a timeout, a `select!`) drops the subscription with
@@ -1128,10 +1181,12 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         // the registration back out on failure rather than leave a channel no
         // reset will clear. `remove_if_same` so a newer registration under the
         // same id survives.
-        if let Err(e) = self.write_message(&message).await {
+        if let Err(e) = self.write_now(&message).await {
             routes.remove_if_same(id, &lease_ref);
             return Err(e);
         }
+        // Only a written request can be the one an error on the id answers.
+        routes.mark_written(&id, &lease_ref);
 
         Ok(subscription)
     }
@@ -1168,13 +1223,29 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         let session = self.session_generation();
         self.ensure_connected()?;
         self.throttle(&message).await;
-
-        let (receiver, ticket) = self.shared_channels.subscribe(message_type, account, || self.write_now(&message)).await?;
+        let started = AtomicBool::new(false);
+        let write = || self.write_shared(session, &message, &started);
+        let (receiver, ticket, skip) = self.shared_channels.subscribe(message_type, account, &started, write).await?;
 
         Ok(AsyncInternalSubscription::with_cleanup(receiver, self.cleanup_sender.clone())
-            .shared(ticket)
+            .shared(ticket, skip)
             .in_session(session)
             .class(ChannelClass::of_shared(message_type)))
+    }
+
+    /// Writes a shared request for `send_shared`; `started` is set once a
+    /// byte reaches the writer. `write_now`'s checks, plus the session: the
+    /// request was counted against `session`'s replies, so it must not go
+    /// out on a later one.
+    async fn write_shared(&self, session: u64, message: &[u8], started: &AtomicBool) -> Result<(), Error> {
+        let Ok(_session) = self.session.try_read() else {
+            return Err(self.ended_reason(Error::Reconnecting));
+        };
+        self.ensure_connected()?;
+        if session != self.session_generation() {
+            return Err(Error::ConnectionReset);
+        }
+        self.connection.write_message_tracked(message, started).await
     }
 }
 

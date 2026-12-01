@@ -3,13 +3,14 @@
 //! Subscribes to globally routed IB notices — codes that arrive without a
 //! `request_id` — and prints a categorized line for each one. Typical traffic
 //! includes connectivity changes (1100/1101/1102) and farm-status updates
-//! (2104/2105/2106/2107/2108).
+//! (2104/2105/2106/2107/2108), plus the client's own events: a gap in the
+//! stream (lag, reconnect) and frames it could not deliver.
 //!
 //! ```bash
 //! cargo run --example async_notice_stream
 //! ```
 
-use ibapi::Client;
+use ibapi::prelude::*;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -21,13 +22,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut stream = client.notice_stream();
     println!("listening for global notices (Ctrl+C to exit)...");
 
-    while let Some(notice) = stream.next().await {
-        if notice.is_system_message() {
-            println!("[system]       {notice}");
-        } else if notice.is_informational() {
-            println!("[info]         {notice}");
-        } else {
-            eprintln!("[error]        {notice}");
+    while let Some(event) = stream.next().await {
+        match event {
+            NoticeEvent::Notice(notice) if notice.is_system_message() => println!("[system]       {notice}"),
+            NoticeEvent::Notice(notice) if notice.is_informational() => println!("[info]         {notice}"),
+            NoticeEvent::Notice(notice) => eprintln!("[error]        {notice}"),
+            NoticeEvent::Gap(gap @ Gap::Lagged { .. }) => eprintln!("[lagged]       {gap}; connection state unknown"),
+            NoticeEvent::Gap(gap @ Gap::Reconnected) => println!("[reconnected]  {gap}"),
+            NoticeEvent::DroppedFrame(frame @ DroppedFrame::UnknownType { .. }) => eprintln!("[desync?]      {frame}"),
+            NoticeEvent::DroppedFrame(frame) => eprintln!("[dropped]      {frame}"),
         }
     }
     Ok(())

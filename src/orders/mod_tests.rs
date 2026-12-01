@@ -224,6 +224,25 @@ fn order_open_close_preserves_unknown_wire_value() {
 }
 
 #[test]
+fn delta_neutral_serde_unset_is_null_and_set_nests() {
+    // No hedge serializes as null; a hedge as one object holding its fields.
+    let unset = serde_json::to_value(Order::default()).unwrap();
+    assert_eq!(unset["delta_neutral"], serde_json::Value::Null);
+
+    let order = Order {
+        delta_neutral: Some(DeltaNeutralHedge {
+            open_close: Some(OrderOpenClose::Open),
+            ..DeltaNeutralHedge::new(OrderType::Market)
+        }),
+        ..Default::default()
+    };
+    let set = serde_json::to_value(&order).unwrap();
+    assert_eq!(set["delta_neutral"]["order_type"], "MKT");
+    assert_eq!(set["delta_neutral"]["open_close"], "O");
+    assert_eq!(serde_json::from_value::<Order>(set).unwrap(), order);
+}
+
+#[test]
 fn oca_type_round_trips_every_wire_code() {
     check_wire_code_round_trip(
         &[
@@ -519,16 +538,14 @@ fn order_type_serde_round_trips_as_plain_string() {
 #[test]
 fn order_type_fields_serde_unset_is_null_and_reads_legacy_strings() {
     // An unset order-type field serializes as null. 5.x JSON holds "" for an unset
-    // order_type and the TWS echo "None" for an unset adjusted or delta-neutral type;
-    // both read back as None.
+    // order_type and the TWS echo "None" for an unset adjusted type; both read back as None.
     let json = serde_json::to_string(&Order::default()).unwrap();
-    for field in ["order_type", "adjusted_order_type", "delta_neutral_order_type"] {
+    for field in ["order_type", "adjusted_order_type"] {
         assert!(json.contains(&format!("\"{field}\":null")), "{field} in {json}");
     }
     let legacy = json
         .replace("\"order_type\":null", "\"order_type\":\"\"")
-        .replace("\"adjusted_order_type\":null", "\"adjusted_order_type\":\"None\"")
-        .replace("\"delta_neutral_order_type\":null", "\"delta_neutral_order_type\":\"None\"");
+        .replace("\"adjusted_order_type\":null", "\"adjusted_order_type\":\"None\"");
     assert_ne!(legacy, json);
     assert_eq!(serde_json::from_str::<Order>(&legacy).unwrap(), Order::default());
 

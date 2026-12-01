@@ -11,8 +11,7 @@
 use ibapi::client::blocking::Client;
 use ibapi::contracts::Contract;
 use ibapi::market_data::TradingHours;
-use ibapi::subscriptions::SubscriptionItem;
-use ibapi::TRANSPORT_RECONNECT_CODE;
+use ibapi::subscriptions::{Gap, SubscriptionItem};
 
 fn main() {
     env_logger::init();
@@ -29,9 +28,8 @@ fn main() {
     for item in bars {
         match item {
             Ok(SubscriptionItem::Data(bar)) => println!("bar: {bar:?}"),
-            Ok(SubscriptionItem::Notice(notice)) if notice.code == TRANSPORT_RECONNECT_CODE => {
-                eprintln!("Resubscribed after a reconnect; bars from the outage are missing.")
-            }
+            Ok(SubscriptionItem::Gap(Gap::Reconnected)) => eprintln!("Resubscribed after a reconnect; bars from the outage are missing."),
+            Ok(SubscriptionItem::Gap(gap)) => eprintln!("bars missing: {gap}"),
             Ok(SubscriptionItem::Notice(notice)) => eprintln!("notice: {notice}"),
             Err(e) => eprintln!("stream ended: {e}"),
         }

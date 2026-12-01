@@ -12,7 +12,8 @@ use crate::accounts::common::split_account_list;
 use crate::client::builders::client_builder::async_impl::ClientBuilder;
 use crate::client::builders::client_builder::ClientConfig;
 use crate::connection::{r#async::AsyncConnection, ConnectionMetadata};
-use crate::messages::{Notice, OutgoingMessages};
+use crate::messages::OutgoingMessages;
+use crate::subscriptions::NoticeEvent;
 use crate::transport::{
     r#async::{AsyncInternalSubscription, AsyncTcpMessageBus},
     AsyncMessageBus,
@@ -111,7 +112,7 @@ impl Client {
     /// kicks off the dispatcher task.
     pub(crate) async fn connect_with_config(
         config: ClientConfig,
-        notice_sender: broadcast::Sender<Notice>,
+        notice_sender: broadcast::Sender<NoticeEvent>,
         channel_capacity: usize,
     ) -> Result<Client, Error> {
         let connection = AsyncConnection::connect(config.connection, notice_sender).await?;
@@ -303,24 +304,23 @@ impl Client {
     ///
     /// Yields the same `Result<SubscriptionItem<T>, Error>` items as the subscription. When the
     /// connection drops, it drops the dead subscription, waits for the reconnect, calls `open`
-    /// again, and yields a [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice)
-    /// with code [`TRANSPORT_RECONNECT_CODE`](crate::TRANSPORT_RECONNECT_CODE) before
-    /// the new subscription's first item. Data from the outage is missing. A first `open` that
-    /// fails with a lost connection is retried too, without a notice.
+    /// again, and yields [`SubscriptionItem::Gap`](crate::subscriptions::SubscriptionItem::Gap)`(`[`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected)`)`
+    /// before the new subscription's first item. Data from the outage is missing. A first `open` that
+    /// fails with a lost connection is retried too, without a gap.
     ///
     /// It ends after yielding any other error, the error `wait_connected` returns when the
     /// reconnect gave up, or when the subscription itself ends (a snapshot that finished).
     ///
-    /// [`filter_data`](crate::subscriptions::SubscriptionItemStreamExt::filter_data) drops notices, gap included; match the
+    /// [`filter_data`](crate::subscriptions::SubscriptionItemStreamExt::filter_data) drops notices and the gap; match the
     /// items to see it.
     ///
     /// `T` must be [`Resubscribable`](crate::subscriptions::Resubscribable): order streams are not,
     /// so a resubscribe can't place or cancel again. After a resubscribe the caller sees:
     ///
-    /// | Stream | After the gap notice |
+    /// | Stream | After the gap |
     /// |---|---|
     /// | market data, realtime bars, tick-by-tick, news bulletins | new data only |
-    /// | market depth | the book rebuilt from scratch: reset yours on the notice |
+    /// | market depth | the book rebuilt from scratch: reset yours on the gap |
     /// | historical bars, `subscribe_with_updates` | the initial bars again (duplicates) |
     /// | historical bars, `subscribe` | the whole request again, `Bars` then `End`, if cut before `End`; the stream ends after `End` |
     /// | account, position, PnL, account summary | the initial snapshot again |
@@ -332,7 +332,6 @@ impl Client {
     ///
     /// ```no_run
     /// use futures::StreamExt;
-    /// use ibapi::TRANSPORT_RECONNECT_CODE;
     /// use ibapi::prelude::*;
     ///
     /// # async fn run(client: &ibapi::Client) {
@@ -342,7 +341,8 @@ impl Client {
     /// while let Some(item) = items.next().await {
     ///     match item {
     ///         Ok(SubscriptionItem::Data(bar)) => println!("{bar:?}"),
-    ///         Ok(SubscriptionItem::Notice(n)) if n.code == TRANSPORT_RECONNECT_CODE => println!("gap: {n}"),
+    ///         Ok(SubscriptionItem::Gap(Gap::Reconnected)) => println!("reconnected; bars from the outage are missing"),
+    ///         Ok(SubscriptionItem::Gap(gap)) => println!("gap: {gap}"),
     ///         Ok(SubscriptionItem::Notice(n)) => println!("notice: {n}"),
     ///         Err(e) => panic!("stream ended: {e}"),
     ///     }
@@ -410,6 +410,10 @@ impl Client {
     /// late subscribers do not see prior notices. The stream ends when the client shuts
     /// down; one created after shutdown is already ended.
     ///
+    /// It yields [`NoticeEvent`]: TWS's notices, plus
+    /// the client's own events, a gap in the stream (reconnect, or async lag) and a
+    /// frame it could not deliver.
+    ///
     /// Per-subscription notices (codes carrying a real `request_id`) are not
     /// delivered here — they reach their owning subscription as
     /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice)
@@ -427,19 +431,20 @@ impl Client {
     /// # Examples
     ///
     /// ```no_run
+    /// use ibapi::subscriptions::NoticeEvent;
     /// use ibapi::Client;
     ///
     /// #[tokio::main]
     /// async fn main() {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///     let mut stream = client.notice_stream();
-    ///     while let Some(notice) = stream.next().await {
-    ///         if notice.is_system_message() {
-    ///             println!("system: {notice}");
-    ///         } else if notice.is_informational() {
-    ///             println!("info: {notice}");
-    ///         } else {
-    ///             eprintln!("error: {notice}");
+    ///     while let Some(event) = stream.next().await {
+    ///         match event {
+    ///             NoticeEvent::Notice(notice) if notice.is_system_message() => println!("system: {notice}"),
+    ///             NoticeEvent::Notice(notice) if notice.is_informational() => println!("info: {notice}"),
+    ///             NoticeEvent::Notice(notice) => eprintln!("error: {notice}"),
+    ///             NoticeEvent::Gap(gap) => println!("gap: {gap}"),
+    ///             NoticeEvent::DroppedFrame(frame) => eprintln!("dropped: {frame}"),
     ///         }
     ///     }
     /// }
@@ -461,6 +466,12 @@ impl Client {
     /// How long a one-shot request waits for TWS's answer, if the caller bounded it.
     pub(crate) fn one_shot_timeout(&self) -> Option<Duration> {
         self.one_shot_timeout
+    }
+
+    /// How long a one-shot request waits for TWS's answer: the caller's bound, or
+    /// [`ONE_SHOT_TIMEOUT`](crate::common::request_helpers::ONE_SHOT_TIMEOUT).
+    pub(crate) fn one_shot_wait(&self) -> Duration {
+        self.one_shot_timeout.unwrap_or(crate::common::request_helpers::ONE_SHOT_TIMEOUT)
     }
 
     /// Allocates a request ID for a request this crate sends.
@@ -513,6 +524,12 @@ impl Client {
         };
 
         Client::new(connection_metadata, message_bus).expect("Failed to create stubbed client")
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_client_id(mut self, client_id: i32) -> Self {
+        self.client_id = client_id;
+        self
     }
 
     /// [`stubbed`](Self::stubbed) with `ClientBuilder::one_shot_timeout` set.

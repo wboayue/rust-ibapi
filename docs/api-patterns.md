@@ -518,16 +518,16 @@ for result in subscription {
 ```
 
 `client.resubscribing(open)` packages that loop for streams: it waits out the reconnect, calls
-`open` again, and yields a `TRANSPORT_RECONNECT_CODE` notice before the new subscription's first
-item. Data from the outage is missing; depth books, `keep_up_to_date` bars and account snapshots
-start over. Order streams are rejected at compile time. `filter_data` drops the gap notice, so match
-the items to see it.
+`open` again, and yields `SubscriptionItem::Gap(Gap::Reconnected)` before the new subscription's
+first item. Data from the outage is missing; depth books, `keep_up_to_date` bars and account
+snapshots start over. Order streams are rejected at compile time. `filter_data` drops the gap, so
+match the items to see it.
 
 ```rust
 for item in client.resubscribing(|| client.realtime_bars(&contract).subscribe()) {
     match item {
         Ok(SubscriptionItem::Data(bar)) => process(bar),
-        Ok(SubscriptionItem::Notice(n)) if n.code == TRANSPORT_RECONNECT_CODE => mark_gap(),
+        Ok(SubscriptionItem::Gap(_)) => mark_gap(),
         Ok(SubscriptionItem::Notice(n)) => log::info!("{n}"),
         // Any other error, or the reconnect gave up
         Err(e) => return Err(e),
@@ -539,24 +539,39 @@ for item in client.resubscribing(|| client.realtime_bars(&contract).subscribe())
 
 `order_update_stream()` survives the client's automatic reconnects — the same
 subscription keeps delivering once the connection returns. Updates TWS emitted
-during the outage are **not** replayed, and no marker appears in the stream
-itself, so a quiet stream is indistinguishable from missed activity. Detect
-the gap on the notice stream and reconcile:
+during the outage are **not** replayed. Once the new session is live, the stream
+yields one `SubscriptionItem::Gap(Gap::Reconnected)` to mark the gap; rebuild
+order state from snapshots when it arrives:
 
 ```rust
-let notices = client.notice_stream();
+use ibapi::orders::{ApiOnly, ExecutionFilter};
+use ibapi::subscriptions::{Gap, SubscriptionItem};
 
-for notice in notices.iter() {
-    // 1100: connectivity lost; 1101/1102: restored (data lost / maintained);
-    // 1300: socket port reset.
-    if matches!(notice.code, 1101 | 1102) {
-        // The order update stream did not replay the outage window:
-        // rebuild open-order state and diff against your book.
-        let snapshot = client.open_orders()?;
-        reconcile(snapshot)?;
+let updates = client.order_update_stream()?;
+
+for item in updates.iter() {
+    match item? {
+        SubscriptionItem::Data(update) => apply(update),
+        SubscriptionItem::Gap(Gap::Reconnected) => {
+            // This client's open orders. Not `all_open_orders`: it also lists
+            // other clients' orders and raises this client's next valid order
+            // id past the highest id listed.
+            reconcile_open(client.open_orders()?)?;
+            reconcile_completed(client.completed_orders(ApiOnly::No)?)?;
+            reconcile_fills(client.executions(ExecutionFilter::default())?)?;
+        }
+        // Async only: the consumer fell behind and updates were dropped.
+        SubscriptionItem::Gap(Gap::Lagged { .. }) => resync_all()?,
+        SubscriptionItem::Notice(n) => log::warn!("{n}"),
     }
 }
 ```
+
+An IB-side outage (1100, then 1101/1102) leaves the socket up and yields no gap on
+this stream; watch `notice_stream` for those codes and run the same reconciliation.
+
+The `order_update_stream` rustdoc lists the full recovery steps, including the
+client-id filter and idempotent updates.
 
 ## Common Patterns
 
