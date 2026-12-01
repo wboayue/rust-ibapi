@@ -365,9 +365,28 @@ and [order lists](orders.md#order-and-execution-lists-during-an-internet-cut).
   354 s.
 - **Not probed** (in these earlier runs): 1101 (not seen in 20 minutes), so also whether TWS answers
   a cancel for a request opened before a 1101 (with 300, or at all) and whether such a request
-  resumes on its own; an outage that drops the API socket; stocks, futures; 10197 during a real
-  competing session; IB Gateway. A TWS restart is in [TWS restart and
+  resumes on its own; an outage that drops the API socket; stocks, futures; IB Gateway. A
+  competing session is in [10197 from a competing live
+  session](#10197-from-a-competing-live-session); a TWS restart is in [TWS restart and
   reconnect](#tws-restart-and-reconnect).
+
+### 10197 from a competing live session
+
+*Live 2026-12-01 06:31-06:36 UTC (US overnight; FX open), paper IB Gateway, server 226; one
+EUR.USD IDEALPRO market data stream (not a snapshot) on the paper account, while the account
+holder logged into the live account from another session and then out.*
+
+- About 5 s after the live login, every farm on the paper gateway broke and came back within 1 s
+  (2103 usfarm and cashfarm, 2105 ushmds, then 2104 and 2106), and the stream got 10197 "No market
+  data during competing live session" at 06:32:52, again 30 s later. No tick came in between.
+- After the live logout the ticks resumed on the same request id, with no new notice and no new
+  request: the first at 06:35:19, about 5 per second after. Nothing announced the end of the
+  competing session.
+- So 10197 from a competing session behaves as it does in an internet outage: the request stays
+  live at TWS and resumes on its own.
+- **Not probed:** a snapshot during a competing session; TWS (only IB Gateway); tick-by-tick, depth
+  and realtime bars during a competing session; a live session that stays logged in for longer
+  than about 2.5 minutes.
 
 ### TWS restart and reconnect
 

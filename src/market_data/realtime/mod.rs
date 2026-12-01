@@ -481,8 +481,9 @@ impl StreamDecoder<TickTypes> for TickTypes {
         )
     }
 
-    /// Live: after 10197 during an internet outage TWS resumed the ticks on
-    /// the same request once its farms were back. A snapshot still ends on
+    /// Live: after 10197, from an internet outage or a competing live session,
+    /// TWS resumed the ticks on the same request once its farms were back or
+    /// the live session logged out. A snapshot still ends on
     /// it: none was probed, and one that read on would wait for a
     /// `SnapshotEnd` TWS may never send.
     fn error_continues_request(notice: &Notice, context: &DecoderContext) -> bool {

@@ -136,8 +136,9 @@ pub(crate) const WHAT_TO_SHOW_SUBSTITUTED_CODE: i32 = 10299;
 
 /// "No market data during competing live session". In internet outages of 6 minutes or more it
 /// reached every market data stream, and TWS resumed the ticks on the same request once its farms
-/// were back (`docs/wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume`,
-/// 2026-11-30 runs D and F, and the 2026-11-25/26 runs).
+/// were back (`docs/wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume`).
+/// From a live login competing with the paper account, TWS resumed them once the live session
+/// logged out (`docs/wire-facts/protocol.md#10197-from-a-competing-live-session`).
 pub(crate) const COMPETING_LIVE_SESSION_CODE: i32 = 10197;
 
 /// Range of error codes that are considered warnings: the whole `21xx` band.

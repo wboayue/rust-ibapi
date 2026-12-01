@@ -2389,10 +2389,12 @@ for item in client.resubscribing(open) {
 
 ### 73. Market data streams read on after 10197
 
-In internet outages of 6 minutes or more TWS sent error 10197 "No market data during competing
-live session" on every market data stream, and resumed the ticks on the same request once its
-farms were back (live 2026-11-25 and 2026-11-30, paper TWS 223, `docs/wire-facts/protocol.md`,
-"Internet cut"). The 5.x
+TWS sends error 10197 "No market data during competing live session" on market data streams in
+internet outages of 6 minutes or more, and while the account is logged in from a live session.
+In both cases it resumed the ticks on the same request once the farms were back or the live
+session logged out (live 2026-11-25 and 2026-11-30, paper TWS 223; 2026-12-01, paper IB Gateway
+226; `docs/wire-facts/protocol.md`, "Internet cut" and "10197 from a competing live session").
+The 5.x
 subscription ended with `Err(Error::Notice)` on it and cancelled a request TWS would have served
 again.
 
