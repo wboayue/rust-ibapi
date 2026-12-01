@@ -1503,7 +1503,7 @@ let bars = match end {
 The checks that depend on a runtime value still fail at runtime: `ending` on a continuous future
 and `buffer_limit` with `fetch` return `Error::InvalidArgument`; `between` with `end <= start`,
 and `between` on a continuous future starting at or after now, return
-`ValidationError::InvalidRange` (§79).
+`ValidationError::InvalidRange` (§80).
 
 **`SpreadBuilder<L = Missing>`.** `build()` exists only on `SpreadBuilder<HasLegs>`, which
 `add_leg(..).done()` and every preset (`vertical`, `straddle`, `iron_condor`, ...) return.
@@ -2601,7 +2601,21 @@ The compiler catches none of this. Code that read the placeholder from `Quote` t
 side sees `None` instead. The `TickPrice` and `TickPriceSize` ticks still carry the placeholder;
 `QuoteSide::new(tick.price, tick.size)` applies the same rule to a `TickPriceSize`.
 
-### 79. A reversed `between` range is `ValidationError::InvalidRange`
+### 79. `Quote` equality includes tick attributes
+
+`Quote` gains `bid_attributes` and `ask_attributes`, and its `PartialEq` compares them. Two
+quotes with the same prices and sizes but different `can_auto_execute`, `past_limit` or
+`pre_open` flags now compare unequal. Code that deduplicates or prints on change with `==` sees
+more changes; compare the fields it needs instead:
+
+```rust,ignore
+let changed = (quote.bid, quote.ask) != (previous.bid, previous.ask);
+```
+
+The compiler catches none of this. `Quote` is `#[non_exhaustive]`, so the new fields break no
+struct literal outside the crate.
+
+### 80. A reversed `between` range is `ValidationError::InvalidRange`
 
 `historical_data(..).between(start, end)` and `historical_ticks(..).between(start, end)` with
 `end <= start`, and `historical_data(..).between(start, end)` on a continuous future with `start`

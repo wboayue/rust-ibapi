@@ -106,6 +106,7 @@ fn one_tick_fills_one_field() {
         quote,
         Quote {
             bid: Some(1.5),
+            bid_attributes: Some(TickAttribute::default()),
             ..Quote::default()
         }
     );
@@ -253,4 +254,63 @@ fn one_sided_quote() {
 
     assert_eq!((quote.bid, quote.bid_size), (None, None));
     assert_eq!((quote.ask, quote.ask_size), (Some(0.01), Some(5.0)));
+}
+
+fn attributes(pre_open: bool) -> TickAttribute {
+    TickAttribute {
+        can_auto_execute: true,
+        past_limit: false,
+        pre_open,
+    }
+}
+
+fn attributed_price(tick_type: TickType, pre_open: bool) -> TickTypes {
+    TickTypes::Price(TickPrice {
+        tick_type,
+        price: 1.0,
+        attributes: attributes(pre_open),
+    })
+}
+
+/// Bid and ask price ticks, alone or with a size, keep their attributes; other price ticks don't.
+#[test]
+fn price_ticks_keep_attributes_per_side() {
+    let ask_from_price_size = TickTypes::PriceSize(TickPriceSize {
+        price_tick_type: TickType::DelayedAsk,
+        price: 1.0,
+        attributes: attributes(false),
+        size_tick_type: TickType::DelayedAskSize,
+        size: 1.0,
+    });
+
+    let quote = Quote::from_ticks(&[
+        attributed_price(TickType::Bid, true),
+        ask_from_price_size,
+        attributed_price(TickType::Last, false),
+        attributed_price(TickType::High, false),
+    ]);
+
+    assert_eq!(
+        (quote.bid_attributes, quote.ask_attributes),
+        (Some(attributes(true)), Some(attributes(false)))
+    );
+}
+
+#[test]
+fn latest_attributes_win() {
+    let quote = Quote::from_ticks(&[attributed_price(TickType::Bid, true), attributed_price(TickType::Bid, false)]);
+
+    assert_eq!(quote.bid_attributes, Some(attributes(false)));
+}
+
+/// A no-quote tick clears its side's attributes with its price and size.
+#[test]
+fn no_quote_tick_clears_attributes() {
+    let quote = Quote::from_ticks(&[
+        attributed_price(TickType::Bid, true),
+        attributed_price(TickType::Ask, true),
+        price_size(TickType::Bid, -1.0, 0.0),
+    ]);
+
+    assert_eq!((quote.bid_attributes, quote.ask_attributes), (None, Some(attributes(true))));
 }

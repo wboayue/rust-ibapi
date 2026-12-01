@@ -1,6 +1,6 @@
 //! [`Quote`]: market data ticks folded into one value.
 
-use super::TickTypes;
+use super::{TickAttribute, TickTypes};
 use crate::contracts::tick_types::TickType;
 use crate::contracts::OptionComputation;
 use crate::market_data::{MarketDataType, QuoteSide};
@@ -47,6 +47,14 @@ pub struct Quote {
     pub bid_size: Option<f64>,
     /// Size at the ask. A no-quote ask tick sets it to `None`; a later size tick sets it again.
     pub ask_size: Option<f64>,
+    /// Attributes of the latest bid price tick: whether it can auto-execute, is past the limit, or
+    /// is a pre-open price. `None` while TWS reports no bid.
+    ///
+    /// A no-quote placeholder can carry `can_auto_execute`; clearing the side clears it too
+    /// (`docs/wire-facts/market-data.md#no-quote-sides`).
+    pub bid_attributes: Option<TickAttribute>,
+    /// Attributes of the latest ask price tick, as for [`bid_attributes`](Self::bid_attributes).
+    pub ask_attributes: Option<TickAttribute>,
     /// Size of the last trade. `None` while TWS reports no last price.
     pub last_size: Option<f64>,
     /// Session volume.
@@ -114,10 +122,14 @@ impl Quote {
     /// ```
     pub fn apply(&mut self, tick: &TickTypes) {
         match tick {
-            TickTypes::Price(tick) => self.set_price(tick.tick_type, tick.price),
+            TickTypes::Price(tick) => {
+                self.set_price(tick.tick_type, tick.price);
+                self.set_attributes(tick.tick_type, tick.attributes);
+            }
             TickTypes::Size(tick) => self.set_size(tick.tick_type, tick.size),
             TickTypes::PriceSize(tick) => {
                 self.set_price(tick.price_tick_type, tick.price);
+                self.set_attributes(tick.price_tick_type, tick.attributes);
                 self.set_size(tick.size_tick_type, tick.size);
                 // Every bid, ask and last price tick seen on the wire carried its size, so a
                 // size-less `TickTypes::Price` is never a placeholder to clear.
@@ -145,8 +157,25 @@ impl Quote {
         *slot = Some(price);
     }
 
-    /// Clears the price and size of the side a no-quote price tick names.
+    fn set_attributes(&mut self, tick_type: TickType, attributes: TickAttribute) {
+        if let Some(slot) = self.attributes_slot(tick_type) {
+            *slot = Some(attributes);
+        }
+    }
+
+    fn attributes_slot(&mut self, price_tick_type: TickType) -> Option<&mut Option<TickAttribute>> {
+        match price_tick_type {
+            TickType::Bid | TickType::DelayedBid => Some(&mut self.bid_attributes),
+            TickType::Ask | TickType::DelayedAsk => Some(&mut self.ask_attributes),
+            _ => None,
+        }
+    }
+
+    /// Clears the price, size and attributes of the side a no-quote price tick names.
     fn clear_side(&mut self, price_tick_type: TickType) {
+        if let Some(slot) = self.attributes_slot(price_tick_type) {
+            *slot = None;
+        }
         let (price, size) = match price_tick_type {
             TickType::Bid | TickType::DelayedBid => (&mut self.bid, &mut self.bid_size),
             TickType::Ask | TickType::DelayedAsk => (&mut self.ask, &mut self.ask_size),
