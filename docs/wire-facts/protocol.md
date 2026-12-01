@@ -74,12 +74,8 @@ the cancel; types whose code is verified here now skip it, so the reply no longe
   global skip was rejected: a code we treat as terminal may not end the request at TWS (10197
   on market data; 10299 on historical bars, after which TWS sends the bars), and skipping would
   leak TWS resources.
-- 10182 on a keep-up-to-date bar request (internet cut): the cancel reply differs between runs,
-  and the runs do not settle it. 366 within 3 ms in 4 of 4 cases; in the captured one the cancel
-  went 3 ms after the 10182 (2026-11-26 US pre-market, paper TWS 223, a 20-minute Wi-Fi cut and a
-  2-minute router uplink cut). No 366 for a cancel sent 1 s after it (2026-11-27, paper TWS 223, a 5-minute Wi-Fi
-  cut). No reply in 6 of 6 runs (2026-11-30 US regular hours, paper TWS 223, Wi-Fi cuts). Detail
-  and conditions: [Keep-up-to-date bars after an internet
+- 10182 on a keep-up-to-date bar request: the cancel reply differs between runs (366 in some,
+  none in others); see [Keep-up-to-date bars after an internet
   cut](market-data.md#keep-up-to-date-bars-after-an-internet-cut).
 - **Not probed:** 354 and 10168 on market data during RTH; 10197; market depth 354 on a stock.
 
@@ -313,9 +309,10 @@ and [order lists](orders.md#order-and-execution-lists-during-an-internet-cut).
   that ends in a restore notice (E regained the internet after 25 min and stayed at 1100). Gateway
   and live accounts were not probed.
 
-*Earlier runs: live 2026-11-25 12:40-13:08 UTC and 2026-11-26 12:00-12:35 UTC (US pre-market, FX
-open), paper TWS, server 223; EUR.USD IDEALPRO; Wi-Fi off for 15 s, 2 min, 6 min and 20 min,
-router uplink unplugged for 2 min; four API clients connected; #1300, #1315.*
+*Earlier runs: live 2026-11-25 12:40-13:08 UTC (US pre-market) and 2026-11-26 12:00-12:35 UTC
+(US Thanksgiving holiday, FX open), paper TWS, server 223; EUR.USD IDEALPRO; Wi-Fi off for 15 s,
+2 min, 6 min and 20 min, router uplink unplugged for 2 min; four API clients connected; #1300,
+#1315.*
 
 - The API socket stayed up in all five runs: no transport reconnect, no connection-lost error.
 - Loss: 1100 and broken-farm notices (2103, 2105, 2157) for every connected farm; no 2110. 1100
@@ -350,7 +347,7 @@ router uplink unplugged for 2 min; four API clients connected; #1300, #1315.*
   normal.
 - Account summary resumed on the same subscription and pushed 0.1 to 1.9 s after the 1102.
   `reqAccountUpdates` resumed on the same subscription 2.1 s before the 1102, positions 2.2 s
-  before it, account summary 0.1 s after it.
+  before it.
 - Depth: 317 arrived in the same millisecond as 2103 for `cashfarm`, at the loss. Rows resumed on
   the same request with no second 317. 2026-11-26: the first rows after the restore inserted all
   10 rows, so the book refills from empty.
@@ -364,15 +361,17 @@ router uplink unplugged for 2 min; four API clients connected; #1300, #1315.*
   outage does not show the contract is invalid.
 - 2026-11-25: streaming requests sent during the outage got no frame and no error, for up to
   354 s.
-- **Not probed:** 1101 (not seen in 20 minutes), so also whether TWS answers a cancel for a
-  request opened before a 1101 (with 300, or at all) and whether such a request resumes on its
-  own; an outage that drops the API socket; stocks, futures, RTH; 10197 during a real competing
-  session; IB Gateway. A TWS restart is in [TWS restart and reconnect](#tws-restart-and-reconnect).
+- **Not probed** (in these earlier runs): 1101 (not seen in 20 minutes), so also whether TWS answers
+  a cancel for a request opened before a 1101 (with 300, or at all) and whether such a request
+  resumes on its own; an outage that drops the API socket; stocks, futures; 10197 during a real
+  competing session; IB Gateway. A TWS restart is in [TWS restart and
+  reconnect](#tws-restart-and-reconnect).
 
 ### TWS restart and reconnect
 
-*Live 2026-11-26 11:06-11:31 UTC, paper TWS, server 223; two automatic TWS restarts; four API
-clients reconnecting through the library's reconnect loop, and one adapter client; #1300, #1315.*
+*Live 2026-11-26 11:06-11:31 UTC (US Thanksgiving holiday, FX open), paper TWS, server 223; two
+automatic TWS restarts; four API clients reconnecting through the library's reconnect loop, and
+one adapter client; #1300, #1315.*
 
 - TWS closed the socket with EOF, then refused the port for 11 to 19 s. The first accepted
   connection got notice 10141 during the handshake and TWS reset the socket 0.5 s later. The
@@ -392,10 +391,10 @@ clients reconnecting through the library's reconnect loop, and one adapter clien
 - After the reconnect came farm OKs, once also 2103 `usopt` broken with the handshake. TWS
   re-sent the open orders 1.9 s after the reconnect, unrequested, and the next valid order id had
   advanced (51 to 53). Resting orders survived both restarts.
-- Requests sent again on the new connection got first data 0.3 to 1.6 s later. Realtime bars
-  missed during the restart were not back-filled (4 slots lost), unlike the burst after an
-  internet cut on the same request
-  ([Real-time 5-second bars after an internet cut](market-data.md#real-time-5-second-bars-after-an-internet-cut)).
+- Requests sent again on the new connection got first data 0.3 to 1.6 s later. Realtime bars missed
+  during the restart were not back-filled (4 slots lost), unlike the burst after an internet cut on
+  the same request ([Real-time 5-second bars after an internet
+  cut](market-data.md#real-time-5-second-bars-after-an-internet-cut)).
 - A later restart (2026-11-29) and the orders it kept and lost:
   [Orders across a TWS restart](orders.md#orders-across-a-tws-restart).
 - **Not probed:** a restart that needs a login or a manual quit, how long 10141 lasts then, a

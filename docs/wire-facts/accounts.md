@@ -106,11 +106,11 @@ Positions, PnL and account updates by model. End-marker behavior for account str
 - During the cut a `pnl` stream was silent for 21.0 s (B), 140.0 s (C), 388.0 s (D), and 1190.0 s
   (F, after one frame 50 s into the cut), then resumed with the first item N+2.4, +17.0, +23.9,
   and +34.8 s after the internet returned. N is the return of the internet.
-- Earlier runs (*live 2026-11-25 and 2026-11-26, US pre-market, paper TWS, server 223; Wi-Fi off
-  for 15 s, 2 min, 6 min and 20 min, router uplink unplugged for 2 min; #1315*): PnL resumed on
-  the same subscription with no action, and pushed twice during the 6-minute outage. At restore
-  one client's stream carried one value far off (unrealized -63,090 between values near
-  -86,000); a `reqPnL` sent at restore first answered all zeros.
+- Earlier runs (*live 2026-11-25, US pre-market, and 2026-11-26, US Thanksgiving holiday with FX
+  open; paper TWS, server 223; Wi-Fi off for 15 s, 2 min, 6 min and 20 min, router uplink unplugged
+  for 2 min; #1315*): PnL resumed on the same subscription with no action, and pushed twice during
+  the 6-minute outage. At restore one client's stream carried one value far off (unrealized -63,090
+  between values near -86,000); a `reqPnL` sent at restore first answered all zeros.
 - 2026-11-26: at the restore every PnL stream, old or new, carried one item with all values zero,
   then normal values within 1 s (2 of 2 runs). The 2026-11-30 runs above saw it on 2 of 8 resumed
   streams:

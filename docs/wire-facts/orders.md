@@ -843,12 +843,12 @@ with `override_natural_action`.*
 
 ### Orders TWS names in 1104
 
-*Live 2026-11-25 and 2026-11-26 (US pre-market, FX open) and 2026-11-28 (weekend), paper TWS,
-server 223; internet cut for 15 s, 2 min, 5 min, 20 min (Wi-Fi) and 2 min (router uplink); AAPL
-BUY 1 LMT 1.00; #1300, #1315.*
+*Live 2026-11-25 (US pre-market), 2026-11-26 (US Thanksgiving holiday, FX open) and 2026-11-28
+(weekend), paper TWS, server 223; internet cut for 15 s, 2 min, 5 min, 20 min (Wi-Fi) and 2 min
+(router uplink); AAPL BUY 1 LMT 1.00; #1300, #1315.*
 
 - With the 1100, TWS sent 1104 with request id -1, listing the orders it had not created, and a
-  second 1104 1 s later as the list grew. Run of 2026-11-26, 20 minutes:
+  second 1104 1 s later naming the order placed since. Run of 2026-11-26, 20 minutes:
 
   ```text
   12:00:53.861 status order 55 ApiPending filled 0 remaining 1
@@ -862,7 +862,7 @@ BUY 1 LMT 1.00; #1300, #1315.*
   after the 1102: no status after ApiPending, no error, absent from every open-orders reply (25
   in the 20-minute run), and a cancel at the end drew 10147. 5 of 5 runs.
 - An order placed 1.0 s after the 1100 (57, 62) was named in the second 1104, then rejected
-  with 200 on its order id, 1.0 s and 21.0 s after it was placed (2026-11-26, a weekday).
+  with 200 on its order id, 1.0 s and 21.0 s after it was placed (2026-11-26, US holiday).
 - 2026-11-28 (weekend, 5-minute cut): orders placed 1 s and 30 s after the 1100 (71000010,
   71000011) were each named at once in a 1104, and TWS created both at the restore: `openOrder`
   and status PreSubmitted with permanent ids, and notice 399 (the closed-market warning), about
@@ -894,9 +894,10 @@ BUY 1 LMT 1.00; #1300, #1315.*
 - Held orders (`transmit` false) during a cut: [Held orders: listings, cancel sequence, other
   clients, release](#held-orders-listings-cancel-sequence-other-clients-release).
 - **Not probed:** a 1104 without a 1100; an outage that ends in 1101; which of the two outcomes
-  an order named after the 1100 gets, and why; TWS set to another language; IB Gateway; live accounts; several API clients during one
-  outage, i.e. whether a client's 1104 lists only its own orders (order ids are per client id,
-  so another client's id would reach a same-numbered local order).
+  an order named after the 1100 gets, and why; TWS set to another language; IB Gateway; live
+  accounts; several API clients during one outage, i.e. whether a client's 1104 lists only its
+  own orders (order ids are per client id, so another client's id would reach a same-numbered
+  local order).
 
 ### Order and execution lists during an internet cut
 
@@ -927,18 +928,20 @@ a resting AAPL BUY 1 LMT 1.00 order placed before the cut, none placed during it
   that 1 execution and 1 commission report: no duplicate and no new fill.
 - Related: [positions](accounts.md#a-positions-request-during-an-internet-outage-gets-2151-then-nothing)
   draw 2151 instead of being held.
-- Earlier runs (*live 2026-11-25 and 2026-11-26, US pre-market, paper TWS, server 223; AAPL BUY 1
-  LMT 1.00 resting PreSubmitted; Wi-Fi off for 15 s, 2 min, 6 min and 20 min, router uplink
-  unplugged for 2 min; #1315*): the resting order stayed PreSubmitted. At the 6-minute restore TWS
-  re-sent `openOrder` and `orderStatus` for every open order 2 s before the 1102, unrequested.
-- `reqOpenOrders` sent 65 s in (after the 1100) was answered 82.6 s later; before TWS noticed the
-  outage it was answered at once (2026-11-25). Sent 1 s after the 1100 on 2026-11-26, it was held
-  1196.9 s and 103.2 s.
-- **Not probed:** an order placed or cancelled during a cut in these runs (no 1104 came because
-  none was placed; earlier runs that placed orders are in [Orders TWS names in
-  1104](#orders-tws-names-in-1104)); a fill during a cut; the
-  time a cancel took effect when sent into the cut (E: the cancel at the end drew no reply within
-  10 s, and 0 open orders remained after the run); a 1101.
+- Earlier runs (*live 2026-11-25, US pre-market, and 2026-11-26, US Thanksgiving holiday with FX
+  open; paper TWS, server 223; AAPL BUY 1 LMT 1.00 resting PreSubmitted; Wi-Fi off for 15 s,
+  2 min, 6 min and 20 min, router uplink unplugged for 2 min; #1315*): the resting order stayed
+  PreSubmitted. At the 6-minute restore TWS re-sent `openOrder` and `orderStatus` for every open
+  order 2 s before the 1102, unrequested.
+- Earlier runs, 2026-11-25: `reqOpenOrders` sent 65 s in (after the 1100) was answered 82.6 s
+  later; before TWS noticed the outage it was answered at once. Earlier runs, 2026-11-26: sent
+  1 s after the 1100, it was held 1196.9 s and 103.2 s; contract details sent then were answered
+  0.1 s after the 1102.
+- **Not probed** (in the 2026-11-30 runs): an order placed or cancelled during a cut (no 1104
+  came because none was placed; earlier runs that placed orders are in [Orders TWS names in
+  1104](#orders-tws-names-in-1104)); a fill during a cut; the time a cancel took effect when
+  sent into the cut (E: the cancel at the end drew no reply within 10 s, and 0 open orders
+  remained after the run); a 1101.
 
 ### Orders across a TWS restart
 
@@ -966,10 +969,10 @@ restart at 07:07:00 UTC; AAPL BUY 1 LMT 1.00; #1315.*
   07:07:22.223 [order] order 71000038 cancel reply: status Cancelled filled=0 remaining=1 perm=779390452
   ```
 
-- The held order did not survive: its cancel drew 10147 (capture in [Held orders: listings,
-  cancel sequence, other clients, release](#held-orders-listings-cancel-sequence-other-clients-release)).
-  A held order is in no list either way, so the lists do not tell a lost held order from a live
-  one; the cancel reply does.
+- The held order did not survive: its cancel drew 10147 (capture in [Held orders: listings, cancel
+  sequence, other clients, release](#held-orders-listings-cancel-sequence-other-clients-release)). A
+  held order is in no list either way, so the lists do not tell a lost held order from a live one;
+  the cancel reply does.
 - This restart showed no paper disclaimer dialog. Resting orders also survived the two restarts
   of 2026-11-26, where TWS re-sent the open orders unrequested after the reconnect; see
   [TWS restart and reconnect](protocol.md#tws-restart-and-reconnect).
