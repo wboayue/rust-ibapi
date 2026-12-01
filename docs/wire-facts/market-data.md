@@ -471,6 +471,12 @@ EUR.USD and BTC/PAXOS; #1300.*
   request on: 11, 29, 80, and 260 slots were missing after the restore (B, C, D, F, EUR.USD and
   BTC alike).
 - E, where TWS never sent a restore notice, delivered no bar after the cut.
+- Earlier runs (*live 2026-11-25 and 2026-11-26, US pre-market, paper TWS, server 223; EUR.USD
+  IDEALPRO; Wi-Fi off for 15 s, 2 min, 6 min and 20 min, router uplink unplugged for 2 min;
+  #1315*): TWS sent every missed 5-second bar on the original request in one burst, 5, 30 and 81
+  bars with no slot missing; 2026-11-26, 244 bars from 12:00:50 to 12:21:05 and 27 bars, no slot
+  missing. A re-request delivered only new bars. Across a TWS restart nothing was back-filled;
+  see [TWS restart and reconnect](protocol.md#tws-restart-and-reconnect).
 - **Not probed:** a historical 5-second request across a cut, so whether a new historical
   request returns the window's 5-second bars is unknown; a 1101; a cut over 20 min that
   restores; market closed during the cut.
@@ -489,13 +495,53 @@ keep-up-to-date bars on EUR.USD and BTC/PAXOS; #1300.*
   20.3 s in A. Each run had 5 requests with 10182 (7 in C, 3 in A).
 - The old request never delivered again: it stopped at the last bar before the cut and stayed
   silent to the end of the run, 3 to 35 minutes later (B, C, D, E, F). An explicit cancel after
-  the 10182 drew no reply (6 of 6 runs, up to 2083 s).
+  the 10182 drew no reply (6 of 6 runs, up to 2083 s). The 2026-11-26 runs below differ: there
+  the cancel drew 366 in 4 of 4 cases. The runs do not show why.
 - A new request for the same bars returned 31 bars (30 minutes plus the current one) holding
   every outage minute: 2 of 2 (B), 3 of 3 (C), 7 of 7 (D), and 21 of 21 (F), for EUR.USD and
   BTC. It was answered 0.2 to 1.0 s after the later of the 1102 and the contract's HMDS 2106 (B 0.8
   and 1.0 s, C 0.2 s, D 0.3 and 0.5 s after the 1102; F 0.7 s and 0.4 s after cashhmds and ushmds,
   24.8 s and 29.4 s after the 1102).
 - **Not probed:** 10182 after a 1101; keep-up-to-date TRADES; bar sizes other than 1 minute.
+
+*Earlier runs: live 2026-11-25 12:40-13:08 UTC and 2026-11-26 12:00-12:35 UTC (US pre-market, FX
+open), paper TWS, server 223; EUR.USD IDEALPRO; Wi-Fi off for 15 s, 2 min, 6 min and 20 min,
+router uplink unplugged for 2 min; one client never cancelled or re-requested; #1300, #1315.*
+
+- 10182 arrived in the same millisecond as 2105 for `cashhmds`, after it, every run, every client
+  (one also got 165); 2026-11-26, about 1 ms after it. No frame followed in 270 s, 389 s, 635 s,
+  1587 s and 390 s.
+- **Cancel reply, differs from the 2026-11-30 runs above:** on 2026-11-26 (a 20-minute Wi-Fi cut
+  and a 2-minute router uplink cut), a cancel after the 10182 drew 366 within 3 ms in 4 of 4
+  cases. In the captured one the cancel went 3 ms after the 10182:
+
+  ```text
+  12:01:30.656 [10182] Failed to request live updates (disconnected).   (request 1500000003)
+  12:01:30.659 -> cancelHistoricalData 1500000003
+  12:01:30.660 no recipient for error (id=1500000003): [366] No historical data query found for ticker id:1500000003
+  ```
+
+  The 2026-11-30 runs drew no reply in 6 of 6, and the 2026-11-27 run below drew no 366 for a
+  cancel 1 s after the 10182. All are paper TWS 223 with the cut by Wi-Fi or uplink; the runs
+  differ in date, session (US pre-market vs regular hours) and cut length, and in how soon the
+  cancel followed the 10182 where that was recorded (3 ms, 1 s). Which of these matters is not
+  known.
+- A new request after the restore returned a batch covering every outage minute, 2.5 to 3.7 s
+  after the 1102. One sent at the first HMDS OK was answered 0.6 s after the 1102, one sent at the
+  second HMDS OK 0.1 s before it.
+- 20-minute run (2026-11-26): 10182 on request 1500000003 at 12:01:30.656. A new keep-up-to-date
+  request sent at 12:16:30.660, with the HMDS farms still broken, got no frame. At 12:21:11.428
+  (2106 `cashhmds` OK) it was cancelled and another request sent; the cancel drew 366 at
+  12:21:11.960, and the new request's batch, holding 21 of 21 outage minutes, came at
+  12:21:12.490, 0.1 s before the 1102.
+- *Live 2026-11-27, paper TWS, server 223; EUR.USD IDEALPRO; a 5-minute Wi-Fi cut.* 10182 arrived
+  just after the `cashhmds` 2105 and 12.2 s before the 1100. A new keep-up-to-date request sent
+  5 s after that 10182, with HMDS still down, stayed outstanding. Its first batch arrived after
+  the 2106 and 0.24 s after the 1102: 121 one-minute bars covering all six affected minute
+  closes, followed by further updates. A cancel of the ended request 1 s after the 10182 drew no
+  matching 366.
+- **Not probed:** the path where an HMDS farm goes inactive (2107) instead of reporting OK;
+  stocks, futures.
 
 ### Historical requests sent during an internet cut are held
 
@@ -519,6 +565,11 @@ bars over 1800 S, one request per minute of the cut; #1300.*
 - No 162 or 366 refusal reached any request, and no log carried pacing text. Both codes came only
   as no-recipient replies: 162 "API historical data query cancelled" (2 to 11 per run) and 366 "No
   historical data query found" (5 to 178 per run).
+- Earlier runs (*live 2026-11-25 and 2026-11-26, US pre-market, paper TWS, server 223; Wi-Fi and
+  router uplink cuts; #1315*): 2026-11-25, historical bar requests sent during the outage were
+  answered 0.4 to 0.5 s after the 1102 (waits up to 146 s), each reply ending at the minute the
+  request was sent. 2026-11-26, requests sent 1 s after the 1100: historical bar requests were
+  answered 0.3 to 0.6 s after the 1102, contract details 0.1 s after it.
 - **Not probed:** 5-second historical requests across a cut; the client's own timeout; a 1101.
 
 ### 10299 `whatToShow` substitution
