@@ -471,7 +471,7 @@ async fn subscriptions_with_executions_end_on_request_shutdown_sync() {
     let mut order = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
     let mut executions = bus.send_request(RequestId::nth(99), vec![]).await.unwrap();
 
-    // Mapped by order id, and by request id where no order channel matches.
+    // A live fill mapped by order id, a reply row by request id.
     stream.push_inbound(execution_data_frame(CLIENT_ID, 0, 7, "exec-order"));
     stream.push_inbound(execution_data_frame(CLIENT_ID, RequestId::nth(99).raw(), 0, "exec-request"));
     bus.read_and_route_message().await.unwrap();
@@ -480,7 +480,8 @@ async fn subscriptions_with_executions_end_on_request_shutdown_sync() {
         let message = next_message(sub).await;
         assert_eq!(message.message_type(), crate::messages::IncomingMessages::ExecutionData, "{name}");
     }
-    assert_eq!(bus.executions.len(), 2, "both executions mapped");
+    assert_eq!(bus.executions.len(), 1, "live execution mapped");
+    assert_eq!(bus.requested_executions.len(), 1, "reply execution mapped");
 
     bus.clone().process_messages().expect("process_messages");
     bus.request_shutdown_sync();
@@ -490,6 +491,7 @@ async fn subscriptions_with_executions_end_on_request_shutdown_sync() {
         assert!(drained.is_ok(), "{name} subscription with an execution did not end");
     }
     assert!(bus.executions.is_empty());
+    assert!(bus.requested_executions.is_empty());
 }
 
 /// A frame with message id `-2` is `IncomingMessages::Shutdown`: the router
@@ -1441,15 +1443,15 @@ async fn notice_stream_late_subscriber_misses_prior() {
 // ---- order-routing strategy tests ----
 //
 // Mirror of the sync-side `process_orders` strategy tests. `route_to_order_channel`
-// dispatches by `order_routing_strategy(message_type)`; each strategy has a
-// different fallback order (order_id → request_id, by execution_id, shared-only).
+// dispatches by `order_routing_strategy(message_type, ..)`; each strategy has
+// its own route (order_id, request_id, by execution_id, shared-only).
 
 #[tokio::test]
 async fn execution_data_routes_to_order_channel() {
     let (stream, bus) = make_bus();
     let mut sub = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
 
-    stream.push_inbound(execution_data_frame(CLIENT_ID, RequestId::nth(99).raw(), 7, "exec-1"));
+    stream.push_inbound(execution_data_frame(CLIENT_ID, -1, 7, "exec-1"));
     bus.read_and_route_message().await.unwrap();
 
     let msg = next_message(&mut sub).await;
@@ -1457,7 +1459,7 @@ async fn execution_data_routes_to_order_channel() {
 }
 
 #[tokio::test]
-async fn execution_data_falls_back_to_request_channel() {
+async fn execution_data_reply_routes_to_request_channel() {
     let (stream, bus) = make_bus();
     let request_id = RequestId::nth(99);
     let mut sub = bus.send_request(request_id, vec![]).await.unwrap();
@@ -1481,24 +1483,7 @@ async fn execution_data_orphan_dropped() {
 }
 
 #[tokio::test]
-async fn execution_data_end_routes_to_order_channel() {
-    let (stream, bus) = make_bus();
-    let mut sub = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
-
-    stream.push_inbound(binary_proto(
-        crate::messages::IncomingMessages::ExecutionDataEnd as i32,
-        &crate::proto::ExecutionDetailsEnd { req_id: Some(7) },
-    ));
-    bus.read_and_route_message().await.unwrap();
-
-    next_message(&mut sub).await;
-}
-
-/// ExecutionDataEnd's `req_id` doubles as the order_id key for the router; a
-/// request-range id misses the order channel and falls back to the request
-/// channel.
-#[tokio::test]
-async fn execution_data_end_falls_back_to_request_channel() {
+async fn execution_data_end_routes_to_request_channel() {
     let (stream, bus) = make_bus();
     let request_id = RequestId::nth(7);
     let mut sub = bus.send_request(request_id, vec![]).await.unwrap();
@@ -1537,7 +1522,7 @@ async fn commission_and_fees_report_routes_via_execution_id_mapping() {
     let (stream, bus) = make_bus();
     let mut sub = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
 
-    stream.push_inbound(execution_data_frame(CLIENT_ID, RequestId::nth(99).raw(), 7, "exec-abc"));
+    stream.push_inbound(execution_data_frame(CLIENT_ID, -1, 7, "exec-abc"));
     stream.push_inbound(binary_proto(
         crate::messages::IncomingMessages::CommissionsAndFeesReport as i32,
         &crate::proto::CommissionAndFeesReport {
@@ -1583,16 +1568,20 @@ async fn execution_aliases_pruned_when_subscriptions_drop() {
     stream.push_inbound(execution_data_frame(CLIENT_ID, RequestId::nth(99).raw(), 0, "exec-request"));
     bus.read_and_route_message().await.unwrap();
     bus.read_and_route_message().await.unwrap();
-    assert_eq!(bus.executions.len(), 2, "both executions mapped");
+    assert!(bus.executions.contains(&"exec-order".to_string()), "order execution mapped");
+    assert!(bus.requested_executions.contains(&"exec-request".to_string()), "reply execution mapped");
 
     drop(order);
     drain_cleanup_signals(&bus).await;
-    assert!(!bus.executions.contains(&"exec-order".to_string()), "order alias leaked");
-    assert!(bus.executions.contains(&"exec-request".to_string()), "live request alias pruned");
+    assert!(bus.executions.is_empty(), "order alias leaked");
+    assert!(
+        bus.requested_executions.contains(&"exec-request".to_string()),
+        "live request alias pruned"
+    );
 
     drop(executions);
     drain_cleanup_signals(&bus).await;
-    assert!(bus.executions.is_empty(), "request alias leaked");
+    assert!(bus.requested_executions.is_empty(), "request alias leaked");
 }
 
 /// Each clone sends its own cleanup signal; the alias stays while any clone
@@ -3379,7 +3368,8 @@ async fn foreign_execution_answers_requests_only() {
     stream.push_inbound(execution_data_frame(CLIENT_ID + 1, request_id.raw(), 7, "exec-1"));
     stream.push_inbound(commission_frame("exec-1"));
     stream.push_inbound(execution_data_frame(CLIENT_ID + 1, -1, 7, "exec-2"));
-    for _ in 0..3 {
+    stream.push_inbound(commission_frame("exec-2"));
+    for _ in 0..4 {
         bus.read_and_route_message().await.unwrap();
     }
 
@@ -3393,9 +3383,85 @@ async fn foreign_execution_answers_requests_only() {
         "request got the unprompted one"
     );
     assert!(tokio::time::timeout(TICK, order_route.next()).await.is_err(), "order route got it");
-    while let Ok(Some(item)) = tokio::time::timeout(TICK, updates.next()).await {
-        let message_type = item.unwrap().message_type();
-        assert_ne!(message_type, IncomingMessages::ExecutionData, "update stream got it");
+    assert!(updates.try_next_routed().is_none(), "update stream got it");
+}
+
+fn routed_labels(sub: &mut AsyncInternalSubscription) -> Vec<String> {
+    std::iter::from_fn(|| sub.try_next_routed()).map(routed_label).collect()
+}
+
+fn execution_data_end_frame(request_id: RequestId) -> Vec<u8> {
+    binary_proto(
+        IncomingMessages::ExecutionDataEnd as i32,
+        &crate::proto::ExecutionDetailsEnd {
+            req_id: Some(request_id.raw()),
+        },
+    )
+}
+
+/// Mirror of the sync test: how the live fill, its commission report, an
+/// `executions` reply listing the fill (row, report, end marker) and the
+/// order's streams interleave. TWS sends one report for the live fill plus
+/// one inside each reply that lists it; a reply row carries the request's id,
+/// a live fill -1 (`docs/wire-facts/orders.md`). The live streams get the
+/// fill and its first report once; the request gets its rows, the reports for
+/// them, and its end.
+#[tokio::test]
+async fn executions_replies_and_live_fills_reach_their_own_streams() {
+    #[derive(Clone, Copy)]
+    enum Frame {
+        Live,
+        Reply,
+        Commission,
+        End,
+    }
+    use Frame::*;
+    let live = ["ExecutionData", "CommissionsAndFeesReport"];
+    // (name, frames, order route and update stream, request)
+    type Case<'a> = (&'a str, &'a [Frame], &'a [&'a str], &'a [&'a str]);
+    let cases: [Case; 4] = [
+        (
+            "reply after the live pair",
+            &[Live, Commission, Reply, Commission, End],
+            &live,
+            &["ExecutionData", "CommissionsAndFeesReport", "ExecutionDataEnd"],
+        ),
+        (
+            // The reply lists the fill without a report; the live report
+            // follows its end marker and still reaches the open request.
+            "reply racing the live report",
+            &[Live, Reply, End, Commission],
+            &live,
+            &["ExecutionData", "ExecutionDataEnd", "CommissionsAndFeesReport"],
+        ),
+        (
+            "reply with no live fill this session",
+            &[Reply, Commission, End],
+            &[],
+            &["ExecutionData", "CommissionsAndFeesReport", "ExecutionDataEnd"],
+        ),
+        ("live pair, no reply", &[Live, Commission], &live, &[]),
+    ];
+    for (name, frames, live_expected, request_expected) in cases {
+        let (stream, bus) = make_bus();
+        let mut order_route = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
+        let mut updates = bus.create_order_update_subscription().await.unwrap();
+        let request_id = RequestId::nth(99);
+        let mut request = bus.send_request(request_id, vec![]).await.unwrap();
+
+        for frame in frames {
+            stream.push_inbound(match frame {
+                Live => execution_data_frame(CLIENT_ID, -1, 7, "exec-1"),
+                Reply => execution_data_frame(CLIENT_ID, request_id.raw(), 7, "exec-1"),
+                Commission => commission_frame("exec-1"),
+                End => execution_data_end_frame(request_id),
+            });
+            bus.read_and_route_message().await.unwrap();
+        }
+
+        assert_eq!(routed_labels(&mut order_route), live_expected, "{name}: order route");
+        assert_eq!(routed_labels(&mut updates), live_expected, "{name}: update stream");
+        assert_eq!(routed_labels(&mut request), request_expected, "{name}: request");
     }
 }
 

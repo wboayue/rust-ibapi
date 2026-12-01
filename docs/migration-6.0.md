@@ -2337,3 +2337,19 @@ for item in &placed {
     }
 }
 ```
+
+### 71. `executions()` replies no longer reach order subscriptions or `order_update_stream`
+
+An `ExecutionData` frame that answers `executions()` carries that request's id; a live fill
+carries -1. 5.x delivered a reply row for an order with an open `place_order` subscription to
+that subscription instead of the request, so `executions()` came back without it, and copied
+every commission report in a reply, other clients' included, to `order_update_stream`.
+
+- **`executions()`**: receives every row and end marker of its reply, on both clients. A row
+  that races a live fill can come without its commission report; that report reaches
+  `order_update_stream` and `place_order`.
+- **`order_update_stream` and `place_order`**: receive this client's live executions and the
+  first commission report for each, once. Code that deduplicated the copies `executions()`
+  replies added can drop that. On a master client, other clients' commission reports no longer
+  reach `order_update_stream`; request them with `executions()` and an `ExecutionFilter` naming
+  the client.

@@ -268,7 +268,16 @@ impl Client {
     /// Along with the [`crate::orders::ExecutionData`], the [`crate::orders::CommissionAndFeesReport`] will also be returned.
     /// Join a commission to its execution by `execution_id` (see the
     /// [`CommissionAndFeesReport`](crate::orders::CommissionAndFeesReport) docs) — the commission follows its execution.
-    /// When requesting executions, a filter can be specified to receive only a subset of them
+    /// When requesting executions, a filter can be specified to receive only a subset of them.
+    ///
+    /// The reply reaches only this subscription, never `place_order` or
+    /// `order_update_stream`, also for an order whose `place_order` subscription
+    /// is open. It carries a commission report for each execution it lists,
+    /// except one TWS has not yet reported live: a reply that lands between a
+    /// fill and its commission report lists the execution without one, and that
+    /// report reaches `order_update_stream` and `place_order` after the reply ends.
+    /// Overlapping `executions` calls that list one execution can each receive
+    /// the other's report for it; key on `execution_id`.
     ///
     /// # Arguments
     /// * `filter` - filter criteria used to determine which execution reports are returned
@@ -799,6 +808,11 @@ impl Client {
     /// [`ExecutionData`](crate::orders::ExecutionData) it belongs to, join on
     /// `execution_id` — the commission follows its execution and shares that key. See
     /// the [`CommissionAndFeesReport`](crate::orders::CommissionAndFeesReport) docs for the idiom.
+    ///
+    /// The stream carries this client's live executions and the first commission
+    /// report for each. [`executions`](Self::executions) replies, and the
+    /// commission reports inside them, reach only the request. On a master
+    /// client, another client's commission reports do not reach it.
     ///
     /// # Gaps and recovery
     ///

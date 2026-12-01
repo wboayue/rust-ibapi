@@ -10,7 +10,7 @@ triggers:
   - adding an Order field that carries another order's id
 symbols: [REQUEST_ID_FLOOR, RequestId, OrderId, WireId, WireId::classify, OrderId::checked, OrderId::checked_from_caller, verify_and_reserve_order_ids, prepare_place_order, prepare_place_orders, carried_order_ids, Client::mint_request_id]
 related: [proto-aware-accessors, id-parameters]
-precedents: ["#789", "#1069", "#1231", "#1335", "#1391", "#1392"]
+precedents: ["#789", "#1069", "#1231", "#1335", "#1391", "#1392", "#1283", "#NEW"]
 ---
 
 An error frame carries one integer for both requests and orders, so the two id domains must
@@ -83,3 +83,9 @@ only on user demand. The general form, for every id newtype, is [id parameters](
   which refuses -1; `checked` stays range-only for TWS-issued ids. The first draft (#1394)
   refused every negative id from a placement-only probe; review caught that TWS creates hedge
   children under negative ids, so cancel and status calls on them would have broken.
+- #1283, #NEW — an `ExecutionData` reply to `executions()` went to the order route whenever one
+  was open for its order id, so the order-id field outranked the request-id field. The
+  request-id field now decides: a request-range id routes to that request only, -1 to the order
+  route. #1283 also deduplicated commission reports by payload per route; #NEW kept the routing
+  fix and passed only the first report after a live fill to the live streams, the one wire fact
+  the probe established.
