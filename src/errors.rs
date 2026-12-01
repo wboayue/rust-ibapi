@@ -120,9 +120,9 @@ pub enum Error {
     #[error("ConnectionReset")]
     ConnectionReset,
 
-    /// A request refused, before anything was written, while the client reconnects to
-    /// TWS/Gateway: it certainly did not reach TWS. Call `Client::wait_connected`, then send it
-    /// again. Once the reconnect gives up, requests fail with [`Error::ConnectionFailed`] instead.
+    /// A request refused before anything was written because the session it was made in ended:
+    /// the client is reconnecting to TWS/Gateway, or has reconnected since. It certainly did not
+    /// reach TWS. Call `Client::wait_connected`, then send it again. Once the reconnect gives up, requests fail with [`Error::ConnectionFailed`] instead.
     #[error("Reconnecting")]
     Reconnecting,
 
@@ -512,7 +512,7 @@ impl Error {
     /// | [`ServerVersion`](Error::ServerVersion) | an order field the connected server does not support |
     /// | [`AlreadySubscribed`](Error::AlreadySubscribed) | a second order update stream (not an order call), which writes nothing |
     /// | [`AccountUpdatesInUse`](Error::AccountUpdatesInUse) | the account-updates slot check (not an order call), before the request is written |
-    /// | [`Reconnecting`](Error::Reconnecting) | the send gate, while the client reconnects |
+    /// | [`Reconnecting`](Error::Reconnecting) | the send gate, when the request's session has ended |
     ///
     /// `false` for every other variant, since none of them guarantees that nothing was written.
     /// The ones an order call, or a retried one-shot request, can get:

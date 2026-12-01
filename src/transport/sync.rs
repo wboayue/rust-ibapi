@@ -559,6 +559,15 @@ impl<S: Stream> TcpMessageBus<S> {
         self.connection.write_message(message)
     }
 
+    /// `write_now` for a shared request made in `session`: one whose session
+    /// ended during the throttle is refused rather than written to the next.
+    fn write_shared(&self, session: u64, message: &[u8]) -> Result<(), Error> {
+        if session != self.session_generation() {
+            return Err(Error::Reconnecting);
+        }
+        self.write_now(message)
+    }
+
     fn reset(&self) {
         debug!("reset message bus");
         // Before failing the routes, so a subscription that reads the reset
@@ -1049,7 +1058,9 @@ impl<S: Stream> TcpMessageBus<S> {
         self.throttle(message);
         let ticket = self
             .shared_channels
-            .subscribe(message_type, account, sender.clone(), lease.downgrade(), || self.write_now(message))?;
+            .subscribe(message_type, account, sender.clone(), lease.downgrade(), || {
+                self.write_shared(session, message)
+            })?;
 
         // The lease is the drop signal's identity: `Signal::Shared` removes
         // exactly this registration.

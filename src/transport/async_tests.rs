@@ -4617,6 +4617,8 @@ async fn shared_request_from_an_ended_session_is_refused_unsent() {
         result = &mut send => panic!("the send should wait on the rate limiter, got {:?}", result.map(|_| ())),
         () = tokio::task::yield_now() => {}
     }
+    // Stands in for a reconnect that completed during the wait: connected
+    // again, in a new session.
     bus.reset_channels().await;
     let sent = send.await.map(|_| ());
 

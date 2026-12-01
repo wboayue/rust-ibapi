@@ -5553,6 +5553,23 @@ fn positions_unavailable_ends_only_pending_positions() -> Result<(), Error> {
     Ok(())
 }
 
+/// A shared request whose session ended while it waited on the rate limiter is refused with
+/// `Error::Reconnecting`: nothing is written, rather than the request going out on the next
+/// session.
+#[test]
+fn shared_request_from_an_ended_session_is_refused_unsent() {
+    const MARKER: &[u8] = b"shared-request-across-reset";
+    let (stream, bus) = make_bus();
+    let session = bus.session_generation();
+    bus.reset();
+
+    let refused = bus.write_shared(session, MARKER);
+
+    assert!(matches!(refused, Err(Error::Reconnecting)), "got {refused:?}");
+    assert!(refused.is_err_and(|e| e.is_unsent()), "a refusal before the write must read as unsent");
+    assert_eq!(count_frames(&stream.captured(), MARKER), 0);
+}
+
 // ---- cancel_order ends at the cancel's outcome ----
 
 /// Each cancel sequence TWS sends, through the production dispatcher: the
