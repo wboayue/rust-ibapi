@@ -280,7 +280,7 @@ fn rejection_ends_request_only_for_verified_codes() {
     // where one is known (10197 on market data).
     let cases = [
         case("TickTypes", rejection_ends::<TickTypes>, &[200, 354, 10168], 10197),
-        case("Bar", rejection_ends::<Bar>, &[200, 354, 420], 10197),
+        case("Bar", rejection_ends::<Bar>, &[200, 354], 10197),
         case("TickLast", rejection_ends::<TickLast>, &[200, 10189], 10197),
         case("TickBidAsk", rejection_ends::<TickBidAsk>, &[200, 10189], 10197),
         case("TickMidpoint", rejection_ends::<TickMidpoint>, &[200, 10189], 10197),
@@ -369,5 +369,23 @@ fn notice_outcome_fails_only_an_opted_in_notice_before_batch_end() {
             notice_outcome::<PositionUpdateMulti>(notice(code), batch_ended).is_err()
         };
         assert_eq!(is_error, expect_error, "{label}");
+    }
+}
+
+/// 420 skips the realtime bars cancel only with a probed text; another 420
+/// (a pacing violation, say) keeps it.
+#[test]
+fn realtime_bars_420_ends_request_only_with_probed_text() {
+    use crate::market_data::realtime::Bar;
+
+    let cases = [
+        ("Invalid Real-time Query:No market data permissions for NYSE STK", true),
+        ("Invalid Real-time Query:No historical market data for EUR/CASH@FXSUBPIP Last 0", true),
+        ("Invalid Real-time Query:Historical data request pacing violation", false),
+        ("", false),
+    ];
+    for (message, expected) in cases {
+        let notice = Notice::synthesized(420, message.to_string());
+        assert_eq!(Bar::rejection_ends_request(&notice, &DecoderContext::default()), expected, "{message:?}");
     }
 }

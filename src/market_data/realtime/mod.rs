@@ -136,6 +136,10 @@ impl Default for Bar {
     }
 }
 
+/// The 420 texts verified live to end a realtime bars request at TWS
+/// (`docs/wire-facts/protocol.md#cancel-after-a-request-bound-terminal-error`).
+const REALTIME_QUERY_ENDED_TEXTS: &[&str] = &["No market data permissions", "No historical market data"];
+
 impl StreamDecoder<Bar> for Bar {
     const RESPONSE_MESSAGE_IDS: &[IncomingMessages] = &[IncomingMessages::RealTimeBars];
 
@@ -151,12 +155,15 @@ impl StreamDecoder<Bar> for Bar {
         common::encoders::encode_cancel_realtime_bars(request_id).map(Some)
     }
 
-    /// Live: after 200, 354 or 420 TWS answers the cancel with 300 (no such request).
+    /// Live: after 200, 354 or a probed 420 TWS answers the cancel with 300 (no such request).
+    /// 420 is a family of "Invalid Real-time Query:" texts; only the probed ones skip the
+    /// cancel, and any other 420 keeps it.
     fn rejection_ends_request(notice: &Notice, _context: &DecoderContext) -> bool {
-        matches!(
-            notice.code,
-            NO_SECURITY_DEFINITION_CODE | MARKET_DATA_NOT_SUBSCRIBED_CODE | REALTIME_QUERY_INVALID_CODE
-        )
+        match notice.code {
+            NO_SECURITY_DEFINITION_CODE | MARKET_DATA_NOT_SUBSCRIBED_CODE => true,
+            REALTIME_QUERY_INVALID_CODE => REALTIME_QUERY_ENDED_TEXTS.iter().any(|text| notice.message.contains(text)),
+            _ => false,
+        }
     }
 }
 

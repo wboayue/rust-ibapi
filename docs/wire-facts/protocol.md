@@ -42,7 +42,7 @@ the cancel; types whose code is verified here now skip it, so the reply no longe
 | market_depth | 200, 354 | 310 |
 | market_depth | 10092 (no depth for the security type and exchange) | none |
 | historical_data (subscribe / fetch) | 200, 162, 10314 | 366 "No historical data query found" |
-| historical_data (subscribe_with_updates) | 162, 321 | 366 ([65 s capture](#cancel-after-a-rejected-keepuptodate-historical-request)) |
+| historical_data (subscribe_with_updates) | 200, 162, 321 | 366 ([65 s capture](#cancel-after-a-rejected-keepuptodate-historical-request)) |
 | pnl | 321 | 10185 |
 | pnl_single | 321 | 10186 |
 | scanner | 162 (disabled scan code) | 365 |
@@ -61,6 +61,9 @@ the cancel; types whose code is verified here now skip it, so the reply no longe
   bars streamed. With the delayed type, ESZ6 drew 354 instead and MSFT drew 10089 under both
   types (420 at 16:42 UTC). Market data, tick-by-tick and keep-up-to-date requests on these
   contracts drew 10089, 354, 162 or 321, never 420.
+- `subscribe_with_updates` skips the cancel after 200 and 321 only. After 162 it still sends
+  one: 162 also carries a pacing violation, whose form was not probed. Realtime bars skip it
+  after 420 only for the two probed texts above, for the same reason.
 - The reply has no recipient; the transport logs `no recipient for error` at INFO. It does not
   reach `notice_stream()`. Cost: one wasted write and one log line.
 - A cancel that draws no reply proves nothing either way, so those types keep cancelling.
@@ -132,7 +135,7 @@ requests; first run 2026-11-25 09:57-10:01 UTC off-hours, same server.*
   then nothing for 12-15 s: no ticks, no TickSnapshotEnd. A cancel afterwards drew 300 every
   time, so TWS had already ended the request.
 - The client classifies 10089 as a data advisory (`DATA_ADVISORY_CODES`), so the stream stays
-  open and its drop still sends the cancel.
+  open and its drop still sends the cancel. #1297 ends the subscription on it.
 - With market data type delayed (3) or delayed-frozen (4), the same requests drew 10167 and
   delayed ticks; frozen (2) drew 10168.
 - **Not probed:** RTH, and an account with delayed data enabled for the API.

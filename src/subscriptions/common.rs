@@ -400,7 +400,7 @@ pub(crate) trait StreamDecoder<T> {
     const END_MESSAGES: &'static [IncomingMessages] = &[];
 
     /// Whether a terminal error notice also ends the request at TWS, so drop
-    /// writes no cancel (TWS would answer it with 366). Opt in only where
+    /// writes no cancel (TWS would answer it with an error: 300, 310 or 366). Opt in only where
     /// that is wire-verified: ending the stream on our side doesn't prove TWS
     /// ended the request, and a skipped cancel then leaks it at TWS (a market
     /// data line, a scanner slot). Default: `false`, the cancel is written.

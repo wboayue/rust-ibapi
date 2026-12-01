@@ -818,10 +818,14 @@ async fn assert_rejection_ends_without_cancel<T: StreamDecoder<T> + Send + std::
 }
 
 fn rejecting_client(code: i32) -> (Arc<MessageBusStub>, Client) {
+    rejecting_client_with(code, "rejected")
+}
+
+fn rejecting_client_with(code: i32, message: &str) -> (Arc<MessageBusStub>, Client) {
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![proto_error_response(
         TEST_REQ_ID_FIRST,
         code,
-        "rejected",
+        message,
     )]));
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
     (message_bus, client)
@@ -853,7 +857,7 @@ async fn realtime_bars_rejected_with_354_skips_cancel() {
 
 #[tokio::test]
 async fn realtime_bars_rejected_with_420_skips_cancel() {
-    let (message_bus, client) = rejecting_client(420);
+    let (message_bus, client) = rejecting_client_with(420, "Invalid Real-time Query:No market data permissions for NYSE STK");
     let contract = Contract::stock("IBM").build();
     let subscription = client.realtime_bars(&contract).subscribe().await.expect("subscribe failed");
     assert_rejection_ends_without_cancel(&message_bus, subscription, 420).await;
@@ -874,6 +878,17 @@ async fn market_data_rejected_with_unverified_code_still_cancels() {
     let contract = Contract::stock("AAPL").build();
     let mut subscription = client.market_data(&contract).subscribe().await.expect("subscribe failed");
     assert!(matches!(subscription.next().await, Some(Err(Error::Notice(n))) if n.code == 10197));
+    subscription.cancel().await;
+    assert_eq!(message_bus.request_messages().len(), 2, "request, then the cancel");
+}
+
+/// A 420 with a text not probed (a pacing violation) keeps the cancel.
+#[tokio::test]
+async fn realtime_bars_rejected_with_unprobed_420_still_cancels() {
+    let (message_bus, client) = rejecting_client_with(420, "Invalid Real-time Query:Historical data request pacing violation");
+    let contract = Contract::stock("IBM").build();
+    let mut subscription = client.realtime_bars(&contract).subscribe().await.expect("subscribe failed");
+    assert!(matches!(subscription.next().await, Some(Err(Error::Notice(n))) if n.code == 420));
     subscription.cancel().await;
     assert_eq!(message_bus.request_messages().len(), 2, "request, then the cancel");
 }

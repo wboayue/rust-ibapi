@@ -738,10 +738,14 @@ fn assert_rejection_ends_without_cancel<T: StreamDecoder<T> + std::fmt::Debug>(
 }
 
 fn rejecting_client(code: i32) -> (Arc<MessageBusStub>, Client) {
+    rejecting_client_with(code, "rejected")
+}
+
+fn rejecting_client_with(code: i32, message: &str) -> (Arc<MessageBusStub>, Client) {
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![proto_error_response(
         TEST_REQ_ID_FIRST,
         code,
-        "rejected",
+        message,
     )]));
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
     (message_bus, client)
@@ -773,7 +777,7 @@ fn realtime_bars_rejected_with_354_skips_cancel() {
 
 #[test]
 fn realtime_bars_rejected_with_420_skips_cancel() {
-    let (message_bus, client) = rejecting_client(420);
+    let (message_bus, client) = rejecting_client_with(420, "Invalid Real-time Query:No market data permissions for NYSE STK");
     let contract = Contract::stock("IBM").build();
     let subscription = client.realtime_bars(&contract).subscribe().expect("subscribe failed");
     assert_rejection_ends_without_cancel(&message_bus, subscription, 420);
@@ -794,6 +798,17 @@ fn market_data_rejected_with_unverified_code_still_cancels() {
     let contract = Contract::stock("AAPL").build();
     let subscription = client.market_data(&contract).subscribe().expect("subscribe failed");
     assert!(matches!(subscription.next(), Some(Err(Error::Notice(n))) if n.code == 10197));
+    drop(subscription);
+    assert_eq!(message_bus.request_messages().len(), 2, "request, then the cancel");
+}
+
+/// A 420 with a text not probed (a pacing violation) keeps the cancel.
+#[test]
+fn realtime_bars_rejected_with_unprobed_420_still_cancels() {
+    let (message_bus, client) = rejecting_client_with(420, "Invalid Real-time Query:Historical data request pacing violation");
+    let contract = Contract::stock("IBM").build();
+    let subscription = client.realtime_bars(&contract).subscribe().expect("subscribe failed");
+    assert!(matches!(subscription.next(), Some(Err(Error::Notice(n))) if n.code == 420));
     drop(subscription);
     assert_eq!(message_bus.request_messages().len(), 2, "request, then the cancel");
 }
