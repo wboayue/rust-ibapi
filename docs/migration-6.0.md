@@ -2574,6 +2574,6 @@ sent as before, so nothing changes on the wire for a numeric id. What it does no
 
 - A number that is not a generic tick id, or not one TWS accepts for the contract, still
   compiles; TWS answers it with error 321.
-- The list can no longer carry text. `mdoff` and `292:<provider>`, which a news request puts in
-  the same field, cannot be sent through `market_data(..)`; `Client::contract_news` and
-  `Client::broad_tape_news` send them.
+
+`market_data(..)` can no longer send the news tokens `mdoff` and `292:<provider>`, which share
+the generic tick field; use `Client::contract_news` or `Client::broad_tape_news`.

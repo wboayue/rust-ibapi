@@ -214,9 +214,17 @@ impl GenericTick {
     }
 }
 
+// Keep `u16` the only integer conversion: a second one (`From<i32>`, ...) would make every
+// integer-literal call (`.generic_ticks([233, 236])`, `.add_generic_tick(258)`) ambiguous.
 impl From<u16> for GenericTick {
     fn from(id: u16) -> Self {
         Self(id)
+    }
+}
+
+impl From<&u16> for GenericTick {
+    fn from(id: &u16) -> Self {
+        Self(*id)
     }
 }
 

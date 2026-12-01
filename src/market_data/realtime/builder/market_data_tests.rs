@@ -43,6 +43,7 @@ mod sync_tests {
     fn market_data_builder_generic_ticks_accepts_constants_numbers_and_references() {
         let contract = Contract::stock("AAPL").build();
         let held = vec![GenericTick::RT_VOLUME, GenericTick::SHORTABLE];
+        let held_numbers: Vec<u16> = vec![233, 236];
         let expected = market_data_request()
             .request_id(TEST_REQ_ID_FIRST)
             .contract(&contract)
@@ -70,6 +71,14 @@ mod sync_tests {
             .generic_ticks(&held)
             .subscribe()
             .expect("subscribe with a borrowed list");
+        assert_request(&bus, 0, &expected);
+
+        let (client, bus) = create_blocking_test_client();
+        let _borrowed_numbers = client
+            .market_data(&contract)
+            .generic_ticks(&held_numbers)
+            .subscribe()
+            .expect("subscribe with a borrowed list of numbers");
         assert_request(&bus, 0, &expected);
 
         let (client, bus) = create_blocking_test_client();

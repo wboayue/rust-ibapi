@@ -535,7 +535,7 @@ async fn basic_market_data() {
 
     let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
     let contract = Contract::stock("AAPL").build();
-    let generic_ticks = &["100", "101", "104", "106"]; // Option Volume, OI, Historical Vol, Implied Vol
+    let generic_ticks = &["100", "101", "104", "106"];
 
     // Test subscription creation
     let mut subscription = client
@@ -647,21 +647,13 @@ async fn market_data_with_delta_neutral() {
         delta: 0.5,
         price: 100.0,
     });
-    let generic_ticks: Vec<&str> = vec![];
 
     // Test subscription creation
-    let result = client.market_data(&contract).generic_ticks(Vec::<GenericTick>::new()).subscribe().await;
+    let result = client.market_data(&contract).subscribe().await;
     assert!(result.is_ok(), "Failed to create market data subscription with delta neutral");
 
     assert_eq!(request_message_count(&message_bus), 1);
-    assert_request(
-        &message_bus,
-        0,
-        &market_data_request()
-            .request_id(TEST_REQ_ID_FIRST)
-            .contract(&contract)
-            .generic_ticks(&generic_ticks),
-    );
+    assert_request(&message_bus, 0, &market_data_request().request_id(TEST_REQ_ID_FIRST).contract(&contract));
 }
 
 #[tokio::test]
@@ -677,16 +669,9 @@ async fn market_data_regulatory_snapshot() {
         last_trade_date_or_contract_month: Some("202303".parse().unwrap()),
         ..Contract::default()
     };
-    let generic_ticks: Vec<&str> = vec![];
 
     // Test subscription creation
-    let result = client
-        .market_data(&contract)
-        .generic_ticks(Vec::<GenericTick>::new())
-        .snapshot()
-        .regulatory_snapshot()
-        .subscribe()
-        .await;
+    let result = client.market_data(&contract).snapshot().regulatory_snapshot().subscribe().await;
     assert!(result.is_ok(), "Failed to create regulatory snapshot market data subscription");
 
     assert_eq!(request_message_count(&message_bus), 1);
@@ -696,7 +681,6 @@ async fn market_data_regulatory_snapshot() {
         &market_data_request()
             .request_id(TEST_REQ_ID_FIRST)
             .contract(&contract)
-            .generic_ticks(&generic_ticks)
             .snapshot(true)
             .regulatory_snapshot(true),
     );

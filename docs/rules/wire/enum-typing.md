@@ -9,7 +9,7 @@ triggers:
   - adding a FromStr impl for a wire value
 symbols: [parse_required, parse_optional, FromStr, impl_wire_enum, impl_wire_code, Error::Parse, Unknown]
 related: [proto-only-decoding, fixture-builders, modernize-touched-modules]
-precedents: ["#518", "#556", "#558", "#559", "#647", "#774", "#822", "#825", "#829", "#832", "#827", "#855", "#1070", "#1071", "#1180", "#1218", "#1220", "#1222", "#1233", "#1238", "#1245", "#1253", "#1254", "#1258", "#1261", "#1302", "#1303", "#1330", "#1364", "#1375"]
+precedents: ["#518", "#556", "#558", "#559", "#647", "#774", "#822", "#825", "#829", "#832", "#827", "#855", "#1070", "#1071", "#1180", "#1218", "#1220", "#1222", "#1233", "#1238", "#1245", "#1253", "#1254", "#1258", "#1261", "#1302", "#1303", "#1330", "#1364", "#1375", "#1362"]
 ---
 
 Before typing a `String` field as an enum, **verify the wire actually carries enumerated
@@ -41,7 +41,10 @@ case-sensitive (a case variant lands in `Unknown`, never coerced). The enum stay
 the compiler points callers at the new arm; the payload variant costs `Copy` and makes `as_str`
 return `&str`. No decode-time log — callers own the signal (`docs/migration-4.0.md` §9).
 Outbound-only enums stay closed: the caller picks the value, so there is nothing unrecognized to
-keep. A one-shot field is open too: a hard error fails the call and discards the rest of the
+keep. The exception is an outbound id list IB keeps extending (generic tick ids): an open newtype
+over the number with associated constants for the known ids (`GenericTick(u16)`,
+`GenericTick::RT_VOLUME`), so a caller can send an id the crate has no constant for. TWS answers
+a wrong id with 321. A one-shot field is open too: a hard error fails the call and discards the rest of the
 frame (#1233).
 
 **Serde is the wire form, never a derive** (#1245). `impl_wire_enum!` generates `Serialize`,
@@ -196,3 +199,7 @@ Shipped-outcome ledger: `docs/migration-3.0.md` §5, §9–§12, §23, §29, §3
   re-check if a live value ever disagrees.
 - #1375 — confirms #1364 live: a hedged VOL what-if sent `delta_neutral_open_close` `O` and TWS
   echoed `O` (`docs/wire-facts/orders.md`). The field is now `DeltaNeutralHedge::open_close`.
+- #1362 — outbound exception: generic tick ids became `GenericTick(u16)` with associated
+  constants, not a closed enum, since IB adds ids and a caller must be able to send one the crate
+  lacks. Text is no longer accepted, so a misspelt name is a compile error; a wrong number still
+  draws 321.
