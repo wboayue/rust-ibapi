@@ -4600,6 +4600,32 @@ async fn positions_unavailable_ends_only_pending_positions() {
     assert_eq!(notice.code, POSITIONS_UNAVAILABLE_CODE);
 }
 
+/// A shared request whose session ended while it waited on the rate limiter is refused with
+/// `Error::Reconnecting`, as a write tried during the reset is: nothing is written, and its
+/// reply is not counted.
+#[tokio::test(start_paused = true)]
+async fn shared_request_from_an_ended_session_is_refused_unsent() {
+    const MARKER: &[u8] = b"shared-request-across-reset";
+    let (stream, bus) = make_bus();
+    // Burst of 1, then one a second: the first send spends it.
+    bus.set_rate_limiter(crate::RateLimiter::per_second(1));
+    bus.send_message(b"spends-the-burst".to_vec()).await.unwrap();
+
+    let mut send = std::pin::pin!(bus.send_shared_request(OutgoingMessages::RequestPositions, MARKER.to_vec()));
+    tokio::select! {
+        biased;
+        result = &mut send => panic!("the send should wait on the rate limiter, got {:?}", result.map(|_| ())),
+        () = tokio::task::yield_now() => {}
+    }
+    bus.reset_channels().await;
+    let sent = send.await.map(|_| ());
+
+    assert!(matches!(sent, Err(Error::Reconnecting)), "got {sent:?}");
+    assert!(sent.is_err_and(|e| e.is_unsent()), "a refusal before the write must read as unsent");
+    assert_eq!(count_frames(&stream.captured(), MARKER), 0);
+    assert_eq!(bus.shared_channels.unanswered(crate::messages::IncomingMessages::PositionEnd), 0);
+}
+
 // ---- cancel_order ends at the cancel's outcome ----
 
 /// Each cancel sequence TWS sends, through the production dispatcher: the

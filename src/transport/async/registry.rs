@@ -312,7 +312,7 @@ impl SharedChannels {
         let (receiver, mut skip) = {
             let mut replies = lock(&self.replies);
             if replies.resetting {
-                return Err(Error::ConnectionReset);
+                return Err(Error::Reconnecting);
             }
             let receiver = self
                 .channels()
