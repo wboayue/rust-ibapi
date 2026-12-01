@@ -629,8 +629,9 @@ pub struct ContractDetails {
     ///
     /// It is the increment of the market rule's first band, whatever the price: 7203 on TSEJ (rule
     /// 1460: 0.1 below 1,000 JPY, 0.5 from 1,000) reports 0.1 while trading near 2,000, and ES
-    /// options (rule 235: 0.05 below 5, up to 0.5 from 100) report 0.05. To check a price, use the band for that price in the rule
-    /// from [`market_rule_id`](Self::market_rule_id) (live: 2026-11-25, server 223;
+    /// options (rule 235: 0.05 below 5, up to 0.5 from 100) report 0.05. To check a price, use
+    /// the band for that price in the rule from [`market_rule_id`](Self::market_rule_id), scaled
+    /// by [`price_magnifier`](Self::price_magnifier) (live: 2026-11-25, server 223;
     /// `docs/wire-facts/contracts.md#market-rule-ids-align-with-valid-exchanges`).
     pub min_tick: f64,
     /// How many market-data price units make one currency unit: `100` for a contract quoted in
@@ -648,6 +649,7 @@ pub struct ContractDetails {
     /// | [`OptionComputation::option_price`] and [`OptionComputation::underlying_price`] | currency unit | `0.07875`, `4.4875` |
     /// | The underlying price passed to `calculate_option_price` | currency unit | `4.49` |
     /// | [`min_tick`](Self::min_tick) | currency unit | `0.0025` |
+    /// | `market_rule` band edges and increments | currency unit | `0.0025` |
     ///
     /// So price × multiplier / magnifier is the notional value (ZC `449` × `5000` / `100` is
     /// $22,450), even where the sub-unit is not a currency: the FTSE 100 future (`Z` on ICEEU)
