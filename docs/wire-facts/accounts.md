@@ -92,6 +92,37 @@ that kept the API socket up (#1300, #1315, #1323).*
   still mid-dump when a newer request draws the 2151, which `positions()` also ends;
   `positions_multi` (which has a request id) during an outage.
 
+### A second `reqAccountUpdates` for the subscribed account draws no reply unless unsubscribed first
+
+*Live 2026-11-25 10:20-10:28 UTC off-hours, paper TWS, server 223, single account, sync.*
+
+- `reqAccountUpdates(true, account)` gets the initial dump: 242 `AccountValue`, 12
+  `PortfolioValue`, 13 `AccountUpdateTime`, then `AccountDownloadEnd`.
+- The same request again on the same connection while the first is live, after its
+  `AccountDownloadEnd`: no frame in the next 6 s. Two written back to back (the second before
+  the first dump ends): one dump only.
+- `reqAccountUpdates(false)` then `true` back to back while subscribed: TWS sends a request-less
+  2100 "API client has been unsubscribed from account data.", then the full dump again with its
+  `AccountDownloadEnd` (same counts). Written right after the first `true`, before its dump
+  ended: two full dumps, each with its end marker.
+- `false`, a 5 s wait, then `true`: 2100, nothing during the wait, then the full dump.
+- `true` for another account code (`DU0000000`) while subscribed: no frame and no error; `true`
+  for the subscribed account after it: no frame either, so TWS still counted that account as
+  subscribed.
+- So a second `reqAccountUpdates` for the subscribed account draws no initial values unless an
+  unsubscribe goes out first. `account_updates` sends no unsubscribe, so a second caller for the
+  same account reads only the updates after its request.
+- Follow-up (*live 2026-11-26 23:59 UTC, paper TWS, server 223, single account*): the last
+  subscriber's cancel sends an explicit `subscribe=false` with the account field omitted.
+  Sending `true` then that cancel before reading produced the initial dump and
+  `AccountDownloadEnd`, followed by 2100. A replacement `true` produced a second complete dump
+  whether it was sent immediately after the cancel or after a 3 s wait. A named unsubscribe
+  (`false` with the account) also produced the first end marker before 2100 and the second dump
+  afterward.
+- **Not probed:** updates for the subscribed account after the other-account request (the
+  account has no second account to switch to, and no change happened in the window), an FA
+  account, RTH, or an unsubscribe while a dump is stalled.
+
 ### A PnL stream can start with an all-zero frame
 
 *Live 2026-11-30 (US regular hours), paper TWS, server 223; 6 internet-cut runs (see

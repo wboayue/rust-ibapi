@@ -43,6 +43,14 @@ impl Client {
     /// Requests all *current* open orders in associated accounts at the current moment.
     /// Open orders are returned once; this function does not initiate a subscription.
     ///
+    /// Overlapping requests each read their own reply. A request dropped before its
+    /// `OpenOrderEnd` arrives, abandoned mid-reply or after the caller's own timeout, stays
+    /// counted: replies carry no request id and TWS also sends `OpenOrder` frames unsolicited,
+    /// so the rest of an abandoned reply cannot be told from a later request's. A later
+    /// `all_open_orders` or [`open_orders`](Self::open_orders) call passes over the
+    /// abandoned reply before reading its own, and waits until TWS sends it.
+    /// Reconnecting resets the count.
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -69,6 +77,15 @@ impl Client {
     ///
     /// # Arguments
     /// * `auto_bind` - [`AutoBind::Yes`] assigns newly created orders an API order ID and implicitly associates them with this client; with [`AutoBind::No`] future orders are not bound.
+    ///
+    /// TWS sends nothing in reply to the request itself and the stream has no
+    /// end marker: it runs until dropped. Besides orders bound from TWS, it
+    /// yields the `OpenOrder` and `OrderStatus` frames of this client's own
+    /// orders and of any [`open_orders`](Self::open_orders) or
+    /// [`all_open_orders`](Self::all_open_orders) reply on the same
+    /// connection, but not their `OpenOrderEnd`, so those requests don't end
+    /// it. Live (2026-11-25), an order another API client placed reached it
+    /// only through such a reply.
     ///
     /// # Examples
     ///
@@ -214,6 +231,13 @@ impl Client {
     }
 
     /// Requests completed [`crate::orders::Order`]s.
+    ///
+    /// Overlapping requests each read their own reply. A request dropped before its
+    /// `CompletedOrdersEnd` arrives, abandoned mid-reply or after the caller's own timeout,
+    /// stays counted: replies carry no request id, so the rest of an abandoned reply cannot be
+    /// told from a later request's. A later `completed_orders` call passes over the abandoned
+    /// reply before reading its own, and waits until TWS sends it. Reconnecting
+    /// resets the count.
     ///
     /// A completed order's `total_quantity` is the quantity left unfilled, not the size
     /// ordered: `0` for a filled order. The size ordered is `total_quantity + filled_quantity`.
@@ -408,6 +432,14 @@ impl Client {
 
     /// Requests all open orders places by this specific API client (identified by the API client id).
     /// For client ID 0, this will bind previous manual TWS orders.
+    ///
+    /// Overlapping requests each read their own reply. A request dropped before its
+    /// `OpenOrderEnd` arrives, abandoned mid-reply or after the caller's own timeout, stays
+    /// counted: replies carry no request id and TWS also sends `OpenOrder` frames unsolicited,
+    /// so the rest of an abandoned reply cannot be told from a later request's. A later
+    /// `open_orders` or [`all_open_orders`](Self::all_open_orders) call passes over the
+    /// abandoned reply before reading its own, and waits until TWS sends it.
+    /// Reconnecting resets the count.
     ///
     /// # Examples
     ///

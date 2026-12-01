@@ -232,7 +232,10 @@ pub enum Error {
     /// Usually [`Gap::Lagged`]: the consumer fell behind its channel (async
     /// only). A reconnect ends a request's subscription with
     /// [`Error::ConnectionReset`] instead, except on `order_update_stream`,
-    /// which survives the reconnect and yields [`Gap::Reconnected`].
+    /// which survives the reconnect and yields [`Gap::Reconnected`]. An async
+    /// shared subscription also ends with [`Gap::Lagged`] when it lags while
+    /// skipping an earlier reply: the dropped frames may hold the end marker
+    /// that separates the two replies.
     #[error("stream gap: {0}")]
     Gap(Gap),
 
