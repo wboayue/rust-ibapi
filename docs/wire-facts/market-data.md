@@ -54,8 +54,8 @@ Generic ticks, option computations, tick types and historical bars. Format: [REA
 CBOT grains closed), paper TWS, server 223. Real-time data only for EUR.USD and XAUUSD; US
 stocks drew 10089 for every market data type, CME and CBOT 354 / 10167 (delayed only).*
 
-`reqMktData`, streaming and snapshot. A side with no quote arrives as a `TickPrice` with a size
-of `"0"`:
+`reqMktData`, streaming and snapshot. A side with no quote arrives as a placeholder price with
+size `"0"`, in one `TickPrice` or split across a `TickPrice` and a size tick (2026-12-01, below):
 
 | Contract                               | Data type               | Empty side (price, size) |
 | -------------------------------------- | ----------------------- | ------------------------ |

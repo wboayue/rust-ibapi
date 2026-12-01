@@ -21,7 +21,8 @@ use crate::market_data::{MarketDataType, QuoteSide};
 /// [`QuoteSide::new`]), the side's price, size and attributes are set to `None`. The check runs
 /// after every price or size tick for the side, since TWS sends the placeholder price either with
 /// its size or as a price tick followed by a separate size tick. A placeholder price whose size
-/// never arrives (seen in snapshots) stays stored, with the size `None`. Other values are stored
+/// never arrives (seen in snapshots) stays stored, with the size `None`. A size `0` stored before
+/// a size-less real negative price would clear it too (#1430). Other values are stored
 /// as TWS sends them. The [`TickPrice`](super::TickPrice) and
 /// [`TickPriceSize`](super::TickPriceSize) ticks keep the placeholder.
 ///
@@ -37,8 +38,9 @@ pub struct Quote {
     /// Lowest ask price. `None` while TWS reports no ask, except for a placeholder
     /// sent without its size (see [`Quote`]).
     pub ask: Option<f64>,
-    /// Last price. `None` while TWS reports no last price. Can come with a
-    /// [`last_size`](Self::last_size) of `0`: EUR.USD sends real last prices that way.
+    /// Last price. `None` while TWS reports no last price, except for a placeholder sent without
+    /// its size (see [`Quote`]). Can come with a [`last_size`](Self::last_size) of `0`: EUR.USD
+    /// sends real last prices that way.
     pub last: Option<f64>,
     /// Session opening price.
     pub open: Option<f64>,
@@ -53,14 +55,16 @@ pub struct Quote {
     /// Size at the ask. `None` while TWS reports no ask, or before a size arrives.
     pub ask_size: Option<f64>,
     /// Attributes of the latest bid price tick: whether it can auto-execute, is past the limit, or
-    /// is a pre-open price. `None` while TWS reports no bid.
+    /// is a pre-open price. `None` while TWS reports no bid, except for a placeholder sent without
+    /// its size (see [`Quote`]).
     ///
     /// A no-quote placeholder can carry `can_auto_execute`; clearing the side clears it too
     /// (`docs/wire-facts/market-data.md#no-quote-sides`).
     pub bid_attributes: Option<TickAttribute>,
     /// Attributes of the latest ask price tick, as for [`bid_attributes`](Self::bid_attributes).
     pub ask_attributes: Option<TickAttribute>,
-    /// Size of the last trade. `None` while TWS reports no last price.
+    /// Size of the last trade. `None` before a size arrives; an untraded option can send `0` with
+    /// no last price.
     pub last_size: Option<f64>,
     /// Session volume.
     pub volume: Option<f64>,

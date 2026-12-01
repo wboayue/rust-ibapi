@@ -327,7 +327,9 @@ fn placeholder_split_across_ticks_clears_side() {
             vec![price(TickType::DelayedBid, -1.0), size(TickType::DelayedBidSize, 0.0)],
         ),
         ("ask", vec![price(TickType::Ask, -100.0), size(TickType::AskSize, 0.0)]),
+        ("ask, size first", vec![size(TickType::AskSize, 0.0), price(TickType::Ask, -100.0)]),
         ("last", vec![price(TickType::Last, -1.0), size(TickType::LastSize, 0.0)]),
+        ("last, size first", vec![size(TickType::LastSize, 0.0), price(TickType::Last, -1.0)]),
     ];
     for (label, ticks) in cases {
         let quote = Quote::from_ticks(&ticks);
@@ -359,4 +361,21 @@ fn size_zero_on_positive_price_is_kept() {
     let quote = Quote::from_ticks(&[price_size(TickType::Bid, 5.0, 3.0), size(TickType::BidSize, 0.0)]);
 
     assert_eq!((quote.bid, quote.bid_size), (Some(5.0), Some(0.0)));
+}
+
+/// An untraded option sends `LastSize` `0` with no last price (live 2026-12-01, corn options).
+#[test]
+fn last_size_without_last_price_is_kept() {
+    let quote = Quote::from_ticks(&[size(TickType::LastSize, 0.0)]);
+
+    assert_eq!((quote.last, quote.last_size), (None, Some(0.0)));
+}
+
+/// Known limitation (#1430): a size `0` stored earlier clears a later real negative price sent
+/// without its size.
+#[test]
+fn stale_size_zero_clears_sizeless_negative_price() {
+    let quote = Quote::from_ticks(&[size(TickType::BidSize, 0.0), price(TickType::Bid, -71.0), size(TickType::BidSize, 1.0)]);
+
+    assert_eq!((quote.bid, quote.bid_size), (None, Some(1.0)));
 }
