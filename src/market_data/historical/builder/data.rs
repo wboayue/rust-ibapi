@@ -296,9 +296,11 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// or remove it with [`no_one_shot_timeout`](crate::client::blocking::ClientBuilder::no_one_shot_timeout).
     ///
     /// # Errors
-    /// - [`Error::InvalidArgument`] for a range the client rejects before sending (see [`between`](HistoricalDataBuilder::between)
-    ///   and [`ending`](HistoricalDataBuilder::ending)), or if
-    ///   [`buffer_limit`](Self::buffer_limit) is set; nothing is sent.
+    /// - [`Error::Validation`] with [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange)
+    ///   for a [`between`](HistoricalDataBuilder::between) range with `end` not after `start`, or,
+    ///   on a continuous future, `start` not before now; nothing is sent.
+    /// - [`Error::InvalidArgument`] for [`ending`](HistoricalDataBuilder::ending) on a continuous
+    ///   future, or if [`buffer_limit`](Self::buffer_limit) is set; nothing is sent.
     /// - [`Error::Notice`] when TWS rejects the request (e.g. 162, no data).
     /// - [`Error::UnexpectedEndOfStream`] if the response closes before the end
     ///   marker, so a partial download is never returned as complete.
@@ -404,8 +406,11 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// `AGGTRADES` draws 10299 then 162, which ends the request.
     ///
     /// # Errors
-    /// [`Error::InvalidArgument`], with nothing sent, for a range the client rejects before sending (see
-    /// [`between`](HistoricalDataBuilder::between) and [`ending`](HistoricalDataBuilder::ending)),
+    /// With nothing sent: [`Error::Validation`] with
+    /// [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange) for a
+    /// [`between`](HistoricalDataBuilder::between) range with `end` not after `start`, or, on a
+    /// continuous future, `start` not before now; [`Error::InvalidArgument`] for
+    /// [`ending`](HistoricalDataBuilder::ending) on a continuous future,
     /// [`WhatToShow::AdjustedLast`] with an end date, or a `buffer_limit`
     /// outside `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT).
     ///
@@ -565,9 +570,11 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// remove it with [`no_one_shot_timeout`](crate::ClientBuilder::no_one_shot_timeout).
     ///
     /// # Errors
-    /// - [`Error::InvalidArgument`] for a range the client rejects before sending (see [`between`](HistoricalDataBuilder::between)
-    ///   and [`ending`](HistoricalDataBuilder::ending)), or if
-    ///   [`buffer_limit`](Self::buffer_limit) is set; nothing is sent.
+    /// - [`Error::Validation`] with [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange)
+    ///   for a [`between`](HistoricalDataBuilder::between) range with `end` not after `start`, or,
+    ///   on a continuous future, `start` not before now; nothing is sent.
+    /// - [`Error::InvalidArgument`] for [`ending`](HistoricalDataBuilder::ending) on a continuous
+    ///   future, or if [`buffer_limit`](Self::buffer_limit) is set; nothing is sent.
     /// - [`Error::Notice`] when TWS rejects the request (e.g. 162, no data).
     /// - [`Error::UnexpectedEndOfStream`] if the response closes before the end
     ///   marker, so a partial download is never returned as complete.
@@ -677,8 +684,11 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// `AGGTRADES` draws 10299 then 162, which ends the request.
     ///
     /// # Errors
-    /// [`Error::InvalidArgument`], with nothing sent, for a range the client rejects before sending (see
-    /// [`between`](HistoricalDataBuilder::between) and [`ending`](HistoricalDataBuilder::ending)),
+    /// With nothing sent: [`Error::Validation`] with
+    /// [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange) for a
+    /// [`between`](HistoricalDataBuilder::between) range with `end` not after `start`, or, on a
+    /// continuous future, `start` not before now; [`Error::InvalidArgument`] for
+    /// [`ending`](HistoricalDataBuilder::ending) on a continuous future,
     /// [`WhatToShow::AdjustedLast`] with an end date, or a `buffer_limit`
     /// outside `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT).
     ///
