@@ -4,6 +4,7 @@ mod connection_signal;
 mod io;
 mod registry;
 mod shutdown;
+use super::route_table::Registration;
 pub(crate) use connection_signal::ConnectionSignal;
 /// The frame reader itself, for tests that drive it over an in-memory cursor
 /// rather than a socket. Production callers reach it through `AsyncIo`.

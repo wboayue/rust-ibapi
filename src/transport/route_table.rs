@@ -31,7 +31,8 @@ pub(crate) struct WriteState {
     pub(crate) superseded: bool,
 }
 
-/// A bus's route: a channel to one subscription, and its lease.
+/// A bus's registration under a key, its route: a channel to one
+/// subscription, and its lease.
 pub(crate) trait Registration: Sized {
     /// The subscription's lease: which subscription this is, and whether it lives.
     fn lease(&self) -> &LeaseRef;
@@ -47,6 +48,13 @@ pub(crate) trait Registration: Sized {
     fn fail(&self, item: RoutedItem);
     /// An unbounded route sharing this one's channel and lease.
     fn alias(&self) -> Self;
+
+    /// This route, waiting for its request to be written; see
+    /// [`RouteTable::mark_written`].
+    fn unwritten(mut self) -> Self {
+        self.write_state_mut().unwritten = true;
+        self
+    }
 }
 
 /// Routes keyed by request id, order id, or execution id. A key can hold

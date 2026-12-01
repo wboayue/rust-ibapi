@@ -61,18 +61,6 @@ impl Route {
         }
     }
 
-    /// This route, waiting for its request to be written; see
-    /// [`RouteTable::mark_written`].
-    pub(super) fn unwritten(self) -> Self {
-        Self {
-            state: WriteState {
-                unwritten: true,
-                ..self.state
-            },
-            ..self
-        }
-    }
-
     /// A bounded route's channel has one slot more than `bound.limit`, for the
     /// one terminal item (end marker, error, or overflow error) that may
     /// arrive with the cap full, so sending it never evicts a queued item.

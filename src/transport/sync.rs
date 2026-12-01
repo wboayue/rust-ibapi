@@ -1157,18 +1157,6 @@ impl Entry {
             ..Self::new(sender, lease)
         }
     }
-
-    /// This entry, waiting for its request to be written; see
-    /// [`RouteTable::mark_written`].
-    fn unwritten(self) -> Self {
-        Self {
-            state: WriteState {
-                unwritten: true,
-                ..self.state
-            },
-            ..self
-        }
-    }
 }
 
 impl Registration for Entry {

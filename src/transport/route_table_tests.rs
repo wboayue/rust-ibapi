@@ -33,9 +33,7 @@ impl Registration for TestRoute {
     }
 
     fn deliver(&self, _id: &(impl Debug + Display), item: RoutedItem) {
-        if !self.closed {
-            let _ = self.sender.send(item);
-        }
+        let _ = self.sender.send(item);
     }
 
     fn fail(&self, item: RoutedItem) {
@@ -374,16 +372,22 @@ fn recovers_from_a_poisoned_lock() {
     assert_eq!(routes.len(), 0);
 }
 
-/// A route's write state: unwritten, superseded.
-type Flags = (bool, bool);
-
-/// Each route is `(unwritten, superseded)`, oldest first.
+/// Each route's write state, oldest first.
 #[test]
 fn error_target_is_the_newest_written_route_not_superseded() {
-    const W: Flags = (false, false); // written
-    const U: Flags = (true, false); // unwritten
-    const S: Flags = (false, true); // written, superseded
-    let cases: &[(&str, &[Flags], Option<usize>)] = &[
+    const W: WriteState = WriteState {
+        unwritten: false,
+        superseded: false,
+    };
+    const U: WriteState = WriteState {
+        unwritten: true,
+        superseded: false,
+    };
+    const S: WriteState = WriteState {
+        unwritten: false,
+        superseded: true,
+    };
+    let cases: &[(&str, &[WriteState], Option<usize>)] = &[
         ("no routes", &[], None),
         ("lone written route", &[W], Some(0)),
         ("lone route still being written", &[U], Some(0)),
@@ -394,7 +398,6 @@ fn error_target_is_the_newest_written_route_not_superseded() {
         ("placement, written cancel, modify being written", &[S, W, U], Some(1)),
     ];
     for (label, routes, expected) in cases {
-        let state = |&(unwritten, superseded): &Flags| WriteState { unwritten, superseded };
-        assert_eq!(error_target(routes, state), *expected, "{label}");
+        assert_eq!(error_target(routes, |state| *state), *expected, "{label}");
     }
 }
