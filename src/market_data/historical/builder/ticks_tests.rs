@@ -312,6 +312,7 @@ mod sync_between_tests {
     use time::macros::datetime;
     use time::OffsetDateTime;
 
+    use crate::builder::ValidationError;
     use crate::common::test_utils::helpers::{
         assert_request, assert_tws_error_message, count_proto_msgs, create_blocking_test_client_with_ordered_proto_responses,
         create_blocking_test_client_with_responses_per_request, create_blocking_test_client_with_version, proto_error_response, proto_response,
@@ -713,7 +714,11 @@ mod sync_between_tests {
             .mid_point()
             .expect_err("end == start was accepted");
 
-        assert!(matches!(error.error, Error::InvalidArgument(_)), "got {:?}", error.error);
+        assert!(
+            matches!(error.error, Error::Validation(ValidationError::InvalidRange { .. })),
+            "got {:?}",
+            error.error
+        );
         assert!(error.ticks.is_empty());
         assert_eq!(error.from, None);
         assert_eq!(request_message_count(&bus), 0);
@@ -725,6 +730,7 @@ mod async_between_tests {
     use time::macros::datetime;
     use time::OffsetDateTime;
 
+    use crate::builder::ValidationError;
     use crate::common::test_utils::helpers::{
         assert_request, assert_tws_error_message, count_proto_msgs, create_test_client_with_ordered_proto_responses,
         create_test_client_with_responses_per_request, proto_error_response, proto_response, request_message_count, TEST_REQ_ID_FIRST,
@@ -1157,7 +1163,11 @@ mod async_between_tests {
             .await
             .expect_err("end == start was accepted");
 
-        assert!(matches!(error.error, Error::InvalidArgument(_)), "got {:?}", error.error);
+        assert!(
+            matches!(error.error, Error::Validation(ValidationError::InvalidRange { .. })),
+            "got {:?}",
+            error.error
+        );
         assert!(error.ticks.is_empty());
         assert_eq!(error.from, None);
         assert_eq!(request_message_count(&bus), 0);

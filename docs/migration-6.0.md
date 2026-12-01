@@ -402,10 +402,10 @@ The compiler finds every use of the three fields. It does not catch the serializ
 
 ### 18. `Error::Validation` replaces `Error::InvalidArgument` for bad input values
 
-A failure is now one of two shapes, by who can fix it:
+A failure is now one of two shapes, by what the check rejects:
 
-- **`Error::Validation(ValidationError)`**: a runtime value a caller may correct, such as a quantity, a price or strike, a date from user or file input, or a field on a caller-built `Order`. Match the variant.
-- **`Error::InvalidArgument(String)`**: a caller bug, such as a builder missing a required field (`ContractBuilder` without a symbol or option strike), a `historical_data` range the client rejects before sending, or a bad `ClientBuilder` setting. Fix the code; nothing to match. A spread without legs and conflicting `historical_data` settings no longer compile (§52), and the order builders track their required fields in their type (§51).
+- **`Error::Validation(ValidationError)`**: a data value that fails a check on its value, such as a quantity, a price or strike, a date or date range, or a field on a caller-built `Order`. Match the variant.
+- **`Error::InvalidArgument(String)`**: a wrong request shape or setting, such as a builder missing a required field (`ContractBuilder` without a symbol or option strike), `.ending()` on a continuous future, or a bad `ClientBuilder` setting. Fix the code; nothing to match. A spread without legs and conflicting `historical_data` settings no longer compile (§52), and the order builders track their required fields in their type (§51).
 
 `ValidationError` moves from `ibapi::orders::builder` to `ibapi::builder`, beside `Missing` (§11). No other path is kept:
 
@@ -1500,9 +1500,10 @@ let bars = match end {
 };
 ```
 
-The checks that depend on a runtime value still return `Error::InvalidArgument`:
-`between` with `end <= start`, `ending` on a continuous future, `between` on a continuous future
-starting at or after now, and `buffer_limit` with `fetch`.
+The checks that depend on a runtime value still fail at runtime: `ending` on a continuous future
+and `buffer_limit` with `fetch` return `Error::InvalidArgument`; `between` with `end <= start`,
+and `between` on a continuous future starting at or after now, return
+`ValidationError::InvalidRange` (§78).
 
 **`SpreadBuilder<L = Missing>`.** `build()` exists only on `SpreadBuilder<HasLegs>`, which
 `add_leg(..).done()` and every preset (`vertical`, `straddle`, `iron_condor`, ...) return.
@@ -2577,3 +2578,34 @@ sent as before, so nothing changes on the wire for a numeric id. What it does no
 
 `market_data(..)` can no longer send the news tokens `mdoff` and `292:<provider>`, which share
 the generic tick field; use `Client::contract_news` or `Client::broad_tape_news`.
+
+### 78. A reversed `between` range is `ValidationError::InvalidRange`
+
+`historical_data(..).between(start, end)` and `historical_ticks(..).between(start, end)` with
+`end <= start`, and `historical_data(..).between(start, end)` on a continuous future with `start`
+at or after now, returned `Error::InvalidArgument` with a message. They now return
+`Error::Validation(ValidationError::InvalidRange { start, end, reason })`, with the range as
+passed. A range computed at runtime, such as a backfill resuming from its last tick, can be
+matched without parsing the message.
+
+```rust,ignore
+// 5.x
+match client.historical_data(&contract, BarSize::Hour).between(start, end).fetch() {
+    Err(Error::InvalidArgument(msg)) if msg.contains("end > start") => skip(),
+    other => handle(other),
+}
+
+// 6.0
+use ibapi::builder::ValidationError;
+
+match client.historical_data(&contract, BarSize::Hour).between(start, end).fetch() {
+    Err(Error::Validation(ValidationError::InvalidRange { .. })) => skip(),
+    other => handle(other),
+}
+```
+
+For `historical_ticks`, the error is the `error` field of the `TicksBetweenError`.
+
+The compiler does not catch this: an arm matching `Error::InvalidArgument` for these checks still
+compiles and no longer matches. Search for `InvalidArgument` near `between` calls. `.ending()` on
+a continuous future and `buffer_limit` with `fetch` still return `Error::InvalidArgument`.

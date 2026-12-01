@@ -47,6 +47,14 @@ fn validation_error_display() {
             },
             "Invalid date \"20261340\": expected YYYYMMDD",
         ),
+        (
+            ValidationError::InvalidRange {
+                start: time::macros::datetime!(2026-04-15 0:00 UTC),
+                end: time::macros::datetime!(2026-04-08 0:00 UTC),
+                reason: "end must be after start",
+            },
+            "Invalid range [2026-04-15 0:00:00.0 +00:00:00, 2026-04-08 0:00:00.0 +00:00:00): end must be after start",
+        ),
     ];
     for (err, expected) in cases {
         assert_eq!(err.to_string(), expected);

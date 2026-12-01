@@ -139,7 +139,11 @@ fn end_not_after_start_is_rejected() {
     let result = TickPages::<TickLast>::new(Some(time), time, None);
 
     let Err(error) = result else { panic!("end == start was accepted") };
-    assert!(matches!(error.error, Error::InvalidArgument(_)), "got {:?}", error.error);
+    assert!(
+        matches!(error.error, Error::Validation(ValidationError::InvalidRange { start, end, .. }) if start == time && end == time),
+        "got {:?}",
+        error.error
+    );
     assert!(error.ticks.is_empty());
     assert_eq!(error.from, None);
 }

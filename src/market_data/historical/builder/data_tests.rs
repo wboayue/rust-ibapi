@@ -84,6 +84,7 @@ mod sync_tests {
     use std::time::{Duration as StdDuration, Instant};
 
     use super::historical_data_response_pair;
+    use crate::builder::ValidationError;
     use crate::client::blocking::Client;
     use crate::common::test_utils::helpers::{
         assert_request, count_proto_msgs, create_blocking_test_client_with_version, proto_error_response, request_message_count, TEST_REQ_ID_FIRST,
@@ -295,8 +296,8 @@ mod sync_tests {
             .fetch();
 
         assert!(
-            matches!(result, Err(Error::InvalidArgument(_))),
-            "expected InvalidArgument, got: {result:?}"
+            matches!(result, Err(Error::Validation(ValidationError::InvalidRange { .. }))),
+            "expected InvalidRange, got: {result:?}"
         );
     }
 

@@ -14,6 +14,8 @@
 
 use std::fmt;
 
+use time::OffsetDateTime;
+
 /// Marker for a required field a typestate builder has not been given yet.
 #[derive(Debug, Clone, Copy)]
 pub struct Missing;
@@ -94,6 +96,16 @@ pub enum ValidationError {
         /// The form or constraint expected, such as `"YYYYMMDD"`.
         expected: &'static str,
     },
+    /// A `[start, end)` range the client rejects before sending: `end` not after `start`, or a
+    /// `start` not before now where TWS only serves a range ending now (a continuous future).
+    InvalidRange {
+        /// The range's start, as passed.
+        start: OffsetDateTime,
+        /// The range's end, as passed.
+        end: OffsetDateTime,
+        /// What the range must satisfy, such as `"end must be after start"`.
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for ValidationError {
@@ -114,6 +126,7 @@ impl fmt::Display for ValidationError {
             }
             Self::InvalidField { field, value, reason } => write!(f, "Invalid {field} {value:?}: {reason}"),
             Self::InvalidDate { value, expected } => write!(f, "Invalid date {value:?}: expected {expected}"),
+            Self::InvalidRange { start, end, reason } => write!(f, "Invalid range [{start}, {end}): {reason}"),
         }
     }
 }

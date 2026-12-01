@@ -55,11 +55,10 @@ pub enum Error {
 
     /// The call itself is wrong, a caller bug no one recovers from at runtime:
     /// a builder missing a required field (`ContractBuilder` without a symbol,
-    /// `OrderBuilder::order_type(..)` without the price that type needs), a
-    /// `historical_data` range the client rejects before sending (`.between()`
-    /// with an end before the start, `.ending()` on a continuous future), a bad
-    /// `ClientBuilder` setting, `buffer_limit(0)`. Fix the code; the message says
-    /// what to change. Where a builder tracks a required field or a conflicting
+    /// `OrderBuilder::order_type(..)` without the price that type needs), a call
+    /// no value makes valid (`historical_data(..).ending()` on a continuous
+    /// future), a bad `ClientBuilder` setting, `buffer_limit(0)`. Fix the code;
+    /// the message says what to change. Where a builder tracks a required field or a conflicting
     /// call in its type (`OrderBuilder`, `Contract::spread`, `historical_data`),
     /// a missing or conflicting one is a compile error instead.
     ///
@@ -69,7 +68,8 @@ pub enum Error {
 
     /// A runtime value was rejected before anything was sent: data a caller may
     /// correct, such as a quantity or price, a strike, a date parsed from user or
-    /// file input, or a field on a caller-built `Order` / `OrderCancel`
+    /// file input, a date range (`between` with an end not after its start), or a
+    /// field on a caller-built `Order` / `OrderCancel`
     /// (`ext_operator`). Returned by the order builders' `submit`, by `place_order`,
     /// `submit_order`, `cancel_order_with` and `global_cancel_with`, by option
     /// `build()` and `ContractBuilder::build()` for a bad strike or expiry, and by
@@ -509,7 +509,7 @@ impl Error {
     ///
     /// | Variant | Raised by |
     /// |---|---|
-    /// | [`Validation`](Error::Validation) | a value check: an order builder's inputs, an `ext_operator` TWS would reject |
+    /// | [`Validation`](Error::Validation) | a value check: an order builder's inputs, an `ext_operator` TWS would reject, a reversed date range |
     /// | [`InvalidArgument`](Error::InvalidArgument) | a caller-bug check before the write |
     /// | [`OrderIdInRequestRange`](Error::OrderIdInRequestRange) | an order id at or above the request-id range |
     /// | [`ServerVersion`](Error::ServerVersion) | an order field the connected server does not support |

@@ -370,7 +370,9 @@ async fn main() {
 ///
 /// Its terminals page backward and return the ticks in `[start, end)`, or the latest ones
 /// before `end` under a [`limit`](Self::limit), oldest first. A `start` not before `end` fails
-/// with [`Error::InvalidArgument`] and nothing is sent.
+/// with [`Error::Validation`] holding
+/// [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange), and nothing
+/// is sent.
 ///
 /// A terminal returns [`TicksBetween`] once paging stops, and [`TicksBetweenError`] when a
 /// request fails. `?` converts the error into [`Error`], dropping the ticks it holds.

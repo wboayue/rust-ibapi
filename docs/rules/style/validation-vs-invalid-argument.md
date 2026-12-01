@@ -1,6 +1,6 @@
 ---
 id: validation-vs-invalid-argument
-title: Bad values are Validation, caller bugs are InvalidArgument
+title: Bad data values are Validation, wrong request shape or settings are InvalidArgument
 cluster: style
 status: active
 triggers:
@@ -9,16 +9,28 @@ triggers:
   - about to write Error::InvalidArgument(format!(..))
 symbols: [Error::Validation, Error::InvalidArgument, ValidationError, ibapi::builder]
 related: [builder-enum-coverage, param-budget]
-precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379"]
+precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1360"]
 ---
 
-Ask who fixes it. A runtime value a caller may correct (a quantity, price or strike, a date from
-user or file input, a field on a caller-built `Order`) fails with a typed
-`ibapi::builder::ValidationError` variant: returned bare from a constructor or `FromStr`
-(`Result<Self, ValidationError>`), wrapped as `Error::Validation` by anything returning
-`ibapi::Error`. A caller bug no one recovers from at runtime (a builder missing a required field,
-a `historical_data` range the client rejects before sending, bad client config, `buffer_limit(0)`) is
-`Error::InvalidArgument(String)`.
+Classify by what the check rejects, not by where the value probably came from or who is likely
+to fix it:
+
+- **A data value fails a check on its value.** Data is what the request is about: a quantity,
+  price or strike, an expiry, a date or a date range (`between` with `end <= start`), a symbol,
+  an id, a field of a caller-built `Order` or `Contract`, text parsed into a request parameter.
+  That is a typed `ibapi::builder::ValidationError` variant: returned bare from a
+  constructor or `FromStr` (`Result<Self, ValidationError>`), wrapped as `Error::Validation` by
+  anything returning `ibapi::Error`.
+- **The request's shape or the client's configuration is wrong**: a missing or conflicting call
+  the type can't track, a call that no value makes valid for this request (`.ending()` on a
+  continuous future, `AdjustedLast` with an end date), or a tuning knob (`buffer_limit(0)`,
+  a `ClientBuilder` setting). A setting is not data even when it is a number: it tunes how the
+  client fetches or buffers, not what it asks TWS for. That is `Error::InvalidArgument(String)`.
+
+A date range is data even when code computes it, as a quantity is. If a check still fits both,
+it is `Validation`: a variant costs a caller who doesn't match it nothing, and a message string
+costs a caller who does match it a text parser.
+
 Add a `ValidationError` variant rather than formatting a value into a string. When the invalid
 state is a missing or conflicting call, prefer typestate (`ibapi::builder::Missing`) to either
 error; a defaulted parameter (`= Missing`) keeps callers that don't name the type compiling.
@@ -40,8 +52,13 @@ Before #1249 the split was by module, not by meaning: order builders returned `V
 everything else `InvalidArgument`. So one call could fail both ways. `place_order` returned
 `Validation` for a bad quantity built through `OrderBuilder` but `InvalidArgument` for a bad
 `ext_operator`. A caller re-prompting for a mistyped expiry had to match on message text. A
-value that came from a user or a file needs a variant to match on, while a caller bug only needs
-a message that says what to change, because no one catches it.
+data value needs a variant to match on, because it can come from a user, a file or an earlier
+response, and the caller re-prompts, skips or clamps it. A wrong request shape or setting only
+needs a message that says what to change, because no value fixes it and no one catches it.
+
+Until #1360 the directive asked "who fixes it", and the node listed a date from user input on the
+`Validation` side and a `historical_data` range on the `InvalidArgument` side, both of which
+describe `between(start, end)`. Asking what the check rejects gives one answer for it.
 
 `ValidationError` lives in `ibapi::builder`, not `orders::builder`, because it is the payload of
 the crate-wide `Error::Validation` and contracts use it too. A constructor that returns
@@ -99,3 +116,11 @@ fields still pays for typestate only in the setters that change the state.
   most guesses drew 200. `IndexBuilder<E = Missing>` holds the exchange in its parameter and
   gets `build()` only after `on_exchange`; with nothing left to check, `build()` returns
   `Contract`, not a `Result`.
+- #1360 — counter-example to the #1249, #1333 and #1374 calls on date ranges: `between` with
+  `end <= start` (`historical_data` and `historical_ticks`) and a continuous-future `between`
+  starting at or after now moved from `InvalidArgument` to `ValidationError::InvalidRange
+  { start, end, reason }`. A backfill resuming from its last tick computes the range at runtime
+  and could tell a bad one from any other `InvalidArgument` only by its text. The directive
+  dropped "who fixes it", which put this check on both sides, for "what the check rejects".
+  `.ending()` on a continuous future and `buffer_limit` stayed `InvalidArgument`: no end date
+  makes the first valid, and the second is a tuning knob.
