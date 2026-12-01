@@ -43,14 +43,14 @@ fn tick_midpoint_default_is_zero_at_epoch() {
 }
 
 #[test]
-fn quote_side_needs_positive_size() {
+fn quote_side_rejects_placeholder() {
     let cases = [
         ("quote", 1.09, 2e6, Some(QuoteSide { price: 1.09, size: 2e6 })),
         ("negative combo price", -71.0, 1.0, Some(QuoteSide { price: -71.0, size: 1.0 })),
         ("market data placeholder", -1.0, 0.0, None),
         ("magnified placeholder", -100.0, 0.0, None),
         ("historical tick placeholder", 0.0, 0.0, None),
-        ("real price, zero size", 5.0, 0.0, None),
+        ("last price, zero size", 1.0906, 0.0, Some(QuoteSide { price: 1.0906, size: 0.0 })),
     ];
     for (label, price, size, expected) in cases {
         assert_eq!(QuoteSide::new(price, size), expected, "{label}");

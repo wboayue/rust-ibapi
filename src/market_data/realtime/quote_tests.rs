@@ -8,6 +8,7 @@ fn price_size(price_tick_type: TickType, price: f64, size: f64) -> TickTypes {
         TickType::DelayedBid => TickType::DelayedBidSize,
         TickType::DelayedAsk => TickType::DelayedAskSize,
         TickType::Last => TickType::LastSize,
+        TickType::DelayedLast => TickType::DelayedLastSize,
         other => panic!("no size tick for {other:?}"),
     };
     TickTypes::PriceSize(TickPriceSize {
@@ -105,7 +106,6 @@ fn one_tick_fills_one_field() {
         quote,
         Quote {
             bid: Some(1.5),
-            bid_attributes: Some(TickAttribute::default()),
             ..Quote::default()
         }
     );
@@ -180,72 +180,66 @@ fn from_ticks_matches_sequential_apply() {
     assert_eq!(Quote::from_ticks(ticks.iter()), applied);
 }
 
-/// Live-observed empty sides (`docs/wire-facts/market-data.md#no-quote-sides`): the raw fields keep
-/// what TWS sent, the side accessors report no quote.
+/// Live-observed empty sides (`docs/wire-facts/market-data.md#no-quote-sides`) read `None`.
 #[test]
-fn empty_sides_have_no_side() {
+fn empty_sides_read_none() {
     let cases = [
-        ("option, delayed", TickType::DelayedBid, -1.0),
-        ("magnifier 100", TickType::DelayedBid, -100.0),
-        ("combo", TickType::Bid, 0.0),
+        ("option bid, delayed", TickType::DelayedBid, -1.0),
+        ("magnifier 100 bid", TickType::DelayedBid, -100.0),
+        ("combo bid", TickType::Bid, 0.0),
+        ("option ask, delayed", TickType::DelayedAsk, -1.0),
+        ("combo ask", TickType::Ask, 0.0),
+        ("option last, delayed", TickType::DelayedLast, -1.0),
+        ("magnifier 100 last", TickType::Last, -100.0),
     ];
     for (label, tick_type, placeholder) in cases {
         let quote = Quote::from_ticks(&[price_size(tick_type, placeholder, 0.0)]);
-        assert_eq!((quote.bid, quote.bid_size), (None, None), "{label}");
-        assert_eq!(quote.bid_side(), None, "{label}");
+        let sides = [(quote.bid, quote.bid_size), (quote.ask, quote.ask_size), (quote.last, quote.last_size)];
+        assert_eq!(sides, [(None, None); 3], "{label}");
     }
 }
 
-/// A side that loses its quote reads `None` in its fields, not the placeholder; the other
-/// side and `last`, which EUR.USD sends with size `0`, keep what TWS sent.
+/// A side that loses its quote reads `None`, not the placeholder; the other sides keep what TWS
+/// sent.
 #[test]
 fn no_quote_tick_clears_only_its_side() {
     let quote = Quote::from_ticks(&[
         price_size(TickType::Bid, 5.0, 3.0),
         price_size(TickType::Ask, 5.5, 4.0),
-        price_size(TickType::Last, 1.0906, 0.0),
+        price_size(TickType::Last, 5.2, 1.0),
         price_size(TickType::Bid, -1.0, 0.0),
     ]);
 
     assert_eq!((quote.bid, quote.bid_size), (None, None));
     assert_eq!((quote.ask, quote.ask_size), (Some(5.5), Some(4.0)));
-    assert_eq!((quote.last, quote.last_size), (Some(1.0906), Some(0.0)));
+    assert_eq!((quote.last, quote.last_size), (Some(5.2), Some(1.0)));
 }
 
-/// Only a placeholder price (`0` or below) with size `0` clears a side. A price above `0` with
-/// size `0`, never seen on the wire, is stored as sent; the side accessor still reports no quote.
+/// Only a price of `0` or below with size `0` is a placeholder. A real negative combo quote has a
+/// size, and EUR.USD sends real last prices with size `0`.
 #[test]
-fn positive_price_with_size_zero_is_kept() {
-    let quote = Quote::from_ticks(&[price_size(TickType::Bid, 1.0906, 0.0)]);
-
-    assert_eq!((quote.bid, quote.bid_size), (Some(1.0906), Some(0.0)));
-    assert_eq!(quote.bid_side(), None);
-}
-
-#[test]
-fn sides_need_price_and_positive_size() {
+fn real_quotes_are_kept() {
     let cases = [
-        (
-            "calendar spread",
-            vec![price_size(TickType::DelayedBid, -71.0, 1.0)],
-            Some(QuoteSide { price: -71.0, size: 1.0 }),
-        ),
-        ("price without size", vec![price(TickType::Bid, 5.0)], None),
-        ("size without price", vec![size(TickType::BidSize, 5.0)], None),
-        (
-            "size drops to zero",
-            vec![price_size(TickType::Bid, 5.0, 3.0), size(TickType::BidSize, 0.0)],
-            None,
-        ),
-        (
-            "side returns",
-            vec![price_size(TickType::Bid, -1.0, 0.0), price_size(TickType::Bid, 5.0, 3.0)],
-            Some(QuoteSide { price: 5.0, size: 3.0 }),
-        ),
+        ("calendar spread bid", TickType::DelayedBid, -71.0, 1.0),
+        ("EUR.USD last", TickType::Last, 1.0906, 0.0),
+        ("positive bid, size 0", TickType::Bid, 1.0906, 0.0),
     ];
-    for (label, ticks, expected) in cases {
-        assert_eq!(Quote::from_ticks(&ticks).bid_side(), expected, "{label}");
+    for (label, tick_type, price, size) in cases {
+        let quote = Quote::from_ticks(&[price_size(tick_type, price, size)]);
+        let side = match tick_type {
+            TickType::Last => (quote.last, quote.last_size),
+            _ => (quote.bid, quote.bid_size),
+        };
+        assert_eq!(side, (Some(price), Some(size)), "{label}");
     }
+}
+
+/// A side that returns after a placeholder reads the new quote.
+#[test]
+fn side_returns_after_placeholder() {
+    let quote = Quote::from_ticks(&[price_size(TickType::Bid, -1.0, 0.0), price_size(TickType::Bid, 5.0, 3.0)]);
+
+    assert_eq!((quote.bid, quote.bid_size), (Some(5.0), Some(3.0)));
 }
 
 /// A far out-of-the-money option on delayed-frozen data: an offer and no bid.
@@ -257,44 +251,6 @@ fn one_sided_quote() {
         price_size(TickType::DelayedAsk, 0.01, 5.0),
     ]);
 
-    assert_eq!((quote.bid_side(), quote.ask_side()), (None, Some(QuoteSide { price: 0.01, size: 5.0 })));
-}
-
-#[test]
-fn price_ticks_keep_attributes_per_side() {
-    let attributes = |pre_open| TickAttribute {
-        can_auto_execute: true,
-        past_limit: false,
-        pre_open,
-    };
-    let tick = |tick_type, pre_open| {
-        TickTypes::Price(TickPrice {
-            tick_type,
-            price: 1.0,
-            attributes: attributes(pre_open),
-        })
-    };
-    let ask_from_price_size = TickTypes::PriceSize(TickPriceSize {
-        price_tick_type: TickType::DelayedAsk,
-        price: 1.0,
-        attributes: attributes(true),
-        size_tick_type: TickType::DelayedAskSize,
-        size: 1.0,
-    });
-
-    let quote = Quote::from_ticks(&[
-        tick(TickType::Bid, true),
-        ask_from_price_size,
-        tick(TickType::Last, false),
-        tick(TickType::High, false),
-    ]);
-
-    assert_eq!(
-        (quote.bid_attributes, quote.ask_attributes),
-        (Some(attributes(true)), Some(attributes(true)))
-    );
-    assert_eq!(
-        Quote::from_ticks(&[tick(TickType::Bid, true), tick(TickType::Bid, false)]).bid_attributes,
-        Some(attributes(false))
-    );
+    assert_eq!((quote.bid, quote.bid_size), (None, None));
+    assert_eq!((quote.ask, quote.ask_size), (Some(0.01), Some(5.0)));
 }

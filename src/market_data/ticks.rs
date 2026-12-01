@@ -156,23 +156,24 @@ impl Default for TickMidpoint {
 pub struct QuoteSide {
     /// Price, as TWS sends it. Can be negative: a combo's bid or ask often is.
     pub price: f64,
-    /// Size available at [`price`](Self::price). Positive in a side from [`new`](Self::new).
+    /// Size available at [`price`](Self::price).
     pub size: f64,
 }
 
 impl QuoteSide {
     /// The side TWS reports as `price` and `size`, or `None` when it reports no quote.
     ///
-    /// TWS has no quote on a side when its size is zero. It sends such a side with a placeholder
-    /// price that varies by contract and source:
+    /// TWS sends a side with no quote as size `0` with a placeholder price of `0` or below, which
+    /// varies by contract and source:
     ///
     /// - `-1` on market data for options and indices, streaming and snapshot.
     /// - `-1` times the price magnifier on a magnified contract (`-100` for a CBOT corn option).
     /// - `0` on market data for combos, and on historical bid/ask ticks.
     ///
-    /// The placeholder always comes with size `0`, so the size decides. A negative price with a
-    /// positive size is a real quote: a calendar spread's bid can be `-71`
-    /// (`docs/wire-facts/market-data.md#no-quote-sides`).
+    /// Neither value alone decides. A negative price with a positive size is a real quote (a
+    /// calendar spread's bid can be `-71`), and EUR.USD sends real last prices with size `0`
+    /// (`docs/wire-facts/market-data.md#no-quote-sides`). [`Quote`](crate::market_data::realtime::Quote)
+    /// applies the same rule to its bid, ask and last.
     ///
     /// # Examples
     ///
@@ -183,7 +184,8 @@ impl QuoteSide {
     /// assert_eq!(QuoteSide::new(-71.0, 1.0), Some(QuoteSide { price: -71.0, size: 1.0 }));
     /// ```
     pub fn new(price: f64, size: f64) -> Option<Self> {
-        (size > 0.0).then_some(Self { price, size })
+        let no_quote = size == 0.0 && price <= 0.0;
+        (!no_quote).then_some(Self { price, size })
     }
 }
 

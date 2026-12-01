@@ -83,8 +83,9 @@ of `"0"`:
 - Real-time EUR.USD (IDEALPRO) for 10 minutes (*live 2026-11-26 16:28-16:38 UTC, US
   Thanksgiving holiday, paper TWS, server 223*): 427 bid and ask `TickPrice` ticks and 1157
   `BidSize` / `AskSize` ticks, none with size `0` and none with a price of `0` or below.
-- Settles that every placeholder price came with size `0`, and every real quote, negative ones
-  included, with a positive size. A positive price with size `0` on a bid or ask was never seen.
+- In these captures, every placeholder price came with size `0`, and every real quote, negative
+  ones included, with a positive size. A positive price with size `0` on a bid or ask was never
+  seen.
 - **Not probed:** `pre_open` during a real-time pre-open or halt (no such data on this account;
   delayed ticks carry no attributes); empty sides in tick-by-tick bid/ask or last (no real-time
   data on an illiquid contract); real-time equity and option quotes in US hours (this account has
