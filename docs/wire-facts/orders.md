@@ -251,6 +251,8 @@ fills, all read in `executions`, 13 with executions on `place_order` and `order_
 
 - Present in every state: PreSubmitted, Submitted, Cancelled carry `filled="0"`; Filled
   carries `remaining="0"`. TWS does not drop zero decimal strings, so both decode as required.
+- Exception: a filled cash-quantity order reports `Filled` with `remaining` above 0; see
+  [cash quantity](#cash-quantity).
 
 ### Completed order `totalQuantity` is the unfilled quantity
 
@@ -2145,6 +2147,63 @@ permission, so an order that passes every other check is rejected for that.*
   10 USD BUY, whose quantity became 0.00017006).
 - **Not probed:** fills and the 5-minute cancel of a `Minutes` order (needs crypto permission);
   ZEROHASH; other crypto symbols; GTD and OPG.
+
+### Cash quantity
+
+*Live 2026-11-23 23:18-23:20 UTC (US stocks closed, EUR.USD trading) and 2026-11-24 16:28-16:31
+UTC (US regular hours), paper TWS, server 223; EUR.USD on IDEALPRO; #1273.*
+
+- **EUR.USD**: `cash_qty` 1000 with quantity 0 was accepted on MKT BUY, MKT SELL, LMT BUY (0.9)
+  and LMT SELL (1.5). TWS echoed a quantity estimate of 1100.39 and sent 399 "Order Message: SELL
+  1,000 USD EUR.USD Forex Warning: ... below the EUR 20000 IdealPro minimum ..." for the BUY, which
+  states the order as its USD leg.
+- **`Filled` with `remaining` above 0**: the two market orders filled 916.88 and 917.09 EUR. The
+  first reported OrderStatus `Filled` with `filled` 916.88 and `remaining` 183.51, measured
+  against the echoed estimate. This is the exception to
+  [`filled` / `remaining` always sent](#orderstatus-filled--remaining-always-sent), where `Filled`
+  carries `remaining` 0.
+- **Full sequence, US hours** (EUR.USD MKT BUY, `cash_qty` 1000): 399 (the USD leg warning,
+  twice), OpenOrder `PreSubmitted` with quantity 1093.82; OrderStatus `PreSubmitted` with `filled`
+  911.41 and `remaining` 182.41 before any execution; the ExecutionData (911.41 EUR at 1.0972);
+  `Submitted`; `PendingCancel`; `Filled` with `filled` 911.41 and `remaining` 182.41; OpenOrder
+  with the 2 USD commission; the report. TWS cancels the rest of the estimate, and `Filled` keeps
+  the cancelled remainder in `remaining`.
+- The 911.41 EUR could not be sold by quantity: a new order for a fractional EUR quantity (0.21)
+  without `cash_qty` drew 10318 "This order doesn't support fractional quantity trading". A SELL
+  with `cash_qty` 1000 sold 911.57, and a BUY with `cash_qty` 0.18 bought 0.16 (`remaining` 0.04
+  after `Filled`). A cash quantity that is not a multiple of 0.01 draws 10317 (see
+  [order rejections](#order-rejections-outside-the-200-399-band)).
+- **Other security types**: AAPL on every order type and side tried, and an AAPL option and ESZ6
+  on LMT BUY, drew 10244 and were not created; see
+  [order rejections](#order-rejections-outside-the-200-399-band). For BTC on PAXOS a market BUY
+  passes the 10244 check (then 201 for its time in force or the missing crypto permission) and
+  the other orders tried do not; see
+  [crypto orders on PAXOS](#crypto-orders-on-paxos-time-in-force-and-cash-quantity).
+- **Not probed:** an account with fractional-share or crypto trading permission; other currency
+  pairs; other order types on EUR.USD.
+
+### `why_held` values
+
+*Live 2026-11-23 23:13-23:21 UTC (US stocks closed, EUR.USD trading), paper TWS, server 223;
+#1273. Values seen elsewhere in this file are linked.*
+
+| `why_held`         | When                                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------------------- |
+| `trigger`          | a simulated EUR.USD TRAIL or TRAIL LIMIT, `PreSubmitted` until cancelled                          |
+| `child`            | a child order waiting on its parent ([linked orders](#linked-orders-a-repeated-id-and-order-id-0), [delta-neutral hedge](#vol-order-with-a-delta-neutral-hedge-order-type)) |
+| `child,trigger`    | a child STP waiting on its parent ([linked orders](#linked-orders-a-repeated-id-and-order-id-0))  |
+| empty              | the cancel's `Cancelled` status of the trailing stop; an order TWS held for a locate               |
+
+- The value is a comma-joined list (`child,trigger`), not a single token.
+- IB documents `locate` for a short sale waiting for shares; it was not seen. An order TWS held
+  for a locate drew notice 404 "Order held while securities are located." and went `Submitted`
+  with an empty `why_held` (see [short sales](#short-sales-locate-hold-and-not-available-for-short-sale)).
+  Watch for 404, not `why_held`.
+- Short sales of 1 share (LMT 9999, outside RTH, no position) of BYND, GME, CVNA, SPCE, UPST and
+  LCID went `PreSubmitted` or `Submitted` with an empty `why_held` and no `Inactive` status. During
+  RTH, BYND and SPCE (`Shortable` 2) were rejected with 201, so off-hours TWS had not yet run the
+  short-sale check; this run says nothing about `locate`.
+- **Not probed:** a `locate` value on any account; live accounts.
 
 ### OCA groups
 

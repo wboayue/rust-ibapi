@@ -453,7 +453,11 @@ pub struct Order {
     /// paper). See
     /// `docs/wire-facts/orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels`.
     pub ext_operator: String,
-    /// The native cash quantity.
+    /// The order's size in the quote currency (USD for EUR.USD) instead of
+    /// [`total_quantity`](Self::total_quantity), which may then be `0`. TWS echoes its estimate of
+    /// the quantity, and a filled order reports `Filled` with the unfilled rest of that estimate in
+    /// `remaining`. EUR.USD accepted it; AAPL stock, an AAPL option and ES drew error 10244, and
+    /// for BTC only a market buy passed that check (live: 2026-11-23 and 2026-11-24, paper). See `docs/wire-facts/orders.md#cash-quantity`.
     pub cash_qty: Option<f64>,
     /// Identifies a person as the responsible party for investment decisions within the firm. Orders covered by MiFID 2 (Markets in Financial Instruments Directive 2) must include either Mifid2DecisionMaker or Mifid2DecisionAlgo field (but not both). Requires TWS 969+.
     pub mifid2_decision_maker: String,
@@ -1735,7 +1739,9 @@ pub struct OrderStatus {
     pub status: OrderStatusKind,
     /// Number of filled positions.
     pub filled: f64,
-    /// The remnant positions.
+    /// The remnant positions. `0` once `Filled`, except for a cash-quantity order: TWS sizes it
+    /// by an estimate, cancels the unfilled rest, and `Filled` keeps that rest here (live:
+    /// 2026-11-24, paper EUR.USD; see `docs/wire-facts/orders.md#cash-quantity`).
     pub remaining: f64,
     /// Average filling price. `None` when IBKR did not send a value (UNSET_DOUBLE on text protocol; missing optional field on protobuf).
     pub average_fill_price: Option<f64>,
@@ -1747,7 +1753,11 @@ pub struct OrderStatus {
     pub last_fill_price: Option<f64>,
     /// API client which submitted the order.
     pub client_id: i32,
-    /// This field is used to identify an order held when TWS is trying to locate shares for a short sell. The value used to indicate this is 'locate'.
+    /// Why TWS holds the order, or empty; a comma-joined list such as `child,trigger`. Seen:
+    /// `trigger` on a simulated trailing stop (`PreSubmitted`) and `child` on a child waiting on
+    /// its parent. IB documents `locate` for a short sale waiting for shares, but an order TWS held
+    /// for a locate drew notice 404 and kept `why_held` empty; watch for the 404 (live:
+    /// 2026-11-23 and 2026-11-30, paper; see `docs/wire-facts/orders.md#why_held-values`).
     pub why_held: String,
     /// If an order has been capped, this indicates the current capped price. Requires TWS 967+ and API v973.04+. Python API specifically requires API v973.06+. `None` when IBKR did not send a value.
     pub market_cap_price: Option<f64>,
