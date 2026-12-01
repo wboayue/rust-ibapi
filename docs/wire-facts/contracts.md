@@ -515,6 +515,9 @@ the same answer on both routes):
   contract.
 - `Contract::futures("HSI").on_exchange("HKFE")` and `Contract::stock("700").on_exchange("SEHK")`
   keep the builders' USD and draw 200; adding `in_currency("HKD")` resolves them.
+- `Currency::default()` stays `USD`. #1292 made it empty and was reverted: an empty default
+  breaks the common literal, a US stock on `SMART`, at runtime where the compiler can't flag it,
+  to fix non-USD single-listing contracts that the caller can fix by setting the currency.
 - **Not probed:** RTH, bonds, warrants, combos (BAG), `Contract::news`, and placing a real order.
 
 ### Index exchanges that resolve
