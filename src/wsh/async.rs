@@ -12,6 +12,9 @@ use super::{encoders, AutoFill, WshEventData, WshMetadata};
 impl Client {
     /// Fetch Wall Street Horizon metadata table with retry semantics.
     ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
+    ///
     /// # Examples
     ///
     /// ```no_run

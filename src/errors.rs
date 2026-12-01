@@ -178,9 +178,12 @@ pub enum Error {
     /// request at TWS, which may still be running; see
     /// `Subscription::cancel_and_drain`.
     ///
-    /// Also returned by one-shot requests answered without a request id
-    /// (`server_time`, `managed_accounts`, `request_fa`, ...) when TWS sends
-    /// no answer within 30 seconds.
+    /// Also returned by one-shot requests when TWS sends no answer in time:
+    /// within 30 minutes for historical downloads (`historical_data(..).fetch()`,
+    /// `head_timestamp`, `histogram_data`, ...), within 30 seconds for the rest,
+    /// or within `ClientBuilder::one_shot_timeout` when set.
+    /// `ClientBuilder::no_one_shot_timeout` removes the bound for requests
+    /// answered on their own request id; the 30 seconds on the rest stay.
     #[error("timed out before the request ended")]
     Timeout,
 

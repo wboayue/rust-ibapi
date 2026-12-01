@@ -15,6 +15,7 @@ use time_tz::Tz;
 use crate::accounts::common::split_account_list;
 use crate::client::builders::client_builder::sync_impl::ClientBuilder;
 use crate::client::builders::client_builder::ClientConfig;
+use crate::common::request_helpers::{OneShotKind, OneShotTimeout};
 use crate::connection::{sync::Connection, ConnectionMetadata};
 use crate::errors::Error;
 use crate::messages::OutgoingMessages;
@@ -40,8 +41,8 @@ pub struct Client {
 
     client_id: i32,                   // ID of client.
     id_manager: Arc<ClientIdManager>, // Manages request and order ID generation
-    /// `ClientBuilder::one_shot_timeout`; `None` leaves request-id one-shots unbounded.
-    one_shot_timeout: Option<Duration>,
+    /// `ClientBuilder::one_shot_timeout` / `no_one_shot_timeout`.
+    one_shot_timeout: OneShotTimeout,
 }
 
 impl Client {
@@ -134,7 +135,7 @@ impl Client {
             message_bus,
             client_id: connection_metadata.client_id,
             id_manager: Arc::new(ClientIdManager::new(connection_metadata.next_order_id)?),
-            one_shot_timeout: None,
+            one_shot_timeout: OneShotTimeout::Unset,
         };
 
         Ok(client)
@@ -160,15 +161,16 @@ impl Client {
         self.id_manager.next_order_id().value()
     }
 
-    /// How long a one-shot request waits for TWS's answer, if the caller bounded it.
-    pub(crate) fn one_shot_timeout(&self) -> Option<Duration> {
-        self.one_shot_timeout
+    /// How long a request-id one-shot of `kind` waits for TWS's answer; `None`
+    /// waits without a limit. Read through `request_helpers::one_shot_deadline`.
+    pub(crate) fn one_shot_bound(&self, kind: OneShotKind) -> Option<Duration> {
+        self.one_shot_timeout.request_id(kind)
     }
 
-    /// How long a one-shot request waits for TWS's answer: the caller's bound, or
-    /// [`ONE_SHOT_TIMEOUT`](crate::common::request_helpers::ONE_SHOT_TIMEOUT).
+    /// How long a shared one-shot (answered without a request id) waits for
+    /// TWS's answer. Never unbounded: a TWS error can't end the wait.
     pub(crate) fn one_shot_wait(&self) -> Duration {
-        self.one_shot_timeout.unwrap_or(crate::common::request_helpers::ONE_SHOT_TIMEOUT)
+        self.one_shot_timeout.shared()
     }
 
     /// Allocates a request ID for a request this crate sends.
@@ -479,7 +481,7 @@ impl Client {
             message_bus,
             client_id: 100,
             id_manager: Arc::new(ClientIdManager::new(crate::common::test_utils::helpers::TEST_ORDER_ID_SEED).expect("sub-floor test seed")),
-            one_shot_timeout: None,
+            one_shot_timeout: OneShotTimeout::Unset,
         }
     }
 
@@ -491,8 +493,15 @@ impl Client {
 
     /// [`stubbed`](Self::stubbed) with `ClientBuilder::one_shot_timeout` set.
     #[cfg(test)]
-    pub(crate) fn with_one_shot_timeout(mut self, timeout: Duration) -> Client {
-        self.one_shot_timeout = Some(timeout);
+    pub(crate) fn with_one_shot_timeout(mut self, timeout: std::time::Duration) -> Client {
+        self.one_shot_timeout = OneShotTimeout::Fixed(timeout);
+        self
+    }
+
+    /// [`stubbed`](Self::stubbed) with `ClientBuilder::no_one_shot_timeout` set.
+    #[cfg(test)]
+    pub(crate) fn without_one_shot_timeout(mut self) -> Client {
+        self.one_shot_timeout = OneShotTimeout::Unbounded;
         self
     }
 

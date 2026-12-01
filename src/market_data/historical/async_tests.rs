@@ -1417,3 +1417,53 @@ async fn historical_ticks_dropped_future_cancels() {
     assert!(elapsed.is_err(), "the stub never answers");
     assert_eq!(tick_requests_and_cancels(&bus).await, (1, 1));
 }
+
+/// With nothing configured, each historical download waits
+/// `DOWNLOAD_ONE_SHOT_TIMEOUT`, not the 30 s lookup bound: pins the
+/// `OneShotKind` each call site passes.
+mod download_default_bound {
+    use super::*;
+    use crate::common::request_helpers::DOWNLOAD_ONE_SHOT_TIMEOUT;
+    use std::future::Future;
+    use tokio::time::Instant;
+
+    async fn assert_times_out_at_download_bound<T: std::fmt::Debug>(call: impl Future<Output = Result<T, Error>>) {
+        let start = Instant::now();
+        let result = call.await;
+        assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+        assert_eq!(start.elapsed(), DOWNLOAD_ONE_SHOT_TIMEOUT);
+    }
+
+    fn silent_client() -> Client {
+        let bus = Arc::new(MessageBusStub::default().keeping_channels_open());
+        Client::stubbed(bus, server_versions::PROTOBUF_REST_MESSAGES_3)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn historical_data_fetch() {
+        let client = silent_client();
+        let contract = test_contract();
+        assert_times_out_at_download_bound(client.historical_data(&contract, BarSize::Hour).duration(Duration::days(1)).fetch()).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn head_timestamp() {
+        let client = silent_client();
+        let contract = test_contract();
+        assert_times_out_at_download_bound(client.head_timestamp(&contract, WhatToShow::Trades, TradingHours::Regular)).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn historical_ticks_last() {
+        let client = silent_client();
+        let contract = test_contract();
+        assert_times_out_at_download_bound(
+            client
+                .historical_ticks(&contract)
+                .ending(datetime!(2023-04-01 16:00 UTC))
+                .count(10)
+                .last(),
+        )
+        .await;
+    }
+}

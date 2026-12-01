@@ -9,9 +9,9 @@ triggers:
   - wondering whether a one-shot should retry
   - adding a decode_*_proto sibling for a one-shot response
   - adding a one-shot whose request TWS can cancel
-symbols: [expect_proto, ProtoPayload, one_shot_shared, one_shot_shared_matching, ONE_SHOT_TIMEOUT, one_shot_deadline, check_deadline, next_frame, one_shot_by_request_id, one_shot_cancelling, CancellableOneShot, fold_one_shot, empty_on_end_of_stream, expect_type, retry_on_connection_reset]
+symbols: [expect_proto, ProtoPayload, one_shot_shared, one_shot_shared_matching, ONE_SHOT_TIMEOUT, DOWNLOAD_ONE_SHOT_TIMEOUT, OneShotKind, OneShotTimeout, one_shot_deadline, one_shot_bound, one_shot_wait, check_deadline, next_frame, one_shot_by_request_id, one_shot_cancelling, CancellableOneShot, fold_one_shot, empty_on_end_of_stream, expect_type, retry_on_connection_reset]
 related: [proto-only-decoding, proto-aware-accessors, fixture-builders]
-precedents: ["#736", "#738", "#740", "#741", "#745", "#749", "#1107", "#1352", "#1317"]
+precedents: ["#736", "#738", "#740", "#741", "#745", "#749", "#1107", "#1352", "#1317", "#1378"]
 ---
 
 A one-shot request reads one frame off a **shared** channel, so it must check that the frame is
@@ -48,12 +48,18 @@ gated above the floor checks inline first, as `config` does with
 **No helper takes an `on_none`**: a closed stream is `Error::UnexpectedEndOfStream`. Where "TWS
 sent nothing" is a legitimate empty answer, chain `.or_else(empty_on_end_of_stream)`.
 
-**Deadlines.** A shared one-shot waits at most `ONE_SHOT_TIMEOUT`, then fails with
+**Deadlines.** A shared one-shot waits at most `ONE_SHOT_TIMEOUT` (30 s), then fails with
 `Error::Timeout` (the frame carries no request id, so nothing else ends the wait). A request-id
-one-shot waits without a limit. `ClientBuilder::one_shot_timeout` replaces both bounds. The
-deadline is taken once, outside `retry_on_connection_reset`, so it bounds the whole call; each
-attempt calls `check_deadline` before sending, so a reconnect that outlasts it sends nothing. A
-helper that reads more than once (historical-data bars, then its window) takes the deadline from
+one-shot's default bound follows its `OneShotKind`: a `Lookup` waits `ONE_SHOT_TIMEOUT` too, a
+`Download` (a historical query) `DOWNLOAD_ONE_SHOT_TIMEOUT` (30 minutes); a TWS
+error on its id ends either sooner. `one_shot_by_request_id` is a lookup, `one_shot_cancelling`
+takes `K::KIND`, and a helper reading several frames names its kind to `one_shot_deadline`.
+`ClientBuilder::one_shot_timeout` replaces every bound; `no_one_shot_timeout` removes the
+request-id bounds only. The client exposes only the resolved bounds, `one_shot_bound(kind)` and
+`one_shot_wait()`, so no call site can resolve the setting its own way. The deadline is taken
+once, outside `retry_on_connection_reset`, so it bounds the whole call; each attempt calls
+`check_deadline` before sending, so a reconnect that outlasts it sends nothing. A helper that
+reads more than once (historical-data bars, then its window) takes the deadline from
 `one_shot_deadline` and passes it to every `next_frame`.
 
 **Concurrent callers.** Every live subscription of a type receives every frame of that type, so a
@@ -114,3 +120,6 @@ axes and callers only care about one, the other axis gets chosen for them.
   `ConnectionReset`.
 - #1317 — `historical_ticks` became a one-shot read frame by frame through `next_frame` until
   `is_done`; `TickSubscription` and its driver were removed.
+- #1378 — request-id one-shots got a default bound by kind, 30 s for a lookup and 30 minutes for
+  a historical download, and `ClientBuilder::no_one_shot_timeout` to remove it; a request TWS
+  neither answered nor rejected used to wait forever unless `one_shot_timeout` was set.

@@ -2468,3 +2468,57 @@ The compiler catches a call that uses the result as a `Contract` (E0308 or E0609
 
 `Contract::option` with a `&str`, `String` or `&String` symbol compiles unchanged; it now also
 takes a `Symbol`.
+
+### 75. Request-id one-shots time out by default: 30 s for a lookup, 30 minutes for a download
+
+A one-shot request answered on its own request id now fails with `Error::Timeout` when the
+client sets no `ClientBuilder::one_shot_timeout`. In 5.x it waited without a limit, so a request
+TWS neither answered nor rejected never returned, and on the blocking client held its thread.
+The default bound depends on what the request asks for, on both clients:
+
+- **30 minutes**, historical downloads, which can take minutes: `historical_data(..).fetch()`, the `historical_ticks(..)` terminals (each page of
+  `between` / `latest`), `head_timestamp`, `histogram_data`, `historical_schedules(..).fetch()`
+  and `historical_news(..).page()`.
+- **30 seconds**, lookups: `calculate_option_price`, `calculate_implied_volatility`,
+  `matching_symbols`, `smart_components`, `soft_dollar_tiers`, `user_info`, `replace_fa`,
+  `config`, `UpdateConfigBuilder::submit`, `display_groups`, `news_article`, `wsh_metadata` and
+  `wsh_event_data_by_contract(..).fetch()`.
+
+The 30-minute bound clears the slowest download probed (341 s); the 30-second lookup bound is a
+choice, as the lookups weren't timed live. `one_shot_timeout` sets one bound for every kind, so
+raising it for a long download also lengthens every lookup's wait.
+
+The one-shots answered without a request id (`server_time`, `managed_accounts`, ...) keep their
+30-second bound. `contract_details` is not a one-shot of this kind and still waits without a
+limit (#1318).
+
+The clock works as an explicit `one_shot_timeout` did in 5.x: it starts with the call, runs
+across a reconnect and its resends, and a request TWS can cancel is cancelled when it runs out.
+The new `ClientBuilder::no_one_shot_timeout()` restores the 5.x wait; between it and
+`one_shot_timeout`, the last call applies.
+
+```rust,ignore
+use std::time::Duration;
+
+// 5.x: no setting; request-id one-shots wait without a limit, the rest 30 s
+let client = Client::builder().address("127.0.0.1:4002").client_id(100).connect()?;
+
+// 6.0: the same call bounds downloads at 30 minutes, every other one-shot at 30 s
+let client = Client::builder().address("127.0.0.1:4002").client_id(100).connect()?;
+
+// 6.0: the 5.x behavior
+let client = Client::builder().address("127.0.0.1:4002").client_id(100).no_one_shot_timeout().connect()?;
+
+// 5.x and 6.0: one bound for every one-shot, unchanged
+let client = Client::builder().address("127.0.0.1:4002").client_id(100).one_shot_timeout(Duration::from_secs(120)).connect()?;
+```
+
+The compiler catches none of this: no signature changes. A lookup unanswered after 30 s, or a
+download after 30 minutes, now returns `Error::Timeout`. Live, the slowest download measured was
+341 s, two months of 30-second bars on a continuous future, about a fifth of its default; a year
+of 1-minute bars on a continuous future drew no bars and no error in an hour
+([wire facts](wire-facts/market-data.md#large-historical-bar-requests-stock-in-seconds-a-continuous-future-year-unanswered-in-an-hour)).
+A request TWS neither answers nor rejects, like that one, is what the bound ends. For a download
+you expect to run longer, raise the bound with `one_shot_timeout`, which applies to every
+one-shot, or remove it with `no_one_shot_timeout`. Code that already sets `one_shot_timeout`
+sees no change.

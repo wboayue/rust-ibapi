@@ -106,6 +106,9 @@ impl Client {
     /// against TWS limits should count each reconnect (see the notice stream) as
     /// a possible extra request.
     ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -186,6 +189,9 @@ impl Client {
     /// # Arguments
     /// * `bbo_exchange` - The BBO exchange token (e.g. `"a6"`).
     ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -217,6 +223,9 @@ impl Client {
     /// * `volatility` - Hypothetical annualized volatility as a fraction (`0.2` = 20%).
     /// * `underlying_price` - Hypothetical option's underlying price.
     ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -246,6 +255,9 @@ impl Client {
     /// * `contract`   - The [Contract] object representing the option for which the calculation is being requested.
     /// * `option_price` - Hypothetical option price.
     /// * `underlying_price` - Hypothetical option's underlying price.
+    ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
     ///
     /// # Examples
     ///

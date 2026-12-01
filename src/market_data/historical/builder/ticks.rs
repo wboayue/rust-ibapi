@@ -47,13 +47,13 @@ mod tests;
 /// - [`Error::UnexpectedTickKind`] if TWS answers with ticks of another kind,
 ///   as it does when the contract has none of the requested kind.
 /// - [`Error::Timeout`] if the reply isn't complete within the client's
-///   `one_shot_timeout`.
+///   one-shot bound (`ClientBuilder::one_shot_timeout`).
 /// - [`Error::ConnectionReset`] or [`Error::Reconnecting`] if the connection
 ///   is still down after the request is resent.
 /// - [`Error::Gap`] (async only) if the client fell behind and lost a frame of
 ///   the reply.
 ///
-/// Without a `one_shot_timeout`, a terminal waits without a time limit. Any
+/// After `no_one_shot_timeout`, a terminal waits without a time limit. Any
 /// error before the reply is complete cancels the request at TWS.
 #[must_use = "HistoricalTicksBuilder does nothing until you anchor it with .starting()/.ending() (or page with .between()/.latest()) and call a terminal"]
 pub struct HistoricalTicksBuilder<'a, C, A = Missing> {
@@ -118,8 +118,9 @@ impl<'a, C> HistoricalTicksBuilder<'a, C> {
     ///   (at over 1000 ticks a second, one per second of range), and TWS may slow its answers
     ///   or reject one for pacing; resume from `from` as above.
     /// - Each request is resent after a connection reset. It fails with [`Error::Timeout`] when
-    ///   TWS has not finished its answer within the client's `one_shot_timeout`, and is then
-    ///   cancelled at TWS; without a `one_shot_timeout`, it waits without a limit.
+    ///   TWS has not finished its answer within the client's one-shot bound
+    ///   (`ClientBuilder::one_shot_timeout`), and is then cancelled at TWS; after
+    ///   `no_one_shot_timeout`, it waits without a limit.
     /// - [`limit`](HistoricalTicksBetweenBuilder::limit) keeps only the latest ticks;
     ///   [`latest`](Self::latest) pages with no start.
     /// - The range is complete: `between` takes no anchor or count.

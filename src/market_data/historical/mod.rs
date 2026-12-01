@@ -24,7 +24,7 @@ use time::{Date, OffsetDateTime};
 
 use crate::builder::ValidationError;
 use crate::common::error_helpers;
-use crate::common::request_helpers::CancellableOneShot;
+use crate::common::request_helpers::{CancellableOneShot, OneShotKind};
 use crate::messages::{
     IncomingMessages, Notice, ResponseMessage, NO_SECURITY_DEFINITION_CODE, REQUEST_VALIDATION_CODE, WHAT_TO_SHOW_SUBSTITUTED_CODE,
 };
@@ -701,6 +701,7 @@ pub(crate) enum HeadTimestampRequest {}
 impl CancellableOneShot for HeadTimestampRequest {
     type Proto = crate::proto::HeadTimestamp;
     type Output = OffsetDateTime;
+    const KIND: OneShotKind = OneShotKind::Download;
 
     fn decode(payload: Self::Proto) -> Result<OffsetDateTime, Error> {
         common::decoders::decode_head_timestamp_proto(payload)
@@ -717,6 +718,7 @@ pub(crate) enum HistogramRequest {}
 impl CancellableOneShot for HistogramRequest {
     type Proto = crate::proto::HistogramData;
     type Output = Vec<HistogramEntry>;
+    const KIND: OneShotKind = OneShotKind::Download;
 
     fn decode(payload: Self::Proto) -> Result<Vec<HistogramEntry>, Error> {
         common::decoders::decode_histogram_data_proto(payload)
@@ -734,6 +736,7 @@ pub(crate) enum ScheduleRequest {}
 impl CancellableOneShot for ScheduleRequest {
     type Proto = crate::proto::HistoricalSchedule;
     type Output = Schedule;
+    const KIND: OneShotKind = OneShotKind::Download;
 
     fn decode(payload: Self::Proto) -> Result<Schedule, Error> {
         common::decoders::decode_historical_schedule_proto(payload)

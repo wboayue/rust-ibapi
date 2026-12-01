@@ -288,6 +288,13 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     ///
     /// Succeeds only after TWS sends its end marker; an empty result with the marker is valid.
     ///
+    /// A large download can take minutes, and one request TWS did not serve went unanswered, with
+    /// no error, for an hour, so the call ends with [`Error::Timeout`] at the bound (live:
+    /// 2026-11-29, one paper probe;
+    /// `docs/wire-facts/market-data.md#large-historical-bar-requests-stock-in-seconds-a-continuous-future-year-unanswered-in-an-hour`).
+    /// Raise the bound with [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout)
+    /// or remove it with [`no_one_shot_timeout`](crate::client::blocking::ClientBuilder::no_one_shot_timeout).
+    ///
     /// # Errors
     /// - [`Error::InvalidArgument`] for a range the client rejects before sending (see [`between`](HistoricalDataBuilder::between)
     ///   and [`ending`](HistoricalDataBuilder::ending)), or if
@@ -296,8 +303,8 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// - [`Error::UnexpectedEndOfStream`] if the response closes before the end
     ///   marker, so a partial download is never returned as complete.
     /// - [`Error::UnexpectedResponse`] if the bars and the end marker arrive out of order.
-    /// - [`Error::Timeout`] if the end marker hasn't arrived within the client's
-    ///   [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
+    /// - [`Error::Timeout`] if the end marker hasn't arrived within the client's one-shot bound;
+    ///   see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
     ///
     /// After error 10299 TWS goes on with the series the error names, and this returns that
     /// series' bars with nothing in the returned [`HistoricalData`] to show the substitution (the
@@ -306,15 +313,16 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// [`WhatToShow::AggTrades`] for crypto and [`WhatToShow::Trades`] otherwise to get the
     /// series you name.
     ///
-    /// Without a `one_shot_timeout`, waits without a time limit. Any error
-    /// before the end marker cancels the request at TWS.
+    /// After [`no_one_shot_timeout`](crate::client::blocking::ClientBuilder::no_one_shot_timeout),
+    /// waits without a time limit. Any error before the end marker cancels the request at TWS.
     ///
     /// During an internet outage (after a 1100), TWS holds the request instead of refusing it,
     /// for as long as the outage lasts (up to 1288.7 s in the probes). It releases it at the
     /// 1102, or, if the 1102 lists the contract's HMDS farm as not connected, once that farm
     /// reports OK. In one probe the internet returned with no 1102 and no held request was ever
-    /// answered (up to 1609.6 s), so without a `one_shot_timeout` the call can wait forever; one
-    /// shorter than the hold ends it with [`Error::Timeout`] (live: 2026-11-30, TWS 223;
+    /// answered (up to 1609.6 s), so the call waits out its one-shot bound, or forever after
+    /// `no_one_shot_timeout`; a bound shorter than the hold ends it with [`Error::Timeout`]
+    /// (live: 2026-11-30, TWS 223;
     /// `docs/wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held`).
     ///
     /// # Examples
@@ -549,6 +557,13 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     ///
     /// Succeeds only after TWS sends its end marker; an empty result with the marker is valid.
     ///
+    /// A large download can take minutes, and one request TWS did not serve went unanswered, with
+    /// no error, for an hour, so the call ends with [`Error::Timeout`] at the bound (live:
+    /// 2026-11-29, one paper probe;
+    /// `docs/wire-facts/market-data.md#large-historical-bar-requests-stock-in-seconds-a-continuous-future-year-unanswered-in-an-hour`).
+    /// Raise the bound with [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout) or
+    /// remove it with [`no_one_shot_timeout`](crate::ClientBuilder::no_one_shot_timeout).
+    ///
     /// # Errors
     /// - [`Error::InvalidArgument`] for a range the client rejects before sending (see [`between`](HistoricalDataBuilder::between)
     ///   and [`ending`](HistoricalDataBuilder::ending)), or if
@@ -557,8 +572,8 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// - [`Error::UnexpectedEndOfStream`] if the response closes before the end
     ///   marker, so a partial download is never returned as complete.
     /// - [`Error::UnexpectedResponse`] if the bars and the end marker arrive out of order.
-    /// - [`Error::Timeout`] if the end marker hasn't arrived within the client's
-    ///   [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
+    /// - [`Error::Timeout`] if the end marker hasn't arrived within the client's one-shot bound;
+    ///   see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
     ///
     /// After error 10299 TWS goes on with the series the error names, and this returns that
     /// series' bars with nothing in the returned [`HistoricalData`] to show the substitution (the
@@ -567,16 +582,17 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// [`WhatToShow::AggTrades`] for crypto and [`WhatToShow::Trades`] otherwise to get the
     /// series you name.
     ///
-    /// Without a `one_shot_timeout`, waits without a time limit; to bound one
-    /// call, wrap the future in `tokio::time::timeout`. Dropping it, or any
-    /// error, before the end marker cancels the request at TWS.
+    /// After [`no_one_shot_timeout`](crate::ClientBuilder::no_one_shot_timeout), waits without
+    /// a time limit; to bound one call, wrap the future in `tokio::time::timeout`. Dropping it,
+    /// or any error, before the end marker cancels the request at TWS.
     ///
     /// During an internet outage (after a 1100), TWS holds the request instead of refusing it,
     /// for as long as the outage lasts (up to 1288.7 s in the probes). It releases it at the
     /// 1102, or, if the 1102 lists the contract's HMDS farm as not connected, once that farm
     /// reports OK. In one probe the internet returned with no 1102 and no held request was ever
-    /// answered (up to 1609.6 s), so without a `one_shot_timeout` the call can wait forever; one
-    /// shorter than the hold ends it with [`Error::Timeout`] (live: 2026-11-30, TWS 223;
+    /// answered (up to 1609.6 s), so the call waits out its one-shot bound, or forever after
+    /// `no_one_shot_timeout`; a bound shorter than the hold ends it with [`Error::Timeout`]
+    /// (live: 2026-11-30, TWS 223;
     /// `docs/wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held`).
     ///
     /// # Examples

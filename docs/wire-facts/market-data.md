@@ -244,14 +244,41 @@ hours, TRADES.*
   ([one-second bars](#one-second-bars-reach-back-at-most-2000-s)).
 - Longer durations are accepted but slow. 1 M of 30-second bars took 74 s (55433 bars), 1 M of
   1-minute bars 73 s (27720), 1 Y of hourly bars 41 s (5896), 5 Y of hourly bars 122 s
-  (16063). 2 M of 30-second bars and 1 Y of 1-minute bars did not finish within 90 s.
+  (16063). 2 M of 30-second bars and 1 Y of 1-minute bars did not finish within 90 s; a later
+  run took 341 s for the first and drew nothing in an hour for the second
+  ([large requests](#large-historical-bar-requests-stock-in-seconds-a-continuous-future-year-unanswered-in-an-hour)).
 - History is shallower than asked: 5 Y of hourly bars starts 2023-09-27, and 20 Y of daily bars
   returns 1391 bars from 2021-06-07.
 - Settles that schedule's `ending()` needs the same up-front rejection as bars and ticks'
   does not, and that `between` on a continuous future pays for `now - start` in wall-clock
   time rather than drawing an error.
-- **Not probed:** whether the 90 s timeouts end in data or an error; bid/ask and midpoint
-  ticks; daily bars over 5 Y or less.
+- **Not probed:** bid/ask and midpoint ticks; daily bars over 5 Y or less.
+
+### Large historical-bar requests: stock in seconds, a continuous-future year unanswered in an hour
+
+*Live 2026-11-29 Sun 08:02-09:10 ET (off-hours: US equities and CME closed), paper Gateway,
+server 226. TRADES, no end date, one request at a time with 15 s gaps, client
+`one_shot_timeout` 3600 s.*
+
+- AAPL `STK` SMART, 1-minute bars: 1 M regular hours took 4.9 s (8010 bars). 1 Y regular hours
+  took 15.0 s (97350), and 1 Y with extended hours 32.1 s (240360). 2 M of 30-second bars,
+  regular hours, took 3.4 s (33180).
+- ES `CONTFUT`, extended hours: 2 M of 30-second bars took 340.7 s (120510 bars, from
+  2026-09-28 22:00 UTC). 1 Y of 1-minute bars returned nothing in 3600 s; the call ended with
+  the client's `Error::Timeout`, not with a TWS error.
+- No request drew a pacing violation (162) or a duration or bar-size error. Most likely TWS
+  answers a request it does not finish with silence rather than an error, so only a client-side
+  bound ends it.
+- The same request varies between runs: AAPL 1 M of 1-minute bars, regular hours, took 9.5 s on
+  2026-11-16 ([answer times](#historical-bar-and-histogram-answer-times)) and 4.9 s here. Most
+  likely this reflects Gateway or data-farm state as well as size.
+- Settles that a large download can take minutes (the slowest answer measured is 341 s), and
+  that a request TWS does not serve can get no answer for an hour, so a time bound is what ends
+  `historical_data(..).fetch()` for it.
+- **Not probed:** whether ES 1 Y of 1-minute bars ever finishes, or how long past 3600 s; the
+  341 s without the cancelled 1 Y request just before it (the cancel sent on timeout was not
+  checked on the wire); ES regular hours; other contracts and bar types; the same requests during
+  market hours or on TWS.
 
 ### Continuous future 1-second bars: the 2000 S limit counts from now
 
@@ -268,6 +295,43 @@ hours, TRADES.*
   `now - start`: a 1-second `between` on a continuous future must start no more than about
   2000 s before now, however short the range.
 - **Not probed:** ranges starting between 2000 and 2500 s back; other bar sizes.
+
+### Historical bar and histogram answer times
+
+*Live 2026-11-16 Mon, after the US close (bars 18:05-18:10 ET; histograms 19:52-23:23 ET), paper
+Gateway, server 226, client ids 731 (bars) and 732 (histograms). Times are from the call to its
+return, as `historical_data(..).fetch()` and `histogram_data` measured them.*
+
+- Bars, one request at a time, no end date (each one `HistoricalData` frame and one
+  `HistoricalDataEnd`):
+
+  | Request | Bars | Time |
+  |---|---|---|
+  | AAPL 1 min, 1 W, TRADES, extended | 4672 | 151.3 s |
+  | EUR.USD 1 min, 1 M, MIDPOINT | 29979 | 61.0 s |
+  | ES front month 1 min, 1 M, TRADES, extended | 28980 | 60.8 s |
+  | AAPL 1 min, 1 M, TRADES, regular | 8190 | 9.5 s |
+  | AAPL 1 min, 1 M, TRADES, extended | 20033 | 9.5 s |
+  | AAPL 1 day, 20 Y, TRADES | 5026 | 1.7 s |
+  | AAPL 5 secs, 14400 S, TRADES, regular | 2880 | 1.0 s |
+  | AAPL 1 secs, 1800 S, TRADES, regular | 1800 | 0.8 s |
+
+- The time does not follow the bar count: the slowest request returned 4672 bars, and 8190 and
+  20033 bars took about 9.5 s each.
+- Histograms, AAPL, regular hours: a `reqHistogramData` with time period "1 year" answered with
+  11742 entries after 94.8 s; "3 months" took 26 s, and the public `histogram_data(..,
+  BarSize::Week)` 1.7 s. Earlier the same evening, with the Gateway reporting `euhmds` inactive and
+  a 1100/1102 connectivity drop, "1 week", "3 days", "2 weeks" and "1 day" drew no answer and no
+  error within 170 s (and "1 year" none within 45 s on a later run); "1 week" and "1 day" had been
+  answered the day before.
+- Settles that answer time is not set by size alone: a week of AAPL 1-minute extended-hours
+  bars took 151 s here and a year of them 32 s on 2026-11-29. The slowest answer measured since
+  is 341 s
+  ([large requests](#large-historical-bar-requests-stock-in-seconds-a-continuous-future-year-unanswered-in-an-hour)).
+- **Not probed:** whether the unanswered histogram requests would ever have been answered;
+  requests run concurrently or queued behind others; answer times during market hours; TWS
+  rather than the Gateway; the continuous-future requests that did not finish within 90 s
+  ([above](#continuous-future-schedule-rejects-an-end-date-ticks-accept-one-bar-depth-and-cost)).
 
 ### Historical tick pages: whole seconds, but one tick of a quote page's earliest second
 
