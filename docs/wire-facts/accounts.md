@@ -60,8 +60,9 @@ Positions, PnL and account updates by model. End-marker behavior for account str
 
 ### A positions request during an internet outage gets 2151, then nothing
 
-*Live 2026-11-25 and 2026-11-26 around 12:00 UTC (off-hours, US pre-market), paper TWS, server
-223; internet outages of 15 s to 20 min that kept the API socket up (#1300, #1315, #1323).*
+*Live 2026-11-25 around 12:00 UTC (US pre-market) and 2026-11-26 around 12:00 UTC (US
+Thanksgiving holiday, FX open), paper TWS, server 223; internet outages of 15 s to 20 min
+that kept the API socket up (#1300, #1315, #1323).*
 
 - `reqPositions` sent after the 1100 drew one 2151 with request id -1, then no `Position` and no
   `PositionEnd`. Nothing more came in 323 s, 1554 s and 348 s, and none came after the restore:
@@ -77,10 +78,81 @@ Positions, PnL and account updates by model. End-marker behavior for account str
 - `positions()` ends a subscription that is still waiting for its `PositionEnd` on a 2151, with
   `Err(Error::Notice)`. A subscription that already has its `PositionEnd` yields the 2151 as a
   `Notice` and stays open (`PositionUpdate::notice_fails_initial_batch`).
+- *Live 2026-11-30 (US regular hours), paper TWS, server 223; internet cuts of 19.1 s to 1503.1
+  s, runs B to F of [Internet cut](protocol.md#internet-cut-restore-notices-and-which-streams-resume).*
+  Each positions request sent during the 1100 drew a 2151 after 30.1 to 31.0 s with no
+  `Position`: 52 of 52 (C 1, D 6, E 25, F 20), one request per minute. A request sent as the
+  internet returned, before the farms' OKs, ended with all 16 position rows and `PositionEnd`
+  instead, after 16.1 s (C) and 21.5 s (D).
+- On those runs a request opened before the cut resumed with its 4 open positions (5 in C) and
+  no `PositionEnd`, 3.1 s (B), 7.1 s (C, D), and 30.2 s (F) before the 1102.
+- A request sent after the 1102 completed with all 16 rows and `PositionEnd` in 0.0 to 0.3 s on
+  clients whose earlier requests had drawn 2151 (C, D, F).
 - **Not probed:** two positions requests pending at once (one 2151 or one each), including one
-  still mid-dump when a newer request draws the 2151, which `positions()` also ends; whether a
-  request sent after the 1102 completes on a client whose earlier request got 2151;
+  still mid-dump when a newer request draws the 2151, which `positions()` also ends;
   `positions_multi` (which has a request id) during an outage.
+
+### A second `reqAccountUpdates` for the subscribed account draws no reply unless unsubscribed first
+
+*Live 2026-11-25 10:20-10:28 UTC off-hours, paper TWS, server 223, single account, sync.*
+
+- `reqAccountUpdates(true, account)` gets the initial dump: 242 `AccountValue`, 12
+  `PortfolioValue`, 13 `AccountUpdateTime`, then `AccountDownloadEnd`.
+- The same request again on the same connection while the first is live, after its
+  `AccountDownloadEnd`: no frame in the next 6 s. Two written back to back (the second before
+  the first dump ends): one dump only.
+- `reqAccountUpdates(false)` then `true` back to back while subscribed: TWS sends a request-less
+  2100 "API client has been unsubscribed from account data.", then the full dump again with its
+  `AccountDownloadEnd` (same counts). Written right after the first `true`, before its dump
+  ended: two full dumps, each with its end marker.
+- `false`, a 5 s wait, then `true`: 2100, nothing during the wait, then the full dump.
+- `true` for another account code (`DU0000000`) while subscribed: no frame and no error; `true`
+  for the subscribed account after it: no frame either, so TWS still counted that account as
+  subscribed.
+- So a second `reqAccountUpdates` for the subscribed account draws no initial values unless an
+  unsubscribe goes out first. `account_updates` sends no unsubscribe, so a second caller for the
+  same account reads only the updates after its request.
+- Follow-up (*live 2026-11-26 23:59 UTC, paper TWS, server 223, single account*): the last
+  subscriber's cancel sends an explicit `subscribe=false` with the account field omitted.
+  Sending `true` then that cancel before reading produced the initial dump and
+  `AccountDownloadEnd`, followed by 2100. A replacement `true` produced a second complete dump
+  whether it was sent immediately after the cancel or after a 3 s wait. A named unsubscribe
+  (`false` with the account) also produced the first end marker before 2100 and the second dump
+  afterward.
+- **Not probed:** updates for the subscribed account after the other-account request (the
+  account has no second account to switch to, and no change happened in the window), an FA
+  account, RTH, or an unsubscribe while a dump is stalled.
+
+### A PnL stream can start with an all-zero frame
+
+*Live 2026-11-30 (US regular hours), paper TWS, server 223; 6 internet-cut runs (see
+[Internet cut](protocol.md#internet-cut-restore-notices-and-which-streams-resume)); #1300.*
+
+- The first frame of a `pnl` stream carried `daily 0.0, unrealized 0.0, realized 0.0` in three
+  situations. The frames after it carried real values wherever the stream stayed open:
+  - **New request at connect**: 2 of 18 streams (6 runs, 3 PnL streams each).
+  - **Old request after the outage**: 2 of 8 streams that resumed (B, C, D, F, two streams
+    each), the first frame after the silence, at N+17.0 s in C and N+34.8 s in F.
+  - **New request after the cut**: after a cancel and a farm notice, 5 of 15 answered requests:
+    B 2 of 3, C 2 of 2, F 1 of 5, D 0 of 2, A 0 of 3.
+- During the cut a `pnl` stream was silent for 21.0 s (B), 140.0 s (C), 388.0 s (D), and 1190.0 s
+  (F, after one frame 50 s into the cut), then resumed with the first item N+2.4, +17.0, +23.9,
+  and +34.8 s after the internet returned. N is the return of the internet.
+- Earlier runs (*live 2026-11-25, US pre-market, and 2026-11-26, US Thanksgiving holiday with FX
+  open; paper TWS, server 223; Wi-Fi off for 15 s, 2 min, 6 min and 20 min, router uplink unplugged
+  for 2 min; #1315*): PnL resumed on the same subscription with no action, and pushed twice during
+  the 6-minute outage. At restore one client's stream carried one value far off (unrealized -63,090
+  between values near -86,000); a `reqPnL` sent at restore first answered all zeros.
+- 2026-11-26: at the restore every PnL stream, old or new, carried one item with all values zero,
+  then normal values within 1 s (2 of 2 runs). The 2026-11-30 runs above saw it on 2 of 8 resumed
+  streams:
+
+  ```text
+  12:34:01.191 [pnl/raw] data n=1 last=daily=Some(0.0) unrealized=Some(0.0) realized=Some(0.0)
+  12:34:02.192 [pnl/raw] data n=1 last=daily=Some(16966.52181) unrealized=Some(-21835.02651958752) realized=Some(-227.25718285)
+  ```
+
+- **Not probed:** what makes TWS send the zero frame; a 1101; `pnl_single`.
 
 ### Exchange on positions, executions and order echoes
 

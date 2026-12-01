@@ -140,7 +140,7 @@ async fn main() {
         .address("127.0.0.1:4002")
         .client_id(100)
         .startup_callback(move |msg| if let StartupMessage::OpenOrder(o) = msg {
-            order_ids_clone.lock().unwrap().push(o.order_id);
+            order_ids_clone.lock().unwrap().push(o.order.order_id);
         })
         .connect()
         .await
@@ -165,7 +165,7 @@ fn main() {
         .address("127.0.0.1:4002")
         .client_id(100)
         .startup_callback(move |msg| if let StartupMessage::OpenOrder(o) = msg {
-            order_ids_clone.lock().unwrap().push(o.order_id);
+            order_ids_clone.lock().unwrap().push(o.order.order_id);
         })
         .connect()
         .expect("connection failed");
@@ -233,12 +233,12 @@ pub use transport::rate_limiter::RateLimiter;
 pub(crate) use messages::ToField;
 
 #[doc(inline)]
-pub use messages::{ConnectivityStatus, DataFarm, DataFarmKind, IncomingMessages, Notice, NoticeCategory, OutgoingMessages};
+pub use messages::{CancelReply, ConnectivityStatus, DataFarm, DataFarmKind, IncomingMessages, Notice, NoticeCategory, OutgoingMessages};
 
 #[doc(inline)]
 pub use messages::{
-    DATA_ADVISORY_CODES, ORDER_CANCELLED_CODE, ORDER_CREATION_PENDING_CODE, ORDER_MESSAGE_CODE, ORDER_REJECTION_CODE_RANGE,
-    POSITIONS_UNAVAILABLE_CODE, REQUEST_ERROR_CODES, SYSTEM_MESSAGE_CODES, WARNING_CODE_RANGE,
+    DATA_ADVISORY_CODES, ORDER_CANCELLED_CODE, ORDER_CHANGE_REJECTION_CODES, ORDER_CREATION_PENDING_CODE, ORDER_MESSAGE_CODE, ORDER_REJECTION_CODES,
+    ORDER_REJECTION_CODE_RANGE, POSITIONS_UNAVAILABLE_CODE, REQUEST_ERROR_CODES, SYSTEM_MESSAGE_CODES, WARNING_CODE_RANGE,
 };
 
 #[cfg(test)]

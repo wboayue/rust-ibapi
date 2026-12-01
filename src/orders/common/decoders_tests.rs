@@ -35,7 +35,6 @@ fn decode_open_order_proto_works() {
     };
 
     let result = decode_open_order_proto(proto_msg).unwrap();
-    assert_eq!(result.order_id, 42);
     assert_eq!(result.contract.contract_id, 265598);
     assert_eq!(result.contract.symbol.to_string(), "AAPL");
     assert_eq!(result.order.order_id, 42);
@@ -44,6 +43,24 @@ fn decode_open_order_proto_works() {
     assert_eq!(result.order.order_type, Some(OrderType::Limit));
     assert_eq!(result.order.limit_price, Some(150.0));
     assert_eq!(result.order_state.status, OrderStatusKind::Submitted);
+}
+
+/// `OpenOrder` carries the id twice, at the top level and on the order: the order's own
+/// id wins, and the top-level id fills it when the order leaves it out.
+#[test]
+fn decode_open_order_id_prefers_order_then_top_level() {
+    for (label, top_level, on_order, expected) in [
+        ("both", Some(7), Some(13), 13),
+        ("top level only", Some(7), None, 7),
+        ("order only", None, Some(13), 13),
+        ("neither", None, None, 0),
+    ] {
+        let mut proto_msg = crate::testdata::builders::orders::open_order().to_proto();
+        proto_msg.order_id = top_level;
+        proto_msg.order.as_mut().unwrap().order_id = on_order;
+        let result = decode_open_order_proto(proto_msg).unwrap();
+        assert_eq!(result.order.order_id, expected, "{label}");
+    }
 }
 
 /// TWS leaves `refFuturesConId` out of a stock order's frame (live, server 226); absent
@@ -215,8 +232,6 @@ fn decode_completed_order_proto_works() {
     };
 
     let result = decode_completed_order_proto(proto_msg).unwrap();
-    // Completed orders always report `order_id = -1` (legacy text-decoder sentinel).
-    assert_eq!(result.order_id, -1);
     assert_eq!(result.order.order_id, 200);
     assert_eq!(result.contract.contract_id, 265598);
     assert_eq!(result.contract.symbol, Symbol::from("AAPL"));
@@ -244,7 +259,7 @@ fn decode_open_order_proto_via_builder() {
         .to_proto();
 
     let result = super::decode_open_order_proto(p).unwrap();
-    assert_eq!(result.order_id, 42);
+    assert_eq!(result.order.order_id, 42);
     assert_eq!(result.contract.contract_id, 265598);
     assert_eq!(result.contract.symbol, Symbol::from("AAPL"));
     assert_eq!(result.order.action, Action::Buy);
@@ -1342,4 +1357,42 @@ fn open_combo_order_re_encodes_with_its_per_leg_prices() {
     let resent = crate::proto::encoders::encode_contract_with_order(&data.contract, Some(&data.order));
     let prices: Vec<_> = resent.combo_legs.iter().map(|leg| leg.per_leg_price).collect();
     assert_eq!(prices, vec![Some(1.25), None]);
+}
+
+/// Completed-order frames as TWS sends them (`docs/wire-facts/orders.md`): `totalQuantity`
+/// is the unfilled quantity, so the decoded record's status takes it as `remaining`.
+#[test]
+fn decoded_completed_order_status_reads_total_quantity_as_remaining() {
+    use crate::testdata::builders::orders::completed_order;
+
+    for (name, kind, total, filled) in [
+        ("filled", OrderStatusKind::Filled, 0.0, 1000.0),
+        ("cancelled after a partial fill", OrderStatusKind::Cancelled, 400.0, 600.0),
+    ] {
+        let frame = completed_order()
+            .client_id(7)
+            .order_id(13)
+            .perm_id(913)
+            .status(kind.clone())
+            .total_quantity(total)
+            .filled_quantity(filled)
+            .to_proto();
+
+        let status = decode_completed_order_proto(frame).unwrap().status();
+
+        let expected = OrderStatus {
+            order_id: 13,
+            status: kind,
+            filled,
+            remaining: total,
+            average_fill_price: None,
+            perm_id: 913,
+            parent_id: 0,
+            last_fill_price: None,
+            client_id: 7,
+            why_held: String::new(),
+            market_cap_price: None,
+        };
+        assert_eq!(status, expected, "{name}");
+    }
 }

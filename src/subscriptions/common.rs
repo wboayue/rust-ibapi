@@ -269,6 +269,18 @@ impl RoutedItem {
             RoutedItem::Notice(_) | RoutedItem::Gap(_) => None,
         }
     }
+
+    /// The item as a subscription receives it once a newer one has been registered under the
+    /// same order id. A TWS error frame on the id can answer that later request, such as a
+    /// refused modify or cancel, while the order goes on working, so it ends only the newest
+    /// subscription; the earlier ones receive it as a notice, also after the newer one is
+    /// dropped.
+    pub(crate) fn for_earlier_subscription(&self) -> RoutedItem {
+        match self {
+            RoutedItem::Error(Error::Notice(notice)) => RoutedItem::Notice(notice.clone()),
+            item => item.clone(),
+        }
+    }
 }
 
 /// The cancel frame for a `T` stream, or `None` when the type has none. An
@@ -292,6 +304,18 @@ pub(crate) fn cancel_frame<T: StreamDecoder<T>>(context: &DecoderContext, reques
 /// pair is exactly where a duplicated predicate drifts.
 pub(crate) fn is_undeclared(ids: &[IncomingMessages], message: &ResponseMessage) -> bool {
     !ids.contains(&message.message_type())
+}
+
+/// A TWS error the decoder knows the request continues after
+/// ([`StreamDecoder::error_continues_request`]) becomes a notice; anything
+/// else passes through.
+///
+/// Shared by both drivers for the same reason as [`is_undeclared`].
+pub(crate) fn continuing_error_as_notice<T: StreamDecoder<T>>(item: RoutedItem) -> RoutedItem {
+    match item {
+        RoutedItem::Error(Error::Notice(notice)) if T::error_continues_request(&notice) => RoutedItem::Notice(notice),
+        item => item,
+    }
 }
 
 /// The item a notice bound to this subscription becomes: data when the
@@ -400,7 +424,7 @@ pub(crate) trait StreamDecoder<T> {
     const END_MESSAGES: &'static [IncomingMessages] = &[];
 
     /// Whether a terminal error notice also ends the request at TWS, so drop
-    /// writes no cancel (TWS would answer it with 366). Opt in only where
+    /// writes no cancel (TWS would answer it with an error: 300, 310 or 366). Opt in only where
     /// that is wire-verified: ending the stream on our side doesn't prove TWS
     /// ended the request, and a skipped cancel then leaks it at TWS (a market
     /// data line, a scanner slot). Default: `false`, the cancel is written.
@@ -413,6 +437,17 @@ pub(crate) trait StreamDecoder<T> {
     /// `context` is the subscription's request context, so a type serving more
     /// than one request mode can answer per request.
     fn rejection_ends_request(_notice: &Notice, _context: &DecoderContext) -> bool {
+        false
+    }
+
+    /// Whether TWS goes on serving the request after this error, so the
+    /// subscription yields it as a `SubscriptionItem::Notice` and keeps reading
+    /// instead of ending. Opt in only where wire-verified that data follows the
+    /// error (10299 on historical bars). Default: `false`, the error ends the
+    /// stream. Takes no request context, unlike
+    /// [`rejection_ends_request`](Self::rejection_ends_request): no verified
+    /// rule depends on one, and the transport's `buffer_limit` route reads it.
+    fn error_continues_request(_notice: &Notice) -> bool {
         false
     }
 
@@ -453,6 +488,17 @@ pub(crate) trait StreamDecoder<T> {
     /// `Drained::Ended`. Opt in only where wire-verified, as for
     /// [`rejection_ends_request`](Self::rejection_ends_request).
     fn ends_request(&self) -> bool {
+        false
+    }
+
+    /// Whether a notice bound to this subscription is the last thing TWS sends
+    /// for the request: the stream yields it as a
+    /// [`SubscriptionItem::Notice`] and then ends, as for
+    /// [`ends_request`](Self::ends_request). A notice that
+    /// [`notice_fails_initial_batch`](Self::notice_fails_initial_batch) turns
+    /// into an error ends the stream anyway. Opt in only where wire-verified.
+    /// Default: `false`.
+    fn notice_ends_request(_notice: &Notice) -> bool {
         false
     }
 

@@ -2030,3 +2030,326 @@ The compiler finds every read, write and struct literal. It doesn't catch the se
 `null` or an object. Its `short_sale` is `"No"`, `"SlotUnset"`, `"Broker"`,
 `{"ThirdParty":{"designated_location":"XYZ"}}` or `{"Unknown":{..}}`. 5.x `Order` JSON as a
 whole already doesn't load (§46, §47).
+
+### 63. `ScannerSubscription::new` takes the instrument and scan code; filters move into the struct
+
+TWS rejects a scan that has no instrument or no scan code (error 162,
+[wire facts](wire-facts/scanner.md#scanner-required-fields-and-maturity-filters)), and
+`ScannerSubscription::default()` was such a scan. The two are now required by the constructor,
+and the other fields that did not match what TWS reads are retyped.
+
+| 5.x | 6.0 |
+|---|---|
+| `ScannerSubscription::default()`, `..Default::default()` | `ScannerSubscription::new(instrument, scan_code)`; no `Default` |
+| `instrument: Option<String>`, `scan_code: Option<String>` | `String` |
+| `above_volume: Option<i32>`, `average_option_volume_above: Option<i32>` | `Option<i64>` |
+| `maturity_date_above: Option<String>`, `maturity_date_below: Option<String>` | `Option<time::Date>` |
+| `scanner_subscription(&subscription, &filter)` (sync and async) | `scanner_subscription(&subscription)`, with the tag-values in `subscription.filter_options` |
+
+```rust,ignore
+// 5.x
+let subscription = ScannerSubscription {
+    instrument: Some("BOND".to_string()),
+    location_code: Some("BOND.US".to_string()),
+    scan_code: Some("NEAR_MATURITY_DATE".to_string()),
+    maturity_date_above: Some("20300101".to_string()),
+    ..Default::default()
+};
+let filter = vec![TagValue { tag: "couponRateAbove".to_string(), value: "2".to_string() }];
+let rows = client.scanner_subscription(&subscription, &filter)?;
+
+// 6.0
+let subscription = ScannerSubscription {
+    location_code: Some("BOND.US".to_string()),
+    maturity_date_above: Some(date!(2030 - 01 - 01)), // time::macros::date
+    filter_options: vec![TagValue { tag: "couponRateAbove".to_string(), value: "2".to_string() }],
+    ..ScannerSubscription::new("BOND", "NEAR_MATURITY_DATE")
+};
+let rows = client.scanner_subscription(&subscription)?;
+```
+
+(`client` is a connected `Client`.)
+
+The compiler reports each of these: a `Default` use, an `Option` for the instrument or scan
+code, a maturity date given as text, and the second argument. An integer literal for a volume
+compiles unchanged; an `i32` variable needs `i64::from(..)`. What it does not catch:
+
+- A maturity date is sent as `YYYYMMDD`, the one form TWS applied. In 5.x any text was sent as
+  written, and TWS answered another form with error 162 "Invalid Maturity Date Filter".
+- An empty or blank `instrument` or `scan_code` compiles, and `scanner_subscription` now
+  returns `Error::Validation` (`ValidationError::InvalidField`) for it instead of sending a scan
+  TWS answers with 162.
+- `ScannerSubscription` derives `Serialize` / `Deserialize`. JSON written by 5.x still
+  deserializes unless `instrument` or `scan_code` is `null`, or a maturity date is in a form other
+  than `YYYYMMDD`: dates serialize as `"20300101"`, as before, but are now parsed.
+  `filter_options` is a new key, empty when missing.
+- `location_code` stays optional: TWS accepts a scan without one.
+
+### 64. `ScannerSubscription::number_of_rows` is `Option<i32>`
+
+`number_of_rows` was an `i32` with two meanings of "not set": `-1`, the default, was sent to
+TWS, and `i32::MAX` was left off the wire. Both get TWS's maximum of 50 rows
+([wire facts](wire-facts/scanner.md#scanner-row-count)), so the field is now `None` for that.
+
+| 5.x | 6.0 |
+|---|---|
+| `number_of_rows: i32`, default `-1` | `number_of_rows: Option<i32>`, `ScannerSubscription::new` sets `None` |
+| `number_of_rows: 10` | `number_of_rows: Some(10)` |
+| `number_of_rows: -1` or `i32::MAX` | `number_of_rows: None` |
+
+```rust,ignore
+// 5.x
+let subscription = ScannerSubscription { number_of_rows: 10, ..Default::default() };
+
+// 6.0
+let subscription = ScannerSubscription {
+    number_of_rows: Some(10),
+    ..ScannerSubscription::new("STK", "MOST_ACTIVE")
+};
+```
+
+The compiler reports a bare integer. What it does not catch:
+
+- `scanner_subscription` returns `Error::Validation` (`ValidationError::InvalidField`) for
+  `Some(n)` with `n < 1`. TWS answers 0 and counts below -1 with error 162 "Invalid response size
+  limit". It returns 50 rows for `-1`, but `Some(-1)` is rejected too, since `None` now means
+  "unset".
+- JSON written by 5.x has `"number_of_rows": -1` by default. It deserializes as `None`, so a
+  stored scan still gets TWS's maximum. Only `Some(-1)` built in code is rejected.
+
+### 65. Order codes outside 200-399 move out of `NoticeCategory::Error`
+
+Thirteen order codes outside the order-rejection band no longer classify as `NoticeCategory::Error`.
+Each was verified against a paper account (`docs/wire-facts/orders.md`):
+
+| Codes | Category | Meaning |
+| ----- | -------- | ------- |
+| 103, 110, 461, 10244, 10311, 10317 | `OrderRejection` | TWS rejected a new order and created none |
+| 104, 105, 10067, 10147, 10148, 10241, 10242 | `OrderChangeRejection` (new) | TWS refused a cancel or modify, and the request changed nothing |
+
+The two sets are public as `ORDER_REJECTION_CODES` and `ORDER_CHANGE_REJECTION_CODES`. One more
+order code outside the band, 404 (held for a locate), moves to `Warning`; see §69.
+
+`NoticeCategory` is `#[non_exhaustive]`, so a `match` compiles unchanged, but a
+`NoticeCategory::Error` arm no longer sees these codes. `is_error()` is still
+true for all of them, and they still end the `place_order` or `cancel_order` subscription that
+receives them, except 10242. TWS sends it with request id 0, so it is reported against order id 0,
+not the modified order: `order_update_stream` sees it tagged as order 0, the modified order's
+`place_order` subscription gets no reply, and only a subscription for an order 0 the caller placed
+would receive it. A wildcard arm is where the seven `OrderChangeRejection` codes now land.
+
+Check code that drops an order on `is_order_rejection()`. On a modify of a working order, TWS also
+answers with an `OrderRejection` code (201, 321), and the order goes on working with its earlier
+terms. Treat the order as gone only when no status has been seen for it and the request was a new
+order; for an order from an earlier connection, which has no status on this one, look it up
+(`open_orders`, `completed_orders`) first. For an
+`OrderChangeRejection`, the order keeps its state; read its statuses or `open_orders` to learn it.
+
+A refused cancel or modify that arrives before any status for the order no longer starts an
+`order_status_stream`, so `wait_for_fill` does not report it as `OrderOutcome::Rejected`.
+
+Only an `OrderRejection` does (#1382). An error still classified as `NoticeCategory::Error`,
+such as 161 (not cancellable), 100 (message rate) or 10363 (non-ASCII `ext_operator`), used to
+end the stream and the wait as `Rejected` when it came before any status; it now reaches neither, and the wait ends on the order's status or at its timeout. The
+`place_order` subscription still yields it as `Err(Error::Notice)`. Code that relied on the old
+`Rejected` for such a code reads it from that subscription, or from `order_update_stream`.
+
+An `OrderRejection` before any status no longer ends them either when the order id is below the
+next valid id TWS gave the connection at its handshake (#1398). Such an order may have been placed
+on an earlier connection, and the rejection may refuse a modify of it: a modify to size 0 from a
+new connection drew 321 with no status while the order went on working (live 2026-11-30). The
+stream yields it as `SubscriptionItem::Notice` and goes on; `wait_for_fill` looks the order up and
+returns `OrderOutcome::Rejected` only when neither `open_orders` nor `completed_orders` lists it
+(a lookup cut short leaves the wait to its timeout). The stream does not end on such a rejection,
+even when TWS never created the order: a reader of the stream alone calls `find_order`.
+Code that matched `Err(Error::Notice)` on the stream for such an order matches the notice instead:
+
+```rust,ignore
+match item {
+    Err(Error::Notice(notice)) => { /* rejected: TWS created no order */ }
+    Ok(SubscriptionItem::Notice(notice)) if notice.is_order_rejection() => {
+        // may be a refused modify of an older order: settle with find_order
+    }
+    _ => {}
+}
+```
+
+### 66. `OrderData::order_id` is removed; `completed_orders` returns `Subscription<CompletedOrder>`
+
+`OrderData::order_id` duplicated `order.order_id`. For an open order both held the same id; for a
+completed order it was always `-1`, because the `CompletedOrder` message has no top-level id and
+3.0 kept `-1` from the text decoder. The field is gone, so there is one place to read the id.
+`OpenOrder` still sends a top-level id: the decoder uses it for `order.order_id` when the order
+itself leaves the id out.
+
+A completed order is no longer an `OrderData`. `completed_orders` returns
+`Subscription<CompletedOrder>`, and `StartupMessage::CompletedOrder` carries a `CompletedOrder`.
+It has the same `contract`, `order` and `order_state` fields. `Orders`, which `open_orders`,
+`all_open_orders` and `auto_open_orders` still return, no longer decodes completed records.
+
+```rust,ignore
+// 5.x
+let id = data.order_id;          // -1 on a completed record
+for row in client.completed_orders(ApiOnly::No)?.iter_data() {
+    if let Orders::OrderData(data) = row? {
+        println!("{} {}", data.order.perm_id, data.order_state.status);
+    }
+}
+
+// 6.0
+let id = data.order.order_id;
+for completed in client.completed_orders(ApiOnly::No)?.iter_data() {
+    let completed = completed?;
+    println!("{} {}", completed.order.perm_id, completed.status().status);
+}
+```
+
+The compiler flags every read of the removed field and every `Orders` pattern on a
+`completed_orders` row. A function that took `Subscription<Orders>` or `Vec<Orders>` for both
+open and completed replies needs a second signature for `CompletedOrder`. Serialized `OrderData`
+has no `order_id` key; 5.x `OrderData` JSON already doesn't load, because `Order`'s doesn't
+(§46, §47).
+
+Order ids are per API client, so pair `order.order_id` with `order.client_id`: a second client can
+see another client's order under a low id such as `1`. A completed record can carry
+`order.order_id` `0` (cancelled orders listed with `order.client_id` `0`), so match a completed
+record on `order.perm_id`.
+
+To read a completed record's status and quantities, use `CompletedOrder::status()`.
+A completed order's `order.total_quantity` is the quantity left unfilled, not the size ordered.
+
+### 67. Order ids 0 and -1 are rejected before sending
+
+`place_order`, `submit_order` and `submit_orders` return
+`Error::Validation(ValidationError::InvalidField { field: "OrderId", .. })` for order id 0 and
+send nothing. In 5.x the send succeeded and TWS answered with notice 10149 "Invalid order id: 0"
+on the order's stream, placing no order (live 2026-11-30).
+
+Order id -1 is refused the same way, by those three (as the order's own, parent or preset
+attached-order id) and by `cancel_order`, `cancel_order_with`, `order_status_stream`,
+`wait_for_fill` and `find_order`. TWS sends its replies for order -1 under -1, its "no id" value on
+error frames, so in 5.x they arrived on `notice_stream` as unbound notices and a
+`cancel_order(-1)` subscription never got an answer. Other negative ids are still sent: TWS
+creates delta-neutral hedge children under them (-2, -3, ...).
+
+Ids from `next_order_id()` follow the next valid id TWS sends, which no capture has shown as 0 or
+below, so the change reaches code that numbers orders itself.
+
+```rust,ignore
+// 5.x: Ok(()), then 10149 arrives as a notice
+client.submit_order(0, &contract, &order)?;
+
+// 6.0: the call fails, nothing is sent
+assert!(matches!(client.submit_order(0, &contract, &order), Err(Error::Validation(_))));
+```
+
+### 68. `cancel_order` ends at the cancel's outcome
+
+The `cancel_order` and `cancel_order_with` subscriptions (sync and async) used to stay open until
+dropped, so a loop over one had to break on its own. It now ends at the cancel's outcome: after
+the 202 notice that follows a `Cancelled` status, or after a `Filled`, `ApiCancelled` or `Inactive`
+status. 10147, 10148 and 161 still end it as an error.
+
+A loop that broke only on notices never ended when a fill overtook the cancel: TWS then sends
+`Filled` and, in 3 of 4 paper Gateway trials, no notice (live 2026-11-30). A loop that breaks on
+the 202 or a terminal status works unchanged. Code that read later statuses from the cancel
+subscription stops at the outcome; use `order_status_stream` or `order_update_stream` for those.
+
+```rust,ignore
+// 5.x: never ends after a Filled with no notice
+for item in &client.cancel_order(order_id, "")? {
+    if let Ok(SubscriptionItem::Notice(n)) = &item {
+        if n.code == 202 { break; }
+    }
+}
+
+// 6.0: ends on its own
+for item in &client.cancel_order(order_id)? {
+    println!("{item:?}");
+}
+```
+
+### 69. 404 "held for a locate" is a warning
+
+Notice 404 "Order held while securities are located." was `NoticeCategory::Error`. It is now
+`NoticeCategory::Warning`, so `Notice::is_warning()` is `true` for it, and the `place_order`
+subscription yields it as `SubscriptionItem::Notice` and stays open instead of ending with
+`Err(Error::Notice)`.
+
+TWS sends 404 for a short sale above the shares it can borrow at once, holds the order for a
+locate, and goes on with it: `Submitted` followed, the order stayed listed and working, and a
+modify and a cancel were accepted (live 2026-11-30, paper TWS 223). The 5.x subscription ended on
+the 404, so a caller lost the order's later frames on that subscription.
+
+```rust,ignore
+// 5.x: the stream ends on the hold
+for item in &client.place_order(order_id, &contract, &order)? {
+    if let Err(Error::Notice(n)) = &item {
+        if n.code == 404 { /* the stream ends here, but the order is working */ }
+    }
+}
+
+// 6.0: the hold is a notice; the order's statuses follow
+for item in &client.place_order(order_id, &contract, &order)? {
+    if let Ok(SubscriptionItem::Notice(n)) = &item {
+        if n.code == 404 { println!("held for a locate"); }
+    }
+}
+```
+
+### 70. A cancel or modify no longer ends the order's earlier subscription
+
+5.x kept one subscription per order ID: `cancel_order`, or a modify through another
+`place_order` with the same ID, replaced the earlier subscription's route: on the async client
+that subscription ended at once, and on the blocking client it stopped receiving and its `next()`
+blocked. Fills that arrived after the cancel went only to `order_update_stream`. Every
+subscription on the ID now stays live and receives each of the order's frames once.
+
+- **After `cancel_order`**: the `place_order` subscription yields the `Cancelled` status, the
+  202 notice, and any fills and commission reports that follow. The `cancel_order` subscription
+  yields the statuses and notice up to the cancel's outcome (§68). Code that read the outcome
+  from the cancel because the `place_order` subscription ended can read the `Cancelled` status
+  and the 202 from the `place_order` subscription. It does not end on its own: break on a
+  terminal status, or use `order_status_stream` or `wait_for_fill`.
+- **After a modify**: the earlier `place_order` subscription keeps yielding the order's events
+  beside the new one. Drop the subscription you no longer read.
+- **A refused modify or cancel**: TWS sends its error (105, 104, 10148, ...) on the order ID
+  without identifying the request. The newest subscription on the ID ends with it as an `Err`;
+  every earlier one yields it as `SubscriptionItem::Notice` and keeps going, also after the newer
+  subscription is dropped (`let _ = client.cancel_order(id)?;`). Code that read the refusal from
+  the `place_order` subscription as an `Err` reads it as a notice there, or from the modify's or
+  cancel's own subscription.
+- **Commission reports** reach every subscription that received the matching execution, an
+  open `executions()` request included; before, only the subscription that received it last.
+- **A modify sent with `submit_order`** opens no subscription. If the `place_order` subscription
+  is the order's only one, it is the newest, and a refusal of that modify ends it with the error
+  although the order is still working, as in 5.x. Send modifies with `place_order` to keep it.
+
+```rust,ignore
+let placed = client.place_order(order_id, &contract, &order)?;
+let _ = client.cancel_order(order_id)?;
+
+// 5.x: `placed` stopped receiving (async: it ended)
+// 6.0: `placed` yields `Cancelled`, the 202 notice, and any fill that raced the cancel
+for item in &placed {
+    if let Ok(SubscriptionItem::Data(PlaceOrder::OrderStatus(status))) = &item {
+        if status.status.is_terminal() { break; }
+    }
+}
+```
+
+### 71. `executions()` replies no longer reach order subscriptions or `order_update_stream`
+
+An `ExecutionData` frame that answers `executions()` carries that request's id; a live fill
+carries -1. 5.x delivered a reply row for an order with an open `place_order` subscription to
+that subscription instead of the request, so `executions()` came back without it, and copied
+every commission report in a reply, other clients' included, to `order_update_stream`.
+
+- **`executions()`**: receives every row and end marker of its reply, on both clients. A row
+  that races a live fill can come without its commission report; that report reaches
+  `order_update_stream` and `place_order`.
+- **`order_update_stream` and `place_order`**: receive this client's live executions and the
+  first commission report for each, once. Code that deduplicated the copies `executions()`
+  replies added can drop that. On a master client, other clients' commission reports no longer
+  reach `order_update_stream`, and 6.0 has no live feed of them: poll `executions()`, with an
+  `ExecutionFilter` naming the client, for a snapshot.
