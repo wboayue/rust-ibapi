@@ -2599,3 +2599,17 @@ let bid = quote.bid; // None while TWS reports no bid
 The compiler catches none of this. Code that read the placeholder from `Quote` to detect an empty
 side sees `None` instead. The `TickPrice` and `TickPriceSize` ticks still carry the placeholder;
 `QuoteSide::new(tick.price, tick.size)` applies the same rule to a `TickPriceSize`.
+
+### 79. `Quote` equality includes tick attributes
+
+`Quote` gains `bid_attributes` and `ask_attributes`, and its `PartialEq` compares them. Two
+quotes with the same prices and sizes but different `can_auto_execute`, `past_limit` or
+`pre_open` flags now compare unequal. Code that deduplicates or prints on change with `==` sees
+more changes; compare the fields it needs instead:
+
+```rust,ignore
+let changed = (quote.bid, quote.ask) != (previous.bid, previous.ask);
+```
+
+The compiler catches none of this. `Quote` is `#[non_exhaustive]`, so the new fields break no
+struct literal outside the crate.

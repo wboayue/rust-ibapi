@@ -80,6 +80,11 @@ of `"0"`:
 - Price tick attributes: none of 170 delayed price ticks (ES, ZC, OZC, SPX, US stocks and options,
   BAGs) set any flag, `can_auto_execute` included. Real-time EUR.USD bid and ask set
   `can_auto_execute` (10 of 12 ticks; XAUUSD did not); `pre_open` was never set.
+- *Live 2026-12-01 Tue 17:30 ET, paper Gateway, server 226, snapshots after the US close:* the
+  account now receives real-time US data (a delayed request got `MarketDataType::Realtime` and
+  non-delayed tick types). The empty bid and ask of AAPL Dec 2026 110 put and 400 call came as
+  `-1` x `0` with `can_auto_execute` set, so a placeholder can carry attributes. Real AAPL, SPX
+  and EUR.USD quotes set no flag in this run, unlike the 2026-11-26 EUR.USD run; cause unknown.
 - Real-time EUR.USD (IDEALPRO) for 10 minutes (*live 2026-11-26 16:28-16:38 UTC, US
   Thanksgiving holiday, paper TWS, server 223*): 427 bid and ask `TickPrice` ticks and 1157
   `BidSize` / `AskSize` ticks, none with size `0` and none with a price of `0` or below.
@@ -88,8 +93,8 @@ of `"0"`:
   seen.
 - **Not probed:** `pre_open` during a real-time pre-open or halt (no such data on this account;
   delayed ticks carry no attributes); empty sides in tick-by-tick bid/ask or last (no real-time
-  data on an illiquid contract); real-time equity and option quotes in US hours (this account has
-  no real-time US equity or option data; US markets were closed on the 2026-11-26 run); a
+  data on an illiquid contract); real-time equity and option quotes in US hours (the account had
+  no real-time US data before 2026-12-01, and that run was after the close); a
   size-only tick for a side after its no-quote price tick.
 
 ### Option computation ticks during US hours
