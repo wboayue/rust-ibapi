@@ -115,3 +115,20 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
   order from a new connection (on TWS that drew 10148), and a working order from another client
   id (on TWS 10147, as for a held order).
 - **When:** needs FX open and an IB Gateway.
+
+### A broken HMDS farm that goes inactive (2107) instead of OK
+
+- **Rows:** resubscribing after 10182: a 2107 for a broken HMDS farm counts as its recovery.
+- **Probe:** open keep-up-to-date bars, cut the gateway host's internet until 10182, restore it,
+  and record whether the broken farm reports 2106 or 2107, and whether a request sent at a 2107
+  is answered. No run has shown a 2107 after a 2105
+  ([data-farm notices](wire-facts/protocol.md#data-farm-notices)).
+- **When:** any session with HMDS data; the cut must be at the gateway host, not the client's.
+
+### Keep-up-to-date bars ended by 10182, then a 1101
+
+- **Rows:** resubscribing after 10182: a 1101 counts as a recovery, as the 1102 does.
+- **Probe:** as above, with a cut long enough for TWS to restore with 1101 "data lost": record
+  whether a request sent at the 1101 is answered. No run has shown a 1101
+  ([internet cut](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)).
+- **When:** any session with HMDS data; the cut must be at the gateway host.

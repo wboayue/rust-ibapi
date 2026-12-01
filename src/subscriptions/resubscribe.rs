@@ -107,22 +107,76 @@ fn reopened(gap: Gap) -> Option<Gap> {
     Some(gap)
 }
 
-/// What to do with an `open()` result.
-enum Opened<S> {
-    Subscribed(S),
-    /// Connection lost before the request went out: wait, then open again.
-    Lost,
-    Failed(Error),
+/// What a driver does next. The decisions are made once, by [`opened`],
+/// [`read`], [`waited`] and [`notices_ended`]; the sync iterator and the
+/// async stream only carry out the step and do the I/O it names.
+/// [`State::Done`] ends the stream.
+enum Step<S, W, T> {
+    /// Go on in the state, yielding nothing.
+    Continue(State<S, W>),
+    /// Yield the item, then go on in the state.
+    Yield(Result<SubscriptionItem<T>, Error>, State<S, W>),
+    /// Wait for the client to reconnect, then go on in the state; if it can't,
+    /// yield its error and end.
+    WaitConnected(State<S, W>),
 }
 
-impl<S> From<Result<S, Error>> for Opened<S> {
-    fn from(result: Result<S, Error>) -> Self {
-        match result {
-            Ok(subscription) => Opened::Subscribed(subscription),
-            Err(e) if e.is_connection_lost() => Opened::Lost,
-            Err(e) => Opened::Failed(e),
+/// The step after `open()` returned `result`, in [`State::Opening`] with `gap`.
+fn opened<S, W, T>(result: Result<S, Error>, gap: Option<Gap>, watch: Option<FarmWatch<W>>) -> Step<S, W, T> {
+    match result {
+        Ok(subscription) => {
+            let state = State::Reading(subscription, watch);
+            match gap {
+                Some(gap) => Step::Yield(Ok(SubscriptionItem::Gap(gap)), state),
+                None => Step::Continue(state),
+            }
         }
+        // Lost before the request went out: wait, then open again.
+        Err(e) if e.is_connection_lost() => Step::WaitConnected(State::Opening { gap }),
+        Err(e) => Step::Yield(Err(e), State::Done),
     }
+}
+
+/// The step after `subscription` returned `next`. `snapshot_ended` is whether
+/// that item was a finished snapshot's last.
+fn read<S, W, T>(
+    next: Option<Result<SubscriptionItem<T>, Error>>,
+    subscription: S,
+    watch: Option<FarmWatch<W>>,
+    snapshot_ended: bool,
+) -> Step<S, W, T> {
+    match next {
+        Some(Err(e)) if e.is_connection_lost() => {
+            // Its request died with the old session; dropping it sends no cancel.
+            drop(subscription);
+            Step::WaitConnected(State::Opening { gap: Some(Gap::Reconnected) })
+        }
+        // A finished snapshot sends nothing more and its channel stays open:
+        // end here rather than block, and don't resend it after a later reconnect.
+        Some(Ok(item)) if snapshot_ended => Step::Yield(Ok(item), State::Done),
+        Some(Ok(item)) => Step::Yield(Ok(item), State::Reading(subscription, watch)),
+        // Dropping the ended subscription still writes the cancel, which TWS leaves unanswered.
+        Some(Err(e)) => match ended(e, watch) {
+            Ended::FarmLost(watch) => Step::Continue(State::Waiting(watch)),
+            Ended::Failed(e) => Step::Yield(Err(e), State::Done),
+        },
+        None => Step::Continue(State::Done),
+    }
+}
+
+/// The step in [`State::Waiting`] once the notices read so far say
+/// `recovery`; `None` to read another notice.
+fn waited<S, W, T>(recovery: Recovery) -> Option<Step<S, W, T>> {
+    match recovery {
+        Recovery::Reopen { gap } => Some(Step::Continue(State::Opening { gap: reopened(gap) })),
+        Recovery::Waiting => None,
+    }
+}
+
+/// The step when the notice stream ended in [`State::Waiting`]: the client
+/// shut down, or its reconnect gave up. `connected` is `wait_connected`'s result.
+fn notices_ended<S, W, T>(connected: Result<(), Error>) -> Step<S, W, T> {
+    Step::Yield(Err(connected.err().unwrap_or(Error::Shutdown)), State::Done)
 }
 
 #[cfg(feature = "sync")]
@@ -172,73 +226,44 @@ mod sync_impl {
 
         fn next(&mut self) -> Option<Self::Item> {
             loop {
-                // Done unless an arm puts a live state back.
-                match std::mem::replace(&mut self.state, State::Done) {
+                // Done unless the step puts a state back.
+                let step = match std::mem::replace(&mut self.state, State::Done) {
                     State::Done => return None,
                     State::Opening { gap } => {
                         let watch = T::ENDED_BY_FARM_LOSS.then(|| FarmWatch::new(self.client.notice_stream()));
-                        match Opened::from((self.open)()) {
-                            Opened::Subscribed(subscription) => {
-                                self.state = State::Reading(subscription, watch);
-                                if let Some(gap) = gap {
-                                    return Some(Ok(SubscriptionItem::Gap(gap)));
-                                }
-                            }
-                            Opened::Lost => {
-                                if let Err(e) = self.client.wait_connected() {
-                                    return Some(Err(e));
-                                }
-                                self.state = State::Opening { gap };
-                            }
-                            Opened::Failed(e) => return Some(Err(e)),
-                        }
+                        opened((self.open)(), gap, watch)
                     }
                     State::Reading(subscription, mut watch) => {
                         if let Some(watch) = &mut watch {
                             watch.catch_up();
                         }
-                        match subscription.next() {
-                            Some(Err(e)) if e.is_connection_lost() => {
-                                // Its request died with the old session; dropping it sends no cancel.
-                                drop(subscription);
-                                if let Err(e) = self.client.wait_connected() {
-                                    return Some(Err(e));
-                                }
-                                self.state = State::Opening { gap: Some(Gap::Reconnected) };
-                            }
-                            Some(Ok(item)) => {
-                                // A finished snapshot sends nothing more, and its
-                                // channel stays open: end here rather than wait,
-                                // and resend it after a later reconnect.
-                                if !subscription.snapshot_ended() {
-                                    self.state = State::Reading(subscription, watch);
-                                }
-                                return Some(Ok(item));
-                            }
-                            // Dropping the ended subscription still writes the cancel, which TWS leaves unanswered.
-                            Some(Err(e)) => match ended(e, watch) {
-                                Ended::FarmLost(watch) => self.state = State::Waiting(watch),
-                                Ended::Failed(e) => return Some(Err(e)),
-                            },
-                            None => return None,
-                        }
+                        let next = subscription.next();
+                        let snapshot_ended = subscription.snapshot_ended();
+                        read(next, subscription, watch, snapshot_ended)
                     }
                     State::Waiting(mut watch) => {
                         watch.catch_up();
                         loop {
-                            match watch.recovery.recovery() {
-                                Recovery::Reopen { gap } => {
-                                    self.state = State::Opening { gap: reopened(gap) };
-                                    break;
-                                }
-                                Recovery::Waiting => match watch.notices.next() {
-                                    Some(event) => watch.recovery.observe(&event),
-                                    // The client shut down, or its reconnect gave up.
-                                    None => return Some(Err(self.client.wait_connected().err().unwrap_or(Error::Shutdown))),
-                                },
+                            if let Some(step) = waited(watch.recovery.recovery()) {
+                                break step;
+                            }
+                            match watch.notices.next() {
+                                Some(event) => watch.recovery.observe(&event),
+                                None => break notices_ended(self.client.wait_connected()),
                             }
                         }
                     }
+                };
+                match step {
+                    Step::Continue(state) => self.state = state,
+                    Step::Yield(item, state) => {
+                        self.state = state;
+                        return Some(item);
+                    }
+                    Step::WaitConnected(state) => match self.client.wait_connected() {
+                        Ok(()) => self.state = state,
+                        Err(e) => return Some(Err(e)),
+                    },
                 }
             }
         }
@@ -278,73 +303,41 @@ mod async_impl {
         let start: State<Subscription<T>, NoticeStream> = State::Opening { gap: None };
         futures::stream::unfold((start, open), move |(mut state, mut open)| async move {
             loop {
-                match state {
+                let step = match state {
                     State::Done => return None,
                     State::Opening { gap } => {
                         let watch = T::ENDED_BY_FARM_LOSS.then(|| FarmWatch::new(client.notice_stream()));
-                        match Opened::from(open().await) {
-                            Opened::Subscribed(subscription) => {
-                                state = State::Reading(subscription, watch);
-                                if let Some(gap) = gap {
-                                    return Some((Ok(SubscriptionItem::Gap(gap)), (state, open)));
-                                }
-                            }
-                            Opened::Lost => {
-                                if let Err(e) = client.wait_connected().await {
-                                    return Some((Err(e), (State::Done, open)));
-                                }
-                                // `state` is still `Opening { gap }`: the match only copied `gap`.
-                            }
-                            Opened::Failed(e) => return Some((Err(e), (State::Done, open))),
-                        }
+                        opened(open().await, gap, watch)
                     }
                     State::Reading(mut subscription, mut watch) => {
                         if let Some(watch) = &mut watch {
                             watch.catch_up();
                         }
-                        match subscription.next().await {
-                            Some(Err(e)) if e.is_connection_lost() => {
-                                // Its request died with the old session; dropping it sends no cancel.
-                                drop(subscription);
-                                if let Err(e) = client.wait_connected().await {
-                                    return Some((Err(e), (State::Done, open)));
-                                }
-                                state = State::Opening { gap: Some(Gap::Reconnected) };
-                            }
-                            Some(Ok(item)) => {
-                                // As in the sync iterator: a finished snapshot ends the stream.
-                                let next = if subscription.snapshot_ended() {
-                                    State::Done
-                                } else {
-                                    State::Reading(subscription, watch)
-                                };
-                                return Some((Ok(item), (next, open)));
-                            }
-                            // Dropping the ended subscription still writes the cancel, which TWS leaves unanswered.
-                            Some(Err(e)) => match ended(e, watch) {
-                                Ended::FarmLost(watch) => state = State::Waiting(watch),
-                                Ended::Failed(e) => return Some((Err(e), (State::Done, open))),
-                            },
-                            None => return None,
-                        }
+                        let next = subscription.next().await;
+                        let snapshot_ended = subscription.snapshot_ended();
+                        read(next, subscription, watch, snapshot_ended)
                     }
                     State::Waiting(mut watch) => {
                         watch.catch_up();
-                        state = loop {
-                            match watch.recovery.recovery() {
-                                Recovery::Reopen { gap } => break State::Opening { gap: reopened(gap) },
-                                Recovery::Waiting => match watch.notices.next().await {
-                                    Some(event) => watch.recovery.observe(&event),
-                                    // The client shut down, or its reconnect gave up.
-                                    None => {
-                                        let error = client.wait_connected().await.err().unwrap_or(Error::Shutdown);
-                                        return Some((Err(error), (State::Done, open)));
-                                    }
-                                },
+                        loop {
+                            if let Some(step) = waited(watch.recovery.recovery()) {
+                                break step;
                             }
-                        };
+                            match watch.notices.next().await {
+                                Some(event) => watch.recovery.observe(&event),
+                                None => break notices_ended(client.wait_connected().await),
+                            }
+                        }
                     }
-                }
+                };
+                state = match step {
+                    Step::Continue(state) => state,
+                    Step::Yield(item, state) => return Some((item, (state, open))),
+                    Step::WaitConnected(state) => match client.wait_connected().await {
+                        Ok(()) => state,
+                        Err(e) => return Some((Err(e), (State::Done, open))),
+                    },
+                };
             }
         })
     }
