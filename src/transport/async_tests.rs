@@ -3422,7 +3422,7 @@ pub(super) fn bound(limit: usize) -> BufferBound {
         limit,
         end: &[IncomingMessages::ContractDataEnd],
         continues: |_, _| false,
-        context: crate::subscriptions::DecoderContext::default(),
+        context: DecoderContext::default(),
     }
 }
 

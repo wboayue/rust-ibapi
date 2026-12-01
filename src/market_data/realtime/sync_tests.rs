@@ -9,6 +9,7 @@ use crate::market_data::{IgnoreSize, MarketDataType, SmartDepth, TradingHours};
 use crate::messages::IncomingMessages;
 use crate::server_versions;
 use crate::stubs::MessageBusStub;
+use crate::subscriptions::SubscriptionItem;
 use crate::testdata::builders::market_data::{
     depth_market_data_description, market_data_request, market_depth_exchanges_request, market_depth_request, market_depth_response,
     mkt_depth_exchanges_response, realtime_bar_tick, realtime_bars_request, reroute_market_data, reroute_market_depth, tick_bid_ask,
@@ -818,12 +819,9 @@ fn market_data_stream_reads_on_after_10197() {
     let subscription = client.market_data(&contract).subscribe().expect("subscribe failed");
 
     let notice = subscription.next();
-    assert!(
-        matches!(&notice, Some(Ok(crate::subscriptions::SubscriptionItem::Notice(n))) if n.code == 10197),
-        "{notice:?}"
-    );
+    assert!(matches!(&notice, Some(Ok(SubscriptionItem::Notice(n))) if n.code == 10197), "{notice:?}");
     let tick = subscription.next();
-    assert!(matches!(&tick, Some(Ok(crate::subscriptions::SubscriptionItem::Data(_)))), "{tick:?}");
+    assert!(matches!(&tick, Some(Ok(SubscriptionItem::Data(_)))), "{tick:?}");
     drop(subscription);
     assert_eq!(message_bus.request_messages().len(), 2, "request, then the cancel");
 }

@@ -6,6 +6,7 @@ use crate::common::test_utils::helpers::order_status_frame;
 use crate::connection::common::{ConnectionHandler, ConnectionProtocol};
 use crate::connection::sync::Connection;
 use crate::orders::OrderStatusKind;
+use crate::subscriptions::DecoderContext;
 use crate::tests::assert_send_and_sync;
 use crate::transport::common::poison_with;
 use crate::transport::common::MAX_RECONNECT_ATTEMPTS;
@@ -2334,7 +2335,7 @@ fn wrap_subscription<T: crate::subscriptions::StreamDecoder<T>>(
     bus: Arc<TcpMessageBus<MemoryStream>>,
     internal: InternalSubscription,
 ) -> crate::subscriptions::sync::Subscription<T> {
-    crate::subscriptions::sync::Subscription::new(bus, internal, crate::subscriptions::DecoderContext::default())
+    crate::subscriptions::sync::Subscription::new(bus, internal, DecoderContext::default())
 }
 
 type NoticeFixture = (
@@ -4287,7 +4288,7 @@ fn bound(limit: usize) -> BufferBound {
         limit,
         end: &[IncomingMessages::ContractDataEnd],
         continues: |_, _| false,
-        context: crate::subscriptions::DecoderContext::default(),
+        context: DecoderContext::default(),
     }
 }
 

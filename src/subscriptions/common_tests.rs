@@ -51,7 +51,7 @@ fn decoder_context_copy() {
         server_version: 176,
         is_smart_depth: true,
         keep_up_to_date: false,
-        snapshot: false,
+        is_snapshot: false,
         request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
     };
 
@@ -84,14 +84,14 @@ fn decoder_context_equality() {
                 server_version: 176,
                 is_smart_depth: true,
                 keep_up_to_date: false,
-                snapshot: false,
+                is_snapshot: false,
                 request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
             },
             context2: DecoderContext {
                 server_version: 176,
                 is_smart_depth: true,
                 keep_up_to_date: false,
-                snapshot: false,
+                is_snapshot: false,
                 request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
             },
             expected: true,
@@ -147,7 +147,7 @@ fn decoder_context_debug_format() {
         server_version: 176,
         is_smart_depth: true,
         keep_up_to_date: false,
-        snapshot: false,
+        is_snapshot: false,
         request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
     };
 
@@ -281,7 +281,7 @@ fn rejection_ends_request_only_for_verified_codes() {
     };
     // Wire literals, not the `notice.rs` constants: the table pins IB's codes
     // independently of the names. `other` is the code a leak would come from
-    // where one is known (10197 on market data).
+    // where one is known (10197 on a market data snapshot).
     let cases = [
         case("TickTypes", rejection_ends::<TickTypes>, &[200, 354, 10168], 10197),
         case("Bar", rejection_ends::<Bar>, &[200, 354], 10197),

@@ -51,6 +51,8 @@ pub(crate) struct BufferBound {
     /// it accepts is not terminal: TWS goes on sending data after it, so the
     /// route stays open and the error counts against the cap like data.
     pub continues: fn(&crate::messages::Notice, &crate::subscriptions::DecoderContext) -> bool,
+    /// The subscription's own context, so the route and the subscription
+    /// agree on which errors are terminal.
     pub context: crate::subscriptions::DecoderContext,
 }
 

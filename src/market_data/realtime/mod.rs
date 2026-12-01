@@ -486,7 +486,7 @@ impl StreamDecoder<TickTypes> for TickTypes {
     /// it: none was probed, and one that read on would wait for a
     /// `SnapshotEnd` TWS may never send.
     fn error_continues_request(notice: &Notice, context: &DecoderContext) -> bool {
-        notice.code == COMPETING_LIVE_SESSION_CODE && !context.snapshot
+        notice.code == COMPETING_LIVE_SESSION_CODE && !context.is_snapshot
     }
 
     fn is_snapshot_end(&self, _context: &DecoderContext) -> bool {

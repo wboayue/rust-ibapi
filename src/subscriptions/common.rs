@@ -368,7 +368,7 @@ pub struct DecoderContext {
     pub keep_up_to_date: bool,
     /// Whether this is a market data snapshot (`snapshot` or regulatory
     /// snapshot) rather than a stream.
-    pub snapshot: bool,
+    pub is_snapshot: bool,
 }
 
 impl DecoderContext {
@@ -379,7 +379,7 @@ impl DecoderContext {
             request_type: None,
             is_smart_depth: false,
             keep_up_to_date: false,
-            snapshot: false,
+            is_snapshot: false,
         }
     }
 
@@ -403,8 +403,8 @@ impl DecoderContext {
     }
 
     /// Set the market data snapshot flag
-    pub fn with_snapshot(mut self, snapshot: bool) -> Self {
-        self.snapshot = snapshot;
+    pub fn with_snapshot(mut self, is_snapshot: bool) -> Self {
+        self.is_snapshot = is_snapshot;
         self
     }
 }

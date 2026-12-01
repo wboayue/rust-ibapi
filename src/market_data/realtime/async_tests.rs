@@ -898,12 +898,9 @@ async fn market_data_stream_reads_on_after_10197() {
     let mut subscription = client.market_data(&contract).subscribe().await.expect("subscribe failed");
 
     let notice = subscription.next().await;
-    assert!(
-        matches!(&notice, Some(Ok(crate::subscriptions::SubscriptionItem::Notice(n))) if n.code == 10197),
-        "{notice:?}"
-    );
+    assert!(matches!(&notice, Some(Ok(SubscriptionItem::Notice(n))) if n.code == 10197), "{notice:?}");
     let tick = subscription.next().await;
-    assert!(matches!(&tick, Some(Ok(crate::subscriptions::SubscriptionItem::Data(_)))), "{tick:?}");
+    assert!(matches!(&tick, Some(Ok(SubscriptionItem::Data(_)))), "{tick:?}");
     subscription.cancel().await;
     assert_eq!(message_bus.request_messages().len(), 2, "request, then the cancel");
 }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::client::ids::RequestId;
+use crate::subscriptions::DecoderContext;
 use crate::transport::common::Lease;
 use crate::transport::BufferBound;
 
@@ -21,7 +22,7 @@ fn fail_all_skips_a_closed_bounded_route() {
         limit: 1,
         end: &[IncomingMessages::ContractDataEnd],
         continues: |_, _| false,
-        context: crate::subscriptions::DecoderContext::default(),
+        context: DecoderContext::default(),
     };
     let lease = Lease::new();
     let route = Route::bounded(sender, lease.downgrade(), bound, Arc::new(AtomicUsize::new(0)));
