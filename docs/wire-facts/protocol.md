@@ -75,8 +75,9 @@ the cancel; types whose code is verified here now skip it, so the reply no longe
   on market data, after which TWS resumed the ticks in an internet outage; 10299 on historical
   bars, after which TWS sends the bars), and skipping would
   leak TWS resources.
-- 10182 on a keep-up-to-date bar request: the cancel reply differs between runs (366 in some,
-  none in others); see [Keep-up-to-date bars after an internet
+- 10182 on a keep-up-to-date bar request: a cancel drew 366 in the 2026-11-26 runs; no cancel
+  was written after a 10182 in the 2026-11-30 runs, so their reply is not observed; see
+  [Keep-up-to-date bars after an internet
   cut](market-data.md#keep-up-to-date-bars-after-an-internet-cut).
 - **Not probed:** 354 and 10168 on market data during RTH; the cancel reply after 10197; market depth 354
   on a stock.

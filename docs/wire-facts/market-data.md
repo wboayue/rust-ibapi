@@ -584,9 +584,12 @@ keep-up-to-date bars on EUR.USD and BTC/PAXOS; #1300.*
 - It came 10.2 s (C), 19.0 s (B), 19.1 s (F), 53.7 s (D), and 63.8 s (E) after the cut began, and
   20.3 s in A. Each run had 5 requests with 10182 (7 in C, 3 in A).
 - The old request never delivered again: it stopped at the last bar before the cut and stayed
-  silent to the end of the run, 3 to 35 minutes later (B, C, D, E, F). An explicit cancel after
-  the 10182 drew no reply (6 of 6 runs, up to 2083 s). The 2026-11-26 runs below differ: there
-  the cancel drew 366 in 4 of 4 cases. The runs do not show why.
+  silent to the end of the run, 3 to 35 minutes later (B, C, D, E, F). **Not observed:** TWS's
+  reply to a cancel after the 10182. The probe called cancel 1 s after each 10182, but no
+  `cancelHistoricalData` frame was written after any of them on any connection in the six runs:
+  the library revision used there treated the 10182 as ending the request and skipped the
+  cancel (debug log `cleanup request channel <id>: removed=true`, no frame). The 2026-11-26
+  runs below did write the cancel.
 - A new request for the same bars returned 31 bars (30 minutes plus the current one) holding
   every outage minute: 2 of 2 (B), 3 of 3 (C), 7 of 7 (D), and 21 of 21 (F), for EUR.USD and
   BTC. It was answered 0.2 to 1.0 s after the later of the 1102 and the contract's HMDS 2106 (B 0.8
@@ -602,7 +605,7 @@ re-requested; #1300, #1315.*
 - 10182 arrived in the same millisecond as 2105 for `cashhmds`, after it, every run, every client
   (one also got 165); 2026-11-26, about 1 ms after it. No frame followed in 270 s, 389 s, 635 s,
   1587 s and 390 s.
-- **Cancel reply, differs from the 2026-11-30 runs above:** on 2026-11-26 (a 20-minute Wi-Fi cut
+- **Cancel reply, observed only in these runs:** on 2026-11-26 (a 20-minute Wi-Fi cut
   and a 2-minute router uplink cut), a cancel after the 10182 drew 366 within 3 ms of the
   cancel in 4 of 4 cases. In the captured one the cancel went 3 ms after the 10182:
 
@@ -612,11 +615,9 @@ re-requested; #1300, #1315.*
   12:01:30.660 no recipient for error (id=1500000003): [366] No historical data query found for ticker id:1500000003
   ```
 
-  The 2026-11-30 runs drew no reply in 6 of 6, and the 2026-11-27 run below drew no 366 for a
-  cancel 1 s after the 10182. All are paper TWS 223 with the cut by Wi-Fi or uplink; the runs
-  differ in date, session (US holiday (2026-11-26) vs regular hours (2026-11-30); 2026-11-27
-  session not recorded) and cut length, and in how soon the cancel followed the 10182 where that
-  was recorded (3 ms, 1 s). Which of these matters is not known.
+  No cancel was written after a 10182 in the 2026-11-30 runs (above), so they show neither a
+  reply nor its absence. Whether a cancel after a 10182 draws 366 or nothing in a regular-hours
+  session is not observed.
 - A new request after the restore returned a batch covering every outage minute, 2.5 to 3.7 s
   after the 1102. One sent at the first HMDS OK was answered 0.6 s after the 1102, one sent at the
   second HMDS OK 0.1 s before it.
@@ -629,8 +630,10 @@ re-requested; #1300, #1315.*
   cut.* 10182 arrived just after the `cashhmds` 2105 and 12.2 s before the 1100. A new
   keep-up-to-date request sent 5 s after that 10182, with HMDS still down, stayed outstanding. Its
   first batch arrived after the 2106 and 0.24 s after the 1102: 121 one-minute bars covering all six
-  affected minute closes, followed by further updates. A cancel of the ended request 1 s after the
-  10182 drew no matching 366. The active re-request probe separately saw 366 on other request IDs.
+  affected minute closes, followed by further updates. The probe called cancel on the ended
+  request 1 s after the 10182; that run's log does not show whether a cancel frame was written,
+  so the missing 366 is not evidence. The active re-request probe separately saw 366 on other
+  request IDs.
 - **Not probed** (in these earlier runs): the path where an HMDS farm goes inactive (2107)
   instead of reporting OK; stocks, futures.
 

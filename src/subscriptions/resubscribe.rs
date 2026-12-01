@@ -155,7 +155,7 @@ fn read<S, W, T>(
         // end here rather than block, and don't resend it after a later reconnect.
         Some(Ok(item)) if snapshot_ended => Step::Yield(Ok(item), State::Done),
         Some(Ok(item)) => Step::Yield(Ok(item), State::Reading(subscription, watch)),
-        // Dropping the ended subscription still writes the cancel, which TWS leaves unanswered.
+        // Dropping the ended subscription still writes the cancel.
         Some(Err(e)) => match ended(e, watch) {
             Ended::FarmLost(watch) => Step::Continue(State::Waiting(watch)),
             Ended::Failed(e) => Step::Yield(Err(e), State::Done),
