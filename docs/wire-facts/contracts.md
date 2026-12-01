@@ -389,6 +389,45 @@ in GBP (conid 3310674, `priceMagnifier` 100, rule 1918 on LSE), BUY 1 limit orde
   `minAlgoSize`; what the AAPL step governs (sub-penny prices and fractional shares are both
   smaller than its `minTick` 0.01 and `minSize` 0.0001).
 
+### Index exchanges that resolve
+
+*Live 2026-11-15 Sun 08:07 and 08:15 ET (off-hours), 2026-11-16 Mon 18:04 ET (off-hours) and
+2026-11-29 Sun 09:11-09:21 ET (weekend), paper Gateway, server 226; IND requests.*
+
+- Resolve, one row each: SPX/CBOE, DAX/EUREX (EUR), NDX/NASDAQ, RUT/RUSSELL, VIX/CBOE,
+  DJX/CBOE, INDU/CME, Z/ICEEU (GBP), ESTX50/EUREX (EUR). Currency USD unless shown.
+- Draw 200 "No security definition has been found for the request": NDX/CBOE, DJI/CBOE,
+  RUT/CBOE, FTSE/LSE (GBP), VIX/SMART (USD), DJI/CME, FTSE/ICEEU (GBP), and NDX, RUT, VIX, DJI,
+  FTSE with exchange and currency both empty.
+- With the exchange set and the currency empty, SPX/CBOE, VIX/CBOE, NDX/NASDAQ, DAX/EUREX,
+  ESTX50/EUREX and N225/OSE.JPN each resolved to one row in the index's own currency (USD, EUR,
+  JPY). DAX/EUREX with USD drew 200.
+- SPX also resolved with exchange and currency both empty; the five symbols above did not.
+- 2026-11-29, the same six pairs, currency empty against the index's own currency:
+  `contract_details` repeated the result above; `historical_data` (5 D of 1-hour TRADES bars,
+  regular hours) returned the same bar counts, first bars and last closes; `historical_ticks`
+  (10 TRADES ticks ending now) the same first tick; `market_data` with `DelayedFrozen` returned
+  delayed ticks for both forms; `head_timestamp` (TRADES, regular hours) the same timestamp,
+  except N225 once (empty 2005-06-30 00:00 UTC, own 2005-06-29 23:00 UTC; four later requests,
+  two of each form, all gave 23:00). SPX with EUR and DAX with USD drew 200 on each of these
+  requests and on `realtime_bars`.
+- `market_data` also drew 354 ("Requested market data is not subscribed ...") on some repeat
+  subscriptions to the same index, with either form. Sent empty then own, the own form drew 354
+  for all six; sent own, empty, own, empty, each index drew 354 once, four times on the empty
+  form and twice on the own form, never on the first subscription. The 354 most likely follows
+  the repeat, not the currency.
+- `realtime_bars` (TRADES) returned no bars for either form: 420 (`Invalid Real-time Query:No
+  market data permissions for <exchange> IND`) on the first request for each index in a run,
+  then 354 (420 once, DAX with EUR), with either form. Since the wrong currency drew 200
+  instead, the empty-currency contract most likely got past contract resolution there.
+- Before 6.0, `Contract::index` filled in SPX/CBOE, NDX/CBOE, DJI/CBOE, RUT/CBOE, DAX/EUREX,
+  FTSE/LSE and SMART for any other symbol: of the probed outputs, only SPX and DAX resolved.
+  `Contract::index` now requires the exchange and leaves the currency unset.
+- **Not probed:** real-time bars and live (non-delayed) market data with a data permission
+  (the paper account has none for these indices); `WhatToShow` values other than TRADES;
+  extended hours; a run during market hours; a wrong currency for indices other than SPX and
+  DAX; IND on SMART for symbols other than VIX; indices outside this list.
+
 ### Local symbols of HKFE, OSE and KSE options
 
 *Live 2026-11-24 21:47-21:51 UTC (HKFE, OSE and KSE closed) and 2026-11-25 06:21 UTC (SEHK

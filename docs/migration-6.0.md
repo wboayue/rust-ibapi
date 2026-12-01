@@ -2418,3 +2418,53 @@ for item in &client.market_data(&contract).subscribe()? {
     }
 }
 ```
+
+### 74. `Contract::index` returns an `IndexBuilder` that requires the exchange; `index` and `option` take `impl Into<Symbol>`
+
+`Contract::index(symbol)` returned a finished `Contract` with an exchange and currency picked
+from the symbol: CBOE/USD for SPX, NDX, DJI and RUT, EUREX/EUR for DAX, LSE/GBP for FTSE, and
+SMART/USD for any other symbol. Probed, only SPX and DAX resolved with those values; NDX, DJI,
+RUT, FTSE and VIX drew error 200 ("No security definition has been found for the request")
+([wire facts](wire-facts/contracts.md#index-exchanges-that-resolve)).
+
+It now returns `IndexBuilder`, with no exchange table. `on_exchange(..)` is required before
+`build()`, and `build()` returns `Contract`. `in_currency(..)` is optional and the currency is
+unset by default. Probed with six indices on their exchanges, an unset currency gave the same
+results as the index's own currency for `contract_details`, `historical_data`, `head_timestamp`,
+`historical_ticks` and delayed `market_data`, and a different currency (SPX with EUR, DAX with
+USD) drew 200 on each of them. `realtime_bars` and live market data are not settled: the paper
+account had no permission for them, and both forms drew the same permission errors.
+
+| 5.x | 6.0 |
+|---|---|
+| `Contract::index(symbol: &str) -> Contract` | `Contract::index(symbol: impl Into<Symbol>) -> IndexBuilder` |
+| `Contract::option(symbol: &str, ..) -> Contract` | `Contract::option(symbol: impl Into<Symbol>, ..) -> Contract` |
+
+```rust,ignore
+// 5.x
+let spx = Contract::index("SPX");  // CBOE, USD
+let vix = Contract::index("VIX");  // SMART, USD: error 200 at TWS
+
+// 6.0
+let spx = Contract::index("SPX").on_exchange("CBOE").build();  // currency unset
+let vix = Contract::index("VIX").on_exchange("CBOE").build();
+let dax = Contract::index("DAX").on_exchange("EUREX").in_currency("EUR").build();
+let spx = Contract::index("SPX").build();  // doesn't compile: no exchange
+```
+
+The compiler catches a call that uses the result as a `Contract` (E0308 or E0609) and a
+`build()` without `on_exchange` (E0599). It does not catch:
+
+- An exchange copied from the 5.x table. `on_exchange("CBOE")` for NDX, DJI or RUT still draws
+  200; NDX is on NASDAQ and RUT on RUSSELL. DJI and FTSE resolve under other symbols: the Dow
+  as INDU on CME (or DJX on CBOE), the FTSE 100 as Z on ICEEU (wire facts above).
+- The currency. A built index has `currency` `""`, not `"USD"` / `"EUR"` / `"GBP"`; code that
+  reads `contract.currency` from it sees the empty string. Call `in_currency(..)` to set it, or
+  read the currency from `contract_details`.
+- The requests. Without `in_currency(..)`, a request for the index goes out with no currency
+  where 5.x sent one. For the requests probed the results matched (above). For `realtime_bars`
+  and live market data that is not settled; `in_currency(..)` with the index's own currency
+  sends what 5.x sent for SPX and DAX.
+
+`Contract::option` with a `&str`, `String` or `&String` symbol compiles unchanged; it now also
+takes a `Symbol`.
