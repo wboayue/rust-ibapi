@@ -62,6 +62,28 @@ pub const ORDER_CREATION_PENDING_CODE: i32 = 1104;
 /// `PositionEnd` ends with it as `Err(Error::Notice)`.
 pub const POSITIONS_UNAVAILABLE_CODE: i32 = 2151;
 
+/// "Failed to request live updates (disconnected).": TWS ends a keep-up-to-date historical bar
+/// request with it when the request's HMDS farm breaks, and never serves that request again
+/// (`docs/wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut`).
+///
+/// A `subscribe_with_updates()` subscription ends with it as `Err(Error::Notice)`.
+/// `Client::resubscribing` instead yields it as a
+/// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice) marking the gap,
+/// then reopens the request once TWS reports the farm back.
+///
+/// # Examples
+///
+/// ```
+/// use ibapi::subscriptions::SubscriptionItem;
+/// use ibapi::LIVE_UPDATES_DISCONNECTED_CODE;
+///
+/// fn is_farm_gap<T>(item: &SubscriptionItem<T>) -> bool {
+///     matches!(item, SubscriptionItem::Notice(notice) if notice.code == LIVE_UPDATES_DISCONNECTED_CODE)
+/// }
+/// # let _ = is_farm_gap::<()>;
+/// ```
+pub const LIVE_UPDATES_DISCONNECTED_CODE: i32 = 10182;
+
 /// "Market depth data has been RESET". A [`DATA_ADVISORY_CODES`] entry; a
 /// depth subscription yields it as [`MarketDepths::Reset`](crate::market_data::realtime::MarketDepths::Reset).
 pub(crate) const MARKET_DEPTH_RESET_CODE: i32 = 317;

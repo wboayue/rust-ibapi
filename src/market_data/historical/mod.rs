@@ -666,6 +666,9 @@ impl StreamDecoder<HistoricalDataFrame> for HistoricalDataFrame {
         cancel_historical_data(request_id).map(Some)
     }
 
+    /// Live: keep-up-to-date requests draw 10182 when their HMDS farm breaks.
+    const ENDED_BY_FARM_LOSS: bool = true;
+
     /// `End` ends the request only without `keep_up_to_date`; with it, updates
     /// follow and drop must still cancel.
     fn is_snapshot_end(&self, context: &DecoderContext) -> bool {

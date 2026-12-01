@@ -327,6 +327,16 @@ pub mod async_impl {
             }
         }
 
+        /// The next event already queued, without waiting; `None` when none is
+        /// (or the bus shut down).
+        pub(crate) fn try_next(&mut self) -> Option<NoticeEvent> {
+            match self.receiver.try_recv() {
+                Ok(event) => Some(event),
+                Err(broadcast::error::TryRecvError::Lagged(skipped)) => Some(NoticeEvent::Gap(Gap::Lagged { skipped })),
+                Err(_) => None,
+            }
+        }
+
         /// `Stream` adapter for combinator-style consumption (`.take`, `.filter`, ...).
         pub fn stream(&mut self) -> impl Stream<Item = NoticeEvent> + Unpin + '_ {
             Box::pin(unfold(self, |s| async move { s.next().await.map(|n| (n, s)) }))

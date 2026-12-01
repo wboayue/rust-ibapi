@@ -423,6 +423,13 @@ pub(crate) trait StreamDecoder<T> {
     /// an error ends a capped stream.
     const END_MESSAGES: &'static [IncomingMessages] = &[];
 
+    /// Whether TWS can end this stream's request with
+    /// [`LIVE_UPDATES_DISCONNECTED_CODE`](crate::LIVE_UPDATES_DISCONNECTED_CODE)
+    /// (10182) when its HMDS farm breaks, so `Client::resubscribing` watches the
+    /// farm notices from the time it opens the request and reopens it once TWS
+    /// reports a recovery. Default: `false`.
+    const ENDED_BY_FARM_LOSS: bool = false;
+
     /// Whether a terminal error notice also ends the request at TWS, so drop
     /// writes no cancel (TWS would answer it with an error: 300, 310 or 366). Opt in only where
     /// that is wire-verified: ending the stream on our side doesn't prove TWS

@@ -51,6 +51,7 @@ pub mod r#async;
 
 pub(crate) mod notice_stream;
 
+mod farm_recovery;
 mod resubscribe;
 #[cfg(feature = "sync")]
 pub use notice_stream::sync_impl::NoticeStreamIter;

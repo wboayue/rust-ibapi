@@ -2353,3 +2353,35 @@ every commission report in a reply, other clients' included, to `order_update_st
   replies added can drop that. On a master client, other clients' commission reports no longer
   reach `order_update_stream`, and 6.0 has no live feed of them: poll `executions()`, with an
   `ExecutionFilter` naming the client, for a snapshot.
+
+### 72. `resubscribing` reopens historical bars that TWS ended with 10182
+
+During an internet outage the API connection stays up, so `Client::resubscribing` saw no
+reconnect. TWS ends a historical bar request with live updates (`subscribe_with_updates`) with
+error 10182 "Failed to request live updates (disconnected)." when the request's HMDS farm breaks,
+and never serves that request again (live 2026-11-30, paper TWS 223). The 5.x stream ended with
+`Err(Error::Notice)` on it.
+
+The 6.0 stream yields the 10182 as `SubscriptionItem::Notice`, waits until TWS reports a recovery
+(a 1101 or 1102, or each HMDS farm it reported broken back), and opens the request again. The
+new request's `Bars` hold the outage's bars, so treat the 10182 as the start of a gap that the
+next `Bars` fills. The wait has no time limit; drop the stream to stop waiting.
+`LIVE_UPDATES_DISCONNECTED_CODE` names the code.
+
+```rust,ignore
+// 5.x: the stream ends on the farm loss
+for item in client.resubscribing(open) {
+    if let Err(Error::Notice(n)) = &item {
+        if n.code == 10182 { /* open the request again yourself, once the farm is back */ }
+    }
+}
+
+// 6.0: the farm loss is a notice; the reopened request's bars follow
+for item in client.resubscribing(open) {
+    match item {
+        Ok(SubscriptionItem::Notice(n)) if n.code == LIVE_UPDATES_DISCONNECTED_CODE => mark_gap(),
+        Ok(SubscriptionItem::Data(frame)) => process(frame),
+        _ => {}
+    }
+}
+```
