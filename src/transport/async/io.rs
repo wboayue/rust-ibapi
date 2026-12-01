@@ -243,7 +243,11 @@ impl AsyncSocket {
     }
 }
 
-/// Tracks bytes accepted by the writer before its flush succeeds.
+/// Tracks bytes accepted by the writer before its flush succeeds. Dropped
+/// with bytes accepted but not flushed, it breaks the connection: a buffered
+/// writer may have sent only part of the frame, and the next frame would be
+/// misread from there. The TCP half flushes at once, so there this only
+/// covers a write cut off mid-frame.
 struct FrameProgress<'a> {
     socket: &'a AsyncSocket,
     len: usize,

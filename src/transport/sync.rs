@@ -244,8 +244,10 @@ impl SharedChannels {
     }
 
     // Deliver `message` to every live subscription registered for its type,
-    // except one still passing over an earlier request's reply; returns
-    // whether any was registered. With none, the frame is dropped: a shared
+    // except one still passing over an earlier request's reply. Returns
+    // whether any subscription is registered for the type, delivered to or
+    // not: a frame a subscription passes over is still routed. With none,
+    // the frame is dropped: a shared
     // response nobody asked for (e.g. `OpenOrder` from another client, or
     // after the requester's drop).
     fn send_message(&self, message_type: IncomingMessages, message: &ResponseMessage) -> bool {
@@ -619,7 +621,9 @@ impl<S: Stream> TcpMessageBus<S> {
 
                 // Fail every registered channel before reconnecting, not
                 // after: nothing they wait for can arrive on the dead
-                // session, and the reconnect can run for minutes.
+                // session, and the reconnect can run for minutes. Sever
+                // first: a shared subscribe holds the count lock across its
+                // write, and `reset` waits for that lock.
                 self.connection.socket.sever();
                 self.reset();
 

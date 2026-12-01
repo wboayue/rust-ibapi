@@ -1234,7 +1234,9 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
     }
 
     /// Writes a shared request for `send_shared`; `started` is set once a
-    /// byte reaches the writer.
+    /// byte reaches the writer. `write_now`'s checks, plus the session: the
+    /// request was counted against `session`'s replies, so it must not go
+    /// out on a later one.
     async fn write_shared(&self, session: u64, message: &[u8], started: &AtomicBool) -> Result<(), Error> {
         let Ok(_session) = self.session.try_read() else {
             return Err(self.ended_reason(Error::Reconnecting));

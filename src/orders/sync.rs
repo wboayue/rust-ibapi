@@ -48,7 +48,7 @@ impl Client {
     /// counted: replies carry no request id and TWS also sends `OpenOrder` frames unsolicited,
     /// so the rest of an abandoned reply cannot be told from a later request's. A later
     /// `all_open_orders` or [`open_orders`](Self::open_orders) call passes over the
-    /// abandoned reply before reading its own, and waits for it while TWS has not sent it.
+    /// abandoned reply before reading its own, and waits until TWS sends it.
     /// Reconnecting resets the count.
     ///
     /// # Examples
@@ -236,7 +236,7 @@ impl Client {
     /// `CompletedOrdersEnd` arrives, abandoned mid-reply or after the caller's own timeout,
     /// stays counted: replies carry no request id, so the rest of an abandoned reply cannot be
     /// told from a later request's. A later `completed_orders` call passes over the abandoned
-    /// reply before reading its own, and waits for it while TWS has not sent it. Reconnecting
+    /// reply before reading its own, and waits until TWS sends it. Reconnecting
     /// resets the count.
     ///
     /// A completed order's `total_quantity` is the quantity left unfilled, not the size
@@ -438,7 +438,7 @@ impl Client {
     /// counted: replies carry no request id and TWS also sends `OpenOrder` frames unsolicited,
     /// so the rest of an abandoned reply cannot be told from a later request's. A later
     /// `open_orders` or [`all_open_orders`](Self::all_open_orders) call passes over the
-    /// abandoned reply before reading its own, and waits for it while TWS has not sent it.
+    /// abandoned reply before reading its own, and waits until TWS sends it.
     /// Reconnecting resets the count.
     ///
     /// # Examples

@@ -295,6 +295,10 @@ impl UnansweredReplies {
             end: Some(end),
             remaining: *pending,
         };
+        if skip.remaining > 0 {
+            // A held reply makes this request wait; the log shows why.
+            log::debug!("{request:?} waits for {} earlier {end:?} replies", skip.remaining);
+        }
         *pending += 1;
         skip
     }
