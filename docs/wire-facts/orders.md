@@ -1242,8 +1242,9 @@ change arrived for any of them.
   unchanged.
 - A downstream claim that a refused modify can make TWS report the working order as `Inactive`
   did not reproduce in these seven variants.
-- **Not probed:** live accounts. IB Gateway is in the 18:54 and 2026-12-01 runs below. Modifies during US RTH and of a partly filled order
-  are in the 14:31 and 15:13 runs below; an accepted modify of a locate-held order is in [Short
+- **Not probed:** live accounts. IB Gateway is in the 2026-11-30 18:54 and 2026-12-01 05:42 runs
+  below. Modifies during US RTH and of a partly filled order are in the 14:31 and 15:13 runs below;
+  an accepted modify of a locate-held order is in [Short
   sales](#short-sales-locate-hold-and-not-available-for-short-sale).
 
 *Live 2026-11-30 12:27-12:53 UTC (Monday; CME open, US stocks pre-market), paper TWS, server 223;
@@ -1329,20 +1330,37 @@ an `order_status_stream` and a `wait_for_fill` opened before the modify, and `or
 - **Not probed:** 10242 and 355 under id 0 on Gateway.
 
 *Live 2026-12-01 05:42 UTC (Tuesday, 00:42 ET; US stocks closed), paper IB Gateway, server 226;
-PR #1409 probe, read through the library (async and blocking clients, one run each). AAPL BUY 1 LMT
-1.00 (`PreSubmitted`, 399 "will not be placed at the exchange until 2026-12-01 09:30:00
-US/Eastern"), then on the same order id a modify to 1.001, a modify to 1.01, a modify to 1.011, a
-cancel, and a second cancel.*
+PR #1409 probe, one run each with the async and the blocking client, read through the library.
+AAPL BUY 1 LMT 1.00 (`PreSubmitted`, 399 "will not be placed at the exchange until 2026-12-01
+09:30:00 US/Eastern"), then on the same order id a modify to 1.001, a modify to 1.01, a modify to
+1.011, a cancel, and a second cancel.*
 
-- **201**: each off-tick modify (1.001, 1.011) drew an open-order and status echo (`PreSubmitted`),
-  then 201 "Order rejected - reason:Invalid Price", then two more open-order and status pairs, all
-  `PreSubmitted`. No `Inactive` came, and the order stayed working. This is the same order as
-  on TWS server 223 above. Two refusals per client, four in all.
-- The accepted modify to 1.01 drew two open-order and status pairs, `PreSubmitted`.
+- **201**, four refusals (two off-tick modifies per client): each drew one open-order and status
+  echo (`PreSubmitted`), then 201 "Order rejected - reason:Invalid Price", then two more open-order
+  and status pairs, all `PreSubmitted`. No `Inactive` came. This has the same shape as the Gateway
+  226 refusal in [Refused modifies from a new connection](#refused-modifies-from-a-new-connection)
+  (one echo pair, 201, two pairs), now on the connection that placed the order. The order matches
+  TWS 223 above (echo, 201, more echoes), but the counts differ: TWS sent two pairs before the 201
+  and one status after.
+- The order stayed working: the next modify was accepted and the cancel drew `Cancelled`.
+- The modify to 1.01 drew no notice, and two open-order and status pairs, `PreSubmitted`. TWS
+  sent three pairs; see [Frames after an accepted modify](#frames-after-an-accepted-modify).
 - The cancel drew `Cancelled` and 202 with an empty reason. The second cancel drew 10148 "state:
-  Cancelled".
-- **Not probed:** frame timing (frames were read in 2.5 s batches, without a raw capture); a 201
-  for size or margin on Gateway; a resting order that is `Submitted`.
+  Cancelled", as on TWS ([Cancel refusals](#cancel-refusals)).
+- **Subscriptions** (on the build with #1409): the routing matches the TWS **Subscriptions** bullet of the
+  2026-11-24 entry below.
+  - A refused modify's 201 ended that modify's own `place_order` subscription as an error.
+  - The 201 reached the earlier `place_order` subscriptions, including the accepted modify's, as a
+    notice. Those subscriptions kept receiving frames.
+  - The 202 reached every open `place_order` subscription and the `cancel_order` one.
+  - The second cancel's 10148 ended its `cancel_order` subscription as an error and reached the
+    open `place_order` subscriptions as a notice.
+- **Not probed:**
+  - the echoed terms and `open_orders`, since only status names were logged;
+  - frame timing, since frames were read in 2.5 s batches without a raw capture, so counts are as
+    the subscriptions received them;
+  - a 201 for size or margin on Gateway;
+  - a resting order that is `Submitted`.
 
 *Live 2026-11-24 04:25-04:36 ET (off-hours) and 16:14-16:21 UTC (US regular hours), paper TWS,
 server 223; EUR.USD BUY 20,000 LMT 0.95 (`Submitted`), then MSFT BUY LMT at or above the ask,
@@ -1484,6 +1502,8 @@ subscription (which ended on it) and `order_update_stream`, and came with no sta
   on the Gateway. On TWS a cancelled
   one draws 10148 from a new connection too; see
   [Cancel from a new connection of an order finished on an earlier one](#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one).
+- On the same connection, Gateway 226 also drew 10148 "state: Cancelled" for a second cancel
+  (2026-12-01 05:42 run in [Refused modifies](#refused-modifies-leave-the-order-working)).
 - A held order that TWS lost in a restart draws 10147 as well; see
   [Held orders: listings, cancel sequence, other clients, release](#held-orders-listings-cancel-sequence-other-clients-release).
 - A partly filled order (F, 2026-11-30 14:31) drew `Cancelled` and 202; see [Refused
