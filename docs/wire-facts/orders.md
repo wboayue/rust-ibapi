@@ -1242,7 +1242,7 @@ change arrived for any of them.
   unchanged.
 - A downstream claim that a refused modify can make TWS report the working order as `Inactive`
   did not reproduce in these seven variants.
-- **Not probed:** IB Gateway; live accounts. Modifies during US RTH and of a partly filled order
+- **Not probed:** live accounts. IB Gateway is in the 18:54 and 2026-12-01 runs below. Modifies during US RTH and of a partly filled order
   are in the 14:31 and 15:13 runs below; an accepted modify of a locate-held order is in [Short
   sales](#short-sales-locate-hold-and-not-available-for-short-sale).
 
@@ -1327,6 +1327,22 @@ an `order_status_stream` and a `wait_for_fill` opened before the modify, and `or
   78 ms after the modify. It reached `order_update_stream` only; the modify's `place_order`
   subscription received no notice, and the order stayed `Submitted` with quantity 1.
 - **Not probed:** 10242 and 355 under id 0 on Gateway.
+
+*Live 2026-12-01 05:42 UTC (Tuesday, 00:42 ET; US stocks closed), paper IB Gateway, server 226;
+PR #1409 probe, read through the library (async and blocking clients, one run each). AAPL BUY 1 LMT
+1.00 (`PreSubmitted`, 399 "will not be placed at the exchange until 2026-12-01 09:30:00
+US/Eastern"), then on the same order id a modify to 1.001, a modify to 1.01, a modify to 1.011, a
+cancel, and a second cancel.*
+
+- **201**: each off-tick modify (1.001, 1.011) drew an open-order and status echo (`PreSubmitted`),
+  then 201 "Order rejected - reason:Invalid Price", then two more open-order and status pairs, all
+  `PreSubmitted`. No `Inactive` came, and the order stayed working. This is the same order as
+  on TWS server 223 above. Two refusals per client, four in all.
+- The accepted modify to 1.01 drew two open-order and status pairs, `PreSubmitted`.
+- The cancel drew `Cancelled` and 202 with an empty reason. The second cancel drew 10148 "state:
+  Cancelled".
+- **Not probed:** frame timing (frames were read in 2.5 s batches, without a raw capture); a 201
+  for size or margin on Gateway; a resting order that is `Submitted`.
 
 *Live 2026-11-24 04:25-04:36 ET (off-hours) and 16:14-16:21 UTC (US regular hours), paper TWS,
 server 223; EUR.USD BUY 20,000 LMT 0.95 (`Submitted`), then MSFT BUY LMT at or above the ask,
