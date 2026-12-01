@@ -5,17 +5,34 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::errors::Error;
-use crate::messages::{IncomingMessages, Notice, OutgoingMessages, ResponseMessage, SUBSCRIPTION_LAG_CODE};
+use crate::messages::{IncomingMessages, Notice, OutgoingMessages, ResponseMessage};
 
 /// An item yielded by a [`Subscription`](crate::subscriptions::Subscription).
 ///
 /// Subscriptions yield `Result<SubscriptionItem<T>, Error>` items. `Data(T)` is
 /// the decoded payload; `Notice` is a non-fatal IB notice (warning codes in
 /// [`WARNING_CODE_RANGE`](crate::messages::WARNING_CODE_RANGE)) bound to this
-/// subscription — the stream stays open. Use the
+/// subscription — the stream stays open; `Gap` says the client lost items
+/// from this stream. Use the
 /// `filter_data` adapter on the `Subscription` (sync: via `SubscriptionItemIterExt`;
 /// async: via `SubscriptionItemStreamExt`) when you only care about data and
-/// want notices logged automatically.
+/// want notices and gaps logged automatically.
+///
+/// # Examples
+///
+/// ```
+/// use ibapi::subscriptions::{Gap, SubscriptionItem};
+///
+/// fn handle(item: SubscriptionItem<f64>) {
+///     match item {
+///         SubscriptionItem::Data(price) => println!("price: {price}"),
+///         SubscriptionItem::Notice(notice) => println!("notice: {notice}"),
+///         SubscriptionItem::Gap(Gap::Reconnected) => println!("reconnected: resync"),
+///         SubscriptionItem::Gap(Gap::Lagged { skipped }) => println!("{skipped} frames lost: resync"),
+///     }
+/// }
+/// # handle(SubscriptionItem::Gap(Gap::Reconnected));
+/// ```
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum SubscriptionItem<T> {
     /// A successfully decoded payload from the subscription stream.
@@ -27,14 +44,66 @@ pub enum SubscriptionItem<T> {
     /// on the order-update stream — order-bound errors. Receiving a notice does
     /// not terminate the stream.
     Notice(Notice),
+    /// Items are missing from this stream: the client dropped them, or a
+    /// reconnect started a new session. TWS sends nothing for it. The stream
+    /// stays open; state built from earlier items may be stale.
+    Gap(Gap),
 }
 
 impl<T> SubscriptionItem<T> {
-    /// Returns the inner data value, dropping notices. Pure conversion — no side effects.
+    /// Returns the inner data value, dropping notices and gaps. Pure conversion — no side effects.
     pub fn into_data(self) -> Option<T> {
         match self {
             SubscriptionItem::Data(t) => Some(t),
-            SubscriptionItem::Notice(_) => None,
+            SubscriptionItem::Notice(_) | SubscriptionItem::Gap(_) => None,
+        }
+    }
+}
+
+/// Why items are missing from a stream. Raised by this client, never by TWS.
+///
+/// Yielded in-band as [`SubscriptionItem::Gap`]. Readers that assemble a
+/// complete result (`collect_to_end_within`, `next_batch` and what is built on
+/// them) fail with [`Error::Gap`] instead, since the rows would be incomplete.
+/// Either way, treat state built from earlier items as stale and resync it.
+///
+/// # Examples
+///
+/// ```
+/// use ibapi::subscriptions::Gap;
+///
+/// let gap = Gap::Lagged { skipped: 3 };
+/// assert_eq!(gap.to_string(), "fell behind; 3 frames dropped");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Gap {
+    /// The consumer fell behind its channel, which evicted `skipped` frames.
+    /// Async only: the sync transport's queues are unbounded.
+    ///
+    /// On market data and other non-order streams this is lossy by design
+    /// (freshness beats completeness, and the next tick corrects it); raise
+    /// `ClientBuilder::channel_capacity` or consume faster. On order streams
+    /// (`place_order`, `cancel_order`, `exercise_options`, `executions`,
+    /// `order_update_stream`, the open/completed-order streams) order state
+    /// was lost and the client logs it as
+    /// an error: resync with `open_orders()` / `executions()` before acting
+    /// on recorded state.
+    Lagged {
+        /// How many frames the channel evicted.
+        skipped: u64,
+    },
+    /// The transport reconnected: a new session whose server-side state
+    /// started empty. `Client::resubscribing` yields it before the first item
+    /// of each subscription it reopens, and `order_update_stream`, which
+    /// survives the reconnect, yields it once the new session is live.
+    Reconnected,
+}
+
+impl std::fmt::Display for Gap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Gap::Lagged { skipped } => write!(f, "fell behind; {skipped} frames dropped"),
+            Gap::Reconnected => write!(f, "transport reconnected; new session"),
         }
     }
 }
@@ -66,8 +135,8 @@ pub(crate) fn drain_outcome<T>(item: Result<SubscriptionItem<T>, Error>) -> Opti
     }
 }
 
-/// Maps `Ok(Notice)` to `None` (logged at `warn!`); passes `Data` and `Err`
-/// through unchanged.
+/// Maps `Ok(Notice)` and `Ok(Gap)` to `None` (logged at `warn!`); passes
+/// `Data` and `Err` through unchanged.
 pub(crate) fn filter_notice<T>(item: Result<SubscriptionItem<T>, Error>) -> Option<Result<T, Error>> {
     match item {
         Ok(SubscriptionItem::Data(t)) => Some(Ok(t)),
@@ -75,20 +144,23 @@ pub(crate) fn filter_notice<T>(item: Result<SubscriptionItem<T>, Error>) -> Opti
             log::warn!("ib notice on subscription: {n}");
             None
         }
+        Ok(SubscriptionItem::Gap(gap)) => {
+            log::warn!("gap on subscription: {gap}");
+            None
+        }
         Err(e) => Some(Err(e)),
     }
 }
 
-/// Turns a broadcast-lag notice ([`SUBSCRIPTION_LAG_CODE`]) into
-/// `Err(Error::Notice)`; passes everything else through unchanged.
+/// Turns a [`SubscriptionItem::Gap`] into `Err(Error::Gap)`; passes everything
+/// else through unchanged.
 ///
 /// For readers that assemble a complete result from several frames: the
-/// evicted frames can't be recovered, so a result read past the gap would be
-/// missing rows. Streams keep the notice non-terminal. Async only in practice
-/// — the sync transport never lags.
-pub(crate) fn lag_as_error<T>(item: Result<SubscriptionItem<T>, Error>) -> Result<SubscriptionItem<T>, Error> {
+/// missing frames can't be recovered, so a result read past the gap would be
+/// missing rows. Streams keep the gap non-terminal.
+pub(crate) fn gap_as_error<T>(item: Result<SubscriptionItem<T>, Error>) -> Result<SubscriptionItem<T>, Error> {
     match item {
-        Ok(SubscriptionItem::Notice(notice)) if notice.code == SUBSCRIPTION_LAG_CODE => Err(Error::Notice(notice)),
+        Ok(SubscriptionItem::Gap(gap)) => Err(Error::Gap(gap)),
         item => item,
     }
 }
@@ -143,16 +215,15 @@ pub(crate) enum Bound<I> {
 
 /// Applies one item to `rows`. Returns `Some` when collection ends: on a
 /// terminal error, a snapshot-end sentinel (not appended), or once `stop`
-/// fires on the rows (the triggering row is appended). Notices are logged,
-/// except a broadcast-lag notice, which is terminal ([`lag_as_error`]): the
-/// rows would have a gap.
+/// fires on the rows (the triggering row is appended). Notices are logged; a
+/// gap is terminal ([`gap_as_error`]): the rows would be incomplete.
 pub(crate) fn collect_step<T: StreamDecoder<T>>(
     rows: &mut Vec<T>,
     item: Result<SubscriptionItem<T>, Error>,
     stop: &mut impl FnMut(&[T]) -> bool,
     context: &DecoderContext,
 ) -> Option<CollectStop> {
-    match filter_notice(lag_as_error(item))? {
+    match filter_notice(gap_as_error(item))? {
         Ok(value) if value.is_snapshot_end(context) => Some(CollectStop::Stopped),
         Ok(value) => {
             rows.push(value);
@@ -170,6 +241,9 @@ pub(crate) fn collect_step<T: StreamDecoder<T>>(
 pub(crate) enum RoutedItem {
     Response(ResponseMessage),
     Notice(Notice),
+    /// The async transport's lag, and the order-update stream's reconnect
+    /// on both transports.
+    Gap(Gap),
     Error(Error),
 }
 
@@ -192,7 +266,19 @@ impl RoutedItem {
         match self {
             RoutedItem::Response(message) => Some(Ok(message)),
             RoutedItem::Error(error) => Some(Err(error)),
-            RoutedItem::Notice(_) => None,
+            RoutedItem::Notice(_) | RoutedItem::Gap(_) => None,
+        }
+    }
+
+    /// The item as a subscription receives it once a newer one has been registered under the
+    /// same order id. A TWS error frame on the id can answer that later request, such as a
+    /// refused modify or cancel, while the order goes on working, so it ends only the newest
+    /// subscription; the earlier ones receive it as a notice, also after the newer one is
+    /// dropped.
+    pub(crate) fn for_earlier_subscription(&self) -> RoutedItem {
+        match self {
+            RoutedItem::Error(Error::Notice(notice)) => RoutedItem::Notice(notice.clone()),
+            item => item.clone(),
         }
     }
 }
@@ -218,6 +304,18 @@ pub(crate) fn cancel_frame<T: StreamDecoder<T>>(context: &DecoderContext, reques
 /// pair is exactly where a duplicated predicate drifts.
 pub(crate) fn is_undeclared(ids: &[IncomingMessages], message: &ResponseMessage) -> bool {
     !ids.contains(&message.message_type())
+}
+
+/// A TWS error the decoder knows the request continues after
+/// ([`StreamDecoder::error_continues_request`]) becomes a notice; anything
+/// else passes through.
+///
+/// Shared by both drivers for the same reason as [`is_undeclared`].
+pub(crate) fn continuing_error_as_notice<T: StreamDecoder<T>>(item: RoutedItem) -> RoutedItem {
+    match item {
+        RoutedItem::Error(Error::Notice(notice)) if T::error_continues_request(&notice) => RoutedItem::Notice(notice),
+        item => item,
+    }
 }
 
 /// The item a notice bound to this subscription becomes: data when the
@@ -326,7 +424,7 @@ pub(crate) trait StreamDecoder<T> {
     const END_MESSAGES: &'static [IncomingMessages] = &[];
 
     /// Whether a terminal error notice also ends the request at TWS, so drop
-    /// writes no cancel (TWS would answer it with 366). Opt in only where
+    /// writes no cancel (TWS would answer it with an error: 300, 310 or 366). Opt in only where
     /// that is wire-verified: ending the stream on our side doesn't prove TWS
     /// ended the request, and a skipped cancel then leaks it at TWS (a market
     /// data line, a scanner slot). Default: `false`, the cancel is written.
@@ -339,6 +437,17 @@ pub(crate) trait StreamDecoder<T> {
     /// `context` is the subscription's request context, so a type serving more
     /// than one request mode can answer per request.
     fn rejection_ends_request(_notice: &Notice, _context: &DecoderContext) -> bool {
+        false
+    }
+
+    /// Whether TWS goes on serving the request after this error, so the
+    /// subscription yields it as a `SubscriptionItem::Notice` and keeps reading
+    /// instead of ending. Opt in only where wire-verified that data follows the
+    /// error (10299 on historical bars). Default: `false`, the error ends the
+    /// stream. Takes no request context, unlike
+    /// [`rejection_ends_request`](Self::rejection_ends_request): no verified
+    /// rule depends on one, and the transport's `buffer_limit` route reads it.
+    fn error_continues_request(_notice: &Notice) -> bool {
         false
     }
 
@@ -379,6 +488,17 @@ pub(crate) trait StreamDecoder<T> {
     /// `Drained::Ended`. Opt in only where wire-verified, as for
     /// [`rejection_ends_request`](Self::rejection_ends_request).
     fn ends_request(&self) -> bool {
+        false
+    }
+
+    /// Whether a notice bound to this subscription is the last thing TWS sends
+    /// for the request: the stream yields it as a
+    /// [`SubscriptionItem::Notice`] and then ends, as for
+    /// [`ends_request`](Self::ends_request). A notice that
+    /// [`notice_fails_initial_batch`](Self::notice_fails_initial_batch) turns
+    /// into an error ends the stream anyway. Opt in only where wire-verified.
+    /// Default: `false`.
+    fn notice_ends_request(_notice: &Notice) -> bool {
         false
     }
 

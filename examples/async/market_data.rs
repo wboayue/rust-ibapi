@@ -63,7 +63,7 @@ async fn example_streaming_with_tick_types(client: &Arc<Client>, contract: &Cont
     while let Some(item) = subscription.next().await {
         let tick = match item? {
             SubscriptionItem::Data(tick) => tick,
-            SubscriptionItem::Notice(_) => continue,
+            SubscriptionItem::Notice(_) | SubscriptionItem::Gap(_) => continue,
         };
         match tick {
             TickTypes::Price(price) => {
@@ -161,6 +161,7 @@ async fn example_observe_notices(client: &Arc<Client>, contract: &Contract) -> R
             // Common codes: 2104 (Market data farm OK), 2107 (HMDS data farm
             // is inactive), 2108 (market data farm inactive).
             Ok(SubscriptionItem::Notice(n)) => println!("notice [{}] {}", n.code, n.message),
+            Ok(SubscriptionItem::Gap(gap)) => println!("ticks missing: {gap}"),
             Err(e) => {
                 eprintln!("subscription terminated: {e}");
                 break;

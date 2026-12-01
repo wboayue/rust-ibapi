@@ -7,7 +7,9 @@ use thiserror::Error;
 
 use crate::accounts::types::AccountId;
 use crate::builder::ValidationError;
+use crate::market_data::historical::WhatToShow;
 use crate::messages::{Notice, ResponseMessage};
+use crate::subscriptions::Gap;
 
 /// The main error type for IBAPI operations.
 ///
@@ -156,6 +158,22 @@ pub enum Error {
     #[error("UnexpectedEndOfStream")]
     UnexpectedEndOfStream,
 
+    /// TWS answered a historical-ticks request with ticks of another kind. It
+    /// does this when the contract has no ticks of the requested kind: a
+    /// `TRADES` request (`historical_ticks(..).last()`) for a forex pair, a
+    /// spot metal or an index CFD is answered with midpoint ticks. Terminal;
+    /// TWS sends nothing more for the request. Request `received` instead.
+    ///
+    /// A window with no ticks of the requested kind is not this error: TWS
+    /// answers it with an empty batch of the requested kind.
+    #[error("historical ticks requested as {requested}, but TWS answered with {received} ticks")]
+    UnexpectedTickKind {
+        /// The kind the request asked for.
+        requested: WhatToShow,
+        /// The kind TWS sent.
+        received: WhatToShow,
+    },
+
     /// The deadline passed before the request ended. Says nothing about the
     /// request at TWS, which may still be running; see
     /// `Subscription::cancel_and_drain`.
@@ -204,6 +222,23 @@ pub enum Error {
     #[error("{0}")]
     Notice(Notice),
 
+    /// Items are missing from a result this client was assembling, so it
+    /// cannot return the result complete. Returned by readers that assemble a
+    /// complete result (`collect_to_end_within`, `next_batch` and what is built
+    /// on them); streams yield
+    /// [`SubscriptionItem::Gap`](crate::subscriptions::SubscriptionItem::Gap)
+    /// in-band instead. Raised by this client, never by TWS.
+    ///
+    /// Usually [`Gap::Lagged`]: the consumer fell behind its channel (async
+    /// only). A reconnect ends a request's subscription with
+    /// [`Error::ConnectionReset`] instead, except on `order_update_stream`,
+    /// which survives the reconnect and yields [`Gap::Reconnected`]. An async
+    /// shared subscription also ends with [`Gap::Lagged`] when it lags while
+    /// skipping an earlier reply: the dropped frames may hold the end marker
+    /// that separates the two replies.
+    #[error("stream gap: {0}")]
+    Gap(Gap),
+
     /// Attempted to create a duplicate subscription.
     #[error("AlreadySubscribed")]
     AlreadySubscribed,
@@ -230,7 +265,7 @@ pub enum Error {
         order_id: i32,
     },
 
-    /// A multi-order submit (`submit_oca_orders`, a bracket's `submit_all`) stopped partway
+    /// A multi-order submit (`submit_orders`, `submit_oca_orders`, a bracket's `submit_all`) stopped partway
     /// because sending one order failed with `source`. Every order passed its checks before the
     /// first was sent, so `source` is a transport error, such as [`Error::ConnectionReset`] or
     /// [`Error::Reconnecting`].
@@ -492,15 +527,15 @@ impl Error {
     ///   pending write with `Shutdown`, and a one-shot request retried after a reset returns
     ///   them once its first attempt was written.
     /// - [`Io`](Error::Io) is a failed socket write.
-    /// - [`Notice`](Error::Notice) and the decode, parse and stream variants report what TWS
-    ///   sent back, so the request was sent.
+    /// - [`Notice`](Error::Notice) and the decode, parse and stream variants (including
+    ///   [`Gap`](Error::Gap)) report what came back after the request was sent.
     /// - [`OrdersPartiallySent`](Error::OrdersPartiallySent) reports a multi-order submit that
     ///   stopped partway; its `sent` orders may be at TWS. It is `false` whatever its `source`
     ///   is, since `sent` is never empty: a submit whose first send is refused before writing
     ///   returns that refusal, not this.
     ///
-    /// The bracket builder's `submit_all` and `submit_oca_orders` check every order before
-    /// sending any, so a `true` error from them means none of their orders was sent; a send
+    /// `submit_orders`, `submit_oca_orders` and the bracket builder's `submit_all` check every
+    /// order before sending any, so a `true` error from them means none of their orders was sent; a send
     /// failing partway returns `OrdersPartiallySent`. `next_valid_order_id` returns
     /// `OrderIdInRequestRange` for an id TWS sent back, after its id request was written; that
     /// request places nothing.
@@ -544,10 +579,12 @@ impl Error {
             | Error::UnexpectedResponse(_)
             | Error::UnexpectedWireFormat(_)
             | Error::UnexpectedEndOfStream
+            | Error::UnexpectedTickKind { .. }
             | Error::Timeout
             | Error::BufferLimitExceeded { .. }
             | Error::InvalidFrame(_)
             | Error::Notice(_)
+            | Error::Gap(_)
             | Error::ProtobufDecode(_)
             | Error::OrdersPartiallySent { .. } => false,
         }
@@ -604,10 +641,15 @@ impl Clone for Error {
             Error::UnexpectedResponse(m) => Error::UnexpectedResponse(m.clone()),
             Error::UnexpectedWireFormat(m) => Error::UnexpectedWireFormat(m.clone()),
             Error::UnexpectedEndOfStream => Error::UnexpectedEndOfStream,
+            Error::UnexpectedTickKind { requested, received } => Error::UnexpectedTickKind {
+                requested: *requested,
+                received: *received,
+            },
             Error::Timeout => Error::Timeout,
             Error::BufferLimitExceeded { limit } => Error::BufferLimitExceeded { limit: *limit },
             Error::InvalidFrame(m) => Error::InvalidFrame(m.clone()),
             Error::Notice(n) => Error::Notice(n.clone()),
+            Error::Gap(g) => Error::Gap(*g),
             Error::AlreadySubscribed => Error::AlreadySubscribed,
             Error::AccountUpdatesInUse { active, requested } => Error::AccountUpdatesInUse {
                 active: active.clone(),

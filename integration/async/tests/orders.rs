@@ -156,7 +156,7 @@ async fn open_orders_include_order_with_live_subscription() {
             .unwrap_or_else(|e| panic!("{name} did not end: {e}"));
         let found = rows
             .iter()
-            .any(|row| matches!(row, Orders::OrderData(data) if data.order_id == order_id && data.order.client_id == client.client_id()));
+            .any(|row| matches!(row, Orders::OrderData(data) if data.order.order_id == order_id && data.order.client_id == client.client_id()));
         assert!(found, "{name} is missing order {order_id}: {rows:?}");
     }
 
@@ -252,6 +252,7 @@ async fn cancel_bracket_order() {
                     }
                     // ignore transitional statuses (Submitted, PreSubmitted, PendingCancel, ...)
                 }
+                SubscriptionItem::Gap(gap) => panic!("unexpected gap: {gap}"),
                 SubscriptionItem::Notice(n) => {
                     // Only a cancellation confirmation (code 202) counts; an unrelated
                     // warning could otherwise mask a failed cancel.
@@ -335,6 +336,7 @@ async fn place_pegged_to_benchmark() {
                 acknowledged = true;
                 break;
             }
+            Ok(SubscriptionItem::Gap(gap)) => panic!("unexpected gap: {gap}"),
             Ok(SubscriptionItem::Notice(notice)) => {
                 if notice.message.contains("rejected") {
                     panic!("TWS rejected pegged-to-benchmark order: {}", notice.message);
@@ -479,7 +481,7 @@ async fn preset_attached_orders_accepted() {
     let outcome = timeout(Duration::from_secs(15), async {
         while let Some(item) = updates.next().await {
             match item.expect("order update stream error") {
-                SubscriptionItem::Data(OrderUpdate::OpenOrder(o)) if children.contains(&o.order_id) => {
+                SubscriptionItem::Data(OrderUpdate::OpenOrder(o)) if children.contains(&o.order.order_id) => {
                     assert_eq!(o.order.parent_id, ids.parent, "child should point at the parent");
                     return "attached";
                 }
@@ -502,7 +504,7 @@ async fn preset_attached_orders_accepted() {
 
 /// A `channel_capacity` of 1 sizes market data only: an unread order update
 /// stream still keeps every frame of several placed-then-cancelled orders,
-/// with no lag notice (#896). Before the order-class floor, the burst evicted
+/// with no lag gap (#896). Before the order-class floor, the burst evicted
 /// all but the newest frame.
 #[tokio::test]
 #[serial(orders)]
@@ -527,7 +529,7 @@ async fn order_update_stream_keeps_frames_under_small_channel_capacity() {
     let outcome = timeout(Duration::from_secs(15), async {
         while let Some(item) = updates.next().await {
             match item.expect("order update stream error") {
-                SubscriptionItem::Notice(n) if n.code == ibapi::SUBSCRIPTION_LAG_CODE => panic!("order update stream lagged: {n:?}"),
+                SubscriptionItem::Gap(gap) => panic!("order update stream gap: {gap}"),
                 SubscriptionItem::Data(OrderUpdate::OrderStatus(s)) if order_ids.contains(&s.order_id) && s.status.is_terminal() => {
                     if !cancelled.contains(&s.order_id) {
                         cancelled.push(s.order_id);

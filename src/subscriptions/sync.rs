@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use log::{debug, error, warn};
 
 use super::common::{
-    cancel_frame, collect_step, debug_assert_request_id_routable, drain_outcome, filter_notice, is_undeclared, notice_outcome, Bound, CollectStop,
-    DecoderContext, Drained, RoutedItem, SubscriptionItem,
+    cancel_frame, collect_step, continuing_error_as_notice, debug_assert_request_id_routable, drain_outcome, filter_notice, is_undeclared,
+    notice_outcome, Bound, CollectStop, DecoderContext, Drained, RoutedItem, SubscriptionItem,
 };
 use super::{log_cancel_error, StreamDecoder};
 use crate::client::ids::RequestId;
@@ -351,6 +351,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     ///     match result {
     ///         Ok(SubscriptionItem::Data(tick))   => println!("tick: {tick:?}"),
     ///         Ok(SubscriptionItem::Notice(n))    => eprintln!("notice: {n}"),
+    ///         Ok(SubscriptionItem::Gap(gap))    => eprintln!("gap: {gap}"),
     ///         Err(e)                             => { eprintln!("error: {e}"); break; }
     ///     }
     /// }
@@ -369,6 +370,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     }
 
     fn handle_response(&self, response: Option<RoutedItem>) -> NextAction<Result<SubscriptionItem<T>, Error>> {
+        let response = response.map(continuing_error_as_notice::<T>);
         match response {
             Some(RoutedItem::Response(message)) if is_undeclared(T::RESPONSE_MESSAGE_IDS, &message) => {
                 log::trace!("skipping {:?} — not declared by this subscription's decoder", message.message_type());
@@ -404,14 +406,19 @@ impl<T: StreamDecoder<T>> Subscription<T> {
                 }
             },
             Some(RoutedItem::Notice(notice)) => {
+                let ends = T::notice_ends_request(&notice);
                 let item = notice_outcome(notice, self.batch_ended.load(Ordering::Relaxed));
                 // No `note_rejection`: that TWS ended the request is unverified,
                 // so drop still writes the cancel.
                 if item.is_err() {
                     self.stream_ended.store(true, Ordering::Relaxed);
+                } else if ends {
+                    self.stream_ended.store(true, Ordering::Relaxed);
+                    self.ended_natively.store(true, Ordering::Relaxed);
                 }
                 NextAction::Return(Some(item))
             }
+            Some(RoutedItem::Gap(gap)) => NextAction::Return(Some(Ok(SubscriptionItem::Gap(gap)))),
             Some(RoutedItem::Error(e)) => {
                 self.stream_ended.store(true, Ordering::Relaxed);
                 self.note_rejection(&e);
@@ -527,7 +534,8 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// Drives the subscription until the first of: the `timeout` elapses, the
     /// stream ends, a snapshot-end sentinel arrives (e.g.
     /// [`TickTypes::SnapshotEnd`](crate::market_data::realtime::TickTypes::SnapshotEnd)),
-    /// or a terminal error occurs. Notices are filtered (logged at `warn!`); the
+    /// or a terminal error occurs (a [`Gap`](crate::subscriptions::Gap) counts
+    /// as one). Notices are filtered (logged at `warn!`); the
     /// snapshot-end sentinel is not included in the returned `Vec`. On a terminal
     /// error the items collected so far are returned (the error is logged at
     /// `warn!`).
@@ -602,6 +610,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// |---|---|
     /// | End marker (or snapshot end) | `Ok(rows)` |
     /// | Terminal error, such as a TWS rejection ([`Error::Notice`]) | that error |
+    /// | Transport reconnected (`order_update_stream` only) | [`Error::Gap`] with [`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected) |
     /// | Stream closed without the end marker | [`Error::UnexpectedEndOfStream`] |
     /// | `timeout` passed | [`Error::Timeout`]; rows read so far are dropped |
     ///
@@ -657,6 +666,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// | `quiet` passed after a row | `Some(Ok(rows))` |
     /// | Stream ended | `Some(Ok(rows))` if any were read, else `None` |
     /// | Terminal error | `Some(Err(_))`; rows of the partial batch are dropped |
+    /// | Transport reconnected (`order_update_stream` only) | `Some(Err(`[`Error::Gap`]`))` with [`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected); the stream stays open for the next batch |
     ///
     /// Notices are logged at `warn!`.
     ///

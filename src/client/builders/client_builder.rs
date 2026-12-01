@@ -305,7 +305,7 @@ pub mod sync_impl {
         ///     .address("127.0.0.1:4002")
         ///     .client_id(100)
         ///     .startup_callback(|msg| if let StartupMessage::OpenOrder(o) = msg {
-        ///         println!("startup open order: {}", o.order_id);
+        ///         println!("startup open order: {}", o.order.order_id);
         ///     })
         ///     .connect();
         /// ```
@@ -394,8 +394,8 @@ pub mod async_impl {
     use crate::client::r#async::Client;
     use crate::connection::common::StartupMessage;
     use crate::errors::Error;
-    use crate::messages::Notice;
     use crate::subscriptions::notice_stream::async_impl::NoticeStream;
+    use crate::subscriptions::NoticeEvent;
     use crate::transport::r#async::{Connector, BROADCAST_CHANNEL_CAPACITY};
     use crate::transport::rate_limiter::RateLimiter;
 
@@ -556,8 +556,8 @@ pub mod async_impl {
         /// Each of these subscriptions reads from a bounded broadcast channel;
         /// a consumer that falls more than `capacity` frames behind has the
         /// oldest frames evicted and receives a
-        /// [`SUBSCRIPTION_LAG_CODE`](crate::SUBSCRIPTION_LAG_CODE)
-        /// notice naming the dropped count. Raise the capacity if your
+        /// [`Gap::Lagged`](crate::subscriptions::Gap::Lagged)
+        /// naming the dropped count. Raise the capacity if your
         /// consumers legitimately fall behind during bursts; the cost is
         /// memory per in-flight subscription.
         ///
@@ -656,7 +656,7 @@ pub mod async_impl {
         ///     .address("127.0.0.1:4002")
         ///     .client_id(100)
         ///     .startup_callback(|msg| if let StartupMessage::OpenOrder(o) = msg {
-        ///         println!("startup open order: {}", o.order_id);
+        ///         println!("startup open order: {}", o.order.order_id);
         ///     })
         ///     .connect()
         ///     .await?;
@@ -693,7 +693,7 @@ pub mod async_impl {
         /// # Ok(()) }
         /// ```
         pub async fn connect(self) -> Result<Client, Error> {
-            let (sender, _rx) = broadcast::channel::<Notice>(BROADCAST_CHANNEL_CAPACITY);
+            let (sender, _rx) = broadcast::channel::<NoticeEvent>(BROADCAST_CHANNEL_CAPACITY);
             self.connect_with_sender(sender).await
         }
 
@@ -724,13 +724,13 @@ pub mod async_impl {
         /// # Ok(()) }
         /// ```
         pub async fn connect_with_notice_stream(self) -> Result<(Client, NoticeStream), Error> {
-            let (sender, receiver) = broadcast::channel::<Notice>(BROADCAST_CHANNEL_CAPACITY);
+            let (sender, receiver) = broadcast::channel::<NoticeEvent>(BROADCAST_CHANNEL_CAPACITY);
             let stream = NoticeStream::new(receiver);
             let client = self.connect_with_sender(sender).await?;
             Ok((client, stream))
         }
 
-        async fn connect_with_sender(self, sender: broadcast::Sender<Notice>) -> Result<Client, Error> {
+        async fn connect_with_sender(self, sender: broadcast::Sender<NoticeEvent>) -> Result<Client, Error> {
             if self.channel_capacity == Some(0) {
                 // tokio's broadcast::channel panics on capacity 0; fail the
                 // build instead, at the seam every other invalid input uses.

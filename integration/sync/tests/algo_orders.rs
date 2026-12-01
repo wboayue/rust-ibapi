@@ -44,6 +44,7 @@ fn submit_and_cleanup(client: &Client, contract: &Contract, order: &Order) {
                 acknowledged = true;
                 break;
             }
+            Ok(SubscriptionItem::Gap(gap)) => panic!("unexpected gap: {gap}"),
             Ok(SubscriptionItem::Notice(notice)) => {
                 if notice.message.contains("rejected") {
                     panic!("TWS rejected algo order: {}", notice.message);

@@ -1,6 +1,9 @@
+use std::collections::HashSet;
+
 use super::encoders;
 use crate::builder::ValidationError;
 use crate::client::id_generator::ClientIdManager;
+use crate::client::ids::invalid_order_id;
 use crate::contracts::Contract;
 use crate::orders::OrderId;
 use crate::orders::{OcaType, Order, OrderCancel};
@@ -11,7 +14,7 @@ use crate::{server_versions, Error};
 /// client allocates afterwards (`next_order_id`, the order builder's `submit`,
 /// `exercise_options`) start past them. Nothing is reserved for `order` when one of its checks
 /// fails; in a batch ([`prepare_place_orders`]) the orders checked before it stay reserved,
-/// which is harmless, since their ids came from the client's generator. The one entry
+/// which is harmless: a later allocated id only skips them. The one entry
 /// point for an order id from the caller; every place-order path reaches it through
 /// [`prepare_place_order`].
 pub(crate) fn verify_and_reserve_order_ids(ids: &ClientIdManager, server_version: i32, order_id: OrderId, order: &Order) -> Result<OrderId, Error> {
@@ -40,16 +43,39 @@ pub(crate) fn prepare_place_order(
 /// The place-order requests for a batch, each order under the id paired with it, prepared with
 /// [`prepare_place_order`]. Every order is checked and encoded before the caller sends the
 /// first, so an order that fails sends nothing; only sending can then stop partway, which
-/// [`Error::OrdersPartiallySent`] reports. The OCA and bracket submits (sync and async) send through this.
+/// [`Error::OrdersPartiallySent`] reports. A repeated id fails before any id is reserved: TWS
+/// would apply the later order as a silent modify of the earlier one. The preset attached-order
+/// ids count too, since TWS creates orders under them; `parent_id` does not, since it names
+/// another order. `submit_orders`, and through it the OCA and bracket submits (sync and async),
+/// send through this.
 pub(crate) fn prepare_place_orders<'a>(
     ids: &ClientIdManager,
     server_version: i32,
-    orders: impl IntoIterator<Item = (OrderId, &'a Contract, &'a Order)>,
+    orders: &[(OrderId, &'a Contract, &'a Order)],
 ) -> Result<Vec<Vec<u8>>, Error> {
+    verify_distinct_order_ids(orders.iter().flat_map(|(order_id, _, order)| {
+        std::iter::once(order_id.value())
+            .chain(order.preset_stop_loss_order_id)
+            .chain(order.preset_profit_taker_order_id)
+    }))?;
     orders
-        .into_iter()
-        .map(|(order_id, contract, order)| prepare_place_order(ids, server_version, order_id, contract, order).map(|(_, request)| request))
+        .iter()
+        .map(|&(order_id, contract, order)| prepare_place_order(ids, server_version, order_id, contract, order).map(|(_, request)| request))
         .collect()
+}
+
+/// [`ValidationError::InvalidField`] on `OrderId` for the first id that repeats an earlier one.
+fn verify_distinct_order_ids(order_ids: impl IntoIterator<Item = i32>) -> Result<(), Error> {
+    let mut seen = HashSet::new();
+    for order_id in order_ids {
+        if !seen.insert(order_id) {
+            return Err(invalid_order_id(
+                order_id,
+                "each order in a batch, preset attached orders included, needs a distinct id",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Numbers each order from `next_id` and puts it in `oca_group` with `oca_type`, overwriting a
@@ -93,13 +119,18 @@ fn carried_order_ids(order: &Order) -> impl Iterator<Item = i32> {
     .flatten()
 }
 
-/// `order_id` as an [`OrderId`], after checking it and every id in [`carried_order_ids`] against
-/// the request-id range ([`OrderId::checked`]). Status and errors for the attached orders route
-/// by their ids.
+/// `order_id` as an [`OrderId`], after checking it and every id in [`carried_order_ids`] with
+/// [`OrderId::checked_from_caller`]: below the request-id range, and not `-1`, whose replies
+/// can't route back. Status and errors for the attached orders route by their ids. Order id 0
+/// is [`ValidationError::InvalidField`]: TWS answers it with 10149 "Invalid order id: 0" and
+/// places nothing (live 2026-11-30, `docs/wire-facts/orders.md`).
 fn verify_order_ids(order_id: OrderId, order: &Order) -> Result<OrderId, Error> {
-    let order_id = order_id.checked()?;
+    if order_id.value() == 0 {
+        return Err(invalid_order_id(0, "TWS rejects order id 0"));
+    }
+    let order_id = order_id.checked_from_caller()?;
     for id in carried_order_ids(order) {
-        OrderId::from(id).checked()?;
+        OrderId::from(id).checked_from_caller()?;
     }
     Ok(order_id)
 }

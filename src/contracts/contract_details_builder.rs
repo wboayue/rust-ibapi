@@ -58,7 +58,7 @@ impl<'a, C> ContractDetailsBuilder<'a, C> {
     ///
     /// Without it, queueing is unbounded on the sync client, and on the async
     /// client capped by `ClientBuilder::channel_capacity` with the oldest rows
-    /// dropped (reported as a lag notice).
+    /// dropped (reported as [`Gap::Lagged`](crate::subscriptions::Gap::Lagged)).
     ///
     /// `limit` must be `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT); otherwise `subscribe`
     /// returns [`Error::InvalidArgument`] without sending.
@@ -154,6 +154,7 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
     ///             }
     ///         }
     ///         Ok(SubscriptionItem::Notice(notice)) => eprintln!("notice: {notice}"),
+    ///         Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///         Err(e) => {
     ///             eprintln!("error: {e}");
     ///             break;
@@ -199,6 +200,7 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
     ///                 }
     ///             }
     ///             Ok(SubscriptionItem::Notice(notice)) => eprintln!("notice: {notice}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => {
     ///                 eprintln!("error: {e}");
     ///                 break;

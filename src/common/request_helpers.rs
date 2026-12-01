@@ -207,7 +207,7 @@ mod sync_impl {
         encoder: impl Fn() -> Result<Vec<u8>, Error>,
         processor: impl Fn(&ResponseMessage) -> Result<Option<R>, Error>,
     ) -> Result<R, Error> {
-        let deadline = Instant::now() + client.one_shot_timeout().unwrap_or(super::ONE_SHOT_TIMEOUT);
+        let deadline = Instant::now() + client.one_shot_wait();
 
         crate::common::retry::blocking::retry_on_connection_reset(client, Some(deadline), || {
             check_deadline(Some(deadline))?;
@@ -304,7 +304,7 @@ mod async_impl {
     use super::{CancellableOneShot, OneShot};
     use crate::client::{Client, ClientRequestBuilders};
     use crate::messages::{OutgoingMessages, ResponseMessage};
-    use crate::subscriptions::common::{filter_notice, lag_as_error};
+    use crate::subscriptions::common::{filter_notice, gap_as_error};
     use crate::subscriptions::r#async::Subscription;
     use crate::subscriptions::StreamDecoder;
     use crate::Error;
@@ -347,7 +347,7 @@ mod async_impl {
         encoder: impl Fn() -> Result<Vec<u8>, Error>,
         processor: impl Fn(&ResponseMessage) -> Result<Option<R>, Error>,
     ) -> Result<R, Error> {
-        let deadline = Instant::now() + client.one_shot_timeout().unwrap_or(super::ONE_SHOT_TIMEOUT);
+        let deadline = Instant::now() + client.one_shot_wait();
 
         crate::common::retry::retry_on_connection_reset(client, Some(deadline), || async {
             check_deadline(Some(deadline))?;
@@ -427,7 +427,7 @@ mod async_impl {
                     .await
                     .map_err(|_elapsed| Error::Timeout)?,
             };
-            if let Some(frame) = filter_notice(lag_as_error(item.ok_or(Error::UnexpectedEndOfStream)?)) {
+            if let Some(frame) = filter_notice(gap_as_error(item.ok_or(Error::UnexpectedEndOfStream)?)) {
                 return frame;
             }
         }

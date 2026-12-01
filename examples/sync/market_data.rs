@@ -164,6 +164,7 @@ fn example_observe_notices(client: &Client, contract: &Contract) {
             // Common codes: 2104 (Market data farm OK), 2107 (HMDS data farm
             // is inactive), 2108 (market data farm inactive).
             Ok(SubscriptionItem::Notice(n)) => println!("notice [{}] {}", n.code, n.message),
+            Ok(SubscriptionItem::Gap(gap)) => println!("ticks missing: {gap}"),
             Err(e) => {
                 eprintln!("subscription terminated: {e}");
                 break;

@@ -165,6 +165,12 @@ impl Client {
         self.one_shot_timeout
     }
 
+    /// How long a one-shot request waits for TWS's answer: the caller's bound, or
+    /// [`ONE_SHOT_TIMEOUT`](crate::common::request_helpers::ONE_SHOT_TIMEOUT).
+    pub(crate) fn one_shot_wait(&self) -> Duration {
+        self.one_shot_timeout.unwrap_or(crate::common::request_helpers::ONE_SHOT_TIMEOUT)
+    }
+
     /// Allocates a request ID for a request this crate sends.
     pub(crate) fn mint_request_id(&self) -> RequestId {
         self.id_manager.next_request_id()
@@ -308,24 +314,23 @@ impl Client {
     ///
     /// Yields the same `Result<SubscriptionItem<T>, Error>` items as the subscription. When the
     /// connection drops, it drops the dead subscription, waits for the reconnect, calls `open`
-    /// again, and yields a [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice)
-    /// with code [`TRANSPORT_RECONNECT_CODE`](crate::TRANSPORT_RECONNECT_CODE) before
-    /// the new subscription's first item. Data from the outage is missing. A first `open` that
-    /// fails with a lost connection is retried too, without a notice.
+    /// again, and yields [`SubscriptionItem::Gap`](crate::subscriptions::SubscriptionItem::Gap)`(`[`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected)`)`
+    /// before the new subscription's first item. Data from the outage is missing. A first `open` that
+    /// fails with a lost connection is retried too, without a gap.
     ///
     /// It ends after yielding any other error, the error `wait_connected` returns when the
     /// reconnect gave up, or when the subscription itself ends (a snapshot that finished).
     ///
-    /// [`filter_data`](crate::subscriptions::SubscriptionItemIterExt::filter_data) drops notices, gap included; match the
+    /// [`filter_data`](crate::subscriptions::SubscriptionItemIterExt::filter_data) drops notices and the gap; match the
     /// items to see it.
     ///
     /// `T` must be [`Resubscribable`](crate::subscriptions::Resubscribable): order streams are not,
     /// so a resubscribe can't place or cancel again. After a resubscribe the caller sees:
     ///
-    /// | Stream | After the gap notice |
+    /// | Stream | After the gap |
     /// |---|---|
     /// | market data, realtime bars, tick-by-tick, news bulletins | new data only |
-    /// | market depth | the book rebuilt from scratch: reset yours on the notice |
+    /// | market depth | the book rebuilt from scratch: reset yours on the gap |
     /// | historical bars, `subscribe_with_updates` | the initial bars again (duplicates) |
     /// | historical bars, `subscribe` | the whole request again, `Bars` then `End`, if cut before `End`; the stream ends after `End` |
     /// | account, position, PnL, account summary | the initial snapshot again |
@@ -335,7 +340,6 @@ impl Client {
     ///
     /// ```no_run
     /// use ibapi::client::blocking::Client;
-    /// use ibapi::TRANSPORT_RECONNECT_CODE;
     /// use ibapi::prelude::*;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
@@ -344,7 +348,8 @@ impl Client {
     /// for item in client.resubscribing(|| client.realtime_bars(&contract).subscribe()) {
     ///     match item {
     ///         Ok(SubscriptionItem::Data(bar)) => println!("{bar:?}"),
-    ///         Ok(SubscriptionItem::Notice(n)) if n.code == TRANSPORT_RECONNECT_CODE => println!("gap: {n}"),
+    ///         Ok(SubscriptionItem::Gap(Gap::Reconnected)) => println!("reconnected; bars from the outage are missing"),
+    ///         Ok(SubscriptionItem::Gap(gap)) => println!("gap: {gap}"),
     ///         Ok(SubscriptionItem::Notice(n)) => println!("notice: {n}"),
     ///         Err(e) => panic!("stream ended: {e}"),
     ///     }
@@ -403,6 +408,10 @@ impl Client {
     /// late subscribers do not see prior notices. The stream ends when the client shuts
     /// down; one created after shutdown is already ended.
     ///
+    /// It yields [`NoticeEvent`](crate::subscriptions::NoticeEvent): TWS's notices, plus
+    /// the client's own events, a gap in the stream (reconnect, or async lag) and a
+    /// frame it could not deliver.
+    ///
     /// Per-subscription notices (codes carrying a real `request_id`) are not
     /// delivered here — they reach their owning subscription as
     /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice)
@@ -421,16 +430,17 @@ impl Client {
     ///
     /// ```no_run
     /// use ibapi::client::blocking::Client;
+    /// use ibapi::subscriptions::NoticeEvent;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     /// let stream = client.notice_stream();
-    /// for notice in stream.iter() {
-    ///     if notice.is_system_message() {
-    ///         println!("system: {notice}");
-    ///     } else if notice.is_informational() {
-    ///         println!("info: {notice}");
-    ///     } else {
-    ///         eprintln!("error: {notice}");
+    /// for event in stream.iter() {
+    ///     match event {
+    ///         NoticeEvent::Notice(notice) if notice.is_system_message() => println!("system: {notice}"),
+    ///         NoticeEvent::Notice(notice) if notice.is_informational() => println!("info: {notice}"),
+    ///         NoticeEvent::Notice(notice) => eprintln!("error: {notice}"),
+    ///         NoticeEvent::Gap(gap) => println!("gap: {gap}"),
+    ///         NoticeEvent::DroppedFrame(frame) => eprintln!("dropped: {frame}"),
     ///     }
     /// }
     /// ```
@@ -452,6 +462,12 @@ impl Client {
             id_manager: Arc::new(ClientIdManager::new(crate::common::test_utils::helpers::TEST_ORDER_ID_SEED).expect("sub-floor test seed")),
             one_shot_timeout: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_client_id(mut self, client_id: i32) -> Client {
+        self.client_id = client_id;
+        self
     }
 
     /// [`stubbed`](Self::stubbed) with `ClientBuilder::one_shot_timeout` set.

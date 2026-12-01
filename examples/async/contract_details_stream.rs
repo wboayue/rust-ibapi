@@ -47,6 +47,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             SubscriptionItem::Notice(notice) => println!("notice: {notice}"),
+            SubscriptionItem::Gap(gap) => return Err(format!("rows missing: {gap}").into()),
         }
     }
 

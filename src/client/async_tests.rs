@@ -232,7 +232,8 @@ async fn builder_connect_with_notice_stream_captures_handshake_notice() {
     let n = tokio::time::timeout(std::time::Duration::from_secs(2), notices.next())
         .await
         .expect("timed out waiting for handshake notice")
-        .expect("notice stream closed");
+        .expect("notice stream closed")
+        .expect_notice();
     assert_eq!(n.code, 2104);
 }
 

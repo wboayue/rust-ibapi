@@ -17,7 +17,7 @@ use crate::common::test_utils::helpers::{
     binary_proto, body, error_frame, execution_data_frame, farm_ok_frame_42, farm_ok_frame_unrouted, proto_response, NoticeTestData, FARM_OK_MSG,
 };
 use crate::contracts::Contract;
-use crate::messages::{encode_length, encode_raw_length, OutgoingMessages, RequestMessage, TRANSPORT_RECONNECT_CODE};
+use crate::messages::{encode_length, encode_raw_length, OutgoingMessages, RequestMessage};
 use crate::orders::common::encode_place_order;
 use crate::orders::{order_builder, Action};
 use crate::testdata::builders::contracts::contract_data;
@@ -659,15 +659,14 @@ fn request_before_disconnect_raises_error() -> Result<(), Error> {
         _ => panic!(),
     }
 
-    // The restart also publishes the synthesized reconnect notice to the
-    // notice fan-out (see TRANSPORT_RECONNECT_CODE): the notice channel is
-    // how a connection-state consumer without live subscriptions learns the
-    // socket generation changed.
+    // The restart also publishes `Gap::Reconnected` to the notice fan-out:
+    // the notice channel is how a connection-state consumer without live
+    // subscriptions learns the socket generation changed.
     loop {
-        let notice = notices
+        let event = notices
             .recv_timeout(Duration::from_millis(100))
-            .expect("no reconnect notice on the notice fan-out");
-        if notice.code == TRANSPORT_RECONNECT_CODE {
+            .expect("no reconnect gap on the notice fan-out");
+        if event == NoticeEvent::Gap(Gap::Reconnected) {
             break;
         }
     }
@@ -869,18 +868,28 @@ fn order_id_correlation_with_interleaved_responses() -> Result<(), Error> {
     Ok(())
 }
 
-/// Shared-channel fan-out: `RequestOpenOrders`, `RequestAllOpenOrders`, and
-/// `RequestAutoOpenOrders` all map to `[OpenOrder, OrderStatus, OpenOrderEnd]`
-/// in `CHANNEL_MAPPINGS`. The `OrderAndShared` strategy in `process_orders`
-/// fans every `OpenOrder` out to each shared subscriber, with or without an
-/// order id.
+/// Shared-channel fan-out: `RequestOpenOrders` and `RequestAllOpenOrders` map
+/// to `[OpenOrder, OrderStatus, OpenOrderEnd]` in `CHANNEL_MAPPINGS`,
+/// `RequestAutoOpenOrders` to `[OpenOrder, OrderStatus]`. The `OrderAndShared`
+/// strategy in `process_orders` fans every `OpenOrder` out to each shared
+/// subscriber, with or without an order id, once none is passing over an
+/// earlier request's reply.
 #[test]
 fn shared_channel_fan_out_for_open_orders() -> Result<(), Error> {
+    use crate::messages::IncomingMessages as M;
     let (stream, bus) = make_bus();
 
     let sub_open = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, &[])?;
     let sub_all = bus.send_shared_request(OutgoingMessages::RequestAllOpenOrders, &[])?;
     let sub_auto = bus.send_shared_request(OutgoingMessages::RequestAutoOpenOrders, &[])?;
+
+    // The end of the open-orders reply, which `sub_all` passes over.
+    stream.push_inbound(binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}));
+    bus.dispatch()?;
+    let msg = sub_open.next_timeout(TICK).expect("sub_open got no end")?;
+    assert_eq!(msg.message_type(), M::OpenOrderEnd);
+    assert!(sub_all.try_next_routed().is_none(), "sub_all read the open-orders reply");
+    assert!(sub_auto.try_next_routed().is_none(), "sub_auto read another request's end marker");
 
     for order_id in [Some(42), None] {
         stream.push_inbound(binary_proto(
@@ -1104,15 +1113,20 @@ fn cancel_shared_subscription_writes_through() -> Result<(), Error> {
 
 /// Number of length-prefixed frames in `captured` whose payload is `payload`.
 fn count_frames(captured: &[u8], payload: &[u8]) -> usize {
+    frame_payloads(captured).into_iter().filter(|frame| *frame == payload).count()
+}
+
+/// The payloads of the length-prefixed frames in `captured`, in write order.
+fn frame_payloads(captured: &[u8]) -> Vec<&[u8]> {
     let mut rest = captured;
-    let mut count = 0;
+    let mut frames = Vec::new();
     while rest.len() >= 4 {
         let len = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
         let (frame, tail) = rest[4..].split_at(len);
-        count += usize::from(frame == payload);
+        frames.push(frame);
         rest = tail;
     }
-    count
+    frames
 }
 
 /// TWS keeps one positions stream per client (`CancelPositions` carries no id),
@@ -1290,7 +1304,7 @@ fn account_updates_other_account_refused() -> Result<(), Error> {
 
     let (stream, bus) = make_bus();
     let first = account_updates_subscription(&bus, "DU1")?;
-    let subscribers = bus.shared_channels.subscribers().len();
+    let subscribers = bus.shared_channels.subscribers().live.len();
 
     let refused = account_updates_subscription(&bus, "DU2").map(|_| ());
     assert!(
@@ -1303,7 +1317,11 @@ fn account_updates_other_account_refused() -> Result<(), Error> {
         "refused request was written"
     );
     assert_eq!(bus.shared_channels.counts.lock().unwrap().live(OutgoingMessages::RequestAccountData), 1);
-    assert_eq!(bus.shared_channels.subscribers().len(), subscribers, "refused registration left behind");
+    assert_eq!(
+        bus.shared_channels.subscribers().live.len(),
+        subscribers,
+        "refused registration left behind"
+    );
 
     stream.push_inbound(binary_proto(
         crate::messages::IncomingMessages::AccountDownloadEnd as i32,
@@ -1443,7 +1461,9 @@ fn notice_subscribe_after_shutdown_is_closed() {
     bus.ensure_shutdown();
 
     let notices = bus.connection.notice_broadcaster.subscribe();
-    bus.connection.notice_broadcaster.broadcast(Notice::synthesized(-1, "late".into()));
+    bus.connection
+        .notice_broadcaster
+        .broadcast(crate::messages::Notice::synthesized(-1, "late".into()));
     let got = notices.recv_timeout(TICK);
     assert!(matches!(got, Err(crossbeam::channel::RecvTimeoutError::Disconnected)), "{got:?}");
 }
@@ -1577,7 +1597,7 @@ fn request_less_hard_error_fails_one_shot_and_spares_stream() -> Result<(), Erro
         "streaming shared sub must not receive the request-less error"
     );
     // Global notice stream still observes it.
-    let notice = notice_stream.next_timeout(TICK).expect("notice stream missed hard error");
+    let notice = notice_stream.next_timeout(TICK).expect("notice stream missed hard error").expect_notice();
     assert_eq!(notice.request_id, None);
     assert_eq!(notice.code, 321);
     Ok(())
@@ -1616,7 +1636,10 @@ fn request_less_system_message_does_not_fail_one_shot() -> Result<(), Error> {
         "system message must not fail a one-shot shared request"
     );
 
-    let notice = notice_stream.next_timeout(TICK).expect("notice stream missed system message");
+    let notice = notice_stream
+        .next_timeout(TICK)
+        .expect("notice stream missed system message")
+        .expect_notice();
     assert_eq!(notice.code, code);
     assert!(notice.is_system_message());
     Ok(())
@@ -1748,9 +1771,214 @@ fn later_shared_subscription_does_not_see_earlier_reset() -> Result<(), Error> {
     Ok(())
 }
 
+/// A data frame and the end frame of a reply to each shared request TWS
+/// answers one request at a time (`ChannelMapping::reply_end`).
+struct ReplyFrames {
+    request: OutgoingMessages,
+    data: (IncomingMessages, Vec<u8>),
+    end: (IncomingMessages, Vec<u8>),
+}
+
+fn reply_frames() -> Vec<ReplyFrames> {
+    use crate::messages::IncomingMessages as M;
+    let frame = |message_type: M, body: &dyn Fn(M) -> Vec<u8>| (message_type, body(message_type));
+    let open_order = || {
+        frame(M::OpenOrder, &|m| {
+            binary_proto(
+                m as i32,
+                &crate::proto::OpenOrder {
+                    order_id: Some(7),
+                    ..Default::default()
+                },
+            )
+        })
+    };
+    let open_orders_end = || frame(M::OpenOrderEnd, &|m| binary_proto(m as i32, &crate::proto::OpenOrdersEnd {}));
+    vec![
+        ReplyFrames {
+            request: OutgoingMessages::RequestOpenOrders,
+            data: open_order(),
+            end: open_orders_end(),
+        },
+        ReplyFrames {
+            request: OutgoingMessages::RequestAllOpenOrders,
+            data: open_order(),
+            end: open_orders_end(),
+        },
+        ReplyFrames {
+            request: OutgoingMessages::RequestCompletedOrders,
+            data: frame(M::CompletedOrder, &|m| binary_proto(m as i32, &crate::proto::CompletedOrder::default())),
+            end: frame(M::CompletedOrdersEnd, &|m| binary_proto(m as i32, &crate::proto::CompletedOrdersEnd {})),
+        },
+    ]
+}
+
+/// A second request made while the first one's reply is arriving reads its
+/// own full reply, not the tail of the first: TWS answers each request with
+/// a full reply and its own end marker, in the order sent.
+#[test]
+fn overlapping_shared_request_reads_its_own_reply() -> Result<(), Error> {
+    for ReplyFrames {
+        request,
+        data: (data_type, data),
+        end: (end_type, end),
+    } in reply_frames()
+    {
+        let (stream, bus) = make_bus();
+        let first = bus.send_shared_request(request, &[])?;
+        stream.push_inbound(data.clone());
+        bus.dispatch()?;
+
+        let second = bus.send_shared_request(request, &[])?;
+        for frame in [end.clone(), data.clone(), end.clone()] {
+            stream.push_inbound(frame);
+            bus.dispatch()?;
+        }
+
+        let read = |sub: &InternalSubscription, count| -> Vec<IncomingMessages> {
+            (0..count)
+                .map(|_| sub.next_timeout(TICK).expect("reply cut short").unwrap().message_type())
+                .collect()
+        };
+        assert_eq!(read(&second, 2), [data_type, end_type], "{request:?}: second request read another reply");
+        assert!(second.try_next_routed().is_none(), "{request:?}: second request read past its reply");
+        assert_eq!(read(&first, 3), [data_type, end_type, data_type], "{request:?}");
+    }
+    Ok(())
+}
+
+/// `all_open_orders` overlapping `open_orders` reads its own result set:
+/// both replies carry `OpenOrder` frames and `OpenOrderEnd`, and TWS sends
+/// the own-orders reply first.
+#[test]
+fn overlapping_open_orders_and_all_open_orders_read_own_result_sets() -> Result<(), Error> {
+    use crate::messages::IncomingMessages as M;
+    let (stream, bus) = make_bus();
+    let open_order = |order_id| {
+        binary_proto(
+            M::OpenOrder as i32,
+            &crate::proto::OpenOrder {
+                order_id: Some(order_id),
+                ..Default::default()
+            },
+        )
+    };
+    let end = || binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {});
+
+    let own = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, &[])?;
+    let all = bus.send_shared_request(OutgoingMessages::RequestAllOpenOrders, &[])?;
+    for frame in [open_order(1), end(), open_order(1), open_order(2), end()] {
+        stream.push_inbound(frame);
+        bus.dispatch()?;
+    }
+
+    let read = |sub: &InternalSubscription, count| -> Vec<(M, Option<i32>)> {
+        (0..count)
+            .map(|_| {
+                let message = sub.next_timeout(TICK).expect("reply cut short").unwrap();
+                (message.message_type(), message.order_id())
+            })
+            .collect()
+    };
+    assert_eq!(read(&own, 2), [(M::OpenOrder, Some(1)), (M::OpenOrderEnd, None)]);
+    assert_eq!(read(&all, 3), [(M::OpenOrder, Some(1)), (M::OpenOrder, Some(2)), (M::OpenOrderEnd, None)]);
+    assert!(all.try_next_routed().is_none(), "all_open_orders read past its reply");
+    Ok(())
+}
+
+/// TWS draws no reply to `reqAutoOpenOrders` and its stream has no end
+/// marker: an `open_orders` reply on the same client ends only that request,
+/// and the auto stream reads on.
+#[test]
+fn auto_open_orders_survives_open_orders_reply() -> Result<(), Error> {
+    use crate::messages::IncomingMessages as M;
+    let (stream, bus) = make_bus();
+    let open_order = |order_id| {
+        binary_proto(
+            M::OpenOrder as i32,
+            &crate::proto::OpenOrder {
+                order_id: Some(order_id),
+                ..Default::default()
+            },
+        )
+    };
+    let end = || binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {});
+
+    let auto = bus.send_shared_request(OutgoingMessages::RequestAutoOpenOrders, &[])?;
+    let own = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, &[])?;
+    for frame in [open_order(1), end(), open_order(2)] {
+        stream.push_inbound(frame);
+        bus.dispatch()?;
+    }
+
+    let read = |sub: &InternalSubscription, count| -> Vec<(M, Option<i32>)> {
+        (0..count)
+            .map(|_| {
+                let message = sub.next_timeout(TICK).expect("stream cut short").unwrap();
+                (message.message_type(), message.order_id())
+            })
+            .collect()
+    };
+    assert_eq!(read(&own, 2), [(M::OpenOrder, Some(1)), (M::OpenOrderEnd, None)]);
+    assert_eq!(read(&auto, 2), [(M::OpenOrder, Some(1)), (M::OpenOrder, Some(2))]);
+    assert!(auto.try_next_routed().is_none(), "auto_open_orders read an end marker");
+    Ok(())
+}
+
+/// A reset ends every unanswered request with its session: a request made
+/// after it reads the first reply that arrives.
+#[test]
+fn reset_forgets_unanswered_replies() -> Result<(), Error> {
+    use crate::messages::IncomingMessages as M;
+    let (stream, bus) = make_bus();
+
+    let _unanswered = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, &[])?;
+    bus.reset();
+    let after = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, &[])?;
+    stream.push_inbound(binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}));
+    bus.dispatch()?;
+
+    let message = after.next_timeout(TICK).expect("request after the reset passed over its reply")?;
+    assert_eq!(message.message_type(), M::OpenOrderEnd);
+    Ok(())
+}
+
+/// A shared request without a cancel stays counted when its subscription
+/// ends without a cancel: TWS still sends its reply, and a later request
+/// passes over it.
+#[test]
+fn ending_without_a_cancel_keeps_the_request_counted() -> Result<(), Error> {
+    use crate::messages::IncomingMessages as M;
+    let (stream, bus) = make_bus();
+    let mb: &dyn MessageBus = bus.as_ref();
+
+    let dropped = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, &[])?;
+    let ticket = dropped.shared.expect("a shared subscription carries its ticket");
+    mb.cancel_shared_subscription(ticket, None)?;
+    drop(dropped);
+    let after = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, &[])?;
+    let end = || binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {});
+    stream.push_inbound(end());
+    bus.dispatch()?;
+    assert!(after.try_next_routed().is_none(), "read the dropped request's reply");
+    stream.push_inbound(end());
+    bus.dispatch()?;
+
+    let message = after.next_timeout(TICK).expect("own reply missing")?;
+    assert_eq!(message.message_type(), M::OpenOrderEnd);
+    Ok(())
+}
+
 /// The registered shared subscriptions matching `predicate`.
 fn shared_subscriber_count<S: Stream>(bus: &TcpMessageBus<S>, predicate: impl Fn(&SharedSubscriber) -> bool) -> usize {
-    bus.shared_channels.subscribers.lock().unwrap().iter().filter(|s| predicate(s)).count()
+    bus.shared_channels
+        .subscribers
+        .lock()
+        .unwrap()
+        .live
+        .iter()
+        .filter(|s| predicate(s))
+        .count()
 }
 
 /// Dropping a shared subscription removes its registration, so no response
@@ -1769,6 +1997,15 @@ fn dropped_shared_subscription_is_unregistered() -> Result<(), Error> {
     drop(sub);
     drain_cleanup_signals(&bus);
     assert_eq!(registered(&bus), 1, "dropped subscription still registered");
+
+    // TWS answers the dropped request first; the survivor passes over that
+    // reply.
+    stream.push_inbound(binary_proto(
+        crate::messages::IncomingMessages::OpenOrderEnd as i32,
+        &crate::proto::OpenOrdersEnd {},
+    ));
+    bus.dispatch()?;
+    assert!(survivor.try_next_routed().is_none(), "survivor read the dropped request's reply");
 
     // The survivor is the one still registered: every response type of the
     // mapping still delivers to it, once.
@@ -1844,11 +2081,14 @@ fn shared_subscription_cancel_notifies_and_unregisters() -> Result<(), Error> {
     assert_eq!(shared_subscriber_count(&bus, |_| true), 0, "cancelled subscription still registered");
 
     let later = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
-    stream.push_inbound(binary_proto(
-        crate::messages::IncomingMessages::PositionEnd as i32,
-        &crate::proto::PositionEnd {},
-    ));
-    bus.dispatch()?;
+    // TWS answers the cancelled request too; `later` passes over that reply.
+    for _ in 0..2 {
+        stream.push_inbound(binary_proto(
+            crate::messages::IncomingMessages::PositionEnd as i32,
+            &crate::proto::PositionEnd {},
+        ));
+        bus.dispatch()?;
+    }
 
     let resp = sub.next_timeout(TICK).expect("cancelled shared subscription got no notification");
     assert!(matches!(resp, Err(Error::Cancelled)), "{resp:?}");
@@ -2198,7 +2438,7 @@ fn notice_stream_receives_unrouted_warning() -> Result<(), Error> {
     stream.push_inbound(farm_ok_frame_unrouted());
     bus.dispatch()?;
 
-    let notice = notice_stream.next_timeout(TICK).expect("notice not delivered");
+    let notice = notice_stream.next_timeout(TICK).expect("notice not delivered").expect_notice();
     assert_eq!(notice.code, 2104);
     assert_eq!(notice.message, FARM_OK_MSG);
     Ok(())
@@ -2214,8 +2454,8 @@ fn notice_stream_fans_out_to_multiple_subscribers() -> Result<(), Error> {
     stream.push_inbound(farm_ok_frame_unrouted());
     bus.dispatch()?;
 
-    let n1 = s1.next_timeout(TICK).expect("subscriber 1 missed notice");
-    let n2 = s2.next_timeout(TICK).expect("subscriber 2 missed notice");
+    let n1 = s1.next_timeout(TICK).expect("subscriber 1 missed notice").expect_notice();
+    let n2 = s2.next_timeout(TICK).expect("subscriber 2 missed notice").expect_notice();
     assert_eq!(n1.code, 2104);
     assert_eq!(n2.code, 2104);
     Ok(())
@@ -2231,7 +2471,7 @@ fn notice_stream_receives_unrouted_hard_error() -> Result<(), Error> {
     stream.push_inbound(error_frame(-1, 504, "Not connected"));
     bus.dispatch()?;
 
-    let notice = notice_stream.next_timeout(TICK).expect("hard-error notice missed");
+    let notice = notice_stream.next_timeout(TICK).expect("hard-error notice missed").expect_notice();
     assert_eq!(notice.code, 504);
     Ok(())
 }
@@ -2285,17 +2525,17 @@ fn notice_stream_closes_on_shutdown() -> Result<(), Error> {
 
 // ---- order-routing strategy tests ----
 //
-// `process_orders` dispatches by `order_routing_strategy(message_type)`. Each
-// strategy has a different fallback order (order_id → request_id, by execution_id,
-// shared-only). For each strategy we cover the positive route, every fallback,
-// and the orphan-fallthrough.
+// `process_orders` dispatches by `order_routing_strategy(message_type, ..)`.
+// Each strategy has its own route (order_id, request_id, by execution_id,
+// shared-only). For each strategy we cover the positive route and the
+// orphan-fallthrough.
 
 #[test]
 fn execution_data_routes_to_order_channel() -> Result<(), Error> {
     let (stream, bus) = make_bus();
     let sub = bus.send_order_request(OrderId::from(7), &[])?;
 
-    stream.push_inbound(execution_data_frame(CLIENT_ID, RequestId::nth(99).raw(), 7, "exec-1"));
+    stream.push_inbound(execution_data_frame(CLIENT_ID, -1, 7, "exec-1"));
     bus.dispatch()?;
 
     let msg = sub.next_timeout(TICK).expect("order sub got no message")?;
@@ -2305,7 +2545,7 @@ fn execution_data_routes_to_order_channel() -> Result<(), Error> {
 }
 
 #[test]
-fn execution_data_falls_back_to_request_channel() -> Result<(), Error> {
+fn execution_data_reply_routes_to_request_channel() -> Result<(), Error> {
     let (stream, bus) = make_bus();
     let request_id = RequestId::nth(99);
     let sub = bus.send_request(request_id, &[])?;
@@ -2319,26 +2559,7 @@ fn execution_data_falls_back_to_request_channel() -> Result<(), Error> {
 }
 
 #[test]
-fn execution_data_end_routes_to_order_channel() -> Result<(), Error> {
-    let (stream, bus) = make_bus();
-    let sub = bus.send_order_request(OrderId::from(7), &[])?;
-
-    stream.push_inbound(binary_proto(
-        crate::messages::IncomingMessages::ExecutionDataEnd as i32,
-        &crate::proto::ExecutionDetailsEnd { req_id: Some(7) },
-    ));
-    bus.dispatch()?;
-
-    let msg = sub.next_timeout(TICK).expect("order sub got no end")?;
-    assert_eq!(msg.message_type(), crate::messages::IncomingMessages::ExecutionDataEnd);
-    Ok(())
-}
-
-/// ExecutionDataEnd's `req_id` doubles as the order_id key for the router; a
-/// request-range id misses the order channel and falls back to the request
-/// channel.
-#[test]
-fn execution_data_end_falls_back_to_request_channel() -> Result<(), Error> {
+fn execution_data_end_routes_to_request_channel() -> Result<(), Error> {
     let (stream, bus) = make_bus();
     let request_id = RequestId::nth(7);
     let sub = bus.send_request(request_id, &[])?;
@@ -2363,7 +2584,7 @@ fn commission_and_fees_report_routes_via_execution_id_mapping() -> Result<(), Er
     let (stream, bus) = make_bus();
     let sub = bus.send_order_request(OrderId::from(7), &[])?;
 
-    stream.push_inbound(execution_data_frame(CLIENT_ID, RequestId::nth(99).raw(), 7, "exec-abc"));
+    stream.push_inbound(execution_data_frame(CLIENT_ID, -1, 7, "exec-abc"));
     stream.push_inbound(binary_proto(
         crate::messages::IncomingMessages::CommissionsAndFeesReport as i32,
         &crate::proto::CommissionAndFeesReport {
@@ -2381,6 +2602,92 @@ fn commission_and_fees_report_routes_via_execution_id_mapping() -> Result<(), Er
     let commission = sub.next_timeout(TICK).expect("commission report missing")?;
     assert_eq!(commission.message_type(), crate::messages::IncomingMessages::CommissionsAndFeesReport);
     Ok(())
+}
+
+/// `cancel_order` registers its own subscription under the order id. The
+/// `place_order` subscription keeps the order's frames that follow, the fill
+/// a cancel races included, and each subscription gets each frame once.
+#[test]
+fn order_subscription_keeps_frames_after_a_cancel_subscription_opens() -> Result<(), Error> {
+    let (stream, bus) = make_bus();
+    let place = bus.send_order_request(OrderId::from(7), &[])?;
+    let cancel = bus.send_order_request(OrderId::from(7), &[])?;
+
+    stream.push_inbound(order_status_frame(CLIENT_ID, 7, OrderStatusKind::PendingCancel));
+    stream.push_inbound(execution_data_frame(CLIENT_ID, -1, 7, "exec-1"));
+    stream.push_inbound(commission_frame("exec-1"));
+    stream.push_inbound(order_status_frame(CLIENT_ID, 7, OrderStatusKind::Cancelled));
+    stream.push_inbound(error_frame(7, 202, "Order Canceled - reason:"));
+    for _ in 0..5 {
+        bus.dispatch()?;
+    }
+
+    let expected = ["OrderStatus", "ExecutionData", "CommissionsAndFeesReport", "OrderStatus", "notice 202"];
+    for (name, sub) in [("place", &place), ("cancel", &cancel)] {
+        let items: Vec<String> = std::iter::from_fn(|| sub.next_timeout_routed(TICK)).map(routed_label).collect();
+        assert_eq!(items, expected, "{name}");
+    }
+    Ok(())
+}
+
+/// A refused modify draws a TWS error on the order id while the order goes on
+/// working. Only the newest subscription on the id, the modify's, ends on it;
+/// the `place_order` subscription receives it as a notice and keeps the
+/// order's frames that follow.
+#[test]
+fn order_error_ends_only_the_newest_subscription_on_the_order_id() -> Result<(), Error> {
+    let (stream, bus) = make_bus();
+    let place = bus.send_order_request(OrderId::from(7), &[])?;
+    let modify = bus.send_order_request(OrderId::from(7), &[])?;
+
+    stream.push_inbound(error_frame(7, 105, "Order being modified does not match original order."));
+    stream.push_inbound(order_status_frame(CLIENT_ID, 7, OrderStatusKind::Submitted));
+    for _ in 0..2 {
+        bus.dispatch()?;
+    }
+
+    let place_items: Vec<String> = std::iter::from_fn(|| place.next_timeout_routed(TICK)).map(routed_label).collect();
+    let modify_first = modify.next_timeout_routed(TICK).map(routed_label);
+    assert_eq!(place_items, ["notice 105", "OrderStatus"]);
+    assert_eq!(
+        modify_first.as_deref(),
+        Some("error [105] Order being modified does not match original order.")
+    );
+    Ok(())
+}
+
+/// `let _ = client.cancel_order(id)?;` drops the cancel's subscription before
+/// TWS answers. Its refusal still reaches the `place_order` subscription as a
+/// notice: the later request superseded it, so it does not end on the error.
+#[test]
+fn order_error_after_the_newer_subscription_drops_is_a_notice() -> Result<(), Error> {
+    let (stream, bus) = make_bus();
+    let handle = bus.start_cleanup_thread();
+    let place = bus.send_order_request(OrderId::from(7), &[])?;
+    let cancel = bus.send_order_request(OrderId::from(7), &[])?;
+    drop(cancel);
+    drain_cleanup_signals(&bus);
+
+    stream.push_inbound(error_frame(7, 10148, "OrderId 7 that needs to be cancelled can not be cancelled."));
+    stream.push_inbound(order_status_frame(CLIENT_ID, 7, OrderStatusKind::Filled));
+    for _ in 0..2 {
+        bus.dispatch()?;
+    }
+
+    let place_items: Vec<String> = std::iter::from_fn(|| place.next_timeout_routed(TICK)).map(routed_label).collect();
+    bus.request_shutdown();
+    handle.join().expect("cleanup thread join");
+    assert_eq!(place_items, ["notice 10148", "OrderStatus"]);
+    Ok(())
+}
+
+fn routed_label(item: RoutedItem) -> String {
+    match item {
+        RoutedItem::Response(message) => format!("{:?}", message.message_type()),
+        RoutedItem::Notice(notice) => format!("notice {}", notice.code),
+        RoutedItem::Gap(gap) => format!("gap {gap}"),
+        RoutedItem::Error(e) => format!("error {e}"),
+    }
 }
 
 #[test]
@@ -2814,16 +3121,20 @@ fn execution_aliases_pruned_when_subscriptions_drop() -> Result<(), Error> {
     stream.push_inbound(execution_data_frame(CLIENT_ID, RequestId::nth(99).raw(), 0, "exec-request"));
     bus.dispatch()?;
     bus.dispatch()?;
-    assert_eq!(bus.executions.len(), 2, "both executions mapped");
+    assert!(bus.executions.contains(&"exec-order".to_string()), "order execution mapped");
+    assert!(bus.requested_executions.contains(&"exec-request".to_string()), "reply execution mapped");
 
     drop(order);
     drain_cleanup_signals(&bus);
-    assert!(!bus.executions.contains(&"exec-order".to_string()), "order alias leaked");
-    assert!(bus.executions.contains(&"exec-request".to_string()), "live request alias pruned");
+    assert_eq!(bus.executions.len(), 0, "order alias leaked");
+    assert!(
+        bus.requested_executions.contains(&"exec-request".to_string()),
+        "live request alias pruned"
+    );
 
     drop(executions);
     drain_cleanup_signals(&bus);
-    assert_eq!(bus.executions.len(), 0, "request alias leaked");
+    assert_eq!(bus.requested_executions.len(), 0, "request alias leaked");
 
     bus.request_shutdown();
     handle.join().expect("cleanup thread join");
@@ -3212,12 +3523,12 @@ fn unknown_message_id_reaches_the_notice_stream() -> Result<(), Error> {
     bus.dispatch()?;
 
     let notice = notice_stream.next_timeout(TICK).expect("unknown frame must raise a notice");
-    assert_eq!(notice.code, crate::messages::UNKNOWN_MESSAGE_TYPE_CODE);
     // The id survives the protobuf path, where `kind` alone would have lost it.
-    assert!(
-        notice.message.contains(&helpers::UNKNOWN_MESSAGE_ID.to_string()),
-        "notice must name the offending id, got {:?}",
-        notice.message
+    assert_eq!(
+        notice,
+        NoticeEvent::DroppedFrame(crate::subscriptions::DroppedFrame::UnknownType {
+            message_id: Some(helpers::UNKNOWN_MESSAGE_ID)
+        })
     );
     Ok(())
 }
@@ -3238,14 +3549,43 @@ fn short_frame_body_reconnects() -> Result<(), Error> {
 
     bus.dispatch()?;
 
-    let notice = notices.recv_timeout(TICK).expect("no reconnect notice on the notice fan-out");
-    assert_eq!(notice.code, TRANSPORT_RECONNECT_CODE, "{notice:?}");
+    let notice = notices.recv_timeout(TICK).expect("no reconnect gap on the notice fan-out");
+    assert_eq!(notice, NoticeEvent::Gap(Gap::Reconnected));
     assert!(bus.is_connected());
     Ok(())
 }
 
+/// The order-update stream survives a reconnect and yields `Gap::Reconnected`
+/// once the session is live, ahead of the new session's first order frame:
+/// a consumer snapshots on the gap, so no update may land before it.
+#[test]
+fn reconnect_sends_gap_to_order_update_stream() -> Result<(), Error> {
+    let (stream, bus) = make_bus();
+    let updates = bus.create_order_update_subscription()?;
+
+    stream.push_inbound(b"xx".to_vec());
+    for frame in helpers::handshake_frames(crate::server_versions::PROTOBUF_REST_MESSAGES_3, "EST", 5000) {
+        stream.push_inbound(frame);
+    }
+    stream.push_inbound(helpers::order_status_frame(CLIENT_ID, 7, crate::orders::OrderStatusKind::Submitted));
+
+    bus.dispatch()?; // the reconnect
+    bus.dispatch()?; // the new session's order status
+
+    match updates.next_timeout_routed(TICK) {
+        Some(RoutedItem::Gap(Gap::Reconnected)) => {}
+        other => panic!("expected Gap::Reconnected, got {other:?}"),
+    }
+    match updates.next_timeout_routed(TICK) {
+        Some(RoutedItem::Response(message)) => assert_eq!(message.message_type(), IncomingMessages::OrderStatus),
+        other => panic!("expected the order status after the gap, got {other:?}"),
+    }
+    assert!(updates.next_timeout_routed(TICK).is_none(), "one gap per reconnect");
+    Ok(())
+}
+
 /// A market data type sent through the bus is re-sent by the reconnect, on
-/// the wire before the reconnect notice: a consumer acting on the notice
+/// the wire before the reconnect gap: a consumer acting on the gap
 /// already sees the new session with the type applied.
 #[test]
 fn reconnect_replays_market_data_type_before_notice() -> Result<(), Error> {
@@ -3262,8 +3602,8 @@ fn reconnect_replays_market_data_type_before_notice() -> Result<(), Error> {
 
     bus.dispatch()?;
 
-    let notice = notices.recv_timeout(TICK).expect("no reconnect notice on the notice fan-out");
-    assert_eq!(notice.code, TRANSPORT_RECONNECT_CODE, "{notice:?}");
+    let notice = notices.recv_timeout(TICK).expect("no reconnect gap on the notice fan-out");
+    assert_eq!(notice, NoticeEvent::Gap(Gap::Reconnected));
 
     let handler = &bus.connection.connection_handler;
     let expected = [
@@ -3342,6 +3682,10 @@ fn sends_are_refused_during_the_reconnect_handshake() -> Result<(), Error> {
     bus.connection_state.set_connected();
     assert!(matches!(bus.send_request(RequestId::nth(100), b"req-bytes"), Err(Error::Reconnecting)));
     assert_eq!(bus.requests.len(), 0, "a refused request must register nothing");
+    let order = bus.send_order_request(OrderId::from(42), b"order-bytes");
+    assert!(matches!(&order, Err(Error::Reconnecting)));
+    assert!(order.err().unwrap().is_unsent());
+    assert_eq!(bus.orders.len(), 0, "a refused order must register nothing");
     assert_eq!(
         stream.captured(),
         handler.format_handshake(),
@@ -3352,8 +3696,8 @@ fn sends_are_refused_during_the_reconnect_handshake() -> Result<(), Error> {
         stream.push_inbound(frame);
     }
     dispatcher.join().expect("dispatcher thread panicked")?;
-    let notice = notices.recv_timeout(TICK).expect("no reconnect notice on the notice fan-out");
-    assert_eq!(notice.code, TRANSPORT_RECONNECT_CODE, "{notice:?}");
+    let notice = notices.recv_timeout(TICK).expect("no reconnect gap on the notice fan-out");
+    assert_eq!(notice, NoticeEvent::Gap(Gap::Reconnected));
 
     // The gate is open again once the session is live.
     assert!(bus.send_request(RequestId::nth(100), b"req-bytes").is_ok());
@@ -3691,19 +4035,22 @@ fn wait_connected_returns_shutdown_when_the_bus_shuts_down() {
     assert!(start.elapsed() < Duration::from_secs(5), "wait_connected did not return on shutdown");
 }
 
-/// Writes fail, reads delegate to a `MemoryStream`. Stands in for a write
-/// refused after the registration went in: the session went down between the
-/// registering call's first state check and its write.
+/// Writes fail while the flag is set, reads delegate to a `MemoryStream`.
+/// Stands in for a write refused after the registration went in: the session
+/// went down between the registering call's first state check and its write.
 #[derive(Clone, Debug)]
-struct FailingWriteStream(MemoryStream);
+struct FailingWriteStream(MemoryStream, Arc<AtomicBool>);
 
 impl Io for FailingWriteStream {
     fn read_message(&self) -> Result<Vec<u8>, Error> {
         self.0.read_message()
     }
 
-    fn write_all(&self, _buf: &[u8]) -> Result<(), Error> {
-        Err(Error::ConnectionReset)
+    fn write_all(&self, buf: &[u8]) -> Result<(), Error> {
+        if self.1.load(Ordering::SeqCst) {
+            return Err(Error::ConnectionReset);
+        }
+        self.0.write_all(buf)
     }
 
     fn close(&self) {
@@ -3729,7 +4076,8 @@ impl Stream for FailingWriteStream {}
 /// and its write.
 #[test]
 fn failed_write_leaves_no_registration() {
-    let connection = Connection::stubbed(FailingWriteStream(MemoryStream::default()), 28);
+    let stream = FailingWriteStream(MemoryStream::default(), Arc::new(AtomicBool::new(true)));
+    let connection = Connection::stubbed(stream, 28);
     connection.set_server_version_for_test(crate::server_versions::PROTOBUF_REST_MESSAGES_3);
     let bus = Arc::new(TcpMessageBus::new(connection));
     let mb: &dyn MessageBus = bus.as_ref();
@@ -3740,12 +4088,40 @@ fn failed_write_leaves_no_registration() {
     assert!(mb.send_order_request(OrderId::from(42), b"order-bytes").is_err());
     assert_eq!(bus.orders.len(), 0, "a failed write must leave no order registered");
 
-    assert!(mb.send_shared_request(OutgoingMessages::RequestPositions, b"positions").is_err());
+    assert!(mb.send_shared_request(OutgoingMessages::RequestOpenOrders, b"open-orders").is_err());
     assert_eq!(
         shared_subscriber_count(&bus, |_| true),
         0,
         "a failed write must leave no shared subscription registered"
     );
+    assert_eq!(
+        bus.shared_channels.subscribers().unanswered.pending(IncomingMessages::OpenOrderEnd),
+        0,
+        "a failed write must leave no request awaiting a reply"
+    );
+}
+
+/// The fixture fails the modify's socket write before forwarding bytes.
+/// The original placement remains the newest subscription on the order id.
+#[test]
+fn failed_order_write_leaves_the_earlier_subscription_not_superseded() -> Result<(), Error> {
+    let inbound = MemoryStream::default();
+    let failing = Arc::new(AtomicBool::new(false));
+    let connection = Connection::stubbed(FailingWriteStream(inbound.clone(), failing.clone()), CLIENT_ID);
+    connection.set_server_version_for_test(crate::server_versions::PROTOBUF_REST_MESSAGES_3);
+    let bus = Arc::new(TcpMessageBus::new(connection));
+    let place = bus.send_order_request(OrderId::from(7), &[])?;
+    failing.store(true, Ordering::SeqCst);
+    let modify = bus.send_order_request(OrderId::from(7), &[]);
+
+    inbound.push_inbound(error_frame(7, 201, "Order rejected - reason:"));
+    bus.dispatch()?;
+
+    let place_first = place.next_timeout_routed(TICK).map(routed_label);
+    assert!(matches!(&modify, Err(Error::ConnectionReset)), "{modify:?}");
+    assert!(!modify.err().unwrap().is_unsent());
+    assert_eq!(place_first.as_deref(), Some("error [201] Order rejected - reason:"));
+    Ok(())
 }
 
 #[test]
@@ -3770,6 +4146,7 @@ fn bound(limit: usize) -> BufferBound {
     BufferBound {
         limit,
         end: &[IncomingMessages::ContractDataEnd],
+        continues: |_| false,
     }
 }
 
@@ -3880,6 +4257,44 @@ fn overflowed_subscription_cancels_on_drop() -> Result<(), Error> {
     Ok(())
 }
 
+/// A `buffer_limit` route stays open after an error its decoder continues after: the
+/// subscription yields 10299 as a notice, then the bars TWS sends after it.
+#[test]
+fn bounded_historical_route_delivers_the_bars_after_10299() -> Result<(), Error> {
+    use crate::market_data::historical::HistoricalDataFrame;
+    use crate::subscriptions::sync::Subscription;
+    use crate::subscriptions::{DecoderContext, SubscriptionItem};
+
+    let request_id = RequestId::nth(0);
+    let context = DecoderContext::new(crate::server_versions::PROTOBUF_HISTORICAL_DATA);
+    let (stream, bus) = make_bus();
+    let bound = BufferBound::for_stream::<HistoricalDataFrame>(Some(4))?;
+    let internal = bus.send_request_capped(request_id, &[], bound)?;
+    let subscription: Subscription<HistoricalDataFrame> = Subscription::new(bus.clone(), internal, context);
+
+    for frame in helpers::substituted_bar_frames(request_id.raw()) {
+        stream.push_inbound(frame);
+        bus.dispatch()?;
+    }
+    let notice = subscription.next_timeout(TICK);
+    let bars = subscription.next_timeout(TICK);
+    let end = subscription.next_timeout(TICK);
+
+    assert!(
+        matches!(&notice, Some(Ok(SubscriptionItem::Notice(n))) if n.code == 10299),
+        "got {notice:?}"
+    );
+    assert!(
+        matches!(&bars, Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::Bars(b)))) if b.len() == 1 && b[0].close == 185.75),
+        "got {bars:?}"
+    );
+    assert!(
+        matches!(&end, Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::End { .. })))),
+        "got {end:?}"
+    );
+    Ok(())
+}
+
 /// `cancel_and_drain` writes the cancel without unregistering the route, so
 /// TWS's end marker, dispatched after the cancel, still reaches the drain.
 /// (`cancel()` unregisters the route.)
@@ -3939,102 +4354,6 @@ fn bounded_request_end_marker_at_limit_still_ends() -> Result<(), Error> {
     Ok(())
 }
 
-/// A request route, its receiver, and the lease that keeps it live.
-fn sender_hash_route() -> (SenderHash<RequestId, RoutedItem>, Receiver<RoutedItem>, Lease) {
-    let routes = SenderHash::new();
-    let (sender, receiver) = channel::unbounded();
-    let lease = Lease::new();
-    routes.insert(RequestId::nth(1), sender, lease.downgrade());
-    (routes, receiver, lease)
-}
-
-#[test]
-fn sender_hash_deliver_hands_the_item_back_when_unrouted() {
-    let routes = SenderHash::<RequestId, RoutedItem>::new();
-    let item = routes.deliver(&RequestId::nth(1), RoutedItem::Error(Error::Cancelled));
-    assert!(matches!(item, Err(RoutedItem::Error(Error::Cancelled))));
-}
-
-/// A subscription dropped before its cleanup signal is processed is still
-/// registered at shutdown: failing it must not stop the others being failed.
-/// (That the failed send is silent, not warned, is unasserted: no log capture.)
-#[test]
-fn sender_hash_fail_all_skips_a_dropped_receiver_and_clears() {
-    let (routes, live, _lease) = sender_hash_route();
-    let (sender, dropped) = channel::unbounded();
-    let dropped_lease = Lease::new();
-    routes.insert(RequestId::nth(2), sender, dropped_lease.downgrade());
-    drop(dropped);
-
-    routes.fail_all(|| Error::Shutdown.into());
-
-    assert!(matches!(live.try_recv(), Ok(RoutedItem::Error(Error::Shutdown))));
-    assert!(!routes.contains(&RequestId::nth(1)) && !routes.contains(&RequestId::nth(2)));
-}
-
-#[test]
-fn sender_hash_deliver_aliased_aliases_the_route() {
-    let (routes, receiver, lease) = sender_hash_route();
-    let aliases = SenderHash::<String, RoutedItem>::new();
-    let alias = "exec-1".to_string();
-
-    routes
-        .deliver_aliased(&RequestId::nth(1), RoutedItem::Error(Error::Cancelled), Some(&alias), &aliases)
-        .unwrap();
-    aliases.deliver(&alias, Error::ConnectionReset.into()).unwrap();
-
-    let items: Vec<_> = receiver.try_iter().collect();
-    assert!(
-        items.len() == 2 && matches!(items[1], RoutedItem::Error(Error::ConnectionReset)),
-        "{items:?}"
-    );
-    assert!(aliases.lease(alias).unwrap().is(&lease.downgrade()), "alias holds another lease");
-}
-
-#[test]
-fn sender_hash_deliver_aliased_without_alias_registers_none() {
-    let (routes, receiver, _lease) = sender_hash_route();
-    let aliases = SenderHash::<String, RoutedItem>::new();
-
-    routes
-        .deliver_aliased(&RequestId::nth(1), RoutedItem::Error(Error::Cancelled), None, &aliases)
-        .unwrap();
-
-    assert_eq!(receiver.try_iter().count(), 1);
-    assert_eq!(aliases.len(), 0);
-}
-
-#[test]
-fn sender_hash_deliver_aliased_hands_the_item_back_when_unrouted() {
-    let routes = SenderHash::<RequestId, RoutedItem>::new();
-    let aliases = SenderHash::<String, RoutedItem>::new();
-
-    let item = routes.deliver_aliased(
-        &RequestId::nth(1),
-        RoutedItem::Error(Error::Cancelled),
-        Some(&"exec-1".to_string()),
-        &aliases,
-    );
-
-    assert!(matches!(item, Err(RoutedItem::Error(Error::Cancelled))));
-    assert_eq!(aliases.len(), 0, "unrouted item was aliased");
-}
-
-/// A panic under the route lock must not take every later route and
-/// teardown down with it.
-#[test]
-fn sender_hash_recovers_from_a_poisoned_lock() {
-    let (routes, receiver, _lease) = sender_hash_route();
-    poison_with(|| routes.senders.write().unwrap());
-    assert!(routes.senders.is_poisoned());
-
-    routes.deliver(&RequestId::nth(1), RoutedItem::Error(Error::Cancelled)).unwrap();
-    routes.clear();
-
-    assert_eq!(receiver.try_iter().count(), 1);
-    assert_eq!(routes.len(), 0);
-}
-
 /// A panic under the broadcaster lock must not end notice delivery or panic
 /// every later broadcast on the dispatcher thread.
 #[test]
@@ -4044,12 +4363,12 @@ fn notice_broadcaster_recovers_from_a_poisoned_lock() {
     assert!(broadcaster.senders.is_poisoned());
 
     let receiver = broadcaster.subscribe();
-    broadcaster.broadcast(Notice::synthesized(1, "after poison".into()));
+    broadcaster.broadcast(crate::messages::Notice::synthesized(1, "after poison".into()));
     broadcaster.close();
 
-    let received: Vec<Notice> = receiver.iter().collect();
+    let received: Vec<NoticeEvent> = receiver.iter().collect();
     assert_eq!(received.len(), 1);
-    assert_eq!(received[0].message, "after poison");
+    assert_eq!(received[0].clone().expect_notice().message, "after poison");
 }
 
 /// A panic under the order-update slot's lock must not silently drop later
@@ -4097,6 +4416,65 @@ fn rate_limiter_reserves_a_slot_per_send() -> Result<(), Error> {
         reserved.push(limiter.reserved_until().expect("send did not reserve"));
     }
     assert!(reserved[0] < reserved[1] && reserved[1] < reserved[2], "{reserved:?}");
+    Ok(())
+}
+
+/// A modify still being written holds an entry on the order id, but no error
+/// can answer a request not yet sent: one arriving meanwhile ends the
+/// `place_order` subscription. Once the write is done, the modify takes the
+/// next error and the placement gets it as a notice.
+#[test]
+fn order_error_during_a_modify_write_answers_the_earlier_request() -> Result<(), Error> {
+    let stream = MemoryStream::default();
+    let socket = HandoffSocket::new(stream.clone(), b"modify");
+    let connection = Connection::stubbed(socket.clone(), CLIENT_ID);
+    connection.set_server_version_for_test(crate::server_versions::PROTOBUF_REST_MESSAGES_3);
+    let bus = Arc::new(TcpMessageBus::new(connection));
+    let order_id = OrderId::from(7);
+    let placed = bus.send_order_request(order_id, b"place")?;
+    let modify = {
+        let bus = bus.clone();
+        thread::spawn(move || bus.send_order_request(order_id, b"modify"))
+    };
+
+    assert!(socket.wait(TEST_SOCKET_WAIT, |state| state.sender_queued));
+    stream.push_inbound(error_frame(7, 201, "original rejection"));
+    bus.dispatch()?;
+    socket.release();
+    let modified = modify.join().unwrap()?;
+    stream.push_inbound(error_frame(7, 105, "Order being modified does not match original order."));
+    bus.dispatch()?;
+
+    let placed_items: Vec<String> = std::iter::from_fn(|| placed.try_next_routed()).map(routed_label).collect();
+    let modified_items: Vec<String> = std::iter::from_fn(|| modified.try_next_routed()).map(routed_label).collect();
+    assert_eq!(placed_items, ["error [201] original rejection", "notice 105"]);
+    assert_eq!(
+        modified_items,
+        ["notice 201", "error [105] Order being modified does not match original order."]
+    );
+    Ok(())
+}
+
+#[test]
+fn throttled_modify_leaves_the_sent_order_rejection_terminal() -> Result<(), Error> {
+    let limiter = crate::RateLimiter::per_second(1);
+    let (stream, bus) = rate_limited_bus(&limiter);
+    let order_id = OrderId::from(7);
+    let placed = bus.send_order_request(order_id, b"place")?;
+    let reserved = limiter.reserved_until();
+    let modified = {
+        let bus = bus.clone();
+        thread::spawn(move || bus.send_order_request(order_id, b"modify"))
+    };
+
+    helpers::wait_for("modify reserves a pacing slot", || limiter.reserved_until() > reserved);
+    assert_eq!(count_frames(&stream.captured(), b"modify"), 0);
+    stream.push_inbound(error_frame(7, 201, "original rejection"));
+    bus.dispatch()?;
+    let observed = placed.try_next_routed().map(routed_label);
+    modified.join().unwrap()?;
+
+    assert_eq!(observed.as_deref(), Some("error [201] original rejection"));
     Ok(())
 }
 
@@ -4166,6 +4544,61 @@ fn order_status_stream_starts_with_earlier_rejection() -> Result<(), Error> {
     let statuses = bus.create_order_status_subscription(OrderId::from(7))?;
     let item = statuses.next_timeout(TICK).expect("no item");
     assert!(matches!(&item, Err(Error::Notice(n)) if n.code == 110), "{item:?}");
+    Ok(())
+}
+
+/// An error before any status that is not a `NoticeCategory::OrderRejection`
+/// does not start a later stream: `wait_for_fill` goes on to look the order up,
+/// or waits for its status, instead of reporting a rejection (#1382). A refused
+/// cancel (live: 10148 for an order that already filled) changed nothing; the
+/// uncategorized codes have no recording of TWS discarding the order.
+#[test]
+fn order_status_stream_skips_earlier_non_rejection_errors() -> Result<(), Error> {
+    let cases = [
+        (10148, "cannot be cancelled, state: Filled."),
+        (161, "Cancel attempted when order is not in a cancellable state."),
+        (100, "Max rate of messages per second has been exceeded."),
+        (10363, "Non-ASCII symbol in field PlaceOrderRequest.order.extOperator"),
+    ];
+    for (code, message) in cases {
+        let (stream, bus) = make_bus();
+
+        stream.push_inbound(helpers::error_frame(7, code, message));
+        bus.dispatch()?;
+
+        let statuses = bus.create_order_status_subscription(OrderId::from(7))?;
+        assert!(statuses.next_timeout(TICK).is_none(), "{code} started the stream");
+    }
+    Ok(())
+}
+
+/// After a reconnect whose handshake read `nextValidId` 10, a 321 before any
+/// status for order 9 may refuse a modify of an order placed on the earlier
+/// connection (live 2026-11-30): a later status stream starts with it as a
+/// notice. For order 10 it is this connection's own, and ends the stream (#1398).
+#[test]
+fn order_status_stream_unsettles_rejections_below_the_floor() -> Result<(), Error> {
+    let (stream, bus) = make_bus();
+    stream.push_inbound(b"xx".to_vec());
+    for frame in helpers::handshake_frames(crate::server_versions::PROTOBUF_REST_MESSAGES_3, "EST", 10) {
+        stream.push_inbound(frame);
+    }
+    bus.dispatch()?;
+    assert!(bus.is_connected(), "reconnected");
+
+    for id in [9, 10] {
+        stream.push_inbound(helpers::error_frame(id, 321, "The size value cannot be zero:"));
+        bus.dispatch()?;
+    }
+
+    let below = bus.create_order_status_subscription(OrderId::from(9))?;
+    assert!(
+        matches!(below.next_timeout_routed(TICK), Some(RoutedItem::Notice(n)) if n.code == 321),
+        "below the floor: a notice"
+    );
+    let at = bus.create_order_status_subscription(OrderId::from(10))?;
+    let item = at.next_timeout(TICK).expect("no item");
+    assert!(matches!(&item, Err(Error::Notice(n)) if n.code == 321), "at the floor: {item:?}");
     Ok(())
 }
 
@@ -4274,7 +4707,8 @@ fn foreign_execution_answers_requests_only() -> Result<(), Error> {
     stream.push_inbound(execution_data_frame(CLIENT_ID + 1, request_id.raw(), 7, "exec-1"));
     stream.push_inbound(commission_frame("exec-1"));
     stream.push_inbound(execution_data_frame(CLIENT_ID + 1, -1, 7, "exec-2"));
-    for _ in 0..3 {
+    stream.push_inbound(commission_frame("exec-2"));
+    for _ in 0..4 {
         bus.dispatch()?;
     }
 
@@ -4283,10 +4717,129 @@ fn foreign_execution_answers_requests_only() -> Result<(), Error> {
         .collect();
     assert_eq!(types, [IncomingMessages::ExecutionData, IncomingMessages::CommissionsAndFeesReport]);
     assert!(order_route.next_timeout(TICK).is_none(), "order route got it");
-    let updates: Vec<_> = std::iter::from_fn(|| updates.next_timeout(TICK))
-        .map(|m| m.unwrap().message_type())
-        .collect();
-    assert!(!updates.contains(&IncomingMessages::ExecutionData), "update stream got {updates:?}");
+    assert!(updates.next_timeout(TICK).is_none(), "update stream got it");
+    Ok(())
+}
+
+fn routed_labels(sub: &InternalSubscription) -> Vec<String> {
+    std::iter::from_fn(|| sub.next_timeout_routed(TICK)).map(routed_label).collect()
+}
+
+fn execution_data_end_frame(request_id: RequestId) -> Vec<u8> {
+    binary_proto(
+        IncomingMessages::ExecutionDataEnd as i32,
+        &crate::proto::ExecutionDetailsEnd {
+            req_id: Some(request_id.raw()),
+        },
+    )
+}
+
+/// How the live fill, its commission report, an `executions` reply listing
+/// the fill (row, report, end marker) and the order's streams interleave.
+/// TWS sends one report for the live fill plus one inside each reply that
+/// lists it; a reply row carries the request's id, a live fill -1
+/// (`docs/wire-facts/orders.md`). The live streams get the fill and its first
+/// report once; the request gets its rows, the reports for them, and its end.
+#[test]
+fn executions_replies_and_live_fills_reach_their_own_streams() -> Result<(), Error> {
+    #[derive(Clone, Copy)]
+    enum Frame {
+        Live,
+        Reply,
+        Commission,
+        End,
+    }
+    use Frame::*;
+    let live = ["ExecutionData", "CommissionsAndFeesReport"];
+    // (name, frames, order route and update stream, request)
+    type Case<'a> = (&'a str, &'a [Frame], &'a [&'a str], &'a [&'a str]);
+    let cases: [Case; 5] = [
+        (
+            "reply after the live pair",
+            &[Live, Commission, Reply, Commission, End],
+            &live,
+            &["ExecutionData", "CommissionsAndFeesReport", "ExecutionDataEnd"],
+        ),
+        (
+            // The reply lists the fill without a report; the live report
+            // follows its end marker and still reaches the open request.
+            "reply racing the live report",
+            &[Live, Reply, End, Commission],
+            &live,
+            &["ExecutionData", "ExecutionDataEnd", "CommissionsAndFeesReport"],
+        ),
+        (
+            "reply with no live fill this session",
+            &[Reply, Commission, End],
+            &[],
+            &["ExecutionData", "CommissionsAndFeesReport", "ExecutionDataEnd"],
+        ),
+        ("live pair, no reply", &[Live, Commission], &live, &[]),
+        (
+            // Not seen on the wire; the reply's report is not gated, and the
+            // later live pair still reaches the live streams once.
+            "reply before the live fill",
+            &[Reply, Commission, End, Live, Commission],
+            &live,
+            &[
+                "ExecutionData",
+                "CommissionsAndFeesReport",
+                "ExecutionDataEnd",
+                "CommissionsAndFeesReport",
+            ],
+        ),
+    ];
+    for (name, frames, live_expected, request_expected) in cases {
+        let (stream, bus) = make_bus();
+        let order_route = bus.send_order_request(OrderId::from(7), &[])?;
+        let updates = bus.create_order_update_subscription()?;
+        let request_id = RequestId::nth(99);
+        let request = bus.send_request(request_id, &[])?;
+
+        for frame in frames {
+            stream.push_inbound(match frame {
+                Live => execution_data_frame(CLIENT_ID, -1, 7, "exec-1"),
+                Reply => execution_data_frame(CLIENT_ID, request_id.raw(), 7, "exec-1"),
+                Commission => commission_frame("exec-1"),
+                End => execution_data_end_frame(request_id),
+            });
+            bus.dispatch()?;
+        }
+
+        assert_eq!(routed_labels(&order_route), live_expected, "{name}: order route");
+        assert_eq!(routed_labels(&updates), live_expected, "{name}: update stream");
+        assert_eq!(routed_labels(&request), request_expected, "{name}: request");
+    }
+    Ok(())
+}
+
+/// A commission report carries only its execution id, so two `executions`
+/// replies open at once that list one execution each receive both reports.
+#[test]
+fn overlapping_replies_each_receive_both_reports() -> Result<(), Error> {
+    let (stream, bus) = make_bus();
+    let (first_id, second_id) = (RequestId::nth(98), RequestId::nth(99));
+    let first = bus.send_request(first_id, &[])?;
+    let second = bus.send_request(second_id, &[])?;
+
+    stream.push_inbound(execution_data_frame(CLIENT_ID, first_id.raw(), 7, "exec-1"));
+    stream.push_inbound(execution_data_frame(CLIENT_ID, second_id.raw(), 7, "exec-1"));
+    stream.push_inbound(commission_frame("exec-1"));
+    stream.push_inbound(commission_frame("exec-1"));
+    stream.push_inbound(execution_data_end_frame(first_id));
+    stream.push_inbound(execution_data_end_frame(second_id));
+    for _ in 0..6 {
+        bus.dispatch()?;
+    }
+
+    let expected = [
+        "ExecutionData",
+        "CommissionsAndFeesReport",
+        "CommissionsAndFeesReport",
+        "ExecutionDataEnd",
+    ];
+    assert_eq!(routed_labels(&first), expected, "first");
+    assert_eq!(routed_labels(&second), expected, "second");
     Ok(())
 }
 
@@ -4571,7 +5124,7 @@ fn wait_for_fill_lookup_ends_do_not_end_next_requests() {
     let orders = client.completed_orders(crate::orders::ApiOnly::No).unwrap();
     let first = orders.next_timeout(Duration::from_secs(1));
     assert!(
-        matches!(&first, Some(Ok(SubscriptionItem::Data(Orders::OrderData(d)))) if d.order.order_id == 9),
+        matches!(&first, Some(Ok(SubscriptionItem::Data(d))) if d.order.order_id == 9),
         "{first:?}"
     );
     let orders = client.open_orders().unwrap();
@@ -4715,7 +5268,7 @@ fn pending_orders_notice_reaches_named_orders() -> Result<(), Error> {
     assert!(updates.try_next_routed().is_none(), "order-update stream got more than one copy");
 
     assert!(one_shot.try_next_routed().is_none(), "1104 must not fail a one-shot shared request");
-    let notice = notice_stream.next_timeout(TICK).expect("notice stream missed the 1104");
+    let notice = notice_stream.next_timeout(TICK).expect("notice stream missed the 1104").expect_notice();
     assert!(notice.is_system_message());
     Ok(())
 }
@@ -4761,6 +5314,35 @@ fn pending_orders_notice_does_not_end_order_subscription() -> Result<(), Error> 
     match subscription.next_timeout(TICK) {
         Some(Err(Error::Notice(notice))) => assert_eq!(notice.code, 200),
         other => panic!("expected the 200 rejection, got {other:?}"),
+    }
+    Ok(())
+}
+
+/// 404 "Order held while securities are located" holds a short sale for a
+/// locate and TWS goes on with the order (live: TWS 223, 2026-11-30), so it
+/// reaches the order's subscription as a notice and leaves it open: a later
+/// frame on the order still arrives.
+#[test]
+fn locate_hold_does_not_end_order_subscription() -> Result<(), Error> {
+    use crate::messages::ORDER_HELD_FOR_LOCATE_CODE;
+    use crate::subscriptions::SubscriptionItem;
+
+    let (stream, bus, subscription) = make_order_subscription(OrderId::from(57))?;
+
+    stream.push_inbound(error_frame(57, ORDER_HELD_FOR_LOCATE_CODE, "Order held while securities are located."));
+    // A stand-in later frame, not a recorded sequence (TWS sent `Submitted`):
+    // it shows the subscription is still open after the 404.
+    stream.push_inbound(error_frame(57, 201, "Order rejected - reason:"));
+    bus.dispatch()?;
+    bus.dispatch()?;
+
+    match subscription.next_timeout(TICK) {
+        Some(Ok(SubscriptionItem::Notice(notice))) => assert_eq!(notice.code, ORDER_HELD_FOR_LOCATE_CODE),
+        other => panic!("expected the 404 notice, got {other:?}"),
+    }
+    match subscription.next_timeout(TICK) {
+        Some(Err(Error::Notice(notice))) => assert_eq!(notice.code, 201),
+        other => panic!("expected the later 201, got {other:?}"),
     }
     Ok(())
 }
@@ -4818,7 +5400,40 @@ fn positions_unavailable_ends_only_pending_positions() -> Result<(), Error> {
 
     assert!(one_shot.try_next_routed().is_none(), "2151 reached a one-shot");
     assert!(open_orders.try_next_routed().is_none(), "2151 reached open orders");
-    let notice = notice_stream.next_timeout(TICK).expect("notice stream missed the 2151");
+    let notice = notice_stream.next_timeout(TICK).expect("notice stream missed the 2151").expect_notice();
     assert_eq!(notice.code, POSITIONS_UNAVAILABLE_CODE);
+    Ok(())
+}
+
+// ---- cancel_order ends at the cancel's outcome ----
+
+/// Each cancel sequence TWS sends, through the production dispatcher: the
+/// subscription yields its frames up to the outcome, then ends, or stays open
+/// while the cancel is unanswered.
+#[test]
+fn cancel_order_subscription_ends_at_the_outcome() -> Result<(), Error> {
+    use crate::common::test_utils::cancel_outcomes::{cancel_frame_bytes, cancel_outcome_cases, is_frame};
+    use crate::orders::CancelOrder;
+
+    for case in cancel_outcome_cases() {
+        let label = case.label;
+        let (stream, bus) = make_bus();
+        let order_id = OrderId::from(7);
+        let internal = bus.send_order_request(order_id, &[])?;
+        let sub: crate::subscriptions::sync::Subscription<CancelOrder> = wrap_subscription(bus.clone(), internal);
+
+        for frame in &case.frames {
+            stream.push_inbound(cancel_frame_bytes(CLIENT_ID, order_id.value(), frame));
+            bus.dispatch()?;
+        }
+        for i in 0..case.yielded {
+            match sub.next_timeout(TICK) {
+                Some(Ok(item)) if i + 1 < case.yielded || is_frame(&item, &case.last) => {}
+                other => panic!("{label}: item {i}: got {other:?}"),
+            }
+        }
+        assert!(sub.next_timeout(TICK).is_none(), "{label}: expected no further item");
+        assert_eq!(sub.is_terminated(), case.ends, "{label}: ended");
+    }
     Ok(())
 }

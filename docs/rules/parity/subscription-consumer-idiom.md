@@ -25,7 +25,7 @@ while let Some(result) = data.next().await { /* Result<T, Error> */ }
 while let Some(item) = sub.next().await {
     match item {
         Ok(SubscriptionItem::Data(t)) => { /* … */ }
-        Ok(SubscriptionItem::Notice(_)) => continue,
+        Ok(SubscriptionItem::Notice(_) | SubscriptionItem::Gap(_)) => continue,
         Err(e) => { /* … */ }
     }
 }
