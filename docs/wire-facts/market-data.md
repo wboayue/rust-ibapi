@@ -642,6 +642,13 @@ held the request (300: it did not).
   `ISLAND`, 5 rows, drew 10089 ("... AAPL NASDAQ.NMS/DEEP") 0.5 s after the request, then no row
   for 65 s; the cancel then drew 310 "Can't find the subscribed market depth with tickerId", so
   TWS had ended it.
+- Re-check after #1297 (*live 2026-12-01 23:55-00:00 UTC, US after-hours, paper Gateway; US
+  stocks now streamed real-time data on this account*): with market data type delayed (3), TD
+  (`TSE`, CAD) drew 10089 0.4 s after the request and nothing after it. RY, BHP (`ASX`) and
+  7203 (`TSEJ`) streamed delayed data on the same connection. The client ended the TD stream
+  on 10089 and wrote no cancel for it (recorded requests: cancels only for the three that
+  streamed). With type real-time (1), RY drew 10089 once and 10168 in the three runs after it,
+  minutes apart.
 - **Not probed:** 10091; RTH; an account with real-time US equity data; options; depth on other
   contracts.
 
