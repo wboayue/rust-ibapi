@@ -2581,11 +2581,13 @@ the generic tick field; use `Client::contract_news` or `Client::broad_tape_news`
 
 ### 78. `Quote` reads `None` for a side with no quote
 
-TWS reports a side with no quote as a price tick with size `0` and a placeholder price: `-1` for
-options and indices, `-1` times the price magnifier (`-100`) for a magnified contract, and `0`
-for combos. `Quote::apply` stored it, so `quote.bid` read `Some(-1.0)` although the field's
-`Option` says "no bid" with `None`. A bid, ask or last price tick with size `0` and a price of `0`
-or below now sets that side's price and size to `None`. Neither value alone identifies the
+TWS reports a side with no quote as size `0` and a placeholder price: `-1` for options and
+indices, `-1` times the price magnifier (`-100`) for a magnified contract, and `0` for combos.
+The two come in one price tick or as a price tick and a separate size tick. `Quote::apply` stored
+them, so `quote.bid` read `Some(-1.0)` although the field's `Option` says "no bid" with `None`.
+When a bid, ask or last side's stored price is `0` or below and its size `0`, `Quote::apply` now
+sets that side's price and size to `None`. A placeholder price whose size never arrives, as in
+some snapshots, stays stored with the size `None`. Neither value alone identifies the
 placeholder: a calendar spread's real bid can be `-71` (with a size), and EUR.USD sends real last
 prices with size `0`, which are still stored as sent.
 

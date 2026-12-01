@@ -314,3 +314,49 @@ fn no_quote_tick_clears_attributes() {
 
     assert_eq!((quote.bid_attributes, quote.ask_attributes), (None, Some(attributes(true))));
 }
+
+/// TWS can send the placeholder price without a size and the size `0` as its own tick, in either
+/// order (live 2026-12-01, CBOT corn options streaming `-100`, then `BidSize` `0`).
+#[test]
+fn placeholder_split_across_ticks_clears_side() {
+    let cases = [
+        ("bid, price first", vec![price(TickType::Bid, -100.0), size(TickType::BidSize, 0.0)]),
+        ("bid, size first", vec![size(TickType::BidSize, 0.0), price(TickType::Bid, -100.0)]),
+        (
+            "delayed bid",
+            vec![price(TickType::DelayedBid, -1.0), size(TickType::DelayedBidSize, 0.0)],
+        ),
+        ("ask", vec![price(TickType::Ask, -100.0), size(TickType::AskSize, 0.0)]),
+        ("last", vec![price(TickType::Last, -1.0), size(TickType::LastSize, 0.0)]),
+    ];
+    for (label, ticks) in cases {
+        let quote = Quote::from_ticks(&ticks);
+        let sides = [(quote.bid, quote.bid_size), (quote.ask, quote.ask_size), (quote.last, quote.last_size)];
+        assert_eq!(sides, [(None, None); 3], "{label}");
+    }
+}
+
+/// A split placeholder clears the side's attributes too.
+#[test]
+fn split_placeholder_clears_attributes() {
+    let quote = Quote::from_ticks(&[price(TickType::Bid, -100.0), size(TickType::BidSize, 0.0)]);
+
+    assert_eq!(quote.bid_attributes, None);
+}
+
+/// A placeholder price whose size never arrives (corn option snapshots) can't be told from a real
+/// negative quote, so it stays stored.
+#[test]
+fn placeholder_without_size_is_kept() {
+    let quote = Quote::from_ticks(&[price(TickType::Bid, -100.0)]);
+
+    assert_eq!((quote.bid, quote.bid_size), (Some(-100.0), None));
+}
+
+/// A size tick of `0` on a side with a real positive price leaves it as sent.
+#[test]
+fn size_zero_on_positive_price_is_kept() {
+    let quote = Quote::from_ticks(&[price_size(TickType::Bid, 5.0, 3.0), size(TickType::BidSize, 0.0)]);
+
+    assert_eq!((quote.bid, quote.bid_size), (Some(5.0), Some(0.0)));
+}
