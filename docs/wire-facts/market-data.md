@@ -92,6 +92,13 @@ size `"0"`, in one `TickPrice` or split across a `TickPrice` and a size tick (20
   `-100` with no size: streaming followed it with separate `BidSize` / `AskSize` `0` ticks,
   snapshots sent no size at all. Untraded options sent no last price, only `LastSize` `0`.
   Frozen data for the same option: a real ask `0.125` x `40869`, no bid tick.
+- *Live 2026-12-01 Tue 18:53 ET, paper Gateway, server 226, combos (BAG), real-time, 20 s
+  streaming and a snapshot each:* ES Z6/H7 and ZC Z6/H7 long and short calendars. Every real
+  bid, ask and last, negative ones included (`-70.15` x `2`, `-14.75` x `1`), came with its size
+  in one tick; no size-less negative price. Streaming then repeats each size as its own
+  `BidSize` / `AskSize` / `LastSize` tick, so after a `0` x `0` placeholder the size stays `0`.
+  An AAPL Dec 115/110 put vertical (US closed) streamed `0` x `0` bid and ask plus size ticks of
+  `0`; its snapshot sent bid and ask `0` with no size.
 - Real-time EUR.USD (IDEALPRO) for 10 minutes (*live 2026-11-26 16:28-16:38 UTC, US
   Thanksgiving holiday, paper TWS, server 223*): 427 bid and ask `TickPrice` ticks and 1157
   `BidSize` / `AskSize` ticks, none with size `0` and none with a price of `0` or below.

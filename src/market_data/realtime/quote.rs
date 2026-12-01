@@ -50,9 +50,10 @@ pub struct Quote {
     pub low: Option<f64>,
     /// Previous session's closing price.
     pub close: Option<f64>,
-    /// Size at the bid. `None` while TWS reports no bid, or before a size arrives.
+    /// Size at the bid. `None` before a size arrives. While TWS reports no bid it is `None`, or
+    /// `Some(0.0)` once TWS repeats the size as its own tick, as streaming does.
     pub bid_size: Option<f64>,
-    /// Size at the ask. `None` while TWS reports no ask, or before a size arrives.
+    /// Size at the ask, as for [`bid_size`](Self::bid_size).
     pub ask_size: Option<f64>,
     /// Attributes of the latest bid price tick: whether it can auto-execute, is past the limit, or
     /// is a pre-open price. `None` while TWS reports no bid, except for a placeholder sent without
