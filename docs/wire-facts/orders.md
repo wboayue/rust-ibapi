@@ -1347,8 +1347,8 @@ AAPL BUY 1 LMT 1.00 (`PreSubmitted`, 399 "will not be placed at the exchange unt
   sent three pairs; see [Frames after an accepted modify](#frames-after-an-accepted-modify).
 - The cancel drew `Cancelled` and 202 with an empty reason. The second cancel drew 10148 "state:
   Cancelled", as on TWS ([Cancel refusals](#cancel-refusals)).
-- **Subscriptions** (on the build with #1409): the routing matches the TWS **Subscriptions** bullet of the
-  2026-11-24 entry below.
+- **Subscriptions** (on the build with #1409): the routing matches the TWS **Subscriptions**
+  bullet of the 2026-11-24 entry below.
   - A refused modify's 201 ended that modify's own `place_order` subscription as an error.
   - The 201 reached the earlier `place_order` subscriptions, including the accepted modify's, as a
     notice. Those subscriptions kept receiving frames.
