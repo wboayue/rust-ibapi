@@ -66,14 +66,19 @@ impl Client {
     /// Subscribes to [PositionUpdate]s for all accessible accounts.
     /// All positions sent initially, and then only updates as positions change.
     ///
+    /// Overlapping requests each read their own reply. A request made after a dropped or
+    /// cancelled one first waits for that request's reply, which TWS still sends: a
+    /// `cancelPositions` written right after the request still drew every position and the
+    /// `PositionEnd`. A request-less 2151 (below) or a reconnect clears the wait.
+    ///
     /// # Errors
     ///
     /// The subscription ends with `Err(Error::Notice)` of code
     /// [`POSITIONS_UNAVAILABLE_CODE`](crate::POSITIONS_UNAVAILABLE_CODE) (2151, "Positions info is
     /// not available yet.") if TWS answers that before the first `PositionEnd`. TWS sends it during
-    /// an internet outage (after a 1100) and then nothing more for the request. A new request
-    /// sent after the 1102 is expected to be answered; that is unverified on a client whose
-    /// earlier request got 2151. A subscription that already has its `PositionEnd` yields the 2151 as a
+    /// an internet outage (after a 1100), about 30 s after the request, and then nothing more for
+    /// it. A new request sent after the 1102 is answered, including on a client whose earlier
+    /// request got 2151. A subscription that already has its `PositionEnd` yields the 2151 as a
     /// notice and stays open. To bound the wait for `PositionEnd` itself, read with
     /// [`timeout_iter_data`](crate::subscriptions::sync::Subscription::timeout_iter_data).
     ///
@@ -265,6 +270,15 @@ impl Client {
     /// account again shares the stream; another account is refused until every
     /// subscription to the first has been cancelled or dropped. To stream several
     /// accounts at once, use [`account_updates_multi`](Client::account_updates_multi).
+    ///
+    /// A second subscription to the account already streaming sends no request: TWS answers
+    /// a repeated subscribe with nothing. It starts from the values the client holds for the
+    /// stream (the latest TWS sent for each account value and position), then
+    /// [`AccountUpdate::End`] once the initial dump has ended, then live updates. Existing
+    /// subscriptions see nothing new. The copy holds one item per value and position, in the
+    /// order they first arrived, and one [`AccountUpdate::UpdateTime`], the latest. No fresh
+    /// dump is requested, so an unchanged value may date from up to TWS's 3-minute update
+    /// interval ago.
     ///
     /// # Arguments
     /// * `account` - The account id (i.e. U1234567) for which the information is requested.

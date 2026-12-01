@@ -182,3 +182,39 @@ fn session_state_verdicts() {
         assert_eq!(state.is_terminal(), check_ended.is_some(), "{state:?} is_terminal");
     }
 }
+
+#[test]
+fn live_executions_pass_only_the_first_report() {
+    let live = LiveExecutions::default();
+    assert!(!live.take("exec-1"), "never seen live");
+
+    live.insert("exec-1");
+    live.insert("exec-1");
+    assert!(live.take("exec-1"), "first report");
+    assert!(!live.take("exec-1"), "a reply's copy");
+
+    live.insert("exec-2");
+    live.clear();
+    assert!(!live.take("exec-2"), "cleared by a reset");
+}
+
+#[test]
+fn live_executions_evict_the_oldest_past_capacity() {
+    let live = LiveExecutions::default();
+    for n in 0..=LIVE_EXECUTIONS_CAPACITY {
+        live.insert(&format!("exec-{n}"));
+    }
+    assert_eq!(live.len(), LIVE_EXECUTIONS_CAPACITY);
+    assert!(!live.take("exec-0"), "oldest evicted");
+    assert!(live.take(&format!("exec-{LIVE_EXECUTIONS_CAPACITY}")), "newest kept");
+
+    // Taken ids linger in arrival order; eviction skips them.
+    for n in 1..=LIVE_EXECUTIONS_CAPACITY {
+        live.take(&format!("exec-{n}"));
+    }
+    for n in 0..LIVE_EXECUTIONS_CAPACITY {
+        live.insert(&format!("next-{n}"));
+    }
+    assert_eq!(live.len(), LIVE_EXECUTIONS_CAPACITY);
+    assert!(live.take("next-0"), "nothing evicted below capacity");
+}
