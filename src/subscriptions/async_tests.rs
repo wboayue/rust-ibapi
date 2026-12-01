@@ -664,7 +664,7 @@ async fn subscription_with_context() {
         .with_smart_depth(true)
         .with_request_type(OutgoingMessages::RequestMarketDepth);
 
-    let f = subscription_with::<IntItem>(None, None, context.clone());
+    let f = subscription_with::<IntItem>(None, None, context);
 
     assert_eq!(f.subscription.request.context, context);
 }

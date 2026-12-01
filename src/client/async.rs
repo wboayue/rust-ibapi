@@ -11,6 +11,7 @@ use tokio::sync::broadcast;
 use crate::accounts::common::split_account_list;
 use crate::client::builders::client_builder::async_impl::ClientBuilder;
 use crate::client::builders::client_builder::ClientConfig;
+use crate::common::request_helpers::{OneShotKind, OneShotTimeout};
 use crate::connection::{r#async::AsyncConnection, ConnectionMetadata};
 use crate::messages::OutgoingMessages;
 use crate::subscriptions::NoticeEvent;
@@ -35,8 +36,8 @@ pub struct Client {
 
     client_id: i32,                   // ID of client.
     id_manager: Arc<ClientIdManager>, // Manages request and order ID generation
-    /// `ClientBuilder::one_shot_timeout`; `None` leaves request-id one-shots unbounded.
-    one_shot_timeout: Option<Duration>,
+    /// `ClientBuilder::one_shot_timeout` / `no_one_shot_timeout`.
+    one_shot_timeout: OneShotTimeout,
 }
 
 impl Drop for Client {
@@ -146,7 +147,7 @@ impl Client {
             message_bus,
             client_id: connection_metadata.client_id,
             id_manager: Arc::new(ClientIdManager::new(connection_metadata.next_order_id)?),
-            one_shot_timeout: None,
+            one_shot_timeout: OneShotTimeout::Unset,
         };
 
         Ok(client)
@@ -311,6 +312,23 @@ impl Client {
     /// It ends after yielding any other error, the error `wait_connected` returns when the
     /// reconnect gave up, or when the subscription itself ends (a snapshot that finished).
     ///
+    /// Historical bars with live updates (`subscribe_with_updates`) also come back after an
+    /// outage that ends the request without dropping the connection. When the request's HMDS
+    /// farm breaks, TWS sends error 10182
+    /// ([`LIVE_UPDATES_DISCONNECTED_CODE`](crate::LIVE_UPDATES_DISCONNECTED_CODE)) and never
+    /// serves that request again. The wrapper logs the 10182 at `warn`, waits until TWS reports
+    /// a recovery, calls `open` again, and yields
+    /// [`Gap::LiveUpdatesLost`](crate::subscriptions::Gap::LiveUpdatesLost) before the new
+    /// request's first item. Its `Bars` hold the outage's bars and overlap the bars already
+    /// received: replace them, don't append. The recoveries probed are the 1102 and the HMDS
+    /// farm's OK; a 1101, or a broken farm going inactive, is treated the same, unprobed.
+    ///
+    /// The wait has no time limit: a request sent before TWS recovers is held until it does,
+    /// and in the probe where TWS reported no recovery it answered no request for 27 minutes.
+    /// To stop waiting, drop the stream. A reconnect while waiting reopens with
+    /// [`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected), as above (live:
+    /// 2026-11-30, TWS 223; `docs/wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut`).
+    ///
     /// [`filter_data`](crate::subscriptions::SubscriptionItemStreamExt::filter_data) drops notices and the gap; match the
     /// items to see it.
     ///
@@ -463,9 +481,16 @@ impl Client {
         self.id_manager.next_order_id().value()
     }
 
-    /// How long a one-shot request waits for TWS's answer, if the caller bounded it.
-    pub(crate) fn one_shot_timeout(&self) -> Option<Duration> {
-        self.one_shot_timeout
+    /// How long a request-id one-shot of `kind` waits for TWS's answer; `None`
+    /// waits without a limit. Read through `request_helpers::one_shot_deadline`.
+    pub(crate) fn one_shot_bound(&self, kind: OneShotKind) -> Option<Duration> {
+        self.one_shot_timeout.request_id(kind)
+    }
+
+    /// How long a shared one-shot (answered without a request id) waits for
+    /// TWS's answer. Never unbounded: a TWS error can't end the wait.
+    pub(crate) fn one_shot_wait(&self) -> Duration {
+        self.one_shot_timeout.shared()
     }
 
     /// Allocates a request ID for a request this crate sends.
@@ -520,10 +545,23 @@ impl Client {
         Client::new(connection_metadata, message_bus).expect("Failed to create stubbed client")
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_client_id(mut self, client_id: i32) -> Self {
+        self.client_id = client_id;
+        self
+    }
+
     /// [`stubbed`](Self::stubbed) with `ClientBuilder::one_shot_timeout` set.
     #[cfg(test)]
-    pub(crate) fn with_one_shot_timeout(mut self, timeout: Duration) -> Self {
-        self.one_shot_timeout = Some(timeout);
+    pub(crate) fn with_one_shot_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.one_shot_timeout = OneShotTimeout::Fixed(timeout);
+        self
+    }
+
+    /// [`stubbed`](Self::stubbed) with `ClientBuilder::no_one_shot_timeout` set.
+    #[cfg(test)]
+    pub(crate) fn without_one_shot_timeout(mut self) -> Self {
+        self.one_shot_timeout = OneShotTimeout::Unbounded;
         self
     }
 }

@@ -45,19 +45,13 @@ fn main() -> anyhow::Result<()> {
         println!("Cancelling order {order_id}");
 
         let results = client.cancel_order_with(*order_id, &cancel)?;
-        // The cancellation confirmation (code 202) is a non-terminal notice;
-        // the subscription stays open, so break once it arrives.
+        // The subscription ends at the cancel's outcome: after the 202 that
+        // follows a Cancelled status, after a Filled status, or on an error.
         for result in results {
             match result {
-                Ok(SubscriptionItem::Notice(n)) if n.is_cancellation() => {
-                    println!("cancelled: {n}");
-                    break;
-                }
+                Ok(SubscriptionItem::Notice(n)) if n.is_cancellation() => println!("cancelled: {n}"),
                 Ok(item) => println!("{item:?}"),
-                Err(e) => {
-                    eprintln!("error: {e:?}");
-                    break;
-                }
+                Err(e) => eprintln!("error: {e:?}"),
             }
         }
     };

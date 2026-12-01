@@ -46,19 +46,20 @@ fn decoder_context_builder() {
 }
 
 #[test]
-fn decoder_context_clone() {
+fn decoder_context_copy() {
     let context = DecoderContext {
         server_version: 176,
         is_smart_depth: true,
         keep_up_to_date: false,
+        is_snapshot: false,
         request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
     };
 
-    let cloned = context.clone();
-    assert_eq!(context, cloned);
-    assert_eq!(cloned.server_version, 176);
-    assert!(cloned.is_smart_depth);
-    assert_eq!(cloned.request_type, Some(crate::messages::OutgoingMessages::RequestMarketData));
+    let copied = context;
+    assert_eq!(context, copied);
+    assert_eq!(copied.server_version, 176);
+    assert!(copied.is_smart_depth);
+    assert_eq!(copied.request_type, Some(crate::messages::OutgoingMessages::RequestMarketData));
 }
 
 #[test]
@@ -83,12 +84,14 @@ fn decoder_context_equality() {
                 server_version: 176,
                 is_smart_depth: true,
                 keep_up_to_date: false,
+                is_snapshot: false,
                 request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
             },
             context2: DecoderContext {
                 server_version: 176,
                 is_smart_depth: true,
                 keep_up_to_date: false,
+                is_snapshot: false,
                 request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
             },
             expected: true,
@@ -144,6 +147,7 @@ fn decoder_context_debug_format() {
         server_version: 176,
         is_smart_depth: true,
         keep_up_to_date: false,
+        is_snapshot: false,
         request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
     };
 
@@ -264,8 +268,8 @@ fn rejection_ends_request_only_for_verified_codes() {
     struct Case {
         decoder: &'static str,
         ends: fn(i32) -> bool,
-        /// Verified live to end the request at TWS; `None` = no opt-in.
-        verified: Option<i32>,
+        /// Verified live to end the request at TWS; empty = no opt-in.
+        verified: &'static [i32],
         /// Another terminal code, which must still cancel.
         other: i32,
     }
@@ -277,25 +281,25 @@ fn rejection_ends_request_only_for_verified_codes() {
     };
     // Wire literals, not the `notice.rs` constants: the table pins IB's codes
     // independently of the names. `other` is the code a leak would come from
-    // where one is known (10197 on market data).
+    // where one is known (10197 on a market data snapshot).
     let cases = [
-        case("TickTypes", rejection_ends::<TickTypes>, Some(200), 10197),
-        case("Bar", rejection_ends::<Bar>, Some(200), 10197),
-        case("TickLast", rejection_ends::<TickLast>, Some(200), 10197),
-        case("TickBidAsk", rejection_ends::<TickBidAsk>, Some(200), 10197),
-        case("TickMidpoint", rejection_ends::<TickMidpoint>, Some(200), 10197),
-        case("MarketDepths", rejection_ends::<MarketDepths>, Some(200), 10197),
+        case("TickTypes", rejection_ends::<TickTypes>, &[200, 354, 10168], 10197),
+        case("Bar", rejection_ends::<Bar>, &[200, 354], 10197),
+        case("TickLast", rejection_ends::<TickLast>, &[200, 10189], 10197),
+        case("TickBidAsk", rejection_ends::<TickBidAsk>, &[200, 10189], 10197),
+        case("TickMidpoint", rejection_ends::<TickMidpoint>, &[200, 10189], 10197),
+        case("MarketDepths", rejection_ends::<MarketDepths>, &[200, 354], 10197),
         case(
             "HistoricalDataFrame, keep_up_to_date",
             |code| rejection_ends_with::<HistoricalDataFrame>(code, &DecoderContext::default().with_keep_up_to_date(true)),
-            Some(200),
+            &[200, 321],
             162,
         ),
-        case("PnL", rejection_ends::<PnL>, Some(321), 200),
-        case("PnLSingle", rejection_ends::<PnLSingle>, Some(321), 200),
-        case("Vec<ScannerData>", rejection_ends::<Vec<ScannerData>>, Some(162), 309),
+        case("PnL", rejection_ends::<PnL>, &[321], 200),
+        case("PnLSingle", rejection_ends::<PnLSingle>, &[321], 200),
+        case("Vec<ScannerData>", rejection_ends::<Vec<ScannerData>>, &[162], 309),
         // Silent cancel live (no 366-style reply): nothing to gain, keep the safety net.
-        case("ContractDetails", rejection_ends::<ContractDetails>, None, 200),
+        case("ContractDetails", rejection_ends::<ContractDetails>, &[], 200),
     ];
     for Case {
         decoder,
@@ -304,7 +308,7 @@ fn rejection_ends_request_only_for_verified_codes() {
         other,
     } in cases
     {
-        if let Some(code) = verified {
+        for &code in verified {
             assert!(ends(code), "{decoder}: {code} is verified to end the request");
         }
         assert!(!ends(other), "{decoder}: {other} must still cancel");
@@ -345,6 +349,76 @@ fn drain_outcome_stops_on_a_session_that_is_down() {
     }
 }
 
+#[test]
+fn for_earlier_subscription_turns_only_a_tws_error_into_a_notice() {
+    let notice = Notice {
+        request_id: Some(7),
+        code: 105,
+        message: "Order being modified does not match original order.".to_string(),
+        error_time: None,
+        advanced_order_reject_json: String::new(),
+    };
+
+    let from_error = RoutedItem::Error(Error::Notice(notice.clone())).for_earlier_subscription();
+    let from_notice = RoutedItem::Notice(notice.clone()).for_earlier_subscription();
+    let from_other_error = RoutedItem::Error(Error::Cancelled).for_earlier_subscription();
+    let from_response = RoutedItem::Response(ResponseMessage::from("3\0payload\0")).for_earlier_subscription();
+
+    assert!(matches!(from_error, RoutedItem::Notice(n) if n == notice));
+    assert!(matches!(from_notice, RoutedItem::Notice(n) if n == notice));
+    assert!(matches!(from_other_error, RoutedItem::Error(Error::Cancelled)));
+    assert!(matches!(from_response, RoutedItem::Response(_)));
+}
+
+/// Each decoder reads on only after the codes verified live to be followed by data: 10299 on
+/// historical bars, 10197 on a market data stream (not a snapshot). Other codes still end them.
+#[test]
+fn error_continues_request_only_for_verified_codes() {
+    use crate::market_data::historical::HistoricalDataFrame;
+    use crate::market_data::realtime::{Bar, TickTypes};
+
+    let stream = DecoderContext::default();
+    let snapshot = DecoderContext::default().with_snapshot(true);
+    let continues =
+        |hook: fn(&Notice, &DecoderContext) -> bool, code, context: &DecoderContext| hook(&Notice::synthesized(code, String::new()), context);
+    let cases: [(&str, bool, bool); 7] = [
+        (
+            "historical bars, 10299",
+            continues(HistoricalDataFrame::error_continues_request, 10299, &stream),
+            true,
+        ),
+        (
+            "historical bars, 162",
+            continues(HistoricalDataFrame::error_continues_request, 162, &stream),
+            false,
+        ),
+        (
+            "market data stream, 10197",
+            continues(TickTypes::error_continues_request, 10197, &stream),
+            true,
+        ),
+        (
+            "market data snapshot, 10197",
+            continues(TickTypes::error_continues_request, 10197, &snapshot),
+            false,
+        ),
+        (
+            "market data stream, 10299",
+            continues(TickTypes::error_continues_request, 10299, &stream),
+            false,
+        ),
+        (
+            "market data stream, 354",
+            continues(TickTypes::error_continues_request, 354, &stream),
+            false,
+        ),
+        ("realtime bars, 10197", continues(Bar::error_continues_request, 10197, &stream), false),
+    ];
+    for (name, actual, expected) in cases {
+        assert_eq!(actual, expected, "{name}");
+    }
+}
+
 /// `notice_outcome`: only an opted-in notice before the batch end becomes a
 /// terminal error; everything else stays a `Notice`.
 #[test]
@@ -369,5 +443,23 @@ fn notice_outcome_fails_only_an_opted_in_notice_before_batch_end() {
             notice_outcome::<PositionUpdateMulti>(notice(code), batch_ended).is_err()
         };
         assert_eq!(is_error, expect_error, "{label}");
+    }
+}
+
+/// 420 skips the realtime bars cancel only with a probed text; another 420
+/// (a pacing violation, say) keeps it.
+#[test]
+fn realtime_bars_420_ends_request_only_with_probed_text() {
+    use crate::market_data::realtime::Bar;
+
+    let cases = [
+        ("Invalid Real-time Query:No market data permissions for NYSE STK", true),
+        ("Invalid Real-time Query:No historical market data for EUR/CASH@FXSUBPIP Last 0", true),
+        ("Invalid Real-time Query:Historical data request pacing violation", false),
+        ("", false),
+    ];
+    for (message, expected) in cases {
+        let notice = Notice::synthesized(420, message.to_string());
+        assert_eq!(Bar::rejection_ends_request(&notice, &DecoderContext::default()), expected, "{message:?}");
     }
 }

@@ -59,7 +59,9 @@ impl fmt::Display for RequestId {
 ///
 /// Converts from any `i32`. Order ids must stay below 1,500,000,000, the
 /// range reserved for request ids: the order methods return
-/// [`Error::OrderIdInRequestRange`] for one at or above it.
+/// [`Error::OrderIdInRequestRange`] for one at or above it. They return
+/// [`Error::Validation`] for `-1`, the value TWS uses for "no id" on error frames,
+/// so its replies could not reach the call.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct OrderId(pub i32);
@@ -91,6 +93,32 @@ impl OrderId {
             Ok(self)
         }
     }
+
+    /// [`checked`](Self::checked) for an id a caller passed in, which also refuses `-1` with
+    /// [`invalid_order_id`]. TWS sends its replies for order `-1` under the same value,
+    /// [`UNSPECIFIED_REQUEST_ID`], so they never reach the call's subscription: a
+    /// `cancel_order(-1)` waited with no answer (live 2026-11-30, `docs/wire-facts/orders.md`).
+    /// Other negative ids pass: TWS creates delta-neutral hedge children under them (-2, -3, ...),
+    /// and their frames route normally. Ids TWS hands out go through `checked` alone.
+    pub(crate) fn checked_from_caller(self) -> Result<Self, Error> {
+        if self.0 == UNSPECIFIED_REQUEST_ID {
+            return Err(invalid_order_id(
+                self.0,
+                "TWS replies for order id -1 arrive under its no-id value and cannot reach this call",
+            ));
+        }
+        self.checked()
+    }
+}
+
+/// [`Error::Validation`] with [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField)
+/// on `OrderId`: a caller's order id TWS would refuse or misapply.
+pub(crate) fn invalid_order_id(order_id: i32, reason: &str) -> Error {
+    Error::Validation(crate::builder::ValidationError::InvalidField {
+        field: "OrderId",
+        value: order_id.to_string(),
+        reason: reason.into(),
+    })
 }
 
 impl fmt::Display for OrderId {

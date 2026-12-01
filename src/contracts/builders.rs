@@ -512,6 +512,76 @@ impl CryptoBuilder {
     }
 }
 
+/// Index contract builder.
+///
+/// The type parameter holds the exchange: it starts as [`Missing`], and
+/// [`on_exchange`](Self::on_exchange) makes it [`Exchange`].
+/// [`build`](IndexBuilder::build) exists only then, so an index without an exchange
+/// does not compile:
+///
+/// ```compile_fail,E0599
+/// use ibapi::contracts::Contract;
+///
+/// let spx = Contract::index("SPX").build(); // no `build` before `on_exchange`
+/// ```
+#[derive(Debug, Clone)]
+#[must_use = "IndexBuilder does nothing until you call .build()"]
+pub struct IndexBuilder<E = Missing> {
+    symbol: Symbol,
+    exchange: E,
+    currency: Option<Currency>,
+}
+
+impl IndexBuilder {
+    /// Start building an index contract for the given symbol. See [`Contract::index`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::IndexBuilder;
+    ///
+    /// let ndx = IndexBuilder::new("NDX").on_exchange("NASDAQ").build();
+    /// ```
+    pub fn new(symbol: impl Into<Symbol>) -> Self {
+        IndexBuilder {
+            symbol: symbol.into(),
+            exchange: Missing,
+            currency: None,
+        }
+    }
+}
+
+impl<E> IndexBuilder<E> {
+    /// Set the index's host exchange, which TWS needs to resolve it.
+    pub fn on_exchange(self, exchange: impl Into<Exchange>) -> IndexBuilder<Exchange> {
+        IndexBuilder {
+            symbol: self.symbol,
+            exchange: exchange.into(),
+            currency: self.currency,
+        }
+    }
+
+    /// Set the currency. Unset by default, which sends none. See [`Contract::index`].
+    pub fn in_currency(mut self, currency: impl Into<Currency>) -> Self {
+        self.currency = Some(currency.into());
+        self
+    }
+}
+
+impl IndexBuilder<Exchange> {
+    /// Finish building the index contract.
+    pub fn build(self) -> Contract {
+        Contract {
+            symbol: self.symbol,
+            security_type: Some(SecurityType::Index),
+            exchange: self.exchange,
+            // Not `unwrap_or_default()`: `Currency::default()` is USD, and an index sends none.
+            currency: self.currency.unwrap_or_else(|| Currency::from("")),
+            ..Default::default()
+        }
+    }
+}
+
 /// Spread/Combo builder.
 ///
 /// The type parameter records whether a leg has been added: it starts as
