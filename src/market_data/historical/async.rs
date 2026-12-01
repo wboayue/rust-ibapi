@@ -363,7 +363,7 @@ pub(crate) async fn historical_ticks<T: TickDecoder<T> + Send + 'static>(
 
 // Pages `historical_ticks` backward from `end`, back to `start` or until `limit` ticks; see
 // `TickPages` for the rules. Each page is one `historical_ticks` call, so it takes its own
-// `one_shot_timeout` deadline and is resent after a connection reset. Same builder-to-encoder
+// one-shot bound deadline and is resent after a connection reset. Same builder-to-encoder
 // seam as `historical_ticks`.
 pub(crate) async fn historical_ticks_between<T: TickDecoder<T> + PagedTick + Send + 'static>(
     client: &Client,

@@ -2476,14 +2476,17 @@ client sets no `ClientBuilder::one_shot_timeout`. In 5.x it waited without a lim
 TWS neither answered nor rejected never returned, and on the blocking client held its thread.
 The default bound depends on what the request asks for, on both clients:
 
-- **30 minutes**, historical downloads, which query the historical data or news farm and can
-  take minutes: `historical_data(..).fetch()`, the `historical_ticks(..)` terminals (each page of
+- **30 minutes**, historical downloads, which can take minutes: `historical_data(..).fetch()`, the `historical_ticks(..)` terminals (each page of
   `between` / `latest`), `head_timestamp`, `histogram_data`, `historical_schedules(..).fetch()`
   and `historical_news(..).page()`.
 - **30 seconds**, lookups: `calculate_option_price`, `calculate_implied_volatility`,
   `matching_symbols`, `smart_components`, `soft_dollar_tiers`, `user_info`, `replace_fa`,
   `config`, `UpdateConfigBuilder::submit`, `display_groups`, `news_article`, `wsh_metadata` and
   `wsh_event_data_by_contract(..).fetch()`.
+
+The 30-minute bound clears the slowest download probed (341 s); the 30-second lookup bound is a
+choice, as the lookups weren't timed live. `one_shot_timeout` sets one bound for every kind, so
+raising it for a long download also lengthens every lookup's wait.
 
 The one-shots answered without a request id (`server_time`, `managed_accounts`, ...) keep their
 30-second bound. `contract_details` is not a one-shot of this kind and still waits without a

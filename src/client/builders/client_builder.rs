@@ -273,6 +273,8 @@ pub mod sync_impl {
         /// reconnect and the resends after it: a reconnect that outlasts the
         /// timeout ends the call with [`Error::Timeout`]. A request TWS can
         /// cancel is cancelled on timeout.
+        /// One bound covers every kind: raising it for a long download also
+        /// lengthens every lookup's wait.
         /// Subscriptions are not affected: bound those with
         /// `collect_to_end_within`. `timeout` must be longer than zero, or the
         /// connect fails with [`Error::InvalidArgument`]. Overrides an earlier
@@ -295,11 +297,12 @@ pub mod sync_impl {
             self
         }
 
+        /// Let one-shots answered on their own request id, such as
+        /// `historical_data(..).fetch()`, `head_timestamp` and
+        /// `matching_symbols`, wait for TWS's answer without a time limit.
         /// Requests answered without a request id (`server_time`,
         /// `managed_accounts`, `request_fa`, ...) still fail after 30 s: a TWS
-        /// error can't end their wait. Every other one-shot, such as
-        /// `historical_data(..).fetch()`, `head_timestamp` and
-        /// `matching_symbols`, waits for TWS's answer without a time limit.
+        /// error can't end their wait.
         /// Overrides an earlier [`one_shot_timeout`](Self::one_shot_timeout).
         ///
         /// A request TWS neither answers nor rejects then blocks the calling
@@ -645,6 +648,8 @@ pub mod async_impl {
         /// reconnect and the resends after it: a reconnect that outlasts the
         /// timeout ends the call with [`Error::Timeout`]. A request TWS can
         /// cancel is cancelled on timeout.
+        /// One bound covers every kind: raising it for a long download also
+        /// lengthens every lookup's wait.
         /// Subscriptions are not affected: bound those with
         /// `collect_to_end_within`. `timeout` must be longer than zero, or the
         /// connect fails with [`Error::InvalidArgument`]. Overrides an earlier
@@ -670,11 +675,12 @@ pub mod async_impl {
             self
         }
 
+        /// Let one-shots answered on their own request id, such as
+        /// `historical_data(..).fetch()`, `head_timestamp` and
+        /// `matching_symbols`, wait for TWS's answer without a time limit.
         /// Requests answered without a request id (`server_time`,
         /// `managed_accounts`, `request_fa`, ...) still fail after 30 s: a TWS
-        /// error can't end their wait. Every other one-shot, such as
-        /// `historical_data(..).fetch()`, `head_timestamp` and
-        /// `matching_symbols`, waits for TWS's answer without a time limit.
+        /// error can't end their wait.
         /// Overrides an earlier [`one_shot_timeout`](Self::one_shot_timeout).
         ///
         /// A request TWS neither answers nor rejects then never completes; to

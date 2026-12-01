@@ -51,14 +51,15 @@ sent nothing" is a legitimate empty answer, chain `.or_else(empty_on_end_of_stre
 **Deadlines.** A shared one-shot waits at most `ONE_SHOT_TIMEOUT` (30 s), then fails with
 `Error::Timeout` (the frame carries no request id, so nothing else ends the wait). A request-id
 one-shot's default bound follows its `OneShotKind`: a `Lookup` waits `ONE_SHOT_TIMEOUT` too, a
-`Download` (a historical data or news farm query) `DOWNLOAD_ONE_SHOT_TIMEOUT` (30 minutes); a TWS
+`Download` (a historical query) `DOWNLOAD_ONE_SHOT_TIMEOUT` (30 minutes); a TWS
 error on its id ends either sooner. `one_shot_by_request_id` is a lookup, `one_shot_cancelling`
 takes `K::KIND`, and a helper reading several frames names its kind to `one_shot_deadline`.
 `ClientBuilder::one_shot_timeout` replaces every bound; `no_one_shot_timeout` removes the
 request-id bounds only. The client exposes only the resolved bounds, `one_shot_bound(kind)` and
-`one_shot_wait()`, so no call site can resolve the setting its own way. The deadline is taken once, outside `retry_on_connection_reset`, so it bounds the whole call; each
-attempt calls `check_deadline` before sending, so a reconnect that outlasts it sends nothing. A
-helper that reads more than once (historical-data bars, then its window) takes the deadline from
+`one_shot_wait()`, so no call site can resolve the setting its own way. The deadline is taken
+once, outside `retry_on_connection_reset`, so it bounds the whole call; each attempt calls
+`check_deadline` before sending, so a reconnect that outlasts it sends nothing. A helper that
+reads more than once (historical-data bars, then its window) takes the deadline from
 `one_shot_deadline` and passes it to every `next_frame`.
 
 **Concurrent callers.** Every live subscription of a type receives every frame of that type, so a

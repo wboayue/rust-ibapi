@@ -152,7 +152,7 @@ mod retry_wiring {
 }
 
 /// The deadline: `one_shot_timeout` when set, else `ONE_SHOT_TIMEOUT` for
-/// shared one-shots and `REQUEST_ID_ONE_SHOT_TIMEOUT` for request-id ones.
+/// shared one-shots and the kind's default (`OneShotKind`) for request-id ones.
 #[cfg(test)]
 mod bounded_wait {
     use std::cell::Cell;

@@ -11,7 +11,8 @@ use crate::Error;
 /// How long a one-shot on a shared channel waits for its frame before failing
 /// with [`Error::Timeout`]. A shared response carries no request id, so a
 /// frame TWS never sends (or sent before the subscription existed) would
-/// otherwise block the caller for good.
+/// otherwise block the caller for good. Also the default bound of a
+/// [`OneShotKind::Lookup`]; a choice, not a measurement (lookups weren't timed live).
 pub(crate) const ONE_SHOT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long a historical download waits for its answer when the caller sets
@@ -26,8 +27,8 @@ pub(crate) enum OneShotKind {
     /// A lookup TWS answers from what it holds (`matching_symbols`,
     /// `user_info`, the option calculations, ...): [`ONE_SHOT_TIMEOUT`].
     Lookup,
-    /// A query of the historical data or news farm (bars, ticks, histograms,
-    /// head timestamps, schedules, news headlines), which can take minutes:
+    /// A historical query (bars, ticks, histograms, head timestamps,
+    /// schedules, news headlines), which can take minutes:
     /// [`DOWNLOAD_ONE_SHOT_TIMEOUT`].
     Download,
 }
@@ -243,8 +244,7 @@ mod sync_impl {
     }
 
     /// One-shot request answered on the shared channel for its message type,
-    /// within the client's `one_shot_timeout`, else
-    /// [`ONE_SHOT_TIMEOUT`](super::ONE_SHOT_TIMEOUT).
+    /// within the client's shared one-shot bound (`Client::one_shot_wait`).
     pub fn one_shot_shared<R>(
         client: &Client,
         message_type: OutgoingMessages,
@@ -283,7 +283,9 @@ mod sync_impl {
         })
     }
 
-    /// One-shot request answered on its own request-id channel.
+    /// One-shot request answered on its own request-id channel, bounded as a
+    /// [`OneShotKind::Lookup`](super::OneShotKind::Lookup); a download reads
+    /// through `one_shot_cancelling` or `one_shot_deadline` with its kind.
     pub fn one_shot_by_request_id<R>(
         client: &Client,
         encoder: impl Fn(i32) -> Result<Vec<u8>, Error>,
@@ -383,8 +385,7 @@ mod async_impl {
     }
 
     /// One-shot request answered on the shared channel for its message type,
-    /// within the client's `one_shot_timeout`, else
-    /// [`ONE_SHOT_TIMEOUT`](super::ONE_SHOT_TIMEOUT).
+    /// within the client's shared one-shot bound (`Client::one_shot_wait`).
     pub async fn one_shot_shared<R>(
         client: &Client,
         message_type: OutgoingMessages,
@@ -424,7 +425,9 @@ mod async_impl {
         .await
     }
 
-    /// One-shot request answered on its own request-id channel.
+    /// One-shot request answered on its own request-id channel, bounded as a
+    /// [`OneShotKind::Lookup`](super::OneShotKind::Lookup); a download reads
+    /// through `one_shot_cancelling` or `one_shot_deadline` with its kind.
     pub async fn one_shot_by_request_id<R>(
         client: &Client,
         encoder: impl Fn(i32) -> Result<Vec<u8>, Error>,
