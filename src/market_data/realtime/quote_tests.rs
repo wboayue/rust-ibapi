@@ -278,7 +278,7 @@ fn price_ticks_keep_attributes_per_side() {
     let ask_from_price_size = TickTypes::PriceSize(TickPriceSize {
         price_tick_type: TickType::DelayedAsk,
         price: 1.0,
-        attributes: attributes(true),
+        attributes: attributes(false),
         size_tick_type: TickType::DelayedAskSize,
         size: 1.0,
     });
@@ -292,7 +292,7 @@ fn price_ticks_keep_attributes_per_side() {
 
     assert_eq!(
         (quote.bid_attributes, quote.ask_attributes),
-        (Some(attributes(true)), Some(attributes(true)))
+        (Some(attributes(true)), Some(attributes(false)))
     );
 }
 

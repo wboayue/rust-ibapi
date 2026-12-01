@@ -50,8 +50,8 @@ pub struct Quote {
     /// Attributes of the latest bid price tick: whether it can auto-execute, is past the limit, or
     /// is a pre-open price. `None` while TWS reports no bid.
     ///
-    /// None of 170 delayed price ticks probed set a flag; real-time EUR.USD set
-    /// `can_auto_execute` (`docs/wire-facts/market-data.md#no-quote-sides`).
+    /// A no-quote placeholder can carry `can_auto_execute`; clearing the side clears it too
+    /// (`docs/wire-facts/market-data.md#no-quote-sides`).
     pub bid_attributes: Option<TickAttribute>,
     /// Attributes of the latest ask price tick, as for [`bid_attributes`](Self::bid_attributes).
     pub ask_attributes: Option<TickAttribute>,
@@ -158,20 +158,23 @@ impl Quote {
     }
 
     fn set_attributes(&mut self, tick_type: TickType, attributes: TickAttribute) {
-        let slot = match tick_type {
-            TickType::Bid | TickType::DelayedBid => &mut self.bid_attributes,
-            TickType::Ask | TickType::DelayedAsk => &mut self.ask_attributes,
-            _ => return,
-        };
-        *slot = Some(attributes);
+        if let Some(slot) = self.attributes_slot(tick_type) {
+            *slot = Some(attributes);
+        }
+    }
+
+    fn attributes_slot(&mut self, price_tick_type: TickType) -> Option<&mut Option<TickAttribute>> {
+        match price_tick_type {
+            TickType::Bid | TickType::DelayedBid => Some(&mut self.bid_attributes),
+            TickType::Ask | TickType::DelayedAsk => Some(&mut self.ask_attributes),
+            _ => None,
+        }
     }
 
     /// Clears the price, size and attributes of the side a no-quote price tick names.
     fn clear_side(&mut self, price_tick_type: TickType) {
-        match price_tick_type {
-            TickType::Bid | TickType::DelayedBid => self.bid_attributes = None,
-            TickType::Ask | TickType::DelayedAsk => self.ask_attributes = None,
-            _ => {}
+        if let Some(slot) = self.attributes_slot(price_tick_type) {
+            *slot = None;
         }
         let (price, size) = match price_tick_type {
             TickType::Bid | TickType::DelayedBid => (&mut self.bid, &mut self.bid_size),
