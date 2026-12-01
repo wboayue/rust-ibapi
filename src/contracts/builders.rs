@@ -575,7 +575,8 @@ impl IndexBuilder<Exchange> {
             symbol: self.symbol,
             security_type: Some(SecurityType::Index),
             exchange: self.exchange,
-            currency: self.currency.unwrap_or_default(),
+            // Not `unwrap_or_default()`: `Currency::default()` is USD, and an index sends none.
+            currency: self.currency.unwrap_or_else(|| Currency::from("")),
             ..Default::default()
         }
     }
