@@ -333,7 +333,7 @@ async fn resubscribing_historical_subscribe_async() {
 // request's 10182 and the unrouted farm notices is the dispatcher's.
 
 mod farm_loss {
-    use crate::common::test_utils::helpers::{binary_proto, count_proto_msgs, error_frame, TEST_REQ_ID_FIRST};
+    use crate::common::test_utils::helpers::{binary_proto, captured_frames, count_proto_msgs, error_frame, TEST_REQ_ID_FIRST};
     use crate::messages::{IncomingMessages, OutgoingMessages};
     use crate::testdata::builders::market_data::{historical_data_bar, historical_data_end_response, historical_data_response};
     use crate::testdata::builders::ResponseProtoEncoder;
@@ -376,21 +376,9 @@ mod farm_loss {
         error_frame(-1, 2104, "Market data farm connection is OK:cashfarm")
     }
 
-    /// The frames in `captured`, length prefixes removed.
-    fn frames(captured: &[u8]) -> Vec<Vec<u8>> {
-        let mut rest = captured;
-        let mut frames = Vec::new();
-        while rest.len() >= 4 {
-            let len = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
-            let (frame, tail) = rest[4..].split_at(len);
-            frames.push(frame.to_vec());
-            rest = tail;
-        }
-        frames
-    }
-
     pub(super) fn count(captured: &[u8], message: OutgoingMessages) -> usize {
-        count_proto_msgs(&frames(captured), message)
+        let frames: Vec<Vec<u8>> = captured_frames(captured).into_iter().map(<[u8]>::to_vec).collect();
+        count_proto_msgs(&frames, message)
     }
 
     pub(super) struct Case {
@@ -485,43 +473,39 @@ fn resubscribing_reopens_after_10182_once_tws_reports_recovery_sync() {
         assert_eq!(next().as_deref(), Some("end"), "{}", case.name);
 
         let with_ended = (case.with_ended)();
-        let last_notice = with_ended.len();
+        let unrouted = with_ended.len() - 1;
         for frame in with_ended {
             stream.push_inbound(frame);
         }
-        // Every frame is dispatched once the last one reaches the notice stream.
+        // Every unrouted notice is dispatched once the test's own notice stream has them all.
         let deadline = Instant::now() + WAIT;
         let mut seen = 0;
-        while seen < last_notice - 1 {
+        while seen < unrouted {
             match notices.next_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Some(NoticeEvent::Notice(_)) => seen += 1,
                 Some(_) => {}
                 None => panic!("{}: notices not dispatched", case.name),
             }
         }
-        assert_eq!(
-            next().as_deref(),
-            Some("notice [10182] Failed to request live updates (disconnected)."),
-            "{}",
-            case.name
-        );
-
+        // The 10182 is not an item: the next one is the gap, once the request is reopened.
         let recovery = (case.recovery)();
         go.send(()).unwrap();
         if !recovery.is_empty() {
             std::thread::sleep(QUIET);
+            assert!(items.try_recv().is_err(), "{}: an item before TWS reported a recovery", case.name);
             let requests = count(&stream.captured(), OutgoingMessages::RequestHistoricalData);
             assert_eq!(requests, 1, "{}: reopened before TWS reported a recovery", case.name);
             for frame in recovery {
                 stream.push_inbound(frame);
             }
         }
-        wait_for(&stream, 2);
+        let gap = items.recv_timeout(WAIT).unwrap_or_else(|_| panic!("{}: no gap after reopen", case.name));
+        assert_eq!(gap, Some(format!("gap {}", Gap::LiveUpdatesLost)), "{}", case.name);
+        assert_eq!(count(&stream.captured(), OutgoingMessages::RequestHistoricalData), 2, "{}", case.name);
         for frame in bars(SECOND) {
             stream.push_inbound(frame);
         }
-        let item = items.recv_timeout(WAIT).unwrap_or_else(|_| panic!("{}: no item after reopen", case.name));
-        assert_eq!(item.as_deref(), Some("bars"), "{}", case.name);
+        assert_eq!(next().as_deref(), Some("bars"), "{}", case.name);
         assert_eq!(
             count(&stream.captured(), OutgoingMessages::CancelHistoricalData),
             1,
@@ -596,7 +580,7 @@ async fn resubscribing_reopens_after_10182_once_tws_reports_recovery_async() {
         for frame in with_ended {
             stream.push_inbound(frame);
         }
-        // Every frame is dispatched once the last one reaches the notice stream.
+        // Every unrouted notice is dispatched once the test's own notice stream has them all.
         let mut seen = 0;
         while seen < unrouted {
             match tokio::time::timeout(WAIT, notices.next()).await.expect("notices not dispatched") {
@@ -605,13 +589,7 @@ async fn resubscribing_reopens_after_10182_once_tws_reports_recovery_async() {
                 None => panic!("{}: notice stream ended", case.name),
             }
         }
-        assert_eq!(
-            next(tokio::time::timeout(WAIT, items.next()).await.unwrap()),
-            "notice [10182] Failed to request live updates (disconnected).",
-            "{}",
-            case.name
-        );
-
+        // The 10182 is not an item: the next one is the gap, once the request is reopened.
         let recovery = (case.recovery)();
         if !recovery.is_empty() {
             assert!(
@@ -625,17 +603,13 @@ async fn resubscribing_reopens_after_10182_once_tws_reports_recovery_async() {
                 stream.push_inbound(frame);
             }
         }
-        let reopened = tokio::spawn({
-            let stream = stream.clone();
-            async move {
-                wait_for(&stream, 2).await;
-                for frame in bars(SECOND) {
-                    stream.push_inbound(frame);
-                }
-            }
-        });
+        let gap = next(tokio::time::timeout(WAIT, items.next()).await.unwrap());
+        assert_eq!(gap, format!("gap {}", Gap::LiveUpdatesLost), "{}", case.name);
+        assert_eq!(count(&stream.captured(), OutgoingMessages::RequestHistoricalData), 2, "{}", case.name);
+        for frame in bars(SECOND) {
+            stream.push_inbound(frame);
+        }
         assert_eq!(next(tokio::time::timeout(WAIT, items.next()).await.unwrap()), "bars", "{}", case.name);
-        reopened.await.unwrap();
         assert_eq!(
             count(&stream.captured(), OutgoingMessages::CancelHistoricalData),
             1,

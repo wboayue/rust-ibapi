@@ -802,15 +802,7 @@ fn count_frames(captured: &[u8], payload: &[u8]) -> usize {
 
 /// The payloads of the length-prefixed frames in `captured`, in write order.
 fn frame_payloads(captured: &[u8]) -> Vec<&[u8]> {
-    let mut rest = captured;
-    let mut frames = Vec::new();
-    while rest.len() >= 4 {
-        let len = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
-        let (frame, tail) = rest[4..].split_at(len);
-        frames.push(frame);
-        rest = tail;
-    }
-    frames
+    helpers::captured_frames(captured)
 }
 
 /// Wait until `captured` holds `expected` frames equal to `payload`, or the

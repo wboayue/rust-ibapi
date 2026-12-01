@@ -27,7 +27,7 @@ struct Case {
 }
 
 const WAITING: Recovery = Recovery::Waiting;
-const REOPEN: Recovery = Recovery::Reopen { gap: false };
+const REOPEN: Recovery = Recovery::Reopen { gap: Gap::LiveUpdatesLost };
 
 #[test]
 fn recovery_waits_for_tws_to_report_one() {
@@ -95,7 +95,7 @@ fn recovery_waits_for_tws_to_report_one() {
         Case {
             name: "reconnected: reopen with a gap",
             events: vec![hmds_broken("cashhmds"), NoticeEvent::Gap(Gap::Reconnected)],
-            expected: Recovery::Reopen { gap: true },
+            expected: Recovery::Reopen { gap: Gap::Reconnected },
         },
     ];
     for case in cases {

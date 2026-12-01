@@ -1807,8 +1807,7 @@ match item {
 use ibapi::subscriptions::Gap; // also in the prelude
 match item {
     Ok(SubscriptionItem::Data(bar)) => process(bar),
-    Ok(SubscriptionItem::Gap(Gap::Reconnected)) => resync(),
-    Ok(SubscriptionItem::Gap(Gap::Lagged { .. })) => resync(),
+    Ok(SubscriptionItem::Gap(_)) => resync(), // Reconnected, Lagged, LiveUpdatesLost (§72)
     Ok(SubscriptionItem::Notice(n)) => log::info!("{n}"),
     Err(e) => return Err(e),
 }
@@ -1941,6 +1940,8 @@ for event in notices.iter() {
         NoticeEvent::Gap(Gap::Reconnected) => resubscribe(),
         // 5.x sent this to the `c < 0` arm; resyncing is the safe handling (async only).
         NoticeEvent::Gap(Gap::Lagged { .. }) => resync(),
+        // Only `Client::resubscribing` yields it (§72), never a notice stream.
+        NoticeEvent::Gap(Gap::LiveUpdatesLost) => {}
         NoticeEvent::DroppedFrame(frame) => log::warn!("client event: {frame}"),
         NoticeEvent::Notice(n) if matches!(n.code, 1101 | 1102) => resync(),
         NoticeEvent::Notice(_) => {}
@@ -2354,7 +2355,7 @@ every commission report in a reply, other clients' included, to `order_update_st
   reach `order_update_stream`, and 6.0 has no live feed of them: poll `executions()`, with an
   `ExecutionFilter` naming the client, for a snapshot.
 
-### 72. `resubscribing` reopens historical bars that TWS ended with 10182
+### 72. `resubscribing` reopens historical bars that TWS ended with 10182; `Gap::LiveUpdatesLost`
 
 During an internet outage the API connection stays up, so `Client::resubscribing` saw no
 reconnect. TWS ends a historical bar request with live updates (`subscribe_with_updates`) with
@@ -2362,11 +2363,15 @@ error 10182 "Failed to request live updates (disconnected)." when the request's 
 and never serves that request again (live 2026-11-30, paper TWS 223). The 5.x stream ended with
 `Err(Error::Notice)` on it.
 
-The 6.0 stream yields the 10182 as `SubscriptionItem::Notice`, waits until TWS reports a recovery
-(a 1101 or 1102, or each HMDS farm it reported broken back), and opens the request again. The
-new request's `Bars` hold the outage's bars, so treat the 10182 as the start of a gap that the
-next `Bars` fills. The wait has no time limit; drop the stream to stop waiting.
-`LIVE_UPDATES_DISCONNECTED_CODE` names the code.
+The 6.0 stream logs the 10182, waits until TWS reports a recovery (the 1102, or each HMDS farm it
+reported broken back), opens the request again, and yields `SubscriptionItem::Gap(Gap::LiveUpdatesLost)`
+before the new request's first item. The new `Bars` hold the outage's bars and overlap the ones
+already received: replace your bars, don't append. The wait has no time limit; drop the async
+stream, or disconnect the client, to stop it.
+
+`Gap` gains the `LiveUpdatesLost` variant. A `match` on `Gap` without a wildcard arm needs one
+for it, including one over `NoticeEvent::Gap`, which never carries it: the notice stream shares
+the `Gap` type.
 
 ```rust,ignore
 // 5.x: the stream ends on the farm loss
@@ -2376,10 +2381,10 @@ for item in client.resubscribing(open) {
     }
 }
 
-// 6.0: the farm loss is a notice; the reopened request's bars follow
+// 6.0: a gap, then the reopened request's bars
 for item in client.resubscribing(open) {
     match item {
-        Ok(SubscriptionItem::Notice(n)) if n.code == LIVE_UPDATES_DISCONNECTED_CODE => mark_gap(),
+        Ok(SubscriptionItem::Gap(Gap::LiveUpdatesLost)) => bars.clear(), // the next Bars replace them
         Ok(SubscriptionItem::Data(frame)) => process(frame),
         _ => {}
     }

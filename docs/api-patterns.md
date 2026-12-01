@@ -523,7 +523,8 @@ first item. Data from the outage is missing; depth books, `keep_up_to_date` bars
 snapshots start over. Order streams are rejected at compile time. `filter_data` drops the gap, so
 match the items to see it. A `keep_up_to_date` bar request that TWS ends with 10182
 (`LIVE_UPDATES_DISCONNECTED_CODE`) while the connection stays up is reopened too, once TWS reports
-the HMDS farm back; the wrapper yields the 10182 as a notice first.
+the HMDS farm back; the wrapper yields `Gap::LiveUpdatesLost` before the reopened request's bars,
+which replace the earlier ones.
 
 ```rust
 for item in client.resubscribing(|| client.realtime_bars(&contract).subscribe()) {

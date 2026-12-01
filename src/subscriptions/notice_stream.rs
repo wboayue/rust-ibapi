@@ -40,6 +40,8 @@ use crate::transport::common::NoticeSink;
 ///         NoticeEvent::Notice(notice) => println!("{notice}"),
 ///         NoticeEvent::Gap(Gap::Lagged { skipped }) => println!("missed {skipped} notices; re-derive connection state"),
 ///         NoticeEvent::Gap(Gap::Reconnected) => println!("new session; resubscribe"),
+///         // Only `Client::resubscribing` yields it, never a notice stream.
+///         NoticeEvent::Gap(Gap::LiveUpdatesLost) => {}
 ///         NoticeEvent::DroppedFrame(frame) => eprintln!("{frame}"),
 ///     }
 /// }

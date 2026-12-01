@@ -313,14 +313,19 @@ impl Client {
     ///
     /// Historical bars with live updates (`subscribe_with_updates`) also come back after an
     /// outage that ends the request without dropping the connection. When the request's HMDS
-    /// farm breaks, TWS sends error 10182 ([`LIVE_UPDATES_DISCONNECTED_CODE`](crate::LIVE_UPDATES_DISCONNECTED_CODE))
-    /// and never serves that request again. The wrapper yields the 10182 as a
-    /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice), waits until
-    /// TWS reports a recovery (a 1101 or 1102, or each HMDS farm it reported broken back OK or
-    /// inactive), and calls `open` again with no gap item; the new request's `Bars` hold the
-    /// outage's bars. The wait has no time limit: a request sent before TWS recovers is held
-    /// until it does, and in the probe where TWS reported no recovery it answered no request
-    /// for 27 minutes. To stop waiting, drop the stream. A reconnect while waiting reopens with the gap, as above (live:
+    /// farm breaks, TWS sends error 10182
+    /// ([`LIVE_UPDATES_DISCONNECTED_CODE`](crate::LIVE_UPDATES_DISCONNECTED_CODE)) and never
+    /// serves that request again. The wrapper logs the 10182 at `warn`, waits until TWS reports
+    /// a recovery, calls `open` again, and yields
+    /// [`Gap::LiveUpdatesLost`](crate::subscriptions::Gap::LiveUpdatesLost) before the new
+    /// request's first item. Its `Bars` hold the outage's bars and overlap the bars already
+    /// received: replace them, don't append. The recoveries probed are the 1102 and the HMDS
+    /// farm's OK; a 1101, or a broken farm going inactive, is treated the same, unprobed.
+    ///
+    /// The wait has no time limit: a request sent before TWS recovers is held until it does,
+    /// and in the probe where TWS reported no recovery it answered no request for 27 minutes.
+    /// To stop waiting, drop the stream. A reconnect while waiting reopens with
+    /// [`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected), as above (live:
     /// 2026-11-30, TWS 223; `docs/wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut`).
     ///
     /// [`filter_data`](crate::subscriptions::SubscriptionItemStreamExt::filter_data) drops notices and the gap; match the

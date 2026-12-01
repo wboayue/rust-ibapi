@@ -29,6 +29,7 @@ use crate::messages::{IncomingMessages, Notice, OutgoingMessages, ResponseMessag
 ///         SubscriptionItem::Notice(notice) => println!("notice: {notice}"),
 ///         SubscriptionItem::Gap(Gap::Reconnected) => println!("reconnected: resync"),
 ///         SubscriptionItem::Gap(Gap::Lagged { skipped }) => println!("{skipped} frames lost: resync"),
+///         SubscriptionItem::Gap(Gap::LiveUpdatesLost) => println!("request reopened: replace its bars"),
 ///     }
 /// }
 /// # handle(SubscriptionItem::Gap(Gap::Reconnected));
@@ -97,6 +98,14 @@ pub enum Gap {
     /// of each subscription it reopens, and `order_update_stream`, which
     /// survives the reconnect, yields it once the new session is live.
     Reconnected,
+    /// TWS ended a historical bar request with live updates with error 10182
+    /// ([`LIVE_UPDATES_DISCONNECTED_CODE`](crate::LIVE_UPDATES_DISCONNECTED_CODE))
+    /// when its HMDS farm broke, while the connection stayed up, and
+    /// `Client::resubscribing` opened the request again once TWS reported the
+    /// farm back. Yielded before the reopened request's first item. Its `Bars`
+    /// cover the outage and overlap the bars already received: replace them,
+    /// don't append.
+    LiveUpdatesLost,
 }
 
 impl std::fmt::Display for Gap {
@@ -104,6 +113,7 @@ impl std::fmt::Display for Gap {
         match self {
             Gap::Lagged { skipped } => write!(f, "fell behind; {skipped} frames dropped"),
             Gap::Reconnected => write!(f, "transport reconnected; new session"),
+            Gap::LiveUpdatesLost => write!(f, "TWS ended the request (10182); reopened"),
         }
     }
 }
@@ -427,7 +437,9 @@ pub(crate) trait StreamDecoder<T> {
     /// [`LIVE_UPDATES_DISCONNECTED_CODE`](crate::LIVE_UPDATES_DISCONNECTED_CODE)
     /// (10182) when its HMDS farm breaks, so `Client::resubscribing` watches the
     /// farm notices from the time it opens the request and reopens it once TWS
-    /// reports a recovery. Default: `false`.
+    /// reports a recovery. Default: `false`. Per type, so it over-approximates:
+    /// only `keep_up_to_date` requests draw 10182, but the watch must open
+    /// before the request, when the wrapper has no context to tell.
     const ENDED_BY_FARM_LOSS: bool = false;
 
     /// Whether a terminal error notice also ends the request at TWS, so drop

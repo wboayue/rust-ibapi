@@ -67,20 +67,18 @@ pub const POSITIONS_UNAVAILABLE_CODE: i32 = 2151;
 /// (`docs/wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut`).
 ///
 /// A `subscribe_with_updates()` subscription ends with it as `Err(Error::Notice)`.
-/// `Client::resubscribing` instead yields it as a
-/// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice) marking the gap,
-/// then reopens the request once TWS reports the farm back.
+/// `Client::resubscribing` instead reopens the request once TWS reports the farm back and yields
+/// [`Gap::LiveUpdatesLost`](crate::subscriptions::Gap::LiveUpdatesLost) before its first item.
 ///
 /// # Examples
 ///
 /// ```
-/// use ibapi::subscriptions::SubscriptionItem;
-/// use ibapi::LIVE_UPDATES_DISCONNECTED_CODE;
+/// use ibapi::{Error, LIVE_UPDATES_DISCONNECTED_CODE};
 ///
-/// fn is_farm_gap<T>(item: &SubscriptionItem<T>) -> bool {
-///     matches!(item, SubscriptionItem::Notice(notice) if notice.code == LIVE_UPDATES_DISCONNECTED_CODE)
+/// fn farm_lost<T>(item: &Result<T, Error>) -> bool {
+///     matches!(item, Err(Error::Notice(notice)) if notice.code == LIVE_UPDATES_DISCONNECTED_CODE)
 /// }
-/// # let _ = is_farm_gap::<()>;
+/// # let _ = farm_lost::<()>;
 /// ```
 pub const LIVE_UPDATES_DISCONNECTED_CODE: i32 = 10182;
 

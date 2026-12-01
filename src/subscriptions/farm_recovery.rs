@@ -9,6 +9,11 @@
 //! So the wrapper waits for a recovery TWS reports, with no timer: reopening
 //! early gains nothing, and a request TWS never confirms recovery for would not
 //! be answered either.
+//!
+//! The probed recoveries are the 1102 and the farm's OK. A 1101 and a broken
+//! farm going inactive (2107) are treated the same, unprobed. The request's own
+//! farm can't be known, so the wrapper waits for every HMDS farm reported
+//! broken, a deliberate over-wait the 1102 ends.
 
 use std::collections::BTreeSet;
 
@@ -35,8 +40,9 @@ pub(crate) struct FarmRecovery {
 pub(crate) enum Recovery {
     /// Nothing TWS reported yet says a new request would be answered.
     Waiting,
-    /// Open the request again; `gap` when it replaces one a reconnect killed.
-    Reopen { gap: bool },
+    /// Open the request again, yielding `gap` before its first item:
+    /// [`Gap::Reconnected`] when a reconnect killed it, else [`Gap::LiveUpdatesLost`].
+    Reopen { gap: Gap },
 }
 
 impl FarmRecovery {
@@ -54,7 +60,7 @@ impl FarmRecovery {
                             self.broken.insert(farm.name);
                             self.recovered = false;
                         }
-                        // Inactive is available on demand, so as good as OK here.
+                        // Inactive is available on demand, so as good as OK here (unprobed).
                         ConnectivityStatus::Ok | ConnectivityStatus::Inactive => {
                             self.broken.remove(&farm.name);
                             if self.broken.is_empty() {
@@ -70,15 +76,16 @@ impl FarmRecovery {
             // Notices were dropped; one may have been the recovery. Reopening
             // early only gets the request held until TWS recovers.
             NoticeEvent::Gap(Gap::Lagged { .. }) => self.recovered = true,
-            NoticeEvent::DroppedFrame(_) => {}
+            // A notice stream never yields `LiveUpdatesLost`.
+            NoticeEvent::Gap(Gap::LiveUpdatesLost) | NoticeEvent::DroppedFrame(_) => {}
         }
     }
 
     pub(crate) fn recovery(&self) -> Recovery {
         if self.reconnected {
-            Recovery::Reopen { gap: true }
+            Recovery::Reopen { gap: Gap::Reconnected }
         } else if self.recovered {
-            Recovery::Reopen { gap: false }
+            Recovery::Reopen { gap: Gap::LiveUpdatesLost }
         } else {
             Recovery::Waiting
         }

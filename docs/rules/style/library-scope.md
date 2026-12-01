@@ -85,7 +85,8 @@ for the wire facts it rests on.
   #1315 added a 15-minute limit and a 30 s minimum. #1408 dropped both: the wait ends on a
   recovery TWS reports, which is the wire fact (a request sent earlier is held, and one sent while
   TWS never reports recovery goes unanswered). No knob was needed once the probe showed the timers
-  bought nothing.
+  bought nothing. One unprobed choice remains, kept because it fails safe: a lagged notice stream
+  reopens at once (TWS holds a request sent early).
 - #1272 (`scope:borderline`) — `submit_linked_orders` set `transmit` on the last order only, a
   policy that strands every order but the last when the batch is not one chain. Thinned to a
   public `submit_orders` that sends each order as built: the all-checked-before-sending preflight
