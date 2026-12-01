@@ -1475,6 +1475,40 @@ an `order_status_stream` and a `wait_for_fill` opened before the modify, and `or
   subscription received no notice, and the order stayed `Submitted` with quantity 1.
 - **Not probed:** 10242 and 355 under id 0 on Gateway.
 
+*Live 2026-12-01 08:26-08:34 UTC (Tuesday; US stocks and TSE closed), paper TWS, server 223 (build
+not recorded); raw capture of the inbound stream. TSE 7203 BUY 100 LMT 2523.5 or 2523.7 (lot size
+100) on TSEJ, SMART, and JPNNEXT, `PreSubmitted` each time (399 "will not be placed at the
+exchange until 2026-12-02 09:00:00 Japan"), about 27 percent below the last close so none could
+fill. The TWS side of the Gateway 388 entry above; six 30 s watches (TSEJ, SMART, and JPNNEXT, two
+runs each) and two runs each of the two cancel orderings on TSEJ. Each modify kept the order id and
+price and set quantity 50.*
+
+- **388 alone**: 388 "Order size 50 is smaller than the minimum required size of 100." came under
+  the order id, 4.5 to 8.7 ms after the modify in the six watches (TSEJ 8.7 and 6.3 ms, SMART 6.9
+  and 4.5, JPNNEXT 6.2 and 6.3), against 86 ms on Gateway. No open-order echo, no status, and no
+  other notice followed in the 30 s: it was the only frame under the order id. The request id
+  was the order id, not 0, in all 8 runs that drew a 388.
+- **Order unchanged**: `open_orders` and `all_open_orders` read after the 30 s listed the order
+  `PreSubmitted`, quantity 100, limit 2523.5 or 2523.7, filled 0, remaining 100. `completed_orders`
+  had no row for it.
+- **Later valid modify**: a modify to quantity 200 was accepted in 6 of 6: two open-order and
+  status pairs, both `PreSubmitted` with quantity 200, no notice. The accepted AAPL modifies in
+  [Frames after an accepted modify](#frames-after-an-accepted-modify) drew three pairs. The cancel
+  that followed drew `Cancelled` and 202 "Order Canceled - reason:" 283 to 287 ms later (TSEJ), and
+  the order read `Cancelled` with quantity 200 in `completed_orders`.
+- **Cancel 1 ms after the 388's modify** (TSEJ, 2 runs): the 388 came 3.7 and 4.8 ms after the
+  modify, `Cancelled` 383.1 and 384.0 ms after it, and the 202 0.1 to 0.2 ms after `Cancelled`.
+  No echo or status came between. The cancel was not affected: the order cancelled with quantity
+  100.
+- **Cancel 0 to 1 ms before the modify** (TSEJ, 2 runs): the modify drew 104 "Cannot modify a
+  filled order." under the order id, 100.6 and 101.0 ms after the cancel, then `Cancelled` at
+  282.7 and 282.6 ms and the 202. No 388 came and no status or echo went with the 104.
+- **Settles**: on TWS as on Gateway, a 388 refuses the modify only. The reply is the 388 alone,
+  with no echo and no status, unlike the 201 refusals above, which echo before and after.
+- **Not probed:** a `Submitted` order (all runs fell outside any session of the venues, so every
+  order rested `PreSubmitted`; a 388 needs a venue with a lot above 1 that is open, such as TSE or
+  SEHK in session); a partly filled order; a 388 from a new connection.
+
 *Live 2026-12-01 05:42 UTC (Tuesday, 00:42 ET; US stocks closed), paper IB Gateway, server 226;
 PR #1409 probe, one run each with the async and the blocking client, read through the library.
 AAPL BUY 1 LMT 1.00 (`PreSubmitted`, 399 "will not be placed at the exchange until 2026-12-01
