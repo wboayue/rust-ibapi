@@ -644,6 +644,7 @@ held the request (300: it did not).
   TWS had ended it.
 - **Not probed:** 10091; RTH; an account with real-time US equity data; options; depth on other
   contracts.
+
 ### Real-time 5-second bars after an internet cut
 
 *Live 2026-11-30 (Monday, US regular hours), paper TWS, server 223; internet cut by switching
