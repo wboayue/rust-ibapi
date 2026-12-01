@@ -5,7 +5,7 @@ so a client that recovers streams or tracks connectivity has to encode what TWS 
 Where this client's behavior depends on that order, the behavior is a table on this page. Each
 row says what the client does on one input, and cites a recording in
 [`docs/wire-facts`](wire-facts/README.md) or the probe that would settle it. A test runs every
-row through the code, and fails when they disagree or when this page does not hold the table the
+row through the function that decides it, and fails when they disagree or when this page does not hold the table the
 test renders.
 
 Each item in an Evidence column is one of:
@@ -25,19 +25,19 @@ recording, and the next row.
 [`Client::resubscribing`](https://docs.rs/ibapi/latest/ibapi/client/struct.Client.html#method.resubscribing)
 keeps a stream open across a lost connection, and for keep-up-to-date historical bars across a
 10182 "Failed to request live updates (disconnected)". TWS sends 10182 when the request's
-historical-data (HMDS) farm breaks and never serves that request again. A new request is held,
-not refused, until TWS reports a recovery, so the wrapper reopens once the notices say TWS has
-recovered, with no timer. It yields `Gap::LiveUpdatesLost` before the new request's first item,
+historical-data (HMDS) farm breaks and never serves that request again. The wrapper reopens
+once the notices say TWS has recovered, with no timer; a reopen that comes early is harmless,
+since TWS holds a new request rather than refusing it. It yields `Gap::LiveUpdatesLost` before the new request's first item,
 or `Gap::Reconnected` when a reconnect killed the old request.
 
 The loop has four states: opening a request, reading it, waiting for a recovery after a 10182,
 and done. `src/subscriptions/resubscribe.rs` makes each decision in one place, shared by the sync
 iterator and the async stream. The decision that rests on TWS behavior is when to reopen: each
-row below is a sequence of notices read after the 10182 (from the client's notice stream), and
-whether the wrapper reopens (table in `farm_recovery_tests.rs`). Farm names are the samples the
+row below is a sequence of notices read since the request was opened (from the client's notice
+stream; the HMDS farm's 2105 comes just before the 10182), and whether the wrapper reopens (table in `farm_recovery_tests.rs`). Farm names are the samples the
 test uses; the request's own farm can't be known from the 10182.
 
-| Case | Notices after the 10182 | Next | Evidence |
+| Case | Notices since the request was opened | Next | Evidence |
 | --- | --- | --- | --- |
 | nothing seen | none | wait | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held) |
 | farm broke, nothing since | 2105 cashhmds | wait | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held) |

@@ -158,7 +158,7 @@ fn shown(event: &NoticeEvent) -> String {
 fn docs_mirror_the_farm_recovery_table() {
     use crate::common::test_utils::spec_evidence;
 
-    let mut table = String::from("| Case | Notices after the 10182 | Next | Evidence |\n| --- | --- | --- | --- |\n");
+    let mut table = String::from("| Case | Notices since the request was opened | Next | Evidence |\n| --- | --- | --- | --- |\n");
     for case in cases() {
         let notices = if case.events.is_empty() {
             "none".to_string()

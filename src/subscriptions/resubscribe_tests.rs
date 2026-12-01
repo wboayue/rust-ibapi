@@ -655,7 +655,6 @@ mod steps {
             Step::Continue(next) => format!("continue in {}", state(next)),
             Step::Yield(yielded, next) => format!("yield {}, then {}", item(yielded), state(next)),
             Step::WaitConnected(next) => format!("wait for the reconnect, then {}", state(next)),
-            Step::End => "end".to_string(),
         }
     }
 
@@ -755,17 +754,18 @@ mod steps {
             Case {
                 name: "the subscription ended",
                 step: || read(None, "sub", watch(), false),
-                expected: "end",
+                expected: "continue in Done",
             },
         ]);
     }
 
     #[test]
+    fn no_recovery_yet_reads_another_notice() {
+        assert!(waited::<&str, (), u32>(Recovery::Waiting).is_none());
+    }
+
+    #[test]
     fn while_waiting() {
-        assert!(
-            waited::<&str, (), u32>(Recovery::Waiting).is_none(),
-            "no recovery yet: read another notice"
-        );
         run(&[
             Case {
                 name: "recovery reported: reopen behind its gap",

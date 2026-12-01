@@ -108,8 +108,9 @@ fn reopened(gap: Gap) -> Option<Gap> {
 }
 
 /// What a driver does next. The decisions are made once, by [`opened`],
-/// [`read`] and [`waited`]; the sync iterator and the async stream only carry
-/// out the step and do the I/O it names.
+/// [`read`], [`waited`] and [`notices_ended`]; the sync iterator and the
+/// async stream only carry out the step and do the I/O it names.
+/// [`State::Done`] ends the stream.
 enum Step<S, W, T> {
     /// Go on in the state, yielding nothing.
     Continue(State<S, W>),
@@ -118,8 +119,6 @@ enum Step<S, W, T> {
     /// Wait for the client to reconnect, then go on in the state; if it can't,
     /// yield its error and end.
     WaitConnected(State<S, W>),
-    /// End the stream.
-    End,
 }
 
 /// The step after `open()` returned `result`, in [`State::Opening`] with `gap`.
@@ -152,8 +151,8 @@ fn read<S, W, T>(
             drop(subscription);
             Step::WaitConnected(State::Opening { gap: Some(Gap::Reconnected) })
         }
-        // A finished snapshot ends the stream: a reconnect after it must not
-        // send the snapshot again.
+        // A finished snapshot sends nothing more and its channel stays open:
+        // end here rather than block, and don't resend it after a later reconnect.
         Some(Ok(item)) if snapshot_ended => Step::Yield(Ok(item), State::Done),
         Some(Ok(item)) => Step::Yield(Ok(item), State::Reading(subscription, watch)),
         // Dropping the ended subscription still writes the cancel, which TWS leaves unanswered.
@@ -161,7 +160,7 @@ fn read<S, W, T>(
             Ended::FarmLost(watch) => Step::Continue(State::Waiting(watch)),
             Ended::Failed(e) => Step::Yield(Err(e), State::Done),
         },
-        None => Step::End,
+        None => Step::Continue(State::Done),
     }
 }
 
@@ -265,7 +264,6 @@ mod sync_impl {
                         Ok(()) => self.state = state,
                         Err(e) => return Some(Err(e)),
                     },
-                    Step::End => return None,
                 }
             }
         }
@@ -339,7 +337,6 @@ mod async_impl {
                         Ok(()) => state,
                         Err(e) => return Some((Err(e), (State::Done, open))),
                     },
-                    Step::End => return None,
                 };
             }
         })
