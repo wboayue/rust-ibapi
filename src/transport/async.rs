@@ -437,10 +437,10 @@ impl AsyncInternalSubscription {
             if let Some(reads) = &self.reads {
                 reads.fetch_add(1, Ordering::Relaxed);
             }
-            if let RoutedItem::Response(message) = &item {
-                if self.skip.skips(message.message_type()) {
-                    continue;
-                }
+            match &item {
+                RoutedItem::Response(message) if self.skip.skips(message.message_type()) => continue,
+                RoutedItem::Notice(_) if self.skip.skips_refusal() => continue,
+                _ => {}
             }
             return Poll::Ready(Some(item));
         }

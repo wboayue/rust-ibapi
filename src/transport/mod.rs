@@ -299,6 +299,10 @@ pub(crate) struct UnansweredReplies {
 #[derive(Debug)]
 struct Unanswered {
     id: u64,
+    /// The request's write has returned. Until then a refusal neither ends
+    /// its subscription nor retires its reply: the refusal answers an
+    /// earlier request, and this one's reply is still to come.
+    written: bool,
     /// A subscription still waits for this reply: not cancelled, dropped, or
     /// ended by a refusal.
     waiting: bool,
@@ -306,8 +310,14 @@ struct Unanswered {
 
 #[cfg(any(feature = "sync", feature = "async"))]
 impl UnansweredReplies {
+    /// The outstanding requests of `request`'s end marker.
+    fn queue_mut(&mut self, request: OutgoingMessages) -> Option<&mut std::collections::VecDeque<Unanswered>> {
+        crate::messages::shared_channel_configuration::reply_end(request).and_then(|end| self.pending.get_mut(&end))
+    }
+
     /// Counts a request of `request` about to be written and returns what its
-    /// subscription skips: the replies still outstanding ahead of it.
+    /// subscription skips: the replies still outstanding ahead of it. Call
+    /// [`written`](Self::written) once the write returns.
     pub(crate) fn add(&mut self, request: OutgoingMessages) -> ReplySkip {
         let Some(end) = crate::messages::shared_channel_configuration::reply_end(request) else {
             return ReplySkip::default();
@@ -324,14 +334,42 @@ impl UnansweredReplies {
             // A held reply makes this request wait; the log shows why.
             log::debug!("{request:?} waits for {} earlier {end:?} replies", skip.remaining);
         }
-        pending.push_back(Unanswered { id, waiting: true });
+        pending.push_back(Unanswered {
+            id,
+            written: false,
+            waiting: true,
+        });
         skip
+    }
+
+    /// Records that the write of `reply`, a request of `request`, returned,
+    /// and returns how many replies are still outstanding ahead of it: fewer
+    /// than [`add`](Self::add) counted when a refusal retired some meanwhile.
+    /// `None` for a request whose reply is not counted.
+    pub(crate) fn written(&mut self, request: OutgoingMessages, reply: Option<u64>) -> Option<usize> {
+        let pending = self.queue_mut(request)?;
+        let ahead = pending.iter().position(|entry| Some(entry.id) == reply)?;
+        pending[ahead].written = true;
+        Some(ahead)
+    }
+
+    /// `false` while the write of `reply`, a request of `request`, has not
+    /// returned; `true` for a request whose reply is not counted.
+    #[cfg(feature = "sync")]
+    pub(crate) fn is_written(&self, request: OutgoingMessages, reply: Option<u64>) -> bool {
+        let Some(end) = crate::messages::shared_channel_configuration::reply_end(request) else {
+            return true;
+        };
+        self.pending
+            .get(&end)
+            .and_then(|pending| pending.iter().find(|entry| Some(entry.id) == reply))
+            .is_none_or(|entry| entry.written)
     }
 
     /// Uncounts a request whose write failed after [`add`](Self::add): the
     /// newest one, as the write lock spans both.
     pub(crate) fn withdraw(&mut self, request: OutgoingMessages) {
-        if let Some(pending) = crate::messages::shared_channel_configuration::reply_end(request).and_then(|end| self.pending.get_mut(&end)) {
+        if let Some(pending) = self.queue_mut(request) {
             pending.pop_back();
         }
     }
@@ -339,11 +377,10 @@ impl UnansweredReplies {
     /// Records that no subscription waits for `ticket`'s reply any more. The
     /// reply stays counted.
     pub(crate) fn abandon(&mut self, ticket: SharedTicket) {
-        let Some(pending) = crate::messages::shared_channel_configuration::reply_end(ticket.message_type).and_then(|end| self.pending.get_mut(&end))
-        else {
-            return;
-        };
-        if let Some(entry) = pending.iter_mut().find(|entry| Some(entry.id) == ticket.reply) {
+        if let Some(entry) = self
+            .queue_mut(ticket.message_type)
+            .and_then(|pending| pending.iter_mut().find(|entry| Some(entry.id) == ticket.reply))
+        {
             entry.waiting = false;
         }
     }
@@ -360,16 +397,17 @@ impl UnansweredReplies {
     /// Records a request-less refusal of `request` (a 2151 for positions),
     /// which TWS sends in place of a reply it then never sends. The refusal
     /// ends every subscription still waiting for its reply (#1359), so it
-    /// retires the oldest outstanding replies, one for each subscription it
-    /// ends and at least one, and no remaining reply has a waiting
-    /// subscription after it.
+    /// retires the oldest written replies, one for each subscription it ends
+    /// and at least one, and no remaining written reply has a waiting
+    /// subscription after it. A request still being written is left alone.
     pub(crate) fn refused(&mut self, request: OutgoingMessages) {
-        let Some(pending) = crate::messages::shared_channel_configuration::reply_end(request).and_then(|end| self.pending.get_mut(&end)) else {
+        let Some(pending) = self.queue_mut(request) else {
             return;
         };
-        let retired = pending.iter().filter(|entry| entry.waiting).count().max(1).min(pending.len());
-        pending.drain(..retired);
-        for entry in pending.iter_mut() {
+        let written = pending.iter().take_while(|entry| entry.written).count();
+        let waiting = pending.iter().take(written).filter(|entry| entry.waiting).count();
+        pending.drain(..waiting.max(1).min(written));
+        for entry in pending.iter_mut().filter(|entry| entry.written) {
             entry.waiting = false;
         }
     }

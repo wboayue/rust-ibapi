@@ -206,6 +206,15 @@ impl SharedChannels {
             self.subscribers().unanswered.withdraw(message_type);
             return Err(e);
         }
+        let mut subscribers = self.subscribers();
+        if let Some(ahead) = subscribers.unanswered.written(message_type, reply) {
+            // End markers seen during the write counted the skip down; a
+            // refusal meanwhile retired replies without one.
+            if let Some(subscriber) = subscribers.live.iter_mut().find(|subscriber| subscriber.lease.is(&lease)) {
+                subscriber.skip.remaining = ahead;
+            }
+        }
+        drop(subscribers);
         Ok(counts.subscribe(message_type, account, reply))
     }
 
@@ -227,10 +236,13 @@ impl SharedChannels {
     // meanwhile neither gets the refusal nor loses its reply to it.
     fn refuse<I: Fn() -> RoutedItem>(&self, request: OutgoingMessages, item: I) {
         let mut subscribers = self.subscribers();
-        subscribers
-            .live
-            .retain(|subscriber| subscriber.request != request || subscriber.deliver(item()));
-        subscribers.unanswered.refused(request);
+        let SharedSubscribers { live, unanswered } = &mut *subscribers;
+        // A subscription whose request is still being written is not
+        // refused: the refusal answers an earlier request.
+        live.retain(|subscriber| {
+            subscriber.request != request || !unanswered.is_written(request, subscriber.skip.reply) || subscriber.deliver(item())
+        });
+        unanswered.refused(request);
     }
 
     // Every live shared subscription has just been failed: start a new

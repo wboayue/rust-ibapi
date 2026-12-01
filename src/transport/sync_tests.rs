@@ -2050,6 +2050,42 @@ fn one_positions_unavailable_retires_every_waiting_request() -> Result<(), Error
     Ok(())
 }
 
+/// A 2151 that arrives while a positions request is still being written
+/// answers an earlier request: it ends the earlier subscription and retires
+/// its reply, but the new subscription is not notified, stays counted, and
+/// reads its own reply.
+#[test]
+fn positions_unavailable_during_a_write_spares_the_request_being_written() -> Result<(), Error> {
+    use crate::messages::{IncomingMessages as M, POSITIONS_UNAVAILABLE_CODE};
+    let (stream, bus) = make_bus();
+
+    let first = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
+    let (sender, receiver) = channel::unbounded();
+    let lease = Lease::new();
+    bus.shared_channels
+        .subscribe(OutgoingMessages::RequestPositions, None, sender, lease.downgrade(), || {
+            stream.push_inbound(error_frame(-1, POSITIONS_UNAVAILABLE_CODE, POSITIONS_UNAVAILABLE_MSG));
+            bus.dispatch()
+        })?;
+
+    assert!(
+        matches!(first.try_next_routed(), Some(RoutedItem::Notice(notice)) if notice.code == POSITIONS_UNAVAILABLE_CODE),
+        "the earlier request missed the 2151"
+    );
+    assert!(receiver.try_recv().is_err(), "the request being written read the 2151");
+    assert_eq!(unanswered(&bus, M::PositionEnd), 1, "the request being written lost its count");
+
+    stream.push_inbound(position_end_frame());
+    bus.dispatch()?;
+    match receiver.try_recv() {
+        Ok(RoutedItem::Response(message)) => assert_eq!(message.message_type(), M::PositionEnd),
+        other => panic!("expected the request's own PositionEnd, got {other:?}"),
+    }
+    assert_eq!(unanswered(&bus, M::PositionEnd), 0);
+    drop(lease);
+    Ok(())
+}
+
 /// A shared request without a cancel stays counted when its subscription
 /// ends without a cancel: TWS still sends its reply, and a later request
 /// passes over it.

@@ -21,13 +21,10 @@ impl Client {
     ///
     /// The stream first replays the full position list and then sends incremental updates.
     ///
-    /// Overlapping requests each read their own reply: a request passes over the replies still
-    /// outstanding when it is sent. A reply stops being outstanding at its `PositionEnd`, at a
-    /// request-less 2151 (below), which retires one reply for each stream it ends and at least
-    /// one, or when the client reconnects; never when a subscription is dropped or cancelled, since that does not stop
-    /// TWS's reply: a `cancelPositions` written right after the request still drew every position
-    /// and the `PositionEnd`. So a request made after a dropped one waits for the dropped
-    /// request's reply before reading its own.
+    /// Overlapping requests each read their own reply. A request made after a dropped or
+    /// cancelled one first waits for that request's reply, which TWS still sends: a
+    /// `cancelPositions` written right after the request still drew every position and the
+    /// `PositionEnd`. A request-less 2151 (below) or a reconnect clears the wait.
     ///
     /// # Errors
     ///

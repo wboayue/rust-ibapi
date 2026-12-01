@@ -690,7 +690,9 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// next poll yields `Err(Error::Cancelled)`, frames not yet read are
     /// skipped, and the stream ends. A clone already waiting in `next()` is
     /// woken to yield it. Idempotent.
-    /// Shared-channel cancellation keeps running if the caller stops waiting.
+    ///
+    /// A shared-channel cancel (`positions`, account updates) keeps running if
+    /// the caller stops waiting.
     pub async fn cancel(&self) {
         // The route itself is released at drop, by liveness.
         let request = &self.request;
@@ -705,8 +707,13 @@ impl<T: StreamDecoder<T>> Subscription<T> {
 
         let id = request.id();
         let message = request.pending_cancel(id);
+        // A shared cancel also releases the stream's count, which later
+        // requests of the type depend on, so it runs to completion even when
+        // this future is dropped. Other cancels only write the cancel frame.
         if request.shared.is_some() {
-            let _ = request.spawn_cancel(id, message).await;
+            if let Err(e) = request.spawn_cancel(id, message).await {
+                warn!("shared subscription cancel task failed: {e}");
+            }
             return;
         }
         if let Err(e) = send_cancel(&request.message_bus, id, request.shared, message).await {

@@ -1306,6 +1306,50 @@ async fn one_positions_unavailable_retires_every_waiting_request() {
     assert_eq!(next_message(&mut after).await.message_type(), M::PositionEnd);
 }
 
+/// A 2151 that arrives while a positions request is still being written
+/// answers an earlier request: it ends the earlier subscription and retires
+/// its reply, but the new subscription passes over it, stays counted, and
+/// reads its own reply.
+#[tokio::test]
+async fn positions_unavailable_during_a_write_spares_the_request_being_written() {
+    use crate::messages::{IncomingMessages as M, POSITIONS_UNAVAILABLE_CODE};
+    use futures::FutureExt;
+    let (stream, bus) = make_bus();
+
+    let mut first = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    let (finish_write, can_finish) = tokio::sync::oneshot::channel();
+    let started = AtomicBool::new(false);
+    let mut pending = std::pin::pin!(bus
+        .shared_channels
+        .subscribe(OutgoingMessages::RequestPositions, None, &started, || async {
+            can_finish.await.unwrap();
+            Ok(())
+        }));
+    assert!(pending.as_mut().now_or_never().is_none());
+
+    stream.push_inbound(error_frame(-1, POSITIONS_UNAVAILABLE_CODE, POSITIONS_UNAVAILABLE_MSG));
+    bus.read_and_route_message().await.unwrap();
+    finish_write.send(()).unwrap();
+    let (receiver, ticket, skip) = pending.await.unwrap();
+    let mut second = AsyncInternalSubscription::with_cleanup(receiver, bus.cleanup_sender.clone()).shared(ticket, skip);
+
+    assert!(
+        matches!(first.try_next_routed(), Some(RoutedItem::Notice(notice)) if notice.code == POSITIONS_UNAVAILABLE_CODE),
+        "the earlier request missed the 2151"
+    );
+    assert!(second.try_next_routed().is_none(), "the request being written read the 2151");
+    assert_eq!(
+        bus.shared_channels.unanswered(M::PositionEnd),
+        1,
+        "the request being written lost its count"
+    );
+
+    stream.push_inbound(position_end_frame());
+    bus.read_and_route_message().await.unwrap();
+    assert_eq!(next_message(&mut second).await.message_type(), M::PositionEnd);
+    assert_eq!(bus.shared_channels.unanswered(M::PositionEnd), 0);
+}
+
 /// A shared request without a cancel stays counted when its subscription
 /// ends without a cancel: TWS still sends its reply, and a later request
 /// passes over it.
@@ -1714,6 +1758,9 @@ async fn shared_request_blocked_on_flush_does_not_hold_reset() {
     assert_eq!(bus.shared_channels.unanswered(IncomingMessages::OpenOrderEnd), 0);
 }
 
+/// A positions cancel whose future is dropped mid-flush is still written
+/// exactly once: the clone yields `Cancelled`, a replacement request goes out
+/// after it, and the cancelled request's reply stays counted ahead of it.
 #[tokio::test]
 async fn dropped_positions_cancel_completes_exactly_once() {
     use futures::FutureExt;

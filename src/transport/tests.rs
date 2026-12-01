@@ -176,13 +176,25 @@ fn unanswered_replies_count_by_end_marker() {
     unanswered.withdraw(OutgoingMessages::RequestPositions);
     assert_eq!(unanswered.pending(M::PositionEnd), 0, "a withdrawn request still counted");
 
-    unanswered.add(OutgoingMessages::RequestPositions);
-    unanswered.add(OutgoingMessages::RequestPositions);
+    let written = |unanswered: &mut UnansweredReplies| {
+        let skip = unanswered.add(OutgoingMessages::RequestPositions);
+        unanswered.written(OutgoingMessages::RequestPositions, skip.reply);
+        skip
+    };
+    written(&mut unanswered);
+    written(&mut unanswered);
     unanswered.refused(OutgoingMessages::RequestPositions);
     assert_eq!(unanswered.pending(M::PositionEnd), 0, "a refusal kept the reply of a request it ended");
 
-    let abandoned = unanswered.add(OutgoingMessages::RequestPositions);
-    unanswered.add(OutgoingMessages::RequestPositions);
+    written(&mut unanswered);
+    let being_written = unanswered.add(OutgoingMessages::RequestPositions);
+    unanswered.refused(OutgoingMessages::RequestPositions);
+    assert_eq!(unanswered.pending(M::PositionEnd), 1, "a refusal retired a request still being written");
+    assert_eq!(unanswered.written(OutgoingMessages::RequestPositions, being_written.reply), Some(0));
+    unanswered.answered(M::PositionEnd);
+
+    let abandoned = written(&mut unanswered);
+    written(&mut unanswered);
     unanswered.abandon(SharedTicket {
         message_type: OutgoingMessages::RequestPositions,
         generation: 0,
