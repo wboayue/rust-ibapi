@@ -3,13 +3,10 @@
 Interactive Brokers documents what each TWS message means, not the order TWS sends messages in,
 so a client that recovers streams or tracks connectivity has to encode what TWS was seen to do.
 Where this client's behavior depends on that order, the behavior is a table on this page. Each
-row says what the client does on one event in one state, and cites a recording in
-[`docs/wire-facts`](wire-facts/README.md) or the probe that would settle it. A test compares
-every row with what the code does, and fails when they disagree or when this page does not hold
-the table the test renders. A message no row expects logs a warning that starts with `spec gap:`.
-
-To read a row: in these states, on this event, the next state and the action are the ones given.
-`any` covers every value of its column, and `same` keeps the state.
+row says what the client does on one input, and cites a recording in
+[`docs/wire-facts`](wire-facts/README.md) or the probe that would settle it. A test runs every
+row through the code, and fails when they disagree or when this page does not hold the table the
+test renders.
 
 Each item in an Evidence column is one of:
 
@@ -19,15 +16,42 @@ Each item in an Evidence column is one of:
 - `LIBRARY:` with a reason: an event the library itself produces, or a choice that makes no claim
   about TWS.
 
-A gap is logged in one shape for every machine:
+An input no row covers gets the code's default and logs nothing. When TWS sends something this
+page does not describe, report it in an issue with the notices around it: it is the next
+recording, and the next row.
 
-```text
-spec gap: <machine>: state <state>, event <event>
-```
+## Resubscribing after 10182
 
-It means the client met something the tables do not cover, most often a message from TWS that no
-recording describes. Report it in an issue with the notices around it: it is the next recording,
-and the next row.
+[`Client::resubscribing`](https://docs.rs/ibapi/latest/ibapi/client/struct.Client.html#method.resubscribing)
+keeps a stream open across a lost connection, and for keep-up-to-date historical bars across a
+10182 "Failed to request live updates (disconnected)". TWS sends 10182 when the request's
+historical-data (HMDS) farm breaks and never serves that request again. A new request is held,
+not refused, until TWS reports a recovery, so the wrapper reopens once the notices say TWS has
+recovered, with no timer. It yields `Gap::LiveUpdatesLost` before the new request's first item,
+or `Gap::Reconnected` when a reconnect killed the old request.
+
+The loop has four states: opening a request, reading it, waiting for a recovery after a 10182,
+and done. `src/subscriptions/resubscribe.rs` makes each decision in one place, shared by the sync
+iterator and the async stream. The decision that rests on TWS behavior is when to reopen: each
+row below is a sequence of notices read after the 10182 (from the client's notice stream), and
+whether the wrapper reopens (table in `farm_recovery_tests.rs`). Farm names are the samples the
+test uses; the request's own farm can't be known from the 10182.
+
+| Case | Notices after the 10182 | Next | Evidence |
+| --- | --- | --- | --- |
+| nothing seen | none | wait | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held) |
+| farm broke, nothing since | 2105 cashhmds | wait | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held) |
+| farm broke and came back | 2105 cashhmds, 2106 cashhmds | reopen behind `Gap::LiveUpdatesLost` | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held)<br>[Keep-up-to-date bars after an internet cut](wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut) |
+| one of two broken farms back | 2105 cashhmds, 2105 ushmds, 2106 ushmds | wait | LIBRARY: the request's farm can't be known, so every broken HMDS farm is waited for |
+| both broken farms back | 2105 cashhmds, 2105 ushmds, 2106 ushmds, 2106 cashhmds | reopen behind `Gap::LiveUpdatesLost` | [Keep-up-to-date bars after an internet cut](wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut) |
+| broken farm went inactive (available on demand) | 2105 cashhmds, 2107 cashhmds | reopen behind `Gap::LiveUpdatesLost` | ASSUMED: [A broken HMDS farm that goes inactive (2107) instead of OK](block-issues.md#a-broken-hmds-farm-that-goes-inactive-2107-instead-of-ok) |
+| 1102 while a farm is still broken (TWS holds the new request until it returns) | 2105 cashhmds, 1102 | reopen behind `Gap::LiveUpdatesLost` | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held)<br>[Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume) |
+| 1101 | 2105 cashhmds, 1101 | reopen behind `Gap::LiveUpdatesLost` | ASSUMED: [Keep-up-to-date bars ended by 10182, then a 1101](block-issues.md#keep-up-to-date-bars-ended-by-10182-then-a-1101) |
+| an earlier recovery does not cover a later break | 2105 euhmds, 2106 euhmds, 2105 cashhmds | wait | LIBRARY: only a recovery after the last break counts |
+| an earlier recovery does not survive a later 1100 | 2106 euhmds, 1100 | wait | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume) |
+| a market data farm's OK is not an HMDS recovery | 2105 cashhmds, 2104 cashfarm | wait | [Data-farm notices](wire-facts/protocol.md#data-farm-notices)<br>[Keep-up-to-date bars after an internet cut](wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut) |
+| notices dropped: the recovery may have been one of them | 2105 cashhmds, `Gap::Lagged { skipped: 3 }` | reopen behind `Gap::LiveUpdatesLost` | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held) |
+| reconnected: reopen with a gap | 2105 cashhmds, `Gap::Reconnected` | reopen behind `Gap::Reconnected` | LIBRARY: the request died with the old session |
 
 ## Cancel replies
 

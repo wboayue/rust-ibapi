@@ -618,3 +618,175 @@ async fn resubscribing_reopens_after_10182_once_tws_reports_recovery_async() {
         );
     }
 }
+
+/// The decisions the sync and async drivers share, step by step. The driver
+/// tests above run them through the dispatcher; these name each one.
+mod steps {
+    use crate::common::test_utils::helpers::test_notice;
+    use crate::subscriptions::farm_recovery::Recovery;
+    use crate::subscriptions::resubscribe::{notices_ended, opened, read, waited, FarmWatch, State, Step};
+    use crate::subscriptions::{Gap, SubscriptionItem};
+    use crate::Error;
+
+    type TestStep = Step<&'static str, (), u32>;
+
+    fn state(state: State<&'static str, ()>) -> String {
+        match state {
+            State::Opening { gap } => format!("Opening {gap:?}"),
+            State::Reading(subscription, None) => format!("Reading {subscription}"),
+            State::Reading(subscription, Some(_)) => format!("Reading {subscription}, watching farms"),
+            State::Waiting(_) => "Waiting".to_string(),
+            State::Done => "Done".to_string(),
+        }
+    }
+
+    fn item(item: Result<SubscriptionItem<u32>, Error>) -> String {
+        match item {
+            Ok(SubscriptionItem::Data(data)) => format!("data {data}"),
+            Ok(SubscriptionItem::Notice(notice)) => format!("notice {}", notice.code),
+            Ok(SubscriptionItem::Gap(gap)) => format!("gap {gap:?}"),
+            Err(Error::Notice(notice)) => format!("error {}", notice.code),
+            Err(e) => format!("error {e:?}"),
+        }
+    }
+
+    fn shown(step: TestStep) -> String {
+        match step {
+            Step::Continue(next) => format!("continue in {}", state(next)),
+            Step::Yield(yielded, next) => format!("yield {}, then {}", item(yielded), state(next)),
+            Step::WaitConnected(next) => format!("wait for the reconnect, then {}", state(next)),
+            Step::End => "end".to_string(),
+        }
+    }
+
+    fn watch() -> Option<FarmWatch<()>> {
+        Some(FarmWatch::new(()))
+    }
+
+    fn ended_by_farm_loss() -> Error {
+        Error::Notice(test_notice(10182, "Failed to request live updates (disconnected)."))
+    }
+
+    fn rejected() -> Error {
+        Error::Notice(test_notice(200, "No security definition has been found for the request"))
+    }
+
+    struct Case {
+        name: &'static str,
+        step: fn() -> TestStep,
+        expected: &'static str,
+    }
+
+    fn run(cases: &[Case]) {
+        for case in cases {
+            assert_eq!(shown((case.step)()), case.expected, "{}", case.name);
+        }
+    }
+
+    #[test]
+    fn after_open() {
+        run(&[
+            Case {
+                name: "first open",
+                step: || opened(Ok("sub"), None, None),
+                expected: "continue in Reading sub",
+            },
+            Case {
+                name: "a type TWS ends with 10182 is read with a farm watch",
+                step: || opened(Ok("sub"), None, watch()),
+                expected: "continue in Reading sub, watching farms",
+            },
+            Case {
+                name: "a reopen yields its gap before the first item",
+                step: || opened(Ok("sub"), Some(Gap::Reconnected), None),
+                expected: "yield gap Reconnected, then Reading sub",
+            },
+            Case {
+                name: "connection lost before the request went out: open again, keeping the gap",
+                step: || opened(Err(Error::ConnectionReset), Some(Gap::LiveUpdatesLost), watch()),
+                expected: "wait for the reconnect, then Opening Some(LiveUpdatesLost)",
+            },
+            Case {
+                name: "refused: yield the error and end",
+                step: || opened(Err(rejected()), None, watch()),
+                expected: "yield error 200, then Done",
+            },
+        ]);
+    }
+
+    #[test]
+    fn after_read() {
+        run(&[
+            Case {
+                name: "an item: read on",
+                step: || read(Some(Ok(SubscriptionItem::Data(1))), "sub", watch(), false),
+                expected: "yield data 1, then Reading sub, watching farms",
+            },
+            Case {
+                name: "a finished snapshot's last item ends the stream",
+                step: || read(Some(Ok(SubscriptionItem::Data(1))), "sub", None, true),
+                expected: "yield data 1, then Done",
+            },
+            Case {
+                name: "a notice is passed on",
+                step: || read(Some(Ok(SubscriptionItem::Notice(test_notice(2104, "")))), "sub", None, false),
+                expected: "yield notice 2104, then Reading sub",
+            },
+            Case {
+                name: "connection lost: reopen after the reconnect, behind Gap::Reconnected",
+                step: || read(Some(Err(Error::ConnectionReset)), "sub", watch(), false),
+                expected: "wait for the reconnect, then Opening Some(Reconnected)",
+            },
+            Case {
+                name: "10182 on a watched request: wait for TWS to report recovery",
+                step: || read(Some(Err(ended_by_farm_loss())), "sub", watch(), false),
+                expected: "continue in Waiting",
+            },
+            Case {
+                name: "10182 on a type TWS does not end that way: yield it and end",
+                step: || read(Some(Err(ended_by_farm_loss())), "sub", None, false),
+                expected: "yield error 10182, then Done",
+            },
+            Case {
+                name: "another error ends the stream, watched or not",
+                step: || read(Some(Err(rejected())), "sub", watch(), false),
+                expected: "yield error 200, then Done",
+            },
+            Case {
+                name: "the subscription ended",
+                step: || read(None, "sub", watch(), false),
+                expected: "end",
+            },
+        ]);
+    }
+
+    #[test]
+    fn while_waiting() {
+        assert!(
+            waited::<&str, (), u32>(Recovery::Waiting).is_none(),
+            "no recovery yet: read another notice"
+        );
+        run(&[
+            Case {
+                name: "recovery reported: reopen behind its gap",
+                step: || waited(Recovery::Reopen { gap: Gap::LiveUpdatesLost }).unwrap(),
+                expected: "continue in Opening Some(LiveUpdatesLost)",
+            },
+            Case {
+                name: "reconnected while waiting: reopen behind Gap::Reconnected",
+                step: || waited(Recovery::Reopen { gap: Gap::Reconnected }).unwrap(),
+                expected: "continue in Opening Some(Reconnected)",
+            },
+            Case {
+                name: "notices ended and the reconnect gave up: yield its error",
+                step: || notices_ended(Err(Error::ConnectionReset)),
+                expected: "yield error ConnectionReset, then Done",
+            },
+            Case {
+                name: "notices ended with the client connected: it shut down",
+                step: || notices_ended(Ok(())),
+                expected: "yield error Shutdown, then Done",
+            },
+        ]);
+    }
+}
