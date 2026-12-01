@@ -1475,6 +1475,84 @@ an `order_status_stream` and a `wait_for_fill` opened before the modify, and `or
   subscription received no notice, and the order stayed `Submitted` with quantity 1.
 - **Not probed:** 10242 and 355 under id 0 on Gateway.
 
+*Live 2026-12-01 08:26-08:34 UTC (Tuesday; US stocks and TSE closed), paper TWS, server 223 (build
+not recorded); raw capture of the inbound stream. TSE 7203 BUY 100 LMT 2523.5 or 2523.7 (lot size
+100) on TSEJ, SMART, and JPNNEXT, `PreSubmitted` each time (399 "will not be placed at the
+exchange until 2026-12-02 09:00:00 Japan"), about 27 percent below the last close so none could
+fill. The TWS side of the Gateway 388 entry above; six 30 s watches (TSEJ, SMART, and JPNNEXT, two
+runs each) and two runs each of the two cancel orderings on TSEJ. Each modify kept the order id and
+price and set quantity 50.*
+
+- **388 alone**: 388 "Order size 50 is smaller than the minimum required size of 100." came under
+  the order id, 4.5 to 8.7 ms after the modify in the six watches (TSEJ 8.7 and 6.3 ms, SMART 6.9
+  and 4.5, JPNNEXT 6.2 and 6.3), against 86 ms on Gateway. No open-order echo, no status, and no
+  other notice followed in the 30 s: it was the only frame under the order id. The request id
+  was the order id, not 0, in all 8 runs that drew a 388.
+- **Order unchanged**: `open_orders` and `all_open_orders` read after the 30 s listed the order
+  `PreSubmitted`, quantity 100, limit 2523.5 or 2523.7, filled 0, remaining 100. `completed_orders`
+  had no row for it.
+- **Later valid modify**: a modify to quantity 200 was accepted in 6 of 6: two open-order and
+  status pairs, both `PreSubmitted` with quantity 200, no notice. The accepted AAPL modifies in
+  [Frames after an accepted modify](#frames-after-an-accepted-modify) drew three pairs. The cancel
+  that followed drew `Cancelled` and 202 "Order Canceled - reason:" 283 to 287 ms later (TSEJ), and
+  the order read `Cancelled` with quantity 200 in `completed_orders`.
+- **Cancel 1 ms after the 388's modify** (TSEJ, 2 runs): the 388 came 3.7 and 4.8 ms after the
+  modify, `Cancelled` 383.1 and 384.0 ms after it, and the 202 0.1 to 0.2 ms after `Cancelled`.
+  No echo or status came between. The cancel was not affected: the order cancelled with quantity
+  100.
+- **Cancel 0 to 1 ms before the modify** (TSEJ, 2 runs): the modify drew 104 "Cannot modify a
+  filled order." under the order id, 100.6 and 101.0 ms after the cancel, then `Cancelled` at
+  282.7 and 282.6 ms and the 202. No 388 came and no status or echo went with the 104.
+- **Settles**: on TWS as on Gateway, a 388 refuses the modify only. The reply is the 388 alone,
+  with no echo and no status, unlike the 201 refusals above, which echo before and after.
+- **Not probed:** a 388 on a `Submitted` order (every run fell outside the TSE session, so every
+  order rested `PreSubmitted`; a 388 needs a venue with a lot above 1 that is open, such as TSE or
+  SEHK in session; the next entry has `Submitted` orders but no lot above 1); a partly filled
+  order; a 388 from a new connection.
+
+*Live 2026-12-01 08:55-09:01 UTC (Tuesday; LSE open) and 09:03-09:07 UTC (04:03-04:07 ET, US
+pre-market), paper TWS, server 223 (build not recorded); raw captures. SHEL on LSE (rule 1919) BUY 1
+LMT 2560, resting `PreSubmitted` with no 399, and AAPL on SMART (`outside_rth` true) BUY 1 LMT
+264.08, resting `Submitted`; both limits were 70 to 75 percent of the lowest recent bar low, so
+neither could fill. The refused modify kept the order id and set the limit off its tick (SHEL
+2560.25, AAPL 264.085). Each case ran 3 times per venue: refused modify alone, refused modify then
+cancel (0 to 1 ms apart in 3 runs, 50 ms apart in 3), and cancel then a valid modify to quantity 2
+(the same two gaps).*
+
+- **201 on a refused modify**: 201 "Order rejected - reason:Invalid Price" under the order id, 83
+  to 97 ms after the modify in 17 of 18 runs and 118 ms in the other. Open-order and status
+  echoes with the old terms (quantity 1, limit 264.08 or 2560, same status) came around it: three
+  pairs in all 18 runs, one or two before the 201 and the rest after. No `Inactive` came. A new
+  SHEL order at an off-grid price drew 110, not 201
+  ([Price magnifier units](contracts.md#price-magnifier-units)). The 201 shape matches the
+  refusals above and Gateway 226.
+- **Order still working** (alone, 3 per venue): `open_orders` and `all_open_orders` listed the
+  order `Submitted` (AAPL) or `PreSubmitted` (SHEL) with quantity 1, the old limit, and the same
+  perm id. A valid modify to quantity 2 was accepted in 6 of 6: two open-order and status pairs
+  with quantity 2 and no notice, where the AAPL modifies on `PreSubmitted` above drew three. The
+  cancel then drew `Cancelled` and 202 about 80 ms (AAPL) and 163 ms (SHEL) later, and the
+  completed row read "Cancelled by Trader" with quantity 2.
+- **Cancel after the refused modify** (6 per venue): the 201 came before `Cancelled` in 12 of 12.
+  `Cancelled` and 202 followed 162 to 187 ms (AAPL) and 241 to 266 ms (SHEL) after the modify, with
+  no `Inactive`. `PendingCancel` appeared in 1 of 6 AAPL runs (0 to 1 ms gap), none in 6 SHEL
+  runs: the 201 came at +118 ms instead of +83 to 97 ms, then `PendingCancel` echoes in the same
+  millisecond, `Submitted` echoes 6 ms later, and `Cancelled` three times (+180, +181, +183 ms)
+  before the 202. The completed row for that order read `Cancelled` with quantity 0, limit 0, and
+  "Rejected by System:\nDuplicate ID"; the other 11 read "Cancelled by Trader" with quantity 1. The
+  cause was not established. In [Cancel sent after a refused
+  modify](#cancel-sent-after-a-refused-modify) a cancel 0 and 30 ms after the modify drew no
+  `PendingCancel`.
+- **Valid modify after a cancel** (6 per venue): 104 "Cannot modify a filled order." under the
+  order id in 12 of 12, with no echo and no `PendingCancel`; the modify never applied. On
+  `PreSubmitted` (SHEL) the 104 came before `Cancelled` in 6 of 6 (102 to 103 ms after the cancel
+  with no gap, 56 to 57 ms with 50 ms; `Cancelled` at 165 to 208 ms). On `Submitted` (AAPL) it came
+  before `Cancelled` in 4 of 6 (all three 50 ms runs and one no-gap run) and after it in 2 of 3 no-gap
+  runs (`Cancelled` at +86 and +82 ms, 104 at +102 ms). So the order of the 104 and `Cancelled`
+  is not fixed on a `Submitted` order.
+- **Not probed:** a 388 on a `Submitted` order (TSE and SEHK were closed and no open venue showed
+  a lot above 1); a `Submitted` order on LSE (limits 20 percent or more below the market stayed
+  `PreSubmitted`); a refused modify of a partly filled order.
+
 *Live 2026-12-01 05:42 UTC (Tuesday, 00:42 ET; US stocks closed), paper IB Gateway, server 226;
 PR #1409 probe, one run each with the async and the blocking client, read through the library.
 AAPL BUY 1 LMT 1.00 (`PreSubmitted`, 399 "will not be placed at the exchange until 2026-12-01

@@ -231,8 +231,79 @@ in GBP (conid 3310674, `priceMagnifier` 100, rule 1918 on LSE), BUY 1 limit orde
 - An accepted order went `PreSubmitted`, then `Submitted`; a refused one drew 110 alone, within
   100 ms. 1999.5 and 2001 also drew 2161, saying IB will cap the limit at 1965.00; the open order
   still echoed the limit as sent (1999.5, 2001), so the grid check ran on the caller's price.
-- **Not probed:** other LSE rules above 1000 pence by order (1919 on ISF and SHEL); a SELL; LSE
-  open.
+- **Not probed:** other LSE rules above 1000 pence by order (1919 on ISF and SHEL: next entry); a
+  SELL; LSE open.
+
+*Live 2026-12-01 08:10-08:20 UTC (Tuesday; LSE, CBOT, JSE, and TASE open), paper TWS, server 223;
+BUY 1 DAY limit orders, 2.5 to 10 percent below the lowest recent price, each accepted order
+canceled after its reply (`Cancelled` and 202). Extends the DGE run above to more rules and
+venues, and to SMART; #1417, #1418.*
+
+The two readings of a rule row: **currency** (band from `price / priceMagnifier`, tick is the
+increment times `priceMagnifier`) and **wire unit** (band from the price as sent, tick as listed).
+Rows as returned, in the contract currency:
+
+| Rule | Contracts | Bands (low edge: increment) |
+| ---- | --------- | --------------------------- |
+| 1919 | SHEL, AZN, ISF | `0: 0.000001, 0.001: 0.000001, 0.002: 0.000001, 0.005: 0.000001, 0.01: 0.000002, 0.02: 0.000005, 0.05: 0.00001, 0.1: 0.00002, 0.2: 0.00005, 0.5: 0.0001, 1: 0.0002, 2: 0.0005, 5: 0.001, 10: 0.002, 20: 0.005, 50: 0.01, 100: 0.02, 200: 0.05, 500: 0.1` |
+| 753 | VUSA (magnifier 1) | `0: 0.0025` |
+| 151 | ZC | `0: 0.0025` |
+| 205 | ZL | `0: 0.0001` |
+| 182 | NPN (JSE) | `0: 0.01` |
+| 1266 | TEVA (TASE) | `0: 0.001, 10: 0.01, 100: 0.1, 1000: 1` |
+
+Limit prices sent (magnifier 100 unless noted; stocks on the listing exchange and on SMART, with
+the same answer on both routes):
+
+| Contract (rule) | Accepted | Refused with 110 |
+| --------------- | -------- | ---------------- |
+| VOD (1918) | 98, 99.98, 100, 100.05, 100.1 | 97.19, 97.23, 99.97, 100.02, 100.04 |
+| DGE (1918) | 1723.5, 1724 | 1723.6, 1723.7 |
+| SHEL (1919) | 3312 | 3312.05, 3312.1 |
+| AZN (1919) | 12560 | 12558.65, 12559 |
+| ISF on LSEETF (1919) | 1001 | 1000.75, 1000.9 |
+| VUSA on LSEETF (753, magnifier 1) | 96 | 95.89625 |
+| ZC March 2027 on CBOT (151) | 410 | 409.95125, 410.1 |
+| ZL January 2027 on CBOT (205) | 53 | 52.83005, 52.831 |
+| TEVA on TASE (1266) | 11690 | 11682, 11682.5 |
+| NPN on JSE (182) | none | 57513.6, 57513.605 |
+
+- **Reading**: of 69 orders that drew an accepted or 110 answer, the currency reading was right
+  for 69 and the wire-unit reading for 53. The 16 misses are 14 refusals of a price on the
+  wire-unit grid (DGE 1723.6, SHEL 3312.1, AZN 12559, and ISF 1000.9 on each route; ZC 395.6 and
+  410.1; ZL 52.515 and 52.831; TEVA 11682; NPN 57513.6) and 2 acceptances off it (DGE 1723.5 on
+  LSE and on SMART). This confirms the LSE result of the Gateway run above on TWS, and extends it
+  to rules 1919, 151, 205, and 1266, and to SMART. Rule 753 has magnifier 1, so the readings
+  coincide there.
+- **VOD at 100 pence**: rule 1918 in pounds gives a 0.02 pence tick below 100 pence and 0.05
+  pence from 100 pence. 99.98 was accepted and 99.97 refused; 100.02 and 100.04 were refused and
+  100.05 and 100.1 accepted.
+- **Futures**: rows are in dollars and the wire price is in cents. ZC accepted 410 and refused
+  410.1 (tick 0.25 cents); ZL accepted 53 and refused 52.831 (tick 0.01 cents).
+- **TASE**: rows are in shekels and the wire price is in agorot. 11690 (116.9 shekels, band 100:
+  0.1 shekel) was accepted; 11682, on the wire-unit grid (band 1000: 1), was refused.
+- **JSE**: both off-grid prices drew 110. The on-grid price 57514 drew 460 "No trading
+  permissions.", so no JSE order was accepted. TWS checked the price grid before permissions.
+  The JSE result rests on refusals alone.
+- **Reply**: each of the 41 refusals logged only the 110, 2 to 200 ms after the place was sent. An
+  accepted order drew `PreSubmitted` on LSE and LSEETF, `PreSubmitted` and in some runs
+  `Submitted` on SMART, and `Submitted` on the CBOT second months. No 202 "too far from market"
+  came.
+- **Front-month futures**: ZC and ZL for December 2026 refused off-grid prices with 110 (ZC
+  395.55125 and 395.6; ZL 52.515 and 52.51505) and refused the on-grid 396 and 53 with 201 "This
+  order does not comply with our order handling rules for derivatives subject to IBKR
+  near-expiration ...". The orders appeared in `completed_orders` as `Cancelled` with a "Rejected
+  by System" status text.
+- **Traded prices are finer than the order grid**: 5-minute `TRADES` bars of VOD carried
+  prices on a 0.02 pence grid (104.64, 104.94) while the quote sat on 0.05 (bid 104.75, ask
+  104.85), and 100.02 and 100.04 are on the bar grid. DGE bars had a 0.2 pence grid at about 1930
+  pence against a 0.5 pence order grid (1723.6 is on the bar grid and was refused). A rule cannot
+  be read back from bar prices. Why prints are finer than the order grid was not probed.
+- **`minTick`**: `1e-06` for VOD, DGE, SHEL, AZN, and ISF on both routes, equal to the first
+  increment as returned, as in #1418. SMART resolved the same rule as the listing exchange
+  (1918 or 1919) for each stock.
+- **Not probed:** a SELL; rules 3060 and 3061 (EUIBSI) by order; an accepted JSE order; an
+  accepted order on the front-month futures; TASE bands other than 100.
 
 ### Option chain `exchange` is a futures-options filter
 
