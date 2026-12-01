@@ -143,6 +143,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `open_orders`, `all_open_orders` and `completed_orders` (sync and async) each read their own reply when calls overlap on one client: a new call passes over the replies still outstanding when it is sent. A call dropped before its end marker stays counted, because the rest of its reply can't be told from a later call's, so the next call waits for that reply first. Reconnecting clears the wait. An async call dropped before its first byte is written is not counted, so later calls don't wait for it. An async stream that falls behind while passing over an earlier reply ends with `Error::Gap` (#1412).
 - `positions` (sync and async) reads its own reply when calls overlap, as above. A cancelled `positions` request also stays counted, since TWS still sends its whole reply. A request-less 2151 clears the wait for the requests it ends (#1413).
 - An async `positions` or `account_updates` `cancel()` now completes when the caller drops its future partway (#1413).
+- A shared request (`open_orders`, `completed_orders`, `positions`, `account_updates` and the like) whose session ended while it waited for the rate limiter is refused with `Error::Reconnecting`: nothing was written, so `is_unsent()` is true. Async also refuses one made while the connection is being reset, which got `Error::ConnectionReset`; sync wrote such a request to the next session (#1414, #1356).
 
 ## [5.8.0] - 2026-11-24
 

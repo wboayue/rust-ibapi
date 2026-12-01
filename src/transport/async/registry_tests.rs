@@ -55,6 +55,25 @@ async fn fail_one_shot_channels_spares_streaming_channels() {
     assert!(items(&mut positions).is_empty(), "streaming channel failed");
 }
 
+/// A subscription made while a reset runs is refused with `Error::Reconnecting` before its
+/// request is written, and nothing is counted for it.
+#[tokio::test]
+async fn subscribe_during_a_reset_is_refused_unsent() {
+    let channels = SharedChannels::new(|_| 8);
+    channels.retire_session();
+    let written = AtomicBool::new(false);
+    let refused = channels
+        .subscribe(OutgoingMessages::RequestPositions, None, &AtomicBool::new(false), || {
+            written.store(true, Ordering::Relaxed);
+            async { Ok(()) }
+        })
+        .await;
+
+    assert!(matches!(refused, Err(Error::Reconnecting)));
+    assert!(!written.load(Ordering::Relaxed), "the request was written");
+    assert_eq!(channels.unanswered(IncomingMessages::PositionEnd), 0);
+}
+
 #[tokio::test]
 async fn subscribe_counts_only_a_written_request() {
     let channels = SharedChannels::new(|_| 8);

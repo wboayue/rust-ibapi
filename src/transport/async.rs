@@ -1243,7 +1243,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         };
         self.ensure_connected()?;
         if session != self.session_generation() {
-            return Err(Error::ConnectionReset);
+            return Err(Error::Reconnecting);
         }
         self.connection.write_message_tracked(message, started).await
     }
