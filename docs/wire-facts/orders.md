@@ -919,8 +919,24 @@ with `override_natural_action`.*
   recorded): 10349, `Inactive`, 201 "Order rejected -
   reason:Real time exercise of FOP is not available. Please send TMS ticket to request this
   exercise.", then 322. The position was unchanged.
+- **IB Gateway** (*live 2026-12-01 10:02-10:11 ET RTH, paper Gateway, server 226; #1210;
+  SPY 20261204 704 call, 2 held, `cargo run --example async_options_exercise`, then the sync
+  example*): 10349, OpenOrder (BUY LMT 0, quantity 1), OrderStatus `PreSubmitted`, then nothing
+  else, waiting 140 s (async) and 7 min (sync). No execution; the option position stayed at 2. A
+  new connection's `all_open_orders` did not list the exercise, and the next connect drew 2133
+  "Warning: 1 order(s) were excluded because they represent option exercise instructions". The
+  exercise was still pending at the gateway, not lost. Unlike the paper TWS 223 runs above,
+  paper Gateway does not exercise in real time.
+  - **Cancel** (*13:55 ET RTH, same gateway*): both exercises were still `PreSubmitted`,
+    unexercised, 3 h 45 min after they were sent. For each, `cancel_order(id)` from a new
+    connection with the placing client id (100) drew OrderStatus `Cancelled` (filled 0, remaining 1), then 202 "Order Canceled - reason:". A
+    second cancel of the same id drew 10148 "cannot be cancelled, state: Cancelled." The option
+    position stayed at 2 until a separate sell closed it. So an exercise that `all_open_orders`
+    leaves out can still be cancelled by its id.
+  - **Not probed:** when (or whether) the pending exercise runs: at the close, overnight, or
+    never; a cancel from another client id.
 - **Not probed:** a lapse on the last trading day, assignment, automatic exercise at expiry,
-  equity-option puts, and the Gateway.
+  and equity-option puts.
 
 ### Weekend cancel of a PreSubmitted ES order wedges in PendingCancel
 
@@ -934,17 +950,6 @@ with `override_natural_action`.*
   exchange closed.
 - **Not probed:** whether the cancel completes at the Sunday 18:00 ET CME open or reverts at the
   daily reset, as the hyphen wedge did.
-
-- **IB Gateway** (*live 2026-12-01 10:02-10:11 ET RTH, paper Gateway, server 226; #1210;
-  SPY 20261204 704 call, 2 held, `cargo run --example async_options_exercise`, then the sync
-  example*): 10349, OpenOrder (BUY LMT 0, quantity 1), OrderStatus `PreSubmitted`, then nothing
-  else, waiting 140 s (async) and 7 min (sync). No execution; the option position stayed at 2. A
-  new connection's `all_open_orders` did not list the exercise, and the next connect drew 2133
-  "Warning: 1 order(s) were excluded because they represent option exercise instructions". The
-  exercise was still pending at the gateway, not lost. Unlike the paper TWS 223 runs above,
-  paper Gateway does not exercise in real time.
-  - **Not probed:** when (or whether) the pending exercise runs: at the close, overnight, or
-    never.
 
 ### `nextValidId` can repeat an exercise's order id after a disconnect
 

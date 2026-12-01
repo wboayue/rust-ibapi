@@ -1270,6 +1270,11 @@ impl Client {
     /// [`override_natural_action`](ExerciseOptionsBuilder::override_natural_action) and
     /// [`manual_order_time`](ExerciseOptionsBuilder::manual_order_time) are optional.
     ///
+    /// Paper IB Gateway may leave an exercise at `PreSubmitted` without exercising it; it then
+    /// stays pending at the gateway, left out of `all_open_orders` (notice 2133), and
+    /// `cancel_order` with its order id cancels it (live: 2026-12-01, Gateway 226;
+    /// `docs/wire-facts/orders.md`).
+    ///
     /// # Examples
     ///
     /// ```no_run
