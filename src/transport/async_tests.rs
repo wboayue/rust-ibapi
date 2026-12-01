@@ -22,7 +22,7 @@ use crate::common::test_utils::helpers::{
 };
 use crate::connection::common::ConnectionProtocol;
 use crate::connection::r#async::AsyncConnection;
-use crate::messages::{encode_raw_length, OutgoingMessages};
+use crate::messages::{encode_raw_length, IncomingMessages, OutgoingMessages};
 use crate::server_versions;
 use crate::subscriptions::Gap;
 use crate::testdata::builders::contracts::contract_data;
@@ -245,17 +245,25 @@ async fn order_id_correlation_with_interleaved_responses() {
     assert!(sub_b.try_next_routed().is_none(), "sub_b received an extra message");
 }
 
-/// Shared-channel fan-out: `RequestOpenOrders`, `RequestAllOpenOrders`, and
-/// `RequestAutoOpenOrders` all map to `[OpenOrder, OrderStatus, OpenOrderEnd]`
-/// in `CHANNEL_MAPPINGS`. The `OrderAndShared` strategy fans every `OpenOrder`
-/// out to each shared subscriber, with or without an order id.
+/// Shared-channel fan-out: `RequestOpenOrders` and `RequestAllOpenOrders` map
+/// to `[OpenOrder, OrderStatus, OpenOrderEnd]` in `CHANNEL_MAPPINGS`,
+/// `RequestAutoOpenOrders` to `[OpenOrder, OrderStatus]`. The `OrderAndShared`
+/// strategy fans every `OpenOrder` out to each shared subscriber, with or
+/// without an order id, once none is passing over an earlier request's reply.
 #[tokio::test]
 async fn shared_channel_fan_out_for_open_orders() {
+    use crate::messages::IncomingMessages as M;
     let (stream, bus) = make_bus();
 
     let mut sub_open = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, vec![]).await.unwrap();
     let mut sub_all = bus.send_shared_request(OutgoingMessages::RequestAllOpenOrders, vec![]).await.unwrap();
     let mut sub_auto = bus.send_shared_request(OutgoingMessages::RequestAutoOpenOrders, vec![]).await.unwrap();
+
+    // The end of the open-orders reply, which `sub_all` passes over.
+    stream.push_inbound(binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}));
+    bus.read_and_route_message().await.unwrap();
+    assert_eq!(next_message(&mut sub_open).await.message_type(), M::OpenOrderEnd);
+    assert!(sub_auto.try_next_routed().is_none(), "sub_auto read another request's end marker");
 
     for order_id in [Some(42), None] {
         stream.push_inbound(binary_proto(
@@ -789,15 +797,20 @@ async fn make_order_subscription(order_id: OrderId) -> (MemoryStream, Arc<AsyncT
 
 /// Number of length-prefixed frames in `captured` whose payload is `payload`.
 fn count_frames(captured: &[u8], payload: &[u8]) -> usize {
+    frame_payloads(captured).into_iter().filter(|frame| *frame == payload).count()
+}
+
+/// The payloads of the length-prefixed frames in `captured`, in write order.
+fn frame_payloads(captured: &[u8]) -> Vec<&[u8]> {
     let mut rest = captured;
-    let mut count = 0;
+    let mut frames = Vec::new();
     while rest.len() >= 4 {
         let len = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
         let (frame, tail) = rest[4..].split_at(len);
-        count += usize::from(frame == payload);
+        frames.push(frame);
         rest = tail;
     }
-    count
+    frames
 }
 
 /// Wait until `captured` holds `expected` frames equal to `payload`, or the
@@ -1018,6 +1031,209 @@ async fn stale_shared_handle_neither_cancels_nor_decrements() {
     assert_eq!(wait_for_positions_live(&bus, 0).await, 0);
 }
 
+/// A data frame and the end frame of a reply to each shared request TWS
+/// answers one request at a time (`ChannelMapping::reply_end`).
+struct ReplyFrames {
+    request: OutgoingMessages,
+    data: (IncomingMessages, Vec<u8>),
+    end: (IncomingMessages, Vec<u8>),
+}
+
+fn reply_frames() -> Vec<ReplyFrames> {
+    use crate::messages::IncomingMessages as M;
+    let open_order = || {
+        (
+            M::OpenOrder,
+            binary_proto(
+                M::OpenOrder as i32,
+                &crate::proto::OpenOrder {
+                    order_id: Some(7),
+                    ..Default::default()
+                },
+            ),
+        )
+    };
+    let open_orders_end = || (M::OpenOrderEnd, binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}));
+    vec![
+        ReplyFrames {
+            request: OutgoingMessages::RequestOpenOrders,
+            data: open_order(),
+            end: open_orders_end(),
+        },
+        ReplyFrames {
+            request: OutgoingMessages::RequestAllOpenOrders,
+            data: open_order(),
+            end: open_orders_end(),
+        },
+        ReplyFrames {
+            request: OutgoingMessages::RequestCompletedOrders,
+            data: (
+                M::CompletedOrder,
+                binary_proto(M::CompletedOrder as i32, &crate::proto::CompletedOrder::default()),
+            ),
+            end: (
+                M::CompletedOrdersEnd,
+                binary_proto(M::CompletedOrdersEnd as i32, &crate::proto::CompletedOrdersEnd {}),
+            ),
+        },
+    ]
+}
+
+/// A second request made while the first one's reply is arriving reads its
+/// own full reply, not the tail of the first: TWS answers each request with
+/// a full reply and its own end marker, in the order sent.
+#[tokio::test]
+async fn overlapping_shared_request_reads_its_own_reply() {
+    for ReplyFrames {
+        request,
+        data: (data_type, data),
+        end: (end_type, end),
+    } in reply_frames()
+    {
+        let (stream, bus) = make_bus();
+        let mut first = bus.send_shared_request(request, vec![]).await.unwrap();
+        stream.push_inbound(data.clone());
+        bus.read_and_route_message().await.unwrap();
+
+        let mut second = bus.send_shared_request(request, vec![]).await.unwrap();
+        for frame in [end.clone(), data.clone(), end.clone()] {
+            stream.push_inbound(frame);
+            bus.read_and_route_message().await.unwrap();
+        }
+
+        let mut second_reply = Vec::new();
+        for _ in 0..2 {
+            second_reply.push(next_message(&mut second).await.message_type());
+        }
+        assert_eq!(second_reply, [data_type, end_type], "{request:?}: second request read another reply");
+        assert!(second.try_next_routed().is_none(), "{request:?}: second request read past its reply");
+
+        let mut first_reply = Vec::new();
+        for _ in 0..3 {
+            first_reply.push(next_message(&mut first).await.message_type());
+        }
+        assert_eq!(first_reply, [data_type, end_type, data_type], "{request:?}");
+    }
+}
+
+/// `all_open_orders` overlapping `open_orders` reads its own result set:
+/// both replies carry `OpenOrder` frames and `OpenOrderEnd`, and TWS sends
+/// the own-orders reply first.
+#[tokio::test]
+async fn overlapping_open_orders_and_all_open_orders_read_own_result_sets() {
+    use crate::messages::IncomingMessages as M;
+    let (stream, bus) = make_bus();
+    let open_order = |order_id| {
+        binary_proto(
+            M::OpenOrder as i32,
+            &crate::proto::OpenOrder {
+                order_id: Some(order_id),
+                ..Default::default()
+            },
+        )
+    };
+    let end = || binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {});
+
+    let mut own = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, vec![]).await.unwrap();
+    let mut all = bus.send_shared_request(OutgoingMessages::RequestAllOpenOrders, vec![]).await.unwrap();
+    for frame in [open_order(1), end(), open_order(1), open_order(2), end()] {
+        stream.push_inbound(frame);
+        bus.read_and_route_message().await.unwrap();
+    }
+
+    async fn read(sub: &mut AsyncInternalSubscription, count: usize) -> Vec<(M, Option<i32>)> {
+        let mut reply = Vec::new();
+        for _ in 0..count {
+            let message = next_message(sub).await;
+            reply.push((message.message_type(), message.order_id()));
+        }
+        reply
+    }
+    assert_eq!(read(&mut own, 2).await, [(M::OpenOrder, Some(1)), (M::OpenOrderEnd, None)]);
+    assert_eq!(
+        read(&mut all, 3).await,
+        [(M::OpenOrder, Some(1)), (M::OpenOrder, Some(2)), (M::OpenOrderEnd, None)]
+    );
+    assert!(all.try_next_routed().is_none(), "all_open_orders read past its reply");
+}
+
+/// TWS draws no reply to `reqAutoOpenOrders` and its stream has no end
+/// marker: an `open_orders` reply on the same client ends only that request,
+/// and the auto stream reads on.
+#[tokio::test]
+async fn auto_open_orders_survives_open_orders_reply() {
+    use crate::messages::IncomingMessages as M;
+    let (stream, bus) = make_bus();
+    let open_order = |order_id| {
+        binary_proto(
+            M::OpenOrder as i32,
+            &crate::proto::OpenOrder {
+                order_id: Some(order_id),
+                ..Default::default()
+            },
+        )
+    };
+    let end = || binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {});
+
+    let mut auto = bus.send_shared_request(OutgoingMessages::RequestAutoOpenOrders, vec![]).await.unwrap();
+    let mut own = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, vec![]).await.unwrap();
+    for frame in [open_order(1), end(), open_order(2)] {
+        stream.push_inbound(frame);
+        bus.read_and_route_message().await.unwrap();
+    }
+
+    async fn read(sub: &mut AsyncInternalSubscription, count: usize) -> Vec<(M, Option<i32>)> {
+        let mut items = Vec::new();
+        for _ in 0..count {
+            let message = next_message(sub).await;
+            items.push((message.message_type(), message.order_id()));
+        }
+        items
+    }
+    assert_eq!(read(&mut own, 2).await, [(M::OpenOrder, Some(1)), (M::OpenOrderEnd, None)]);
+    assert_eq!(read(&mut auto, 2).await, [(M::OpenOrder, Some(1)), (M::OpenOrder, Some(2))]);
+    assert!(auto.try_next_routed().is_none(), "auto_open_orders read an end marker");
+}
+
+/// A reset ends every unanswered request with its session: a request made
+/// after it reads the first reply that arrives.
+#[tokio::test]
+async fn reset_forgets_unanswered_replies() {
+    use crate::messages::IncomingMessages as M;
+    let (stream, bus) = make_bus();
+
+    let _unanswered = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, vec![]).await.unwrap();
+    bus.reset_channels().await;
+    let mut after = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, vec![]).await.unwrap();
+    stream.push_inbound(binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}));
+    bus.read_and_route_message().await.unwrap();
+
+    assert_eq!(next_message(&mut after).await.message_type(), M::OpenOrderEnd);
+}
+
+/// A shared request without a cancel stays counted when its subscription
+/// ends without a cancel: TWS still sends its reply, and a later request
+/// passes over it.
+#[tokio::test]
+async fn ending_without_a_cancel_keeps_the_request_counted() {
+    use crate::messages::IncomingMessages as M;
+    let (stream, bus) = make_bus();
+
+    let dropped = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, vec![]).await.unwrap();
+    let ticket = dropped.shared_ticket().expect("a shared subscription carries its ticket");
+    bus.cancel_shared_subscription(ticket, None).await.unwrap();
+    drop(dropped);
+    let mut after = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, vec![]).await.unwrap();
+    stream.push_inbound(binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}));
+    bus.read_and_route_message().await.unwrap();
+    assert!(after.try_next_routed().is_none(), "read the dropped request's reply");
+    stream.push_inbound(binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}));
+    bus.read_and_route_message().await.unwrap();
+
+    assert_eq!(next_message(&mut after).await.message_type(), M::OpenOrderEnd);
+    assert_eq!(bus.shared_channels.unanswered(M::OpenOrderEnd), 0, "both replies answered");
+}
+
 /// The open-orders channel maps three response types. A reset that walked the
 /// channels by response type failed it three times; it must fail it once.
 #[tokio::test]
@@ -1086,6 +1302,321 @@ async fn account_updates_same_account_shares() {
     second.cancel().await;
     assert_eq!(count_frames(&stream.captured(), &cancel), 1);
     assert_eq!(account_updates_slot(&bus).await, None);
+}
+
+/// An open-orders reply naming `order_id`: one `OpenOrder`, then `OpenOrderEnd`.
+fn open_orders_reply(order_id: i32) -> [Vec<u8>; 2] {
+    use crate::messages::IncomingMessages as M;
+    [
+        binary_proto(
+            M::OpenOrder as i32,
+            &crate::proto::OpenOrder {
+                order_id: Some(order_id),
+                ..Default::default()
+            },
+        ),
+        binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}),
+    ]
+}
+
+/// What `sub` has queued: the order id of each `OpenOrder`, `None` for each
+/// `OpenOrderEnd`.
+fn queued_open_orders(sub: &mut AsyncInternalSubscription) -> Vec<Option<i32>> {
+    std::iter::from_fn(|| sub.try_next_routed())
+        .map(|item| match item {
+            RoutedItem::Response(message) if message.message_type() == IncomingMessages::OpenOrder => message.order_id(),
+            RoutedItem::Response(message) if message.message_type() == IncomingMessages::OpenOrderEnd => None,
+            other => panic!("unexpected item {other:?}"),
+        })
+        .collect()
+}
+
+async fn open_orders_subscription(bus: &AsyncTcpMessageBus<MemoryStream>) -> AsyncInternalSubscription {
+    bus.send_shared_request(OutgoingMessages::RequestOpenOrders, b"open-orders".to_vec())
+        .await
+        .unwrap()
+}
+
+async fn route_frames(stream: &MemoryStream, bus: &AsyncTcpMessageBus<MemoryStream>, frames: impl IntoIterator<Item = Vec<u8>>) {
+    for frame in frames {
+        stream.push_inbound(frame);
+        bus.read_and_route_message().await.unwrap();
+    }
+}
+
+/// A clone of a subscription still skipping an earlier reply skips what the
+/// original has left to skip, whether or not the earlier end marker was
+/// dispatched before the clone was made, and reads the same own reply.
+#[tokio::test]
+async fn shared_clone_skips_what_its_original_has_left() {
+    for old_end_dispatched in [false, true] {
+        let (stream, bus) = make_bus();
+        let _first = open_orders_subscription(&bus).await;
+        let mut second = open_orders_subscription(&bus).await;
+        let old_reply = open_orders_reply(1);
+        let queued = if old_end_dispatched { old_reply.len() } else { 0 };
+        route_frames(&stream, &bus, old_reply[..queued].to_vec()).await;
+        let mut clone = second.clone();
+        route_frames(&stream, &bus, old_reply.into_iter().skip(queued).chain(open_orders_reply(2))).await;
+
+        for subscriber in [&mut second, &mut clone] {
+            assert_eq!(
+                queued_open_orders(subscriber),
+                [Some(2), None],
+                "old end dispatched: {old_end_dispatched}"
+            );
+        }
+    }
+}
+
+/// A reset ends every receiver of the old session, clones made before or
+/// after it included, with or without replies left to skip; a subscription
+/// made after the reset reads only its own reply.
+#[tokio::test]
+async fn shared_reset_retires_old_receivers() {
+    for skip_pending in [false, true] {
+        let (stream, bus) = make_bus();
+        let first = open_orders_subscription(&bus).await;
+        let mut old = if skip_pending {
+            open_orders_subscription(&bus).await
+        } else {
+            first.clone()
+        };
+        let mut cloned_before_reset = old.clone();
+
+        bus.reset_channels().await;
+        let mut cloned_after_reset = old.clone();
+        let mut fresh = open_orders_subscription(&bus).await;
+        route_frames(&stream, &bus, open_orders_reply(2)).await;
+
+        for old_receiver in [&mut old, &mut cloned_before_reset, &mut cloned_after_reset] {
+            assert!(
+                matches!(old_receiver.try_next_routed(), Some(RoutedItem::Error(Error::ConnectionReset))),
+                "skip pending: {skip_pending}"
+            );
+            assert!(old_receiver.try_next_routed().is_none(), "skip pending: {skip_pending}");
+        }
+        assert_eq!(queued_open_orders(&mut fresh), [Some(2), None], "skip pending: {skip_pending}");
+    }
+}
+
+/// Lag while a subscription still skips an earlier reply ends it: the
+/// dropped frames may hold the end marker that separates the two replies. A
+/// subscription with nothing to skip yields the gap and reads on.
+#[tokio::test]
+async fn shared_lag_before_skipped_end_is_terminal() {
+    let (stream, bus) = make_bus();
+    let capacity = ChannelClass::of_shared(OutgoingMessages::RequestOpenOrders).capacity(bus.channel_capacity);
+    let mut first = open_orders_subscription(&bus).await;
+    let mut second = open_orders_subscription(&bus).await;
+    let mut clone = second.clone();
+    let [_, first_end] = open_orders_reply(1);
+    let [order, second_end] = open_orders_reply(2);
+    // A full channel of the second reply evicts the first reply's end marker
+    // and the second reply's first frame.
+    let second_reply = std::iter::repeat_n(order, capacity).chain([second_end]);
+    route_frames(&stream, &bus, std::iter::once(first_end).chain(second_reply)).await;
+
+    for subscriber in [&mut second, &mut clone] {
+        assert!(matches!(
+            subscriber.try_next_routed(),
+            Some(RoutedItem::Error(Error::Gap(Gap::Lagged { skipped: 2 })))
+        ));
+        assert!(subscriber.try_next_routed().is_none());
+    }
+    assert!(matches!(first.try_next_routed(), Some(RoutedItem::Gap(Gap::Lagged { skipped: 2 }))));
+    // Read in turns: a long `now_or_never` loop runs out of tokio's budget.
+    let mut rest = Vec::new();
+    while let Some(item) = try_next_routed(&mut first).await {
+        match item {
+            RoutedItem::Response(message) => rest.push(message.message_type()),
+            other => panic!("unexpected item {other:?}"),
+        }
+    }
+    assert_eq!(rest.len(), capacity, "the first subscription lost frames after the gap");
+    assert_eq!(rest.last(), Some(&IncomingMessages::OpenOrderEnd));
+}
+
+/// A reset while a shared write is pending ends the existing receivers at
+/// once, refuses the pending subscription when its write returns, and leaves
+/// the next session's subscription its own reply.
+#[tokio::test]
+async fn shared_reset_retires_receivers_during_pending_write() {
+    use futures::FutureExt;
+
+    let (stream, bus) = make_bus();
+    let mut original = open_orders_subscription(&bus).await;
+    let (finish_write, can_finish) = tokio::sync::oneshot::channel();
+    let started = AtomicBool::new(false);
+    let mut pending = std::pin::pin!(bus
+        .shared_channels
+        .subscribe(OutgoingMessages::RequestOpenOrders, None, &started, || async {
+            can_finish.await.unwrap();
+            Ok(())
+        }));
+    assert!(pending.as_mut().now_or_never().is_none());
+
+    let mut reset = std::pin::pin!(bus.reset_channels());
+    assert!(reset.as_mut().now_or_never().is_none());
+    let mut clone = original.clone();
+    for subscriber in [&mut original, &mut clone] {
+        assert!(matches!(subscriber.try_next_routed(), Some(RoutedItem::Error(Error::ConnectionReset))));
+        assert!(subscriber.try_next_routed().is_none());
+    }
+
+    finish_write.send(()).unwrap();
+    assert!(matches!(pending.await, Err(Error::ConnectionReset)));
+    reset.await;
+
+    let mut fresh = open_orders_subscription(&bus).await;
+    route_frames(&stream, &bus, open_orders_reply(2)).await;
+    assert_eq!(queued_open_orders(&mut fresh), [Some(2), None]);
+}
+
+#[derive(Clone, Default)]
+struct StagedFrameWriter {
+    state: Arc<std::sync::Mutex<FrameWriterState>>,
+    wrote: Arc<tokio::sync::Notify>,
+    flushing: Arc<tokio::sync::Notify>,
+    write_pending: Arc<tokio::sync::Notify>,
+    resume: Arc<futures::task::AtomicWaker>,
+}
+
+#[derive(Default)]
+struct FrameWriterState {
+    accepted: Vec<u8>,
+    send_times: Vec<tokio::time::Instant>,
+    remaining: Option<usize>,
+    hold_flush: bool,
+    flushed: usize,
+}
+
+impl tokio::io::AsyncRead for StagedFrameWriter {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        _context: &mut std::task::Context<'_>,
+        _buffer: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Pending
+    }
+}
+
+impl tokio::io::AsyncWrite for StagedFrameWriter {
+    fn poll_write(self: std::pin::Pin<&mut Self>, context: &mut std::task::Context<'_>, bytes: &[u8]) -> std::task::Poll<std::io::Result<usize>> {
+        self.resume.register(context.waker());
+        let mut state = self.state.lock().unwrap();
+        let len = state.remaining.map_or(bytes.len(), |remaining| bytes.len().min(remaining));
+        if len == 0 {
+            self.write_pending.notify_one();
+            return std::task::Poll::Pending;
+        }
+        state.accepted.extend_from_slice(&bytes[..len]);
+        state.send_times.push(tokio::time::Instant::now());
+        if let Some(remaining) = &mut state.remaining {
+            *remaining -= len;
+        }
+        self.wrote.notify_one();
+        std::task::Poll::Ready(Ok(len))
+    }
+
+    fn poll_flush(self: std::pin::Pin<&mut Self>, context: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        self.resume.register(context.waker());
+        let mut state = self.state.lock().unwrap();
+        if state.hold_flush {
+            self.flushing.notify_one();
+            return std::task::Poll::Pending;
+        }
+        state.flushed += 1;
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: std::pin::Pin<&mut Self>, _context: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+async fn staged_writer_bus(writer: &StagedFrameWriter) -> Arc<AsyncTcpMessageBus<AsyncSocket>> {
+    let writer = writer.clone();
+    let connector = Connector::from_stream(move || std::future::ready(Ok(writer.clone())));
+    let socket = AsyncSocket::connect(connector).await.unwrap();
+    let connection = AsyncConnection::stubbed(socket, CLIENT_ID);
+    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+    Arc::new(AsyncTcpMessageBus::new(connection))
+}
+
+#[tokio::test]
+async fn shared_request_dropped_before_write_withdraws_reply() {
+    assert_shared_write_progress(Some(0)).await;
+}
+
+#[tokio::test]
+async fn shared_request_dropped_mid_frame_keeps_reply_until_reset() {
+    assert_shared_write_progress(Some(2)).await;
+}
+
+#[tokio::test]
+async fn shared_request_dropped_during_flush_keeps_reply_until_reset() {
+    assert_shared_write_progress(None).await;
+}
+
+async fn assert_shared_write_progress(limit: Option<usize>) {
+    use futures::FutureExt;
+
+    let writer = StagedFrameWriter::default();
+    {
+        let mut state = writer.state.lock().unwrap();
+        state.remaining = limit;
+        state.hold_flush = true;
+    }
+    let bus = staged_writer_bus(&writer).await;
+    let payload = b"synthetic-open-orders";
+    {
+        let mut request = std::pin::pin!(bus.send_shared_request(OutgoingMessages::RequestOpenOrders, payload.to_vec()));
+        assert!(request.as_mut().now_or_never().is_none());
+    }
+
+    let expected = encode_raw_length(payload);
+    let len = limit.unwrap_or(expected.len());
+    assert_eq!(writer.state.lock().unwrap().accepted, expected[..len]);
+    assert_eq!(bus.shared_channels.unanswered(IncomingMessages::OpenOrderEnd), usize::from(len > 0));
+
+    if len > 0 {
+        assert!(matches!(bus.read_and_route_message().now_or_never(), Some(Err(Error::ConnectionReset))));
+        assert!(matches!(
+            bus.send_shared_request(OutgoingMessages::RequestOpenOrders, payload.to_vec()).await,
+            Err(Error::ConnectionReset)
+        ));
+        bus.reset_channels().await;
+        assert_eq!(bus.shared_channels.unanswered(IncomingMessages::OpenOrderEnd), 0);
+    } else {
+        writer.state.lock().unwrap().remaining = None;
+        writer.state.lock().unwrap().hold_flush = false;
+        let _sub = bus
+            .send_shared_request(OutgoingMessages::RequestOpenOrders, payload.to_vec())
+            .await
+            .unwrap();
+        assert_eq!(writer.state.lock().unwrap().accepted, expected);
+    }
+}
+
+#[tokio::test]
+async fn shared_request_blocked_on_flush_does_not_hold_reset() {
+    use futures::FutureExt;
+
+    let writer = StagedFrameWriter::default();
+    writer.state.lock().unwrap().hold_flush = true;
+    let bus = staged_writer_bus(&writer).await;
+    let request = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, b"pending".to_vec());
+    let mut request = std::pin::pin!(request);
+    assert!(request.as_mut().now_or_never().is_none());
+    assert_eq!(writer.state.lock().unwrap().accepted, encode_raw_length(b"pending"));
+
+    bus.connection_state.set_disconnected();
+    let (result, ()) = tokio::time::timeout(TICK, async { tokio::join!(request, bus.reset_channels()) })
+        .await
+        .unwrap();
+    assert!(matches!(result, Err(Error::ConnectionReset)));
+    assert_eq!(bus.shared_channels.unanswered(IncomingMessages::OpenOrderEnd), 0);
 }
 
 /// TWS has one account-updates slot: a second account would switch the live
@@ -2016,8 +2547,7 @@ async fn reset_channels_notifies_in_flight_subscriptions() {
     assert!(bus.orders.is_empty());
     assert!(bus.executions.is_empty());
 
-    // A shared subscription created after the reset resubscribes at the
-    // channel's current tail: it must not read the stale ConnectionReset.
+    // A shared subscription created after reset has a fresh channel.
     let mut late = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, vec![]).await.unwrap();
     assert!(late.try_next_routed().is_none(), "post-reset shared subscription read a stale reset");
 }
@@ -2659,6 +3189,16 @@ async fn failed_write_leaves_no_registration() {
 
     assert!(mb.send_order_request(OrderId::from(42), b"order-bytes".to_vec()).await.is_err());
     assert!(bus.orders.is_empty(), "a failed write must leave no order registered");
+
+    assert!(mb
+        .send_shared_request(OutgoingMessages::RequestOpenOrders, b"open-orders".to_vec())
+        .await
+        .is_err());
+    assert_eq!(
+        bus.shared_channels.unanswered(IncomingMessages::OpenOrderEnd),
+        0,
+        "a failed write must leave no request awaiting a reply"
+    );
 }
 
 /// The fixture fails the modify's socket write before forwarding bytes.
