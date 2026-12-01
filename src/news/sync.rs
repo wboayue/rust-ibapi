@@ -4,7 +4,7 @@ use super::common::{self, decoders, encoders};
 use super::*;
 use crate::client::blocking::{ClientRequestBuilders, Subscription, SubscriptionBuilderExt};
 use crate::client::sync::Client;
-use crate::common::request_helpers::{self, expect_proto};
+use crate::common::request_helpers::{self, expect_proto, OneShotKind};
 use crate::common::retry::blocking::retry_on_connection_reset;
 use crate::contracts::Contract;
 use crate::contracts::ContractId;
@@ -103,6 +103,9 @@ impl Client {
     /// An article type this version doesn't model comes back as [`ArticleType::Unknown`], with
     /// `article_text` as TWS sent it.
     ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -197,7 +200,7 @@ pub(super) fn historical_news_subscription(request: &HistoricalNewsBuilder<'_, C
 /// The page behind [`HistoricalNewsBuilder::page`].
 pub(super) fn historical_news_page(request: &HistoricalNewsBuilder<'_, Client>) -> Result<HistoricalNewsPage, Error> {
     let client = request.client;
-    let deadline = request_helpers::blocking::one_shot_deadline(client);
+    let deadline = request_helpers::blocking::one_shot_deadline(client, OneShotKind::Download);
     retry_on_connection_reset(client, deadline, || {
         request_helpers::blocking::check_deadline(deadline)?;
         let builder = client.request();

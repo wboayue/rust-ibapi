@@ -55,25 +55,56 @@ Contract details and option chains. Format: [README](README.md).
 - So TWS normalizes tag 4 to the last trading day: a contract sent as a month comes back as a
   date, and the open-order echo carries no time or zone. `Expiry` therefore doesn't promise the
   variant round-trips.
-- **Not probed:** positions and portfolio (the account held no FUT/OPT), executions (need a
-  fill), and live TWS.
+- **Positions and executions** (*live 2026-12-01 10:00-10:15 ET RTH, paper Gateway, server
+  226*): tag 4 is the date alone there too. Positions: ES and NQ (flat) `20261218`, SPY OPT
+  `20261204`. Executions: 18 ES/NQ fills `20261218`, one SPY OPT fill `20261204`.
+- **Not probed:** portfolio (`account_updates`), and live TWS.
+
+### `settlementMethod` values
+
+*Live 2026-12-01 10:12 ET RTH, paper Gateway, server 226; #1045.*
+
+- `contract_details`: `"Cash"` for ES and VIX futures and an SPX option; `"Physical Delivery"`
+  for GC and ZN futures, an SPY option and ES futures options; `""` for AAPL stock.
+- C#'s comment and the proto's ("Physical" and "Cash") are wrong about the physical value.
+- **Not probed:** bonds, forex, CFDs, and non-US products.
+
+### Fund fields 42 and 43 are omitted
+
+*Live 2026-12-01 10:11 ET RTH, paper Gateway, server 226; #1071.*
+
+- `contract_details` for four US mutual funds on FUNDSERV (VFIAX, FXAIX, PIMIX, AGTHX) and two
+  stocks (AAPL, SPY): no frame carried `fundDistributionPolicyIndicator` (42) or
+  `fundAssetType` (43); `protoc --decode_raw` of each frame. No literal `"None"`, which C#
+  would show (`values[0]`).
+- The other fund fields were present (name, family, loads, fees, minimums, blue-sky lists);
+  `fundType` was `"Bond"` for PIMIX and empty for the rest.
+- **Not probed:** non-US funds (UCITS) and ETFs, where 42 and 43 may be set.
 
 ### Bond contract details on a paper account
 
-*Live 2026-11-14 weekend, paper Gateway, server 226; #1214.*
+*Live 2026-11-25 19:16 UTC (US RTH), paper TWS, server 223; raw capture of `ContractData`. First
+seen 2026-11-14 on paper Gateway, server 226; #1214.*
 
-- `Contract::bond_cusip("912810TW8")` (UST 4¾ 11/15/43) → one contract (conid 667573987) with
-  tag 4, symbol, currency, exchange, `maturity` and `coupon` all empty. Only `contract_month`
-  `204311`, `desc_append` `T 4 3/4 11/15/43`, the CUSIP/ISIN, trading class `US-T` and
-  `time_zone_id` `US/Eastern` were filled. It looks permission-stripped.
+- `Contract::bond_cusip("912810TM0")` (UST 4 11/15/42) returns one contract (conid 598796519). Its
+  contract message carries only the conid, `BOND`, strike 0, exchange `SMART`, local symbol
+  `IBCID598796519` and trading class `US-T`. The details carry `minTick` 0.00001, order types,
+  `validExchanges` `SMART`, `priceMagnifier` 1, `contractMonth` `204211`, time zone `US/Eastern`,
+  trading and liquid hours, the CUSIP and ISIN in `secIdList`, `aggGroup` 7, `cusip` and
+  `descAppend` `T 4 11/15/42`.
+- TWS sends no symbol, currency, tag 4, coupon, maturity or issue date, so these fields are empty
+  because TWS leaves them out, not because the decoder drops them. `912810TW8` (UST 4 3/4
+  11/15/43) on 2026-11-14 had the same gaps. It looks permission-stripped.
 - Re-querying by conid resolves. With conid 0 the query draws 200, even with the fields as
-  returned.
-- `UKT`/GBP bonds → 190 contracts, all with tag 4 empty.
+  returned. A `SecurityType::Bond` query by CUSIP without exchange and currency also draws 200;
+  `bond_cusip` sets `SMART` and `USD`.
+- `UKT`/GBP bonds: 190 contracts, all with tag 4 empty.
 - So the zoned bond form (`"20430504 16:00 Europe/London"`, from C#'s `isBond` split) was not
   seen here, and whether a bond sent back with the date alone resolves is unanswered. The
   decoder leaves a bond's tag 4 as sent (`Expiry::Unknown` when zoned), as C# does, so nothing
   depends on the answer.
-- **Not probed:** an account with bond permissions.
+- **Not probed:** an account with bond permissions; the text protocol (the handshake requires
+  server 213, where contract details are protobuf only).
 
 ### `tradingHours` and `liquidHours` sessions
 
@@ -123,7 +154,7 @@ STK LSE, VOD OPT ICEEU Dec 2026 100 C, Z FUT 202612):
 | Option computation `optPrice` | currency | `0.07875` | `0.0525` |
 | Option computation `undPrice` | currency | `4.4875` | `1.0293` |
 | `calculateOptionPrice` underlying price | currency | `4.49` gives `0.0767`; `449` treats the option as deep in the money | not tried |
-| `minTick` | currency (ZC's quarter-cent tick is `0.0025`) | `0.0025` / `0.00125` | `0.000001` / `0.0025` |
+| `minTick` | currency for ZC (its quarter-cent tick is `0.0025`); for the VOD stock, pounds, inferred from its rule being in pounds (2026-12-01 run below) | `0.0025` / `0.00125` | `0.000001` / `0.0025` |
 
 - Price × multiplier / magnifier gives the notional value: ZC `449` × `5000` / `100` =
   $22,450. Z on ICEEU quotes index points (`10524`) with magnifier `100` and multiplier `1000`,
@@ -133,9 +164,169 @@ STK LSE, VOD OPT ICEEU Dec 2026 100 C, Z FUT 202612):
   returned bars. A delayed market-data request accepted it with strike `4.5`.
 - IB's documentation says the magnifier is not used for futures-option strikes from TWS 972.
   That holds only for the strike in contract details.
-- **Not probed:** orders and executions (no orders placed), HKD and JPY products with a
-  magnifier above 1 (none found), real-time market data (no CME or LSE subscription; values
-  are delayed-frozen).
+- **Not probed:** orders and executions for products other than VOD on LSE (see below), HKD and
+  JPY products with a magnifier above 1 (none found), real-time market data (no CME or LSE
+  subscription; values are delayed-frozen).
+
+*Live 2026-11-30 12:44 UTC (Monday; LSE open), paper TWS, server 223; VOD on LSE in GBP
+(conid 140148322): contract details, market rules, a delayed quote, a resting BUY 1 LMT 52.4, then
+BUY 1 and SELL 1 at market.*
+
+- `priceMagnifier` 100, `minTick` `1e-06`, market rules 1918 (six exchanges) and 3060, time zone
+  `GB-Eire`. Rule 1918 bands run from `0` (`1e-06`) through `50` (`0.02`), `100` (`0.05`), `200`
+  (`0.1`) and `500` (`0.2`).
+- Delayed quote: bid 104.8, ask 104.9, last 105.175. The limit 52.4 was accepted and echoed as
+  52.4 (`PreSubmitted`).
+- BUY 1 at market: `Bought 1 @ 105.2` on `LSE`, status `Filled` with average price 105.2. The
+  SELL filled `Sold 1 @ 105.15`, average 105.15, `Execution.time` `20261130 12:45:00 GB-Eire`.
+- So order limit prices, execution prices and average fill prices were in the same units as the
+  quote, about 105: the wire applied no magnifier, and these are the units the table above calls
+  sub-unit. `minTick` is the smallest increment of the rule's table, not the tick at the current
+  price.
+- The unit of the rule's edges and increments is pounds; the 2026-12-01 run below settles it.
+  This run could not: at about 105 both readings give 0.05 pence.
+- **Not probed:** an LSE order with a price off the rule's grid (the 14:06 run below sent one); other
+  LSE stocks.
+
+*Live 2026-11-30 14:06-14:08 UTC (Monday; LSE open, US stocks pre-market), paper TWS, server 223; two
+overlapping runs with raw captures: contract details, market rules, and delayed quotes for five LSE
+instruments, VOD limit orders, and CSPX and VUSA market round trips.*
+
+| Instrument    | Currency | `priceMagnifier` | Rule at the quote (band and increment in the currency) | Bid, ask |
+| ------------- | -------- | ---------------- | -------------------- | ---------------- |
+| VOD (LSE)     | GBP      | 100              | 1918, band 1: 0.0005 | 104.80, 104.90   |
+| ISF (LSEETF)  | GBP      | 100              | 1919, band 10: 0.002 | 1047.6, 1048.2   |
+| VUSA (LSEETF) | GBP      | 1                | 753, band 0: 0.0025  | 106.485, 106.505 |
+| CSPX (LSEETF) | USD      | 1                | 983, band 25: 0.01   | 790.86, 790.97   |
+| IWDA (LSEETF) | USD      | 1                | 983, band 25: 0.01   | 139.74, 139.77   |
+
+- **Unit**: for a GBP stock with `priceMagnifier` 100 (VOD, ISF), quotes, limit prices, and fill
+  prices were in pence. With magnifier 1, prices were in the contract currency: VUSA in pounds,
+  CSPX and IWDA in dollars. This run read the rule's edges and increments as pence too; the
+  [2026-12-01 run below](#price-magnifier-units) shows they are in pounds. Below 1000 pence the
+  two readings of rule 1918 give the same grid, so VOD could not tell them apart.
+- **Grid**: VOD bid 104.8 and ask 104.9 are multiples of 0.05 (rule 1918: band 1 GBP, 0.0005 GBP).
+  ISF bid 1047.6 and ask 1048.2 are multiples of 0.2 (rule 1919: band 10 GBP, 0.002 GBP), as the
+  pounds reading gives; the pence reading (band 500: 0.1) allows them too. No ISF order was sent. `minTick` is the smallest increment of the rule: `1e-06`
+  for VOD and ISF, `0.0025` for VUSA, `0.0005` for CSPX and IWDA.
+- **Cross-check**: the VOD ADR (NASDAQ, USD) quoted 13.62 / 13.65 and GBP.USD 1.30311. At an assumed
+  10 ordinary shares per ADR, the ADR mid 13.635 USD is 104.6 pence per share. The LSE quote read
+  104.8 / 104.9. Pounds would read 1.05.
+- **Limit prices**: VOD BUY 1 LMT 1.05 drew `PreSubmitted` with limit 1.05 (+310 ms),
+  `PendingCancel` twice (+389 and +472 ms), `Cancelled` (+479 ms), and 202 "Order Canceled -
+  reason:Order limit price is too far from market (probably because of currency units misuse)". TWS
+  read 1.05 as 1.05 pence and cancelled the order itself. BUY 1 LMT 52.4 drew `PreSubmitted` with
+  52.4 echoed and stayed listed `PreSubmitted` at 4 s; the caller's cancel drew `Cancelled` and 202
+  with an empty reason. BUY 1 LMT 52.43 drew 110 "The price does not conform to the minimum price
+  variation for this contract." 2.3 ms after the place, with no other frame, and the cancel drew
+  10147. 52.43 is off the 0.02 pence grid, which both readings give at 52 pence (band 0.5 GBP:
+  0.0002 GBP, or band 50: 0.02).
+- **Fills**: CSPX BUY 1 at market filled at 790.91 and SELL 1 at 790.68 (USD). VUSA filled at 106.57
+  and 106.55 (GBP). `Execution.time` for the CSPX fills read `20261130 15:07:57 MET`. VOD,
+  CSPX, and VUSA positions were 0 before and after.
+- **Not probed:** an order on ISF or IWDA; a GBP common stock with magnifier 1; HKD and JPY products
+  with a magnifier above 1 (none found).
+
+*Live 2026-12-01 06:38-06:39 UTC (Tuesday; LSE closed), paper IB Gateway, server 226; DGE on LSE
+in GBP (conid 3310674, `priceMagnifier` 100, rule 1918 on LSE), BUY 1 limit orders, each canceled after its reply.*
+
+| Limit (pence) | Pounds reading: band, grid | Pence reading: band, grid | Reply |
+| ------------- | -------------------------- | ------------------------- | ----- |
+| 1800.0        | 10: 0.005, 0.5p            | 500: 0.2, 0.2p            | accepted |
+| 1800.2        | off                        | on                        | 110 |
+| 1800.5        | on                         | off                       | accepted |
+| 1800.3        | off                        | off                       | 110 |
+| 1999.5        | 10: 0.005, 0.5p, on        | off                       | accepted |
+| 2000.4        | 20: 0.01, 1p, off          | on                        | 110 |
+| 2000.5        | off                        | off                       | 110 |
+| 2001.0        | on                         | on                        | accepted |
+
+- TWS enforces rule 1918 read in pounds: multiply each band's edge and increment by
+  `priceMagnifier` to get the pence grid. The grid steps from 0.5 to 1 pence at 2000 pence, the 20
+  GBP edge; the pence reading has no edge there and would have accepted 1800.2 and 2000.4.
+- That explains the Diageo ticks recorded in #1342, every one on a 0.5 pence grid at about 1930
+  pence. Rule 1918's bands (GBP) are `0: 0.000001, 0.001: 0.000001, 0.002: 0.000001, 0.005:
+  0.000002, 0.01: 0.000005, 0.02: 0.00001, 0.05: 0.00002, 0.1: 0.00005, 0.2: 0.0001, 0.5: 0.0002,
+  1: 0.0005, 2: 0.001, 5: 0.002, 10: 0.005, 20: 0.01, 50: 0.02, 100: 0.05, 200: 0.1, 500: 0.2`.
+  From 0.005 to 5 GBP each band is a band of the 0.5 to 500 range scaled by 1/100, so both
+  readings give the same pence grid below 1000 pence (5 GBP: 0.002 GBP and 500 pence: 0.2 pence
+  are both 0.2 pence). From 1000 pence (10 GBP: 0.005) they differ.
+- An accepted order went `PreSubmitted`, then `Submitted`; a refused one drew 110 alone, within
+  100 ms. 1999.5 and 2001 also drew 2161, saying IB will cap the limit at 1965.00; the open order
+  still echoed the limit as sent (1999.5, 2001), so the grid check ran on the caller's price.
+- **Not probed:** other LSE rules above 1000 pence by order (1919 on ISF and SHEL: next entry); a
+  SELL; LSE open.
+
+*Live 2026-12-01 08:10-08:20 UTC (Tuesday; LSE, CBOT, JSE, and TASE open), paper TWS, server 223;
+BUY 1 DAY limit orders, 2.5 to 10 percent below the lowest recent price, each accepted order
+canceled after its reply (`Cancelled` and 202). Extends the DGE run above to more rules and
+venues, and to SMART; #1417, #1418.*
+
+The two readings of a rule row: **currency** (band from `price / priceMagnifier`, tick is the
+increment times `priceMagnifier`) and **wire unit** (band from the price as sent, tick as listed).
+Rows as returned, in the contract currency:
+
+| Rule | Contracts | Bands (low edge: increment) |
+| ---- | --------- | --------------------------- |
+| 1919 | SHEL, AZN, ISF | `0: 0.000001, 0.001: 0.000001, 0.002: 0.000001, 0.005: 0.000001, 0.01: 0.000002, 0.02: 0.000005, 0.05: 0.00001, 0.1: 0.00002, 0.2: 0.00005, 0.5: 0.0001, 1: 0.0002, 2: 0.0005, 5: 0.001, 10: 0.002, 20: 0.005, 50: 0.01, 100: 0.02, 200: 0.05, 500: 0.1` |
+| 753 | VUSA (magnifier 1) | `0: 0.0025` |
+| 151 | ZC | `0: 0.0025` |
+| 205 | ZL | `0: 0.0001` |
+| 182 | NPN (JSE) | `0: 0.01` |
+| 1266 | TEVA (TASE) | `0: 0.001, 10: 0.01, 100: 0.1, 1000: 1` |
+
+Limit prices sent (magnifier 100 unless noted; stocks on the listing exchange and on SMART, with
+the same answer on both routes):
+
+| Contract (rule) | Accepted | Refused with 110 |
+| --------------- | -------- | ---------------- |
+| VOD (1918) | 98, 99.98, 100, 100.05, 100.1 | 97.19, 97.23, 99.97, 100.02, 100.04 |
+| DGE (1918) | 1723.5, 1724 | 1723.6, 1723.7 |
+| SHEL (1919) | 3312 | 3312.05, 3312.1 |
+| AZN (1919) | 12560 | 12558.65, 12559 |
+| ISF on LSEETF (1919) | 1001 | 1000.75, 1000.9 |
+| VUSA on LSEETF (753, magnifier 1) | 96 | 95.89625 |
+| ZC March 2027 on CBOT (151) | 410 | 409.95125, 410.1 |
+| ZL January 2027 on CBOT (205) | 53 | 52.83005, 52.831 |
+| TEVA on TASE (1266) | 11690 | 11682, 11682.5 |
+| NPN on JSE (182) | none | 57513.6, 57513.605 |
+
+- **Reading**: of 69 orders that drew an accepted or 110 answer, the currency reading was right
+  for 69 and the wire-unit reading for 53. The 16 misses are 14 refusals of a price on the
+  wire-unit grid (DGE 1723.6, SHEL 3312.1, AZN 12559, and ISF 1000.9 on each route; ZC 395.6 and
+  410.1; ZL 52.515 and 52.831; TEVA 11682; NPN 57513.6) and 2 acceptances off it (DGE 1723.5 on
+  LSE and on SMART). This confirms the LSE result of the Gateway run above on TWS, and extends it
+  to rules 1919, 151, 205, and 1266, and to SMART. Rule 753 has magnifier 1, so the readings
+  coincide there.
+- **VOD at 100 pence**: rule 1918 in pounds gives a 0.02 pence tick below 100 pence and 0.05
+  pence from 100 pence. 99.98 was accepted and 99.97 refused; 100.02 and 100.04 were refused and
+  100.05 and 100.1 accepted.
+- **Futures**: rows are in dollars and the wire price is in cents. ZC accepted 410 and refused
+  410.1 (tick 0.25 cents); ZL accepted 53 and refused 52.831 (tick 0.01 cents).
+- **TASE**: rows are in shekels and the wire price is in agorot. 11690 (116.9 shekels, band 100:
+  0.1 shekel) was accepted; 11682, on the wire-unit grid (band 1000: 1), was refused.
+- **JSE**: both off-grid prices drew 110. The on-grid price 57514 drew 460 "No trading
+  permissions.", so no JSE order was accepted. TWS checked the price grid before permissions.
+  The JSE result rests on refusals alone.
+- **Reply**: each of the 41 refusals logged only the 110, 2 to 200 ms after the place was sent. An
+  accepted order drew `PreSubmitted` on LSE and LSEETF, `PreSubmitted` and in some runs
+  `Submitted` on SMART, and `Submitted` on the CBOT second months. No 202 "too far from market"
+  came.
+- **Front-month futures**: ZC and ZL for December 2026 refused off-grid prices with 110 (ZC
+  395.55125 and 395.6; ZL 52.515 and 52.51505) and refused the on-grid 396 and 53 with 201 "This
+  order does not comply with our order handling rules for derivatives subject to IBKR
+  near-expiration ...". The orders appeared in `completed_orders` as `Cancelled` with a "Rejected
+  by System" status text.
+- **Traded prices are finer than the order grid**: 5-minute `TRADES` bars of VOD carried
+  prices on a 0.02 pence grid (104.64, 104.94) while the quote sat on 0.05 (bid 104.75, ask
+  104.85), and 100.02 and 100.04 are on the bar grid. DGE bars had a 0.2 pence grid at about 1930
+  pence against a 0.5 pence order grid (1723.6 is on the bar grid and was refused). A rule cannot
+  be read back from bar prices. Why prints are finer than the order grid was not probed.
+- **`minTick`**: `1e-06` for VOD, DGE, SHEL, AZN, and ISF on both routes, equal to the first
+  increment as returned, as in #1418. SMART resolved the same rule as the listing exchange
+  (1918 or 1919) for each stock.
+- **Not probed:** a SELL; rules 3060 and 3061 (EUIBSI) by order; an accepted JSE order; an
+  accepted order on the front-month futures; TASE bands other than 100.
 
 ### Option chain `exchange` is a futures-options filter
 
@@ -221,16 +412,55 @@ STK LSE, VOD OPT ICEEU Dec 2026 100 C, Z FUT 202612):
 
 ### Market rule ids align with valid exchanges
 
-*Live 2026-11-10 RTH, paper Gateway, server 226; #1198.*
+*Live 2026-11-25 19:13-19:16 UTC (US RTH; TSE, SEHK and LSE closed), paper TWS, server 223;
+`contract_details`, `market_rule` and orders. First seen 2026-11-10 on paper Gateway, server
+226; #1198. Re-probed 2026-12-01 (US closed), paper Gateway, server 226; #1418.*
 
 - `contract_details` for STK (AAPL SMART and any exchange, SAP@IBIS, 7203@TSEJ), FUT (ES,
-  GC), OPT (SPY 20261120), FOP (ES 202612), CASH, CRYPTO, IND, CFD, CMDTY and FUND: 5,834
-  rows, 16,598 `marketRuleIds` tokens. Every token is a plain integer: no whitespace, no
-  empty entries.
-- In every row the id count equals the `validExchanges` count: id *i* is the rule for
-  exchange *i*, as IB's `ContractDetails` doc says. Usually all ids are equal (AAPL: 4563
-  ×27); some contracts mix them (SAP@IBIS: 1874, 1943, 3055; 7203@TSEJ: 3407, 1460).
-- **Not probed:** bonds, warrants, structured products; contracts with no market rule.
+  GC), OPT (SPY 20261120), FOP (ES 202612), CASH, CRYPTO, IND, CFD, CMDTY and FUND on
+  2026-11-10: 5,834 rows, 16,598 `marketRuleIds` tokens. Every token is a plain integer: no
+  whitespace, no empty entries.
+- In every row the id count equals the `validExchanges` count: id *i* is the rule for exchange
+  *i*, as IB's `ContractDetails` doc says. The 2026-11-25 run matched in all 1,084 rows of the
+  contracts below. Usually all ids are equal (AAPL: 4563 ×27); some contracts mix them (SAP@IBIS:
+  1874, 1943, 3055; 7203: 3407 on SMART and JPNNEXT, 1460 on TSEJ; LSE stocks: 1918, with 3060 on
+  EUIBSI).
+- TWS checks an order's price against the rule of the exchange the order is sent to, and SMART
+  has its own rule. 7203 BUY 100 LMT 2000.1 on SMART was accepted (`PreSubmitted`, with a 399
+  "will not be placed at the exchange until 2026-11-26 09:00:00 Japan"); the same order on TSEJ
+  drew 110 "The price does not conform to the minimum price variation for this contract." Rule
+  3407 has a 0.1 increment below 10,000 JPY; rule 1460 has 0.5 above 1,000.
+- `minTick` equals the increment of the first band of the contract's rules in every row: AAPL
+  0.01, CTXR 0.0001, 7203 0.1, DGE and VOD 0.000001 (pounds), 700 and 5 0.001, ES 0.25, ZC 0.0025, CL
+  0.01, NG 0.001, GC 0.1, and 718 ES options 0.05. It is not the increment at the contract's
+  price.
+- When a contract's rules have different first bands, `minTick` is the first band of the rule
+  for the row's `contract.exchange`, the exchange the request named. Live 2026-12-01
+  02:15 ET (US closed), paper IB Gateway, server 226, the same conid queried on each exchange:
+
+  | Contract | Rules (first band) | Query exchange: `minTick` |
+  | --- | --- | --- |
+  | SNDL 2026-12-18 2 C (conid 935148169) | 32 (0.01) on SMART, NASDAQOM, NASDAQBX, IBUSOPT; 110 (0.05) on the other 18 | SMART, NASDAQOM, NASDAQBX: 0.01; CBOE, AMEX, ISE: 0.05 |
+  | WOLF stock (conid 817815740) | 557 (0.0001) on 26 venues including SMART; 26 (0.01) on TXSE | SMART, NASDAQ, ARCA: 0.0001; TXSE: 0.01 |
+
+  - Not the majority venue's rule: SNDL with SMART reports 0.01 though 18 of its 22 venues use
+    rule 110. A scan of about 50 contracts found differing first bands only on low-priced US
+    stocks (WOLF: TXSE) and on low-priced option classes (SNDL, BKKT, OCGN, CTXR, ACB: rule 110),
+    and in each SMART carried the finer rule. Stocks elsewhere, CFDs, crypto, forex and liquid
+    option classes had equal first bands (DGE, VOD, SHEL: 0.000001; SAP, BMW: 0.0001; 7203: 0.1
+    in both 1460 and 3407).
+
+| Rule                | Contracts                             | Bands (low edge: increment)              |
+| ------------------- | ------------------------------------- | ---------------------------------------- |
+| 4563                | AAPL                                  | 0: 0.01                                  |
+| 557                 | CTXR (US stock below 1 USD)           | 0: 0.0001, 1: 0.01                       |
+| 67, 151, 32, 98, 65 | ES, ZC, CL, NG, GC futures            | one band: 0.25, 0.0025, 0.01, 0.001, 0.1 |
+| 235                 | ES options (FOP, 718 rows for 202612) | 0: 0.05, 5: 0.1, 20: 0.25, 100: 0.5      |
+
+- **Not probed:** bonds, warrants, structured products; contracts with no market rule; an order
+  on JPNNEXT; a contract whose SMART rule is coarser than another venue's (none found); futures
+  and futures options listed on more than one exchange; `minTick` on rows from a request with an
+  empty exchange.
 
 ### Event-contract, `minAlgoSize` and precision fields
 
@@ -252,3 +482,169 @@ STK LSE, VOD OPT ICEEU Dec 2026 100 C, Z FUT 202612):
 - **Not probed:** equity and index options, bonds, funds, non-US stocks; a contract with a non-zero
   `minAlgoSize`; what the AAPL step governs (sub-penny prices and fractional shares are both
   smaller than its `minTick` 0.01 and `minSize` 0.0001).
+
+### Index exchanges that resolve
+
+*Live 2026-11-15 Sun 08:07 and 08:15 ET (off-hours), 2026-11-16 Mon 18:04 ET (off-hours) and
+2026-11-29 Sun 09:11-09:21 ET (weekend), paper Gateway, server 226; IND requests.*
+
+- Resolve, one row each: SPX/CBOE, DAX/EUREX (EUR), NDX/NASDAQ, RUT/RUSSELL, VIX/CBOE,
+  DJX/CBOE, INDU/CME, Z/ICEEU (GBP), ESTX50/EUREX (EUR). Currency USD unless shown.
+- Draw 200 "No security definition has been found for the request": NDX/CBOE, DJI/CBOE,
+  RUT/CBOE, FTSE/LSE (GBP), VIX/SMART (USD), DJI/CME, FTSE/ICEEU (GBP), and NDX, RUT, VIX, DJI,
+  FTSE with exchange and currency both empty.
+- With the exchange set and the currency empty, SPX/CBOE, VIX/CBOE, NDX/NASDAQ, DAX/EUREX,
+  ESTX50/EUREX and N225/OSE.JPN each resolved to one row in the index's own currency (USD, EUR,
+  JPY). DAX/EUREX with USD drew 200.
+- SPX also resolved with exchange and currency both empty; the five symbols above did not.
+- 2026-11-29, the same six pairs, currency empty against the index's own currency:
+  `contract_details` repeated the result above; `historical_data` (5 D of 1-hour TRADES bars,
+  regular hours) returned the same bar counts, first bars and last closes; `historical_ticks`
+  (10 TRADES ticks ending now) the same first tick; `market_data` with `DelayedFrozen` returned
+  delayed ticks for both forms; `head_timestamp` (TRADES, regular hours) the same timestamp,
+  except N225 once (empty 2005-06-30 00:00 UTC, own 2005-06-29 23:00 UTC; four later requests,
+  two of each form, all gave 23:00). SPX with EUR and DAX with USD drew 200 on each of these
+  requests and on `realtime_bars`.
+- `market_data` also drew 354 ("Requested market data is not subscribed ...") on some repeat
+  subscriptions to the same index, with either form. Sent empty then own, the own form drew 354
+  for all six; sent own, empty, own, empty, each index drew 354 once, four times on the empty
+  form and twice on the own form, never on the first subscription. The 354 most likely follows
+  the repeat, not the currency.
+- `realtime_bars` (TRADES) returned no bars for either form: 420 (`Invalid Real-time Query:No
+  market data permissions for <exchange> IND`) on the first request for each index in a run,
+  then 354 (420 once, DAX with EUR), with either form. Since the wrong currency drew 200
+  instead, the empty-currency contract most likely got past contract resolution there.
+- Before 6.0, `Contract::index` filled in SPX/CBOE, NDX/CBOE, DJI/CBOE, RUT/CBOE, DAX/EUREX,
+  FTSE/LSE and SMART for any other symbol: of the probed outputs, only SPX and DAX resolved.
+  `Contract::index` now requires the exchange and leaves the currency unset.
+- **Not probed:** real-time bars and live (non-delayed) market data with a data permission
+  (the paper account has none for these indices); `WhatToShow` values other than TRADES;
+  extended hours; a run during market hours; a wrong currency for indices other than SPX and
+  DAX; IND on SMART for symbols other than VIX; indices outside this list.
+
+### Local symbols of HKFE, OSE and KSE options
+
+*Live 2026-11-24 21:47-21:51 UTC (HKFE, OSE and KSE closed) and 2026-11-25 06:21 UTC (SEHK
+options), paper TWS, server 223; contract details of every listed contract.*
+
+| Query                   | Rows  | `localSymbol`                                            | `tradingClass` |
+| ----------------------- | ----- | -------------------------------------------------------- | -------------- |
+| OPT HSI HKFE            | 2,572 | `HSI25600L6`, `HSI25600X6`, `HSI19200L6W04`              | `HSI`          |
+| OPT MHI HKFE            | 866   | `MHI12800L6`, `MHI12800X6`                               | `MHI`          |
+| FOP HSI HKFE            | 1,942 | `PHS25600L6`, `PHS25600X6`                               | `PHS`          |
+| OPT N225 OSE.JPN 202612 | 706   | `131126218` (16250 P), `141127718` (17750 C)             | `225`          |
+| OPT K200 KSE 202612     | 1,134 | `K200270L6.KS`, `K200992L6.KS` (992.5 C), `K200220X6.KS` | `01`           |
+| OPT 700 SEHK 202612 C   | 139   | `TCH DEC26 640 C`                                        | `TCH`          |
+
+- HKFE and KSE: the trading class on HKFE or the symbol on KSE (`K200`; its trading class is
+  `01`), strike, one letter for month and right, last digit of the expiry year, then `.KS` on KSE.
+  Calls take `A` (January) to `L` (December), puts `M` to `X`. All 5,380 HKFE rows matched the contract's own strike, right and expiry month and year.
+  KSE drops a strike's decimals: `K200992L6.KS` is the 992.5 call.
+- The year is one digit: `HSI19200L6` expires in 2026 and `HSI19200L0` in 2030, so the symbol
+  alone does not give the decade.
+- The one HSI weekly series listed, expiring 2026-12-04, carried `W04` after the year
+  (`HSI19200L6W04`). Whether the digits are the expiry day or a week number is not settled by a
+  single series.
+- FOP HSI (class `PHS`) is an option on the HSI future: `underSymbol` `HSIZ6`, expiring
+  2026-12-18, where OPT HSI (class `HSI`) is on the index and expires 2026-12-30. FOP MHI and OPT
+  700 on HKFE drew 200.
+- OSE.JPN local symbols are 9-digit exchange codes. Seen: the second digit is `3` or `8` for
+  puts and `4` or `9` for calls; the last two are `18` (also on the N225 future, `161120018`;
+  the N225 mini future ends in `19`). The middle digits change with the strike range. Read the
+  strike, right and expiry from the contract fields; the code does not spell them.
+- SEHK stock options list under the stock's symbol on `SEHK` (OPT 700 on HKFE drew 200), with a
+  short class (`TCH` for 700), a spelled-out local symbol `TCH DEC26 640 C` and multiplier 100.
+- **Not probed:** KSE weekly options, OSE weekly options and other OSE products.
+
+### Board lots: `min_size` and `size_increment`
+
+*Live 2026-11-24 21:47-22:23 UTC (TSE, SEHK and LSE closed), paper TWS, server 223.*
+
+| Contract                                                | `minSize` | `sizeIncrement` | `suggestedSizeIncrement` |
+| ------------------------------------------------------- | --------- | --------------- | ------------------------ |
+| 7203 TSEJ (Toyota)                                      | 100       | 100             | 100                      |
+| 700 SEHK (Tencent)                                      | 100       | 100             | 100                      |
+| 5 SEHK (HSBC)                                           | 400       | 400             | 400                      |
+| VOD LSE                                                 | 0.0001    | 0.0001          | 1                        |
+| HSI, N225, N225M, K200 futures; HSI, K200, N225 options | 1         | 1               | 1                        |
+
+- The board lot is `minSize`, and `sizeIncrement` equals it on TSE and SEHK. It differs per
+  stock on SEHK (100 for 700, 400 for 5).
+- An order below it is rejected before TWS creates it: 700 BUY 50, 7203 BUY 50 and 5 BUY 100 drew
+  388 "Order size 50 is smaller than the minimum required size of 100." (400 for 5).
+- A size above the lot but not a multiple of it is discarded with 461: 700 BUY 150 and 7203
+  (SMART) BUY 150 drew "Order size 150 is not correct; it should be a multiple of 100".
+- **Not probed:** SEHK and TSE odd-lot order types; a modify to an odd size.
+
+### Tick-size bands of TSE, SEHK and LSE stocks
+
+*Live 2026-11-24 21:47 and 22:03-22:10 UTC (all three closed), paper TWS, server 223;
+`market_rule`, orders and what-if orders. LSE units and bars: 2026-11-25 19:16 UTC (LSE closed),
+historical ticks and bars.*
+
+| Contract (exchanges)                                           | Rule             | Bands (low edge: increment)                                                 |
+| -------------------------------------------------------------- | ---------------- | --------------------------------------------------------------------------- |
+| 7203 (TSEJ)                                                    | 1460             | 0: 0.1, 1,000: 0.5, 3,000: 1, 10,000: 5, 30,000: 10, ... 30,000,000: 10,000 |
+| 7203 (SMART, JPNNEXT)                                          | 3407             | 0: 0.1, 10,000: 0.5, 30,000: 1, 100,000: 5, 300,000: 10, 1,000,000: 100     |
+| 700, 5 (SEHK)                                                  | 1910, 1852       | 0: 0.001, 0.25: 0.005, 10: 0.01, 20: 0.02, 50: 0.05, 100: 0.1, ... 5,000: 5 |
+| VOD (LSE and 5 others; EUIBSI 3060)                            | 1918             | in GBP, not pence: 0: 0.000001, ... 1: 0.0005, 2: 0.001, ... 500: 0.2       |
+| HSI future and options; N225 future; N225M future; K200 future | 68, 197, 380, 11 | one band: 1, 10, 5, 0.05                                                    |
+
+- `minTick` is the first band's increment (7203: 0.1, SEHK: 0.001); see
+  [market rule ids](#market-rule-ids-align-with-valid-exchanges). One stock can carry different
+  rules per venue: 7203's TSEJ rule moves to 0.5 at 1,000 JPY, its SMART rule at 10,000.
+- Off-tick prices drew 110 "The price does not conform to the minimum price variation": 700 LMT
+  320.01 (HKD band 0.2 above 200), 7203 TSEJ LMT 2000.1 (band 0.5 above 1,000).
+- LSE stocks are quoted and ordered in pence (`priceMagnifier` 100, currency `GBP`; IB sends no
+  `GBX`), while their rule's bands are in pounds; scale them as
+  [price magnifier units](#price-magnifier-units) says (settled by DGE orders on 2026-12-01).
+- Diageo (DGE, rule 1918) prices first showed it. On 2026-11-25 (LSE closed, historical data),
+  9,066 historical bid/ask ticks on LSE, from nine 1,000-tick windows over the session, quoted 18,132 prices in [1921, 1946.5] pence. Every one sits
+  on a 0.5 pence grid, which is rule 1918 read in pounds (GBP 19.21 is in the 10: 0.005 band).
+  Read in pence, the rule gives 0.2 pence (the 500: 0.2 band), and 9,453 half-pence prices such as
+  1921.5 are off that grid.
+- VOD cannot tell the readings apart: at about 100 pence both give 0.05 pence (bands 1: 0.0005 and
+  100: 0.05). A what-if VOD BUY 100 LMT 100 cost commission 3.5 (stamp duty on GBP 100 plus the
+  GBP 3 minimum); LMT 1.0 cost 3.005 (GBP 1). LMT 100.05 was accepted and LMT 100.01 and 100.001
+  drew 110.
+- Historical bars are not book prices: half of DGE's 1-minute bar prices that day were off the
+  0.5 pence grid (TRADES 1,012 of 2,040 open, high, low and close values, BID 1,082, ASK 1,027;
+  for example BID 1941.4).
+- **Not probed:** an LSE order or fill (what-if only); real-time quotes (no TSE permission: 162
+  "No market data permissions for TSEJ STK").
+
+### Local symbols of TSE, KRX and EUREX contracts
+
+*Live 2026-11-25 19:15-19:23 UTC (TSE, KRX and EUREX closed), paper TWS, server 223;
+`contract_details` and `matching_symbols`.*
+
+| Contract                           | Query                 | `localSymbol`     | Notes                                       |
+| ---------------------------------- | --------------------- | ----------------- | ------------------------------------------- |
+| Toyota 7203                        | STK on TSEJ or SMART  | `7203.T`          | primary `TSEJ`                              |
+| Toyota 7203                        | STK on JPNNEXT        | `7203`            | same conid 13905804                         |
+| Samsung Electronics 005930 (KOSPI) | by conid              | `005930.KS`       | primary `KRX`, exchange `SMART`             |
+| Ecopro BM 247540 (KOSDAQ)          | by conid              | `247540.KQ`       | primary `KRX`                               |
+| DAX future, December 2026          | FUT `DAX` on EUREX    | `FDAX 20261218 M` | class `FDAX`; the mini is `FDXM 20261218 M` |
+| Euro Stoxx 50 index                | IND `ESTX50` on EUREX | `SX5E`            | IND `SX5E` draws 200                        |
+
+- A TSE stock's local symbol depends on the exchange in the query: `7203.T` on TSEJ and SMART,
+  `7203` on JPNNEXT.
+- Korean stocks list under primary exchange `KRX`, with `.KS` for KOSPI and `.KQ` for KOSDAQ
+  (also `005935.KS`, `068270.KS`, `068760.KQ`, `086520.KQ`). A query on `KSE` with the stock code
+  and `KRW` draws 200: `KSE` lists the derivatives.
+- EUREX futures local symbols are the trading class, the last trading day and `M`. A query by
+  trading class `FDAX` and contract month 202612 resolves with symbol `FDAX` or `DAX`; with no
+  symbol it draws 321 "The symbol or the local-symbol or the security id must be entered".
+- IB's symbol for the Euro Stoxx 50 index is `ESTX50`; its local symbol is `SX5E`.
+- **Not probed:** other EUREX products; Korean preferred shares beyond `005935`.
+
+### KSE contracts report the `Japan` time zone
+
+*Live 2026-11-24 21:47 and 22:08 UTC, paper TWS, server 223.*
+
+- `contract_details` for the K200 future and K200 options on KSE: `timeZoneId` `Japan`, trading
+  hours `20261124:1800-20261125:0600;20261125:0845-20261125:1545`. Korea and Japan share UTC+9, so
+  the hours are right in either zone, but a caller mapping `timeZoneId` to a market calendar gets
+  Japan's.
+- A historical K200 request echoed its window in `+09:00`.
+- **Not probed:** KSE stocks (005930 on KSE drew 200).

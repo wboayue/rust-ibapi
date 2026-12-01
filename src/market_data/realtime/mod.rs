@@ -18,7 +18,10 @@ use time::OffsetDateTime;
 
 use crate::common::error_helpers;
 use crate::contracts::OptionComputation;
-use crate::messages::{IncomingMessages, Notice, ResponseMessage, MARKET_DEPTH_RESET_CODE, NO_SECURITY_DEFINITION_CODE};
+use crate::messages::{
+    IncomingMessages, Notice, ResponseMessage, COMPETING_LIVE_SESSION_CODE, MARKET_DATA_DELAYED_NOT_ENABLED_CODE, MARKET_DATA_NOT_SUBSCRIBED_CODE,
+    MARKET_DEPTH_RESET_CODE, NO_SECURITY_DEFINITION_CODE, REALTIME_QUERY_INVALID_CODE, TICK_BY_TICK_FAILED_CODE,
+};
 use crate::subscriptions::{DecoderContext, StreamDecoder};
 use crate::Error;
 
@@ -64,9 +67,9 @@ impl StreamDecoder<TickBidAsk> for TickBidAsk {
         common::encoders::encode_cancel_tick_by_tick(request_id).map(Some)
     }
 
-    /// Live: after 200 TWS answers the cancel with 300 (no such request).
+    /// Live: after 200 or 10189 TWS answers the cancel with 300 (no such request).
     fn rejection_ends_request(notice: &Notice, _context: &DecoderContext) -> bool {
-        notice.code == NO_SECURITY_DEFINITION_CODE
+        matches!(notice.code, NO_SECURITY_DEFINITION_CODE | TICK_BY_TICK_FAILED_CODE)
     }
 }
 
@@ -85,9 +88,9 @@ impl StreamDecoder<TickMidpoint> for TickMidpoint {
         common::encoders::encode_cancel_tick_by_tick(request_id).map(Some)
     }
 
-    /// Live: after 200 TWS answers the cancel with 300 (no such request).
+    /// Live: after 200 or 10189 TWS answers the cancel with 300 (no such request).
     fn rejection_ends_request(notice: &Notice, _context: &DecoderContext) -> bool {
-        notice.code == NO_SECURITY_DEFINITION_CODE
+        matches!(notice.code, NO_SECURITY_DEFINITION_CODE | TICK_BY_TICK_FAILED_CODE)
     }
 }
 
@@ -107,9 +110,9 @@ pub struct Bar {
     pub close: f64,
     /// Total volume traded during the bar period.
     ///
-    /// `None` when TWS sends no volume, which it does for every bar that isn't
-    /// [`WhatToShow::Trades`]: a MIDPOINT, BID or ASK bar has no traded volume. It never
-    /// means nothing traded; a quiet TRADES bar reports `Some(0.0)`.
+    /// `None` when TWS omits volume or sends the sentinel `-1`, as observed for MIDPOINT,
+    /// BID, and ASK. BTC AGGTRADES bars can carry volume. A quiet TRADES bar reports
+    /// `Some(0.0)`.
     pub volume: Option<f64>,
     /// Volume weighted average price. `None` when [`volume`](Self::volume) is.
     pub wap: Option<f64>,
@@ -134,6 +137,10 @@ impl Default for Bar {
     }
 }
 
+/// The 420 texts verified live to end a realtime bars request at TWS
+/// (`docs/wire-facts/protocol.md#cancel-after-a-request-bound-terminal-error`).
+const REALTIME_QUERY_ENDED_TEXTS: &[&str] = &["No market data permissions", "No historical market data"];
+
 impl StreamDecoder<Bar> for Bar {
     const RESPONSE_MESSAGE_IDS: &[IncomingMessages] = &[IncomingMessages::RealTimeBars];
 
@@ -149,9 +156,15 @@ impl StreamDecoder<Bar> for Bar {
         common::encoders::encode_cancel_realtime_bars(request_id).map(Some)
     }
 
-    /// Live: after 200 TWS answers the cancel with 300 (no such request).
+    /// Live: after 200, 354 or a probed 420 TWS answers the cancel with 300 (no such request).
+    /// 420 is a family of "Invalid Real-time Query:" texts; only the probed ones skip the
+    /// cancel, and any other 420 keeps it.
     fn rejection_ends_request(notice: &Notice, _context: &DecoderContext) -> bool {
-        notice.code == NO_SECURITY_DEFINITION_CODE
+        match notice.code {
+            NO_SECURITY_DEFINITION_CODE | MARKET_DATA_NOT_SUBSCRIBED_CODE => true,
+            REALTIME_QUERY_INVALID_CODE => REALTIME_QUERY_ENDED_TEXTS.iter().any(|text| notice.message.contains(text)),
+            _ => false,
+        }
     }
 }
 
@@ -170,9 +183,9 @@ impl StreamDecoder<TickLast> for TickLast {
         common::encoders::encode_cancel_tick_by_tick(request_id).map(Some)
     }
 
-    /// Live: after 200 TWS answers the cancel with 300 (no such request).
+    /// Live: after 200 or 10189 TWS answers the cancel with 300 (no such request).
     fn rejection_ends_request(notice: &Notice, _context: &DecoderContext) -> bool {
-        notice.code == NO_SECURITY_DEFINITION_CODE
+        matches!(notice.code, NO_SECURITY_DEFINITION_CODE | TICK_BY_TICK_FAILED_CODE)
     }
 }
 
@@ -270,6 +283,13 @@ pub struct Reroute {
 }
 
 /// How a [`MarketDepth`] / [`MarketDepthL2`] row changes the book.
+///
+/// On EUR.USD depth from IDEALPRO, treat `position` as a fixed slot: `Insert` and `Update` set
+/// the row at `position`, and `Delete` clears it. TWS inserted rows only past the end of a side,
+/// re-priced rows in place with `Update`, and deleted the last row; a longer downstream
+/// recording showed a few deletes of a lower row, where a model that shifts rows went unsorted.
+/// Other instruments and SMART depth were not probed (live: 2026-11-25, server 223;
+/// `docs/wire-facts/market-data.md#eurusd-depth-rows-are-fixed-positions`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DepthOperation {
     /// Insert a new row at `position`. Wire code `0`. Also the value when TWS omits the field.
@@ -277,7 +297,7 @@ pub enum DepthOperation {
     Insert,
     /// Update the row at `position`. Wire code `1`.
     Update,
-    /// Delete the row at `position`. Wire code `2`.
+    /// Delete the row at `position`. On EUR.USD depth TWS sent price and size 0. Wire code `2`.
     Delete,
     /// Operation code not modeled by this version of the API.
     Unknown(i32),
@@ -367,9 +387,9 @@ impl StreamDecoder<MarketDepths> for MarketDepths {
         common::encoders::encode_cancel_market_depth(request_id, context.map(|c| c.is_smart_depth).unwrap_or(false)).map(Some)
     }
 
-    /// Live: after 200 TWS answers the cancel with 310 (no such request).
+    /// Live: after 200 or 354 TWS answers the cancel with 310 (no such request).
     fn rejection_ends_request(notice: &Notice, _context: &DecoderContext) -> bool {
-        notice.code == NO_SECURITY_DEFINITION_CODE
+        matches!(notice.code, NO_SECURITY_DEFINITION_CODE | MARKET_DATA_NOT_SUBSCRIBED_CODE)
     }
 
     /// Live: a rerouted depth request holds no depth slot (309 never fires).
@@ -454,9 +474,21 @@ impl StreamDecoder<TickTypes> for TickTypes {
         common::encoders::encode_cancel_market_data(request_id).map(Some)
     }
 
-    /// Live: after 200 TWS answers the cancel with 300 (no such request).
+    /// Live: after 200, 354 or 10168 TWS answers the cancel with 300 (no such request).
     fn rejection_ends_request(notice: &Notice, _context: &DecoderContext) -> bool {
-        notice.code == NO_SECURITY_DEFINITION_CODE
+        matches!(
+            notice.code,
+            NO_SECURITY_DEFINITION_CODE | MARKET_DATA_NOT_SUBSCRIBED_CODE | MARKET_DATA_DELAYED_NOT_ENABLED_CODE
+        )
+    }
+
+    /// Live: after 10197, from an internet outage or a competing live session,
+    /// TWS resumed the ticks on the same request once its farms were back or
+    /// the live session logged out. A snapshot still ends on
+    /// it: none was probed, and one that read on would wait for a
+    /// `SnapshotEnd` TWS may never send.
+    fn error_continues_request(notice: &Notice, context: &DecoderContext) -> bool {
+        notice.code == COMPETING_LIVE_SESSION_CODE && !context.is_snapshot
     }
 
     fn is_snapshot_end(&self, _context: &DecoderContext) -> bool {

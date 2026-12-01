@@ -1,6 +1,6 @@
 use super::*;
 use crate::common::test_utils::helpers::{
-    assert_request, assert_request_proto, proto_response, request_message_count, text_response, TEST_REQ_ID_FIRST,
+    assert_request, assert_request_proto, proto_error_response, proto_response, request_message_count, text_response, TEST_REQ_ID_FIRST,
 };
 use crate::contracts::tick_types::TickType;
 use crate::contracts::{ComboLeg, Contract, Currency, DeltaNeutralContract, Exchange, LegAction, SecurityType, Symbol};
@@ -807,4 +807,120 @@ async fn market_depth_reroute_ends_without_cancel() {
     assert!(subscription.next().await.is_none(), "stream ends after Reroute");
     subscription.cancel().await;
     assert_eq!(message_bus.request_messages().len(), 1, "TWS ended the request: no cancel");
+}
+
+/// A request TWS refused with a terminal error that ends it at TWS: the
+/// subscription yields the error, ends, and its cancel writes nothing (TWS
+/// would answer one with 300 or 310).
+async fn assert_rejection_ends_without_cancel<T: StreamDecoder<T> + Send + std::fmt::Debug + 'static>(
+    message_bus: &MessageBusStub,
+    mut subscription: Subscription<T>,
+    code: i32,
+) {
+    match subscription.next().await {
+        Some(Err(Error::Notice(notice))) => assert_eq!(notice.code, code),
+        other => panic!("expected the {code} rejection, got {other:?}"),
+    }
+    assert!(subscription.next().await.is_none(), "stream ends after the rejection");
+    subscription.cancel().await;
+    assert_eq!(message_bus.request_messages().len(), 1, "TWS ended the request: no cancel");
+}
+
+fn rejecting_client(code: i32) -> (Arc<MessageBusStub>, Client) {
+    rejecting_client_with(code, "rejected")
+}
+
+fn rejecting_client_with(code: i32, message: &str) -> (Arc<MessageBusStub>, Client) {
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![proto_error_response(
+        TEST_REQ_ID_FIRST,
+        code,
+        message,
+    )]));
+    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+    (message_bus, client)
+}
+
+#[tokio::test]
+async fn market_data_rejected_with_10168_skips_cancel() {
+    let (message_bus, client) = rejecting_client(10168);
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.market_data(&contract).snapshot().subscribe().await.expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 10168).await;
+}
+
+#[tokio::test]
+async fn tick_by_tick_rejected_with_10189_skips_cancel() {
+    let (message_bus, client) = rejecting_client(10189);
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.tick_by_tick(&contract, 0).bid_ask(IgnoreSize::No).await.expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 10189).await;
+}
+
+#[tokio::test]
+async fn realtime_bars_rejected_with_354_skips_cancel() {
+    let (message_bus, client) = rejecting_client(354);
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.realtime_bars(&contract).subscribe().await.expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 354).await;
+}
+
+#[tokio::test]
+async fn realtime_bars_rejected_with_420_skips_cancel() {
+    let (message_bus, client) = rejecting_client_with(420, "Invalid Real-time Query:No market data permissions for NYSE STK");
+    let contract = Contract::stock("IBM").build();
+    let subscription = client.realtime_bars(&contract).subscribe().await.expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 420).await;
+}
+
+#[tokio::test]
+async fn market_depth_rejected_with_354_skips_cancel() {
+    let (message_bus, client) = rejecting_client(354);
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.market_depth(&contract, 5).subscribe().await.expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 354).await;
+}
+
+/// A snapshot still ends on 10197 (unprobed there), and keeps its cancel.
+#[tokio::test]
+async fn market_data_snapshot_ends_on_10197_and_still_cancels() {
+    let (message_bus, client) = rejecting_client(10197);
+    let contract = Contract::stock("AAPL").build();
+    let mut subscription = client.market_data(&contract).snapshot().subscribe().await.expect("subscribe failed");
+    assert!(matches!(subscription.next().await, Some(Err(Error::Notice(n))) if n.code == 10197));
+    subscription.cancel().await;
+    assert_eq!(message_bus.request_messages().len(), 2, "request, then the cancel");
+}
+
+/// On a stream, TWS resumes the ticks after 10197 (live, internet outage): the
+/// subscription yields it as a notice and reads on; cancel still writes one.
+#[tokio::test]
+async fn market_data_stream_reads_on_after_10197() {
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        proto_error_response(TEST_REQ_ID_FIRST, 10197, "No market data during competing live session"),
+        proto_response(
+            IncomingMessages::TickPrice,
+            tick_price().tick_type(1).price(185.50).size(100.0).encode_proto(),
+        ),
+    ]));
+    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+    let contract = Contract::stock("AAPL").build();
+    let mut subscription = client.market_data(&contract).subscribe().await.expect("subscribe failed");
+
+    let notice = subscription.next().await;
+    assert!(matches!(&notice, Some(Ok(SubscriptionItem::Notice(n))) if n.code == 10197), "{notice:?}");
+    let tick = subscription.next().await;
+    assert!(matches!(&tick, Some(Ok(SubscriptionItem::Data(_)))), "{tick:?}");
+    subscription.cancel().await;
+    assert_eq!(message_bus.request_messages().len(), 2, "request, then the cancel");
+}
+
+/// A 420 with a text not probed (a pacing violation) keeps the cancel.
+#[tokio::test]
+async fn realtime_bars_rejected_with_unprobed_420_still_cancels() {
+    let (message_bus, client) = rejecting_client_with(420, "Invalid Real-time Query:Historical data request pacing violation");
+    let contract = Contract::stock("IBM").build();
+    let mut subscription = client.realtime_bars(&contract).subscribe().await.expect("subscribe failed");
+    assert!(matches!(subscription.next().await, Some(Err(Error::Notice(n))) if n.code == 420));
+    subscription.cancel().await;
+    assert_eq!(message_bus.request_messages().len(), 2, "request, then the cancel");
 }

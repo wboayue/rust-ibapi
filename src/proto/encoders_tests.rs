@@ -60,6 +60,16 @@ fn encode_contract_basic() {
 }
 
 #[test]
+fn encode_contract_omits_an_index_currency_left_unset() {
+    let unset = encode_contract(&Contract::index("SPX").on_exchange("CBOE").build());
+    assert_eq!(unset.currency, None);
+    assert_eq!(unset.exchange.as_deref(), Some("CBOE"));
+
+    let set = encode_contract(&Contract::index("DAX").on_exchange("EUREX").in_currency("EUR").build());
+    assert_eq!(set.currency.as_deref(), Some("EUR"));
+}
+
+#[test]
 fn encode_contract_with_multiplier() {
     let contract = Contract {
         multiplier: "100".to_string(),

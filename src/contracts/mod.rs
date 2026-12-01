@@ -193,7 +193,13 @@ pub struct Contract {
     pub exchange: Exchange,
     /// The underlying's currency.
     pub currency: Currency,
-    /// The contract's symbol within its primary exchange For options, this will be the OCC symbol.
+    /// The contract's symbol within its primary exchange. For US options, this is the OCC symbol.
+    ///
+    /// Other exchanges use their own layouts: `HSI25600L6` on HKFE (class, strike, month and right
+    /// letter, one-digit year), `K200992L6.KS` on KSE, `TCH DEC26 640 C` for a SEHK stock option,
+    /// a 9-digit exchange code on OSE.JPN. Read the strike, right and expiry from their fields
+    /// rather than parsing this (live: 2026-11-24, server 223;
+    /// `docs/wire-facts/contracts.md#local-symbols-of-hkfe-ose-and-kse-options`).
     pub local_symbol: String,
     /// The contract's primary exchange.
     /// For smart routed contracts, used to define contract in case of ambiguity.
@@ -373,30 +379,24 @@ impl Contract {
         CryptoBuilder::new(symbol)
     }
 
-    /// Creates an index contract.
+    /// Creates an index contract builder.
+    ///
+    /// [`on_exchange`](IndexBuilder::on_exchange) is required before
+    /// [`build`](IndexBuilder::build): TWS resolves an index only on its host exchange, which
+    /// differs by index. The currency is optional and unset by default; a wrong one draws error
+    /// 200. Set [`in_currency`](IndexBuilder::in_currency) to the index's own currency to send
+    /// what 5.x sent (live: 2026-11-29; `docs/wire-facts/contracts.md#index-exchanges-that-resolve`).
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::contracts::Contract;
     ///
-    /// let spx = Contract::index("SPX");
+    /// let spx = Contract::index("SPX").on_exchange("CBOE").build();
+    /// let dax = Contract::index("DAX").on_exchange("EUREX").in_currency("EUR").build();
     /// ```
-    pub fn index(symbol: &str) -> Contract {
-        let (exchange, currency): (Exchange, Currency) = match symbol {
-            "SPX" | "NDX" | "DJI" | "RUT" => ("CBOE".into(), "USD".into()),
-            "DAX" => ("EUREX".into(), "EUR".into()),
-            "FTSE" => ("LSE".into(), "GBP".into()),
-            _ => ("SMART".into(), "USD".into()),
-        };
-
-        Contract {
-            symbol: Symbol::new(symbol),
-            security_type: Some(SecurityType::Index),
-            exchange,
-            currency,
-            ..Default::default()
-        }
+    pub fn index(symbol: impl Into<Symbol>) -> IndexBuilder {
+        IndexBuilder::new(symbol)
     }
 
     /// Create a bond contract with CUSIP identifier
@@ -521,7 +521,7 @@ impl Contract {
     /// ```
     // Legacy all-required convenience kept flat; `call()` / `put()` are the builder path
     // (docs/rules/style/param-budget.md).
-    pub fn option(symbol: &str, expiration_date: ExpirationDate, strike: f64, right: OptionRight) -> Contract {
+    pub fn option(symbol: impl Into<Symbol>, expiration_date: ExpirationDate, strike: f64, right: OptionRight) -> Contract {
         Contract {
             symbol: symbol.into(),
             security_type: Some(SecurityType::Option),
@@ -620,6 +620,17 @@ pub struct ContractDetails {
     /// The market name for this product.
     pub market_name: String,
     /// The minimum allowed price variation. Note that many securities vary their minimum tick size according to their price. This value will only show the smallest of the different minimum tick sizes regardless of the product's price. Full information about the minimum increment price structure can be obtained with the reqMarketRule function or the IB Contract and Security Search site.
+    ///
+    /// It is the increment of the first band of the rule that
+    /// `market_rule_id(&details.contract.exchange)` returns, whatever the price. A contract can
+    /// carry different rules per exchange: an SNDL option queried on SMART reports 0.01, and
+    /// queried on CBOE 0.05 (live: 2026-12-01, server 226). Within a rule, 7203 on TSEJ (rule
+    /// 1460: 0.1 below 1,000 JPY, 0.5 from 1,000) reports 0.1 while trading near 2,000, and ES
+    /// options (rule 235: 0.05 below 5, up to 0.5 from 100) report 0.05. To check a price, use
+    /// the band for that price in the rule from [`market_rule_id`](Self::market_rule_id), scaled
+    /// by [`price_magnifier`](Self::price_magnifier) (live: 2026-11-25, server 223;
+    /// `docs/wire-facts/contracts.md#market-rule-ids-align-with-valid-exchanges`; scaling: live
+    /// 2026-12-01, server 226, `docs/wire-facts/contracts.md#price-magnifier-units`).
     pub min_tick: f64,
     /// How many market-data price units make one currency unit: `100` for a contract quoted in
     /// a sub-unit, such as CBOT corn in cents or an LSE stock in pence, otherwise `1`. TWS sent
@@ -636,6 +647,7 @@ pub struct ContractDetails {
     /// | [`OptionComputation::option_price`] and [`OptionComputation::underlying_price`] | currency unit | `0.07875`, `4.4875` |
     /// | The underlying price passed to `calculate_option_price` | currency unit | `4.49` |
     /// | [`min_tick`](Self::min_tick) | currency unit | `0.0025` |
+    /// | `market_rule` band edges and increments | currency unit | `0.0025` |
     ///
     /// So price × multiplier / magnifier is the notional value (ZC `449` × `5000` / `100` is
     /// $22,450), even where the sub-unit is not a currency: the FTSE 100 future (`Z` on ICEEU)
@@ -707,7 +719,8 @@ pub struct ContractDetails {
     pub last_trade_time: String,
     /// Stock type.
     pub stock_type: String,
-    /// How the product settles on expiry: "Physical" or "Cash". Empty when TWS omits it.
+    /// How the product settles on expiry: `"Cash"` or `"Physical Delivery"`. Empty for a stock
+    /// and when TWS omits it (live: 2026-12-01, server 226; `docs/wire-facts/contracts.md`).
     pub settlement_method: String,
     /// The nine-character bond CUSIP. For Bonds only. Receiving CUSIPs requires a CUSIP market data subscription.
     pub cusip: String,
@@ -740,6 +753,12 @@ pub struct ContractDetails {
     /// If populated for the bond in IB's database. For Bonds only.
     pub notes: String,
     /// Order's minimal size.
+    ///
+    /// For TSE and SEHK stocks this is the board lot (7203 on TSEJ: 100; 5 on SEHK: 400), and
+    /// [`size_increment`](Self::size_increment) equals it. TWS rejects a smaller order with 388,
+    /// and one that is not a multiple of the lot with 461; with the two fields equal, the probe
+    /// could not tell which governs the 461 (live: 2026-11-24, server 223;
+    /// `docs/wire-facts/contracts.md#board-lots-min_size-and-size_increment`).
     ///
     /// `None` when TWS reports no size rules for the contract (field absent,
     /// empty, or an "unset" sentinel); `Some(0.0)` is a real zero.
@@ -811,6 +830,11 @@ pub struct ContractDetails {
 impl ContractDetails {
     /// The market rule id for `exchange`, one of [`valid_exchanges`](Self::valid_exchanges);
     /// pass it to `market_rule` for that exchange's price increments.
+    ///
+    /// Pass the exchange the order is sent to. TWS checks an order's price against that
+    /// exchange's rule, and SMART can have its own: 7203 LMT 2000.1 was accepted on SMART (rule
+    /// 3407, 0.1 below 10,000 JPY) and refused with 110 on TSEJ (rule 1460, 0.5 above 1,000) (live:
+    /// 2026-11-25, server 223; `docs/wire-facts/contracts.md#market-rule-ids-align-with-valid-exchanges`).
     ///
     /// `None` when `exchange` is not a valid exchange, or when the two lists
     /// differ in length, so the ids can't be matched to exchanges (TWS sends

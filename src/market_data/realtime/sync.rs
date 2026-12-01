@@ -241,8 +241,9 @@ pub(crate) fn market_data(
 ) -> Result<Subscription<TickTypes>, Error> {
     let builder = client.request();
     let request = encoders::encode_request_market_data(builder.request_id(), contract, generic_ticks, snapshot, regulatory_snapshot)?;
+    let context = client.decoder_context().with_snapshot(snapshot || regulatory_snapshot);
 
-    builder.send(request)
+    builder.send_with_context(request, context)
 }
 
 pub(crate) fn realtime_bars(

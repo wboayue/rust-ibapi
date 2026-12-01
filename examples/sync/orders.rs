@@ -11,7 +11,7 @@ use clap::builder::PossibleValue;
 use clap::{arg, Command};
 use ibapi::client::blocking::{Client, Subscription};
 
-use ibapi::orders::{ApiOnly, AutoBind, Orders};
+use ibapi::orders::{ApiOnly, AutoBind, CompletedOrder, Orders};
 
 fn main() -> anyhow::Result<()> {
     env_logger::init();
@@ -51,7 +51,7 @@ fn main() -> anyhow::Result<()> {
         "completed" => {
             println!("Completed orders:");
             let orders = client.completed_orders(ApiOnly::No)?;
-            print_orders(orders);
+            print_completed_orders(orders);
         }
         kind => {
             panic!("Unsupported order type: {kind}")
@@ -64,5 +64,11 @@ fn main() -> anyhow::Result<()> {
 fn print_orders(orders: Subscription<Orders>) {
     for order in &orders {
         println!("order: {order:?}")
+    }
+}
+
+fn print_completed_orders(orders: Subscription<CompletedOrder>) {
+    for order in &orders {
+        println!("completed order: {order:?}")
     }
 }

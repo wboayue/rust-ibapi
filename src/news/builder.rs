@@ -92,7 +92,7 @@ impl HistoricalNewsBuilder<'_, crate::client::sync::Client> {
     /// # Errors
     /// A TWS rejection as [`Error::Notice`]; [`Error::UnexpectedEndOfStream`] if the
     /// request's channel closes before the end frame; [`Error::Timeout`] if the page has
-    /// not fully arrived within the one-shot timeout (30 seconds by default);
+    /// not fully arrived within the client's one-shot bound (`ClientBuilder::one_shot_timeout`);
     /// [`Error::ConnectionReset`] if the connection drops on every retry (three), or
     /// [`Error::Reconnecting`] if every attempt is refused while it reconnects;
     /// [`Error::Shutdown`] if the client shuts down.
@@ -163,7 +163,7 @@ impl HistoricalNewsBuilder<'_, crate::client::r#async::Client> {
     /// # Errors
     /// A TWS rejection as [`Error::Notice`]; [`Error::UnexpectedEndOfStream`] if the
     /// request's channel closes before the end frame; [`Error::Timeout`] if the page has
-    /// not fully arrived within the one-shot timeout (30 seconds by default);
+    /// not fully arrived within the client's one-shot bound (`ClientBuilder::one_shot_timeout`);
     /// [`Error::ConnectionReset`] if the connection drops on every retry (three), or
     /// [`Error::Reconnecting`] if every attempt is refused while it reconnects;
     /// [`Error::Shutdown`] if the client shuts down. A request channel that overflows

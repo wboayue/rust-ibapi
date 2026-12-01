@@ -32,8 +32,9 @@ An unpinned block whose `use` line goes stale fails for that reason alone and ke
 green; the invariant is unguarded from then on, invisibly.
 
 Two representative sites; `grep -rn compile_fail --include=*.rs src` lists the rest (typestate
-terminals on the condition builders, `SpreadBuilder`, `HistoricalDataBuilder`, and the order-id
-guards):
+terminals on the condition builders, `SpreadBuilder`, `IndexBuilder`, `HistoricalDataBuilder`,
+`HistoricalTicksBuilder`, `OrderBuilder`, `BracketOrderBuilder` and `ExerciseOptionsBuilder`,
+and `Client::resubscribing` refusing order streams on both clients):
 
 - `src/contracts/mod.rs` — `Contract::futures` returns `FuturesBuilder<Symbol, Missing>`, and
   `build()` exists only after a month terminal. `E0599` ("no method named `build`") is the
