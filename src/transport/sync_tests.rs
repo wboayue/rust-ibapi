@@ -6,6 +6,7 @@ use crate::common::test_utils::helpers::order_status_frame;
 use crate::connection::common::{ConnectionHandler, ConnectionProtocol};
 use crate::connection::sync::Connection;
 use crate::orders::OrderStatusKind;
+use crate::subscriptions::DecoderContext;
 use crate::tests::assert_send_and_sync;
 use crate::transport::common::poison_with;
 use crate::transport::common::MAX_RECONNECT_ATTEMPTS;
@@ -2334,7 +2335,7 @@ fn wrap_subscription<T: crate::subscriptions::StreamDecoder<T>>(
     bus: Arc<TcpMessageBus<MemoryStream>>,
     internal: InternalSubscription,
 ) -> crate::subscriptions::sync::Subscription<T> {
-    crate::subscriptions::sync::Subscription::new(bus, internal, crate::subscriptions::DecoderContext::default())
+    crate::subscriptions::sync::Subscription::new(bus, internal, DecoderContext::default())
 }
 
 type NoticeFixture = (
@@ -4286,7 +4287,8 @@ fn bound(limit: usize) -> BufferBound {
     BufferBound {
         limit,
         end: &[IncomingMessages::ContractDataEnd],
-        continues: |_| false,
+        continues: |_, _| false,
+        context: DecoderContext::default(),
     }
 }
 
@@ -4408,7 +4410,7 @@ fn bounded_historical_route_delivers_the_bars_after_10299() -> Result<(), Error>
     let request_id = RequestId::nth(0);
     let context = DecoderContext::new(crate::server_versions::PROTOBUF_HISTORICAL_DATA);
     let (stream, bus) = make_bus();
-    let bound = BufferBound::for_stream::<HistoricalDataFrame>(Some(4))?;
+    let bound = BufferBound::for_stream::<HistoricalDataFrame>(Some(4), context)?;
     let internal = bus.send_request_capped(request_id, &[], bound)?;
     let subscription: Subscription<HistoricalDataFrame> = Subscription::new(bus.clone(), internal, context);
 

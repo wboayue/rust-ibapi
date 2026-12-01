@@ -2386,6 +2386,34 @@ for item in client.resubscribing(open) {
     match item {
         Ok(SubscriptionItem::Gap(Gap::LiveUpdatesLost)) => bars.clear(), // the next Bars replace them
         Ok(SubscriptionItem::Data(frame)) => process(frame),
+
+### 73. Market data streams read on after 10197
+
+TWS sends error 10197 "No market data during competing live session" on market data streams in
+internet outages of 6 minutes or more, and while the account is logged in from a live session.
+In both cases it resumed the ticks on the same request once the farms were back or the live
+session logged out (live 2026-11-25 and 2026-11-30, paper TWS 223; 2026-12-01, paper IB Gateway
+226; `docs/wire-facts/protocol.md`, "Internet cut" and "10197 from a competing live session").
+The 5.x
+subscription ended with `Err(Error::Notice)` on it and cancelled a request TWS would have served
+again.
+
+A `market_data(..).subscribe()` stream now yields the 10197 as `SubscriptionItem::Notice` and
+keeps reading. A snapshot still ends on it: none was probed.
+
+```rust,ignore
+// 5.x: the stream ends; resubscribe yourself
+for item in &client.market_data(&contract).subscribe()? {
+    if let Err(Error::Notice(n)) = &item {
+        if n.code == 10197 { /* the stream ended here */ }
+    }
+}
+
+// 6.0: a notice; ticks resume on the same subscription
+for item in &client.market_data(&contract).subscribe()? {
+    match item {
+        Ok(SubscriptionItem::Notice(n)) if n.code == 10197 => mark_gap(),
+        Ok(SubscriptionItem::Data(tick)) => process(tick),
         _ => {}
     }
 }

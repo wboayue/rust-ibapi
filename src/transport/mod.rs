@@ -47,10 +47,13 @@ pub(crate) struct BufferBound {
     /// a result that fills the cap exactly still ends normally. Empty: only an
     /// error ends the stream.
     pub end: &'static [crate::messages::IncomingMessages],
-    /// The decoder's `error_continues_request`. An error it accepts is not
-    /// terminal: TWS goes on sending data after it, so the route stays open
-    /// and the error counts against the cap like data.
-    pub continues: fn(&crate::messages::Notice) -> bool,
+    /// The decoder's `error_continues_request`, read with `context`. An error
+    /// it accepts is not terminal: TWS goes on sending data after it, so the
+    /// route stays open and the error counts against the cap like data.
+    pub continues: fn(&crate::messages::Notice, &crate::subscriptions::DecoderContext) -> bool,
+    /// The subscription's own context, so the route and the subscription
+    /// agree on which errors are terminal.
+    pub context: crate::subscriptions::DecoderContext,
 }
 
 /// The largest `buffer_limit`. The async client allocates its channel's slots
@@ -59,10 +62,13 @@ pub(crate) struct BufferBound {
 pub const MAX_BUFFER_LIMIT: usize = 65_535;
 
 impl BufferBound {
-    /// The bound for a `buffer_limit` on a `T` stream, or `None` when unset.
-    /// Errors if `limit` is outside `1..=MAX_BUFFER_LIMIT`.
+    /// The bound for a `buffer_limit` on a `T` stream opened with `context`,
+    /// or `None` when unset. Errors if `limit` is outside `1..=MAX_BUFFER_LIMIT`.
     #[cfg(any(feature = "sync", feature = "async"))]
-    pub(crate) fn for_stream<T: crate::subscriptions::StreamDecoder<T>>(limit: Option<usize>) -> Result<Option<Self>, Error> {
+    pub(crate) fn for_stream<T: crate::subscriptions::StreamDecoder<T>>(
+        limit: Option<usize>,
+        context: crate::subscriptions::DecoderContext,
+    ) -> Result<Option<Self>, Error> {
         let Some(limit) = limit else {
             return Ok(None);
         };
@@ -75,6 +81,7 @@ impl BufferBound {
             limit,
             end: T::END_MESSAGES,
             continues: T::error_continues_request,
+            context,
         }))
     }
 }
@@ -123,7 +130,7 @@ impl BoundState {
             return Admit::Discard;
         }
         let terminal = match item {
-            RoutedItem::Error(Error::Notice(notice)) => !(self.bound.continues)(notice),
+            RoutedItem::Error(Error::Notice(notice)) => !(self.bound.continues)(notice, &self.bound.context),
             RoutedItem::Error(_) => true,
             RoutedItem::Response(message) => self.bound.end.contains(&message.message_type()),
             RoutedItem::Notice(_) | RoutedItem::Gap(_) => false,

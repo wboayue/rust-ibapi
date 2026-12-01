@@ -46,19 +46,20 @@ fn decoder_context_builder() {
 }
 
 #[test]
-fn decoder_context_clone() {
+fn decoder_context_copy() {
     let context = DecoderContext {
         server_version: 176,
         is_smart_depth: true,
         keep_up_to_date: false,
+        is_snapshot: false,
         request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
     };
 
-    let cloned = context.clone();
-    assert_eq!(context, cloned);
-    assert_eq!(cloned.server_version, 176);
-    assert!(cloned.is_smart_depth);
-    assert_eq!(cloned.request_type, Some(crate::messages::OutgoingMessages::RequestMarketData));
+    let copied = context;
+    assert_eq!(context, copied);
+    assert_eq!(copied.server_version, 176);
+    assert!(copied.is_smart_depth);
+    assert_eq!(copied.request_type, Some(crate::messages::OutgoingMessages::RequestMarketData));
 }
 
 #[test]
@@ -83,12 +84,14 @@ fn decoder_context_equality() {
                 server_version: 176,
                 is_smart_depth: true,
                 keep_up_to_date: false,
+                is_snapshot: false,
                 request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
             },
             context2: DecoderContext {
                 server_version: 176,
                 is_smart_depth: true,
                 keep_up_to_date: false,
+                is_snapshot: false,
                 request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
             },
             expected: true,
@@ -144,6 +147,7 @@ fn decoder_context_debug_format() {
         server_version: 176,
         is_smart_depth: true,
         keep_up_to_date: false,
+        is_snapshot: false,
         request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
     };
 
@@ -277,7 +281,7 @@ fn rejection_ends_request_only_for_verified_codes() {
     };
     // Wire literals, not the `notice.rs` constants: the table pins IB's codes
     // independently of the names. `other` is the code a leak would come from
-    // where one is known (10197 on market data).
+    // where one is known (10197 on a market data snapshot).
     let cases = [
         case("TickTypes", rejection_ends::<TickTypes>, &[200, 354, 10168], 10197),
         case("Bar", rejection_ends::<Bar>, &[200, 354], 10197),
@@ -366,17 +370,53 @@ fn for_earlier_subscription_turns_only_a_tws_error_into_a_notice() {
     assert!(matches!(from_response, RoutedItem::Response(_)));
 }
 
-/// Only the historical bar decoders read on after 10299: TWS sends their series anyway. Another
-/// terminal code still ends them, and other decoders still end on 10299.
+/// Each decoder reads on only after the codes verified live to be followed by data: 10299 on
+/// historical bars, 10197 on a market data stream (not a snapshot). Other codes still end them.
 #[test]
-fn error_continues_request_only_for_10299_on_historical_bars() {
+fn error_continues_request_only_for_verified_codes() {
     use crate::market_data::historical::HistoricalDataFrame;
-    use crate::market_data::realtime::TickTypes;
+    use crate::market_data::realtime::{Bar, TickTypes};
 
-    let continues = |hook: fn(&Notice) -> bool, code| hook(&Notice::synthesized(code, String::new()));
-    assert!(continues(HistoricalDataFrame::error_continues_request, 10299));
-    assert!(!continues(HistoricalDataFrame::error_continues_request, 162));
-    assert!(!continues(TickTypes::error_continues_request, 10299));
+    let stream = DecoderContext::default();
+    let snapshot = DecoderContext::default().with_snapshot(true);
+    let continues =
+        |hook: fn(&Notice, &DecoderContext) -> bool, code, context: &DecoderContext| hook(&Notice::synthesized(code, String::new()), context);
+    let cases: [(&str, bool, bool); 7] = [
+        (
+            "historical bars, 10299",
+            continues(HistoricalDataFrame::error_continues_request, 10299, &stream),
+            true,
+        ),
+        (
+            "historical bars, 162",
+            continues(HistoricalDataFrame::error_continues_request, 162, &stream),
+            false,
+        ),
+        (
+            "market data stream, 10197",
+            continues(TickTypes::error_continues_request, 10197, &stream),
+            true,
+        ),
+        (
+            "market data snapshot, 10197",
+            continues(TickTypes::error_continues_request, 10197, &snapshot),
+            false,
+        ),
+        (
+            "market data stream, 10299",
+            continues(TickTypes::error_continues_request, 10299, &stream),
+            false,
+        ),
+        (
+            "market data stream, 354",
+            continues(TickTypes::error_continues_request, 354, &stream),
+            false,
+        ),
+        ("realtime bars, 10197", continues(Bar::error_continues_request, 10197, &stream), false),
+    ];
+    for (name, actual, expected) in cases {
+        assert_eq!(actual, expected, "{name}");
+    }
 }
 
 /// `notice_outcome`: only an opted-in notice before the batch end becomes a

@@ -9,6 +9,7 @@ use crate::market_data::{IgnoreSize, MarketDataType, SmartDepth, TradingHours};
 use crate::messages::IncomingMessages;
 use crate::server_versions;
 use crate::stubs::MessageBusStub;
+use crate::subscriptions::SubscriptionItem;
 use crate::testdata::builders::market_data::{
     depth_market_data_description, market_data_request, market_depth_exchanges_request, market_depth_request, market_depth_response,
     mkt_depth_exchanges_response, realtime_bar_tick, realtime_bars_request, reroute_market_data, reroute_market_depth, tick_bid_ask,
@@ -791,13 +792,36 @@ fn market_depth_rejected_with_354_skips_cancel() {
     assert_rejection_ends_without_cancel(&message_bus, subscription, 354);
 }
 
-/// 10197 is terminal on our side but unverified at TWS: the cancel stays.
+/// A snapshot still ends on 10197 (unprobed there), and keeps its cancel.
 #[test]
-fn market_data_rejected_with_unverified_code_still_cancels() {
+fn market_data_snapshot_ends_on_10197_and_still_cancels() {
     let (message_bus, client) = rejecting_client(10197);
     let contract = Contract::stock("AAPL").build();
-    let subscription = client.market_data(&contract).subscribe().expect("subscribe failed");
+    let subscription = client.market_data(&contract).snapshot().subscribe().expect("subscribe failed");
     assert!(matches!(subscription.next(), Some(Err(Error::Notice(n))) if n.code == 10197));
+    drop(subscription);
+    assert_eq!(message_bus.request_messages().len(), 2, "request, then the cancel");
+}
+
+/// On a stream, TWS resumes the ticks after 10197 (live, internet outage): the
+/// subscription yields it as a notice and reads on; drop still cancels.
+#[test]
+fn market_data_stream_reads_on_after_10197() {
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        proto_error_response(TEST_REQ_ID_FIRST, 10197, "No market data during competing live session"),
+        proto_response(
+            IncomingMessages::TickPrice,
+            tick_price().tick_type(1).price(185.50).size(100.0).encode_proto(),
+        ),
+    ]));
+    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.market_data(&contract).subscribe().expect("subscribe failed");
+
+    let notice = subscription.next();
+    assert!(matches!(&notice, Some(Ok(SubscriptionItem::Notice(n))) if n.code == 10197), "{notice:?}");
+    let tick = subscription.next();
+    assert!(matches!(&tick, Some(Ok(SubscriptionItem::Data(_)))), "{tick:?}");
     drop(subscription);
     assert_eq!(message_bus.request_messages().len(), 2, "request, then the cancel");
 }

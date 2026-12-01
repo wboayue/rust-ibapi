@@ -19,8 +19,8 @@ use time::OffsetDateTime;
 use crate::common::error_helpers;
 use crate::contracts::OptionComputation;
 use crate::messages::{
-    IncomingMessages, Notice, ResponseMessage, MARKET_DATA_DELAYED_NOT_ENABLED_CODE, MARKET_DATA_NOT_SUBSCRIBED_CODE, MARKET_DEPTH_RESET_CODE,
-    NO_SECURITY_DEFINITION_CODE, REALTIME_QUERY_INVALID_CODE, TICK_BY_TICK_FAILED_CODE,
+    IncomingMessages, Notice, ResponseMessage, COMPETING_LIVE_SESSION_CODE, MARKET_DATA_DELAYED_NOT_ENABLED_CODE, MARKET_DATA_NOT_SUBSCRIBED_CODE,
+    MARKET_DEPTH_RESET_CODE, NO_SECURITY_DEFINITION_CODE, REALTIME_QUERY_INVALID_CODE, TICK_BY_TICK_FAILED_CODE,
 };
 use crate::subscriptions::{DecoderContext, StreamDecoder};
 use crate::Error;
@@ -479,6 +479,15 @@ impl StreamDecoder<TickTypes> for TickTypes {
             notice.code,
             NO_SECURITY_DEFINITION_CODE | MARKET_DATA_NOT_SUBSCRIBED_CODE | MARKET_DATA_DELAYED_NOT_ENABLED_CODE
         )
+    }
+
+    /// Live: after 10197, from an internet outage or a competing live session,
+    /// TWS resumed the ticks on the same request once its farms were back or
+    /// the live session logged out. A snapshot still ends on
+    /// it: none was probed, and one that read on would wait for a
+    /// `SnapshotEnd` TWS may never send.
+    fn error_continues_request(notice: &Notice, context: &DecoderContext) -> bool {
+        notice.code == COMPETING_LIVE_SESSION_CODE && !context.is_snapshot
     }
 
     fn is_snapshot_end(&self, _context: &DecoderContext) -> bool {
