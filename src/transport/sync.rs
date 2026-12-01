@@ -124,6 +124,18 @@ struct SharedSubscribers {
     account: AccountSnapshot,
 }
 
+// What a new shared subscription does with the account-updates record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Seed {
+    // Not an account-updates subscription.
+    None,
+    // The first subscription to an account: its stream is recorded.
+    StartRecording,
+    // A second subscription to the live account: it writes nothing and
+    // starts from the stream's latest frames.
+    FromStream,
+}
+
 // For requests without an identifier, responses are routed by message type
 // to every live subscription of a request mapped to that type. Each
 // subscription owns its own queue (like the async broadcast `resubscribe`),
@@ -161,21 +173,21 @@ impl SharedChannels {
 
     // Registers `sender` for every response type of `request`, counting the
     // request as unanswered, and returns its entry in `UnansweredReplies`.
-    // An account-updates subscription to the live account (`seed`) first
-    // gets the stream's latest frames; the first one starts recording them.
-    // Panics if `request` has no mapping.
-    fn add(&self, request: OutgoingMessages, sender: Sender<RoutedItem>, lease: LeaseRef, seed: bool) -> Option<u64> {
+    // A second account-updates subscription to the live account first gets
+    // the stream's latest frames (`seed`); the first one starts recording
+    // them. Panics if `request` has no mapping.
+    fn add(&self, request: OutgoingMessages, sender: Sender<RoutedItem>, lease: LeaseRef, seed: Seed) -> Option<u64> {
         let responses = shared_channel_configuration::response_types(request)
             .unwrap_or_else(|| panic!("unsupported request message {request:?}. check mapping in messages::shared_channel_configuration"));
         let mut subscribers = self.subscribers();
-        if request == OutgoingMessages::RequestAccountData {
-            if seed {
+        match seed {
+            Seed::None => {}
+            Seed::StartRecording => subscribers.account.start(),
+            Seed::FromStream => {
                 for frame in subscribers.account.seed() {
                     // The receiver is held by the caller, so the send succeeds.
                     let _ = sender.send(frame.into());
                 }
-            } else {
-                subscribers.account.start();
             }
         }
         let skip = subscribers.unanswered.add(request);
@@ -220,11 +232,20 @@ impl SharedChannels {
     ) -> Result<SharedTicket, Error> {
         let mut counts = lock(&self.counts);
         counts.check_account_updates(account)?;
-        let live = account.is_some_and(|account| counts.is_account_updates_live(account));
-        let reply = self.add(message_type, sender, lease.clone(), live);
-        if let Err(e) = if live { Ok(()) } else { write() } {
+        let seed = match account {
+            Some(account) if counts.is_account_updates_live(account) => Seed::FromStream,
+            Some(_) => Seed::StartRecording,
+            None => Seed::None,
+        };
+        let reply = self.add(message_type, sender, lease.clone(), seed);
+        let written = if seed == Seed::FromStream { Ok(()) } else { write() };
+        if let Err(e) = written {
             self.remove(&lease);
-            self.subscribers().unanswered.withdraw(message_type);
+            let mut subscribers = self.subscribers();
+            subscribers.unanswered.withdraw(message_type);
+            if seed == Seed::StartRecording {
+                subscribers.account.stop();
+            }
             return Err(e);
         }
         let mut subscribers = self.subscribers();

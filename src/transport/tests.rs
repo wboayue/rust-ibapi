@@ -249,11 +249,21 @@ pub(super) fn account_download_end_frame() -> Vec<u8> {
     crate::common::test_utils::helpers::binary_proto(crate::messages::IncomingMessages::AccountDownloadEnd as i32, &proto)
 }
 
-/// `key=value` for an account value, `End` for the end marker.
+/// A `PortfolioValue` frame for the contract `con_id`, as TWS sends it.
+pub(super) fn portfolio_value_frame(con_id: i32) -> Vec<u8> {
+    use crate::testdata::builders::accounts::portfolio_value;
+    use crate::testdata::builders::ResponseProtoEncoder;
+    let proto = portfolio_value().contract_id(con_id).to_proto();
+    crate::common::test_utils::helpers::binary_proto(crate::messages::IncomingMessages::PortfolioValue as i32, &proto)
+}
+
+/// `key=value` for an account value, `position <con_id>` for a position,
+/// `End` for the end marker.
 pub(super) fn account_update_label(update: &crate::accounts::AccountUpdate) -> String {
     use crate::accounts::AccountUpdate;
     match update {
         AccountUpdate::AccountValue(value) => format!("{}={}", value.key, value.value),
+        AccountUpdate::PortfolioValue(position) => format!("position {}", position.contract.contract_id),
         AccountUpdate::End => "End".to_string(),
         other => panic!("unexpected account update {other:?}"),
     }

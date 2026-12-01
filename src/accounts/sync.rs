@@ -275,8 +275,10 @@ impl Client {
     /// a repeated subscribe with nothing. It starts from the values the client holds for the
     /// stream (the latest TWS sent for each account value and position), then
     /// [`AccountUpdate::End`] once the initial dump has ended, then live updates. Existing
-    /// subscriptions see nothing new. An account value can be as old as TWS's 3-minute update
-    /// interval, since no fresh dump is requested.
+    /// subscriptions see nothing new. The copy holds one item per value and position, in the
+    /// order they first arrived, and one [`AccountUpdate::UpdateTime`], the latest. No fresh
+    /// dump is requested, so an unchanged value may date from up to TWS's 3-minute update
+    /// interval ago.
     ///
     /// # Arguments
     /// * `account` - The account id (i.e. U1234567) for which the information is requested.

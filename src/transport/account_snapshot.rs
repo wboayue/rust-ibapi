@@ -4,8 +4,11 @@
 //! TWS answers a repeated `reqAccountUpdates` for the subscribed account with
 //! nothing (`docs/wire-facts/accounts.md`), so a second `account_updates`
 //! caller sends no request. It is handed the latest frame of each account
-//! value and position seen so far, then the dump's `AccountDownloadEnd` if
-//! that has arrived, then live updates like every other subscription.
+//! value and position seen so far, in the order the items first arrived, then
+//! the latest `AccountUpdateTime`, then the dump's `AccountDownloadEnd` if
+//! that has arrived, then live updates like every other subscription. The
+//! copy holds one frame per item, so the dump's interleaved
+//! `AccountUpdateTime` frames collapse into the one before the end marker.
 
 use std::collections::HashMap;
 
@@ -23,8 +26,6 @@ enum Key {
     },
     /// A `PortfolioValue`, by contract id.
     Position { account: Option<String>, con_id: Option<i32> },
-    /// The latest `AccountUpdateTime`.
-    Time,
 }
 
 /// The latest frames of the live account-updates stream; empty while no
@@ -37,6 +38,8 @@ pub(crate) struct AccountSnapshot {
     /// The latest frame per key, in the order each key first arrived.
     frames: Vec<ResponseMessage>,
     index: HashMap<Key, usize>,
+    /// The latest `AccountUpdateTime`.
+    time: Option<ResponseMessage>,
     /// The initial dump's end marker, once it has arrived.
     end: Option<ResponseMessage>,
 }
@@ -61,13 +64,22 @@ impl AccountSnapshot {
         if !self.live {
             return;
         }
-        if message_type == IncomingMessages::AccountDownloadEnd {
-            self.end = Some(message.clone());
-            return;
-        }
-        let Some(key) = key_of(message_type, message) else {
-            return;
+        let slot = match message_type {
+            IncomingMessages::AccountDownloadEnd => &mut self.end,
+            IncomingMessages::AccountUpdateTime => &mut self.time,
+            _ => {
+                if let Some(key) = key_of(message_type, message) {
+                    self.replace(key, message);
+                }
+                return;
+            }
         };
+        *slot = Some(message.clone());
+    }
+
+    /// Replaces the frame recorded under `key`, or appends `message` as a new
+    /// item.
+    fn replace(&mut self, key: Key, message: &ResponseMessage) {
         match self.index.get(&key) {
             Some(&at) => self.frames[at] = message.clone(),
             None => {
@@ -78,10 +90,10 @@ impl AccountSnapshot {
     }
 
     /// The frames a new subscription to the live account starts from: the
-    /// latest of each value and position, then the end marker once the
-    /// initial dump has ended.
+    /// latest of each value and position, the latest update time, then the
+    /// end marker once the initial dump has ended.
     pub(crate) fn seed(&self) -> Vec<ResponseMessage> {
-        self.frames.iter().chain(&self.end).cloned().collect()
+        self.frames.iter().chain(&self.time).chain(&self.end).cloned().collect()
     }
 }
 
@@ -104,7 +116,6 @@ fn key_of(message_type: IncomingMessages, message: &ResponseMessage) -> Option<K
                 con_id: position.contract.and_then(|contract| contract.con_id),
             })
         }
-        IncomingMessages::AccountUpdateTime => Some(Key::Time),
         _ => None,
     }
 }

@@ -20,8 +20,9 @@ fn record(snapshot: &mut AccountSnapshot, message: &ResponseMessage) {
     snapshot.record(message.message_type(), message);
 }
 
-/// Each item keeps its latest frame, in the order the items first arrived,
-/// and the end marker comes last once it has arrived.
+/// Each item keeps its latest frame, in the order the items first arrived;
+/// the latest update time follows, and the end marker comes last once it has
+/// arrived.
 #[test]
 fn seed_holds_the_latest_frame_per_item_then_the_end() {
     let mut snapshot = AccountSnapshot::default();
@@ -48,7 +49,7 @@ fn seed_holds_the_latest_frame_per_item_then_the_end() {
     }
     assert_eq!(
         raw(&snapshot.seed()),
-        raw(&[newer_cash, position(1), liquidation, time, position(2), end])
+        raw(&[newer_cash, position(1), liquidation, position(2), time, end])
     );
 }
 

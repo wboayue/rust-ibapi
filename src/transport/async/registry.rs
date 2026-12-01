@@ -376,7 +376,12 @@ impl SharedChannels {
             started,
         };
         if !live {
-            write().await?;
+            if let Err(e) = write().await {
+                if account.is_some() {
+                    lock(&self.replies).account.stop();
+                }
+                return Err(e);
+            }
         }
         let mut replies = lock(&self.replies);
         if replies.resetting {

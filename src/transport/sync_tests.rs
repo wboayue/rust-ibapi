@@ -1308,20 +1308,36 @@ fn queued_account_updates(subscription: &AccountUpdatesSubscription) -> Vec<Stri
 /// during it. The first subscription gets nothing extra.
 #[test]
 fn account_updates_second_subscription_starts_from_the_stream() -> Result<(), Error> {
-    use crate::transport::tests::{account_download_end_frame, account_value_frame};
-    let first_reads = ["NetLiquidation=100", "End", "NetLiquidation=150", "NetLiquidation=200"];
-    // Frames routed before the second subscription, out of: value 100, End,
-    // value 150, then value 200 after it.
+    use crate::transport::tests::{account_download_end_frame, account_value_frame, portfolio_value_frame};
+    let first_reads = [
+        "NetLiquidation=100",
+        "position 1",
+        "End",
+        "NetLiquidation=150",
+        "position 2",
+        "position 1",
+        "NetLiquidation=200",
+    ];
+    // Frames routed before the second subscription, out of: value 100,
+    // position 1, End, value 150, position 2, an update of position 1, then
+    // value 200 after it.
     let cases: [(&str, usize, &[&str]); 2] = [
-        ("after the dump", 3, &["NetLiquidation=150", "End", "NetLiquidation=200"]),
+        (
+            "after the dump",
+            6,
+            &["NetLiquidation=150", "position 1", "position 2", "End", "NetLiquidation=200"],
+        ),
         ("during the dump", 1, &first_reads),
     ];
     for (label, before, second_reads) in cases {
         let (stream, bus) = make_bus();
         let frames = [
             account_value_frame("NetLiquidation", "100"),
+            portfolio_value_frame(1),
             account_download_end_frame(),
             account_value_frame("NetLiquidation", "150"),
+            portfolio_value_frame(2),
+            portfolio_value_frame(1),
             account_value_frame("NetLiquidation", "200"),
         ];
         let first = account_updates_subscription(&bus, "DU1")?;
