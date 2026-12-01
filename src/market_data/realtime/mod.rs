@@ -515,7 +515,7 @@ pub struct TickPrice {
 
 /// Attributes associated with price ticks.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct TickAttribute {
     /// Indicates if the order can be automatically executed.
     pub can_auto_execute: bool,
