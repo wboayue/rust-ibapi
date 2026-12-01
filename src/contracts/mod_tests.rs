@@ -38,11 +38,11 @@ fn v2_builders() {
     assert_eq!(btc.exchange, Exchange::from("PAXOS"));
 
     // Test index
-    let spx = Contract::index("SPX");
+    let spx = Contract::index("SPX").on_exchange("CBOE").build();
     assert_eq!(spx.symbol, Symbol::from("SPX"));
     assert_eq!(spx.security_type, Some(SecurityType::Index));
     assert_eq!(spx.exchange, Exchange::from("CBOE"));
-    assert_eq!(spx.currency, Currency::from("USD"));
+    assert_eq!(spx.currency, Currency::from(""));
 
     // Test news constructor (unchanged)
     let news = Contract::news("BZ");
@@ -56,6 +56,9 @@ fn v2_builders() {
     assert_eq!(option.security_type, Some(SecurityType::Option));
     assert_eq!(option.strike, 150.0);
     assert_eq!(option.right, Some(OptionRight::Call));
+
+    let option = Contract::option(Symbol::from("AAPL"), ExpirationDate::new(2023, 12, 15).unwrap(), 150.0, OptionRight::Call);
+    assert_eq!(option.symbol, Symbol::from("AAPL"));
 }
 
 /// Every modeled `SecurityType` with its wire string. A new variant stops

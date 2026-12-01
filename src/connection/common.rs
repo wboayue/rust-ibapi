@@ -16,7 +16,7 @@ use crate::messages::{
     encode_length, encode_protobuf_message, split_message_id, IncomingMessages, Notice, OutgoingMessages, ResponseMessage, CLIENT_ID_IN_USE_CODE,
     PROTOBUF_MSG_ID,
 };
-use crate::orders::{CommissionAndFeesReport, ExecutionData, OrderData, OrderStatus};
+use crate::orders::{CommissionAndFeesReport, CompletedOrder, ExecutionData, OrderData, OrderStatus};
 use crate::server_versions;
 use crate::subscriptions::DroppedFrame;
 use crate::transport::common::NoticeSink;
@@ -58,9 +58,9 @@ pub enum StartupMessage {
     CommissionAndFeesReport(CommissionAndFeesReport),
     /// Completed (terminal-state) order — TWS replays the closed-order history
     /// at handshake time when a prior session requested
-    /// `reqCompletedOrders`. The contained [`OrderData::order_id`] is the
-    /// legacy sentinel `-1` (no live order id for completed orders).
-    CompletedOrder(OrderData),
+    /// `reqCompletedOrders`. The order's id is `order.order_id`, which can be `0`;
+    /// `order.perm_id` identifies the order.
+    CompletedOrder(CompletedOrder),
     /// End-of-executions marker. No payload.
     ExecutionDataEnd,
     /// End-of-completed-orders marker. No payload.

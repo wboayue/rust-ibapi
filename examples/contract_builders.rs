@@ -82,7 +82,7 @@ fn main() {
     println!("Crypto: {} on {}", btc.symbol, btc.exchange);
 
     // Index contract
-    let spx = Contract::index("SPX");
+    let spx = Contract::index("SPX").on_exchange("CBOE").build();
     println!("Index: {} on {}", spx.symbol, spx.exchange);
 
     // Spread contract

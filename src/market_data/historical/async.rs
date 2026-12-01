@@ -4,7 +4,7 @@ use time::OffsetDateTime;
 
 use crate::client::ids::RequestId;
 use crate::client::ClientRequestBuilders;
-use crate::common::request_helpers::{self, empty_on_end_of_stream};
+use crate::common::request_helpers::{self, empty_on_end_of_stream, OneShotKind};
 use crate::common::retry::retry_on_connection_reset;
 use crate::contracts::Contract;
 use crate::subscriptions::r#async::Subscription;
@@ -27,6 +27,9 @@ impl Client {
     /// * `contract` - [Contract] to retrieve the head timestamp for.
     /// * `what_to_show` - requested bar type: [WhatToShow].
     /// * `trading_hours` - Use [TradingHours::Regular] for data generated only during regular trading hours, or [TradingHours::Extended] to include data from outside regular trading hours.
+    ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
     ///
     /// # Examples
     ///
@@ -214,6 +217,9 @@ impl Client {
     /// * `trading_hours` - Regular trading hours only, or include extended hours.
     /// * `period`        - The time period of each histogram bar (e.g., `BarSize::Day`, `BarSize::Week`, `BarSize::Month`).
     ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -249,7 +255,7 @@ impl Client {
 pub(crate) async fn historical_data(client: &Client, request: BarRequest<'_>, request_id: RequestId) -> Result<HistoricalData, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
     // One deadline for both reads and every resend.
-    let deadline = request_helpers::one_shot_deadline(client);
+    let deadline = request_helpers::one_shot_deadline(client, OneShotKind::Download);
     let mut first_id = Some(request_id);
 
     retry_on_connection_reset(client, deadline, || {
@@ -322,7 +328,7 @@ pub(crate) async fn historical_ticks<T: TickDecoder<T> + Send + 'static>(
     trading_hours: TradingHours,
     ignore_size: bool,
 ) -> Result<Vec<T>, Error> {
-    let deadline = request_helpers::one_shot_deadline(client);
+    let deadline = request_helpers::one_shot_deadline(client, OneShotKind::Download);
 
     retry_on_connection_reset(client, deadline, || async move {
         request_helpers::check_deadline(deadline)?;
@@ -357,7 +363,7 @@ pub(crate) async fn historical_ticks<T: TickDecoder<T> + Send + 'static>(
 
 // Pages `historical_ticks` backward from `end`, back to `start` or until `limit` ticks; see
 // `TickPages` for the rules. Each page is one `historical_ticks` call, so it takes its own
-// `one_shot_timeout` deadline and is resent after a connection reset. Same builder-to-encoder
+// one-shot bound deadline and is resent after a connection reset. Same builder-to-encoder
 // seam as `historical_ticks`.
 pub(crate) async fn historical_ticks_between<T: TickDecoder<T> + PagedTick + Send + 'static>(
     client: &Client,

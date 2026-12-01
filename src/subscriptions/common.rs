@@ -29,6 +29,7 @@ use crate::messages::{IncomingMessages, Notice, OutgoingMessages, ResponseMessag
 ///         SubscriptionItem::Notice(notice) => println!("notice: {notice}"),
 ///         SubscriptionItem::Gap(Gap::Reconnected) => println!("reconnected: resync"),
 ///         SubscriptionItem::Gap(Gap::Lagged { skipped }) => println!("{skipped} frames lost: resync"),
+///         SubscriptionItem::Gap(Gap::LiveUpdatesLost) => println!("request reopened: replace its bars"),
 ///     }
 /// }
 /// # handle(SubscriptionItem::Gap(Gap::Reconnected));
@@ -97,6 +98,14 @@ pub enum Gap {
     /// of each subscription it reopens, and `order_update_stream`, which
     /// survives the reconnect, yields it once the new session is live.
     Reconnected,
+    /// TWS ended a historical bar request with live updates with error 10182
+    /// ([`LIVE_UPDATES_DISCONNECTED_CODE`](crate::LIVE_UPDATES_DISCONNECTED_CODE))
+    /// when its HMDS farm broke, while the connection stayed up, and
+    /// `Client::resubscribing` opened the request again once TWS reported the
+    /// farm back. Yielded before the reopened request's first item. Its `Bars`
+    /// cover the outage and overlap the bars already received: replace them,
+    /// don't append.
+    LiveUpdatesLost,
 }
 
 impl std::fmt::Display for Gap {
@@ -104,6 +113,7 @@ impl std::fmt::Display for Gap {
         match self {
             Gap::Lagged { skipped } => write!(f, "fell behind; {skipped} frames dropped"),
             Gap::Reconnected => write!(f, "transport reconnected; new session"),
+            Gap::LiveUpdatesLost => write!(f, "TWS ended the request (10182); reopened"),
         }
     }
 }
@@ -269,6 +279,18 @@ impl RoutedItem {
             RoutedItem::Notice(_) | RoutedItem::Gap(_) => None,
         }
     }
+
+    /// The item as a subscription receives it once a newer one has been registered under the
+    /// same order id. A TWS error frame on the id can answer that later request, such as a
+    /// refused modify or cancel, while the order goes on working, so it ends only the newest
+    /// subscription; the earlier ones receive it as a notice, also after the newer one is
+    /// dropped.
+    pub(crate) fn for_earlier_subscription(&self) -> RoutedItem {
+        match self {
+            RoutedItem::Error(Error::Notice(notice)) => RoutedItem::Notice(notice.clone()),
+            item => item.clone(),
+        }
+    }
 }
 
 /// The cancel frame for a `T` stream, or `None` when the type has none. An
@@ -292,6 +314,18 @@ pub(crate) fn cancel_frame<T: StreamDecoder<T>>(context: &DecoderContext, reques
 /// pair is exactly where a duplicated predicate drifts.
 pub(crate) fn is_undeclared(ids: &[IncomingMessages], message: &ResponseMessage) -> bool {
     !ids.contains(&message.message_type())
+}
+
+/// A TWS error the decoder knows the request continues after
+/// ([`StreamDecoder::error_continues_request`]) becomes a notice; anything
+/// else passes through.
+///
+/// Shared by both drivers for the same reason as [`is_undeclared`].
+pub(crate) fn continuing_error_as_notice<T: StreamDecoder<T>>(item: RoutedItem, context: &DecoderContext) -> RoutedItem {
+    match item {
+        RoutedItem::Error(Error::Notice(notice)) if T::error_continues_request(&notice, context) => RoutedItem::Notice(notice),
+        item => item,
+    }
 }
 
 /// The item a notice bound to this subscription becomes: data when the
@@ -321,7 +355,7 @@ pub(crate) fn notice_outcome<T: StreamDecoder<T>>(notice: Notice, batch_ended: b
 }
 
 /// Context for decoding responses, providing all necessary state for decoders.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct DecoderContext {
     /// Server version for protocol compatibility
     pub server_version: i32,
@@ -332,6 +366,9 @@ pub struct DecoderContext {
     /// Whether this is a historical bar request with `keepUpToDate`: its
     /// `End` frame is mid-stream rather than the end of the request.
     pub keep_up_to_date: bool,
+    /// Whether this is a market data snapshot (`snapshot` or regulatory
+    /// snapshot) rather than a stream.
+    pub is_snapshot: bool,
 }
 
 impl DecoderContext {
@@ -342,6 +379,7 @@ impl DecoderContext {
             request_type: None,
             is_smart_depth: false,
             keep_up_to_date: false,
+            is_snapshot: false,
         }
     }
 
@@ -361,6 +399,12 @@ impl DecoderContext {
     /// Set the historical bar `keepUpToDate` flag
     pub fn with_keep_up_to_date(mut self, keep_up_to_date: bool) -> Self {
         self.keep_up_to_date = keep_up_to_date;
+        self
+    }
+
+    /// Set the market data snapshot flag
+    pub fn with_snapshot(mut self, is_snapshot: bool) -> Self {
+        self.is_snapshot = is_snapshot;
         self
     }
 }
@@ -399,20 +443,41 @@ pub(crate) trait StreamDecoder<T> {
     /// an error ends a capped stream.
     const END_MESSAGES: &'static [IncomingMessages] = &[];
 
+    /// Whether TWS can end this stream's request with
+    /// [`LIVE_UPDATES_DISCONNECTED_CODE`](crate::LIVE_UPDATES_DISCONNECTED_CODE)
+    /// (10182) when its HMDS farm breaks, so `Client::resubscribing` watches the
+    /// farm notices from the time it opens the request and reopens it once TWS
+    /// reports a recovery. Default: `false`. Per type, so it over-approximates:
+    /// only `keep_up_to_date` requests draw 10182, but the watch must open
+    /// before the request, when the wrapper has no context to tell.
+    const ENDED_BY_FARM_LOSS: bool = false;
+
     /// Whether a terminal error notice also ends the request at TWS, so drop
-    /// writes no cancel (TWS would answer it with 366). Opt in only where
+    /// writes no cancel (TWS would answer it with an error: 300, 310 or 366). Opt in only where
     /// that is wire-verified: ending the stream on our side doesn't prove TWS
     /// ended the request, and a skipped cancel then leaks it at TWS (a market
     /// data line, a scanner slot). Default: `false`, the cancel is written.
     ///
     /// Match the codes verified live, not every error: an unverified terminal
-    /// code (10197 on market data) must keep its cancel. A
+    /// code (10197 on a market data snapshot) must keep its cancel. A
     /// one-shot query with nothing to continue (`HistoricalDataFrame` without
     /// `keep_up_to_date`) may accept any error.
     ///
     /// `context` is the subscription's request context, so a type serving more
     /// than one request mode can answer per request.
     fn rejection_ends_request(_notice: &Notice, _context: &DecoderContext) -> bool {
+        false
+    }
+
+    /// Whether TWS goes on serving the request after this error, so the
+    /// subscription yields it as a `SubscriptionItem::Notice` and keeps reading
+    /// instead of ending. Opt in only where wire-verified that data follows the
+    /// error (10299 on historical bars, 10197 on a market data stream).
+    /// Default: `false`, the error ends the stream.
+    ///
+    /// `context` is the subscription's request context, as for
+    /// [`rejection_ends_request`](Self::rejection_ends_request).
+    fn error_continues_request(_notice: &Notice, _context: &DecoderContext) -> bool {
         false
     }
 
@@ -453,6 +518,17 @@ pub(crate) trait StreamDecoder<T> {
     /// `Drained::Ended`. Opt in only where wire-verified, as for
     /// [`rejection_ends_request`](Self::rejection_ends_request).
     fn ends_request(&self) -> bool {
+        false
+    }
+
+    /// Whether a notice bound to this subscription is the last thing TWS sends
+    /// for the request: the stream yields it as a
+    /// [`SubscriptionItem::Notice`] and then ends, as for
+    /// [`ends_request`](Self::ends_request). A notice that
+    /// [`notice_fails_initial_batch`](Self::notice_fails_initial_batch) turns
+    /// into an error ends the stream anyway. Opt in only where wire-verified.
+    /// Default: `false`.
+    fn notice_ends_request(_notice: &Notice) -> bool {
         false
     }
 

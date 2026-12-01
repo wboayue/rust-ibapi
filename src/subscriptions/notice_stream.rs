@@ -40,6 +40,8 @@ use crate::transport::common::NoticeSink;
 ///         NoticeEvent::Notice(notice) => println!("{notice}"),
 ///         NoticeEvent::Gap(Gap::Lagged { skipped }) => println!("missed {skipped} notices; re-derive connection state"),
 ///         NoticeEvent::Gap(Gap::Reconnected) => println!("new session; resubscribe"),
+///         // Only `Client::resubscribing` yields it, never a notice stream.
+///         NoticeEvent::Gap(Gap::LiveUpdatesLost) => {}
 ///         NoticeEvent::DroppedFrame(frame) => eprintln!("{frame}"),
 ///     }
 /// }
@@ -324,6 +326,16 @@ pub mod async_impl {
                     log::warn!("notice stream fell behind; {skipped} notices dropped (consumer lagged the notice fan-out)");
                     Some(NoticeEvent::Gap(Gap::Lagged { skipped }))
                 }
+            }
+        }
+
+        /// The next event already queued, without waiting; `None` when none is
+        /// (or the bus shut down).
+        pub(crate) fn try_next(&mut self) -> Option<NoticeEvent> {
+            match self.receiver.try_recv() {
+                Ok(event) => Some(event),
+                Err(broadcast::error::TryRecvError::Lagged(skipped)) => Some(NoticeEvent::Gap(Gap::Lagged { skipped })),
+                Err(_) => None,
             }
         }
 

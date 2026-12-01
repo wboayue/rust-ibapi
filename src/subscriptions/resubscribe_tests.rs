@@ -326,3 +326,467 @@ async fn resubscribing_historical_subscribe_async() {
         assert_historical_requests(&bus, case);
     }
 }
+
+// ---- 10182: TWS ends a keep-up-to-date request when its HMDS farm breaks ----
+//
+// Through the real dispatcher over `MemoryStream`: the order between the
+// request's 10182 and the unrouted farm notices is the dispatcher's.
+
+mod farm_loss {
+    use crate::common::test_utils::helpers::{binary_proto, captured_frames, count_proto_msgs, error_frame, TEST_REQ_ID_FIRST};
+    use crate::messages::{IncomingMessages, OutgoingMessages};
+    use crate::testdata::builders::market_data::{historical_data_bar, historical_data_end_response, historical_data_response};
+    use crate::testdata::builders::ResponseProtoEncoder;
+
+    pub(super) const FIRST: i32 = TEST_REQ_ID_FIRST;
+    pub(super) const SECOND: i32 = TEST_REQ_ID_FIRST + 1;
+
+    pub(super) fn bars(request_id: i32) -> Vec<Vec<u8>> {
+        let mut bars = historical_data_response().bar(historical_data_bar(1_678_886_400).ohlc(1.0, 2.0, 0.5, 1.5));
+        bars.request_id = request_id;
+        let mut end = historical_data_end_response();
+        end.request_id = request_id;
+        vec![
+            binary_proto(IncomingMessages::HistoricalData as i32, &bars.to_proto()),
+            binary_proto(IncomingMessages::HistoricalDataEnd as i32, &end.to_proto()),
+        ]
+    }
+
+    pub(super) fn ended(request_id: i32) -> Vec<u8> {
+        error_frame(request_id, 10182, "Failed to request live updates (disconnected).")
+    }
+
+    pub(super) fn hmds_broken() -> Vec<u8> {
+        error_frame(-1, 2105, "HMDS data farm connection is broken:cashhmds")
+    }
+
+    pub(super) fn hmds_ok() -> Vec<u8> {
+        error_frame(-1, 2106, "HMDS data farm connection is OK:cashhmds")
+    }
+
+    pub(super) fn restored() -> Vec<u8> {
+        error_frame(
+            -1,
+            1102,
+            "Connectivity between IBKR and Trader Workstation has been restored - data maintained.",
+        )
+    }
+
+    pub(super) fn cashfarm_ok() -> Vec<u8> {
+        error_frame(-1, 2104, "Market data farm connection is OK:cashfarm")
+    }
+
+    pub(super) fn count(captured: &[u8], message: OutgoingMessages) -> usize {
+        let frames: Vec<Vec<u8>> = captured_frames(captured).into_iter().map(<[u8]>::to_vec).collect();
+        count_proto_msgs(&frames, message)
+    }
+
+    pub(super) struct Case {
+        pub name: &'static str,
+        /// Dispatched before the wrapper reads past the `End`.
+        pub with_ended: fn() -> Vec<Vec<u8>>,
+        /// Pushed once the wrapper is seen waiting; empty when it should not wait.
+        pub recovery: fn() -> Vec<Vec<u8>>,
+    }
+
+    pub(super) const CASES: &[Case] = &[
+        Case {
+            name: "farm back before the 10182 is read: reopens at once",
+            with_ended: || vec![hmds_broken(), ended(FIRST), hmds_ok()],
+            recovery: Vec::new,
+        },
+        Case {
+            name: "waits for the farm's OK; another farm's OK does not end the wait",
+            with_ended: || vec![hmds_broken(), ended(FIRST), cashfarm_ok()],
+            recovery: || vec![hmds_ok()],
+        },
+        Case {
+            name: "waits for the 1102",
+            with_ended: || vec![hmds_broken(), ended(FIRST)],
+            recovery: || vec![restored()],
+        },
+    ];
+}
+
+#[cfg(feature = "sync")]
+#[test]
+fn resubscribing_reopens_after_10182_once_tws_reports_recovery_sync() {
+    use crate::client::sync::Client;
+    use crate::connection::sync::Connection;
+    use crate::market_data::historical::{BarSize, ToDuration};
+    use crate::messages::OutgoingMessages;
+    use crate::subscriptions::NoticeEvent;
+    use crate::transport::sync::{MemoryStream, TcpMessageBus};
+    use farm_loss::*;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    const WAIT: Duration = Duration::from_secs(5);
+    const QUIET: Duration = Duration::from_millis(300);
+
+    fn wait_for(stream: &MemoryStream, requests: usize) {
+        let deadline = Instant::now() + WAIT;
+        while count(&stream.captured(), OutgoingMessages::RequestHistoricalData) < requests {
+            assert!(Instant::now() < deadline, "no request {requests}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    for case in CASES {
+        let stream = MemoryStream::default();
+        let connection = Connection::stubbed(stream.clone(), 100);
+        connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+        let bus = Arc::new(TcpMessageBus::new(connection));
+        bus.process_messages().unwrap();
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+        // The test's own view of the unrouted notices, to know when one was dispatched.
+        let notices = client.notice_stream();
+
+        // One item per `go`, so the test decides when the wrapper reads.
+        let (go, go_rx) = mpsc::channel::<()>();
+        let (items_tx, items) = mpsc::channel();
+        let consumer = std::thread::spawn(move || {
+            let contract = Contract::crypto("BTC").build();
+            let mut stream = client.resubscribing(|| {
+                client
+                    .historical_data(&contract, BarSize::Min)
+                    .duration(1.days())
+                    .subscribe_with_updates()
+            });
+            for () in go_rx {
+                let _ = items_tx.send(stream.next().map(historical_label));
+            }
+        });
+        let next = || {
+            go.send(()).unwrap();
+            items.recv_timeout(WAIT).unwrap_or_else(|_| panic!("{}: no item", case.name))
+        };
+
+        // The first read opens the request; its bars can be routed once it is out.
+        go.send(()).unwrap();
+        wait_for(&stream, 1);
+        for frame in bars(FIRST) {
+            stream.push_inbound(frame);
+        }
+        let first = items.recv_timeout(WAIT).unwrap_or_else(|_| panic!("{}: no item", case.name));
+        assert_eq!(first.as_deref(), Some("bars"), "{}", case.name);
+        assert_eq!(next().as_deref(), Some("end"), "{}", case.name);
+
+        let with_ended = (case.with_ended)();
+        let unrouted = with_ended.len() - 1;
+        for frame in with_ended {
+            stream.push_inbound(frame);
+        }
+        // Every unrouted notice is dispatched once the test's own notice stream has them all.
+        let deadline = Instant::now() + WAIT;
+        let mut seen = 0;
+        while seen < unrouted {
+            match notices.next_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Some(NoticeEvent::Notice(_)) => seen += 1,
+                Some(_) => {}
+                None => panic!("{}: notices not dispatched", case.name),
+            }
+        }
+        // The 10182 is not an item: the next one is the gap, once the request is reopened.
+        let recovery = (case.recovery)();
+        go.send(()).unwrap();
+        if !recovery.is_empty() {
+            std::thread::sleep(QUIET);
+            assert!(items.try_recv().is_err(), "{}: an item before TWS reported a recovery", case.name);
+            let requests = count(&stream.captured(), OutgoingMessages::RequestHistoricalData);
+            assert_eq!(requests, 1, "{}: reopened before TWS reported a recovery", case.name);
+            for frame in recovery {
+                stream.push_inbound(frame);
+            }
+        }
+        let gap = items.recv_timeout(WAIT).unwrap_or_else(|_| panic!("{}: no gap after reopen", case.name));
+        assert_eq!(gap, Some(format!("gap {}", Gap::LiveUpdatesLost)), "{}", case.name);
+        assert_eq!(count(&stream.captured(), OutgoingMessages::RequestHistoricalData), 2, "{}", case.name);
+        for frame in bars(SECOND) {
+            stream.push_inbound(frame);
+        }
+        assert_eq!(next().as_deref(), Some("bars"), "{}", case.name);
+        assert_eq!(
+            count(&stream.captured(), OutgoingMessages::CancelHistoricalData),
+            1,
+            "{}: the ended request is still cancelled",
+            case.name
+        );
+
+        drop(go);
+        consumer.join().unwrap();
+    }
+}
+
+#[cfg(feature = "async")]
+#[tokio::test]
+async fn resubscribing_reopens_after_10182_once_tws_reports_recovery_async() {
+    use crate::client::r#async::Client;
+    use crate::connection::r#async::AsyncConnection;
+    use crate::market_data::historical::{BarSize, ToDuration};
+    use crate::messages::OutgoingMessages;
+    use crate::subscriptions::NoticeEvent;
+    use crate::transport::r#async::{AsyncTcpMessageBus, MemoryStream};
+    use farm_loss::*;
+    use futures::StreamExt;
+    use std::time::Duration;
+
+    const WAIT: Duration = Duration::from_secs(5);
+    const QUIET: Duration = Duration::from_millis(300);
+
+    async fn wait_for(stream: &MemoryStream, requests: usize) {
+        tokio::time::timeout(WAIT, async {
+            while count(&stream.captured(), OutgoingMessages::RequestHistoricalData) < requests {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no request {requests}"));
+    }
+
+    for case in CASES {
+        let stream = MemoryStream::default();
+        let connection = AsyncConnection::stubbed(stream.clone(), 100);
+        connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+        let bus = Arc::new(AsyncTcpMessageBus::new(connection));
+        bus.clone().process_messages().unwrap();
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+        // The test's own view of the unrouted notices, to know when one was dispatched.
+        let mut notices = client.notice_stream();
+        let contract = Contract::crypto("BTC").build();
+        let mut items = std::pin::pin!(client
+            .resubscribing(|| client
+                .historical_data(&contract, BarSize::Min)
+                .duration(1.days())
+                .subscribe_with_updates())
+            .map(historical_label));
+
+        let first = tokio::spawn({
+            let stream = stream.clone();
+            async move {
+                wait_for(&stream, 1).await;
+                for frame in bars(FIRST) {
+                    stream.push_inbound(frame);
+                }
+            }
+        });
+        let next = |item: Option<String>| item.unwrap_or_else(|| panic!("{}: stream ended", case.name));
+        assert_eq!(next(tokio::time::timeout(WAIT, items.next()).await.unwrap()), "bars", "{}", case.name);
+        first.await.unwrap();
+        assert_eq!(next(tokio::time::timeout(WAIT, items.next()).await.unwrap()), "end", "{}", case.name);
+
+        let with_ended = (case.with_ended)();
+        let unrouted = with_ended.len() - 1;
+        for frame in with_ended {
+            stream.push_inbound(frame);
+        }
+        // Every unrouted notice is dispatched once the test's own notice stream has them all.
+        let mut seen = 0;
+        while seen < unrouted {
+            match tokio::time::timeout(WAIT, notices.next()).await.expect("notices not dispatched") {
+                Some(NoticeEvent::Notice(_)) => seen += 1,
+                Some(_) => {}
+                None => panic!("{}: notice stream ended", case.name),
+            }
+        }
+        // The 10182 is not an item: the next one is the gap, once the request is reopened.
+        let recovery = (case.recovery)();
+        if !recovery.is_empty() {
+            assert!(
+                tokio::time::timeout(QUIET, items.next()).await.is_err(),
+                "{}: an item before TWS reported a recovery",
+                case.name
+            );
+            let requests = count(&stream.captured(), OutgoingMessages::RequestHistoricalData);
+            assert_eq!(requests, 1, "{}: reopened before TWS reported a recovery", case.name);
+            for frame in recovery {
+                stream.push_inbound(frame);
+            }
+        }
+        let gap = next(tokio::time::timeout(WAIT, items.next()).await.unwrap());
+        assert_eq!(gap, format!("gap {}", Gap::LiveUpdatesLost), "{}", case.name);
+        assert_eq!(count(&stream.captured(), OutgoingMessages::RequestHistoricalData), 2, "{}", case.name);
+        for frame in bars(SECOND) {
+            stream.push_inbound(frame);
+        }
+        assert_eq!(next(tokio::time::timeout(WAIT, items.next()).await.unwrap()), "bars", "{}", case.name);
+        assert_eq!(
+            count(&stream.captured(), OutgoingMessages::CancelHistoricalData),
+            1,
+            "{}: the ended request is still cancelled",
+            case.name
+        );
+    }
+}
+
+/// The decisions the sync and async drivers share, step by step. The driver
+/// tests above run them through the dispatcher; these name each one.
+mod steps {
+    use crate::common::test_utils::helpers::test_notice;
+    use crate::subscriptions::farm_recovery::Recovery;
+    use crate::subscriptions::resubscribe::{notices_ended, opened, read, waited, FarmWatch, State, Step};
+    use crate::subscriptions::{Gap, SubscriptionItem};
+    use crate::Error;
+
+    type TestStep = Step<&'static str, (), u32>;
+
+    fn state(state: State<&'static str, ()>) -> String {
+        match state {
+            State::Opening { gap } => format!("Opening {gap:?}"),
+            State::Reading(subscription, None) => format!("Reading {subscription}"),
+            State::Reading(subscription, Some(_)) => format!("Reading {subscription}, watching farms"),
+            State::Waiting(_) => "Waiting".to_string(),
+            State::Done => "Done".to_string(),
+        }
+    }
+
+    fn item(item: Result<SubscriptionItem<u32>, Error>) -> String {
+        match item {
+            Ok(SubscriptionItem::Data(data)) => format!("data {data}"),
+            Ok(SubscriptionItem::Notice(notice)) => format!("notice {}", notice.code),
+            Ok(SubscriptionItem::Gap(gap)) => format!("gap {gap:?}"),
+            Err(Error::Notice(notice)) => format!("error {}", notice.code),
+            Err(e) => format!("error {e:?}"),
+        }
+    }
+
+    fn shown(step: TestStep) -> String {
+        match step {
+            Step::Continue(next) => format!("continue in {}", state(next)),
+            Step::Yield(yielded, next) => format!("yield {}, then {}", item(yielded), state(next)),
+            Step::WaitConnected(next) => format!("wait for the reconnect, then {}", state(next)),
+        }
+    }
+
+    fn watch() -> Option<FarmWatch<()>> {
+        Some(FarmWatch::new(()))
+    }
+
+    fn ended_by_farm_loss() -> Error {
+        Error::Notice(test_notice(10182, "Failed to request live updates (disconnected)."))
+    }
+
+    fn rejected() -> Error {
+        Error::Notice(test_notice(200, "No security definition has been found for the request"))
+    }
+
+    struct Case {
+        name: &'static str,
+        step: fn() -> TestStep,
+        expected: &'static str,
+    }
+
+    fn run(cases: &[Case]) {
+        for case in cases {
+            assert_eq!(shown((case.step)()), case.expected, "{}", case.name);
+        }
+    }
+
+    #[test]
+    fn after_open() {
+        run(&[
+            Case {
+                name: "first open",
+                step: || opened(Ok("sub"), None, None),
+                expected: "continue in Reading sub",
+            },
+            Case {
+                name: "a type TWS ends with 10182 is read with a farm watch",
+                step: || opened(Ok("sub"), None, watch()),
+                expected: "continue in Reading sub, watching farms",
+            },
+            Case {
+                name: "a reopen yields its gap before the first item",
+                step: || opened(Ok("sub"), Some(Gap::Reconnected), None),
+                expected: "yield gap Reconnected, then Reading sub",
+            },
+            Case {
+                name: "connection lost before the request went out: open again, keeping the gap",
+                step: || opened(Err(Error::ConnectionReset), Some(Gap::LiveUpdatesLost), watch()),
+                expected: "wait for the reconnect, then Opening Some(LiveUpdatesLost)",
+            },
+            Case {
+                name: "refused: yield the error and end",
+                step: || opened(Err(rejected()), None, watch()),
+                expected: "yield error 200, then Done",
+            },
+        ]);
+    }
+
+    #[test]
+    fn after_read() {
+        run(&[
+            Case {
+                name: "an item: read on",
+                step: || read(Some(Ok(SubscriptionItem::Data(1))), "sub", watch(), false),
+                expected: "yield data 1, then Reading sub, watching farms",
+            },
+            Case {
+                name: "a finished snapshot's last item ends the stream",
+                step: || read(Some(Ok(SubscriptionItem::Data(1))), "sub", None, true),
+                expected: "yield data 1, then Done",
+            },
+            Case {
+                name: "a notice is passed on",
+                step: || read(Some(Ok(SubscriptionItem::Notice(test_notice(2104, "")))), "sub", None, false),
+                expected: "yield notice 2104, then Reading sub",
+            },
+            Case {
+                name: "connection lost: reopen after the reconnect, behind Gap::Reconnected",
+                step: || read(Some(Err(Error::ConnectionReset)), "sub", watch(), false),
+                expected: "wait for the reconnect, then Opening Some(Reconnected)",
+            },
+            Case {
+                name: "10182 on a watched request: wait for TWS to report recovery",
+                step: || read(Some(Err(ended_by_farm_loss())), "sub", watch(), false),
+                expected: "continue in Waiting",
+            },
+            Case {
+                name: "10182 on a type TWS does not end that way: yield it and end",
+                step: || read(Some(Err(ended_by_farm_loss())), "sub", None, false),
+                expected: "yield error 10182, then Done",
+            },
+            Case {
+                name: "another error ends the stream, watched or not",
+                step: || read(Some(Err(rejected())), "sub", watch(), false),
+                expected: "yield error 200, then Done",
+            },
+            Case {
+                name: "the subscription ended",
+                step: || read(None, "sub", watch(), false),
+                expected: "continue in Done",
+            },
+        ]);
+    }
+
+    #[test]
+    fn no_recovery_yet_reads_another_notice() {
+        assert!(waited::<&str, (), u32>(Recovery::Waiting).is_none());
+    }
+
+    #[test]
+    fn while_waiting() {
+        run(&[
+            Case {
+                name: "recovery reported: reopen behind its gap",
+                step: || waited(Recovery::Reopen { gap: Gap::LiveUpdatesLost }).unwrap(),
+                expected: "continue in Opening Some(LiveUpdatesLost)",
+            },
+            Case {
+                name: "reconnected while waiting: reopen behind Gap::Reconnected",
+                step: || waited(Recovery::Reopen { gap: Gap::Reconnected }).unwrap(),
+                expected: "continue in Opening Some(Reconnected)",
+            },
+            Case {
+                name: "notices ended and the reconnect gave up: yield its error",
+                step: || notices_ended(Err(Error::ConnectionReset)),
+                expected: "yield error ConnectionReset, then Done",
+            },
+            Case {
+                name: "notices ended with the client connected: it shut down",
+                step: || notices_ended(Ok(())),
+                expected: "yield error Shutdown, then Done",
+            },
+        ]);
+    }
+}

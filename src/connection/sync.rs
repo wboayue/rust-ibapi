@@ -121,6 +121,14 @@ impl<S: Stream> Connection<S> {
         metadata.clone()
     }
 
+    /// This connection's order-id floor: the `nextValidId` its handshake read.
+    /// No earlier connection with this client id used an id at or above it
+    /// (live 2026-11-30, Gateway 226); an exercise's id can repeat after a
+    /// disconnect (live 2026-11-13, TWS 223).
+    pub(crate) fn order_id_floor(&self) -> i32 {
+        lock(&self.connection_metadata).next_order_id
+    }
+
     /// Get the server version
     pub(crate) fn server_version(&self) -> i32 {
         let connection_metadata = self.connection_metadata.lock().unwrap();
