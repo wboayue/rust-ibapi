@@ -2214,10 +2214,9 @@ permission, so an order that passes every other check is rejected for that.*
 - A crypto BUY order takes only IOC or `Minutes`, a market order only IOC, and FOK was refused on
   every order tried (BUY LMT, BUY MKT, SELL LMT). A market BUY needs a cash quantity; BUY LMT
   `Minutes` and SELL MKT IOC refused one (SELL LMT with a cash quantity was not tried).
-- `Minutes` was sent as the order's `tif` text, and TWS echoes it on the open order. `TimeInForce`
-  has no variant for it (#1314 adds one). IB
-  cancels an unfilled `Minutes` order after 5 minutes; this run could not observe that, as every
-  order was rejected.
+- `Minutes` was sent as the order's `tif` text, and TWS echoes it on the open order. It decodes as
+  `TimeInForce::Minutes` (#1314). IB cancels an unfilled `Minutes` order after 5 minutes; this
+  run could not observe that, as every order was rejected.
 - The open order and the Inactive status came before the 201 in all 21 orders that drew both,
   0.1 to 33 ms apart; the open order and status were then sent again.
 - The 10052, 10289 and 10244 refusals came within 4 ms, with no open order: these orders are not
