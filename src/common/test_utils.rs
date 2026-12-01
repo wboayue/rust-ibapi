@@ -258,6 +258,27 @@ pub mod helpers {
         error_frame(-1, 2104, FARM_OK_MSG)
     }
 
+    /// TWS's 10299 text for a crypto `TRADES` bar request (live 2026-11-24).
+    pub const WHAT_TO_SHOW_SUBSTITUTED_MESSAGE: &str = "Expected what to show is AGGTRADES, please use that instead of TRADES.";
+
+    /// What TWS sends for a crypto `TRADES` bar request (live 2026-11-24): 10299 naming
+    /// `AGGTRADES`, then that series' bars and the end marker, all on `request_id`.
+    pub fn substituted_bar_frames(request_id: i32) -> Vec<Vec<u8>> {
+        use crate::messages::IncomingMessages;
+        use crate::testdata::builders::market_data::{historical_data_bar, historical_data_end_response, historical_data_response};
+        use crate::testdata::builders::ResponseProtoEncoder;
+
+        let mut bars = historical_data_response().bar(historical_data_bar(1_678_886_400).ohlc(185.5, 186.0, 185.25, 185.75));
+        bars.request_id = request_id;
+        let mut end = historical_data_end_response();
+        end.request_id = request_id;
+        vec![
+            error_frame(request_id, 10299, WHAT_TO_SHOW_SUBSTITUTED_MESSAGE),
+            binary_proto(IncomingMessages::HistoricalData as i32, &bars.to_proto()),
+            binary_proto(IncomingMessages::HistoricalDataEnd as i32, &end.to_proto()),
+        ]
+    }
+
     /// Proto-framed ExecutionData frame. `request_id` is at proto tag 1; the
     /// dispatcher's `order_id` / `execution_id` accessors read the nested
     /// `execution.{order_id, exec_id}` sub-message via `ExecutionDetailsMinimal`.

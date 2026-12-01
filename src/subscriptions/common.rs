@@ -311,9 +311,9 @@ pub(crate) fn is_undeclared(ids: &[IncomingMessages], message: &ResponseMessage)
 /// else passes through.
 ///
 /// Shared by both drivers for the same reason as [`is_undeclared`].
-pub(crate) fn continuing_error_as_notice<T: StreamDecoder<T>>(item: RoutedItem, context: &DecoderContext) -> RoutedItem {
+pub(crate) fn continuing_error_as_notice<T: StreamDecoder<T>>(item: RoutedItem) -> RoutedItem {
     match item {
-        RoutedItem::Error(Error::Notice(notice)) if T::error_continues_request(&notice, context) => RoutedItem::Notice(notice),
+        RoutedItem::Error(Error::Notice(notice)) if T::error_continues_request(&notice) => RoutedItem::Notice(notice),
         item => item,
     }
 }
@@ -444,11 +444,10 @@ pub(crate) trait StreamDecoder<T> {
     /// subscription yields it as a `SubscriptionItem::Notice` and keeps reading
     /// instead of ending. Opt in only where wire-verified that data follows the
     /// error (10299 on historical bars). Default: `false`, the error ends the
-    /// stream.
-    ///
-    /// `context` is the subscription's request context, as for
-    /// [`rejection_ends_request`](Self::rejection_ends_request).
-    fn error_continues_request(_notice: &Notice, _context: &DecoderContext) -> bool {
+    /// stream. Takes no request context, unlike
+    /// [`rejection_ends_request`](Self::rejection_ends_request): no verified
+    /// rule depends on one, and the transport's `buffer_limit` route reads it.
+    fn error_continues_request(_notice: &Notice) -> bool {
         false
     }
 

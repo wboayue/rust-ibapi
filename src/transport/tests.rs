@@ -48,35 +48,23 @@ fn for_stream_validates_the_limit_and_takes_the_end_from_the_decoder() {
     use crate::contracts::{ContractDetails, OptionChain};
     use crate::market_data::historical::HistoricalDataFrame;
     use crate::messages::IncomingMessages;
-    use crate::subscriptions::DecoderContext;
 
-    assert!(BufferBound::for_stream::<ContractDetails>(None, &DecoderContext::default())
-        .unwrap()
-        .is_none());
+    assert!(BufferBound::for_stream::<ContractDetails>(None).unwrap().is_none());
     for limit in [0, MAX_BUFFER_LIMIT + 1] {
         assert!(
-            matches!(
-                BufferBound::for_stream::<ContractDetails>(Some(limit), &DecoderContext::default()),
-                Err(Error::InvalidArgument(_))
-            ),
+            matches!(BufferBound::for_stream::<ContractDetails>(Some(limit)), Err(Error::InvalidArgument(_))),
             "limit {limit} must be rejected"
         );
     }
     for limit in [1, MAX_BUFFER_LIMIT] {
-        let bound = BufferBound::for_stream::<ContractDetails>(Some(limit), &DecoderContext::default())
-            .unwrap()
-            .unwrap();
+        let bound = BufferBound::for_stream::<ContractDetails>(Some(limit)).unwrap().unwrap();
         assert_eq!(bound.limit, limit);
         assert_eq!(bound.end, &[IncomingMessages::ContractDataEnd]);
     }
-    let bound = BufferBound::for_stream::<OptionChain>(Some(8), &DecoderContext::default())
-        .unwrap()
-        .unwrap();
+    let bound = BufferBound::for_stream::<OptionChain>(Some(8)).unwrap().unwrap();
     assert_eq!(bound.end, &[IncomingMessages::SecurityDefinitionOptionParameterEnd]);
     // `HistoricalDataEnd` is a data item on this stream, not an end marker.
-    let bound = BufferBound::for_stream::<HistoricalDataFrame>(Some(8), &DecoderContext::default())
-        .unwrap()
-        .unwrap();
+    let bound = BufferBound::for_stream::<HistoricalDataFrame>(Some(8)).unwrap().unwrap();
     assert!(bound.end.is_empty());
 }
 
@@ -93,8 +81,7 @@ fn admit_without_an_end_marker_closes_only_on_error_or_overflow() {
     let state = BoundState::new(BufferBound {
         limit: 2,
         end: &[],
-        continues: |_, _| false,
-        context: crate::subscriptions::DecoderContext::default(),
+        continues: |_| false,
     });
     assert_eq!(state.admit(&response(HistoricalData), 0), Admit::Deliver);
     assert_eq!(state.admit(&response(HistoricalDataEnd), 1), Admit::Deliver);
@@ -105,8 +92,7 @@ fn admit_without_an_end_marker_closes_only_on_error_or_overflow() {
     let state = BoundState::new(BufferBound {
         limit: 2,
         end: &[],
-        continues: |_, _| false,
-        context: crate::subscriptions::DecoderContext::default(),
+        continues: |_| false,
     });
     assert_eq!(state.admit(&Error::ConnectionReset.into(), 0), Admit::Deliver);
     assert!(state.closed(), "an error is terminal");
@@ -119,14 +105,9 @@ fn admit_keeps_the_route_open_after_an_error_the_decoder_continues() {
     use crate::market_data::historical::HistoricalDataFrame;
     use crate::messages::IncomingMessages::HistoricalData;
     use crate::messages::Notice;
-    use crate::subscriptions::DecoderContext;
 
     let error = |code| RoutedItem::Error(Error::Notice(Notice::synthesized(code, String::new())));
-    let bound = || {
-        BufferBound::for_stream::<HistoricalDataFrame>(Some(2), &DecoderContext::default())
-            .unwrap()
-            .unwrap()
-    };
+    let bound = || BufferBound::for_stream::<HistoricalDataFrame>(Some(2)).unwrap().unwrap();
 
     let state = BoundState::new(bound());
     assert_eq!(state.admit(&error(10299), 0), Admit::Deliver);
@@ -151,8 +132,7 @@ fn admit_closes_on_any_of_several_end_markers() {
         let state = BoundState::new(BufferBound {
             limit: 1,
             end: &[OpenOrderEnd, CompletedOrdersEnd],
-            continues: |_, _| false,
-            context: crate::subscriptions::DecoderContext::default(),
+            continues: |_| false,
         });
         assert_eq!(state.admit(&response(OpenOrder), 0), Admit::Deliver);
         // At the cap, an end marker still gets through.

@@ -300,7 +300,8 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     ///   [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
     ///
     /// After error 10299 TWS goes on with the series the error names, and this returns that
-    /// series' bars with nothing to show the substitution: AGGTRADES bars for crypto `TRADES`,
+    /// series' bars with nothing in the returned [`HistoricalData`] to show the substitution (the
+    /// 10299 is logged): AGGTRADES bars for crypto `TRADES`,
     /// TRADES bars for `AGGTRADES` on a stock or future (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`). Request
     /// [`WhatToShow::AggTrades`] for crypto and [`WhatToShow::Trades`] otherwise to get the
     /// series you name.
@@ -391,7 +392,8 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice), then the
     /// substituted series' bars (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`). The notice still classifies as an error
     /// ([`Notice::is_error`](crate::Notice::is_error) is `true`), so match code 10299 before
-    /// stopping on an error notice, or the bars that follow are never read.
+    /// stopping on an error notice, or the bars that follow are never read. On a forex pair,
+    /// `AGGTRADES` draws 10299 then 162, which ends the request.
     ///
     /// # Errors
     /// [`Error::InvalidArgument`], with nothing sent, for a range the client rejects before sending (see
@@ -558,7 +560,8 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     ///   [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
     ///
     /// After error 10299 TWS goes on with the series the error names, and this returns that
-    /// series' bars with nothing to show the substitution: AGGTRADES bars for crypto `TRADES`,
+    /// series' bars with nothing in the returned [`HistoricalData`] to show the substitution (the
+    /// 10299 is logged): AGGTRADES bars for crypto `TRADES`,
     /// TRADES bars for `AGGTRADES` on a stock or future (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`). Request
     /// [`WhatToShow::AggTrades`] for crypto and [`WhatToShow::Trades`] otherwise to get the
     /// series you name.
@@ -653,7 +656,8 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice), then the
     /// substituted series' bars (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`). The notice still classifies as an error
     /// ([`Notice::is_error`](crate::Notice::is_error) is `true`), so match code 10299 before
-    /// stopping on an error notice, or the bars that follow are never read.
+    /// stopping on an error notice, or the bars that follow are never read. On a forex pair,
+    /// `AGGTRADES` draws 10299 then 162, which ends the request.
     ///
     /// # Errors
     /// [`Error::InvalidArgument`], with nothing sent, for a range the client rejects before sending (see

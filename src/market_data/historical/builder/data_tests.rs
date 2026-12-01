@@ -32,7 +32,7 @@ fn response_pair(bars: Vec<HistoricalDataBarFields>) -> Vec<ResponseMessage> {
 
 /// 10299 ahead of the bars: TWS substitutes the `whatToShow` the error names and sends that
 /// series, as for crypto `TRADES` (live 2026-11-24).
-const SUBSTITUTED_MESSAGE: &str = "Expected what to show is AGGTRADES, please use that instead of TRADES.";
+use crate::common::test_utils::helpers::WHAT_TO_SHOW_SUBSTITUTED_MESSAGE as SUBSTITUTED_MESSAGE;
 
 fn substituted_response_pair() -> Vec<ResponseMessage> {
     let mut responses = vec![proto_error_response(TEST_REQ_ID_FIRST, 10299, SUBSTITUTED_MESSAGE)];
@@ -559,6 +559,9 @@ mod sync_tests {
             "got {:?}",
             items[3]
         );
+
+        drop(subscription);
+        assert_eq!(cancels(&bus), 1, "10299 is not a rejection; drop still cancels");
     }
 }
 
@@ -1021,5 +1024,8 @@ mod async_tests {
             "got {:?}",
             items[3]
         );
+
+        subscription.cancel().await;
+        assert_eq!(cancels(&bus), 1, "10299 is not a rejection; cancel still writes one");
     }
 }
