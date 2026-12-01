@@ -232,3 +232,39 @@ fn unanswered_replies_count_by_end_marker() {
     unanswered.clear();
     assert_eq!(unanswered.pending(M::OpenOrderEnd), 0, "clear kept a count");
 }
+
+/// An `AccountValue` frame of `key` = `value`, as TWS sends it.
+pub(super) fn account_value_frame(key: &str, value: &str) -> Vec<u8> {
+    use crate::testdata::builders::accounts::account_value;
+    use crate::testdata::builders::ResponseProtoEncoder;
+    let proto = account_value().key(key).value(value).to_proto();
+    crate::common::test_utils::helpers::binary_proto(crate::messages::IncomingMessages::AccountValue as i32, &proto)
+}
+
+/// The `AccountDownloadEnd` frame that ends the initial dump.
+pub(super) fn account_download_end_frame() -> Vec<u8> {
+    use crate::testdata::builders::accounts::account_download_end;
+    use crate::testdata::builders::ResponseProtoEncoder;
+    let proto = account_download_end().to_proto();
+    crate::common::test_utils::helpers::binary_proto(crate::messages::IncomingMessages::AccountDownloadEnd as i32, &proto)
+}
+
+/// A `PortfolioValue` frame for the contract `con_id`, as TWS sends it.
+pub(super) fn portfolio_value_frame(con_id: i32) -> Vec<u8> {
+    use crate::testdata::builders::accounts::portfolio_value;
+    use crate::testdata::builders::ResponseProtoEncoder;
+    let proto = portfolio_value().contract_id(con_id).to_proto();
+    crate::common::test_utils::helpers::binary_proto(crate::messages::IncomingMessages::PortfolioValue as i32, &proto)
+}
+
+/// `key=value` for an account value, `position <con_id>` for a position,
+/// `End` for the end marker.
+pub(super) fn account_update_label(update: &crate::accounts::AccountUpdate) -> String {
+    use crate::accounts::AccountUpdate;
+    match update {
+        AccountUpdate::AccountValue(value) => format!("{}={}", value.key, value.value),
+        AccountUpdate::PortfolioValue(position) => format!("position {}", position.contract.contract_id),
+        AccountUpdate::End => "End".to_string(),
+        other => panic!("unexpected account update {other:?}"),
+    }
+}

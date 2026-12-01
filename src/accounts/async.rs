@@ -289,6 +289,15 @@ impl Client {
     /// after the drop can still be refused. To stream several accounts at once, use
     /// [`account_updates_multi`](Client::account_updates_multi).
     ///
+    /// A second subscription to the account already streaming sends no request: TWS answers
+    /// a repeated subscribe with nothing. It starts from the values the client holds for the
+    /// stream (the latest TWS sent for each account value and position), then
+    /// [`AccountUpdate::End`] once the initial dump has ended, then live updates. Existing
+    /// subscriptions see nothing new. The copy holds one item per value and position, in the
+    /// order they first arrived, and one [`AccountUpdate::UpdateTime`], the latest. No fresh
+    /// dump is requested, so an unchanged value may date from up to TWS's 3-minute update
+    /// interval ago.
+    ///
     /// # Arguments
     /// * `account` - The account id (i.e. U1234567) for which the information is requested.
     ///

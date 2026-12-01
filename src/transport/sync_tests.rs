@@ -1265,8 +1265,8 @@ fn account_updates_slot(bus: &TcpMessageBus<MemoryStream>) -> Option<crate::acco
     bus.shared_channels.counts.lock().unwrap().account_updates().cloned()
 }
 
-/// The same account again shares the one TWS stream: both requests go out,
-/// and only the last drop cancels and frees the slot.
+/// The same account again shares the one TWS stream: only the first request
+/// goes out, and only the last drop cancels and frees the slot.
 #[test]
 fn account_updates_same_account_shares() -> Result<(), Error> {
     let (stream, bus) = make_bus();
@@ -1274,7 +1274,7 @@ fn account_updates_same_account_shares() -> Result<(), Error> {
 
     let first = account_updates_subscription(&bus, "DU1")?;
     let second = account_updates_subscription(&bus, "DU1")?;
-    assert_eq!(count_frames(&stream.captured(), &account_updates_request("DU1")), 2);
+    assert_eq!(count_frames(&stream.captured(), &account_updates_request("DU1")), 1);
     assert_eq!(bus.shared_channels.counts.lock().unwrap().live(OutgoingMessages::RequestAccountData), 2);
 
     drop(first);
@@ -1288,6 +1288,99 @@ fn account_updates_same_account_shares() -> Result<(), Error> {
     drop(second);
     assert_eq!(count_frames(&stream.captured(), &cancel), 1);
     assert_eq!(account_updates_slot(&bus), None);
+    Ok(())
+}
+
+/// The labels of the account updates `subscription` has queued.
+fn queued_account_updates(subscription: &AccountUpdatesSubscription) -> Vec<String> {
+    use crate::transport::tests::account_update_label;
+    std::iter::from_fn(|| subscription.next_timeout(TICK))
+        .map(|item| match item {
+            Ok(crate::subscriptions::SubscriptionItem::Data(update)) => account_update_label(&update),
+            other => panic!("unexpected item {other:?}"),
+        })
+        .collect()
+}
+
+/// A second subscription to the live account writes no request and starts
+/// from the stream's latest frames: each value as last sent, then `End` once
+/// the initial dump has ended, whether it subscribed after the dump or
+/// during it. The first subscription gets nothing extra.
+#[test]
+fn account_updates_second_subscription_starts_from_the_stream() -> Result<(), Error> {
+    use crate::transport::tests::{account_download_end_frame, account_value_frame, portfolio_value_frame};
+    let first_reads = [
+        "NetLiquidation=100",
+        "position 1",
+        "End",
+        "NetLiquidation=150",
+        "position 2",
+        "position 1",
+        "NetLiquidation=200",
+    ];
+    // Frames routed before the second subscription, out of: value 100,
+    // position 1, End, value 150, position 2, an update of position 1, then
+    // value 200 after it.
+    let cases: [(&str, usize, &[&str]); 2] = [
+        (
+            "after the dump",
+            6,
+            &["NetLiquidation=150", "position 1", "position 2", "End", "NetLiquidation=200"],
+        ),
+        ("during the dump", 1, &first_reads),
+    ];
+    for (label, before, second_reads) in cases {
+        let (stream, bus) = make_bus();
+        let frames = [
+            account_value_frame("NetLiquidation", "100"),
+            portfolio_value_frame(1),
+            account_download_end_frame(),
+            account_value_frame("NetLiquidation", "150"),
+            portfolio_value_frame(2),
+            portfolio_value_frame(1),
+            account_value_frame("NetLiquidation", "200"),
+        ];
+        let first = account_updates_subscription(&bus, "DU1")?;
+        for frame in &frames[..before] {
+            stream.push_inbound(frame.clone());
+            bus.dispatch()?;
+        }
+        let second = account_updates_subscription(&bus, "DU1")?;
+        for frame in &frames[before..] {
+            stream.push_inbound(frame.clone());
+            bus.dispatch()?;
+        }
+
+        assert_eq!(count_frames(&stream.captured(), &account_updates_request("DU1")), 1, "{label}");
+        assert_eq!(queued_account_updates(&first), first_reads, "{label}: first");
+        assert_eq!(queued_account_updates(&second), second_reads, "{label}: second");
+    }
+    Ok(())
+}
+
+/// The stream's frames are forgotten when its last subscription ends or the
+/// session resets: the next subscription writes its request and starts
+/// empty.
+#[test]
+fn account_updates_seed_ends_with_the_stream() -> Result<(), Error> {
+    use crate::transport::tests::{account_download_end_frame, account_value_frame};
+    for reset in [false, true] {
+        let (stream, bus) = make_bus();
+        let first = account_updates_subscription(&bus, "DU1")?;
+        for frame in [account_value_frame("NetLiquidation", "100"), account_download_end_frame()] {
+            stream.push_inbound(frame);
+            bus.dispatch()?;
+        }
+        if reset {
+            bus.reset();
+        } else {
+            drop(first);
+        }
+
+        let next = account_updates_subscription(&bus, "DU1")?;
+        assert_eq!(count_frames(&stream.captured(), &account_updates_request("DU1")), 2, "reset: {reset}");
+        assert!(queued_account_updates(&next).is_empty(), "reset: {reset}: started from the ended stream");
+    }
     Ok(())
 }
 

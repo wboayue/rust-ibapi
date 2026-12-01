@@ -20,6 +20,7 @@ use crate::client::ids::{OrderId, RequestId, WireId};
 use crate::connection::common::STARTUP_STALL;
 use crate::connection::sync::Connection;
 
+use super::account_snapshot::AccountSnapshot;
 use super::common::{lock, log_orphan, report_unroutable_frame, validate_frame_length, write_lock, Lease, LeaseRef, LiveExecutions};
 use super::order_taps::{NewTap, OrderTaps};
 use super::rate_limiter::RateLimiter;
@@ -117,6 +118,22 @@ impl SharedSubscriber {
 struct SharedSubscribers {
     live: Vec<SharedSubscriber>,
     unanswered: UnansweredReplies,
+    // The live account-updates stream's latest frames, recorded under the
+    // lock that delivers them, so a seeded subscription neither misses nor
+    // repeats a frame.
+    account: AccountSnapshot,
+}
+
+// What a new shared subscription does with the account-updates record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Seed {
+    // Not an account-updates subscription.
+    None,
+    // The first subscription to an account: its stream is recorded.
+    StartRecording,
+    // A second subscription to the live account: it writes nothing and
+    // starts from the stream's latest frames.
+    FromStream,
 }
 
 // For requests without an identifier, responses are routed by message type
@@ -156,11 +173,23 @@ impl SharedChannels {
 
     // Registers `sender` for every response type of `request`, counting the
     // request as unanswered, and returns its entry in `UnansweredReplies`.
-    // Panics if `request` has no mapping.
-    fn add(&self, request: OutgoingMessages, sender: Sender<RoutedItem>, lease: LeaseRef) -> Option<u64> {
+    // A second account-updates subscription to the live account first gets
+    // the stream's latest frames (`seed`); the first one starts recording
+    // them. Panics if `request` has no mapping.
+    fn add(&self, request: OutgoingMessages, sender: Sender<RoutedItem>, lease: LeaseRef, seed: Seed) -> Option<u64> {
         let responses = shared_channel_configuration::response_types(request)
             .unwrap_or_else(|| panic!("unsupported request message {request:?}. check mapping in messages::shared_channel_configuration"));
         let mut subscribers = self.subscribers();
+        match seed {
+            Seed::None => {}
+            Seed::StartRecording => subscribers.account.start(),
+            Seed::FromStream => {
+                for frame in subscribers.account.seed() {
+                    // The receiver is held by the caller, so the send succeeds.
+                    let _ = sender.send(frame.into());
+                }
+            }
+        }
         let skip = subscribers.unanswered.add(request);
         subscribers.live.push(SharedSubscriber {
             request,
@@ -189,7 +218,10 @@ impl SharedChannels {
     // write so the count and the wire agree, and the registration comes
     // under it, before the write, so no response can arrive ahead of it and
     // unanswered requests are counted in wire order. `account` is the
-    // account-updates account, checked before anything is registered.
+    // account-updates account, checked before anything is registered. A
+    // second subscription to the live account writes nothing: TWS answers a
+    // repeated subscribe with nothing, so it starts from the stream's latest
+    // frames instead.
     fn subscribe(
         &self,
         message_type: OutgoingMessages,
@@ -200,10 +232,20 @@ impl SharedChannels {
     ) -> Result<SharedTicket, Error> {
         let mut counts = lock(&self.counts);
         counts.check_account_updates(account)?;
-        let reply = self.add(message_type, sender, lease.clone());
-        if let Err(e) = write() {
+        let seed = match account {
+            Some(account) if counts.is_account_updates_live(account) => Seed::FromStream,
+            Some(_) => Seed::StartRecording,
+            None => Seed::None,
+        };
+        let reply = self.add(message_type, sender, lease.clone(), seed);
+        let written = if seed == Seed::FromStream { Ok(()) } else { write() };
+        if let Err(e) = written {
             self.remove(&lease);
-            self.subscribers().unanswered.withdraw(message_type);
+            let mut subscribers = self.subscribers();
+            subscribers.unanswered.withdraw(message_type);
+            if seed == Seed::StartRecording {
+                subscribers.account.stop();
+            }
             return Err(e);
         }
         let mut subscribers = self.subscribers();
@@ -227,6 +269,9 @@ impl SharedChannels {
         if !counts.unsubscribe(ticket) {
             return Ok(());
         }
+        if ticket.message_type == OutgoingMessages::RequestAccountData {
+            self.subscribers().account.stop();
+        }
         write()
     }
 
@@ -236,7 +281,7 @@ impl SharedChannels {
     // meanwhile neither gets the refusal nor loses its reply to it.
     fn refuse<I: Fn() -> RoutedItem>(&self, request: OutgoingMessages, item: I) {
         let mut subscribers = self.subscribers();
-        let SharedSubscribers { live, unanswered } = &mut *subscribers;
+        let SharedSubscribers { live, unanswered, .. } = &mut *subscribers;
         // A subscription whose request is still being written is not
         // refused: the refusal answers an earlier request.
         live.retain(|subscriber| {
@@ -249,7 +294,9 @@ impl SharedChannels {
     // generation so their later drops cannot touch the next session's counts.
     fn reset_counts(&self) {
         lock(&self.counts).reset();
-        self.subscribers().unanswered.clear();
+        let mut subscribers = self.subscribers();
+        subscribers.unanswered.clear();
+        subscribers.account.stop();
     }
 
     // Sends `item()` to every subscriber selected by `filter`; returns how
@@ -288,6 +335,7 @@ impl SharedChannels {
             subscriber.skip.skips(message_type) || subscriber.deliver(message.clone().into())
         });
         subscribers.unanswered.answered(message_type);
+        subscribers.account.record(message_type, message);
         if !registered {
             trace!("no shared subscription for {message_type:?}: frame dropped");
         }

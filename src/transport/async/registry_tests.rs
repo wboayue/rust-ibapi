@@ -40,7 +40,7 @@ async fn subscribe(channels: &SharedChannels, request: OutgoingMessages) -> broa
         .subscribe(request, None, &AtomicBool::new(false), || async { Ok(()) })
         .await
         .unwrap()
-        .0
+        .receiver
 }
 
 #[tokio::test]
