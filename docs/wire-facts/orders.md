@@ -573,7 +573,9 @@ second client with 1, other clients' orders resting too.*
 
   The first row arrived at 22:37:06.111; both rows read `71000009 PreSubmitted client 9875`.
 - **Not probed:** whether a busier account ever interleaves two replies, an unsolicited
-  `OpenOrderEnd` while a request is outstanding; whether a held
+  `OpenOrderEnd` while a request is outstanding; a `cancelPositions` sent mid-dump (one sent
+  before the first frame does not stop the reply: see
+  [accounts.md](accounts.md#cancelpositions-does-not-stop-the-reply-it-cancels)); whether a held
   `reqOpenOrders` reply arrives before or after the reply to one sent later (the 2026-11-28 run
   sent no later one); whether a held reply lists the orders as they were when it was sent or
   when it was answered. `reqAutoOpenOrders`: see

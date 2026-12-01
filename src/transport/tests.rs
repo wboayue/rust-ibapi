@@ -9,8 +9,8 @@ fn account_updates_slot_follows_the_account_data_count() {
     let mut counts = SharedCounts::default();
     assert!(counts.check_account_updates(Some(&account("DU1"))).is_ok(), "empty slot refused");
 
-    let first = counts.subscribe(OutgoingMessages::RequestAccountData, Some(&account("DU1")));
-    let second = counts.subscribe(OutgoingMessages::RequestAccountData, Some(&account("DU1")));
+    let first = counts.subscribe(OutgoingMessages::RequestAccountData, Some(&account("DU1")), None);
+    let second = counts.subscribe(OutgoingMessages::RequestAccountData, Some(&account("DU1")), None);
     assert!(counts.check_account_updates(Some(&account("DU1"))).is_ok(), "same account refused");
     assert!(matches!(
         counts.check_account_updates(Some(&account("DU2"))),
@@ -18,7 +18,7 @@ fn account_updates_slot_follows_the_account_data_count() {
     ));
 
     // Another type's last subscription ending leaves the slot alone.
-    let positions = counts.subscribe(OutgoingMessages::RequestPositions, None);
+    let positions = counts.subscribe(OutgoingMessages::RequestPositions, None, None);
     assert!(counts.unsubscribe(positions));
     assert_eq!(counts.account_updates(), Some(&account("DU1")));
 
@@ -32,11 +32,11 @@ fn account_updates_slot_follows_the_account_data_count() {
 #[test]
 fn reset_frees_the_account_updates_slot() {
     let mut counts = SharedCounts::default();
-    let stale = counts.subscribe(OutgoingMessages::RequestAccountData, Some(&account("DU1")));
+    let stale = counts.subscribe(OutgoingMessages::RequestAccountData, Some(&account("DU1")), None);
     counts.reset();
     assert_eq!(counts.account_updates(), None);
 
-    counts.subscribe(OutgoingMessages::RequestAccountData, Some(&account("DU2")));
+    counts.subscribe(OutgoingMessages::RequestAccountData, Some(&account("DU2")), None);
     assert!(!counts.unsubscribe(stale), "stale ticket released the new session");
     assert_eq!(counts.account_updates(), Some(&account("DU2")));
 }
@@ -144,7 +144,7 @@ fn admit_closes_on_any_of_several_end_markers() {
 /// Requests sharing an end marker share one count, an end marker with
 /// nothing outstanding (the `OpenOrderEnd` TWS sends at connect) is ignored,
 /// a skip passes over every frame up to and including its last end marker,
-/// and only kinds with a `reply_end` are counted.
+/// and a refusal retires one reply per request still waiting, at least one.
 #[test]
 fn unanswered_replies_count_by_end_marker() {
     use crate::messages::IncomingMessages as M;
@@ -172,12 +172,40 @@ fn unanswered_replies_count_by_end_marker() {
     unanswered.answered(M::OpenOrderEnd);
     assert_eq!(unanswered.pending(M::OpenOrderEnd), 0);
 
-    unanswered.add(OutgoingMessages::RequestAllOpenOrders);
-    unanswered.withdraw(OutgoingMessages::RequestAllOpenOrders);
-    assert_eq!(unanswered.pending(M::OpenOrderEnd), 0, "a withdrawn request still counted");
-
     unanswered.add(OutgoingMessages::RequestPositions);
-    assert_eq!(unanswered.pending(M::PositionEnd), 0, "positions are not counted");
+    unanswered.withdraw(OutgoingMessages::RequestPositions);
+    assert_eq!(unanswered.pending(M::PositionEnd), 0, "a withdrawn request still counted");
+
+    let written = |unanswered: &mut UnansweredReplies| {
+        let skip = unanswered.add(OutgoingMessages::RequestPositions);
+        unanswered.written(OutgoingMessages::RequestPositions, skip.reply);
+        skip
+    };
+    written(&mut unanswered);
+    written(&mut unanswered);
+    unanswered.refused(OutgoingMessages::RequestPositions);
+    assert_eq!(unanswered.pending(M::PositionEnd), 0, "a refusal kept the reply of a request it ended");
+
+    written(&mut unanswered);
+    let being_written = unanswered.add(OutgoingMessages::RequestPositions);
+    unanswered.refused(OutgoingMessages::RequestPositions);
+    assert_eq!(unanswered.pending(M::PositionEnd), 1, "a refusal retired a request still being written");
+    assert_eq!(unanswered.written(OutgoingMessages::RequestPositions, being_written.reply), Some(0));
+    unanswered.answered(M::PositionEnd);
+
+    let abandoned = written(&mut unanswered);
+    written(&mut unanswered);
+    unanswered.abandon(SharedTicket {
+        message_type: OutgoingMessages::RequestPositions,
+        generation: 0,
+        reply: abandoned.reply,
+    });
+    unanswered.refused(OutgoingMessages::RequestPositions);
+    assert_eq!(unanswered.pending(M::PositionEnd), 1, "a refusal retires one reply per waiting request");
+    unanswered.refused(OutgoingMessages::RequestPositions);
+    assert_eq!(unanswered.pending(M::PositionEnd), 0, "a refusal with no waiting request kept a count");
+    unanswered.refused(OutgoingMessages::RequestPositions);
+    assert_eq!(unanswered.pending(M::PositionEnd), 0);
     unanswered.add(OutgoingMessages::RequestAccountData);
     assert_eq!(unanswered.pending(M::AccountDownloadEnd), 0, "account updates are not counted");
 

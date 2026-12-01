@@ -21,6 +21,11 @@ impl Client {
     ///
     /// The stream first replays the full position list and then sends incremental updates.
     ///
+    /// Overlapping requests each read their own reply. A request made after a dropped or
+    /// cancelled one first waits for that request's reply, which TWS still sends: a
+    /// `cancelPositions` written right after the request still drew every position and the
+    /// `PositionEnd`. A request-less 2151 (below) or a reconnect clears the wait.
+    ///
     /// # Errors
     ///
     /// The stream ends with `Err(Error::Notice)` of code

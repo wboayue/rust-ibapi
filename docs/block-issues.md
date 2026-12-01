@@ -76,6 +76,16 @@ Rebuild the probe as a temporary `#[ignore]`d in-crate async test: open `order_u
 
 **Unblocked by:** a live run of each probe below, recorded in `docs/wire-facts/`.
 
+### Two positions requests outstanding at once during an outage
+
+- **Assumes:** one 2151 for each request
+  ([A positions request during an internet outage gets 2151, then nothing](wire-facts/accounts.md#a-positions-request-during-an-internet-outage-gets-2151-then-nothing)).
+  Two requests sent one after the other each drew their own 2151; two outstanding at once have
+  not been tried.
+- **Run on paper TWS:** after the 1100, write two `reqPositions` back to back, one of them from a
+  subscription dropped at once, and count the 2151s and how long each request waits.
+- **When:** needs an outage; a weekend is fine.
+
 ### A held order-list reply and the reply to a later request
 
 - **Assumes:** replies sharing an end marker come in the order the requests were sent

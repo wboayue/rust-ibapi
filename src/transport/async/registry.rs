@@ -160,6 +160,9 @@ struct SharedReplies {
     dispatched: HashMap<IncomingMessages, usize>,
     generation: u64,
     resetting: bool,
+    /// Request-less refusals delivered per request type; see
+    /// [`SharedReplySkip::refusals`].
+    refusals: HashMap<OutgoingMessages, usize>,
 }
 
 #[derive(Default)]
@@ -167,6 +170,10 @@ pub(super) struct SharedReplySkip {
     skip: ReplySkip,
     cursor: Option<ReplyCursor>,
     pub(super) finished: bool,
+    /// Refusals delivered to the channel while this subscription's request
+    /// was still being written. They answer earlier requests, so the
+    /// subscription passes over them.
+    refusals: usize,
 }
 
 #[derive(Clone)]
@@ -192,6 +199,7 @@ impl SharedReplySkip {
                 skip = ReplySkip {
                     end: Some(end),
                     remaining: cursor.skip_through.saturating_sub(dispatched),
+                    reply: self.skip.reply,
                 };
             }
         }
@@ -201,6 +209,8 @@ impl SharedReplySkip {
                 skip,
                 cursor: self.cursor.clone(),
                 finished: false,
+                // The clone's receiver starts after them.
+                refusals: 0,
             },
         )
     }
@@ -217,6 +227,15 @@ impl SharedReplySkip {
 
     pub(super) fn skips(&mut self, message_type: IncomingMessages) -> bool {
         self.skip.skips(message_type)
+    }
+
+    /// `true` for a refusal that answers an earlier request (see `refusals`).
+    pub(super) fn skips_refusal(&mut self) -> bool {
+        if self.refusals == 0 {
+            return false;
+        }
+        self.refusals -= 1;
+        true
     }
 }
 
@@ -288,7 +307,9 @@ impl SharedChannels {
     ) -> Result<(broadcast::Receiver<RoutedItem>, SharedTicket, SharedReplySkip), Error> {
         let mut counts = self.counts.lock().await;
         counts.check_account_updates(account)?;
-        let (receiver, skip) = {
+        let refusals_before;
+        let dispatched_before;
+        let (receiver, mut skip) = {
             let mut replies = lock(&self.replies);
             if replies.resetting {
                 return Err(Error::ConnectionReset);
@@ -299,6 +320,8 @@ impl SharedChannels {
                 .map(SharedChannel::subscribe)
                 .ok_or_else(|| Error::InvalidArgument(format!("No shared channel configured for message type: {message_type:?}")))?;
             let skip = replies.unanswered.add(message_type);
+            refusals_before = replies.refusals.get(&message_type).copied().unwrap_or(0);
+            dispatched_before = skip.end.and_then(|end| replies.dispatched.get(&end).copied()).unwrap_or(0);
             let skip_through = skip
                 .end
                 .filter(|_| skip.remaining > 0)
@@ -314,6 +337,7 @@ impl SharedChannels {
                     skip,
                     cursor: Some(cursor),
                     finished: false,
+                    refusals: 0,
                 },
             )
         };
@@ -325,12 +349,26 @@ impl SharedChannels {
             started,
         };
         write().await?;
-        let replies = lock(&self.replies);
+        let mut replies = lock(&self.replies);
         if replies.resetting {
             return Err(Error::ConnectionReset);
         }
         std::mem::forget(pending);
-        Ok((receiver, counts.subscribe(message_type, account), skip))
+        if let (Some(ahead), Some(end)) = (replies.unanswered.written(message_type, skip.skip.reply), skip.skip.end) {
+            if skip.skip.remaining > 0 {
+                // The receiver still holds the end markers dispatched during
+                // the write; a refusal meanwhile retired replies without one.
+                let dispatched = replies.dispatched.get(&end).copied().unwrap_or(0);
+                skip.skip.remaining = ahead + (dispatched - dispatched_before);
+                if let Some(cursor) = &mut skip.cursor {
+                    cursor.skip_through = dispatched + ahead;
+                }
+            }
+        }
+        // Refusals delivered while the write ran answer earlier requests;
+        // the receiver passes over them.
+        skip.refusals = replies.refusals.get(&message_type).copied().unwrap_or(0) - refusals_before;
+        Ok((receiver, counts.subscribe(message_type, account, skip.skip.reply), skip))
     }
 
     /// Uncounts `ticket`'s subscription; runs `write` (the cancel) only when
@@ -342,11 +380,26 @@ impl SharedChannels {
         write: impl FnOnce() -> F,
     ) -> Result<(), Error> {
         let mut counts = self.counts.lock().await;
-        let resetting = lock(&self.replies).resetting;
+        let resetting = {
+            let mut replies = lock(&self.replies);
+            replies.unanswered.abandon(ticket);
+            replies.resetting
+        };
         if resetting || !counts.unsubscribe(ticket) {
             return Ok(());
         }
         write().await
+    }
+
+    /// Delivers `item()`, a request-less refusal of `request`, to its channel
+    /// and retires the replies it refuses (see [`UnansweredReplies::refused`]),
+    /// under one lock: a subscription made meanwhile neither gets the refusal
+    /// nor loses its reply to it.
+    pub(super) fn refuse(&self, request: OutgoingMessages, item: impl Fn() -> RoutedItem) {
+        let mut replies = lock(&self.replies);
+        self.send_to_request(request, item);
+        *replies.refusals.entry(request).or_default() += 1;
+        replies.unanswered.refused(request);
     }
 
     fn channels(&self) -> RwLockReadGuard<'_, HashMap<OutgoingMessages, SharedChannel>> {
