@@ -861,11 +861,14 @@ async fn shared_subscription_cancel_waits_for_last_subscriber() {
         "cancel written while a subscription is still live"
     );
 
-    stream.push_inbound(binary_proto(
-        crate::messages::IncomingMessages::PositionEnd as i32,
-        &crate::proto::PositionEnd {},
-    ));
-    bus.read_and_route_message().await.unwrap();
+    // TWS answers each request: the survivor passes over the first reply.
+    for _ in 0..2 {
+        stream.push_inbound(binary_proto(
+            crate::messages::IncomingMessages::PositionEnd as i32,
+            &crate::proto::PositionEnd {},
+        ));
+        bus.read_and_route_message().await.unwrap();
+    }
     let item = next_item(&mut second).await.expect("survivor received nothing").unwrap();
     assert!(matches!(item, SubscriptionItem::Data(PositionUpdate::PositionEnd)), "got: {item:?}");
 
@@ -1076,6 +1079,11 @@ fn reply_frames() -> Vec<ReplyFrames> {
                 binary_proto(M::CompletedOrdersEnd as i32, &crate::proto::CompletedOrdersEnd {}),
             ),
         },
+        ReplyFrames {
+            request: OutgoingMessages::RequestPositions,
+            data: (M::Position, binary_proto(M::Position as i32, &crate::proto::Position::default())),
+            end: (M::PositionEnd, binary_proto(M::PositionEnd as i32, &crate::proto::PositionEnd {})),
+        },
     ]
 }
 
@@ -1209,6 +1217,93 @@ async fn reset_forgets_unanswered_replies() {
     bus.read_and_route_message().await.unwrap();
 
     assert_eq!(next_message(&mut after).await.message_type(), M::OpenOrderEnd);
+}
+
+/// A `cancelPositions` written right after `reqPositions` does not stop the reply: live, all
+/// four positions and the `PositionEnd` arrived after it. The cancelled request stays counted,
+/// so a request written next passes over that reply and reads its own.
+#[tokio::test]
+async fn cancelled_positions_request_stays_counted() {
+    use crate::messages::IncomingMessages as M;
+    let ReplyFrames { data, end, .. } = reply_frames()
+        .into_iter()
+        .find(|frames| frames.request == OutgoingMessages::RequestPositions)
+        .expect("positions frames");
+    let (stream, bus) = make_bus();
+
+    let cancelled = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    let ticket = cancelled.shared_ticket().expect("a shared subscription carries its ticket");
+    bus.cancel_shared_subscription(ticket, Some(positions_cancel())).await.unwrap();
+    drop(cancelled);
+    let mut after = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    for frame in [&data.1, &end.1] {
+        stream.push_inbound(frame.clone());
+        bus.read_and_route_message().await.unwrap();
+    }
+    assert!(after.try_next_routed().is_none(), "read the cancelled request's reply");
+    for frame in [&data.1, &end.1] {
+        stream.push_inbound(frame.clone());
+        bus.read_and_route_message().await.unwrap();
+    }
+
+    assert_eq!(next_message(&mut after).await.message_type(), M::Position);
+    assert_eq!(next_message(&mut after).await.message_type(), M::PositionEnd);
+    assert_eq!(bus.shared_channels.unanswered(M::PositionEnd), 0, "both replies answered");
+}
+
+/// A request-less 2151 retires one outstanding positions reply even when no subscription still
+/// waits for it: the first request here was cancelled, so the first 2151 ends only the second
+/// and retires one reply, and the second 2151 retires the other. A request made after them
+/// reads the first `PositionEnd` that arrives instead of waiting for a reply that never comes.
+#[tokio::test]
+async fn positions_unavailable_retires_one_outstanding_reply() {
+    use crate::messages::{IncomingMessages as M, POSITIONS_UNAVAILABLE_CODE};
+    let (stream, bus) = make_bus();
+
+    let cancelled = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    let ticket = cancelled.shared_ticket().expect("a shared subscription carries its ticket");
+    bus.cancel_shared_subscription(ticket, None).await.unwrap();
+    drop(cancelled);
+    let _second = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    let mut counts = Vec::new();
+    for _ in 0..2 {
+        stream.push_inbound(error_frame(-1, POSITIONS_UNAVAILABLE_CODE, POSITIONS_UNAVAILABLE_MSG));
+        bus.read_and_route_message().await.unwrap();
+        counts.push(bus.shared_channels.unanswered(M::PositionEnd));
+    }
+    let mut after = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    stream.push_inbound(position_end_frame());
+    bus.read_and_route_message().await.unwrap();
+
+    assert_eq!(counts, [1, 0]);
+    assert_eq!(next_message(&mut after).await.message_type(), M::PositionEnd);
+}
+
+/// One request-less 2151 ends every positions request still waiting for its `PositionEnd`
+/// (#1359), so it retires one outstanding reply for each request it ends. A request made after
+/// it reads the next `PositionEnd` even when TWS sends a single 2151 for several requests.
+#[tokio::test]
+async fn one_positions_unavailable_retires_every_waiting_request() {
+    use crate::messages::{IncomingMessages as M, POSITIONS_UNAVAILABLE_CODE};
+    let (stream, bus) = make_bus();
+
+    let mut first = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    let mut second = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    stream.push_inbound(error_frame(-1, POSITIONS_UNAVAILABLE_CODE, POSITIONS_UNAVAILABLE_MSG));
+    bus.read_and_route_message().await.unwrap();
+    let count = bus.shared_channels.unanswered(M::PositionEnd);
+    let mut after = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    stream.push_inbound(position_end_frame());
+    bus.read_and_route_message().await.unwrap();
+
+    assert_eq!(count, 0, "a reply of an ended request still counted");
+    for waiting in [&mut first, &mut second] {
+        assert!(
+            matches!(waiting.try_next_routed(), Some(RoutedItem::Notice(notice)) if notice.code == POSITIONS_UNAVAILABLE_CODE),
+            "a waiting request missed the 2151"
+        );
+    }
+    assert_eq!(next_message(&mut after).await.message_type(), M::PositionEnd);
 }
 
 /// A shared request without a cancel stays counted when its subscription
@@ -1617,6 +1712,48 @@ async fn shared_request_blocked_on_flush_does_not_hold_reset() {
         .unwrap();
     assert!(matches!(result, Err(Error::ConnectionReset)));
     assert_eq!(bus.shared_channels.unanswered(IncomingMessages::OpenOrderEnd), 0);
+}
+
+#[tokio::test]
+async fn dropped_positions_cancel_completes_exactly_once() {
+    use futures::FutureExt;
+
+    let writer = StagedFrameWriter::default();
+    let bus = staged_writer_bus(&writer).await;
+    let client = crate::Client::stubbed(bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+    let positions = client.positions().await.unwrap();
+    let mut clone = positions.clone();
+    writer.state.lock().unwrap().hold_flush = true;
+    {
+        let mut cancel = std::pin::pin!(positions.cancel());
+        assert!(cancel.as_mut().now_or_never().is_none());
+        tokio::time::timeout(TICK, writer.flushing.notified()).await.unwrap();
+    }
+
+    assert!(matches!(clone.next().now_or_never(), Some(Some(Err(Error::Cancelled)))));
+    assert!(matches!(clone.next().now_or_never(), Some(None)));
+    writer.state.lock().unwrap().hold_flush = false;
+    writer.resume.wake();
+    let _replacement = tokio::time::timeout(TICK, client.positions()).await.unwrap().unwrap();
+    drop((positions, clone));
+
+    let accepted = writer.state.lock().unwrap();
+    let expected = [
+        OutgoingMessages::RequestPositions,
+        OutgoingMessages::CancelPositions,
+        OutgoingMessages::RequestPositions,
+    ];
+    let kinds: Vec<_> = frame_payloads(&accepted.accepted)
+        .into_iter()
+        .map(crate::messages::outgoing_message_type)
+        .collect();
+    assert_eq!(kinds, expected.map(Some));
+    assert_eq!(accepted.flushed, 3);
+    assert_eq!(
+        bus.shared_channels.unanswered(IncomingMessages::PositionEnd),
+        2,
+        "the cancelled request's reply stays counted ahead of the replacement's"
+    );
 }
 
 /// TWS has one account-updates slot: a second account would switch the live
@@ -3191,11 +3328,11 @@ async fn failed_write_leaves_no_registration() {
     assert!(bus.orders.is_empty(), "a failed write must leave no order registered");
 
     assert!(mb
-        .send_shared_request(OutgoingMessages::RequestOpenOrders, b"open-orders".to_vec())
+        .send_shared_request(OutgoingMessages::RequestPositions, b"positions".to_vec())
         .await
         .is_err());
     assert_eq!(
-        bus.shared_channels.unanswered(IncomingMessages::OpenOrderEnd),
+        bus.shared_channels.unanswered(IncomingMessages::PositionEnd),
         0,
         "a failed write must leave no request awaiting a reply"
     );

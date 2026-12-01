@@ -60,7 +60,7 @@ pub(crate) const CHANNEL_MAPPINGS: &[ChannelMapping] = &[
         request: OutgoingMessages::RequestPositions,
         responses: &[IncomingMessages::Position, IncomingMessages::PositionEnd],
         one_shot: false,
-        reply_end: None,
+        reply_end: Some(IncomingMessages::PositionEnd),
     },
     ChannelMapping {
         request: OutgoingMessages::RequestPositionsMulti,

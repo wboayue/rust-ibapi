@@ -60,9 +60,9 @@ Positions, PnL and account updates by model. End-marker behavior for account str
 
 ### A positions request during an internet outage gets 2151, then nothing
 
-*Live 2026-11-25 around 12:00 UTC (US pre-market) and 2026-11-26 around 12:00 UTC (US
-Thanksgiving holiday, FX open), paper TWS, server 223; internet outages of 15 s to 20 min
-that kept the API socket up (#1300, #1315, #1323).*
+*Live 2026-11-25 around 12:00 UTC (US pre-market), 2026-11-26 around 12:00 UTC (US
+Thanksgiving holiday, FX open) and 2026-11-28 22:31-22:37 UTC (weekend), paper TWS, server 223;
+internet outages of 15 s to 20 min that kept the API socket up (#1300, #1315, #1323).*
 
 - `reqPositions` sent after the 1100 drew one 2151 with request id -1, then no `Position` and no
   `PositionEnd`. Nothing more came in 323 s, 1554 s and 348 s, and none came after the restore:
@@ -78,6 +78,27 @@ that kept the API socket up (#1300, #1315, #1323).*
 - `positions()` ends a subscription that is still waiting for its `PositionEnd` on a 2151, with
   `Err(Error::Notice)`. A subscription that already has its `PositionEnd` yields the 2151 as a
   `Notice` and stays open (`PositionUpdate::notice_fails_initial_batch`).
+- A request-less 2151 retires outstanding positions replies in the client's count, since TWS
+  sent nothing more for the request it answered: one for each subscription it ends, and one
+  when it ends none (`UnansweredReplies::refused`).
+- 2026-11-28: two requests sent one after the other during the outage, the second when the
+  first ended, each ended on its own 2151, 31.2 s and 30.2 s after it was sent. After the 1102 a
+  request on the same client got its 4 positions and `PositionEnd` 260 ms after it was sent:
+
+  ```text
+  22:32:10.701 [notice/client] code=1100 req=- "Connectivity between IBKR and Trader Workstation has been lost."
+  22:32:42.916 [positions] first request after the 1100: 0 positions, ended by error 2151 "Positions info is not available yet." after 31186 ms
+  22:33:13.117 [positions] second request after the 1100: 0 positions, ended by error 2151 "Positions info is not available yet." after 30201 ms
+  22:37:08.130 [notice/client] code=1102 req=- "Connectivity between IBKR and Trader Workstation has been restored - data maintained. All data farms are connected: cashfarm; usopt; usfarm; cashhmds; ushmds; secdefnj."
+  22:37:08.472 [positions] right after the restore: 4 positions, PositionEnd after 260 ms
+  ```
+
+- So TWS sends one 2151 per positions request when the requests are sent one after the other.
+  ASSUMED for two requests outstanding at once (both sent before either drew its 2151): one 2151
+  each. The count relies on it only for a request whose subscription was cancelled or dropped,
+  whose reply only a 2151 of its own retires; a single 2151 for several requests would leave that
+  reply counted, and later positions requests wait until a reconnect. Probe: two positions
+  requests written back to back during an internet cut, counting the 2151s.
 - *Live 2026-11-30 (US regular hours), paper TWS, server 223; internet cuts of 19.1 s to 1503.1
   s, runs B to F of [Internet cut](protocol.md#internet-cut-restore-notices-and-which-streams-resume).*
   Each positions request sent during the 1100 drew a 2151 after 30.1 to 31.0 s with no
@@ -89,8 +110,33 @@ that kept the API socket up (#1300, #1315, #1323).*
 - A request sent after the 1102 completed with all 16 rows and `PositionEnd` in 0.0 to 0.3 s on
   clients whose earlier requests had drawn 2151 (C, D, F).
 - **Not probed:** two positions requests pending at once (one 2151 or one each), including one
-  still mid-dump when a newer request draws the 2151, which `positions()` also ends;
-  `positions_multi` (which has a request id) during an outage.
+  still mid-dump when a newer request draws the 2151, which `positions()` also ends; whether a
+  `PositionEnd` for a request that drew 2151 can still arrive later than the 1554 s watched
+  (ASSUMED that none does; probe: `positions_cancel_and_outage --outage`); `positions_multi`
+  (which has a request id) during an outage.
+
+### `cancelPositions` does not stop the reply it cancels
+
+*Live 2026-11-28 15:55-15:58 UTC weekend, paper TWS, server 223, one client, 4 open positions;
+three runs; #1312.*
+
+- `reqPositions`, then `cancelPositions` written 91, 95, and 149 microseconds after it. In the
+  runs at 95 and 149 microseconds, all 5 frames of the reply, 4 `Position` and `PositionEnd`,
+  arrived after the cancel. The run at 91 microseconds logged below trace level, where the
+  client reports a frame no subscription reads, so it could not show those frames. A baseline
+  request on the same client got its 4 positions and `PositionEnd` within 2 ms.
+- A `reqPositions` written right after the cancel got 5 frames within 1 ms and ended. A client
+  that had uncounted the cancelled request handed it the cancelled request's 5 frames, and its
+  own 5 then arrived with no subscription to read them:
+
+  ```text
+  15:57:27.690 TRACE ibapi::transport::r#async::registry: no shared subscription for RequestPositions
+  ```
+
+- So a cancelled positions request stays counted until its `PositionEnd` (or a 2151, or a
+  reset), and the next request passes over its reply.
+- **Not probed:** a cancel sent after some `Position` frames arrived; a cancel with a busier
+  account whose reply takes longer than the cancel's round trip; IB Gateway.
 
 ### A second `reqAccountUpdates` for the subscribed account draws no reply unless unsubscribed first
 

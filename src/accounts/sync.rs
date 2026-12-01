@@ -66,6 +66,14 @@ impl Client {
     /// Subscribes to [PositionUpdate]s for all accessible accounts.
     /// All positions sent initially, and then only updates as positions change.
     ///
+    /// Overlapping requests each read their own reply: a request passes over the replies still
+    /// outstanding when it is sent. A reply stops being outstanding at its `PositionEnd`, at a
+    /// request-less 2151 (below), which retires one reply for each subscription it ends and at least
+    /// one, or when the client reconnects; never when a subscription is dropped or cancelled, since that does not stop
+    /// TWS's reply: a `cancelPositions` written right after the request still drew every position
+    /// and the `PositionEnd`. So a request made after a dropped one waits for the dropped
+    /// request's reply before reading its own.
+    ///
     /// # Errors
     ///
     /// The subscription ends with `Err(Error::Notice)` of code

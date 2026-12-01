@@ -493,7 +493,11 @@ fn mock_request(stub: &MessageBusStub, route: MockRoute, message: &[u8]) -> Inte
     match route {
         MockRoute::Request(request_id) => subscription.request_id(request_id),
         MockRoute::Order(order_id) => subscription.order_id(order_id),
-        MockRoute::Shared(message_type) => subscription.shared(SharedTicket { message_type, generation: 0 }),
+        MockRoute::Shared(message_type) => subscription.shared(SharedTicket {
+            message_type,
+            generation: 0,
+            reply: None,
+        }),
     }
     .build()
 }

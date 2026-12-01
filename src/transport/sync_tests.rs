@@ -1103,6 +1103,7 @@ fn cancel_shared_subscription_writes_through() -> Result<(), Error> {
     let ticket = SharedTicket {
         message_type: OutgoingMessages::RequestCurrentTime,
         generation: 0,
+        reply: None,
     };
     mb.cancel_shared_subscription(ticket, Some(b"cancel-bytes"))?;
 
@@ -1150,11 +1151,14 @@ fn shared_subscription_cancel_waits_for_last_subscriber() -> Result<(), Error> {
     drop(first);
     assert_eq!(cancels_written(), 0, "cancel written while a subscription is still live");
 
-    stream.push_inbound(binary_proto(
-        crate::messages::IncomingMessages::PositionEnd as i32,
-        &crate::proto::PositionEnd {},
-    ));
-    bus.dispatch()?;
+    // TWS answers each request: the survivor passes over the first reply.
+    for _ in 0..2 {
+        stream.push_inbound(binary_proto(
+            crate::messages::IncomingMessages::PositionEnd as i32,
+            &crate::proto::PositionEnd {},
+        ));
+        bus.dispatch()?;
+    }
     let item = second.next_timeout(TICK).expect("survivor received nothing")?;
     assert!(matches!(item, SubscriptionItem::Data(PositionUpdate::PositionEnd)), "got: {item:?}");
 
@@ -1692,36 +1696,39 @@ fn concurrent_one_shot_shared_requests_each_receive_reply() -> Result<(), Error>
     Ok(())
 }
 
-/// Every live subscription of a shared streaming type receives every frame,
-/// as with the async broadcast: two `RequestPositions` subscriptions both see
-/// each `Position` and `PositionEnd`.
+/// Every live subscription of a shared streaming type receives every frame
+/// from its own reply on, as with the async broadcast. TWS answers each
+/// `RequestPositions` with a full list and a `PositionEnd`: the first
+/// subscription, a live stream, reads both replies; the second passes over
+/// the first reply and reads its own.
 #[test]
 fn live_shared_subscriptions_each_receive_every_frame() -> Result<(), Error> {
+    use crate::messages::IncomingMessages as M;
     let (stream, bus) = make_bus();
 
     let first = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
     let second = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
 
-    stream.push_inbound(binary_proto(
-        crate::messages::IncomingMessages::Position as i32,
-        &crate::proto::Position {
-            account: Some("DU123".to_string()),
-            ..Default::default()
-        },
-    ));
-    stream.push_inbound(binary_proto(
-        crate::messages::IncomingMessages::PositionEnd as i32,
-        &crate::proto::PositionEnd {},
-    ));
-    bus.dispatch()?;
-    bus.dispatch()?;
+    for _ in 0..2 {
+        stream.push_inbound(binary_proto(
+            M::Position as i32,
+            &crate::proto::Position {
+                account: Some("DU123".to_string()),
+                ..Default::default()
+            },
+        ));
+        stream.push_inbound(binary_proto(M::PositionEnd as i32, &crate::proto::PositionEnd {}));
+        bus.dispatch()?;
+        bus.dispatch()?;
+    }
 
-    for (name, sub) in [("first", &first), ("second", &second)] {
-        let position = sub.next_timeout(TICK).unwrap_or_else(|| panic!("{name} got no Position"))?;
-        assert_eq!(position.message_type(), crate::messages::IncomingMessages::Position, "{name}");
-        let end = sub.next_timeout(TICK).unwrap_or_else(|| panic!("{name} got no PositionEnd"))?;
-        assert_eq!(end.message_type(), crate::messages::IncomingMessages::PositionEnd, "{name}");
-        assert!(sub.try_next_routed().is_none(), "{name} received a frame twice");
+    let both_replies = [M::Position, M::PositionEnd, M::Position, M::PositionEnd];
+    for (name, sub, expected) in [("first", &first, &both_replies[..]), ("second", &second, &both_replies[2..])] {
+        for message_type in expected {
+            let message = sub.next_timeout(TICK).unwrap_or_else(|| panic!("{name} got no {message_type:?}"))?;
+            assert_eq!(message.message_type(), *message_type, "{name}");
+        }
+        assert!(sub.try_next_routed().is_none(), "{name} received an extra frame");
     }
     Ok(())
 }
@@ -1809,6 +1816,11 @@ fn reply_frames() -> Vec<ReplyFrames> {
             request: OutgoingMessages::RequestCompletedOrders,
             data: frame(M::CompletedOrder, &|m| binary_proto(m as i32, &crate::proto::CompletedOrder::default())),
             end: frame(M::CompletedOrdersEnd, &|m| binary_proto(m as i32, &crate::proto::CompletedOrdersEnd {})),
+        },
+        ReplyFrames {
+            request: OutgoingMessages::RequestPositions,
+            data: frame(M::Position, &|m| binary_proto(m as i32, &crate::proto::Position::default())),
+            end: frame(M::PositionEnd, &|m| binary_proto(m as i32, &crate::proto::PositionEnd {})),
         },
     ]
 }
@@ -1943,6 +1955,101 @@ fn reset_forgets_unanswered_replies() -> Result<(), Error> {
     Ok(())
 }
 
+/// A `cancelPositions` written right after `reqPositions` does not stop the reply: live, all
+/// four positions and the `PositionEnd` arrived after it. The cancelled request stays counted,
+/// so a request written next passes over that reply and reads its own.
+#[test]
+fn cancelled_positions_request_stays_counted() -> Result<(), Error> {
+    use crate::messages::IncomingMessages as M;
+    let ReplyFrames { data, end, .. } = reply_frames()
+        .into_iter()
+        .find(|frames| frames.request == OutgoingMessages::RequestPositions)
+        .expect("positions frames");
+    let (stream, bus) = make_bus();
+    let mb: &dyn MessageBus = bus.as_ref();
+
+    let cancelled = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
+    let ticket = cancelled.shared.expect("a shared subscription carries its ticket");
+    mb.cancel_shared_subscription(ticket, Some(&positions_cancel()))?;
+    drop(cancelled);
+    let after = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
+    for frame in [&data.1, &end.1] {
+        stream.push_inbound(frame.clone());
+        bus.dispatch()?;
+    }
+    assert!(after.try_next_routed().is_none(), "read the cancelled request's reply");
+    for frame in [&data.1, &end.1] {
+        stream.push_inbound(frame.clone());
+        bus.dispatch()?;
+    }
+
+    let first = after.next_timeout(TICK).expect("own position missing")?;
+    let second = after.next_timeout(TICK).expect("own end missing")?;
+    assert_eq!(first.message_type(), M::Position);
+    assert_eq!(second.message_type(), M::PositionEnd);
+    assert_eq!(unanswered(&bus, M::PositionEnd), 0, "both replies answered");
+    Ok(())
+}
+
+/// A request-less 2151 retires one outstanding positions reply even when no subscription still
+/// waits for it: the first request here was cancelled, so the first 2151 ends only the second
+/// and retires one reply, and the second 2151 retires the other. A request made after them
+/// reads the first `PositionEnd` that arrives instead of waiting for a reply that never comes.
+#[test]
+fn positions_unavailable_retires_one_outstanding_reply() -> Result<(), Error> {
+    use crate::messages::{IncomingMessages as M, POSITIONS_UNAVAILABLE_CODE};
+    let (stream, bus) = make_bus();
+    let mb: &dyn MessageBus = bus.as_ref();
+
+    let cancelled = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
+    mb.cancel_shared_subscription(cancelled.shared.expect("a shared subscription carries its ticket"), None)?;
+    drop(cancelled);
+    let _second = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
+    let mut counts = Vec::new();
+    for _ in 0..2 {
+        stream.push_inbound(error_frame(-1, POSITIONS_UNAVAILABLE_CODE, POSITIONS_UNAVAILABLE_MSG));
+        bus.dispatch()?;
+        counts.push(unanswered(&bus, M::PositionEnd));
+    }
+    let after = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
+    stream.push_inbound(position_end_frame());
+    bus.dispatch()?;
+
+    assert_eq!(counts, [1, 0]);
+    let message = after.next_timeout(TICK).expect("request after the 2151 passed over its reply")?;
+    assert_eq!(message.message_type(), M::PositionEnd);
+    Ok(())
+}
+
+/// One request-less 2151 ends every positions request still waiting for its `PositionEnd`
+/// (#1359), so it retires one outstanding reply for each request it ends. A request made after
+/// it reads the next `PositionEnd` even when TWS sends a single 2151 for several requests.
+#[test]
+fn one_positions_unavailable_retires_every_waiting_request() -> Result<(), Error> {
+    use crate::messages::{IncomingMessages as M, POSITIONS_UNAVAILABLE_CODE};
+    let (stream, bus) = make_bus();
+
+    let first = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
+    let second = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
+    stream.push_inbound(error_frame(-1, POSITIONS_UNAVAILABLE_CODE, POSITIONS_UNAVAILABLE_MSG));
+    bus.dispatch()?;
+    let count = unanswered(&bus, M::PositionEnd);
+    let after = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
+    stream.push_inbound(position_end_frame());
+    bus.dispatch()?;
+
+    assert_eq!(count, 0, "a reply of an ended request still counted");
+    for waiting in [&first, &second] {
+        assert!(
+            matches!(waiting.try_next_routed(), Some(RoutedItem::Notice(notice)) if notice.code == POSITIONS_UNAVAILABLE_CODE),
+            "a waiting request missed the 2151"
+        );
+    }
+    let message = after.next_timeout(TICK).expect("request after the 2151 passed over its reply")?;
+    assert_eq!(message.message_type(), M::PositionEnd);
+    Ok(())
+}
+
 /// A shared request without a cancel stays counted when its subscription
 /// ends without a cancel: TWS still sends its reply, and a later request
 /// passes over it.
@@ -1967,6 +2074,11 @@ fn ending_without_a_cancel_keeps_the_request_counted() -> Result<(), Error> {
     let message = after.next_timeout(TICK).expect("own reply missing")?;
     assert_eq!(message.message_type(), M::OpenOrderEnd);
     Ok(())
+}
+
+/// Replies of `end` still counted as outstanding.
+fn unanswered<S: Stream>(bus: &TcpMessageBus<S>, end: IncomingMessages) -> usize {
+    bus.shared_channels.subscribers.lock().unwrap().unanswered.pending(end)
 }
 
 /// The registered shared subscriptions matching `predicate`.
@@ -4088,14 +4200,14 @@ fn failed_write_leaves_no_registration() {
     assert!(mb.send_order_request(OrderId::from(42), b"order-bytes").is_err());
     assert_eq!(bus.orders.len(), 0, "a failed write must leave no order registered");
 
-    assert!(mb.send_shared_request(OutgoingMessages::RequestOpenOrders, b"open-orders").is_err());
+    assert!(mb.send_shared_request(OutgoingMessages::RequestPositions, b"positions").is_err());
     assert_eq!(
         shared_subscriber_count(&bus, |_| true),
         0,
         "a failed write must leave no shared subscription registered"
     );
     assert_eq!(
-        bus.shared_channels.subscribers().unanswered.pending(IncomingMessages::OpenOrderEnd),
+        bus.shared_channels.subscribers().unanswered.pending(IncomingMessages::PositionEnd),
         0,
         "a failed write must leave no request awaiting a reply"
     );

@@ -148,14 +148,18 @@ impl BoundState {
 #[allow(dead_code)]
 pub(crate) type Response = Result<ResponseMessage, Error>;
 
-/// One live shared-channel subscription: its request type and the session
-/// generation it was made in. Handed back to `cancel_shared_subscription`
-/// so a handle that outlived its session cannot touch the next one's count.
+/// One live shared-channel subscription: its request type, the session
+/// generation it was made in, and its counted reply. Handed back to
+/// `cancel_shared_subscription` so a handle that outlived its session cannot
+/// touch the next one's count.
 #[cfg(any(feature = "sync", feature = "async"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SharedTicket {
     pub(crate) message_type: OutgoingMessages,
     pub(crate) generation: u64,
+    /// The request's entry in [`UnansweredReplies`]; `None` for a request
+    /// whose reply is not counted.
+    pub(crate) reply: Option<u64>,
 }
 
 /// Live streaming subscriptions per shared request type, scoped to a session.
@@ -189,8 +193,9 @@ pub(crate) struct SharedCounts {
 impl SharedCounts {
     /// Counts a new subscription of `message_type` and returns its ticket.
     /// `account` is an account-updates subscription's account, which
-    /// `check_account_updates` admitted.
-    pub(crate) fn subscribe(&mut self, message_type: OutgoingMessages, account: Option<&AccountId>) -> SharedTicket {
+    /// `check_account_updates` admitted; `reply` is the request's entry in
+    /// [`UnansweredReplies`].
+    pub(crate) fn subscribe(&mut self, message_type: OutgoingMessages, account: Option<&AccountId>, reply: Option<u64>) -> SharedTicket {
         if let Some(account) = account {
             self.account_updates = Some(account.clone());
         }
@@ -200,6 +205,7 @@ impl SharedCounts {
         SharedTicket {
             message_type,
             generation: self.generation,
+            reply,
         }
     }
 
@@ -270,16 +276,32 @@ impl SharedCounts {
 /// wire order; decremented under the lock that delivers the end marker, so a
 /// new subscription sees each end marker exactly when the count does.
 ///
-/// A request stays counted after its subscription is dropped: replies carry
-/// no request id and `OpenOrder` frames also arrive unsolicited, so
-/// uncounting a late reply would hand it to the next request as its own. If
-/// TWS never sends the reply, later requests of the kind wait until a
-/// session reset.
+/// A request stays counted after its subscription is dropped or cancelled:
+/// replies carry no request id, so uncounting a late reply would hand it to
+/// the next request as its own. TWS still sent the whole reply of a
+/// `reqPositions` whose `cancelPositions` went out 95 microseconds after it,
+/// and `OpenOrder` frames also arrive unsolicited. If TWS never sends the
+/// reply, later requests of the kind wait until a session reset. A positions
+/// reply is retired by its `PositionEnd`, by a request-less 2151, which TWS
+/// sends in place of a reply it will not send ([`refused`](Self::refused)),
+/// or by a session reset; never by a cancel or a drop. A cancel or a drop
+/// only records that no subscription waits for the reply any more.
 #[cfg(any(feature = "sync", feature = "async"))]
 #[derive(Debug, Default)]
 pub(crate) struct UnansweredReplies {
-    /// Per end marker, the requests written and not yet answered.
-    pending: std::collections::HashMap<crate::messages::IncomingMessages, usize>,
+    /// Per end marker, the outstanding requests in wire order.
+    pending: std::collections::HashMap<crate::messages::IncomingMessages, std::collections::VecDeque<Unanswered>>,
+    /// Never reset, so a ticket from an earlier session matches no entry.
+    next_id: u64,
+}
+
+#[cfg(any(feature = "sync", feature = "async"))]
+#[derive(Debug)]
+struct Unanswered {
+    id: u64,
+    /// A subscription still waits for this reply: not cancelled, dropped, or
+    /// ended by a refusal.
+    waiting: bool,
 }
 
 #[cfg(any(feature = "sync", feature = "async"))]
@@ -290,24 +312,39 @@ impl UnansweredReplies {
         let Some(end) = crate::messages::shared_channel_configuration::reply_end(request) else {
             return ReplySkip::default();
         };
+        let id = self.next_id;
+        self.next_id += 1;
         let pending = self.pending.entry(end).or_default();
         let skip = ReplySkip {
             end: Some(end),
-            remaining: *pending,
+            remaining: pending.len(),
+            reply: Some(id),
         };
         if skip.remaining > 0 {
             // A held reply makes this request wait; the log shows why.
             log::debug!("{request:?} waits for {} earlier {end:?} replies", skip.remaining);
         }
-        *pending += 1;
+        pending.push_back(Unanswered { id, waiting: true });
         skip
     }
 
-    /// Uncounts a request whose write failed, or was dropped before its first
-    /// byte, after [`add`](Self::add).
+    /// Uncounts a request whose write failed after [`add`](Self::add): the
+    /// newest one, as the write lock spans both.
     pub(crate) fn withdraw(&mut self, request: OutgoingMessages) {
-        if let Some(end) = crate::messages::shared_channel_configuration::reply_end(request) {
-            self.answered(end);
+        if let Some(pending) = crate::messages::shared_channel_configuration::reply_end(request).and_then(|end| self.pending.get_mut(&end)) {
+            pending.pop_back();
+        }
+    }
+
+    /// Records that no subscription waits for `ticket`'s reply any more. The
+    /// reply stays counted.
+    pub(crate) fn abandon(&mut self, ticket: SharedTicket) {
+        let Some(pending) = crate::messages::shared_channel_configuration::reply_end(ticket.message_type).and_then(|end| self.pending.get_mut(&end))
+        else {
+            return;
+        };
+        if let Some(entry) = pending.iter_mut().find(|entry| Some(entry.id) == ticket.reply) {
+            entry.waiting = false;
         }
     }
 
@@ -316,7 +353,24 @@ impl UnansweredReplies {
     /// client's open orders and an `OpenOrderEnd` at connect) changes nothing.
     pub(crate) fn answered(&mut self, message_type: crate::messages::IncomingMessages) {
         if let Some(pending) = self.pending.get_mut(&message_type) {
-            *pending = pending.saturating_sub(1);
+            pending.pop_front();
+        }
+    }
+
+    /// Records a request-less refusal of `request` (a 2151 for positions),
+    /// which TWS sends in place of a reply it then never sends. The refusal
+    /// ends every subscription still waiting for its reply (#1359), so it
+    /// retires the oldest outstanding replies, one for each subscription it
+    /// ends and at least one, and no remaining reply has a waiting
+    /// subscription after it.
+    pub(crate) fn refused(&mut self, request: OutgoingMessages) {
+        let Some(pending) = crate::messages::shared_channel_configuration::reply_end(request).and_then(|end| self.pending.get_mut(&end)) else {
+            return;
+        };
+        let retired = pending.iter().filter(|entry| entry.waiting).count().max(1).min(pending.len());
+        pending.drain(..retired);
+        for entry in pending.iter_mut() {
+            entry.waiting = false;
         }
     }
 
@@ -327,7 +381,7 @@ impl UnansweredReplies {
 
     #[cfg(test)]
     pub(crate) fn pending(&self, end: crate::messages::IncomingMessages) -> usize {
-        self.pending.get(&end).copied().unwrap_or(0)
+        self.pending.get(&end).map_or(0, std::collections::VecDeque::len)
     }
 }
 
@@ -338,6 +392,8 @@ impl UnansweredReplies {
 pub(crate) struct ReplySkip {
     end: Option<crate::messages::IncomingMessages>,
     remaining: usize,
+    /// The subscription's own entry in [`UnansweredReplies`].
+    pub(crate) reply: Option<u64>,
 }
 
 #[cfg(any(feature = "sync", feature = "async"))]
