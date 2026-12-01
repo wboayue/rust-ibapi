@@ -28,6 +28,8 @@ pub mod sync;
 #[cfg(feature = "async")]
 pub mod r#async;
 
+#[cfg(any(feature = "sync", feature = "async"))]
+pub(crate) mod account_snapshot;
 pub(crate) mod order_taps;
 pub(crate) mod rate_limiter;
 #[cfg(any(feature = "sync", feature = "async"))]
@@ -226,6 +228,11 @@ impl SharedCounts {
             }),
             _ => Ok(()),
         }
+    }
+
+    /// `true` while subscriptions to `account`'s updates are live.
+    pub(crate) fn is_account_updates_live(&self, account: &AccountId) -> bool {
+        self.account_updates.as_ref() == Some(account)
     }
 
     /// Uncounts `ticket`'s subscription. `true` when the cancel should be

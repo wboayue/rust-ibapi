@@ -282,6 +282,10 @@ pub struct AsyncInternalSubscription {
     /// The earlier replies a shared-channel subscription passes over; see
     /// `UnansweredReplies`.
     skip: SharedReplySkip,
+    /// Frames read before the receiver: a second account-updates
+    /// subscription's copy of the live stream. A clone starts without them,
+    /// as it starts after the frames the original has queued.
+    seed: std::collections::VecDeque<RoutedItem>,
     /// The bus session generation the request was sent in; see
     /// [`AsyncMessageBus::session_generation`].
     session: u64,
@@ -312,6 +316,7 @@ impl Clone for AsyncInternalSubscription {
             lease: self.lease.clone(),
             shared: self.shared,
             skip,
+            seed: std::collections::VecDeque::new(),
             session: self.session,
             reads: None,
             class: self.class,
@@ -341,6 +346,7 @@ impl AsyncInternalSubscription {
             lease: None,
             shared: None,
             skip: SharedReplySkip::default(),
+            seed: std::collections::VecDeque::new(),
             session: 0,
             reads: None,
             class: ChannelClass::default(),
@@ -356,6 +362,7 @@ impl AsyncInternalSubscription {
             lease: None,
             shared: None,
             skip: SharedReplySkip::default(),
+            seed: std::collections::VecDeque::new(),
             session: 0,
             reads: None,
             class: ChannelClass::default(),
@@ -373,6 +380,12 @@ impl AsyncInternalSubscription {
     fn shared(mut self, ticket: SharedTicket, skip: SharedReplySkip) -> Self {
         self.shared = Some(ticket);
         self.skip = skip;
+        self
+    }
+
+    /// Mark this a subscription that reads `seed` before its receiver.
+    fn seeded(mut self, seed: Vec<ResponseMessage>) -> Self {
+        self.seed = seed.into_iter().map(RoutedItem::from).collect();
         self
     }
 
@@ -404,6 +417,9 @@ impl AsyncInternalSubscription {
         use std::task::Poll;
         if self.skip.finished {
             return Poll::Ready(None);
+        }
+        if let Some(item) = self.seed.pop_front() {
+            return Poll::Ready(Some(item));
         }
         loop {
             let item = match std::pin::Pin::new(&mut self.stream).poll_next(cx) {
@@ -1225,10 +1241,11 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         self.throttle(&message).await;
         let started = AtomicBool::new(false);
         let write = || self.write_shared(session, &message, &started);
-        let (receiver, ticket, skip) = self.shared_channels.subscribe(message_type, account, &started, write).await?;
+        let shared = self.shared_channels.subscribe(message_type, account, &started, write).await?;
 
-        Ok(AsyncInternalSubscription::with_cleanup(receiver, self.cleanup_sender.clone())
-            .shared(ticket, skip)
+        Ok(AsyncInternalSubscription::with_cleanup(shared.receiver, self.cleanup_sender.clone())
+            .shared(shared.ticket, shared.skip)
+            .seeded(shared.seed)
             .in_session(session)
             .class(ChannelClass::of_shared(message_type)))
     }

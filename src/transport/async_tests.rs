@@ -1322,8 +1322,8 @@ async fn positions_unavailable_during_a_write_spares_the_request_being_written()
     stream.push_inbound(error_frame(-1, POSITIONS_UNAVAILABLE_CODE, POSITIONS_UNAVAILABLE_MSG));
     bus.read_and_route_message().await.unwrap();
     finish_write.send(()).unwrap();
-    let (receiver, ticket, skip) = pending.await.unwrap();
-    let mut second = AsyncInternalSubscription::with_cleanup(receiver, bus.cleanup_sender.clone()).shared(ticket, skip);
+    let shared = pending.await.unwrap();
+    let mut second = AsyncInternalSubscription::with_cleanup(shared.receiver, bus.cleanup_sender.clone()).shared(shared.ticket, shared.skip);
 
     assert!(
         matches!(first.try_next_routed(), Some(RoutedItem::Notice(notice)) if notice.code == POSITIONS_UNAVAILABLE_CODE),
@@ -1419,7 +1419,7 @@ async fn account_updates_same_account_shares() {
 
     let first = account_updates_subscription(&bus, "DU1").await.unwrap();
     let second = account_updates_subscription(&bus, "DU1").await.unwrap();
-    assert_eq!(count_frames(&stream.captured(), &account_updates_request("DU1")), 2);
+    assert_eq!(count_frames(&stream.captured(), &account_updates_request("DU1")), 1);
     assert_eq!(bus.shared_channels.live(OutgoingMessages::RequestAccountData).await, 2);
 
     first.cancel().await;
@@ -1793,6 +1793,89 @@ async fn dropped_positions_cancel_completes_exactly_once() {
         2,
         "the cancelled request's reply stays counted ahead of the replacement's"
     );
+}
+
+/// The labels of the account updates `subscription` has queued.
+fn queued_account_updates(subscription: &mut AccountUpdatesSubscription) -> Vec<String> {
+    use crate::transport::tests::account_update_label;
+    use futures::FutureExt;
+    std::iter::from_fn(|| subscription.next().now_or_never().flatten())
+        .map(|item| match item {
+            Ok(SubscriptionItem::Data(update)) => account_update_label(&update),
+            other => panic!("unexpected item {other:?}"),
+        })
+        .collect()
+}
+
+/// A second subscription to the live account writes no request and starts
+/// from the stream's latest frames: each value as last sent, then `End` once
+/// the initial dump has ended, whether it subscribed after the dump or
+/// during it. The first subscription gets nothing extra, and a clone of the
+/// second starts after the frames it was seeded with.
+#[tokio::test]
+async fn account_updates_second_subscription_starts_from_the_stream() {
+    use crate::transport::tests::{account_download_end_frame, account_value_frame};
+    let first_reads = ["NetLiquidation=100", "End", "NetLiquidation=150", "NetLiquidation=200"];
+    // Frames routed before the second subscription, out of: value 100, End,
+    // value 150, then value 200 after it.
+    let cases: [(&str, usize, &[&str]); 2] = [
+        ("after the dump", 3, &["NetLiquidation=150", "End", "NetLiquidation=200"]),
+        ("during the dump", 1, &first_reads),
+    ];
+    for (label, before, second_reads) in cases {
+        let (stream, bus) = make_bus();
+        let frames = [
+            account_value_frame("NetLiquidation", "100"),
+            account_download_end_frame(),
+            account_value_frame("NetLiquidation", "150"),
+            account_value_frame("NetLiquidation", "200"),
+        ];
+        let mut first = account_updates_subscription(&bus, "DU1").await.unwrap();
+        for frame in &frames[..before] {
+            stream.push_inbound(frame.clone());
+            bus.read_and_route_message().await.unwrap();
+        }
+        let mut second = account_updates_subscription(&bus, "DU1").await.unwrap();
+        let mut clone = second.clone();
+        for frame in &frames[before..] {
+            stream.push_inbound(frame.clone());
+            bus.read_and_route_message().await.unwrap();
+        }
+
+        assert_eq!(count_frames(&stream.captured(), &account_updates_request("DU1")), 1, "{label}");
+        assert_eq!(queued_account_updates(&mut first), first_reads, "{label}: first");
+        assert_eq!(queued_account_updates(&mut second), second_reads, "{label}: second");
+        let live = &first_reads[before..];
+        assert_eq!(queued_account_updates(&mut clone), live, "{label}: clone");
+    }
+}
+
+/// The stream's frames are forgotten when its last subscription ends or the
+/// session resets: the next subscription writes its request and starts
+/// empty.
+#[tokio::test]
+async fn account_updates_seed_ends_with_the_stream() {
+    use crate::transport::tests::{account_download_end_frame, account_value_frame};
+    for reset in [false, true] {
+        let (stream, bus) = make_bus();
+        let first = account_updates_subscription(&bus, "DU1").await.unwrap();
+        for frame in [account_value_frame("NetLiquidation", "100"), account_download_end_frame()] {
+            stream.push_inbound(frame);
+            bus.read_and_route_message().await.unwrap();
+        }
+        if reset {
+            bus.reset_channels().await;
+        } else {
+            first.cancel().await;
+        }
+
+        let mut next = account_updates_subscription(&bus, "DU1").await.unwrap();
+        assert_eq!(count_frames(&stream.captured(), &account_updates_request("DU1")), 2, "reset: {reset}");
+        assert!(
+            queued_account_updates(&mut next).is_empty(),
+            "reset: {reset}: started from the ended stream"
+        );
+    }
 }
 
 /// TWS has one account-updates slot: a second account would switch the live

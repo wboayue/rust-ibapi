@@ -156,8 +156,10 @@ three runs; #1312.*
   for the subscribed account after it: no frame either, so TWS still counted that account as
   subscribed.
 - So a second `reqAccountUpdates` for the subscribed account draws no initial values unless an
-  unsubscribe goes out first. `account_updates` sends no unsubscribe, so a second caller for the
-  same account reads only the updates after its request.
+  unsubscribe goes out first, and an unsubscribe would put a second dump, its end marker and the
+  2100 on every live subscription. `account_updates` sends neither for a second caller: it
+  starts that caller from the latest frames the client recorded on the stream
+  (`transport::account_snapshot`).
 - Follow-up (*live 2026-11-26 23:59 UTC, paper TWS, server 223, single account*): the last
   subscriber's cancel sends an explicit `subscribe=false` with the account field omitted.
   Sending `true` then that cancel before reading produced the initial dump and
@@ -167,7 +169,9 @@ three runs; #1312.*
   afterward.
 - **Not probed:** updates for the subscribed account after the other-account request (the
   account has no second account to switch to, and no change happened in the window), an FA
-  account, RTH, or an unsubscribe while a dump is stalled.
+  account, RTH, or an unsubscribe while a dump is stalled; what TWS sends for a position that
+  closes while the stream is live (a zero-position `PortfolioValue`, which the client's copy
+  keeps, or nothing until the next dump).
 
 ### A PnL stream can start with an all-zero frame
 

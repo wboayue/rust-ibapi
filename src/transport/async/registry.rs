@@ -17,6 +17,7 @@ use tokio::sync::{broadcast, Mutex};
 
 use crate::accounts::types::AccountId;
 use crate::messages::{shared_channel_configuration, IncomingMessages, OutgoingMessages, ResponseMessage};
+use crate::transport::account_snapshot::AccountSnapshot;
 use crate::transport::common::{lock, read_lock, write_lock, LeaseRef};
 use crate::transport::route_table::{Registration, RouteTable, WriteState};
 use crate::transport::{Admit, BoundState, BufferBound, ReplySkip, RoutedItem, SharedCounts, SharedTicket, UnansweredReplies};
@@ -163,6 +164,20 @@ struct SharedReplies {
     /// Request-less refusals delivered per request type; see
     /// [`SharedReplySkip::refusals`].
     refusals: HashMap<OutgoingMessages, usize>,
+    /// The live account-updates stream's latest frames, recorded under the
+    /// lock that broadcasts them, so a seeded receiver neither misses nor
+    /// repeats a frame.
+    account: AccountSnapshot,
+}
+
+/// A new shared subscription, from [`SharedChannels::subscribe`].
+pub(super) struct SharedSubscription {
+    pub(super) receiver: broadcast::Receiver<RoutedItem>,
+    pub(super) ticket: SharedTicket,
+    pub(super) skip: SharedReplySkip,
+    /// Frames the subscription reads before its receiver: a second
+    /// account-updates subscription's copy of the live stream.
+    pub(super) seed: Vec<ResponseMessage>,
 }
 
 #[derive(Default)]
@@ -291,22 +306,27 @@ impl SharedChannels {
     }
 
     /// Runs `write` for a new subscription of `message_type` and counts it on
-    /// success; returns the receiver, the ticket, and the earlier replies the
-    /// receiver passes over. The count lock spans the write so the count and
+    /// success; returns the receiver, the ticket, the earlier replies the
+    /// receiver passes over, and the frames it starts from. The count lock spans the write so the count and
     /// the wire agree; the receiver is created under it, before the write, so
     /// unanswered requests are counted in wire order. `account` is the
     /// account-updates account, checked before the write. `write` sets
     /// `started` once a byte reaches the writer: a request dropped before
-    /// then is uncounted, one dropped after stays counted.
+    /// then is uncounted, one dropped after stays counted. A second
+    /// subscription to the live account writes nothing: TWS answers a
+    /// repeated subscribe with nothing, so it starts from the stream's
+    /// latest frames instead.
     pub(super) async fn subscribe<F: Future<Output = Result<(), Error>>>(
         &self,
         message_type: OutgoingMessages,
         account: Option<&AccountId>,
         started: &AtomicBool,
         write: impl FnOnce() -> F,
-    ) -> Result<(broadcast::Receiver<RoutedItem>, SharedTicket, SharedReplySkip), Error> {
+    ) -> Result<SharedSubscription, Error> {
         let mut counts = self.counts.lock().await;
         counts.check_account_updates(account)?;
+        let live = account.is_some_and(|account| counts.is_account_updates_live(account));
+        let mut seed = Vec::new();
         let refusals_before;
         let dispatched_before;
         let (receiver, mut skip) = {
@@ -319,6 +339,13 @@ impl SharedChannels {
                 .get(&message_type)
                 .map(SharedChannel::subscribe)
                 .ok_or_else(|| Error::InvalidArgument(format!("No shared channel configured for message type: {message_type:?}")))?;
+            if message_type == OutgoingMessages::RequestAccountData {
+                if live {
+                    seed = replies.account.seed();
+                } else {
+                    replies.account.start();
+                }
+            }
             let skip = replies.unanswered.add(message_type);
             refusals_before = replies.refusals.get(&message_type).copied().unwrap_or(0);
             dispatched_before = skip.end.and_then(|end| replies.dispatched.get(&end).copied()).unwrap_or(0);
@@ -348,7 +375,9 @@ impl SharedChannels {
             message_type,
             started,
         };
-        write().await?;
+        if !live {
+            write().await?;
+        }
         let mut replies = lock(&self.replies);
         if replies.resetting {
             return Err(Error::ConnectionReset);
@@ -368,7 +397,12 @@ impl SharedChannels {
         // Refusals delivered while the write ran answer earlier requests;
         // the receiver passes over them.
         skip.refusals = replies.refusals.get(&message_type).copied().unwrap_or(0) - refusals_before;
-        Ok((receiver, counts.subscribe(message_type, account, skip.skip.reply), skip))
+        Ok(SharedSubscription {
+            receiver,
+            ticket: counts.subscribe(message_type, account, skip.skip.reply),
+            skip,
+            seed,
+        })
     }
 
     /// Uncounts `ticket`'s subscription; runs `write` (the cancel) only when
@@ -387,6 +421,9 @@ impl SharedChannels {
         };
         if resetting || !counts.unsubscribe(ticket) {
             return Ok(());
+        }
+        if ticket.message_type == OutgoingMessages::RequestAccountData {
+            lock(&self.replies).account.stop();
         }
         write().await
     }
@@ -431,6 +468,7 @@ impl SharedChannels {
         counts.reset();
         replies.unanswered.clear();
         replies.dispatched.clear();
+        replies.account.stop();
         replies.resetting = false;
     }
 
@@ -455,6 +493,7 @@ impl SharedChannels {
         let mut replies = lock(&self.replies);
         let selected = self.send_to(|_, channel| channel.responses.contains(&message_type), || message.clone().into());
         replies.unanswered.answered(message_type);
+        replies.account.record(message_type, message);
         if let Some(dispatched) = replies.dispatched.get_mut(&message_type) {
             *dispatched += 1;
         }
