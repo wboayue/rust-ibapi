@@ -305,7 +305,7 @@ instruments, VOD limit orders, and CSPX and VUSA market round trips.*
   drew 110 "The price does not conform to the minimum price variation for this contract." Rule
   3407 has a 0.1 increment below 10,000 JPY; rule 1460 has 0.5 above 1,000.
 - `minTick` equals the increment of the first band of the contract's rules in every row: AAPL
-  0.01, CTXR 0.0001, 7203 0.1, DGE and VOD 0.000001, 700 and 5 0.001, ES 0.25, ZC 0.0025, CL
+  0.01, CTXR 0.0001, 7203 0.1, DGE and VOD 0.000001 (pence), 700 and 5 0.001, ES 0.25, ZC 0.0025, CL
   0.01, NG 0.001, GC 0.1, and 718 ES options 0.05. It is not the increment at the contract's
   price.
 
@@ -355,8 +355,8 @@ options), paper TWS, server 223; contract details of every listed contract.*
 | OPT 700 SEHK 202612 C   | 139   | `TCH DEC26 640 C`                                        | `TCH`          |
 
 - HKFE and KSE: the trading class on HKFE or the symbol on KSE (`K200`; its trading class is
-  `01`), strike, one letter for month and right, last digit of the expiry year, then `.KS` on KSE. Calls take `A` (January) to `L` (December), puts `M` to
-  `X`. All 5,380 HKFE rows matched the contract's own strike, right and expiry month and year.
+  `01`), strike, one letter for month and right, last digit of the expiry year, then `.KS` on KSE.
+  Calls take `A` (January) to `L` (December), puts `M` to `X`. All 5,380 HKFE rows matched the contract's own strike, right and expiry month and year.
   KSE drops a strike's decimals: `K200992L6.KS` is the 992.5 call.
 - The year is one digit: `HSI19200L6` expires in 2026 and `HSI19200L0` in 2030, so the symbol
   alone does not give the decade.
@@ -408,19 +408,21 @@ historical ticks and bars.*
 | VOD (LSE and 5 others; EUIBSI 3060)                            | 1918             | 0: 0.000001, ... 1: 0.0005, 2: 0.001, ... 500: 0.2                          |
 | HSI future and options; N225 future; N225M future; K200 future | 68, 197, 380, 11 | one band: 1, 10, 5, 0.05                                                    |
 
-- `minTick` is the first band's increment (7203: 0.1, SEHK: 0.001), not the increment at the
-  stock's price. One stock can carry different rules per venue: 7203's TSEJ rule moves to 0.5 at
+- `minTick` is the first band's increment (7203: 0.1, SEHK: 0.001); see
+  [market rule ids](#market-rule-ids-align-with-valid-exchanges). One stock can carry different rules per venue: 7203's TSEJ rule moves to 0.5 at
   1,000 JPY, its SMART rule at 10,000.
 - Off-tick prices drew 110 "The price does not conform to the minimum price variation": 700 LMT
   320.01 (HKD band 0.2 above 200), 7203 TSEJ LMT 2000.1 (band 0.5 above 1,000).
-- LSE rules are in pounds while LSE stocks are quoted and ordered in pence (`priceMagnifier` 100,
-  currency `GBP`; IB sends no `GBX`). Multiply a band's edges and increment by `priceMagnifier`
-  before comparing them with an order or market-data price.
-- Diageo (DGE, rule 1918) settles the unit: on 2026-11-25 (LSE closed, historical data), 9,066
-  historical bid/ask ticks on LSE, from nine 1,000-tick windows over the session, quoted 18,132
-  prices in [1921, 1946.5] pence. Every one sits on a 0.5 pence grid, which is rule 1918 read in
-  pounds (GBP 19.21 is in the 10: 0.005 band). Read in pence, the rule gives 0.2 pence (the 500:
-  0.2 band), and 9,453 half-pence prices such as 1921.5 are off that grid.
+- LSE stocks are quoted and ordered in pence (`priceMagnifier` 100, currency `GBP`; IB sends no
+  `GBX`). The unit of their rule's bands is pence, settled by live orders on 2026-11-30 (see
+  [price magnifier units](#price-magnifier-units)).
+- Open conflict: Diageo (DGE, rule 1918) prices sit on a grid that only the pounds reading gives.
+  On 2026-11-25 (LSE closed, historical data), 9,066 historical bid/ask ticks on LSE, from nine
+  1,000-tick windows over the session, quoted 18,132 prices in [1921, 1946.5] pence. Every one sits
+  on a 0.5 pence grid, which is rule 1918 read in pounds (GBP 19.21 is in the 10: 0.005 band).
+  Read in pence, the rule gives 0.2 pence (the 500: 0.2 band), and 9,453 half-pence prices such as
+  1921.5 are off that grid. Not explained; a DGE limit on the 0.2 pence grid but off the 0.5 grid
+  (such as 1921.2) would test it.
 - VOD cannot tell the readings apart: at about 100 pence both give 0.05 pence (bands 1: 0.0005 and
   100: 0.05). A what-if VOD BUY 100 LMT 100 cost commission 3.5 (stamp duty on GBP 100 plus the
   GBP 3 minimum); LMT 1.0 cost 3.005 (GBP 1). LMT 100.05 was accepted and LMT 100.01 and 100.001
