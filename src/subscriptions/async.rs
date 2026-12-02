@@ -222,6 +222,39 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     pub fn request_id(&self) -> Option<i32> {
         self.request.request_id
     }
+
+    /// Whether the stream has terminated. Set once the stream has yielded TWS's
+    /// end marker (as `None`), a terminal error, or `Err(Error::Cancelled)`
+    /// after [`cancel`](Self::cancel); from then on it yields `None` without
+    /// reading. A snapshot's end tick does not set it, since reads go on after
+    /// it; the end tick is itself the signal that a snapshot is complete.
+    /// Tells a stream that has ended from one with nothing ready yet, without
+    /// polling it.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use futures::FutureExt;
+    /// use ibapi::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///     let contract = Contract::stock("AAPL").build();
+    ///     let mut subscription = client.contract_details_stream(&contract).subscribe().await.expect("request failed");
+    ///
+    ///     // Take what is ready now, without waiting.
+    ///     while let Some(Some(item)) = subscription.next().now_or_never() {
+    ///         println!("{item:?}");
+    ///     }
+    ///     if subscription.is_terminated() {
+    ///         println!("request complete");
+    ///     }
+    /// }
+    /// ```
+    pub fn is_terminated(&self) -> bool {
+        self.stream_ended.load(Ordering::Relaxed)
+    }
 }
 
 #[allow(private_bounds)]

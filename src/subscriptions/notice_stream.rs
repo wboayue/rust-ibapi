@@ -368,13 +368,22 @@ pub mod sync_impl {
 pub mod async_impl {
     //! Async `NoticeStream` backed by a `tokio::sync::broadcast` receiver.
 
-    use futures::stream::{unfold, Stream};
-    use tokio::sync::broadcast::{self, error::RecvError};
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    use futures::stream::Stream;
+    use futures::FutureExt;
+    use tokio::sync::broadcast;
+    use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
+    use tokio_stream::wrappers::BroadcastStream;
 
     use super::NoticeEvent;
     use crate::subscriptions::Gap;
 
     /// A handle for receiving globally routed notices on the async transport.
+    ///
+    /// Implements [`Stream`], so the `StreamExt` combinators (`.take`,
+    /// `.filter`, ...) apply directly.
     ///
     /// If the consumer falls behind the fan-out, the evicted notices are
     /// replaced by one [`Gap::Lagged`] naming the dropped count, so a stateful
@@ -383,12 +392,44 @@ pub mod async_impl {
     /// `ClientBuilder::channel_capacity`.
     #[must_use = "NoticeStream must be polled (.next().await / .stream()) to receive notices; dropping it releases the dispatcher slot"]
     pub struct NoticeStream {
-        receiver: broadcast::Receiver<NoticeEvent>,
+        events: BroadcastStream<NoticeEvent>,
+        ended: bool,
     }
 
     impl NoticeStream {
         pub(crate) fn new(receiver: broadcast::Receiver<NoticeEvent>) -> Self {
-            Self { receiver }
+            Self {
+                events: BroadcastStream::new(receiver),
+                ended: false,
+            }
+        }
+
+        /// Whether the bus has shut down, which also happens when the automatic
+        /// reconnect gives up. Set once a read has found the channel closed;
+        /// from then on reads return `None`. Distinguishes between the `None`
+        /// that [`try_next`](Self::try_next) returns then and the one it
+        /// returns while nothing is queued.
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// use ibapi::Client;
+        ///
+        /// #[tokio::main]
+        /// async fn main() {
+        ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+        ///     let mut notices = client.notice_stream();
+        ///
+        ///     while let Some(event) = notices.try_next() {
+        ///         println!("{event}");
+        ///     }
+        ///     if notices.is_terminated() {
+        ///         println!("client shut down");
+        ///     }
+        /// }
+        /// ```
+        pub fn is_terminated(&self) -> bool {
+            self.ended
         }
 
         /// Wait for the next event. Returns `None` when the bus shuts down.
@@ -414,27 +455,36 @@ pub mod async_impl {
         /// }
         /// ```
         pub async fn next(&mut self) -> Option<NoticeEvent> {
-            match self.receiver.recv().await {
-                Ok(event) => Some(event),
-                Err(RecvError::Closed) => None,
-                Err(RecvError::Lagged(skipped)) => {
-                    log::warn!("notice stream fell behind; {skipped} notices dropped (consumer lagged the notice fan-out)");
-                    Some(NoticeEvent::Gap(Gap::Lagged { skipped }))
-                }
-            }
+            futures::StreamExt::next(self).await
         }
 
-        /// The next event already queued, without waiting; `None` when none is
-        /// (or the bus shut down).
-        pub(crate) fn try_next(&mut self) -> Option<NoticeEvent> {
-            match self.receiver.try_recv() {
-                Ok(event) => Some(event),
-                Err(broadcast::error::TryRecvError::Lagged(skipped)) => Some(NoticeEvent::Gap(Gap::Lagged { skipped })),
-                Err(_) => None,
-            }
+        /// Return the next event if one is queued right now. `None` means
+        /// either that nothing is queued or that the bus has shut down;
+        /// [`is_terminated`](Self::is_terminated) distinguishes between the
+        /// two.
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// use ibapi::Client;
+        ///
+        /// #[tokio::main]
+        /// async fn main() {
+        ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+        ///     let mut notices = client.notice_stream();
+        ///
+        ///     // Drain what has arrived, without waiting for more.
+        ///     while let Some(event) = notices.try_next() {
+        ///         println!("{event}");
+        ///     }
+        /// }
+        /// ```
+        pub fn try_next(&mut self) -> Option<NoticeEvent> {
+            self.next().now_or_never().flatten()
         }
 
         /// `Stream` adapter for combinator-style consumption (`.take`, `.filter`, ...).
+        /// `NoticeStream` is itself a [`Stream`]; this borrows it as one.
         ///
         /// # Examples
         ///
@@ -463,7 +513,30 @@ pub mod async_impl {
         /// }
         /// ```
         pub fn stream(&mut self) -> impl Stream<Item = NoticeEvent> + Unpin + '_ {
-            Box::pin(unfold(self, |s| async move { s.next().await.map(|n| (n, s)) }))
+            self
+        }
+    }
+
+    impl Stream for NoticeStream {
+        type Item = NoticeEvent;
+
+        fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<NoticeEvent>> {
+            let this = self.get_mut();
+            if this.ended {
+                return Poll::Ready(None);
+            }
+            match Pin::new(&mut this.events).poll_next(cx) {
+                Poll::Ready(Some(Ok(event))) => Poll::Ready(Some(event)),
+                Poll::Ready(Some(Err(BroadcastStreamRecvError::Lagged(skipped)))) => {
+                    log::warn!("notice stream fell behind; {skipped} notices dropped (consumer lagged the notice fan-out)");
+                    Poll::Ready(Some(NoticeEvent::Gap(Gap::Lagged { skipped })))
+                }
+                Poll::Ready(None) => {
+                    this.ended = true;
+                    Poll::Ready(None)
+                }
+                Poll::Pending => Poll::Pending,
+            }
         }
     }
 }

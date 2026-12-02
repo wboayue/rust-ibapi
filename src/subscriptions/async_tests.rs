@@ -327,6 +327,34 @@ async fn subscription_no_retries_after_end_of_stream() {
 }
 
 #[tokio::test]
+async fn is_terminated_after_end_marker_or_error_not_snapshot_end() {
+    let (mut sub, tx) = subscription::<IntItem>();
+    assert!(!sub.is_terminated(), "new subscription");
+    tx.send(int_frame(10)).unwrap();
+    assert!(matches!(sub.next().await, Some(Ok(SubscriptionItem::Data(IntItem(10))))));
+    assert!(!sub.is_terminated(), "after a data item");
+    tx.send(end_frame()).unwrap();
+    assert!(sub.next().await.is_none());
+    assert!(sub.is_terminated(), "after the end marker");
+
+    // -1 is `IntItem`'s snapshot-end sentinel.
+    let (mut sub, tx) = subscription::<IntItem>();
+    tx.send(int_frame(-1)).unwrap();
+    assert!(matches!(sub.next().await, Some(Ok(SubscriptionItem::Data(IntItem(-1))))));
+    assert!(!sub.is_terminated(), "reads go on after a snapshot end");
+
+    let (mut sub, tx) = subscription::<IntItem>();
+    tx.send(RoutedItem::Error(Error::ConnectionReset)).unwrap();
+    assert!(matches!(sub.next().await, Some(Err(Error::ConnectionReset))));
+    assert!(sub.is_terminated(), "after a terminal error");
+
+    let (mut sub, _tx) = subscription::<IntItem>();
+    sub.cancel().await;
+    assert!(matches!(next_after_cancel(&mut sub).await, Some(Err(Error::Cancelled))));
+    assert!(sub.is_terminated(), "after a cancel");
+}
+
+#[tokio::test]
 async fn subscription_skips_undeclared_messages_without_retry_limit() {
     use std::sync::atomic::AtomicUsize;
 
