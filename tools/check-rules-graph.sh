@@ -24,10 +24,14 @@
 #      link in the guide resolves to a heading slug. Sections carry no numbers
 #      and nothing in the guide cites one (`### N.`, `§N`): numbers churned on
 #      every concurrent merge (#1489).
-#   8. every `migration-6.0.md#anchor` link in CHANGELOG.md, README.md, docs/**
-#      and .claude/skills/** resolves to a guide heading, and none of them cites
-#      a 6.0 section by number. A renamed heading breaks its anchor; this makes
-#      that loud.
+#      A `###` heading before the first area is an error.
+#   8. every inline or reference-style link to `migration-6.0.md#anchor` in
+#      CHANGELOG.md, README.md, docs/** and .claude/skills/** resolves to a guide
+#      heading, so a renamed heading fails until its citations follow. Those
+#      files may not cite the guide by number (`migration-6.0.md §N`,
+#      `migration guide §N`), and CHANGELOG's [Unreleased] holds no `§N` at all.
+#      Bare `§N` elsewhere is not checked: it also cites frozen guides and
+#      skill sections. Checks 7 and 8 follow $GUIDE.
 
 set -uo pipefail
 
@@ -39,7 +43,8 @@ WIRE_FACTS_DIR="docs/wire-facts"
 SKILLS_DIR=".claude/skills"
 INDEX="AGENTS.md"
 ERRORS="$(mktemp)"
-trap 'rm -f "$ERRORS"' EXIT
+GUIDE_SLUGS="$(mktemp)"
+trap 'rm -f "$ERRORS" "$GUIDE_SLUGS"' EXIT
 
 nodes() { find "$RULES_DIR" -name '*.md' ! -name 'README.md' | sort; }
 
@@ -132,8 +137,6 @@ done
 # --- 7. migration guide Contents table -------------------------------------
 
 GUIDE="docs/migration-6.0.md"
-GUIDE_SLUGS="$(mktemp)"
-trap 'rm -f "$ERRORS" "$GUIDE_SLUGS"' EXIT
 if [ -f "$GUIDE" ]; then
     LC_ALL=C awk -v guide="$GUIDE" -v slugfile="$GUIDE_SLUGS" '
         function slug(h) { h = tolower(h); gsub(/[^a-z0-9_ -]/, "", h); gsub(/ /, "-", h); return h }
@@ -148,7 +151,8 @@ if [ -f "$GUIDE" ]; then
             n = seen[s]++; s = n ? s "-" n : s; slugs[s] = 1; print s > slugfile
             if ($0 ~ /^## /) { incontents = (h == "Contents"); if (!incontents && h != "") { nareas++; area[nareas] = h; aslug[nareas] = s } }
             if ($0 ~ /^### [0-9]+\. /) printf "%s:%d: numbered section heading; drop the number\n", guide, NR
-            else if ($0 ~ /^### / && nareas) { secs++; title[secs] = h; anchor[secs] = s; sarea[secs] = nareas }
+            else if ($0 ~ /^### / && !nareas) printf "%s:%d: section heading outside any `## Area`\n", guide, NR
+            else if ($0 ~ /^### /) { secs++; title[secs] = h; anchor[secs] = s; sarea[secs] = nareas }
         }
         incontents && /^\*\*\[.*\]\(#[^)]*\)\*\*$/ {
             ncareas++; l = $0; sub(/^\*\*\[/, "", l); sub(/\)\*\*$/, "", l)
@@ -187,16 +191,24 @@ fi
 # --- 8. links into the migration guide from elsewhere ------------------------
 
 if [ -f "$GUIDE" ]; then
+    GUIDE_NAME="$(basename "$GUIDE")"                       # migration-6.0.md
+    NAME_RE="$(printf '%s' "${GUIDE_NAME%.md}" | sed 's/\./\\./g')"   # migration-6\.0
+    VER_RE="${NAME_RE#migration-}"                          # 6\.0
     # shellcheck disable=SC2046
     for file in CHANGELOG.md README.md $(find docs .claude/skills -name '*.md' ! -path "$GUIDE"); do
-        LC_ALL=C grep -no 'migration-6\.0\.md#[a-z0-9_-]*)' "$file" | while IFS=: read -r line target; do
-            anchor="${target#migration-6.0.md#}"; anchor="${anchor%)}"
+        # Inline `](…guide#a)` and reference-style `]: …guide#a` link targets.
+        LC_ALL=C grep -noE "(\]\(|\]: *)[^) ]*$NAME_RE\.md#[^) \"]*" "$file" | while IFS=: read -r line target; do
+            anchor="${target##*#}"
             grep -qxF "$anchor" "$GUIDE_SLUGS" ||
-                echo "$file:$line: link migration-6.0.md#$anchor resolves to no heading"
+                echo "$file:$line: link $GUIDE_NAME#$anchor resolves to no heading"
         done
-        LC_ALL=C grep -nE 'migration-6\.0\.md`? §[0-9]|6\.0 migration guide §[0-9]|migration §[0-9]' "$file" |
-            sed "s|^\([0-9]*\):.*|$file:\1: cites a 6.0 migration section by number; link its heading|"
+        LC_ALL=C grep -nE "$NAME_RE(\.md)?\`? §[0-9]|$VER_RE migration guide §[0-9]|migration (guide )?§[0-9]" "$file" |
+            sed "s|^\([0-9]*\):.*|$file:\1: cites a $GUIDE_NAME section by number; link its heading|"
     done >>"$ERRORS"
+    # Released sections cite frozen guides by number; [Unreleased] cites only this one.
+    LC_ALL=C awk '/^## \[Unreleased\]/ { u = 1; next } /^## \[/ { u = 0 }
+        u && /§[0-9]/ { printf "CHANGELOG.md:%d: [Unreleased] cites a section by number; link its heading\n", NR }' \
+        CHANGELOG.md >>"$ERRORS"
 fi
 
 # --- report -----------------------------------------------------------------

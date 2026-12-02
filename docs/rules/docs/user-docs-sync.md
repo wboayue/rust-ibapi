@@ -39,16 +39,24 @@ section, a rule node — by its heading's anchor link, never by position.
 
 A new section also adds its row to its area's table in the guide's **Contents**, with a class
 and, for any class but `compile`, an Audit note. The classes and the two serde rules are defined
-once, in the
-[Contents legend](../../migration-6.0.md#contents); classify against what code written for the
-last 5.x release sees, checked at that tag rather than at `HEAD`, and read the section you wrote,
-not its title. `just rules-check` (checks 7 and 8 in `tools/check-rules-graph.sh`) fails when the
-area tables and the `##` areas, or the rows and the `###` sections, differ in number, order,
-title or area, when a row's link is not its heading's GitHub slug, when a class is not one the
-legend defines, when a section or citation carries a number, or when an `(#anchor)` link in the
-guide or a `migration-6.0.md#anchor` link in `CHANGELOG.md`, `README.md`, `docs/` or the skills
-resolves to no heading. Renaming a heading therefore fails until its citations follow.
-It cannot check that a class is right: upgraders use the table to
+once, in the [Contents legend](../../migration-6.0.md#contents); classify against what code
+written for the last 5.x release sees, checked at that tag rather than at `HEAD`, and read the
+section you wrote, not its title.
+
+`just rules-check` (checks 7 and 8 in `tools/check-rules-graph.sh`) fails when:
+
+- the area tables and the `##` areas, or the rows and the `###` sections, differ in number,
+  order, title or area; a row's link is not its heading's GitHub slug; or a class is not one the
+  legend defines;
+- the guide has a numbered `###` heading or a `§N`;
+- an `(#anchor)` link in the guide, or an inline or reference-style `migration-6.0.md#anchor`
+  link in `CHANGELOG.md`, `README.md`, `docs/` or the skills, resolves to no heading, so renaming
+  a heading fails until its citations follow;
+- those files cite the guide by number (`migration-6.0.md §N`, `migration guide §N`), or
+  CHANGELOG's `[Unreleased]` holds any `§N`.
+
+A bare `§N` outside `[Unreleased]` is not checked, because it also cites the frozen guides and
+skill sections. The gate cannot check that a class is right either: upgraders use the table to
 find what needs a manual audit, so a wrong class hides a runtime break.
 
 Update `README.md` when the PR touches code in a README example, removes a variant its `match`
@@ -113,4 +121,7 @@ docs-only PR. #656 is the shape.
   #1455–#1459 did). A scripted pass rewrote the 139 `[Unreleased]` citations
   (`git show 13331bd8:CHANGELOG.md | awk '/^## \[Unreleased\]/{f=1;next} /^## \[/{exit} f' | grep -o '§[0-9]*' | wc -l`)
   and every in-guide one; check 8 now resolves every `migration-6.0.md#anchor` link from outside
-  the guide and rejects `§N`.
+  the guide and rejects numbered citations. Review mutated the gate's inputs; each now fails it:
+  a "migration guide" plus section-number citation and a bare section number in `[Unreleased]`,
+  the extensionless `migration-6.0` form in a node, a reference-style link to a missing anchor,
+  an uppercase anchor, and a `###` above the first area.

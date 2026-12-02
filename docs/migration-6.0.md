@@ -3427,7 +3427,7 @@ let updates = client.account_updates_multi(LedgerOnly::Yes).account(&account).su
 let updates = client.account_updates_multi(LedgerOnly::No).account(&account).subscribe()?;
 ```
 
-Add the argument. The compiler finds every call that lacks it. It does not choose the value for you, and `LedgerOnly` has no default: pass `Yes` to receive what 5.x received, or `No` to receive the account-level keys as well, as verified against a live gateway (`docs/wire-facts/accounts.md`). The method also returns a builder now; see [id parameters](#ids-go-in-as-impl-intoxid-and-come-out-raw).
+Add the argument. The compiler finds every call that lacks it. It does not choose the value for you, and `LedgerOnly` has no default: pass `Yes` to receive what 5.x received, or `No` to receive the account-level keys as well, as verified against a live gateway (`docs/wire-facts/accounts.md`). The method also returns a builder now; see [optional account and model filters](#optional-account-and-model-filters-are-builder-setters).
 
 ### `positions()` ends on notice 2151 before its `PositionEnd`
 
