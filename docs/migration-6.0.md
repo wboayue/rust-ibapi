@@ -1548,7 +1548,7 @@ nullable number.
 Contract details had two entry points: `contract_details(&contract)` collected every row into a
 `Vec`, and `contract_details_stream(&contract)` returned a `ContractDetailsBuilder` to stream
 them. `contract_details` now returns the `ContractDetailsBuilder`, with `fetch()` for the
-collected rows and `subscribe()` for the stream, the shape `historical_data`, `historical_news`
+collected rows and `subscribe()` for the stream, the shape `option_chain`, `historical_data`
 and `wsh_event_data_by_contract` already have. `contract_details_stream` is removed.
 
 `fetch()` behaves as `contract_details` did: it sends once, waits for TWS's end marker with no

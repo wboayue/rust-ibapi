@@ -739,3 +739,23 @@ fn option_chain_takes_references_to_newtypes() {
         .exchange(&contract.exchange);
     assert!(builder.subscribe().is_ok());
 }
+
+#[test]
+fn contract_details_out_of_range_buffer_limit_sends_nothing() {
+    let limits = [0, crate::subscriptions::MAX_BUFFER_LIMIT + 1];
+    let contract = Contract::stock("AAPL").build();
+
+    for limit in limits {
+        for terminal in ["fetch", "subscribe"] {
+            let (client, message_bus) = stream_client(vec![], server_versions::CANCEL_CONTRACT_DATA);
+            let builder = client.contract_details(&contract).buffer_limit(limit);
+            let err = match terminal {
+                "fetch" => builder.fetch().unwrap_err(),
+                _ => builder.subscribe().err().expect("subscribe accepted an out-of-range limit"),
+            };
+
+            assert!(matches!(err, crate::Error::InvalidArgument(_)), "{terminal} with limit {limit}: {err:?}");
+            assert_eq!(request_message_count(&message_bus), 0, "{terminal} with limit {limit} sent a request");
+        }
+    }
+}

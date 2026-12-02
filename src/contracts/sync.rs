@@ -11,7 +11,7 @@ use crate::{client::sync::Client, Error};
 impl Client {
     /// Requests contract information: one [ContractDetails] per contract matching `contract`.
     ///
-    /// It can also be used to retrieve complete options and futures chains, though since API
+    /// It can also be used to retrieve complete options and futures chains, though after API
     /// version 9.72.12 [Client::option_chain] is the advised way.
     ///
     /// Returns a [ContractDetailsBuilder]. Its terminals:
@@ -20,7 +20,7 @@ impl Client {
     /// - [`subscribe`](ContractDetailsBuilder::subscribe) returns a subscription to read rows as
     ///   they arrive or stop reading early. Dropping it before the end sends TWS's native cancel
     ///   (server 215+); rows TWS sends after that are discarded.
-    ///   [`collect_to_end_within`](crate::subscriptions::Subscription::collect_to_end_within)
+    ///   [`collect_to_end_within`](crate::subscriptions::sync::Subscription::collect_to_end_within)
     ///   collects the whole result within a time bound.
     ///
     /// The request id is allocated when the builder is made, so
@@ -287,7 +287,7 @@ impl Client {
 
 /// Send a contract-details request with a pre-allocated id. Reached through
 /// [`ContractDetailsBuilder::subscribe`].
-pub(in crate::contracts) fn contract_details_stream(
+pub(in crate::contracts) fn contract_details(
     client: &Client,
     contract: &Contract,
     request_id: RequestId,

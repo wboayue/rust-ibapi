@@ -128,11 +128,17 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
     ///
     /// For a time bound, use [`subscribe`](Self::subscribe) and
     /// [`collect_to_end_within`](crate::subscriptions::sync::Subscription::collect_to_end_within).
+    /// Unlike [`OptionChainBuilder::fetch`](crate::contracts::OptionChainBuilder::fetch), it is not
+    /// bounded by [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout) (#1318).
     /// There is no retry: after a connection reset, build a new request (new id).
     ///
     /// # Errors
-    /// An error TWS sends for the request, such as code 200 when no
-    /// contract matches; on server 215+ that error also sends the native cancel.
+    /// - [`Error::InvalidArgument`] if [`buffer_limit`](Self::buffer_limit) is outside
+    ///   `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT), before anything is sent.
+    /// - [`Error::Notice`] with the error TWS sends for the request, such as code 200 when no
+    ///   contract matches; on server 215+ that error also sends the native cancel.
+    /// - [`Error::ConnectionReset`] if the connection resets before TWS's end marker.
+    /// - [`Error::UnexpectedEndOfStream`] if the stream closes without TWS's end marker.
     ///
     /// # Examples
     ///
@@ -192,7 +198,7 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
     /// }
     /// ```
     pub fn subscribe(self) -> Result<crate::subscriptions::sync::Subscription<ContractDetails>, Error> {
-        crate::contracts::sync::contract_details_stream(self.client, self.contract, self.request_id, self.buffer_limit)
+        crate::contracts::sync::contract_details(self.client, self.contract, self.request_id, self.buffer_limit)
     }
 }
 
@@ -203,11 +209,17 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
     ///
     /// For a time bound, use [`subscribe`](Self::subscribe) and
     /// [`collect_to_end_within`](crate::subscriptions::Subscription::collect_to_end_within).
+    /// Unlike [`OptionChainBuilder::fetch`](crate::contracts::OptionChainBuilder::fetch), it is not
+    /// bounded by [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout) (#1318).
     /// There is no retry: after a connection reset, build a new request (new id).
     ///
     /// # Errors
-    /// An error TWS sends for the request, such as code 200 when no
-    /// contract matches; on server 215+ that error also sends the native cancel.
+    /// - [`Error::InvalidArgument`] if [`buffer_limit`](Self::buffer_limit) is outside
+    ///   `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT), before anything is sent.
+    /// - [`Error::Notice`] with the error TWS sends for the request, such as code 200 when no
+    ///   contract matches; on server 215+ that error also sends the native cancel.
+    /// - [`Error::ConnectionReset`] if the connection resets before TWS's end marker.
+    /// - [`Error::UnexpectedEndOfStream`] if the stream closes without TWS's end marker.
     ///
     /// # Examples
     ///
@@ -270,6 +282,6 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
     /// }
     /// ```
     pub async fn subscribe(self) -> Result<crate::subscriptions::r#async::Subscription<ContractDetails>, Error> {
-        crate::contracts::r#async::contract_details_stream(self.client, self.contract, self.request_id, self.buffer_limit).await
+        crate::contracts::r#async::contract_details(self.client, self.contract, self.request_id, self.buffer_limit).await
     }
 }

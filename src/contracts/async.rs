@@ -319,7 +319,7 @@ impl Client {
 
 /// Send a contract-details request with a pre-allocated id. Reached through
 /// [`ContractDetailsBuilder::subscribe`].
-pub(in crate::contracts) async fn contract_details_stream(
+pub(in crate::contracts) async fn contract_details(
     client: &Client,
     contract: &Contract,
     request_id: RequestId,
