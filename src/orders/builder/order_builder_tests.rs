@@ -284,11 +284,11 @@ fn time_in_force_variants_encode_to_wire() {
     ];
 
     for (tif, wire) in cases {
-        let mut builder = OrderBuilder::new(&client, &contract).buy(100).limit(50.0).time_in_force(tif.clone());
+        let mut builder = OrderBuilder::new(&client, &contract).buy(100).limit(50.0);
         if tif == TimeInForce::GoodTillDate {
             builder = builder.good_till_date("20240630 23:59:59");
         }
-        let order = builder.build().unwrap();
+        let order = builder.time_in_force(tif.clone()).build().unwrap();
         assert_eq!(order.tif, tif, "tif for {wire}");
         assert_eq!(encode_order(&order).tif.as_deref(), Some(wire), "wire for {wire}");
     }

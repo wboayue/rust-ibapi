@@ -77,8 +77,7 @@ impl From<[i32; 3]> for BracketOrderIds {
 }
 
 /// Represents a quantity of shares/contracts
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Quantity(f64);
 
 impl Quantity {
@@ -97,8 +96,7 @@ impl Quantity {
 }
 
 /// Represents a price value
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Price(f64);
 
 impl Price {

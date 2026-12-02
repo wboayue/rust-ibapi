@@ -239,8 +239,8 @@ All condition builders follow this pattern:
 - **Optional parameters** via chainable methods
 - **Type conversion** via `.build()` to the concrete condition, or `Into<OrderCondition>`, which
   `OrderBuilder::condition` / `and_condition` / `or_condition` accept directly. Those three set
-  the flag joining each condition to the next, overriding `.conjunction(..)`; it is for a
-  condition you put in `Order::conditions` yourself
+  the flag joining each condition to the next, overriding `.conjunction(..)`. Use
+  `.conjunction(..)` only for a condition you put in `Order::conditions` yourself
 
 #### Old vs New API Comparison
 
@@ -342,9 +342,7 @@ fn liquidity_check(contract_id: i32, min_volume: i32) -> impl Into<OrderConditio
 }
 
 fn trading_hours_only() -> impl Into<OrderCondition> {
-    time()
-        .greater_than("20251230 09:30:00 US/Eastern")
-        .conjunction(true)
+    time().greater_than("20251230 09:30:00 US/Eastern")
 }
 
 fn risk_guard() -> impl Into<OrderCondition> {

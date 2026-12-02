@@ -48,8 +48,9 @@
 //! `limit_order_with_manual_order_time`).
 
 use crate::builder::ValidationError;
+use crate::orders::builder::types::Price;
 use crate::orders::builder::validation::validate_bracket_prices;
-use crate::orders::builder::{BracketPrices, Price, TrailBy};
+use crate::orders::builder::{BracketPrices, TrailBy};
 use crate::orders::{Action, AdjustableTrailingUnit, OcaType, Order, OrderComboLeg, OrderId, OrderType, TagValue, TimeInForce, VolatilityType};
 
 /// An auction order is entered into the electronic trading system during the pre-market opening period for execution at the

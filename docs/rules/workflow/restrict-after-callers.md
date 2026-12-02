@@ -10,7 +10,7 @@ triggers:
   - a plan says a narrowing is "transparent" to callers
 symbols: [non_exhaustive, must_use, private_interfaces, pub(crate)]
 related: [integration-crate-builds, modernize-touched-modules, floor-ratchet-splits]
-precedents: ["#547", "#548", "#581", "#665", "#1081", "#1232", "#1234", "#1251", "#1317"]
+precedents: ["#547", "#548", "#581", "#665", "#1081", "#1232", "#1234", "#1251", "#1317", "#1463"]
 ---
 
 A PR that adds a compile-time restriction to a public type — `#[non_exhaustive]`, `#[must_use]`,
@@ -100,3 +100,6 @@ probe found only the event-contract strings worth decoding, and they fit in the 
   The event-contract strings did carry data and were added in 6.0 directly, so nothing was left
   to come and the attribute came off `ContractDetails` and `TickRequestParameters`. Probe the
   named fields before applying the attribute, not after.
+- #1463 — `orders::builder::{Quantity, Price}` narrowed to `pub(crate)` with no
+  `private_interfaces` fallout: no public fn, field, trait or `Error` payload named them. The
+  only other public surface was the `ValidationError` rustdoc citing `Quantity::new`.

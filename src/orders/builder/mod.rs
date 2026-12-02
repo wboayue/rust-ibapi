@@ -23,5 +23,4 @@ pub use algo_helpers::{
     pct_vol_size, pct_vol_time, twap, vwap,
 };
 pub use condition_helpers::{execution, margin, percent_change, price, time, volume};
-pub(crate) use types::Price;
 pub use types::{BracketPrices, CompeteAgainstBest, MidOffsets, TrailBy};

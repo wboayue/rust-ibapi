@@ -2807,7 +2807,7 @@ Neither type derives `Serialize` / `Deserialize`, so no serde keys move. The `ut
 | `client.order(&contract)...build_order()` | `client.order(&contract)...build()`; `build_order` was an alias |
 | `.good_till_time(time)` | `.good_till_date(time)`. `good_till_time` wrote the same field but left the time in force unchanged; `good_till_date` also sets `TimeInForce::GoodTillDate` |
 | `OrderBuilder::new(&client, &contract)` | `client.order(&contract)`, or `Order::builder()` for an order with no client |
-| `orders::builder::Quantity`, `orders::builder::Price` | removed from the public API; no public function took or returned them |
+| `orders::builder::Quantity`, `orders::builder::Price` | removed from the public API; no public function took or returned them. Validate the `f64` yourself (`is_finite()`, `> 0.0` for a quantity); the builder's `build()` reports the same `ValidationError` |
 
 ```rust,ignore
 // 5.x
