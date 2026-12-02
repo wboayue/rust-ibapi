@@ -1353,6 +1353,79 @@ fn decode_order_state_sentinel_suggested_size_is_none() {
     assert_eq!(decode_order_state(&state).unwrap().suggested_size, None);
 }
 
+/// TWS API 1053.01 fields 31–43, each decoded when present.
+#[test]
+fn decode_order_state_api_1053_fields() {
+    let state = proto::OrderState {
+        status: Some("Submitted".into()),
+        average_price: Some(101.25),
+        submitted_quantity: Some("100".into()),
+        current_price: Some(101.5),
+        broker_to_client_assigned_number: Some("B2C-1".into()),
+        exchange_to_fund: Some("NASDAQ".into()),
+        recent_submit_modify_time: Some("20261202 09:31:00".into()),
+        submit_time: Some("20261202 09:30:00".into()),
+        routing_strategy: Some("SMART".into()),
+        assigned_to: Some("desk1".into()),
+        trailing_key: Some("TK1".into()),
+        cross_type: Some("CROSS".into()),
+        ticket_owner_session: Some("session1".into()),
+        scale_progress: Some(3),
+        ..Default::default()
+    };
+    let decoded = decode_order_state(&state).unwrap();
+    assert_eq!(decoded.average_price, Some(101.25));
+    assert_eq!(decoded.submitted_quantity, Some(100.0));
+    assert_eq!(decoded.current_price, Some(101.5));
+    assert_eq!(decoded.broker_to_client_assigned_number, "B2C-1");
+    assert_eq!(decoded.exchange_to_fund, "NASDAQ");
+    assert_eq!(decoded.recent_submit_modify_time, "20261202 09:31:00");
+    assert_eq!(decoded.submit_time, "20261202 09:30:00");
+    assert_eq!(decoded.routing_strategy, "SMART");
+    assert_eq!(decoded.assigned_to, "desk1");
+    assert_eq!(decoded.trailing_key, "TK1");
+    assert_eq!(decoded.cross_type, "CROSS");
+    assert_eq!(decoded.ticket_owner_session, "session1");
+    assert_eq!(decoded.scale_progress, Some(3));
+}
+
+/// Absent, as Gateway 226 sends them (`docs/wire-facts/orders.md`), and the
+/// upstream "unset" values: `None` or empty.
+#[test]
+fn decode_order_state_api_1053_fields_absent_or_unset() {
+    let absent = proto::OrderState {
+        status: Some("Submitted".into()),
+        ..Default::default()
+    };
+    let unset = proto::OrderState {
+        status: Some("Submitted".into()),
+        average_price: Some(f64::MAX),
+        submitted_quantity: Some("2147483647".into()),
+        current_price: Some(f64::MAX),
+        scale_progress: Some(i32::MAX),
+        ..Default::default()
+    };
+    for (label, state) in [("absent", absent), ("unset", unset)] {
+        let decoded = decode_order_state(&state).unwrap();
+        assert_eq!(decoded.average_price, None, "{label}");
+        assert_eq!(decoded.submitted_quantity, None, "{label}");
+        assert_eq!(decoded.current_price, None, "{label}");
+        assert_eq!(decoded.scale_progress, None, "{label}");
+        assert_eq!(decoded.submit_time, "", "{label}");
+        assert_eq!(decoded.routing_strategy, "", "{label}");
+    }
+}
+
+#[test]
+fn decode_order_state_rejects_malformed_submitted_quantity() {
+    let state = proto::OrderState {
+        status: Some("Submitted".into()),
+        submitted_quantity: Some("abc".into()),
+        ..Default::default()
+    };
+    assert_decimal_parse_error(decode_order_state(&state), "abc");
+}
+
 #[test]
 fn decode_order_state_rejects_malformed_allocation_position() {
     let state = proto::OrderState {

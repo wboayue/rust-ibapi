@@ -268,6 +268,23 @@ fills, all read in `executions`, 13 with executions on `place_order` and `order_
   `route_marketable_to_bbo=1` with the precautionary setting relaxed; RTH routing effect;
   live TWS (Gateway only); servers below 226.
 
+### `OrderState` fields 31–43 not sent by Gateway 226
+
+*Live 2026-12-02 00:55 ET (off-hours for US stocks, FX open), paper IB Gateway, server 226; #1436.*
+
+TWS API 1053.01 added `OrderState` proto fields 31–43 (`averagePrice` through `scaleProgress`)
+with no server-version gate. Raw capture (`IBAPI_RAW_CAPTURE_DIR`) of 29 `OpenOrder` and 17
+`CompletedOrder` frames: no `OrderState` tag above 30 in any of them.
+
+- Orders: AAPL BUY 1 LMT 1.00 (`PreSubmitted`), the same modified to 1.01, AAPL BUY TRAIL 10%,
+  AAPL BUY 2 LMT with scale fields (accepted, echoed as LMT), an AAPL what-if, and EUR.USD 20,000
+  MKT buy and sell (filled).
+- Sources: `place_order` echoes, `open_orders`, `all_open_orders`, `completed_orders(ApiOnly::No)`.
+- Present tags were 1–15 and 28–30 (what-if margins and commissions, `warningText`,
+  `completedTime`, `completedStatus`). `completedTime` read `20261202 00:55:13 US/Eastern`.
+- **Not probed:** a newer Gateway or TWS (with no gate, which build starts sending them is
+  unknown), a filled stock order in RTH, a scale order TWS works as scale, orders entered in TWS.
+
 ### OrderStatus `filled` / `remaining` always sent
 
 *Live 2026-10-26, paper Gateway, EUR.USD; #1089.*
