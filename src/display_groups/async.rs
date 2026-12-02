@@ -52,6 +52,9 @@ pub struct DisplayGroupSubscription {
 impl DisplayGroupSubscription {
     /// Updates the contract displayed in the TWS display group.
     ///
+    /// [`update_contract`](Self::update_contract) and [`clear`](Self::clear) build the first two
+    /// forms below; use `update` for `"combo"`.
+    ///
     /// # Arguments
     /// * `contract_info` - Contract to display:
     ///   - `"contractID@exchange"` for individual contracts (e.g., "265598@SMART")

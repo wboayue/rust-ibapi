@@ -98,3 +98,16 @@ fn update_contract_and_clear_send_contract_info() {
         &update_display_group_request().request_id(TEST_REQ_ID_FIRST).contract_info("none"),
     );
 }
+
+#[test]
+fn update_contract_takes_a_reference_to_the_exchange() {
+    let (message_bus, subscription) = stubbed_subscription(vec![]);
+    let contract = crate::contracts::Contract::stock("AAPL").build();
+    subscription.update_contract(265598, &contract.exchange).expect("update failed");
+
+    assert_request(
+        &message_bus,
+        1,
+        &update_display_group_request().request_id(TEST_REQ_ID_FIRST).contract_info("265598@SMART"),
+    );
+}

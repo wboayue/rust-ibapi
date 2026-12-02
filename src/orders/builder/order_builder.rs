@@ -8,6 +8,7 @@ use crate::contracts::ContractId;
 use crate::contracts::TagValue;
 use crate::market_data::TradingHours;
 use crate::orders::common::order_builder::non_guaranteed_params;
+use crate::orders::common::verify::verify_order_ext_operator;
 use crate::orders::conditions::TriggerMethod;
 use crate::orders::{
     Action, DeltaNeutralHedge, OcaType, Order, OrderComboLeg, OrderCondition, OrderOpenClose, OrderOrigin, ReferencePriceType, Rule80A,
@@ -148,7 +149,7 @@ pub(crate) struct OrderFields {
 
     // Identification and display fields
     order_ref: Option<String>,
-    model_code: Option<String>,
+    model_code: Option<ModelCode>,
     display_size: Option<i32>,
     min_qty: Option<i32>,
     ext_operator: Option<String>,
@@ -2384,7 +2385,7 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// # Ok::<(), ibapi::Error>(())
     /// ```
     pub fn model_code(mut self, model_code: impl Into<ModelCode>) -> Self {
-        self.fields.model_code = Some(model_code.into().0);
+        self.fields.model_code = Some(model_code.into());
         self
     }
 
@@ -2439,8 +2440,9 @@ impl<T, S, O> OrderBuilder<T, S, O> {
         self
     }
 
-    /// Mark the order as entered manually (`1`) or by an automated system (`0`), for exchanges
-    /// that require it. TWS accepted both (live: 2026-11-14, paper; see
+    /// Mark the order as entered manually (`true`, sent as `1`) or by an automated system
+    /// (`false`, sent as `0`), for exchanges that require it. TWS accepted both values (live:
+    /// 2026-11-14, paper; see
     /// `docs/wire-facts/orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels`).
     ///
     /// # Examples
@@ -2448,17 +2450,19 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// ```
     /// use ibapi::orders::Order;
     ///
-    /// let order = Order::builder().buy(1).limit(50.0).manual_order_indicator(1).build()?;
+    /// let order = Order::builder().buy(1).limit(50.0).manual_order_indicator(true).build()?;
     /// assert_eq!(order.manual_order_indicator, Some(1));
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn manual_order_indicator(mut self, indicator: i32) -> Self {
-        self.fields.manual_order_indicator = Some(indicator);
+    pub fn manual_order_indicator(mut self, manual: bool) -> Self {
+        self.fields.manual_order_indicator = Some(i32::from(manual));
         self
     }
 
     /// Hedge a [`volatility_order`](Self::volatility_order) with `hedge`, which TWS submits on
-    /// full or partial execution. VOL orders only; see [`DeltaNeutralHedge`].
+    /// full or partial execution. VOL orders only: [`build`](OrderBuilder::build) returns
+    /// [`Error::InvalidArgument`](crate::Error::InvalidArgument) for a hedge on any other order
+    /// type. See [`DeltaNeutralHedge`].
     ///
     /// # Examples
     ///
@@ -2496,7 +2500,12 @@ impl<T> OrderBuilder<T, Action, OrderType> {
     /// builder was never given, which the typestate can't see: a type set with
     /// [`order_type`](OrderBuilder::order_type) whose price or parameter no earlier setter
     /// wrote, a [`price_cap`](OrderBuilder::price_cap) on a type other than midprice or relative,
+    /// a [`delta_neutral`](OrderBuilder::delta_neutral) hedge on a type other than volatility,
     /// or `time_in_force(TimeInForce::GoodTillDate)` without a date.
+    ///
+    /// [`Error::Validation`](crate::Error::Validation) with
+    /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for an
+    /// [`ext_operator`](OrderBuilder::ext_operator) TWS rejects.
     ///
     /// # Examples
     ///
@@ -2540,6 +2549,11 @@ impl<T> OrderBuilder<T, Action, OrderType> {
         if self.fields.price_cap.is_some() && !capped && !unlisted {
             return Err(crate::Error::InvalidArgument(format!(
                 "{order_type:?} order takes no price cap: .price_cap(..) applies to midprice and relative orders"
+            )));
+        }
+        if self.fields.delta_neutral.is_some() && order_type != OrderType::Volatility && !unlisted {
+            return Err(crate::Error::InvalidArgument(format!(
+                "{order_type:?} order takes no delta-neutral hedge: .delta_neutral(..) applies to volatility orders"
             )));
         }
         let limit_price = if let (true, Some(cap)) = (capped || unlisted, self.fields.price_cap) {
@@ -2789,27 +2803,28 @@ impl<T> OrderBuilder<T, Action, OrderType> {
         }
 
         if let Some(model_code) = self.fields.model_code {
-            order.model_code = model_code;
+            order.model_code = model_code.0;
         }
 
         if let Some(ext_operator) = self.fields.ext_operator {
             order.ext_operator = ext_operator;
+            verify_order_ext_operator(&order)?;
         }
 
-        if self.fields.display_size.is_some() {
-            order.display_size = self.fields.display_size;
+        if let Some(size) = self.fields.display_size {
+            order.display_size = Some(size);
         }
 
-        if self.fields.min_qty.is_some() {
-            order.min_qty = self.fields.min_qty;
+        if let Some(qty) = self.fields.min_qty {
+            order.min_qty = Some(qty);
         }
 
-        if self.fields.manual_order_indicator.is_some() {
-            order.manual_order_indicator = self.fields.manual_order_indicator;
+        if let Some(indicator) = self.fields.manual_order_indicator {
+            order.manual_order_indicator = Some(indicator);
         }
 
-        if self.fields.delta_neutral.is_some() {
-            order.delta_neutral = self.fields.delta_neutral;
+        if let Some(hedge) = self.fields.delta_neutral {
+            order.delta_neutral = Some(hedge);
         }
 
         Ok(order)

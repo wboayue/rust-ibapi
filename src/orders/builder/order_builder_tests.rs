@@ -2629,7 +2629,7 @@ fn identification_and_display_setters_reach_the_order() {
         .display_size(100)
         .min_qty(200)
         .ext_operator("TRADER7")
-        .manual_order_indicator(1)
+        .manual_order_indicator(true)
         .delta_neutral(hedge.clone())
         .build()
         .unwrap();
@@ -2655,4 +2655,41 @@ fn identification_and_display_unset_keep_order_defaults() {
     assert_eq!(order.ext_operator, default.ext_operator);
     assert_eq!(order.manual_order_indicator, default.manual_order_indicator);
     assert_eq!(order.delta_neutral, default.delta_neutral);
+}
+
+#[test]
+fn manual_order_indicator_false_sends_zero() {
+    let order = Order::builder().buy(1).limit(50.0).manual_order_indicator(false).build().unwrap();
+    assert_eq!(order.manual_order_indicator, Some(0));
+}
+
+#[test]
+fn delta_neutral_needs_a_volatility_order() {
+    let hedge = DeltaNeutralHedge::new(OrderType::Market);
+    let err = Order::builder().buy(1).limit(50.0).delta_neutral(hedge.clone()).build().unwrap_err();
+    assert!(matches!(&err, Error::InvalidArgument(msg) if msg.contains("delta-neutral")), "{err:?}");
+
+    // A type this crate doesn't list passes what the caller set, unchecked.
+    let order = Order::builder()
+        .buy(1)
+        .order_type(OrderType::Unknown("NEWTYPE".into()))
+        .delta_neutral(hedge.clone())
+        .build()
+        .unwrap();
+    assert_eq!(order.delta_neutral, Some(hedge));
+}
+
+#[test]
+fn build_rejects_an_ext_operator_tws_rejects() {
+    let err = Order::builder().buy(1).limit(50.0).ext_operator("TRADER_7").build().unwrap_err();
+    assert!(
+        matches!(
+            err,
+            Error::Validation(ValidationError::InvalidField {
+                field: "Order::ext_operator",
+                ..
+            })
+        ),
+        "{err:?}"
+    );
 }

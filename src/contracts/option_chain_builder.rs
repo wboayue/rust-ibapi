@@ -238,7 +238,8 @@ impl<'a> OptionChainBuilder<'a, crate::client::sync::Client> {
     ///
     /// # Errors
     /// [`Error::Timeout`] if TWS hasn't sent the whole chain within the client's one-shot bound;
-    /// see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
+    /// see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout). There is no retry, after a timeout or a connection
+    /// reset: build a new request (new id).
     ///
     /// # Examples
     ///
@@ -322,7 +323,8 @@ impl<'a> OptionChainBuilder<'a, crate::client::r#async::Client> {
     ///
     /// # Errors
     /// [`Error::Timeout`] if TWS hasn't sent the whole chain within the client's one-shot bound;
-    /// see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
+    /// see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout). There is no retry, after a timeout or a connection
+    /// reset: build a new request (new id).
     ///
     /// # Examples
     ///

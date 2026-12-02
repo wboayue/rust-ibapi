@@ -85,6 +85,12 @@ impl From<String> for Symbol {
     }
 }
 
+impl From<&Symbol> for Symbol {
+    fn from(symbol: &Symbol) -> Self {
+        symbol.clone()
+    }
+}
+
 impl From<&String> for Symbol {
     fn from(s: &String) -> Self {
         Symbol(s.clone())
@@ -167,6 +173,12 @@ impl From<&str> for Exchange {
 impl From<String> for Exchange {
     fn from(s: String) -> Self {
         Exchange(s)
+    }
+}
+
+impl From<&Exchange> for Exchange {
+    fn from(exchange: &Exchange) -> Self {
+        exchange.clone()
     }
 }
 

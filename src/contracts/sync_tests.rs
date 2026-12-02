@@ -716,3 +716,26 @@ fn option_chain_fetch_collects_to_end() {
         );
     }
 }
+
+#[test]
+fn option_chain_fetch_times_out_without_end_marker() {
+    // The first chain, then silence: no end marker before the one-shot bound.
+    let chain = option_chain_test_cases().remove(0).ordered_responses.remove(0);
+    let bus = Arc::new(MessageBusStub::with_ordered_responses(vec![chain]).keeping_channels_open());
+    let client = Client::stubbed(bus, server_versions::SEC_DEF_OPT_PARAMS_REQ).with_one_shot_timeout(std::time::Duration::from_millis(20));
+
+    let result = client.option_chain("AAPL", SecurityType::Stock, 265598).fetch();
+    assert!(matches!(result, Err(crate::Error::Timeout)), "{result:?}");
+}
+
+#[test]
+fn option_chain_takes_references_to_newtypes() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus, server_versions::SEC_DEF_OPT_PARAMS_REQ);
+    let contract = Contract::stock("AAPL").build();
+
+    let builder = client
+        .option_chain(&contract.symbol, SecurityType::Stock, 265598)
+        .exchange(&contract.exchange);
+    assert!(builder.subscribe().is_ok());
+}
