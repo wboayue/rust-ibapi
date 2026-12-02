@@ -175,7 +175,7 @@ impl Client {
     ///
     /// # Errors
     /// - [`Error::OrderIdInRequestRange`] if `order_id`, or a `parent_id` or preset attached-order id on `order`, is at or above 1,500,000,000 (reserved for request ids).
-    /// - [`Error::Validation`], with nothing sent, for order id 0 (TWS rejects it with 10149), for `-1` here or as a `parent_id` or preset attached-order id (TWS sends its replies under its "no id" value), or an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
+    /// - [`Error::Validation`], with nothing sent, for order id 0 (TWS rejects it with 10149), for `-1` here or as a `parent_id` or preset attached-order id (TWS sends its replies under its "no id" value), an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject, or an [`oca_group`](crate::orders::Order::oca_group) with [`OcaType::None`] (TWS echoes a group sent with no type as `ReduceWithoutBlock`).
     ///
     /// # Examples
     ///
@@ -234,7 +234,9 @@ impl Client {
     /// these fails, for any order:
     /// - [`Error::Validation`] for an id repeated within the batch, preset attached-order ids
     ///   included (TWS would silently apply the later order as a modify of the earlier one), order id 0 (TWS rejects it with 10149), `-1` (its replies can't route back), or
-    ///   an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
+    ///   an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject, or an
+    ///   [`oca_group`](crate::orders::Order::oca_group) with
+    ///   [`OcaType::None`].
     /// - [`Error::OrderIdInRequestRange`] if an id, or a `parent_id` or preset attached-order id
     ///   on an order, is at or above 1,500,000,000 (reserved for request ids).
     /// - [`Error::ServerVersion`] if an order sets a field the connected server doesn't support.
@@ -434,7 +436,7 @@ impl Client {
     ///
     /// # Errors
     /// - [`Error::OrderIdInRequestRange`] if `order_id`, or a `parent_id` or preset attached-order id on `order`, is at or above 1,500,000,000 (reserved for request ids).
-    /// - [`Error::Validation`], with nothing sent, for order id 0 (TWS rejects it with 10149), for `-1` here or as a `parent_id` or preset attached-order id (TWS sends its replies under its "no id" value), or an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
+    /// - [`Error::Validation`], with nothing sent, for order id 0 (TWS rejects it with 10149), for `-1` here or as a `parent_id` or preset attached-order id (TWS sends its replies under its "no id" value), an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject, or an [`oca_group`](crate::orders::Order::oca_group) with [`OcaType::None`] (TWS echoes a group sent with no type as `ReduceWithoutBlock`).
     ///
     /// # Examples
     ///

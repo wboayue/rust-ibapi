@@ -879,7 +879,9 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// Join a One-Cancels-All group.
     ///
     /// `oca_type` tells TWS what to do with the rest of the group when one order fills;
-    /// see [`OcaType`].
+    /// see [`OcaType`]. [`OcaType::None`] is left off the wire, and TWS echoes a group sent with
+    /// no type as [`ReduceWithoutBlock`](OcaType::ReduceWithoutBlock), so sending the order
+    /// returns [`Error::Validation`](crate::Error::Validation) for it, with nothing sent.
     ///
     /// # Examples
     ///

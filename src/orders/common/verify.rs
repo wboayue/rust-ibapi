@@ -21,6 +21,7 @@ pub(crate) fn verify_and_reserve_order_ids(ids: &ClientIdManager, server_version
     let order_id = verify_order_ids(order_id, order)?;
     verify_order(server_version, order)?;
     verify_order_ext_operator(order)?;
+    verify_oca_type(&order.oca_group, order.oca_type)?;
     ids.raise_order_id(order_id_after(order_id, order));
     Ok(order_id)
 }
@@ -98,19 +99,29 @@ pub(crate) fn number_oca_orders(
             reason: "an OCA group needs a name".into(),
         });
     }
-    if i32::from(oca_type) == 0 {
-        return Err(ValidationError::InvalidField {
-            field: "Order::oca_type",
-            value: format!("{oca_type:?}"),
-            reason: "an OCA group needs a type: TWS echoes an untyped OCA order as ReduceWithoutBlock".into(),
-        });
-    }
+    verify_oca_type(&oca_group, oca_type)?;
     for (_, order) in &mut orders {
         order.order_id = next_id();
         order.oca_group = oca_group.clone();
         order.oca_type = oca_type;
     }
     Ok(orders)
+}
+
+/// [`ValidationError::InvalidField`] on `Order::oca_type` when `oca_group` is set and
+/// `oca_type`'s wire code is 0 ([`OcaType::None`], or `Unknown(0)`). The encoder leaves a 0 type
+/// off the wire, and TWS echoes a named group sent with no type as `ReduceWithoutBlock`
+/// (`ocaType` 3; live 2026-12-02, `docs/wire-facts/orders.md#oca-groups`). An order with no group
+/// passes whatever its type, so an order TWS echoed (an empty group with type 3) resends as is.
+fn verify_oca_type(oca_group: &str, oca_type: OcaType) -> Result<(), ValidationError> {
+    if oca_group.is_empty() || i32::from(oca_type) != 0 {
+        return Ok(());
+    }
+    Err(ValidationError::InvalidField {
+        field: "Order::oca_type",
+        value: format!("{oca_type:?}"),
+        reason: "an OCA group needs a type: TWS echoes an untyped OCA order as ReduceWithoutBlock".into(),
+    })
 }
 
 /// The order ids `order` carries besides its own: the preset attached-order ids, which TWS

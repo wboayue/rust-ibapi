@@ -2709,3 +2709,26 @@ and `ComboLeg` derive `Serialize` / `Deserialize`, and `short_sale_slot` is now 
 `{"Unknown":{"slot":7,"designated_location":""}}`) where it was the wire code (§46, §47), and the
 `designated_location` key is gone. JSON with a numeric `short_sale_slot`, including `ComboLeg` JSON
 written by 5.x, no longer deserializes. The `utoipa` schema is the variant's, not an integer.
+
+### 83. An OCA group with `OcaType::None` is `Error::Validation`
+
+`OcaType::None` is left off the wire, and TWS echoes an order sent with a named `oca_group` and
+no type as `ReduceWithoutBlock` (`ocaType` 3), the same as an order sent with 3
+(`docs/wire-facts/orders.md#oca-groups`). In 5.x such an order went out as type 3 without an
+error.
+
+`place_order`, `submit_order`, `submit_orders` and `OrderBuilder::submit` (sync and async) now
+return `Error::Validation(ValidationError::InvalidField { field: "Order::oca_type", .. })` for an
+order with a non-empty `oca_group` and a type whose wire code is 0 (`None` or `Unknown(0)`), with
+nothing sent. `submit_oca_orders` already rejected it (§53). An order with no group passes
+whatever its type, so an order taken from `open_orders` and sent back as a modify is unaffected.
+
+```rust,ignore
+use ibapi::orders::OcaType;
+
+// 5.x: sent; TWS echoes the group as ReduceWithoutBlock
+let order = client.order(&contract).buy(100).limit(50.0).oca_group("MyOCA", OcaType::None).build_order()?;
+
+// 6.0: name the type you want
+let order = client.order(&contract).buy(100).limit(50.0).oca_group("MyOCA", OcaType::ReduceWithoutBlock).build_order()?;
+```

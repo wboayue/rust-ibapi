@@ -403,3 +403,42 @@ fn number_oca_orders_rejects_a_type_with_wire_code_0_before_taking_ids() {
         assert_eq!(calls, 0, "{oca_type:?}");
     }
 }
+
+/// A named group with a type of wire code 0 is left off the wire as no type, which TWS takes as
+/// `ReduceWithoutBlock` (live 2026-12-02). Every place-order path sends through this check.
+#[test]
+fn verify_and_reserve_order_ids_checks_the_oca_type_of_a_grouped_order() {
+    let rejected = |oca_group: &str, oca_type: OcaType| {
+        let ids = ClientIdManager::new(1).unwrap();
+        let order = Order {
+            oca_group: oca_group.into(),
+            oca_type,
+            ..Order::default()
+        };
+        let result = verify_and_reserve_order_ids(&ids, server_versions::PROTOBUF_REST_MESSAGES_3, OrderId::from(20), &order);
+        match result {
+            Ok(_) => false,
+            Err(Error::Validation(ValidationError::InvalidField {
+                field: "Order::oca_type", ..
+            })) => {
+                assert_eq!(ids.next_order_id(), OrderId::from(1), "a rejected order reserves nothing");
+                true
+            }
+            Err(other) => panic!("{oca_group:?} {oca_type:?}: {other:?}"),
+        }
+    };
+
+    assert!(rejected("G", OcaType::None));
+    assert!(rejected("G", OcaType::Unknown(0)));
+    // An echoed order with no group comes back as type 3; with type 0 it is the default.
+    assert!(!rejected("", OcaType::None));
+    assert!(!rejected("", OcaType::ReduceWithoutBlock));
+    for oca_type in [
+        OcaType::CancelWithBlock,
+        OcaType::ReduceWithBlock,
+        OcaType::ReduceWithoutBlock,
+        OcaType::Unknown(7),
+    ] {
+        assert!(!rejected("G", oca_type), "{oca_type:?}");
+    }
+}

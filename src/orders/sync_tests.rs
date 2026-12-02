@@ -322,6 +322,43 @@ fn invalid_ext_operator_is_rejected_before_sending() {
     assert_eq!(request_message_count(&message_bus), 0);
 }
 
+// `OcaType::None` is left off the wire, and TWS takes a named group sent with no type as
+// `ReduceWithoutBlock` (#1361), so every place-order path rejects the pair before sending.
+#[test]
+fn oca_group_without_a_type_is_rejected_before_sending() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
+    let contract = Contract::stock("AAPL").build();
+    let order = client
+        .order(&contract)
+        .buy(1)
+        .limit(1.0)
+        .oca_group("G", OcaType::None)
+        .build_order()
+        .expect("the builder doesn't check the type");
+
+    let rejected = |result: Result<(), Error>, what: &str| {
+        assert!(
+            matches!(
+                result,
+                Err(Error::Validation(ValidationError::InvalidField {
+                    field: "Order::oca_type",
+                    ..
+                }))
+            ),
+            "{what}: {result:?}"
+        )
+    };
+    rejected(client.place_order(41, &contract, &order).map(drop), "place_order");
+    rejected(client.submit_order(41, &contract, &order), "submit_order");
+    rejected(client.submit_orders([(41, &contract, &order)]), "submit_orders");
+    rejected(
+        client.order(&contract).buy(1).limit(1.0).oca_group("G", OcaType::None).submit().map(drop),
+        "OrderBuilder::submit",
+    );
+    assert_eq!(request_message_count(&message_bus), 0);
+}
+
 #[test]
 fn global_cancel_with_sends_operator_fields() {
     let message_bus = Arc::new(MessageBusStub::default());

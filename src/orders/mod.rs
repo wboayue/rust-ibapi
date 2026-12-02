@@ -125,7 +125,8 @@ pub struct Order {
     ///
     /// [`OcaType::None`] is not sent, and TWS echoes such an order with
     /// [`OcaType::ReduceWithoutBlock`]: read an empty [`oca_group`](Self::oca_group) as "not in a
-    /// group", whatever the type says.
+    /// group", whatever the type says. With a group set, `None` is
+    /// [`Error::Validation`](crate::Error::Validation) when the order is sent.
     pub oca_type: OcaType,
     /// The order reference.
     /// Intended for institutional customers only, although all customers may use it to identify the API client that sent the order when multiple API clients are running.
@@ -1023,7 +1024,10 @@ impl From<&str> for TimeInForce {
 /// Tells how to handle remaining orders in an OCA group when one order or part of an order executes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OcaType {
-    /// Not part of OCA group. Wire code `0`.
+    /// Not part of OCA group. Wire code `0`, left off the wire. Only valid with an empty
+    /// [`Order::oca_group`]: an order sent with a group and this type is
+    /// [`Error::Validation`](crate::Error::Validation), since TWS echoes the pair as
+    /// [`ReduceWithoutBlock`](OcaType::ReduceWithoutBlock).
     #[default]
     None,
     /// Cancel all remaining orders with block (overfill protection - only one order routed at a time). Wire code `1`.
