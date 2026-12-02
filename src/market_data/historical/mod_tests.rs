@@ -164,6 +164,8 @@ fn duration_parse() {
         ("1S", "needs a space between count and unit"),
         ("1 X", "unit is not S, D, W, M or Y"),
         ("abc S", "count: invalid digit found in string"),
+        ("0 D", "count must be positive"),
+        ("-1 S", "count must be positive"),
     ] {
         let expected = ValidationError::InvalidField {
             field: "Duration",
@@ -459,4 +461,17 @@ fn tick_frame_of_another_kind_keeps_its_done() {
         let frame = TickFrame::<TickLast>::decode(&DecoderContext::default(), &message).expect("a frame of another kind decodes");
         assert_eq!(frame.ends_request(), done, "done = {done}");
     }
+}
+
+#[test]
+fn duration_check_rejects_zero_and_negative() {
+    for duration in [Duration::seconds(0), Duration::days(-1), 0.weeks(), (-3).months(), Duration::years(0)] {
+        let expected = ValidationError::InvalidField {
+            field: "Duration",
+            value: duration.to_string(),
+            reason: "count must be positive".to_owned(),
+        };
+        assert_eq!(duration.check(), Err(expected), "{duration}");
+    }
+    assert_eq!(Duration::DAY.check(), Ok(Duration::DAY));
 }

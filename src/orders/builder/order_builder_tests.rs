@@ -2026,7 +2026,7 @@ fn missing_input_message_names_the_input() {
     let err = Order::builder().buy(1).order_type(OrderType::Limit).build().unwrap_err();
     assert_eq!(
         err.to_string(),
-        "InvalidArgument: Limit order has no limit price: .order_type(..) sets the type alone; use the type's named setter, which takes it"
+        "invalid argument: Limit order has no limit price: .order_type(..) sets the type alone; use the type's named setter, which takes it"
     );
 }
 

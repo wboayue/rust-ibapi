@@ -9,7 +9,7 @@ triggers:
   - about to write Error::InvalidArgument(format!(..))
 symbols: [Error::Validation, Error::InvalidArgument, ValidationError, ibapi::builder]
 related: [builder-enum-coverage, param-budget, id-partition]
-precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428", "#1444", "#1467"]
+precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428", "#1444", "#1467", "#1482"]
 ---
 
 Classify by what the check rejects, not by where the value probably came from or who is likely
@@ -134,3 +134,8 @@ fields still pays for typestate only in the setters that change the state.
 - #1467 — `pegged_to_benchmark` took the reference contract as arguments, so the #1332 runtime
   check for it became reachable only through `order_type(..)`, as a `missing_input`
   `InvalidArgument` like the other inputs that path leaves unset.
+- #1482 — confirmed the split on two live-verified rejections. `historical_data` with
+  `WhatToShow::Schedule` is `InvalidArgument`: no value makes that request shape valid (TWS
+  answers with a schedule frame the bar decoder can't read). A non-positive `Duration` is
+  `ValidationError::InvalidField`: a data value TWS rejects with 321, checked in `FromStr` and in
+  the one encoder every duration is sent through.
