@@ -47,10 +47,10 @@ Placement, echoes, status, executions and completed orders. Format: [README](REA
   OCA group named after the parent's permId (parent perm 1427568395 → children
   `ocaGroup` `"1427568395"`), `ocaType` 3 (reduce without block). The parent's echo has an
   empty group.
-- An order sent with no `ocaType` (`OcaType::None` is left off the wire) echoes `ocaType` 3, with
-  or without a group: a plain limit order and the bracket parent both came back as 3. So an
+- An order sent with no `ocaType` (`OcaType::None` is left off the wire) echoes `ocaType` 3: a
+  plain limit order and the bracket parent, both with an empty group, came back as 3. So an
   echoed `ReduceWithoutBlock` with an empty group means "no OCA group", not that the type was
-  set.
+  set. A caller-named group sent with no type also echoes 3; see [OCA groups](#oca-groups).
 - A caller-set group comes back as sent: `submit_oca_orders("SMOKE1347-…", CancelWithBlock, ..)`
   echoed that group and `ocaType` 1 on both orders, and cancelling one cancelled the other
   (10148 "state: Cancelled" on cancelling the second). Cancelling the bracket parent cancelled
@@ -2392,7 +2392,15 @@ market, EUR.USD market orders.*
   filled at once; a second BUY 20,000 MKT in the same group went `Inactive`, then drew 201 "Order
   rejected - reason:OCA group is already filled" (also counted in [Order rejected with
   201](#order-rejected-with-201-events-and-listings)).
-- **Not probed:** `ocaType` 2 (reduce with block) and 3.
+- A caller-named group sent with no `ocaType` (`OcaType::None`) is accepted and echoed as
+  `ocaType` 3, the same as a group sent with 3 (live 2026-12-02 00:27 ET, paper Gateway, server
+  226; two AAPL BUY 1 LMT at $1 per group, `PreSubmitted`). So `submit_oca_orders` rejects
+  `OcaType::None` (#1361).
+- Cancelling one member cancelled the other for `ocaType` 2 and 3 as for 1, and for a group sent
+  with no type: the other member went `PendingCancel`, then `Cancelled` with 202; a cancel of it
+  then drew 10148 "state: Cancelled". The echoed type doesn't change on a cancel.
+- **Not probed:** a fill under `ocaType` 2 or 3, or with no type (whether TWS cancels or reduces
+  the others). The only fill seen so far is the `ocaType` 1 case above.
 
 ### Bracket child quantity follows the parent
 
