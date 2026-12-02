@@ -1219,9 +1219,7 @@ async fn next_batch_returns_terminal_error() {
 
 // ---- cancel_and_drain -------------------------------------------------------
 
-fn drain_deadline() -> tokio::time::Instant {
-    tokio::time::Instant::now() + Duration::from_secs(2)
-}
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn drain_fixture() -> Fixture<CancellableEndItem> {
     subscription_with::<CancellableEndItem>(Some(123), None, DecoderContext::default())
@@ -1239,7 +1237,7 @@ async fn drain_after_end_writes_nothing() {
     f.tx.send(end_frame()).unwrap();
     while f.subscription.next().await.is_some() {}
 
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Ended);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Ended);
     settle().await;
     assert!(f.bus.request_messages().is_empty());
 }
@@ -1250,7 +1248,7 @@ async fn drain_cancels_then_sees_end() {
     f.tx.send(int_frame(1)).unwrap();
     f.tx.send(end_frame()).unwrap();
 
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Ended);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Ended);
     settle().await;
     assert_eq!(f.bus.request_messages(), vec![cancel_frame()], "one cancel, not repeated on drop");
 }
@@ -1266,7 +1264,7 @@ async fn drain_after_collect_timeout() {
         Err(Error::Timeout)
     ));
     f.tx.send(end_frame()).unwrap();
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Ended);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Ended);
     settle().await;
     assert_eq!(f.bus.request_messages(), vec![cancel_frame()], "one cancel, not repeated on drop");
 }
@@ -1281,19 +1279,39 @@ async fn drain_reports_tws_error() {
     .unwrap();
 
     assert_eq!(
-        f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(),
+        f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(),
         Drained::Rejected(crate::messages::Notice::synthesized(200, "No security definition".to_string()))
     );
 }
 
 #[tokio::test]
-async fn drain_deadline_is_unconfirmed() {
+async fn drain_timeout_is_unconfirmed() {
     let f = drain_fixture();
 
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(50);
-    assert_eq!(f.subscription.cancel_and_drain(deadline).await.unwrap(), Drained::Unconfirmed);
+    let timeout = Duration::from_millis(50);
+    let started = std::time::Instant::now();
+    assert_eq!(f.subscription.cancel_and_drain(timeout).await.unwrap(), Drained::Unconfirmed);
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= timeout && elapsed < Duration::from_secs(1),
+        "the timeout runs from the call: {elapsed:?}"
+    );
     settle().await;
     assert_eq!(f.bus.request_messages(), vec![cancel_frame()], "one cancel, not repeated on drop");
+}
+
+/// The timeout runs from the first poll, not from building the future: a
+/// future awaited after a delay longer than its timeout still waits it out.
+#[tokio::test]
+async fn drain_timeout_runs_from_first_poll() {
+    let f = drain_fixture();
+
+    let timeout = Duration::from_millis(50);
+    let drain = f.subscription.cancel_and_drain(timeout);
+    tokio::time::sleep(timeout * 2).await;
+    let started = std::time::Instant::now();
+    assert_eq!(drain.await.unwrap(), Drained::Unconfirmed);
+    assert!(started.elapsed() >= timeout, "waited from the first poll: {:?}", started.elapsed());
 }
 
 #[tokio::test]
@@ -1303,7 +1321,7 @@ async fn drain_after_error_is_unconfirmed_and_writes_cancel() {
     assert!(matches!(f.subscription.next().await, Some(Err(Error::BufferLimitExceeded { .. }))));
 
     let started = std::time::Instant::now();
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Unconfirmed);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Unconfirmed);
     assert!(started.elapsed() < Duration::from_secs(1), "no wait for evidence that can't arrive");
     settle().await;
     assert_eq!(f.bus.request_messages(), vec![cancel_frame()], "one cancel, not repeated on drop");
@@ -1314,7 +1332,7 @@ async fn drain_returns_cancel_write_error() {
     let f = drain_fixture_on(MessageBusStub::default().with_failing_sends());
 
     assert!(matches!(
-        f.subscription.cancel_and_drain(drain_deadline()).await,
+        f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await,
         Err(Error::ConnectionReset)
     ));
     settle().await;
@@ -1330,22 +1348,24 @@ async fn drain_after_error_returns_cancel_write_error() {
     assert!(matches!(f.subscription.next().await, Some(Err(Error::BufferLimitExceeded { .. }))));
 
     assert!(matches!(
-        f.subscription.cancel_and_drain(drain_deadline()).await,
+        f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await,
         Err(Error::ConnectionReset)
     ));
     settle().await;
     assert_eq!(f.bus.request_messages().len(), 1, "no second write on drop");
 }
 
-/// The deadline bounds a stuck cancel write too.
+/// The timeout bounds a stuck cancel write too.
 #[tokio::test]
-async fn drain_deadline_bounds_cancel_write() {
+async fn drain_timeout_bounds_cancel_write() {
     let f = drain_fixture_on(MessageBusStub::default().with_stalled_sends());
 
     let started = std::time::Instant::now();
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(50);
-    assert_eq!(f.subscription.cancel_and_drain(deadline).await.unwrap(), Drained::Unconfirmed);
-    assert!(started.elapsed() < Duration::from_secs(1), "no wait past the deadline");
+    assert_eq!(
+        f.subscription.cancel_and_drain(Duration::from_millis(50)).await.unwrap(),
+        Drained::Unconfirmed
+    );
+    assert!(started.elapsed() < Duration::from_secs(1), "no wait past the timeout");
     settle().await;
     assert_eq!(f.bus.request_messages().len(), 1, "no second write on drop");
 }
@@ -1359,10 +1379,7 @@ async fn drain_after_read_rejection_is_rejected() {
     f.tx.send(RoutedItem::Error(Error::Notice(notice.clone()))).unwrap();
     assert!(matches!(f.subscription.next().await, Some(Err(Error::Notice(_)))));
 
-    assert_eq!(
-        f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(),
-        Drained::Rejected(notice)
-    );
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Rejected(notice));
     settle().await;
     assert_eq!(f.bus.request_messages(), vec![cancel_frame()], "one cancel, not repeated on drop");
 }
@@ -1376,7 +1393,7 @@ async fn drain_after_error_without_request_id_is_unconfirmed() {
     f.tx.send(RoutedItem::Error(Error::Notice(notice))).unwrap();
     assert!(matches!(f.subscription.next().await, Some(Err(Error::Notice(_)))));
 
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Unconfirmed);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Unconfirmed);
 }
 
 #[tokio::test]
@@ -1385,7 +1402,7 @@ async fn drain_session_error_is_err() {
     f.tx.send(RoutedItem::Error(Error::ConnectionReset)).unwrap();
 
     assert!(matches!(
-        f.subscription.cancel_and_drain(drain_deadline()).await,
+        f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await,
         Err(Error::ConnectionReset)
     ));
 }
@@ -1395,15 +1412,15 @@ async fn drain_closed_channel_is_unconfirmed() {
     let f = drain_fixture();
     drop(f.tx);
 
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Unconfirmed);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Unconfirmed);
 }
 
 #[tokio::test]
 async fn drain_future_dropped_mid_wait_cancels_once() {
     let f = drain_fixture();
 
-    let far = tokio::time::Instant::now() + Duration::from_secs(60);
-    assert!(tokio::time::timeout(Duration::from_millis(20), f.subscription.cancel_and_drain(far))
+    let long = Duration::from_secs(60);
+    assert!(tokio::time::timeout(Duration::from_millis(20), f.subscription.cancel_and_drain(long))
         .await
         .is_err());
     settle().await;
@@ -1417,7 +1434,7 @@ async fn drain_on_one_clone_leaves_others_reading() {
     f.tx.send(int_frame(1)).unwrap();
     f.tx.send(end_frame()).unwrap();
 
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Ended);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Ended);
     assert!(matches!(other.next().await, Some(Ok(SubscriptionItem::Data(CancellableEndItem(1))))));
     assert!(other.next().await.is_none(), "the other clone still sees the end");
 
@@ -1436,7 +1453,7 @@ async fn drain_after_snapshot_end_writes_nothing() {
     ));
 
     let started = std::time::Instant::now();
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Ended);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Ended);
     assert!(started.elapsed() < Duration::from_secs(1), "no wait after a finished snapshot");
     settle().await;
     assert!(f.bus.request_messages().is_empty());
@@ -1450,7 +1467,7 @@ async fn drain_sees_queued_snapshot_end() {
     f.tx.send(int_frame(-1)).unwrap();
 
     let started = std::time::Instant::now();
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Ended);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Ended);
     assert!(started.elapsed() < Duration::from_secs(1), "no wait past the snapshot end");
     settle().await;
     assert_eq!(f.bus.request_messages(), vec![cancel_frame()], "one cancel, not repeated on drop");
@@ -1467,7 +1484,7 @@ async fn drain_sees_snapshot_end_after_cancel() {
     });
 
     let started = std::time::Instant::now();
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Ended);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Ended);
     assert!(started.elapsed() < Duration::from_secs(1), "no wait past the snapshot end");
     settle().await;
     assert_eq!(f.bus.request_messages(), vec![cancel_frame()], "one cancel, not repeated on drop");
@@ -1477,5 +1494,5 @@ async fn drain_sees_snapshot_end_after_cancel() {
 async fn drain_without_request_id_returns_unconfirmed() {
     let f = subscription_with::<CancellableEndItem>(None, None, DecoderContext::default());
 
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Unconfirmed);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Unconfirmed);
 }
