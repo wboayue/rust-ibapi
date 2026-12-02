@@ -234,7 +234,7 @@ fn verify_order(server_version: i32, order: &Order) -> Result<(), Error> {
 }
 
 /// Rejects `order` when its `ext_operator` is one TWS rejects ([`verify_ext_operator`]).
-fn verify_order_ext_operator(order: &Order) -> Result<(), Error> {
+pub(crate) fn verify_order_ext_operator(order: &Order) -> Result<(), Error> {
     verify_ext_operator("Order::ext_operator", &order.ext_operator)
 }
 

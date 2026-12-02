@@ -293,3 +293,27 @@ async fn data_stream_cancel_message() {
     let event_expected = cancel_wsh_event_data_request().request_id(request_id);
     assert_eq!(event_cancel, event_expected.encode_request());
 }
+
+#[tokio::test]
+async fn wsh_event_data_by_filter_sends_date_range() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus.clone(), crate::server_versions::WSH_EVENT_DATA_FILTERS_DATE);
+
+    let _subscription = client
+        .wsh_event_data_by_filter(test_data::TEST_FILTER)
+        .starting(time::macros::date!(2024 - 01 - 01))
+        .ending(time::macros::date!(2024 - 03 - 31))
+        .subscribe()
+        .await
+        .expect("filter request failed");
+
+    assert_request(
+        &message_bus,
+        0,
+        &wsh_event_data_request()
+            .request_id(TEST_REQ_ID_FIRST)
+            .filter(Some(test_data::TEST_FILTER))
+            .start_date(Some(time::macros::date!(2024 - 01 - 01)))
+            .end_date(Some(time::macros::date!(2024 - 03 - 31))),
+    );
+}

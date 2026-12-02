@@ -102,19 +102,13 @@ pub(crate) fn wsh_event_data_by_contract(
 pub(crate) fn wsh_event_data_by_filter(
     client: &Client,
     filter: &str,
+    start_date: Option<Date>,
+    end_date: Option<Date>,
     limit: Option<u16>,
     auto_fill: Option<AutoFill>,
 ) -> Result<Subscription<WshEventData>, Error> {
     let builder = client.request();
-    let request = encoders::encode_request_wsh_event_data(
-        builder.request_id(),
-        None,
-        Some(filter),
-        None, // start_date
-        None, // end_date
-        limit,
-        auto_fill,
-    )?;
+    let request = encoders::encode_request_wsh_event_data(builder.request_id(), None, Some(filter), start_date, end_date, limit, auto_fill)?;
     builder.send(request)
 }
 

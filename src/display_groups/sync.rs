@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::client::blocking::{ClientRequestBuilders, Subscription};
 use crate::client::sync::Client;
 use crate::common::request_helpers::{self, expect_proto};
+use crate::contracts::{ContractId, Exchange};
 use crate::transport::MessageBus;
 use crate::Error;
 
@@ -28,6 +29,9 @@ pub struct DisplayGroupSubscription {
 impl DisplayGroupSubscription {
     /// Updates the contract displayed in the TWS display group.
     ///
+    /// [`update_contract`](Self::update_contract) and [`clear`](Self::clear) build the first two
+    /// forms below; use `update` for `"combo"`.
+    ///
     /// # Arguments
     /// * `contract_info` - Contract to display:
     ///   - `"contractID@exchange"` for individual contracts (e.g., "265598@SMART")
@@ -47,6 +51,45 @@ impl DisplayGroupSubscription {
     pub fn update(&self, contract_info: &str) -> Result<(), Error> {
         let request = encoders::encode_update_display_group(self.request_id, contract_info)?;
         self.message_bus.send_message(&request)
+    }
+
+    /// Display one contract in the TWS display group: [`update`](Self::update) with
+    /// `"<contract_id>@<exchange>"`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    ///
+    /// let client = Client::connect("127.0.0.1:7497", 100).expect("connection failed");
+    /// let subscription = client.display_group_events(1).expect("subscription failed");
+    ///
+    /// subscription.update_contract(265598, "SMART").expect("update failed");
+    /// for update in subscription.iter_data() {
+    ///     println!("group shows {}", update.expect("update error").contract_info);
+    /// }
+    /// ```
+    pub fn update_contract(&self, contract_id: impl Into<ContractId>, exchange: impl Into<Exchange>) -> Result<(), Error> {
+        self.update(&encoders::contract_info(contract_id.into().value(), &exchange.into()))
+    }
+
+    /// Clear the TWS display group's selection: [`update`](Self::update) with `"none"`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    ///
+    /// let client = Client::connect("127.0.0.1:7497", 100).expect("connection failed");
+    /// let subscription = client.display_group_events(1).expect("subscription failed");
+    ///
+    /// subscription.clear().expect("update failed");
+    /// for update in subscription.iter_data() {
+    ///     println!("group shows {}", update.expect("update error").contract_info);
+    /// }
+    /// ```
+    pub fn clear(&self) -> Result<(), Error> {
+        self.update(encoders::NO_SELECTION)
     }
 }
 
