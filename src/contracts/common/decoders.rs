@@ -214,7 +214,7 @@ pub(crate) fn decode_contract_and_details(
             .map(|s| s.split(',').map(|t| t.trim().to_string()).collect())
             .unwrap_or_default(),
         price_magnifier: proto_details.price_magnifier.unwrap_or_default(),
-        under_contract_id: proto_details.under_con_id.unwrap_or_default(),
+        underlying_contract_id: proto_details.under_con_id.unwrap_or_default(),
         long_name: s(&proto_details.long_name),
         contract_month: s(&proto_details.contract_month),
         industry: s(&proto_details.industry),
@@ -277,7 +277,7 @@ pub(crate) fn decode_contract_and_details(
         bond_type: s(&proto_details.bond_type),
         coupon_type: s(&proto_details.coupon_type),
         callable: proto_details.callable.unwrap_or_default(),
-        putable: proto_details.puttable.unwrap_or_default(),
+        puttable: proto_details.puttable.unwrap_or_default(),
         coupon: proto_details.coupon.unwrap_or_default(),
         convertible: proto_details.convertible.unwrap_or_default(),
         maturity: String::new(),

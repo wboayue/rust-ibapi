@@ -99,7 +99,7 @@ let direct_route = Contract::stock("BMW")
 
 ### Options
 
-Options require strike price and expiration date. The builder enforces these at compile time; `build()` returns `Error::Validation(ValidationError::InvalidPrice)` for a strike that isn't positive and finite.
+Options require strike price and expiration date. The builder enforces these at compile time; `build()` returns `ValidationError::InvalidPrice` for a strike that isn't positive and finite.
 
 ```rust
 use ibapi::contracts::{Contract, ExpirationDate};
@@ -444,15 +444,15 @@ let spx = index.build();
 ## Error Handling
 
 The API validates inputs and returns errors for invalid data. A data value that fails a check
-(a strike, a date) is an `ibapi::builder::ValidationError`, wrapped in
-`Error::Validation` when a `build()` returns it. A missing required field (an option strike,
-a spread's legs) is caught at compile time where a typed builder can, and is
-`Error::InvalidArgument` where it can't (`ContractBuilder` without a symbol):
+(a strike, a date) is an `ibapi::builder::ValidationError`, which `OptionBuilder::build()` and
+`SpreadBuilder::build()` return as is and `ContractBuilder::build()` wraps in
+`Error::Validation`. A missing required field (an option strike, a spread's legs) is caught at
+compile time where a typed builder can, and is `Error::InvalidArgument` where it can't
+(`ContractBuilder` without a symbol):
 
 ```rust
 use ibapi::builder::ValidationError;
 use ibapi::contracts::{Contract, ContractMonth, Strike};
-use ibapi::Error;
 
 // Strike price validation
 let result = Strike::new(-10.0);
@@ -464,7 +464,7 @@ assert!(matches!(unnamed, Err(ValidationError::InvalidField { field: "Contract::
 
 // Option strike validation happens in build()
 let bad_strike = Contract::call("AAPL").strike(-10.0).expires_on(2024, 12, 20).build();
-assert!(matches!(bad_strike, Err(Error::Validation(ValidationError::InvalidPrice(_)))));  // Strikes must be positive and finite
+assert!(matches!(bad_strike, Err(ValidationError::InvalidPrice(_))));  // Strikes must be positive and finite
 
 // So does the expires_on date; ExpirationDate::new and ContractMonth::new check theirs
 let bad_date = Contract::call("AAPL").strike(150.0).expires_on(2024, 2, 30).build();

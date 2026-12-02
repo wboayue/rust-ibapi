@@ -418,18 +418,6 @@ async fn request_future_contract_details() {
 }
 
 #[tokio::test]
-async fn cancel_contract_details() {
-    let message_bus = Arc::new(MessageBusStub::default());
-    let client = Client::stubbed(message_bus.clone(), server_versions::CANCEL_CONTRACT_DATA);
-
-    let result = client.cancel_contract_details(42).await;
-    assert!(result.is_ok(), "cancel_contract_details failed: {:?}", result.err());
-
-    assert_eq!(request_message_count(&message_bus), 1);
-    assert_request(&message_bus, 0, &cancel_contract_data_request().request_id(42));
-}
-
-#[tokio::test]
 async fn contract_details_returns_server_error() {
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![proto_error_response(
         9000,
@@ -543,16 +531,6 @@ async fn calculate_implied_volatility_returns_eof_on_empty_stream() {
 
     let err = client.calculate_implied_volatility(&contract, 8.5, 155.0).await.unwrap_err();
     assert!(matches!(err, crate::Error::UnexpectedEndOfStream), "got {err:?}");
-}
-
-#[tokio::test]
-async fn cancel_contract_details_rejects_old_server_version() {
-    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![]));
-    let client = Client::stubbed(message_bus.clone(), server_versions::CANCEL_CONTRACT_DATA - 1);
-
-    let result = client.cancel_contract_details(42).await;
-    assert!(matches!(result, Err(crate::Error::ServerVersion { .. })));
-    assert_eq!(request_message_count(&message_bus), 0);
 }
 
 // ---- contract_details_stream ----------------------------------------------

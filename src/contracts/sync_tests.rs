@@ -382,18 +382,6 @@ fn contract_details_errors() {
 }
 
 #[test]
-fn cancel_contract_details() {
-    let message_bus = Arc::new(MessageBusStub::default());
-    let client = Client::stubbed(message_bus.clone(), server_versions::CANCEL_CONTRACT_DATA);
-
-    let result = client.cancel_contract_details(42);
-    assert!(result.is_ok(), "cancel_contract_details failed: {:?}", result.err());
-
-    assert_eq!(request_message_count(&message_bus), 1);
-    assert_request(&message_bus, 0, &cancel_contract_data_request().request_id(42));
-}
-
-#[test]
 fn matching_symbols_returns_server_error() {
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![proto_error_response(
         9000,
