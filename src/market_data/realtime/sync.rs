@@ -45,7 +45,8 @@ impl Client {
     /// ```
     ///
     /// A one-shot snapshot, driven manually. To just collect the ticks and stop, prefer
-    /// [`MarketDataBuilder::snapshot_once`], which wraps this loop with a timeout.
+    /// [`MarketDataBuilder::fetch_snapshot`], which wraps this loop with a timeout and
+    /// returns a rejection as an error.
     ///
     /// ```no_run
     /// use ibapi::client::blocking::Client;

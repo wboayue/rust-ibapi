@@ -311,7 +311,7 @@ fn main() {
 
 #### One-Shot Snapshot
 
-For a single snapshot rather than a streaming subscription, `snapshot_once(timeout)` requests snapshot mode, collects the ticks until the snapshot completes (or the timeout elapses), and returns them as a `Vec<TickTypes>` — no hand-written collect loop. `Quote::from_ticks` folds them into one value (bid, ask, last, sizes, volume, greeks); on a streaming subscription, `quote.apply(&tick)` keeps a `Quote` current.
+For a single snapshot rather than a streaming subscription, `fetch_snapshot(timeout)` requests snapshot mode, collects the ticks until the snapshot completes, and returns them as a `Vec<TickTypes>` — no hand-written collect loop. A rejection (such as 354, no market data permission) or a snapshot that doesn't end within `timeout` is an `Err`. TWS ends a snapshot itself within about 11 s (an option, live), so give `timeout` more than that. `Quote::from_ticks` folds them into one value (bid, ask, last, sizes, volume, greeks); on a streaming subscription, `quote.apply(&tick)` keeps a `Quote` current.
 
 ```rust
 use ibapi::client::blocking::Client;
@@ -324,7 +324,7 @@ fn main() {
 
     let ticks = client
         .market_data(&contract)
-        .snapshot_once(Duration::from_secs(5))
+        .fetch_snapshot(Duration::from_secs(15))
         .expect("snapshot request failed!");
 
     let quote = Quote::from_ticks(&ticks);

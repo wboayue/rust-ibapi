@@ -665,6 +665,23 @@ close (17:58-18:05 ET), paper Gateway, server 226; the first two runs AAPL with 
   (one paper account); a reply of more than one frame, which was not seen; non-US stocks; both
   anchors with bid/ask or midpoint ticks.
 
+### Snapshot end timing
+
+*Live 2026-12-02 16:37-16:55 ET (US after-hours), paper IB Gateway, server 226; #1452.*
+
+`reqMktData` snapshots, timed from the request; market data types 1 (real-time) and 3
+(delayed) where noted:
+
+- AAPL, MSFT, SPY, IBKR, SIRI: `TickSnapshotEnd` 0.19-0.42 s, after 11-12 ticks, types 1 and 3.
+- ES front month: 0.18-0.59 s, 12 ticks, types 1 and 3. EUR.USD: 0.19-0.65 s, 9 ticks.
+- AAPL 300 call, Jan 2027: 11.49 s (type 3) and 11.70 s (type 1), 10 ticks. This matches the C#
+  `EWrapper.tickSnapshotEnd` doc ("expected to occur 11 seconds after beginning of request"):
+  TWS ends a snapshot that lacks some ticks itself, at about 11 s, with what it has.
+- VOD (LSE, GBP; no permission on this account): 10090 at 0.5-1.7 s, then 354 right after,
+  which ended the request. No `TickSnapshotEnd`.
+- **Not probed:** RTH; a halted contract; futures options; delayed-frozen types (2, 4); the
+  regulatory snapshot.
+
 ### Market data type and permission notices
 
 *Live 2026-11-24 10:00-10:30 UTC (US pre-market, CME Globex and FX open), paper TWS, server 223;

@@ -160,6 +160,7 @@ rows and notes.
 | [`tick_by_tick` takes only the contract; `.history(n)` sets the tick count](#tick_by_tick-takes-only-the-contract-historyn-sets-the-tick-count) | compile |  |
 | [`DepthMarketDataDescription` fields are typed](#depthmarketdatadescription-fields-are-typed) | compile + serde | `utoipa` schema field name and types |
 | [`tick_by_tick` yields the ticks `history(n)` replays](#tick_by_tick-yields-the-ticks-historyn-replays) | runtime | replayed ticks arrive before live ones |
+| [`snapshot_once` is `fetch_snapshot`, which returns a rejection as an error](#snapshot_once-is-fetch_snapshot-which-returns-a-rejection-as-an-error) | compile |  |
 
 **[Historical data](#historical-data)**
 
@@ -3060,6 +3061,39 @@ let trades = client.tick_by_tick(&contract).last()?;
 TWS doesn't replay exactly `n` ticks. Live, `n` of 1 to 10 drew from 0 to 38 ticks, `n` of 50
 to 1000 a few more than `n`, always whole seconds of ticks; once no replay came at all
 (`docs/wire-facts/market-data.md#tick-by-tick-history-arrives-as-a-historical-ticks-frame`).
+
+### `snapshot_once` is `fetch_snapshot`, which returns a rejection as an error
+
+`MarketDataBuilder::snapshot_once(timeout)` collected with `collect_for`, which logs a terminal
+error and returns what it has. A rejected snapshot came back as `Ok` with the ticks read before
+the error: live, a snapshot of VOD on LSE without the market data permission drew 10090, then
+354, and `snapshot_once` returned `Ok` with one tick. A snapshot that timed out came back as `Ok`
+with partial ticks.
+
+`fetch_snapshot(timeout)` (async and blocking) replaces it, and returns:
+
+| Outcome | 5.x `snapshot_once` | 6.0 `fetch_snapshot` |
+|---|---|---|
+| Snapshot end | `Ok(ticks)` | `Ok(ticks)` |
+| TWS rejects the request (354, 10089, ...) | `Ok(ticks so far)` | `Err(Error::Notice(..))` |
+| `timeout` passes first | `Ok(ticks so far)` | `Err(Error::Timeout)` |
+| Stream closed without the end | `Ok(ticks so far)` | `Err(Error::UnexpectedEndOfStream)` |
+
+```rust,ignore
+// 5.x
+let ticks = client.market_data(&contract).snapshot_once(Duration::from_secs(5))?;
+
+// 6.0
+let ticks = client.market_data(&contract).fetch_snapshot(Duration::from_secs(15))?;
+```
+
+The rename is what makes this a compile break: each call site is flagged, so check what it does
+with an empty or partial result, and its timeout. TWS ends a snapshot itself about 11 s after
+the request at the latest, with the ticks it has. Live, stocks, ES and EUR.USD ended in 0.2 to
+0.6 s, but an after-hours option took 11.5 to 11.7 s (paper IB Gateway 226, 2026-12-02), so a
+5 s timeout that returned that option's partial ticks before now returns `Err(Error::Timeout)`.
+Use more than 11 s. To keep partial ticks, subscribe with `.snapshot().subscribe()`
+and call `collect_for(timeout)` on the subscription, as `snapshot_once` did.
 
 ## Historical data
 
