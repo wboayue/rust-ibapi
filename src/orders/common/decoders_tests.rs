@@ -1411,8 +1411,19 @@ fn decode_order_state_api_1053_fields_absent_or_unset() {
         assert_eq!(decoded.submitted_quantity, None, "{label}");
         assert_eq!(decoded.current_price, None, "{label}");
         assert_eq!(decoded.scale_progress, None, "{label}");
-        assert_eq!(decoded.submit_time, "", "{label}");
-        assert_eq!(decoded.routing_strategy, "", "{label}");
+        for (field, value) in [
+            ("broker_to_client_assigned_number", &decoded.broker_to_client_assigned_number),
+            ("exchange_to_fund", &decoded.exchange_to_fund),
+            ("recent_submit_modify_time", &decoded.recent_submit_modify_time),
+            ("submit_time", &decoded.submit_time),
+            ("routing_strategy", &decoded.routing_strategy),
+            ("assigned_to", &decoded.assigned_to),
+            ("trailing_key", &decoded.trailing_key),
+            ("cross_type", &decoded.cross_type),
+            ("ticket_owner_session", &decoded.ticket_owner_session),
+        ] {
+            assert_eq!(value, "", "{label}: {field}");
+        }
     }
 }
 

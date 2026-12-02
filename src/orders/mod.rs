@@ -1425,7 +1425,7 @@ impl CompletedOrder {
 /// The fields from [`average_price`](Self::average_price) to
 /// [`scale_progress`](Self::scale_progress) came with TWS API 1053.01, with no server-version
 /// gate. Paper IB Gateway 226 sent none of them on open, filled, modified, trailing or
-/// what-if orders (live: 2026-12-02), so they read `None` or empty until a server sends them.
+/// what-if orders (live: 2026-12-02), so on that server they read `None` or empty.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OrderState {
@@ -1491,7 +1491,9 @@ pub struct OrderState {
     /// Free-form descriptive status sent at completion (e.g. `"Cancelled by Trader"`,
     /// `"Filled Size: 1"`). For the canonical lifecycle state, use [`status`](Self::status).
     pub completed_status: String,
-    /// The order's average fill price. `None` when TWS sends none.
+    // TWS API 1053.01 fields (proto 31-43) start here; see the struct docs.
+    /// The order's average fill price. `None` when TWS sends none. See also
+    /// [`OrderStatus::average_fill_price`].
     pub average_price: Option<f64>,
     /// The quantity of the order that has been submitted. `None` when TWS sends none.
     pub submitted_quantity: Option<f64>,
