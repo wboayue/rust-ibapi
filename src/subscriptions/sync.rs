@@ -273,8 +273,8 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// The cancel is written whenever TWS may still be running the request,
     /// after an error on our side too. A successful write means only that the
     /// bytes went out: not that TWS acknowledged the cancel, nor that a pacing
-    /// slot is free. The write blocks until the transport takes it; `timeout`
-    /// bounds only the wait after it.
+    /// slot is free. The write blocks until the transport takes it and isn't cut
+    /// short; `timeout` runs from the call, so the write's time counts against it.
     ///
     /// The cancel is TWS's native one, where the request type has one (contract
     /// details: server 215+); otherwise nothing is written and the drain waits
