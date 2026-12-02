@@ -80,7 +80,7 @@ cargo clippy --lib --target wasm32-wasip2 --no-default-features --features async
 - Crossbeam channels for communication
 - Blocking I/O operations
 - Returns `Result<T, Error>`
-- Subscriptions implement `Iterator`
+- Subscriptions implement `IntoIterator` (by value and by reference) and offer `iter()`, `iter_data()` and `next()`
 
 ### Async Mode
 - Uses the `tokio` runtime

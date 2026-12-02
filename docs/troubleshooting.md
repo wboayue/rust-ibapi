@@ -93,16 +93,16 @@ Weekend maintenance, all regions: Friday 23:00 ET – Saturday 03:00 ET.
 
 ### Connection Timeout
 
-**Error:**
+**Error** (`Error::Io`, kind `TimedOut`):
 ```
-Error: Connection timeout
+no startup reply from TWS within 30s
 ```
 
 **Solutions:**
 1. Check firewall settings
 2. Verify IB Gateway/TWS is accepting connections
 3. Ensure correct IP address (usually 127.0.0.1 for local)
-4. Try increasing connection timeout in code
+4. Check for a [maintenance window](#gateway-maintenance-windows). The 30-second wait for each startup reply is fixed; no setting lengthens it
 
 ## Time Zones
 
@@ -163,7 +163,7 @@ with as well as add new ones.
 **Option 2 — environment variable (multiple mappings, no code change):**
 ```bash
 export IBAPI_TIMEZONE_ALIASES="Some Standard Time=America/New_York;Other=Europe/Berlin"
-cargo run --example connect
+cargo run --example async_connect
 ```
 
 The format is `name=iana` pairs separated by `;`. Whitespace around tokens is

@@ -1178,9 +1178,6 @@ pub struct SmartComponent {
     pub exchange_letter: String,
 }
 
-// ContractBuilder is deprecated - use the new builder methods on Contract instead
-// e.g., Contract::stock(), Contract::call(), Contract::put(), etc.
-
 #[cfg(test)]
 #[path = "mod_tests.rs"]
 mod tests;

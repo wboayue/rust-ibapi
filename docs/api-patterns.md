@@ -118,15 +118,17 @@ order's routing entry:
 ```rust
 impl Client {
     pub fn place_order(&self, order_id: impl Into<OrderId>, contract: &Contract, order: &Order) -> Result<Subscription<PlaceOrder>, Error> {
-        let checked_id = verify::verify_order_ids(order_id.into(), order)?;
-        let request = encoders::encode_place_order(checked_id.value(), contract, order)?;
+        // Checks the ids and the order, reserves the ids, and encodes the request
+        let (checked_id, request) =
+            verify::prepare_place_order(self.id_manager(), self.server_version(), order_id.into(), contract, order)?;
         let subscription = self.send_order(checked_id, request)?;  // .await for async
         Ok(Subscription::new(Arc::clone(&self.message_bus), subscription, self.decoder_context()))
     }
 }
 ```
 
-A bare id with nothing attached (`cancel_order`) uses `order_id.into().checked()?`.
+A bare id with nothing attached (`cancel_order`) uses `order_id.into().checked_from_caller()?`,
+which also refuses `-1`. Ids TWS hands out go through `checked()` alone.
 
 ### Subscription Context
 
@@ -134,9 +136,10 @@ A decoder that needs request-time settings (smart depth, the request type) gets
 them through a `DecoderContext` passed with the request:
 
 ```rust
-pub(crate) fn market_depth(client: &Client, contract: &Contract, number_of_rows: i32, is_smart_depth: bool)
+pub(crate) fn market_depth(client: &Client, contract: &Contract, number_of_rows: i32, smart_depth: SmartDepth)
     -> Result<Subscription<MarketDepths>, Error>
 {
+    let is_smart_depth = matches!(smart_depth, SmartDepth::Yes);
     let builder = client.request();
     let request = encoders::encode_request_market_depth(builder.request_id(), contract, number_of_rows, is_smart_depth)?;
     builder.send_with_context(request, client.decoder_context().with_smart_depth(is_smart_depth))
@@ -510,7 +513,9 @@ match client.market_data(contract).subscribe() {
 ```rust
 for result in subscription {
     match result {
-        Ok(data) => process(data),
+        Ok(SubscriptionItem::Data(data)) => process(data),
+        Ok(SubscriptionItem::Notice(n)) => log::warn!("{n}"),
+        Ok(SubscriptionItem::Gap(gap)) => log::warn!("{gap}"),
         Err(e) if e.is_connection_lost() => {
             // Ends before the reconnect starts: wait_connected(), then resubscribe
             break;

@@ -103,7 +103,7 @@ pub struct NewsArticle {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, Default)]
 pub struct HistoricalNewsPage {
-    /// The headlines, at most `total_results` of them.
+    /// The headlines, at most [`limit`](HistoricalNewsBuilder::limit) of them.
     pub articles: Vec<NewsArticle>,
     /// TWS's flag that more headlines are available than it returned. `false` when TWS
     /// omits the field.
