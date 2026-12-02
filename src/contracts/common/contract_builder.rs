@@ -426,8 +426,8 @@ impl ContractBuilder {
     /// assert_eq!(msft.primary_exchange, "NASDAQ");
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn primary_exchange<S: Into<String>>(mut self, primary_exchange: S) -> Self {
-        self.primary_exchange = Some(primary_exchange.into());
+    pub fn primary_exchange(mut self, primary_exchange: impl Into<Exchange>) -> Self {
+        self.primary_exchange = Some(primary_exchange.into().0);
         self
     }
 

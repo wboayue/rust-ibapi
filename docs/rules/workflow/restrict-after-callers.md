@@ -10,7 +10,7 @@ triggers:
   - a plan says a narrowing is "transparent" to callers
 symbols: [non_exhaustive, must_use, private_interfaces, pub(crate)]
 related: [integration-crate-builds, modernize-touched-modules, floor-ratchet-splits]
-precedents: ["#547", "#548", "#581", "#665", "#1081", "#1232", "#1234", "#1251", "#1317", "#1463", "#1464", "#1462"]
+precedents: ["#547", "#548", "#581", "#665", "#1081", "#1232", "#1234", "#1251", "#1317", "#1463", "#1464", "#1462", "#1503"]
 ---
 
 A PR that adds a compile-time restriction to a public type — `#[non_exhaustive]`, `#[must_use]`,
@@ -113,3 +113,7 @@ probe found only the event-contract strings worth decoding, and they fit in the 
 - #1462 — follow-up to #1251: the pre-6.0 API review (#1443) added `min_algo_size` and the
   two precision fields to `ContractDetails`, and the precisions to `TickRequestParameters`, as
   `Option<f64>`, though the probe had not settled what they mean.
+- #1503 — finished the #547/#548 arc: removed `ContractBuilder::{stock, option, futures,
+  continuous_futures, crypto}`, which duplicated the typed `Contract` constructors with three
+  same-typed string arguments. #547 had already moved the callers, so only rustdoc and tests
+  needed migrating.

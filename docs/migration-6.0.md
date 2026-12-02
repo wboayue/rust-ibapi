@@ -1579,13 +1579,13 @@ let es_cont = Contract::continuous_futures("ES").build();
 let btc = Contract::crypto("BTC").build();
 ```
 
-Each builds the same `Contract` as the 5.x line, with two differences:
+Each builds the same `Contract` as the 5.x line except for an option's multiplier, which is
+`"100"` where the 5.x constructor left it empty unless `.multiplier(..)` set it. Set
+`.multiplier(..)` on the option builder for another value.
 
-- **An option's multiplier is `"100"`**, where the 5.x constructor left it empty unless
-  `.multiplier(..)` set it. Set `.multiplier(..)` on the option builder for another value.
-- **`build()` is infallible for stocks, futures, continuous futures and crypto**, so drop the `?`.
-  The option builder's `build()` returns `Result<Contract, ValidationError>`, which `?`
-  converts to `Error::Validation`.
+At the call site, `build()` cannot fail for stocks, futures, continuous futures and crypto, so
+drop the `?`. The option builder's `build()` returns `Result<Contract, ValidationError>`, which
+`?` converts to `Error::Validation`.
 
 For a setter the typed builders lack (`contract_id`, `description`, a `YYYYMMDD` futures
 expiry, ...), spell out the chain the constructor ran:
@@ -1600,9 +1600,10 @@ let aapl = ContractBuilder::new()
     .build()?;
 ```
 
-`ContractBuilder::symbol`, `exchange` and `currency` take `impl Into<Symbol>`,
-`impl Into<Exchange>` and `impl Into<Currency>` instead of `impl Into<String>`, as the typed
-builders do. `&str`, `String` and `&String` still compile, and the newtypes now do too; another
+`ContractBuilder::symbol`, `exchange`, `primary_exchange` and `currency` take
+`impl Into<Symbol>`, `impl Into<Exchange>` and `impl Into<Currency>` instead of
+`impl Into<String>`, as the typed builders do. `&str`, `String` and `&String` still compile,
+and the newtypes, owned or borrowed, now do too; another
 `Into<String>` type, such as `Cow<str>`, needs `.into_owned()` or `.to_string()`. The wire is
 unchanged.
 
