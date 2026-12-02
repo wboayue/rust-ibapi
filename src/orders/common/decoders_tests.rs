@@ -799,6 +799,7 @@ fn decode_order_tri_state_flags() {
 // === decode_order conditions_include_overnight ===
 
 #[test]
+#[allow(deprecated)] // upstream deprecated the overnight proto fields
 fn decode_order_maps_conditions_include_overnight() {
     let proto_order = proto::Order {
         conditions_include_overnight: Some(true),

@@ -205,6 +205,7 @@ fn encode_order_seek_price_improvement_false_is_sent() {
 }
 
 #[test]
+#[allow(deprecated)] // upstream deprecated the overnight proto fields
 fn encode_order_conditions_include_overnight() {
     let order = Order {
         conditions_include_overnight: true,
@@ -217,6 +218,7 @@ fn encode_order_conditions_include_overnight() {
 }
 
 #[test]
+#[allow(deprecated)] // upstream deprecated the overnight proto fields
 fn encode_order_default_fields_omitted() {
     let order = Order::default();
     let proto = encode_order(&order);

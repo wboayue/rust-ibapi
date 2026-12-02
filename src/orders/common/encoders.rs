@@ -241,6 +241,7 @@ pub(crate) fn encode_order(order: &Order) -> proto::Order {
         conditions: encode_conditions(&order.conditions),
         conditions_cancel_order: some_bool(order.conditions_cancel_order),
         conditions_ignore_rth: some_bool(order.conditions_ignore_rth),
+        #[allow(deprecated)] // upstream: use conditions_include_early
         conditions_include_overnight: some_bool(order.conditions_include_overnight),
         model_code: some_str(&order.model_code),
         ext_operator: some_str(&order.ext_operator),
@@ -266,7 +267,10 @@ pub(crate) fn encode_order(order: &Order) -> proto::Order {
         customer_account: some_str(&order.customer_account),
         professional_customer: some_bool(order.professional_customer),
         bond_accrued_interest: some_str(&order.bond_accrued_interest),
+        #[allow(deprecated)] // upstream: use include_early
         include_overnight: some_bool(order.include_overnight),
+        include_early: None,
+        conditions_include_early: None,
         manual_order_indicator: order.manual_order_indicator,
         submitter: some_str(&order.submitter),
         auto_cancel_parent: some_bool(order.auto_cancel_parent),
