@@ -1,6 +1,6 @@
 use super::*;
 use crate::common::test_utils::helpers::proto_response;
-use crate::common::test_utils::helpers::{assert_missing_field, assert_rejects_text_framing};
+use crate::common::test_utils::helpers::{assert_decimal_parse_error, assert_missing_field, assert_rejects_text_framing};
 use crate::market_data::realtime::{DepthOperation, DepthSide};
 use crate::messages::IncomingMessages;
 use crate::messages::ResponseMessage;
@@ -649,6 +649,44 @@ mod tick_request_parameters_tests {
         assert_eq!(result.min_tick, 0.01);
         assert_eq!(result.bbo_exchange, "ISLAND");
         assert_eq!(result.snapshot_permissions, 2);
+    }
+
+    /// Rows modeled on the live capture in `docs/wire-facts/market-data.md`: AAPL sent both
+    /// precisions, EUR.USD and ES neither.
+    #[test]
+    fn decode_tick_request_parameters_reads_precisions() {
+        let stock = crate::proto::TickReqParams {
+            last_price_precision: Some("0.000001".into()),
+            last_size_precision: Some("0.000001".into()),
+            ..Default::default()
+        };
+        let cases = [
+            ("stock", stock, [Some(0.000001), Some(0.000001)]),
+            ("absent", crate::proto::TickReqParams::default(), [None, None]),
+        ];
+        for (label, proto_msg, [last_price_precision, last_size_precision]) in cases {
+            let result = decode_tick_request_parameters_proto(proto_msg).expect("decode failed");
+            assert_eq!(result.last_price_precision, last_price_precision, "{label}");
+            assert_eq!(result.last_size_precision, last_size_precision, "{label}");
+        }
+    }
+
+    #[test]
+    fn decode_tick_request_parameters_rejects_malformed_precision() {
+        let malformed = || Some("abc".to_string());
+        let cases = [
+            crate::proto::TickReqParams {
+                last_price_precision: malformed(),
+                ..Default::default()
+            },
+            crate::proto::TickReqParams {
+                last_size_precision: malformed(),
+                ..Default::default()
+            },
+        ];
+        for proto_msg in cases {
+            assert_decimal_parse_error(decode_tick_request_parameters_proto(proto_msg), "abc");
+        }
     }
 }
 

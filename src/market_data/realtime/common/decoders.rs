@@ -157,6 +157,8 @@ pub(crate) fn decode_tick_request_parameters_proto(msg: crate::proto::TickReqPar
         min_tick: parse_decimal_or_zero(msg.min_tick.as_deref())?,
         bbo_exchange: msg.bbo_exchange.unwrap_or_default(),
         snapshot_permissions: msg.snapshot_permissions.unwrap_or_default(),
+        last_price_precision: parse_optional_decimal(msg.last_price_precision.as_deref())?,
+        last_size_precision: parse_optional_decimal(msg.last_size_precision.as_deref())?,
     })
 }
 

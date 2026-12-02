@@ -471,7 +471,7 @@ Z6, all three types, extended hours), paper TWS, server 223.*
 - `reqMktData` first frame: `lastPricePrecision` and `lastSizePrecision` sent as `"0.000001"`
   for AAPL, absent for EUR.USD and ES. Steps, not digit counts; the same values
   `ContractData` carries ([contracts](contracts.md#event-contract-minalgosize-and-precision-fields)).
-- Not decoded: one stock out of three contracts, with no documented meaning.
+- `TickRequestParameters` and `ContractDetails` decode both as `Option<f64>` (#1443).
 - **Not probed:** options, crypto, non-US stocks.
 
 ### Index ticks

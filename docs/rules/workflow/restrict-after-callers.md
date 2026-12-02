@@ -10,7 +10,7 @@ triggers:
   - a plan says a narrowing is "transparent" to callers
 symbols: [non_exhaustive, must_use, private_interfaces, pub(crate)]
 related: [integration-crate-builds, modernize-touched-modules, floor-ratchet-splits]
-precedents: ["#547", "#548", "#581", "#665", "#1081", "#1232", "#1234", "#1251", "#1317", "#1463", "#1464"]
+precedents: ["#547", "#548", "#581", "#665", "#1081", "#1232", "#1234", "#1251", "#1317", "#1463", "#1464", "#1462"]
 ---
 
 A PR that adds a compile-time restriction to a public type — `#[non_exhaustive]`, `#[must_use]`,
@@ -110,3 +110,6 @@ probe found only the event-contract strings worth decoding, and they fit in the 
   `Gap::LiveUpdatesLost` had already broken the documented exhaustive match. `IncomingMessages`
   qualified because supporting a new TWS message adds a variant; unknown ids already decode as
   `NotValid`, so the set only grows across releases.
+- #1462 — follow-up to #1251: the pre-6.0 API review (#1443) added `min_algo_size` and the
+  two precision fields to `ContractDetails`, and the precisions to `TickRequestParameters`, as
+  `Option<f64>`, though the probe had not settled what they mean.

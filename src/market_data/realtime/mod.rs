@@ -585,9 +585,6 @@ pub struct TickGeneric {
 }
 
 /// Parameters related to tick data requests.
-///
-/// TWS also sends last price and size precision. They aren't decoded: a live check found them
-/// only on a stock (AAPL), as a step with no documented meaning (`docs/wire-facts/market-data.md#tickreqparams-precision-fields`).
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Default)]
 pub struct TickRequestParameters {
@@ -597,6 +594,16 @@ pub struct TickRequestParameters {
     pub bbo_exchange: String,
     /// Snapshot permissions code.
     pub snapshot_permissions: i32,
+    /// Last price precision, IBKR's `lastPricePrecision`: a step such as `0.000001`, not a digit
+    /// count.
+    ///
+    /// A live check found it only on a stock (AAPL, `0.000001`), and `None` for EUR.USD and ES.
+    /// What the step governs is undocumented
+    /// (`docs/wire-facts/market-data.md#tickreqparams-precision-fields`).
+    pub last_price_precision: Option<f64>,
+    /// Last size precision, IBKR's `lastSizePrecision`: a step such as `0.000001`, not a digit
+    /// count. Seen with [`last_price_precision`](Self::last_price_precision); see there.
+    pub last_size_precision: Option<f64>,
 }
 
 #[cfg(test)]

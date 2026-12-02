@@ -246,6 +246,9 @@ pub(crate) fn decode_contract_and_details(
         min_size: parse_optional_decimal(proto_details.min_size.as_deref())?,
         size_increment: parse_optional_decimal(proto_details.size_increment.as_deref())?,
         suggested_size_increment: parse_optional_decimal(proto_details.suggested_size_increment.as_deref())?,
+        min_algo_size: parse_optional_decimal(proto_details.min_algo_size.as_deref())?,
+        last_price_precision: parse_optional_decimal(proto_details.last_price_precision.as_deref())?,
+        last_size_precision: parse_optional_decimal(proto_details.last_size_precision.as_deref())?,
         // fund fields
         fund_name: s(&proto_details.fund_name),
         fund_family: s(&proto_details.fund_family),

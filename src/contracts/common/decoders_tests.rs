@@ -509,6 +509,55 @@ fn decode_contract_details_reads_event_contract_fields() {
     }
 }
 
+/// Rows modeled on the live capture in `docs/wire-facts/contracts.md` (server 226): AAPL sent all
+/// three, futures, forex and crypto rows only `min_algo_size`.
+#[test]
+fn decode_contract_details_reads_min_algo_size_and_precisions() {
+    let stock = proto::ContractDetails {
+        min_algo_size: Some("0".into()),
+        last_price_precision: Some("0.000001".into()),
+        last_size_precision: Some("0.000001".into()),
+        ..Default::default()
+    };
+    let future = proto::ContractDetails {
+        min_algo_size: Some("0".into()),
+        ..Default::default()
+    };
+    let cases = [
+        ("stock", stock, [Some(0.0), Some(0.000001), Some(0.000001)]),
+        ("future", future, [Some(0.0), None, None]),
+        ("absent", proto::ContractDetails::default(), [None, None, None]),
+    ];
+    for (label, proto_details, [min_algo_size, last_price_precision, last_size_precision]) in cases {
+        let details = decode_contract_and_details(&stk_contract(), &proto_details).unwrap();
+        assert_eq!(details.min_algo_size, min_algo_size, "{label}");
+        assert_eq!(details.last_price_precision, last_price_precision, "{label}");
+        assert_eq!(details.last_size_precision, last_size_precision, "{label}");
+    }
+}
+
+#[test]
+fn decode_contract_details_rejects_malformed_min_algo_size_and_precisions() {
+    let malformed = || Some("abc".to_string());
+    let cases = [
+        proto::ContractDetails {
+            min_algo_size: malformed(),
+            ..Default::default()
+        },
+        proto::ContractDetails {
+            last_price_precision: malformed(),
+            ..Default::default()
+        },
+        proto::ContractDetails {
+            last_size_precision: malformed(),
+            ..Default::default()
+        },
+    ];
+    for details in cases {
+        assert_decimal_parse_error(decode_contract_and_details(&stk_contract(), &details), "abc");
+    }
+}
+
 // === ContractDetails size rules are optional (issue #716) ===
 
 #[test]

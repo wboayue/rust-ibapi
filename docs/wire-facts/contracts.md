@@ -479,6 +479,7 @@ the same answer on both routes):
   contract probed carried a usable value.
 - The precision fields are steps (`0.000001`), not digit counts, and only AAPL sent them.
   `TickReqParams` matched ([market data](market-data.md#tickreqparams-precision-fields)).
+- `ContractDetails` decodes all three as `Option<f64>` (#1443).
 - **Not probed:** equity and index options, bonds, funds, non-US stocks; a contract with a non-zero
   `minAlgoSize`; what the AAPL step governs (sub-penny prices and fractional shares are both
   smaller than its `minTick` 0.01 and `minSize` 0.0001).
