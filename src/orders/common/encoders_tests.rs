@@ -219,16 +219,20 @@ fn encode_order_conditions_include_overnight() {
 
 #[test]
 fn encode_order_include_early() {
-    let order = Order {
-        include_early: true,
-        conditions_include_early: true,
-        ..Default::default()
-    };
+    // (label, include_early, conditions_include_early): one flag at a time, so a crossed mapping fails.
+    let cases = [("include_early only", true, false), ("conditions_include_early only", false, true)];
+    for (label, include_early, conditions_include_early) in cases {
+        let order = Order {
+            include_early,
+            conditions_include_early,
+            ..Default::default()
+        };
 
-    let proto = encode_order(&order);
+        let proto = encode_order(&order);
 
-    assert_eq!(proto.include_early, Some(true));
-    assert_eq!(proto.conditions_include_early, Some(true));
+        assert_eq!(proto.include_early, include_early.then_some(true), "{label}");
+        assert_eq!(proto.conditions_include_early, conditions_include_early.then_some(true), "{label}");
+    }
 }
 
 #[test]

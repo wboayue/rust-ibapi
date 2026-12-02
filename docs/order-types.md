@@ -521,7 +521,7 @@ order.include_overnight = true;
 order.conditions_include_overnight = true;
 ```
 
-IBKR now deprecates those two in favor of the EARLY session flags. To trade the EARLY pre-session as well as extended hours, route the order to `SMART` and set `include_early`. Add `conditions_include_early` to evaluate its conditions there too. Both require server version 228:
+TWS API 1053.01 deprecates those two in favor of the EARLY session flags. To trade the EARLY pre-session as well as extended hours, route the order to `SMART` and set `include_early`. Add `conditions_include_early` to evaluate its conditions there too. Both require server version 228:
 
 ```rust
 order.include_early = true;

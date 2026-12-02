@@ -563,9 +563,9 @@ pub struct Order {
     /// IBKR deprecates it upstream in favor of
     /// [`conditions_include_early`](Self::conditions_include_early).
     pub conditions_include_overnight: bool,
-    /// Indicates whether or not conditions will also be valid during the EARLY trading session.
-    /// Takes effect with [`include_early`](Self::include_early). Requires server version 228;
-    /// older servers reject the order with [`Error::ServerVersion`](crate::Error::ServerVersion).
+    /// Evaluates order conditions during the EARLY pre-session. Requires server version 228; on
+    /// an older server, `submit_order` returns [`Error::ServerVersion`](crate::Error::ServerVersion)
+    /// without sending.
     pub conditions_include_early: bool,
     /// Define the Soft Dollar Tier used for the order. Only provided for registered professional advisors and hedge and mutual funds.
     pub soft_dollar_tier: SoftDollarTier,
@@ -591,9 +591,10 @@ pub struct Order {
     /// Include overnight trading. IBKR deprecates it upstream in favor of
     /// [`include_early`](Self::include_early).
     pub include_overnight: bool,
-    /// Lets the order fill during extended trading hours and the EARLY pre-session. IBKR routes
-    /// it there only for orders sent to `SMART`. Requires server version 228; older servers
-    /// reject the order with [`Error::ServerVersion`](crate::Error::ServerVersion).
+    /// Lets the order fill during extended trading hours and the EARLY pre-session. IBKR documents
+    /// it for orders sent to `SMART`; behavior on other routes is unverified. Requires server
+    /// version 228; on an older server, `submit_order` returns
+    /// [`Error::ServerVersion`](crate::Error::ServerVersion) without sending.
     pub include_early: bool,
     /// Manual order indicator.
     pub manual_order_indicator: Option<i32>,

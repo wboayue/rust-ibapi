@@ -819,14 +819,18 @@ fn decode_order_conditions_include_overnight_absent_is_false() {
 
 #[test]
 fn decode_order_maps_include_early() {
-    let proto_order = proto::Order {
-        include_early: Some(true),
-        conditions_include_early: Some(true),
-        ..proto_order()
-    };
-    let order = decode_order(&proto_order).unwrap();
-    assert!(order.include_early);
-    assert!(order.conditions_include_early);
+    // (label, include_early, conditions_include_early): one flag at a time, so a crossed mapping fails.
+    let cases = [("include_early only", true, false), ("conditions_include_early only", false, true)];
+    for (label, include_early, conditions_include_early) in cases {
+        let proto_order = proto::Order {
+            include_early: Some(include_early),
+            conditions_include_early: Some(conditions_include_early),
+            ..proto_order()
+        };
+        let order = decode_order(&proto_order).unwrap();
+        assert_eq!(order.include_early, include_early, "{label}");
+        assert_eq!(order.conditions_include_early, conditions_include_early, "{label}");
+    }
 }
 
 #[test]
