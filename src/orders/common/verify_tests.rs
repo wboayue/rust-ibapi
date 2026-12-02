@@ -378,3 +378,28 @@ fn verify_order_and_cancel_ext_operator() {
     ));
     assert!(verify_order_cancel(&OrderCancel::default()).is_ok());
 }
+
+#[test]
+fn number_oca_orders_rejects_a_type_with_wire_code_0_before_taking_ids() {
+    // `Unknown(0)` goes out as `None` does: left off the wire.
+    for oca_type in [OcaType::None, OcaType::Unknown(0)] {
+        let mut calls = 0;
+
+        let result = number_oca_orders("MyOCA".into(), oca_type, vec![(Contract::default(), Order::default())], || {
+            calls += 1;
+            calls
+        });
+
+        assert!(
+            matches!(
+                result,
+                Err(ValidationError::InvalidField {
+                    field: "Order::oca_type",
+                    ..
+                })
+            ),
+            "{oca_type:?}: {result:?}"
+        );
+        assert_eq!(calls, 0, "{oca_type:?}");
+    }
+}

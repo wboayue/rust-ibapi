@@ -731,8 +731,9 @@ impl Client {
     ///
     /// # Errors
     /// Nothing is sent when one of these fails, for any order:
-    /// - [`Error::Validation`] if `group` is empty, before any id is allocated, or for an
-    ///   order's [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
+    /// - [`Error::Validation`] if `group` is empty or `oca_type` is [`OcaType::None`], before any
+    ///   id is allocated, or for an order's [`ext_operator`](crate::orders::Order::ext_operator)
+    ///   TWS would reject. TWS treats an OCA order sent with no type as `ReduceWithoutBlock`.
     /// - [`Error::OrderIdInRequestRange`] if an allocated id, or a `parent_id` or preset
     ///   attached-order id on an order, is at or above 1,500,000,000 (reserved for request ids).
     /// - [`Error::ServerVersion`] if an order sets a field the connected server doesn't support.
