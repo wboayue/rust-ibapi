@@ -9,7 +9,7 @@ triggers:
   - a reviewer calls an example redundant with the builder's
 symbols: [Examples, no_run]
 related: [doc-parity-audit, param-budget, user-docs-sync]
-precedents: ["#657", "#659", "#751", "#1459"]
+precedents: ["#657", "#659", "#751", "#1480"]
 ---
 
 Every `pub fn`, `pub` constructor, and public builder entry point gets a `# Examples` heading
@@ -37,7 +37,7 @@ with the same method's sync/async counterpart; see [doc parity audit](doc-parity
 
 ## Coverage today
 
-Since #751 every `impl Client` method carries one, and since #1459 so do the accessors
+Since #751 every `impl Client` method carries one, and since #1480 so do the accessors
 `client_id`, `next_order_id`, `connection_time` and `time_zone`; so does every
 `orders::order_builder` free function. A new method ships with its example.
 
@@ -55,5 +55,5 @@ reappear: `grep -rnE '^\s*//[/!] # Example\s*$' src | grep -v _tests.rs` prints 
   of `order_update_stream`'s four variants, a `DisplayGroupSubscription` dropped after
   `.update(..)`.
 - #751 — closed the backfill on the last eight `Client` methods.
-- #1459 — backfilled the non-orders modules: client accessors, market-data and contract
+- #1480 (#1459) — backfilled the non-orders modules: client accessors, market-data and contract
   builders, subscription readers. Generic builder setters took the hidden-client form above.
