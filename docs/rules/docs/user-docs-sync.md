@@ -30,19 +30,15 @@ Update the migration guide when the PR:
 - adds or removes a public builder method, callback hook, or feature flag an upgrading user
   would search for.
 
-A new section also adds its row to the guide's **Contents** table, with its class:
-
-- `compile`: the compiler finds every affected site.
-- `compile + serde`: the same, and the only runtime difference is the serialized form (serde
-  JSON, `utoipa` schema names).
-- `serde`: no compile break; only the serialized form changes.
-- `runtime`: no compile break; behavior changes beyond serde (an error variant, an
-  end-of-stream rule, `Display` text, a TWS error that becomes a local one).
-- `mixed`: a compile break plus a behavior change beyond serde, which the Audit note names.
-
-A `runtime` or `mixed` note also names any serde part. Read the section you wrote, not its
-title: a type change on a type with a serde derive is at least `compile + serde`. Upgraders use
-the table to find what needs a manual audit, so a missing or wrong row hides a runtime break.
+A new section also adds its row to the guide's **Contents** table, with a class and, for any
+class but `compile`, an Audit note. The classes and the two serde rules are defined once, in the
+[Contents legend](../../migration-6.0.md#contents); classify against what code written for the
+last 5.x release sees, checked at that tag rather than at `HEAD`, and read the section you wrote,
+not its title. `just rules-check` (check 7 in `tools/check-rules-graph.sh`) fails when the rows
+and the `###` sections differ in number, order or title, when a row's link is not its heading's
+GitHub slug, when a class is not one the legend defines, or when any `(#anchor)` link in the
+guide resolves to no heading. It cannot check that a class is right: upgraders use the table to
+find what needs a manual audit, so a wrong class hides a runtime break.
 
 Update `README.md` when the PR touches code in a README example, removes a variant its `match`
 blocks handle, or establishes a new happy-path idiom (`is_terminal()` over magic-string
@@ -93,7 +89,9 @@ docs-only PR. #656 is the shape.
   moved to `docs/migration-5.0.md` as §1–13, and the #845 changelog entry had been filed under
   4.2.0 though it merged after the tag.
 - #1487 — Contents table for the 6.0 guide, 114 sections classed after the fact. Two of the
-  four sections the issue called mixed had no compile break (§47 serde, §65 runtime), and two
-  (§108, §111) had changed their serialized form without saying so: classing from the section
-  text, row by row as each lands, is cheaper than an audit. The owner then split serde out of
-  `mixed` (`compile + serde`, `serde`), so `mixed` means a real behavior change.
+  four sections the issue called mixed had no compile break (§47 serde, §65 runtime), and §111
+  had changed its JSON form without saying so: classing from the section text, row by row as
+  each lands, is cheaper than an audit. The owner then split serde out of `mixed`
+  (`compile + serde`, `serde`). Review found classes judged at `HEAD` instead of v5.6.0: §108's
+  serde derive arrived in #1476 (only its `utoipa` schema changed), `OrderCancel` (§101) and
+  `Gap` (§89) are new in 6.0, and v5.6.0 sent an unmodeled combo-leg code back as `3` (§2).

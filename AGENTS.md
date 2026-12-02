@@ -38,8 +38,8 @@ The async client is on by default; features are additive:
 
 - **`main`** — 6.0 development (`6.0.0-dev`), the only maintained branch. 5.6.0 was the
   last 5.x release from `main`. Breaking changes (consistent naming, idiomatic API, cleanup;
-  see the 6.0 milestone) land here, each with its section in `docs/migration-6.0.md` and its
-  Contents row and its class. `docs/migration-5.0.md` is frozen.
+  see the 6.0 milestone) land here, each with its section and Contents row (with its class) in
+  `docs/migration-6.0.md`. `docs/migration-5.0.md` is frozen.
 - **`v2-stable`** — frozen. Touch it only to backport a specific named bug on explicit request.
 
 All changes go through pull requests.
@@ -159,8 +159,8 @@ precedents.
 - **Removing or renaming anything public** →
   [user docs sync](docs/rules/docs/user-docs-sync.md) — `README.md` and the next major's
   migration guide ship with the change; their fenced Rust snippets are compiled by nothing; a
-  new migration section also adds its Contents row: compile, compile + serde, serde, runtime or
-  mixed
+  new migration section also adds its Contents row, classed compile, compile + serde, serde,
+  runtime, mixed or none
 - **A multi-PR arc concludes** (floor reached, major version, sweep finished) →
   [end-of-arc sweep](docs/rules/docs/user-docs-sync.md#at-the-end-of-an-arc) — one docs-only PR
   over `AGENTS.md`, `docs/rules/`, `README.md` and `docs/`

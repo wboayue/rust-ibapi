@@ -9,18 +9,29 @@ Planned changes are tracked on the
 
 ## Contents
 
-**compile**: the compiler finds every affected site. **compile + serde**: the same, and the
-serialized form (JSON, `utoipa` schema) also changes. **serde**: code compiles unchanged and only the
-serialized form changes. **runtime**: code compiles unchanged and behaves differently; audit by
-hand. **mixed**: a compile break plus a behavior change the compiler misses, named in the Audit
-column. Audit notes also name any serde part.
+Each row's class says what code written for 5.6.0 sees:
 
-If you store or exchange JSON, start with §47, then the serde rows and notes.
+- **compile**: code that used the changed API stops compiling, so the compiler finds every site.
+- **compile + serde**: the same, and the only runtime difference is the serialized form (serde
+  JSON, `utoipa` schema).
+- **serde**: code compiles unchanged, and the only runtime difference is the serialized form.
+- **runtime**: code compiles unchanged and behaves differently beyond serde; find the sites by hand.
+- **mixed**: a compile break plus a behavior change beyond serde, named in the Audit column.
+- **none**: changes an API new in 6.0, so no 5.x code breaks.
+
+Two rules decide the serde part. A row counts it when the serialized form changes, not when the
+type derives `Serialize`: §9, §10 and §37 change a field's type but serialize the same number.
+A change to an enum's wire form everywhere it appears belongs to the section that made it
+([§47](#47-wire-enums-serialize-in-their-wire-form), and §82 for `ShortSaleSlot`), so §2 and §46
+defer to those. The Audit note of a runtime or mixed row also names any serde part.
+
+If you store or exchange JSON, start with [§47](#47-wire-enums-serialize-in-their-wire-form),
+then the serde rows and notes.
 
 | § | Change | Class | Audit |
 |---|---|---|---|
 | [1](#1-ibapiprotocol-is-no-longer-public) | `ibapi::protocol` is no longer public | compile |  |
-| [2](#2-combolegopenclose-and-marketdatatype-keep-unrecognized-codes) | `ComboLegOpenClose` and `MarketDataType` keep unrecognized codes | compile |  |
+| [2](#2-combolegopenclose-and-marketdatatype-keep-unrecognized-codes) | `ComboLegOpenClose` and `MarketDataType` keep unrecognized codes | mixed | a leg's unmodeled code is sent back as received, not `3`; serde: wire code (§47) |
 | [3](#3-articletype-keeps-unrecognized-codes) | `ArticleType` keeps unrecognized codes | mixed | `news_article` returns unknown article types instead of `Error::Parse` |
 | [4](#4-commissionreport-is-now-commissionandfeesreport) | `CommissionReport` is now `CommissionAndFeesReport` | compile |  |
 | [5](#5-contractspread-takes-the-combo-symbol) | `Contract::spread` takes the combo symbol | compile |  |
@@ -90,7 +101,7 @@ If you store or exchange JSON, start with §47, then the serde rows and notes.
 | [69](#69-404-held-for-a-locate-is-a-warning) | 404 "held for a locate" is a warning | runtime | 404 no longer ends `place_order` |
 | [70](#70-a-cancel-or-modify-no-longer-ends-the-orders-earlier-subscription) | A cancel or modify no longer ends the order's earlier subscription | runtime | earlier order subscriptions stay live; where refusals land |
 | [71](#71-executions-replies-no-longer-reach-order-subscriptions-or-order_update_stream) | `executions()` replies no longer reach order subscriptions or `order_update_stream` | runtime | `executions()` replies reach only `executions()` |
-| [72](#72-resubscribing-reopens-historical-bars-that-tws-ended-with-10182-gapliveupdateslost) | `resubscribing` reopens historical bars that TWS ended with 10182; `Gap::LiveUpdatesLost` | runtime | the stream reopens after 10182 instead of ending |
+| [72](#72-resubscribing-reopens-historical-bars-that-tws-ended-with-10182-gapliveupdateslost) | `resubscribing` reopens historical bars that TWS ended with 10182; `Gap::LiveUpdatesLost` | runtime | the stream reopens after 10182 instead of ending; `Gap` is new in 6.0, so its new variant breaks no 5.x code |
 | [73](#73-market-data-streams-read-on-after-10197) | Market data streams read on after 10197 | runtime | market data streams read on after 10197 |
 | [74](#74-contractindex-returns-an-indexbuilder-that-requires-the-exchange-index-and-option-take-impl-intosymbol) | `Contract::index` returns an `IndexBuilder` that requires the exchange; `index` and `option` take `impl Into<Symbol>` | mixed | no exchange table; currency unset |
 | [75](#75-request-id-one-shots-time-out-by-default-30-s-for-a-lookup-30-minutes-for-a-download) | Request-id one-shots time out by default: 30 s for a lookup, 30 minutes for a download | runtime | request-id one-shots return `Error::Timeout` by default |
@@ -107,7 +118,7 @@ If you store or exchange JSON, start with §47, then the serde rows and notes.
 | [86](#86-execution-and-executionfilter-account-and-order-ref-fields-are-renamed) | `Execution` and `ExecutionFilter` account and order-ref fields are renamed | compile + serde | `utoipa` schema field names |
 | [87](#87-orderbuilder-drops-build_order-good_till_time-and-its-public-new-quantity-and-price-are-crate-private) | `OrderBuilder` drops `build_order`, `good_till_time` and its public `new`; `Quantity` and `Price` are crate-private | mixed | `good_till_date` also sets `TimeInForce::GoodTillDate` |
 | [88](#88-outgoingmessages-is-crate-private-incomingmessages-is-non_exhaustive) | `OutgoingMessages` is crate-private; `IncomingMessages` is `#[non_exhaustive]` | compile |  |
-| [89](#89-gap-is-non_exhaustive) | `Gap` is `#[non_exhaustive]` | compile |  |
+| [89](#89-gap-is-non_exhaustive) | `Gap` is `#[non_exhaustive]` | none | `Gap` is new in 6.0 (§58), so no 5.x code breaks; earlier 6.0 code adds a `_` arm |
 | [90](#90-the-hidden-sync--rasync-modules-are-crate-private) | The hidden `sync` / `r#async` modules are crate-private | compile |  |
 | [91](#91-contractsmax_buffer_limit-is-removed) | `contracts::MAX_BUFFER_LIMIT` is removed | compile |  |
 | [92](#92-errorparsetime-is-removed) | `Error::ParseTime` is removed | compile |  |
@@ -119,14 +130,14 @@ If you store or exchange JSON, start with §47, then the serde rows and notes.
 | [98](#98-contractdetails-and-tickrequestparameters-gain-the-precision-fields) | `ContractDetails` and `TickRequestParameters` gain the precision fields | compile |  |
 | [99](#99-cancel_contract_details-and-contractsleg-are-removed) | `cancel_contract_details` and `contracts::Leg` are removed | compile |  |
 | [100](#100-contractdetails-and-optioncomputation-field-renames) | `ContractDetails` and `OptionComputation` field renames | compile + serde | serde keys renamed |
-| [101](#101-manual-order-and-cancel-times-are-offsetdatetime) | Manual order and cancel times are `OffsetDateTime` | compile + serde | serde form of `OrderCancel`'s time |
+| [101](#101-manual-order-and-cancel-times-are-offsetdatetime) | Manual order and cancel times are `OffsetDateTime` | compile |  |
 | [102](#102-execution-filter-and-condition-security-types-are-securitytype) | Execution filter and condition security types are `SecurityType` | compile + serde | serde: unset is `null` |
 | [103](#103-midprice-and-relative-take-no-price-cap-price_cap-sets-it) | `midprice` and `relative` take no price cap; `price_cap(..)` sets it | compile |  |
 | [104](#104-pegged_to_benchmark-takes-the-reference-contract-reference_contract-is-removed) | `pegged_to_benchmark` takes the reference contract; `reference_contract` is removed | compile |  |
 | [105](#105-one_cancels_all-takes-the-oca-type-before-the-orders) | `one_cancels_all` takes the OCA type before the orders | compile |  |
 | [106](#106-tick_by_tick-takes-only-the-contract-historyn-sets-the-tick-count) | `tick_by_tick` takes only the contract; `.history(n)` sets the tick count | compile |  |
 | [107](#107-historical_schedules-is-historical_schedule) | `historical_schedules` is `historical_schedule` | compile |  |
-| [108](#108-depthmarketdatadescription-fields-are-typed) | `DepthMarketDataDescription` fields are typed | compile + serde | serde keys and types |
+| [108](#108-depthmarketdatadescription-fields-are-typed) | `DepthMarketDataDescription` fields are typed | compile + serde | `utoipa` schema field name and types |
 | [109](#109-wait_for_fill-returns-a-failed-order-lookup) | `wait_for_fill` returns a failed order lookup | runtime | `wait_for_fill` returns lookup errors |
 | [110](#110-order-and-time-condition-times-are-offsetdatetime) | Order and time-condition times are `OffsetDateTime` | compile |  |
 | [111](#111-contractdetailscontract_month-and-real_expiration_date-are-optionexpiry) | `ContractDetails::contract_month` and `real_expiration_date` are `Option<Expiry>` | compile + serde | serde: unset is `null` |
@@ -3163,7 +3174,8 @@ dropped them. As with §35, code that reads fields, or builds either type with
 - A destructuring pattern that names every field: add them, or end it with `..`.
 
 Serialized `ContractDetails` JSON from 5.x still deserializes: the three fields default to
-`None` when absent. `TickRequestParameters` has no serde derive.
+`None` when absent. `TickRequestParameters` had no serde derive in 5.x, so it has no 5.x JSON
+to migrate.
 
 ### 99. `cancel_contract_details` and `contracts::Leg` are removed
 
@@ -3224,7 +3236,8 @@ types' `utoipa` schemas rename the properties (`OptionComputation`'s `field` is 
 ### 101. Manual order and cancel times are `OffsetDateTime`
 
 `OrderBuilder::manual_order_time` and `order_builder::limit_order_with_manual_order_time` took the
-time as text and sent it as written, and `OrderCancel::manual_order_cancel_time` was a `String`.
+time as text and sent it as written. The manual cancel time was a `&str` argument to
+`cancel_order` in 5.x (§31) and a `String` on `OrderCancel` earlier in 6.0.
 `ExerciseOptionsBuilder::manual_order_time` already took an `OffsetDateTime`. All three now take
 an `OffsetDateTime` and send it in UTC as `yyyymmdd hh:mm:ss UTC`, whatever the offset, with
 sub-seconds dropped, the form `ExerciseOptionsBuilder` sends. TWS accepted this form on a placed
@@ -3237,19 +3250,20 @@ form with 10300 (order) or 10301 (cancel). `manual_order_cancel_time` is
 ```rust,ignore
 use time::macros::datetime;
 
-// 5.x / earlier 6.0
+// 5.x
 let order = client.order(&contract).buy(100).limit(50.0).manual_order_time("20260103 10:00:00 US/Eastern").build()?;
 let order = order_builder::limit_order_with_manual_order_time(Action::Buy, 100.0, 50.0, "20260103 10:00:00 US/Eastern");
-let cancel = OrderCancel { manual_order_cancel_time: "20260103-15:00:00".to_owned(), ..OrderCancel::default() };
+let cancellation = client.cancel_order(order_id, "20260103-15:00:00")?;
 
 // 6.0
 let order = client.order(&contract).buy(100).limit(50.0).manual_order_time(datetime!(2026-01-03 10:00 -5)).build()?;
 let order = order_builder::limit_order_with_manual_order_time(Action::Buy, 100.0, 50.0, datetime!(2026-01-03 10:00 -5));
 let cancel = OrderCancel { manual_order_cancel_time: Some(datetime!(2026-01-03 15:00 UTC)), ..OrderCancel::default() };
+let cancellation = client.cancel_order_with(order_id, &cancel)?;
 ```
 
-The compiler flags every call and struct literal. A serialized `OrderCancel` holds the time in
-`time`'s serde form, not text.
+The compiler flags every call and struct literal. `OrderCancel` is new in 6.0; its serialized
+form holds the time in `time`'s serde form, not text.
 
 ### 102. Execution filter and condition security types are `SecurityType`
 
@@ -3400,9 +3414,8 @@ for d in client.market_depth_exchanges()? {
 
 A security type code the crate doesn't model is `SecurityType::Other`, as for
 `ContractDetails::under_security_type` (§41). The compiler finds every use. It doesn't catch the
-serialized form: `DepthMarketDataDescription` derives `Serialize` / `Deserialize`, so its key is
-now `exchange`, an unset `security_type` is `null` where it was `""`, and `aggregated_group` is a
-number where it was a string. JSON written by 5.x no longer deserializes.
+`utoipa` schema: its `exchange_name` property is now `exchange`, `security_type` is nullable,
+and `aggregated_group` is an integer. `DepthMarketDataDescription` had no serde derive in 5.x.
 
 ### 109. `wait_for_fill` returns a failed order lookup
 
