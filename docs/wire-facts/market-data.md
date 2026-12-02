@@ -649,8 +649,8 @@ held the request (300: it did not).
   on 10089 and wrote no cancel for it (recorded requests: cancels only for the three that
   streamed). With type real-time (1), RY drew 10089 once and 10168 in the three runs after it,
   minutes apart.
-- **Not probed:** 10091; RTH; an account with real-time US equity data; options; depth on other
-  contracts.
+- **Not probed:** 10091; RTH; 10089 on a US stock under real-time US equity permission (none
+  drew it in the re-check); options; depth on other contracts.
 
 ### Real-time 5-second bars after an internet cut
 
