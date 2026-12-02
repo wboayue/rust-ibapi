@@ -124,7 +124,7 @@ fn encode_order_delta_neutral_hedge_fields() {
     let order = Order {
         delta_neutral: Some(DeltaNeutralHedge {
             aux_price: Some(0.5),
-            con_id: 265598,
+            contract_id: 265598,
             settling_firm: "FIRM".into(),
             clearing_account: "ACCT".into(),
             clearing_intent: "Away".into(),
@@ -415,7 +415,7 @@ fn encode_condition_time() {
 fn encode_execution_filter_works() {
     let filter = orders::ExecutionFilter {
         client_id: Some(1),
-        account_code: "DU123".to_string(),
+        account: "DU123".to_string(),
         time: Some(time::macros::datetime!(2024-01-01 9:30:15.75 -5)),
         symbol: "AAPL".to_string(),
         security_type: "STK".to_string(),

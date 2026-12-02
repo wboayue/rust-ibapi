@@ -488,7 +488,7 @@ fn auto_open_orders() {
     assert_request(&message_bus, 0, &auto_open_orders_request().auto_bind(true));
     let subscription = results.expect("auto_open_orders");
     match subscription.next() {
-        Some(Ok(SubscriptionItem::Data(Orders::OrderData(order)))) => assert_eq!(order.order.order_id, 7),
+        Some(Ok(SubscriptionItem::Data(Orders::OpenOrder(order)))) => assert_eq!(order.order.order_id, 7),
         other => panic!("expected the bound order, got {other:?}"),
     }
 }
@@ -503,7 +503,7 @@ fn executions() {
 
     let filter = ExecutionFilter {
         client_id: Some(100),
-        account_code: "xyz".to_owned(),
+        account: "xyz".to_owned(),
         time: Some(time::macros::datetime!(2026-11-15 10:52 -5)),
         symbol: "TSLA".to_owned(),
         security_type: "STK".to_owned(),
@@ -513,7 +513,7 @@ fn executions() {
     };
     let expected_filter = ExecutionFilter {
         client_id: Some(100),
-        account_code: "xyz".to_owned(),
+        account: "xyz".to_owned(),
         time: Some(time::macros::datetime!(2026-11-15 10:52 -5)),
         symbol: "TSLA".to_owned(),
         security_type: "STK".to_owned(),

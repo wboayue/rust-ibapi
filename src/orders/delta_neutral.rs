@@ -18,7 +18,7 @@ use crate::orders::{OrderOpenClose, OrderType, ShortSaleSlot};
 ///
 /// let mut order = order_builder::volatility(Action::Buy, 1.0, 20.0, VolatilityType::Annual);
 /// order.delta_neutral = Some(DeltaNeutralHedge {
-///     con_id: 265598, // the underlying the hedge trades
+///     contract_id: 265598, // the underlying the hedge trades
 ///     ..DeltaNeutralHedge::new(OrderType::Market)
 /// });
 /// assert!(order.is_delta_neutral());
@@ -32,7 +32,7 @@ pub struct DeltaNeutralHedge {
     /// it with 321 on a hedge type that doesn't.
     pub aux_price: Option<f64>,
     /// Contract id of the security the hedge trades; `0` is unset.
-    pub con_id: i32,
+    pub contract_id: i32,
     /// Firm that settles the hedge. Institutions only.
     pub settling_firm: String,
     /// Beneficiary of the hedge.
@@ -68,7 +68,7 @@ impl DeltaNeutralHedge {
         DeltaNeutralHedge {
             order_type,
             aux_price: None,
-            con_id: 0,
+            contract_id: 0,
             settling_firm: String::new(),
             clearing_account: String::new(),
             clearing_intent: String::new(),

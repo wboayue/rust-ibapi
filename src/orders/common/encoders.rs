@@ -181,7 +181,7 @@ pub(crate) fn encode_order(order: &Order) -> proto::Order {
         reference_price_type: order.reference_price_type.map(i32::from),
         delta_neutral_order_type: hedge.and_then(|h| some_str(h.order_type.as_str())),
         delta_neutral_aux_price: hedge.and_then(|h| h.aux_price),
-        delta_neutral_con_id: hedge.and_then(|h| some_i32_ne(h.con_id, 0)),
+        delta_neutral_con_id: hedge.and_then(|h| some_i32_ne(h.contract_id, 0)),
         delta_neutral_open_close: hedge.and_then(|h| h.open_close.as_ref()).and_then(|oc| some_str(oc.as_str())),
         delta_neutral_short_sale: some_bool(hedge_short_sale),
         delta_neutral_short_sale_slot: some_i32_ne(hedge_slot, 0),
@@ -284,7 +284,7 @@ pub(crate) fn encode_order(order: &Order) -> proto::Order {
         } else {
             Some(order.filled_quantity.to_string())
         },
-        ref_futures_con_id: order.ref_futures_con_id,
+        ref_futures_con_id: order.ref_futures_contract_id,
         shareholder: some_str(&order.shareholder),
         route_marketable_to_bbo: order.route_marketable_to_bbo.map(i32::from),
         parent_perm_id: order.parent_perm_id,
@@ -379,7 +379,7 @@ fn encode_soft_dollar_tier(tier: &SoftDollarTier) -> Option<proto::SoftDollarTie
 pub(crate) fn encode_execution_filter(filter: &ExecutionFilter) -> proto::ExecutionFilter {
     proto::ExecutionFilter {
         client_id: filter.client_id,
-        acct_code: some_str(&filter.account_code),
+        acct_code: some_str(&filter.account),
         time: filter.time.as_ref().map(ToField::to_field),
         symbol: some_str(&filter.symbol),
         sec_type: some_str(&filter.security_type),

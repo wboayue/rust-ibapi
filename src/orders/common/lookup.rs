@@ -71,7 +71,7 @@ impl OrderKey {
         let (mut order, mut status, mut last) = (None, None, None);
         for row in rows {
             match row {
-                Orders::OrderData(data) if self.matches(data.order.client_id, data.order.order_id, data.order.perm_id) => {
+                Orders::OpenOrder(data) if self.matches(data.order.client_id, data.order.order_id, data.order.perm_id) => {
                     last = Some(data.order_state.status.clone());
                     order = Some(data);
                 }

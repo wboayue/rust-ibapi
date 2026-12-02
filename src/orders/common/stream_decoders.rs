@@ -110,7 +110,7 @@ impl StreamDecoder<Orders> for Orders {
 
     fn decode(_context: &DecoderContext, message: &ResponseMessage) -> Result<Orders, Error> {
         match message.message_type() {
-            IncomingMessages::OpenOrder => Ok(Orders::OrderData(decoders::decode_open_order(message)?)),
+            IncomingMessages::OpenOrder => Ok(Orders::OpenOrder(decoders::decode_open_order(message)?)),
             IncomingMessages::OrderStatus => Ok(Orders::OrderStatus(decoders::decode_order_status(message)?)),
             _ => Err(Error::unexpected_response(message)),
         }

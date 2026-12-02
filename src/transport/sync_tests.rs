@@ -5365,7 +5365,7 @@ fn wait_for_fill_lookup_ends_do_not_end_next_requests() {
     let orders = client.open_orders().unwrap();
     let first = orders.next_timeout(Duration::from_secs(1));
     assert!(
-        matches!(&first, Some(Ok(SubscriptionItem::Data(Orders::OrderData(d)))) if d.order.order_id == 7),
+        matches!(&first, Some(Ok(SubscriptionItem::Data(Orders::OpenOrder(d)))) if d.order.order_id == 7),
         "{first:?}"
     );
     drop(tws.join().unwrap());
