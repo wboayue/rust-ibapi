@@ -112,7 +112,8 @@ pub(crate) fn number_oca_orders(
 /// off the wire, and TWS echoes a named group sent with no type as `ReduceWithoutBlock`
 /// (`ocaType` 3; live 2026-12-02, `docs/wire-facts/orders.md#oca-groups`). An order with no group
 /// passes whatever its type, so an order TWS echoed (an empty group with type 3) resends as is.
-fn verify_oca_type(oca_group: &str, oca_type: OcaType) -> Result<(), ValidationError> {
+/// The send path and `OrderBuilder::build` both call it, so the builder fails with the same error.
+pub(crate) fn verify_oca_type(oca_group: &str, oca_type: OcaType) -> Result<(), ValidationError> {
     if oca_group.is_empty() || i32::from(oca_type) != 0 {
         return Ok(());
     }

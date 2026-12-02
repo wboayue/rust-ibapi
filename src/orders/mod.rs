@@ -127,7 +127,8 @@ pub struct Order {
     /// [`OcaType::None`] is not sent, and TWS echoes such an order with
     /// [`OcaType::ReduceWithoutBlock`]: read an empty [`oca_group`](Self::oca_group) as "not in a
     /// group", whatever the type says. With a group set, `None` is
-    /// [`Error::Validation`](crate::Error::Validation) when the order is sent.
+    /// [`Error::Validation`](crate::Error::Validation) when the order is sent, or from
+    /// [`OrderBuilder::build`].
     pub oca_type: OcaType,
     /// The order reference.
     /// Intended for institutional customers only, although all customers may use it to identify the API client that sent the order when multiple API clients are running.
