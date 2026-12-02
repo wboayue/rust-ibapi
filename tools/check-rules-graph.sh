@@ -17,6 +17,10 @@
 #   6. no node carries a `memory:` key — private memory lives outside the repo,
 #      so every such reference is dead for other readers and unverifiable here.
 #      Put the evidence in the node.
+#   7. docs/migration-6.0.md's Contents table matches its `### N. Title`
+#      sections one for one and in order: same number, same title, a link
+#      equal to the heading's GitHub slug, and a class from the legend. Every
+#      `(#anchor)` link in the guide resolves to a heading slug.
 
 set -uo pipefail
 
@@ -117,6 +121,47 @@ for file in $(nodes) "$RULES_DIR/README.md"; do
     grep -qE '^memory:' "$file" &&
         echo "$file: memory: key references files outside the repo (fold the evidence into the node)" >>"$ERRORS"
 done
+
+# --- 7. migration guide Contents table -------------------------------------
+
+GUIDE="docs/migration-6.0.md"
+if [ -f "$GUIDE" ]; then
+    LC_ALL=C awk -v guide="$GUIDE" '
+        function slug(h) { h = tolower(h); gsub(/[^a-z0-9_ -]/, "", h); gsub(/ /, "-", h); return h }
+        /^```/ { fence = !fence; next }
+        fence { next }
+        /^#+ / {
+            h = $0; sub(/^#+ /, "", h); s = slug(h)
+            n = seen[s]++; slugs[n ? s "-" n : s] = 1
+            if (match($0, /^### [0-9]+\. /)) {
+                secs++; num[secs] = substr($0, 5, RLENGTH - 6); title[secs] = substr($0, RLENGTH + 1)
+                anchor[secs] = s
+            }
+        }
+        /^\| \[[0-9]+\]\(#/ {
+            split($0, f, / \| /); rows++
+            rnum[rows] = f[1]; sub(/^\| \[/, "", rnum[rows]); sub(/\].*/, "", rnum[rows])
+            rlink[rows] = f[1]; sub(/^[^#]*#/, "", rlink[rows]); sub(/\)$/, "", rlink[rows])
+            rtitle[rows] = f[2]; rclass[rows] = f[3]
+        }
+        {
+            line = $0
+            while (match(line, /\]\(#[^)]+\)/)) {
+                links[++nlinks] = substr(line, RSTART + 3, RLENGTH - 4); line = substr(line, RSTART + RLENGTH)
+            }
+        }
+        END {
+            if (rows != secs) printf "%s: Contents has %d rows for %d sections\n", guide, rows, secs
+            for (i = 1; i <= rows && i <= secs; i++) {
+                if (rnum[i] != num[i]) { printf "%s: Contents row %d is section %s, expected %s (later rows not compared)\n", guide, i, rnum[i], num[i]; break }
+                if (rtitle[i] != title[i]) printf "%s: Contents row %s title differs from its heading\n", guide, rnum[i]
+                if (rlink[i] != anchor[i]) printf "%s: Contents row %s links #%s, heading slug is #%s\n", guide, rnum[i], rlink[i], anchor[i]
+                if (rclass[i] !~ /^(compile|compile \+ serde|serde|runtime|mixed|none)$/) printf "%s: Contents row %s has unknown class \"%s\"\n", guide, rnum[i], rclass[i]
+            }
+            for (i = 1; i <= nlinks; i++) if (!(links[i] in slugs)) printf "%s: link #%s resolves to no heading\n", guide, links[i]
+        }
+    ' "$GUIDE" >>"$ERRORS"
+fi
 
 # --- report -----------------------------------------------------------------
 
