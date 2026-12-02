@@ -73,6 +73,7 @@ rows and notes.
 | [`Gap` is `#[non_exhaustive]`](#gap-is-non_exhaustive) | none | `Gap` is new in 6.0 ([`SubscriptionItem::Gap`](#stream-gaps-are-subscriptionitemgap-not-negative-code-notices)), so no 5.x code breaks; earlier 6.0 code adds a `_` arm |
 | [Config vocabulary fields are open enums](#config-vocabulary-fields-are-open-enums) | mixed | an empty value is no longer written back by `update_config`; serde: stored `""` loads as `None` |
 | [`Subscription::cancel_and_drain` takes a `Duration`](#subscriptioncancel_and_drain-takes-a-duration) | compile |  |
+| [`SYSTEM_MESSAGE_CODES` is a slice](#system_message_codes-is-a-slice) | compile |  |
 
 **[Contracts](#contracts)**
 
@@ -1021,6 +1022,27 @@ a zero timeout, with the same outcome as a past deadline in 5.x.
 
 The timeout runs from the call. In async that is the first poll of the returned future, so a
 future built ahead of its `.await` no longer loses time before it is polled.
+
+### `SYSTEM_MESSAGE_CODES` is a slice
+
+`SYSTEM_MESSAGE_CODES` was an array, `[i32; 4]`, so its type changed with each code added to it
+([1104](#notice-1104-is-a-system-message-and-reaches-the-orders-it-names-orderoutcomependingcreation)
+would have made it `[i32; 5]`). It is now a `&[i32]`, like `DATA_ADVISORY_CODES`,
+`REQUEST_ERROR_CODES` and the order code sets, and a code added later is not a type change.
+
+```rust,ignore
+// 5.x
+let codes: [i32; 4] = SYSTEM_MESSAGE_CODES;
+for code in SYSTEM_MESSAGE_CODES { /* code: i32 */ }
+
+// 6.0
+let codes: &[i32] = SYSTEM_MESSAGE_CODES;
+for &code in SYSTEM_MESSAGE_CODES { /* code: i32 */ }
+```
+
+`contains`, `iter`, `len` and indexing compile unchanged. Anything that took the array by value
+stops compiling: a binding or parameter typed as the array, a destructuring pattern, and a `for`
+loop or `into_iter` whose items were used as `i32`. The compiler finds each.
 
 ## Contracts
 
@@ -2002,7 +2024,7 @@ the outage (#1322).
 
 In 6.0:
 
-- 1104 is in `SYSTEM_MESSAGE_CODES` (now `[i32; 5]`), so `Notice::category()` is
+- 1104 is in [`SYSTEM_MESSAGE_CODES`](#system_message_codes-is-a-slice), so `Notice::category()` is
   `NoticeCategory::SystemMessage`, `is_system_message()` is `true` and `is_error()` is `false`.
   It fails no request.
 - The `place_order` subscription and `order_status_stream`s of each order it names yield it

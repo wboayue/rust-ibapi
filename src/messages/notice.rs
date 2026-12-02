@@ -239,7 +239,10 @@ pub(crate) const SOCKET_PORT_RESET_CODE: i32 = 1300;
 /// - 1102: Connectivity restored, market data maintained
 /// - 1104: Orders TWS has not created yet, sent with 1100 ([`ORDER_CREATION_PENDING_CODE`])
 /// - 1300: Socket port reset during active connection
-pub const SYSTEM_MESSAGE_CODES: [i32; 5] = [
+///
+/// A slice rather than an array so that adding a code is not a type change
+/// for callers that bind the constant explicitly.
+pub const SYSTEM_MESSAGE_CODES: &[i32] = &[
     CONNECTIVITY_LOST_CODE,
     CONNECTIVITY_RESTORED_DATA_LOST_CODE,
     CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE,
