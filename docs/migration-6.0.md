@@ -2989,7 +2989,8 @@ use ibapi::accounts::{AccountGroup, AccountId, ModelCode};
 `account_summary` and `account_summary_snapshots` (async and blocking) take
 `group: impl Into<AccountGroup>` instead of `&AccountGroup`, like the id parameters (§27).
 `AccountGroup` gains `From<&String>` and `From<&AccountGroup>`, so `&str`, `String`, `&String`,
-`AccountGroup` and `&AccountGroup` all compile. An argument that took its type from the
+`AccountGroup` and `&AccountGroup` all compile. Like `AccountId`, it also converts into `String`,
+derefs to `str` and implements `Hash`. An argument that took its type from the
 parameter (`&name.into()`) no longer does.
 
 ```rust,ignore

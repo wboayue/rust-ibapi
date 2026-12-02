@@ -226,6 +226,19 @@ mod account_group {
     }
 
     #[test]
+    fn into_string() {
+        let raw: String = AccountGroup::from("All").into();
+        assert_eq!(raw, "All");
+    }
+
+    #[test]
+    fn deref() {
+        let group = AccountGroup::from("All");
+        assert_eq!(&*group, "All");
+        assert_eq!(group.len(), 3);
+    }
+
+    #[test]
     fn empty_group() {
         let group = AccountGroup::from("");
         assert_eq!(group.as_str(), "");

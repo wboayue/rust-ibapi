@@ -420,8 +420,6 @@ fn account_summary_comprehensive() {
     let test_cases = account_summary_tag_test_cases();
 
     for test_case in test_cases {
-        let group = AccountGroup(test_case.group.clone());
-
         if test_case.expect_responses {
             let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
                 proto_response(IncomingMessages::AccountSummary, account_summary().encode_proto()),
@@ -430,7 +428,7 @@ fn account_summary_comprehensive() {
             let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
 
             let subscription = client
-                .account_summary(&group, &test_case.tags)
+                .account_summary(test_case.group.clone(), &test_case.tags)
                 .unwrap_or_else(|_| panic!("account_summary failed for {}", test_case.description));
 
             let first_update = subscription.next_data();
@@ -465,6 +463,7 @@ fn account_summary_comprehensive() {
         } else {
             // For tests that don't expect responses (like empty tags)
             let (client, _) = create_blocking_test_client();
+            let group = AccountGroup(test_case.group.clone());
             let result = client.account_summary(&group, &test_case.tags);
 
             if test_case.should_succeed {

@@ -447,8 +447,6 @@ async fn account_summary_multiple_tags() {
     let test_cases = account_summary_tag_test_cases();
 
     for test_case in test_cases {
-        let group = AccountGroup(test_case.group.clone());
-
         if test_case.expect_responses {
             let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
                 proto_response(IncomingMessages::AccountSummary, account_summary().encode_proto()),
@@ -457,7 +455,7 @@ async fn account_summary_multiple_tags() {
             let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
 
             let mut subscription = client
-                .account_summary(&group, &test_case.tags)
+                .account_summary(test_case.group.clone(), &test_case.tags)
                 .await
                 .unwrap_or_else(|_| panic!("account_summary failed for {}", test_case.description));
 
@@ -495,6 +493,7 @@ async fn account_summary_multiple_tags() {
             }
         } else {
             let (client, _) = create_test_client();
+            let group = AccountGroup(test_case.group.clone());
 
             let result = client.account_summary(&group, &test_case.tags).await;
             assert!(result.is_ok(), "account_summary should succeed for {}", test_case.description);
