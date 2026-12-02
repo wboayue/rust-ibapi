@@ -118,10 +118,12 @@ impl Default for PriceCondition {
 ///
 /// # Time Format
 ///
-/// Format: "YYYYMMDD HH:MM:SS TZ"
+/// Format: "YYYYMMDD HH:MM:SS TZ", or "YYYYMMDD-HH:MM:SS" in UTC
 /// - YYYYMMDD: Year, month, day (e.g., 20251230)
 /// - HH:MM:SS: Hour, minute, second in 24-hour format
-/// - TZ: Timezone (e.g., "UTC", "US/Eastern", "America/New_York")
+/// - TZ: `UTC` or a TWS zone name such as `US/Eastern`; TWS rejects `GMT`, `Etc/UTC` and `yyyymmdd-hh:mm:ss UTC`
+///   (error 10314, no order). Without a zone TWS reads the time as US/Eastern for a US stock,
+///   not UTC. A date alone is rejected. *Live 2026-12-02, paper Gateway, server 226.*
 ///
 /// # Examples
 ///
@@ -140,7 +142,8 @@ impl Default for PriceCondition {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TimeCondition {
     /// Time in format "YYYYMMDD HH:MM:SS TZ".
-    /// Example: "20251230 14:30:00 US/Eastern"
+    /// Example: "20251230 14:30:00 US/Eastern". TWS echoes it back as zoned text, e.g.
+    /// for a US stock `20251230 19:30:00 UTC` returns as `20251230 14:30:00 US/Eastern`.
     pub time: String,
     /// True to trigger after the time, false for before.
     pub is_more: bool,
@@ -526,7 +529,7 @@ impl TimeConditionBuilder<Missing> {
     ///
     /// # Parameters
     ///
-    /// - `time`: Time in format "YYYYMMDD HH:MM:SS TZ"
+    /// - `time`: Time in format "YYYYMMDD HH:MM:SS TZ"; accepted zones are listed on [`TimeCondition`]
     pub fn greater_than(self, time: impl Into<String>) -> TimeConditionBuilder<String> {
         self.threshold(time.into(), true)
     }
@@ -535,7 +538,7 @@ impl TimeConditionBuilder<Missing> {
     ///
     /// # Parameters
     ///
-    /// - `time`: Time in format "YYYYMMDD HH:MM:SS TZ"
+    /// - `time`: Time in format "YYYYMMDD HH:MM:SS TZ"; accepted zones are listed on [`TimeCondition`]
     pub fn less_than(self, time: impl Into<String>) -> TimeConditionBuilder<String> {
         self.threshold(time.into(), false)
     }

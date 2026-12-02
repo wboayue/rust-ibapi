@@ -825,7 +825,7 @@ impl<T, S, O> OrderBuilder<T, S, O> {
         self
     }
 
-    /// Good till specific date
+    /// Good till specific date. Format and accepted zones: [`Order::good_till_date`](crate::orders::Order::good_till_date).
     pub fn good_till_date(mut self, date: impl Into<String>) -> Self {
         self.fields.time_in_force = TimeInForce::GoodTillDate;
         self.fields.good_till_date = Some(date.into());
@@ -1390,7 +1390,7 @@ impl<T, S, O> OrderBuilder<T, S, O> {
         self
     }
 
-    /// Set good after time
+    /// Set good after time. Format and accepted zones: [`Order::good_after_time`](crate::orders::Order::good_after_time).
     pub fn good_after_time(mut self, time: impl Into<String>) -> Self {
         self.fields.good_after_time = Some(time.into());
         self

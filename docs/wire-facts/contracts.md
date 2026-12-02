@@ -686,3 +686,49 @@ historical ticks and bars.*
   Japan's.
 - A historical K200 request echoed its window in `+09:00`.
 - **Not probed:** KSE stocks (005930 on KSE drew 200).
+
+### Multiplier is decimal text; MBT and MET use `0.1`
+
+*Live 2026-12-02 09:54 ET (US RTH), paper Gateway, server 226; #1453.*
+
+- Contract details for MBT and MET (`CME` futures, 10 months each) returned `multiplier` `0.1`
+  on every month, and so did all 5,516 MBT futures options (checked over every row). ES (21) and
+  ES options (23) `50`; AAPL options (5) `100`; ZN (3) and CL (134) `1000`; AAPL stock empty.
+- The request side compares the value numerically: an MBT query sent with `0.1` or `.1`
+  resolved all 10 months, and one sent with `1` drew 200 "No security definition has been
+  found". A `u32` multiplier can't express a contract that exists.
+- **Not probed:** other fractional multipliers (`0.01`, `2.5`); whether the decoded text is
+  ever sent with trailing zeros (`0.10`).
+
+### Contract-details date fields
+
+*Live 2026-12-02 09:54 and 10:02 ET (US RTH), paper Gateway, server 226; #1453. MBT, MET, ES, ZN
+and CL futures; MBT and ES futures options; AAPL options and stock; 5,723 rows, each checked.*
+
+- `contract_month` was `YYYYMM` and `real_expiration_date` `YYYYMMDD` on every derivative row, and
+  both were empty on the stock. `last_trade_time` was a bare `HH:MM:SS` or empty (`10:00:00` and
+  `11:00:00` MBT, `08:30:00` ES, `16:15:00` AAPL weeklies, empty on the AAPL December monthly).
+  `issue_date`, `next_option_date`, `next_option_type` and `maturity` were empty on every row.
+- **`contract_month` is not always the expiry's month.** On all 134 CL rows it differed from
+  the month of `real_expiration_date`: `CLF7` sent `contract_month` `202701` with
+  `real_expiration_date` `20261221`, and `CLG7` `202702` with `20270120`. On every other row the
+  two agreed.
+- ES end-of-month and weekly options (`EW3Z6`, `EWZ6`) under a `202612` contract month have
+  `under_symbol` `ESH7`, so the underlying future is a later month than the option.
+- **Not probed:** `issue_date`, `next_option_date` and `maturity` with a value. They are
+  bond-only, and the paper account's bonds come back permission-stripped
+  ([Bond contract details](#bond-contract-details-on-a-paper-account)). A CUSIP query built by
+  hand, without `bond_cusip`, drew 200 this time.
+
+### Option calculations report `tick_attribute` 0
+
+*Live 2026-12-02 09:54 ET (US RTH), paper Gateway, server 226; #1453.*
+
+- `calculate_option_price` (AAPL 20261218 C250, volatility 0.3, underlying 280) and
+  `calculate_implied_volatility` (price 35, underlying 280) each returned `tick_type`
+  `CustOptionComputation` with `tick_attribute` `0` (return based).
+- Together with the delayed option computations in
+  [market data](market-data.md), every frame seen so far carried 0. Value 1 (price based) has
+  not been observed.
+- **Not probed:** real-time option computations (no option data permission); index and
+  futures options.
