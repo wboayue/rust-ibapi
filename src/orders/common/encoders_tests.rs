@@ -218,6 +218,7 @@ fn encode_order_seek_price_improvement_false_is_sent() {
 }
 
 #[test]
+#[allow(deprecated)] // upstream deprecated the overnight proto fields
 fn encode_order_conditions_include_overnight() {
     let order = Order {
         conditions_include_overnight: true,
@@ -230,6 +231,25 @@ fn encode_order_conditions_include_overnight() {
 }
 
 #[test]
+fn encode_order_include_early() {
+    // (label, include_early, conditions_include_early): one flag at a time, so a crossed mapping fails.
+    let cases = [("include_early only", true, false), ("conditions_include_early only", false, true)];
+    for (label, include_early, conditions_include_early) in cases {
+        let order = Order {
+            include_early,
+            conditions_include_early,
+            ..Default::default()
+        };
+
+        let proto = encode_order(&order);
+
+        assert_eq!(proto.include_early, include_early.then_some(true), "{label}");
+        assert_eq!(proto.conditions_include_early, conditions_include_early.then_some(true), "{label}");
+    }
+}
+
+#[test]
+#[allow(deprecated)] // upstream deprecated the overnight proto fields
 fn encode_order_default_fields_omitted() {
     let order = Order::default();
     let proto = encode_order(&order);
@@ -245,6 +265,8 @@ fn encode_order_default_fields_omitted() {
     // `verify_order` gates these on the field: absent when unset, as C# checks presence.
     assert!(proto.route_marketable_to_bbo.is_none());
     assert!(proto.conditions_include_overnight.is_none());
+    assert!(proto.include_early.is_none());
+    assert!(proto.conditions_include_early.is_none());
     assert!(proto.post_only.is_none());
     assert!(proto.allow_pre_open.is_none());
     assert!(proto.ignore_open_auction.is_none());

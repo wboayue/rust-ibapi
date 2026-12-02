@@ -309,7 +309,11 @@ pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     order.conditions = proto.conditions.iter().map(decode_order_condition).collect::<Result<_, _>>()?;
     order.conditions_cancel_order = proto.conditions_cancel_order.unwrap_or_default();
     order.conditions_ignore_rth = proto.conditions_ignore_rth.unwrap_or_default();
-    order.conditions_include_overnight = proto.conditions_include_overnight.unwrap_or_default();
+    #[allow(deprecated)] // upstream: use conditions_include_early
+    {
+        order.conditions_include_overnight = proto.conditions_include_overnight.unwrap_or_default();
+    }
+    order.conditions_include_early = proto.conditions_include_early.unwrap_or_default();
 
     // models
     order.model_code = s(&proto.model_code);
@@ -352,7 +356,11 @@ pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     order.customer_account = s(&proto.customer_account);
     order.professional_customer = proto.professional_customer.unwrap_or_default();
     order.bond_accrued_interest = s(&proto.bond_accrued_interest);
-    order.include_overnight = proto.include_overnight.unwrap_or_default();
+    #[allow(deprecated)] // upstream: use include_early
+    {
+        order.include_overnight = proto.include_overnight.unwrap_or_default();
+    }
+    order.include_early = proto.include_early.unwrap_or_default();
     order.manual_order_indicator = proto.manual_order_indicator;
     order.submitter = s(&proto.submitter);
 
