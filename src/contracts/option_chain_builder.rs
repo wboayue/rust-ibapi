@@ -1,9 +1,8 @@
 //! Fluent builder for the option-chain request (TWS `reqSecDefOptParams`).
 //!
 //! Same shape as the WSH and historical-data builders: generic over `'a` + client
-//! type, `mut self`-returning setters, per-feature terminal `impl` blocks. See
-//! [`WshEventFilterBuilder`](crate::wsh::WshEventFilterBuilder) for the sibling
-//! with the same single terminal.
+//! type, `mut self`-returning setters, per-feature terminal `impl` blocks: `subscribe`
+//! to read the chain as it arrives, `fetch` to collect it.
 //!
 //! `option_chain` took four positional arguments. `exchange` was the one with a
 //! default — `""` for all exchanges — and both it and `contract_id` were being
@@ -12,8 +11,8 @@
 //! [param budget](../../docs/rules/style/param-budget.md).
 
 use crate::client::ids::RequestId;
-use crate::contracts::ContractId;
-use crate::contracts::{OptionChain, SecurityType};
+use crate::common::request_helpers::OneShotKind;
+use crate::contracts::{ContractId, Exchange, OptionChain, SecurityType, Symbol};
 use crate::Error;
 
 /// Builder for an underlying's option chain: one [`OptionChain`] per exchange the
@@ -23,13 +22,13 @@ use crate::Error;
 /// it before anything is written; `subscribe` sends once and never retries. TWS
 /// has no cancel for this request: dropping the subscription early only
 /// discards the rest of the chain.
-#[must_use = "OptionChainBuilder does nothing until you call .subscribe()"]
+#[must_use = "OptionChainBuilder does nothing until you call .subscribe() or .fetch()"]
 pub struct OptionChainBuilder<'a, C> {
     client: &'a C,
-    symbol: &'a str,
+    symbol: Symbol,
     security_type: SecurityType,
     contract_id: i32,
-    exchange: Option<&'a str>,
+    exchange: Option<Exchange>,
     request_id: RequestId,
     buffer_limit: Option<usize>,
 }
@@ -37,14 +36,14 @@ pub struct OptionChainBuilder<'a, C> {
 impl<'a, C> OptionChainBuilder<'a, C> {
     pub(crate) fn new(
         client: &'a C,
-        symbol: &'a str,
+        symbol: impl Into<Symbol>,
         security_type: SecurityType,
         contract_id: impl Into<ContractId>,
         request_id: RequestId,
     ) -> Self {
         Self {
             client,
-            symbol,
+            symbol: symbol.into(),
             security_type,
             contract_id: contract_id.into().value(),
             exchange: None,
@@ -117,8 +116,8 @@ async fn main() {
 ```
 "#
     )]
-    pub fn exchange(mut self, exchange: &'a str) -> Self {
-        self.exchange = Some(exchange);
+    pub fn exchange(mut self, exchange: impl Into<Exchange>) -> Self {
+        self.exchange = Some(exchange.into());
         self
     }
 
@@ -225,13 +224,46 @@ impl<'a> OptionChainBuilder<'a, crate::client::sync::Client> {
     pub fn subscribe(self) -> Result<crate::subscriptions::sync::Subscription<OptionChain>, Error> {
         crate::contracts::sync::option_chain(
             self.client,
-            self.symbol,
-            self.exchange,
+            self.symbol.as_str(),
+            self.exchange.as_ref().map(Exchange::as_str),
             self.security_type,
             self.contract_id,
             self.request_id,
             self.buffer_limit,
         )
+    }
+
+    /// Submit the request once and collect every [`OptionChain`], one per exchange, ending at
+    /// TWS's end marker. [`subscribe`](Self::subscribe) without the reading loop.
+    ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't sent the whole chain within the client's one-shot bound;
+    /// see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout). There is no retry, after a timeout or a connection
+    /// reset: build a new request (new id).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::SecurityType;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    ///
+    /// let chains = client
+    ///     .option_chain("AAPL", SecurityType::Stock, 265598)
+    ///     .fetch()
+    ///     .expect("request option chain failed");
+    /// for chain in &chains {
+    ///     println!("{}: {} expirations, {} strikes", chain.exchange, chain.expirations.len(), chain.strikes.len());
+    /// }
+    /// ```
+    pub fn fetch(self) -> Result<Vec<OptionChain>, Error> {
+        let bound = self.client.one_shot_bound(OneShotKind::Lookup);
+        let subscription = self.subscribe()?;
+        match bound {
+            Some(bound) => subscription.collect_to_end_within(bound),
+            None => subscription.collect_to_end(),
+        }
     }
 }
 
@@ -276,13 +308,49 @@ impl<'a> OptionChainBuilder<'a, crate::client::r#async::Client> {
     pub async fn subscribe(self) -> Result<crate::subscriptions::r#async::Subscription<OptionChain>, Error> {
         crate::contracts::r#async::option_chain(
             self.client,
-            self.symbol,
-            self.exchange,
+            self.symbol.as_str(),
+            self.exchange.as_ref().map(Exchange::as_str),
             self.security_type,
             self.contract_id,
             self.request_id,
             self.buffer_limit,
         )
         .await
+    }
+
+    /// Submit the request once and collect every [`OptionChain`], one per exchange, ending at
+    /// TWS's end marker. [`subscribe`](Self::subscribe) without the reading loop.
+    ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't sent the whole chain within the client's one-shot bound;
+    /// see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout). There is no retry, after a timeout or a connection
+    /// reset: build a new request (new id).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///
+    ///     let chains = client
+    ///         .option_chain("AAPL", SecurityType::Stock, 265598)
+    ///         .fetch()
+    ///         .await
+    ///         .expect("request option chain failed");
+    ///     for chain in &chains {
+    ///         println!("{}: {} expirations, {} strikes", chain.exchange, chain.expirations.len(), chain.strikes.len());
+    ///     }
+    /// }
+    /// ```
+    pub async fn fetch(self) -> Result<Vec<OptionChain>, Error> {
+        let bound = self.client.one_shot_bound(OneShotKind::Lookup);
+        let mut subscription = self.subscribe().await?;
+        match bound {
+            Some(bound) => subscription.collect_to_end_within(bound).await,
+            None => subscription.collect_to_end().await,
+        }
     }
 }

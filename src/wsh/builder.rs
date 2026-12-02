@@ -120,6 +120,8 @@ impl<'a, C> WshEventDataBuilder<'a, C> {
 pub struct WshEventFilterBuilder<'a, C> {
     client: &'a C,
     filter: &'a str,
+    start_date: Option<Date>,
+    end_date: Option<Date>,
     limit: Option<u16>,
     auto_fill: Option<AutoFill>,
 }
@@ -129,9 +131,125 @@ impl<'a, C> WshEventFilterBuilder<'a, C> {
         Self {
             client,
             filter,
+            start_date: None,
+            end_date: None,
             limit: None,
             auto_fill: None,
         }
+    }
+
+    /// Return events on or after `start_date`. Sent in the same `YYYYMMDD` form as
+    /// [`WshEventDataBuilder::starting`].
+    ///
+    /// # Examples
+    #[cfg_attr(
+        feature = "sync",
+        doc = r#"
+```no_run
+use ibapi::client::blocking::Client;
+use time::macros::date;
+
+let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+
+let subscription = client
+    .wsh_event_data_by_filter("{}")
+    .starting(date!(2024 - 01 - 01))
+    .ending(date!(2024 - 03 - 31))
+    .subscribe()
+    .expect("request failed");
+
+for event in subscription.iter_data() {
+    println!("{:?}", event.expect("decode error"));
+}
+```
+"#
+    )]
+    #[cfg_attr(
+        feature = "async",
+        doc = r#"
+```no_run
+use ibapi::prelude::*;
+use time::macros::date;
+
+#[tokio::main]
+async fn main() {
+    let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+
+    let subscription = client
+        .wsh_event_data_by_filter("{}")
+        .starting(date!(2024 - 01 - 01))
+        .ending(date!(2024 - 03 - 31))
+        .subscribe()
+        .await
+        .expect("request failed");
+
+    let mut events = subscription.filter_data();
+    while let Some(event) = events.next().await {
+        println!("{:?}", event.expect("decode error"));
+    }
+}
+```
+"#
+    )]
+    pub fn starting(mut self, start_date: Date) -> Self {
+        self.start_date = Some(start_date);
+        self
+    }
+
+    /// Return events on or before `end_date`. Sent in the same `YYYYMMDD` form as
+    /// [`WshEventDataBuilder::ending`].
+    ///
+    /// # Examples
+    #[cfg_attr(
+        feature = "sync",
+        doc = r#"
+```no_run
+use ibapi::client::blocking::Client;
+use time::macros::date;
+
+let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+
+let subscription = client
+    .wsh_event_data_by_filter("{}")
+    .ending(date!(2024 - 03 - 31))
+    .subscribe()
+    .expect("request failed");
+
+for event in subscription.iter_data() {
+    println!("{:?}", event.expect("decode error"));
+}
+```
+"#
+    )]
+    #[cfg_attr(
+        feature = "async",
+        doc = r#"
+```no_run
+use ibapi::prelude::*;
+use time::macros::date;
+
+#[tokio::main]
+async fn main() {
+    let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+
+    let subscription = client
+        .wsh_event_data_by_filter("{}")
+        .ending(date!(2024 - 03 - 31))
+        .subscribe()
+        .await
+        .expect("request failed");
+
+    let mut events = subscription.filter_data();
+    while let Some(event) = events.next().await {
+        println!("{:?}", event.expect("decode error"));
+    }
+}
+```
+"#
+    )]
+    pub fn ending(mut self, end_date: Date) -> Self {
+        self.end_date = Some(end_date);
+        self
     }
 
     /// Cap the number of events returned. Non-negative by type; the client does not check an upper bound.
@@ -225,7 +343,7 @@ impl<'a> WshEventFilterBuilder<'a, crate::client::sync::Client> {
     /// }
     /// ```
     pub fn subscribe(self) -> Result<crate::subscriptions::sync::Subscription<WshEventData>, Error> {
-        crate::wsh::sync::wsh_event_data_by_filter(self.client, self.filter, self.limit, self.auto_fill)
+        crate::wsh::sync::wsh_event_data_by_filter(self.client, self.filter, self.start_date, self.end_date, self.limit, self.auto_fill)
     }
 }
 
@@ -292,6 +410,6 @@ impl<'a> WshEventFilterBuilder<'a, crate::client::r#async::Client> {
     /// }
     /// ```
     pub async fn subscribe(self) -> Result<crate::subscriptions::r#async::Subscription<WshEventData>, Error> {
-        crate::wsh::r#async::wsh_event_data_by_filter(self.client, self.filter, self.limit, self.auto_fill).await
+        crate::wsh::r#async::wsh_event_data_by_filter(self.client, self.filter, self.start_date, self.end_date, self.limit, self.auto_fill).await
     }
 }

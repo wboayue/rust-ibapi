@@ -30,16 +30,20 @@ fn error_display() {
             },
             "server version 2 required, got 1: old version",
         ),
-        (Error::InvalidArgument("bad arg".to_string()), "InvalidArgument: bad arg"),
+        (Error::InvalidArgument("bad arg".to_string()), "invalid argument: bad arg"),
         (
             Error::Validation(ValidationError::InvalidQuantity(-1.0)),
             "validation error: Invalid quantity: -1",
         ),
-        (Error::ConnectionFailed, "ConnectionFailed"),
-        (Error::ConnectionReset, "ConnectionReset"),
-        (Error::Cancelled, "Cancelled"),
-        (Error::Shutdown, "Shutdown"),
-        (Error::UnexpectedEndOfStream, "UnexpectedEndOfStream"),
+        (Error::ConnectionFailed, "connection failed"),
+        (Error::ConnectionReset, "connection reset"),
+        (Error::Reconnecting, "reconnecting"),
+        (Error::Cancelled, "canceled"),
+        (Error::Shutdown, "client shut down"),
+        (Error::UnexpectedResponse("frame".into()), "unexpected response: frame"),
+        (Error::UnexpectedWireFormat("frame".into()), "unexpected wire format: frame"),
+        (Error::UnexpectedEndOfStream, "unexpected end of stream"),
+        (Error::InvalidFrame("bad length".into()), "invalid frame: bad length"),
         (
             Error::UnexpectedTickKind {
                 requested: WhatToShow::Trades,
@@ -53,7 +57,7 @@ fn error_display() {
             "subscription buffer limit exceeded (5 unread items)",
         ),
         (tws_error_notice(200, "No security found"), "[200] No security found"),
-        (Error::AlreadySubscribed, "AlreadySubscribed"),
+        (Error::AlreadySubscribed, "already subscribed"),
         (
             Error::OrderIdInRequestRange { order_id: 7 },
             "order id 7 is at or above 1500000000, which is reserved for request ids",
@@ -86,14 +90,14 @@ fn unsupported_timezone_display_contains_alias_and_helpers() {
 fn unexpected_response_display_includes_message_debug() {
     let msg = ResponseMessage::from("4\02\0-1\0200\0boom\0");
     let error = Error::unexpected_response(&msg);
-    assert!(error.to_string().starts_with("UnexpectedResponse:"));
+    assert!(error.to_string().starts_with("unexpected response:"));
 }
 
 #[test]
 fn unexpected_wire_format_display_includes_message_debug() {
     let msg = ResponseMessage::from("50\0\09000\0");
     let error = Error::unexpected_wire_format(&msg);
-    assert!(error.to_string().starts_with("UnexpectedWireFormat:"), "got {error}");
+    assert!(error.to_string().starts_with("unexpected wire format:"), "got {error}");
     assert!(error.to_string().contains("raw_bytes: None"), "got {error}");
 }
 

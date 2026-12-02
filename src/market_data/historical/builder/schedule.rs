@@ -55,7 +55,8 @@ impl<'a, C> HistoricalScheduleBuilder<'a, C> {
         self
     }
 
-    /// Reject what TWS is known to reject, before anything is sent.
+    /// Reject what TWS is known to reject, before anything is sent. A non-positive duration is
+    /// rejected by the encoder, shared with `historical_data`.
     fn validate(&self) -> Result<(), Error> {
         if self.ending.is_some() && self.contract.security_type == Some(SecurityType::ContinuousFuture) {
             return Err(Error::InvalidArgument(
@@ -100,7 +101,10 @@ impl<'a> HistoricalScheduleBuilder<'a, crate::client::sync::Client> {
     /// Submit the request and return the [`Schedule`].
     ///
     /// # Errors
-    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
+    /// - [`Error::Validation`] with [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField)
+    ///   for a [`Duration`] that is not positive, and [`Error::InvalidArgument`] for
+    ///   [`ending`](HistoricalScheduleBuilder::ending) on a continuous future; nothing is sent.
+    /// - [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
     ///
     /// # Examples
     ///
@@ -143,7 +147,10 @@ impl<'a> HistoricalScheduleBuilder<'a, crate::client::r#async::Client> {
     /// Submit the request and return the [`Schedule`].
     ///
     /// # Errors
-    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
+    /// - [`Error::Validation`] with [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField)
+    ///   for a [`Duration`] that is not positive, and [`Error::InvalidArgument`] for
+    ///   [`ending`](HistoricalScheduleBuilder::ending) on a continuous future; nothing is sent.
+    /// - [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
     ///
     /// # Examples
     ///

@@ -58,7 +58,7 @@ pub enum Error {
     /// a missing or conflicting one is a compile error instead.
     ///
     /// A data value that fails a check on its value is [`Error::Validation`].
-    #[error("InvalidArgument: {0}")]
+    #[error("invalid argument: {0}")]
     InvalidArgument(String),
 
     /// A data value failed a check on its value before anything was sent, such
@@ -82,7 +82,7 @@ pub enum Error {
     /// way reconnecting cannot fix. Terminal - every later request, and
     /// `Client::wait_connected`, fails with it. Streams open when the
     /// connection dropped already ended with [`Error::ConnectionReset`].
-    #[error("ConnectionFailed")]
+    #[error("connection failed")]
     ConnectionFailed,
 
     /// TWS/Gateway accepted the TCP connection but closed before completing
@@ -114,28 +114,28 @@ pub enum Error {
     /// it dropped end with this, as does a write it cut off, which may have reached TWS in part
     /// or whole. The client reconnects on its own; a request refused before the write while it
     /// reconnects is [`Error::Reconnecting`] instead.
-    #[error("ConnectionReset")]
+    #[error("connection reset")]
     ConnectionReset,
 
     /// A request refused before anything was written because the session it was made in ended:
     /// the client is reconnecting to TWS/Gateway, or has reconnected since. It certainly did not
     /// reach TWS. Call `Client::wait_connected`, then send it again. Once the reconnect gives up, requests fail with [`Error::ConnectionFailed`] instead.
-    #[error("Reconnecting")]
+    #[error("reconnecting")]
     Reconnecting,
 
     /// Operation was cancelled by user or system.
-    #[error("Cancelled")]
+    #[error("canceled")]
     Cancelled,
 
     /// Client is shutting down.
-    #[error("Shutdown")]
+    #[error("client shut down")]
     Shutdown,
 
     /// Received unexpected message type. The string carries the `Debug` repr
     /// of the offending wire envelope for diagnostic logging; the structured
     /// payload is no longer exposed (rust-ibapi 3.x retired
     /// `ResponseMessage` from the public surface).
-    #[error("UnexpectedResponse: {0}")]
+    #[error("unexpected response: {0}")]
     UnexpectedResponse(String),
 
     /// A message arrived in the wrong wire format for the reader handling it —
@@ -148,11 +148,11 @@ pub enum Error {
     /// could not be read. At `server_versions::PROTOBUF_REST_MESSAGES_3` this is
     /// unreachable in production, so receiving it means the gateway broke
     /// protocol.
-    #[error("UnexpectedWireFormat: {0}")]
+    #[error("unexpected wire format: {0}")]
     UnexpectedWireFormat(String),
 
     /// Stream ended unexpectedly.
-    #[error("UnexpectedEndOfStream")]
+    #[error("unexpected end of stream")]
     UnexpectedEndOfStream,
 
     /// TWS answered a historical-ticks request with ticks of another kind. It
@@ -208,7 +208,7 @@ pub enum Error {
     ///
     /// Treated as [`is_connection_lost`](Self::is_connection_lost): reconnecting
     /// is the only way to re-anchor the stream.
-    #[error("InvalidFrame: {0}")]
+    #[error("invalid frame: {0}")]
     InvalidFrame(String),
 
     /// An IB notice frame (TWS error/warning/system message) received in
@@ -240,7 +240,7 @@ pub enum Error {
     Gap(Gap),
 
     /// Attempted to create a duplicate subscription.
-    #[error("AlreadySubscribed")]
+    #[error("already subscribed")]
     AlreadySubscribed,
 
     /// `account_updates` was called for a different account while one is

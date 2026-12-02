@@ -689,3 +689,53 @@ fn option_chain_buffer_limit_reaches_the_bus() {
     );
     assert_eq!(request_message_count(&message_bus), 2, "the rejected request sends nothing");
 }
+
+#[test]
+fn option_chain_fetch_collects_to_end() {
+    for test_case in option_chain_test_cases() {
+        let message_bus = Arc::new(MessageBusStub::with_ordered_responses(test_case.ordered_responses.clone()));
+        let client = Client::stubbed(message_bus.clone(), server_versions::SEC_DEF_OPT_PARAMS_REQ);
+
+        // Owned strings, which `impl Into<Symbol>` / `impl Into<Exchange>` take.
+        let mut builder = client.option_chain(test_case.symbol.to_string(), test_case.security_type.clone(), test_case.contract_id);
+        if let Some(exchange) = test_case.exchange {
+            builder = builder.exchange(exchange.to_string());
+        }
+        let chains = builder.fetch().unwrap_or_else(|e| panic!("Test '{}' failed: {e}", test_case.name));
+
+        assert_eq!(chains.len(), test_case.expected_count, "Test '{}' count mismatch", test_case.name);
+        assert_request(
+            &message_bus,
+            0,
+            &option_chain_request()
+                .request_id(TEST_REQ_ID_FIRST)
+                .symbol(test_case.symbol)
+                .exchange(test_case.exchange)
+                .security_type(test_case.security_type.clone())
+                .contract_id(test_case.contract_id),
+        );
+    }
+}
+
+#[test]
+fn option_chain_fetch_times_out_without_end_marker() {
+    // The first chain, then silence: no end marker before the one-shot bound.
+    let chain = option_chain_test_cases().remove(0).ordered_responses.remove(0);
+    let bus = Arc::new(MessageBusStub::with_ordered_responses(vec![chain]).keeping_channels_open());
+    let client = Client::stubbed(bus, server_versions::SEC_DEF_OPT_PARAMS_REQ).with_one_shot_timeout(std::time::Duration::from_millis(20));
+
+    let result = client.option_chain("AAPL", SecurityType::Stock, 265598).fetch();
+    assert!(matches!(result, Err(crate::Error::Timeout)), "{result:?}");
+}
+
+#[test]
+fn option_chain_takes_references_to_newtypes() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus, server_versions::SEC_DEF_OPT_PARAMS_REQ);
+    let contract = Contract::stock("AAPL").build();
+
+    let builder = client
+        .option_chain(&contract.symbol, SecurityType::Stock, 265598)
+        .exchange(&contract.exchange);
+    assert!(builder.subscribe().is_ok());
+}

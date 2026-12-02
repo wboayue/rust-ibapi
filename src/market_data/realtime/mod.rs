@@ -38,7 +38,7 @@ pub use generic_tick::GenericTick;
 mod quote;
 pub use quote::Quote;
 
-pub use super::{TickAttributeBidAsk, TickAttributeLast, TickBidAsk, TickLast, TickMidpoint};
+pub use super::{QuoteSide, TickAttributeBidAsk, TickAttributeLast, TickBidAsk, TickLast, TickMidpoint};
 
 // Feature-specific implementations
 #[cfg(feature = "sync")]

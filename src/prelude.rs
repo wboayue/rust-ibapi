@@ -48,7 +48,7 @@ pub use crate::contracts::{
     BondIdentifier, ButterflyLegs, CollarLegs, ContractMonth, Currency, Cusip, Exchange, ExpirationDate, Expiry, IronCondorLegs, Isin, LegAction,
     OptionRight, Strike, Symbol, TradingSession,
 };
-pub use crate::contracts::{Contract, OptionChainBuilder, SecurityType};
+pub use crate::contracts::{Contract, ContractDetailsBuilder, OptionChainBuilder, SecurityType};
 
 // Market data types - historical
 pub use crate::market_data::historical::{
@@ -77,6 +77,8 @@ pub use crate::contracts::ContractId;
 pub use crate::orders::OrderId;
 
 // Subscription types (canonical home: crate::subscriptions)
+#[cfg(feature = "sync")]
+pub use crate::subscriptions::SubscriptionItemIterExt;
 #[cfg(feature = "async")]
 pub use crate::subscriptions::SubscriptionItemStreamExt;
 pub use crate::subscriptions::{Drained, DroppedFrame, Gap, NoticeEvent, NoticeStream, Subscription, SubscriptionItem};

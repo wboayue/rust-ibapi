@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use futures::stream::Stream;
+use futures::stream::{FusedStream, Stream};
 use futures::task::AtomicWaker;
 use futures::StreamExt;
 use log::{debug, warn};
@@ -221,6 +221,50 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// Get the request ID associated with this subscription
     pub fn request_id(&self) -> Option<i32> {
         self.request.request_id
+    }
+
+    /// Whether the stream has terminated. Set once the stream has yielded its
+    /// last item: TWS's end marker (as `None`), an item or notice that ends the
+    /// request, a terminal error, or `Err(Error::Cancelled)` after
+    /// [`cancel`](Self::cancel); also once the channel closes under it. From
+    /// then on it yields `None` without reading. A snapshot's end tick does not
+    /// set it, since reads go on after it; the end tick is itself the signal
+    /// that a snapshot is complete.
+    ///
+    /// The flag is per clone: each clone reads the stream at its own position
+    /// and starts unterminated.
+    ///
+    /// Tells a stream that has ended from one with more to come, without
+    /// polling it. Also backs the [`FusedStream`] impl, so the subscription works
+    /// in `futures::select!` without `.fuse()`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///     let contract = Contract::stock("AAPL").build();
+    ///     let mut subscription = client.contract_details_stream(&contract).subscribe().await.expect("request failed");
+    ///
+    ///     // Read the first few rows, then decide whether to keep the subscription.
+    ///     for _ in 0..5 {
+    ///         match subscription.next().await {
+    ///             Some(item) => println!("{item:?}"),
+    ///             None => break,
+    ///         }
+    ///     }
+    ///     if subscription.is_terminated() {
+    ///         println!("request complete");
+    ///     } else {
+    ///         println!("more rows to come");
+    ///     }
+    /// }
+    /// ```
+    pub fn is_terminated(&self) -> bool {
+        self.stream_ended.load(Ordering::Relaxed)
     }
 }
 
@@ -593,6 +637,13 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
 }
 
 #[allow(private_bounds)]
+impl<T: StreamDecoder<T> + Send + 'static> FusedStream for Subscription<T> {
+    fn is_terminated(&self) -> bool {
+        Subscription::is_terminated(self)
+    }
+}
+
+#[allow(private_bounds)]
 impl<T: StreamDecoder<T> + Send + 'static> Stream for Subscription<T> {
     type Item = Result<SubscriptionItem<T>, Error>;
 
@@ -639,7 +690,12 @@ impl<T: StreamDecoder<T> + Send + 'static> Stream for Subscription<T> {
         loop {
             let routed = match subscription.poll_next_routed(cx) {
                 Poll::Ready(Some(item)) => item,
-                Poll::Ready(None) => return Poll::Ready(None),
+                Poll::Ready(None) => {
+                    // Closed under us: nothing more can arrive, and `FusedStream`
+                    // must report it.
+                    stream_ended.store(true, Ordering::Relaxed);
+                    return Poll::Ready(None);
+                }
                 Poll::Pending => return Poll::Pending,
             };
 

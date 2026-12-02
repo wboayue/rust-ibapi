@@ -288,3 +288,26 @@ fn wsh_event_data_decode_table() {
         assert_eq!(result.unwrap().data_json, test_case.data_json, "Test '{}' json mismatch", test_case.name);
     }
 }
+
+#[test]
+fn wsh_event_data_by_filter_sends_date_range() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus.clone(), crate::server_versions::WSH_EVENT_DATA_FILTERS_DATE);
+
+    let _subscription = client
+        .wsh_event_data_by_filter(test_data::TEST_FILTER)
+        .starting(time::macros::date!(2024 - 01 - 01))
+        .ending(time::macros::date!(2024 - 03 - 31))
+        .subscribe()
+        .expect("filter request failed");
+
+    assert_request(
+        &message_bus,
+        0,
+        &wsh_event_data_request()
+            .request_id(TEST_REQ_ID_FIRST)
+            .filter(Some(test_data::TEST_FILTER))
+            .start_date(Some(time::macros::date!(2024 - 01 - 01)))
+            .end_date(Some(time::macros::date!(2024 - 03 - 31))),
+    );
+}
