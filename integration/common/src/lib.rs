@@ -12,19 +12,11 @@ pub const AAPL_CON_ID: i32 = 265598;
 pub const TSLA_CON_ID: i32 = 76792991;
 pub const SPY_CON_ID: i32 = 756733;
 
-/// Build a TWS condition timestamp for today at the given hour/minute in
-/// `YYYYMMDD HH:MM:SS US/Eastern` form. TWS rejects timestamps without an
-/// explicit zone (warning code 2174).
-pub fn condition_time_today(hour: u8, minute: u8) -> String {
-    let now = time::OffsetDateTime::now_utc();
-    format!(
-        "{:04}{:02}{:02} {:02}:{:02}:00 US/Eastern",
-        now.year(),
-        now.month() as u8,
-        now.day(),
-        hour,
-        minute
-    )
+/// A time-condition threshold: today's UTC date at `hour:minute` UTC (`19:30` is
+/// 14:30 US/Eastern in winter). The builder sends it as `YYYYMMDD HH:MM:SS UTC`.
+pub fn condition_time_today(hour: u8, minute: u8) -> time::OffsetDateTime {
+    let time = time::Time::from_hms(hour, minute, 0).expect("valid hour and minute");
+    time::OffsetDateTime::now_utc().replace_time(time)
 }
 
 /// Today's date as `YYYYMMDD` in UTC. Suitable for IBKR algo `activeTimeStart`/

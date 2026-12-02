@@ -9,7 +9,7 @@ triggers:
   - adding a FromStr impl for a wire value
 symbols: [parse_required, parse_optional, FromStr, impl_wire_enum, impl_wire_code, Error::Parse, Unknown]
 related: [proto-only-decoding, fixture-builders, modernize-touched-modules]
-precedents: ["#518", "#556", "#558", "#559", "#647", "#774", "#822", "#825", "#829", "#832", "#827", "#855", "#1070", "#1071", "#1180", "#1218", "#1220", "#1222", "#1233", "#1238", "#1245", "#1253", "#1254", "#1258", "#1261", "#1302", "#1303", "#1330", "#1364", "#1375", "#1362", "#1376"]
+precedents: ["#518", "#556", "#558", "#559", "#647", "#774", "#822", "#825", "#829", "#832", "#827", "#855", "#1070", "#1071", "#1180", "#1218", "#1220", "#1222", "#1233", "#1238", "#1245", "#1253", "#1254", "#1258", "#1261", "#1302", "#1303", "#1330", "#1364", "#1375", "#1362", "#1376", "#1453"]
 ---
 
 Before typing a `String` field as an enum, **verify the wire actually carries enumerated
@@ -207,3 +207,9 @@ Shipped-outcome ledger: `docs/migration-3.0.md` §5, §9–§12, §23, §29, §3
   location (`ThirdParty { designated_location }`, like `HedgeShortSale`), so it lost
   `impl_wire_code!` and serializes as the variant. Live probe: a non-institutional account clears
   an order's slot and rejects a leg's with 321/346; a location was never echoed.
+- #1453 — six `config()` string fields (`logging_level`, `encode_api_messages`,
+  `send_instrument_timezone`, `auto_logoff_type`, `auto_logoff_period`, `default_action`) became
+  open enums on the proto comments' vocabularies after a live read found every value within them
+  (`docs/wire-facts/protocol.md`). Open although the read is one-shot, because `update_config`
+  writes the config back: an unmodeled value must return unchanged. `clearing_intent` stayed a
+  `String`: TWS accepted any value and echoed `IB`, so the wire gave no vocabulary to type.

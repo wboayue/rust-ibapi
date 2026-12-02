@@ -1,5 +1,4 @@
-use time::{format_description::FormatItem, macros::format_description, OffsetDateTime};
-use time_tz::OffsetDateTimeExt;
+use time::OffsetDateTime;
 
 use crate::contracts::Contract;
 use crate::Error;
@@ -8,24 +7,6 @@ use crate::ToField;
 use crate::market_data::historical::{BarSize, Duration, WhatToShow};
 
 const DATE_FORMAT: i32 = 2; // 1 for yyyyMMdd HH:mm:ss, 2 for system time format in seconds.
-const END_DATE_FORMAT: &[FormatItem] = format_description!("[year][month][day] [hour]:[minute]:[second]");
-
-impl ToField for OffsetDateTime {
-    fn to_field(&self) -> String {
-        let adjusted = self.to_timezone(time_tz::timezones::db::UTC);
-        let formatted = adjusted.format(END_DATE_FORMAT).unwrap();
-        format!("{formatted} UTC")
-    }
-}
-
-impl ToField for Option<OffsetDateTime> {
-    fn to_field(&self) -> String {
-        match self {
-            Some(date_time) => date_time.to_field(),
-            None => "".into(),
-        }
-    }
-}
 
 pub(crate) fn encode_request_head_timestamp(request_id: i32, contract: &Contract, what_to_show: WhatToShow, use_rth: bool) -> Result<Vec<u8>, Error> {
     use crate::messages::encode_protobuf_message;

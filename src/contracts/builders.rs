@@ -83,7 +83,7 @@ pub struct OptionBuilder<Symbol = Missing, Strike = Missing, Expiry = Missing> {
     expiry: Expiry,
     exchange: Exchange,
     currency: Currency,
-    multiplier: u32,
+    multiplier: f64,
     primary_exchange: Option<Exchange>,
     trading_class: Option<String>,
 }
@@ -98,7 +98,7 @@ impl OptionBuilder<Missing, Missing, Missing> {
             expiry: Missing,
             exchange: "SMART".into(),
             currency: "USD".into(),
-            multiplier: 100,
+            multiplier: 100.0,
             primary_exchange: None,
             trading_class: None,
         }
@@ -113,7 +113,7 @@ impl OptionBuilder<Missing, Missing, Missing> {
             expiry: Missing,
             exchange: "SMART".into(),
             currency: "USD".into(),
-            multiplier: 100,
+            multiplier: 100.0,
             primary_exchange: None,
             trading_class: None,
         }
@@ -186,9 +186,25 @@ impl<S, E> OptionBuilder<Symbol, S, E> {
         self
     }
 
-    /// Override the contract multiplier (defaults to 100).
-    pub fn multiplier(mut self, multiplier: u32) -> Self {
-        self.multiplier = multiplier;
+    /// Override the contract multiplier (defaults to 100). Takes an integer or a decimal;
+    /// it is sent in its shortest decimal form (`0.1` as `"0.1"`, `100` as `"100"`).
+    /// [`build`](OptionBuilder::build) rejects one that isn't positive and finite.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ExpirationDate};
+    ///
+    /// let option = Contract::call("MBT")
+    ///     .strike(100_000.0)
+    ///     .expires(ExpirationDate::new(2026, 12, 24)?)
+    ///     .multiplier(0.1)
+    ///     .build()?;
+    /// assert_eq!(option.multiplier, "0.1");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn multiplier(mut self, multiplier: impl Into<f64>) -> Self {
+        self.multiplier = multiplier.into();
         self
     }
 
@@ -211,12 +227,20 @@ impl OptionBuilder<Symbol, f64, ExpirationDate> {
     ///
     /// # Errors
     ///
-    /// [`ValidationError::InvalidPrice`] unless the strike is positive and finite, or
+    /// [`ValidationError::InvalidPrice`] unless the strike is positive and finite,
     /// [`ValidationError::InvalidDate`] unless the [`expires_on`](OptionBuilder::expires_on)
-    /// date is a real calendar date.
+    /// date is a real calendar date, or [`ValidationError::InvalidField`] unless the
+    /// [`multiplier`](OptionBuilder::multiplier) is positive and finite.
     pub fn build(self) -> Result<Contract, ValidationError> {
         let strike = Strike::new(self.strike)?;
         let expiry = self.expiry.validated()?;
+        if !self.multiplier.is_finite() || self.multiplier <= 0.0 {
+            return Err(ValidationError::InvalidField {
+                field: "Contract::multiplier",
+                value: self.multiplier.to_string(),
+                reason: "must be positive and finite".to_owned(),
+            });
+        }
         Ok(Contract {
             symbol: self.symbol,
             security_type: Some(SecurityType::Option),
@@ -241,7 +265,7 @@ pub struct FuturesBuilder<Symbol = Missing, Month = Missing> {
     contract_month: Month,
     exchange: Exchange,
     currency: Currency,
-    multiplier: Option<u32>,
+    multiplier: Option<f64>,
 }
 
 impl FuturesBuilder<Missing, Missing> {
@@ -323,9 +347,21 @@ impl<M> FuturesBuilder<Symbol, M> {
         self
     }
 
-    /// Set a custom multiplier value for the contract.
-    pub fn multiplier(mut self, value: u32) -> Self {
-        self.multiplier = Some(value);
+    /// Set a custom multiplier value for the contract. Takes an integer or a decimal: CME's
+    /// micro crypto futures (MBT, MET) list `0.1`, sent as `"0.1"`. It must be positive and
+    /// finite: this builder doesn't check, and sends `NaN`, `inf` or a negative as written.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth};
+    ///
+    /// let future = Contract::futures("MBT").multiplier(0.1).expires_in(ContractMonth::new(2026, 12)?).build();
+    /// assert_eq!(future.multiplier, "0.1");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn multiplier(mut self, value: impl Into<f64>) -> Self {
+        self.multiplier = Some(value.into());
         self
     }
 }
@@ -378,7 +414,7 @@ pub struct ContinuousFuturesBuilder<Symbol = Missing> {
     symbol: Symbol,
     exchange: Exchange,
     currency: Currency,
-    multiplier: Option<u32>,
+    multiplier: Option<f64>,
 }
 
 impl ContinuousFuturesBuilder<Missing> {
@@ -409,9 +445,20 @@ impl ContinuousFuturesBuilder<Symbol> {
         self
     }
 
-    /// Set a custom multiplier value for the continuous future.
-    pub fn multiplier(mut self, value: u32) -> Self {
-        self.multiplier = Some(value);
+    /// Set a custom multiplier value for the continuous future. Takes an integer or a
+    /// decimal, sent in its shortest decimal form (`0.1` as `"0.1"`). It must be positive and
+    /// finite: this builder doesn't check, and sends `NaN`, `inf` or a negative as written.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let future = Contract::continuous_futures("MBT").multiplier(0.1).build();
+    /// assert_eq!(future.multiplier, "0.1");
+    /// ```
+    pub fn multiplier(mut self, value: impl Into<f64>) -> Self {
+        self.multiplier = Some(value.into());
         self
     }
 

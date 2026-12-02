@@ -662,8 +662,14 @@ pub struct ContractDetails {
     pub underlying_contract_id: i32,
     /// Descriptive name of the product.
     pub long_name: String,
-    /// Typically the contract month of the underlying for a Future contract.
-    pub contract_month: String,
+    /// The contract month, [`Expiry::Month`] (`YYYYMM`), when TWS sends it (derivatives and
+    /// bonds); `None` for a stock.
+    /// Not always the month of [`real_expiration_date`](Self::real_expiration_date): CL `CLF7`
+    /// sends `202701` and expires `20261221`. Text in another form is kept as
+    /// [`Expiry::Unknown`] rather than failing the response. *Live 2026-12-02, paper Gateway,
+    /// server 226; `docs/wire-facts/contracts.md`.*
+    #[serde(default, deserialize_with = "types::deserialize_optional_expiry")]
+    pub contract_month: Option<Expiry>,
     /// The industry classification of the underlying/product. For example, Financial.
     pub industry: String,
     /// The industry category of the underlying. For example, InvestmentSvc.
@@ -706,8 +712,11 @@ pub struct ContractDetails {
     /// rather than taking the first.
     /// Pass it to `market_rule` for the price increments at a given price.
     pub market_rule_ids: Vec<i32>,
-    /// Real expiration date. Requires TWS 968+ and API v973.04+. Python API specifically requires API v973.06+.
-    pub real_expiration_date: String,
+    /// The real expiration date, [`Expiry::Date`] (`YYYYMMDD`), for a derivative; `None` for a
+    /// stock. Text in another form is kept as [`Expiry::Unknown`] rather than failing the
+    /// response. *Live 2026-12-02, paper Gateway, server 226; `docs/wire-facts/contracts.md`.*
+    #[serde(default, deserialize_with = "types::deserialize_optional_expiry")]
+    pub real_expiration_date: Option<Expiry>,
     /// Last trade time.
     pub last_trade_time: String,
     /// Stock type.

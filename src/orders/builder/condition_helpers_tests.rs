@@ -11,7 +11,7 @@ fn price_helper() {
 
 #[test]
 fn time_helper() {
-    let condition = time().greater_than("20251230 14:30:00 UTC").build();
+    let condition = time().greater_than(time::macros::datetime!(2025-12-30 14:30 UTC)).build();
     assert_eq!(condition.time, "20251230 14:30:00 UTC");
     assert!(condition.is_more);
 }

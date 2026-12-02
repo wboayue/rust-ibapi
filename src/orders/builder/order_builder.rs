@@ -15,7 +15,7 @@ use crate::orders::{
 };
 use crate::orders::{OrderId, OrderType};
 use crate::ToField;
-use time::OffsetDateTime;
+use time::{Date, OffsetDateTime};
 
 #[cfg(test)]
 #[path = "order_builder_tests.rs"]
@@ -825,10 +825,50 @@ impl<T, S, O> OrderBuilder<T, S, O> {
         self
     }
 
-    /// Good till specific date. Format and accepted zones: [`Order::good_till_date`](crate::orders::Order::good_till_date).
-    pub fn good_till_date(mut self, date: impl Into<String>) -> Self {
+    /// Good till a date and time: sets [`TimeInForce::GoodTillDate`] and the expiry. Sent in
+    /// UTC as `yyyymmdd hh:mm:ss UTC`, whatever the offset, with sub-seconds dropped; TWS
+    /// accepts that form and echoes the same instant as zoned text (see
+    /// [`Order::good_till_date`](crate::orders::Order::good_till_date)). For a date with no
+    /// time, use [`good_till_day`](Self::good_till_day).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    /// use time::macros::datetime;
+    ///
+    /// let order = Order::builder()
+    ///     .buy(100)
+    ///     .limit(50.0)
+    ///     .good_till_date(datetime!(2026-12-03 14:00 -5))
+    ///     .build()?;
+    /// assert_eq!(order.good_till_date, "20261203 19:00:00 UTC");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn good_till_date(mut self, date_time: OffsetDateTime) -> Self {
         self.fields.time_in_force = TimeInForce::GoodTillDate;
-        self.fields.good_till_date = Some(date.into());
+        self.fields.good_till_date = Some(date_time.to_field());
+        self
+    }
+
+    /// Good till a day: sets [`TimeInForce::GoodTillDate`] with the bare date, sent as
+    /// `yyyymmdd`. TWS accepts a date alone for GTD only and echoes it unchanged
+    /// (live: 2026-12-02, paper; see [`Order::good_till_date`](crate::orders::Order::good_till_date)).
+    /// TWS chooses the day's end and its zone; not probed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    /// use time::macros::date;
+    ///
+    /// let order = Order::builder().buy(100).limit(50.0).good_till_day(date!(2026 - 12 - 03)).build()?;
+    /// assert_eq!(order.good_till_date, "20261203");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn good_till_day(mut self, date: Date) -> Self {
+        self.fields.time_in_force = TimeInForce::GoodTillDate;
+        self.fields.good_till_date = Some(date.to_field());
         self
     }
 
@@ -1390,9 +1430,26 @@ impl<T, S, O> OrderBuilder<T, S, O> {
         self
     }
 
-    /// Set good after time. Format and accepted zones: [`Order::good_after_time`](crate::orders::Order::good_after_time).
-    pub fn good_after_time(mut self, time: impl Into<String>) -> Self {
-        self.fields.good_after_time = Some(time.into());
+    /// Set the time after which the order is active. Sent in UTC as `yyyymmdd hh:mm:ss UTC`,
+    /// whatever the offset, with sub-seconds dropped; TWS accepts that form and echoes the same
+    /// instant as zoned text (see [`Order::good_after_time`](crate::orders::Order::good_after_time)).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    /// use time::macros::datetime;
+    ///
+    /// let order = Order::builder()
+    ///     .buy(100)
+    ///     .limit(50.0)
+    ///     .good_after_time(datetime!(2026-12-03 09:45 -5))
+    ///     .build()?;
+    /// assert_eq!(order.good_after_time, "20261203 14:45:00 UTC");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn good_after_time(mut self, time: OffsetDateTime) -> Self {
+        self.fields.good_after_time = Some(time.to_field());
         self
     }
 
@@ -1849,7 +1906,7 @@ impl<T> OrderBuilder<T, Action, OrderType> {
         // Validate time in force specific requirements
         if self.fields.time_in_force == TimeInForce::GoodTillDate && self.fields.good_till_date.is_none() {
             return Err(crate::Error::InvalidArgument(
-                "TimeInForce::GoodTillDate needs a date: use .good_till_date(date)".into(),
+                "TimeInForce::GoodTillDate needs a date: use .good_till_date(date_time) or .good_till_day(date)".into(),
             ));
         }
 
