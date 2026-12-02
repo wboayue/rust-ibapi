@@ -276,8 +276,8 @@ async fn open_orders() {
 
     let order_data = subscription.next().await;
     assert!(
-        matches!(order_data, Some(Ok(SubscriptionItem::Data(Orders::OrderData(_))))),
-        "Expected Orders::OrderData, got {:?}",
+        matches!(order_data, Some(Ok(SubscriptionItem::Data(Orders::OpenOrder(_))))),
+        "Expected Orders::OpenOrder, got {:?}",
         order_data
     );
 
@@ -307,7 +307,7 @@ async fn auto_open_orders() {
 
     assert_request(&message_bus, 0, &auto_open_orders_request().auto_bind(true));
     match subscription.next().await {
-        Some(Ok(SubscriptionItem::Data(Orders::OrderData(order)))) => assert_eq!(order.order.order_id, 7),
+        Some(Ok(SubscriptionItem::Data(Orders::OpenOrder(order)))) => assert_eq!(order.order.order_id, 7),
         other => panic!("expected the bound order, got {other:?}"),
     }
 }

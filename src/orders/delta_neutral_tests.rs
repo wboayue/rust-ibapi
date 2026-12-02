@@ -57,7 +57,7 @@ fn new_sets_only_the_order_type() {
         DeltaNeutralHedge {
             order_type: OrderType::Relative,
             aux_price: None,
-            con_id: 0,
+            contract_id: 0,
             settling_firm: String::new(),
             clearing_account: String::new(),
             clearing_intent: String::new(),
@@ -71,7 +71,7 @@ fn new_sets_only_the_order_type() {
 fn delta_neutral_hedge_serde_round_trips() {
     let hedge = DeltaNeutralHedge {
         aux_price: Some(0.5),
-        con_id: 265598,
+        contract_id: 265598,
         open_close: Some(OrderOpenClose::Open),
         short_sale: third_party("XYZ"),
         ..DeltaNeutralHedge::new(OrderType::Relative)

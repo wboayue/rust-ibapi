@@ -146,7 +146,7 @@ fn decode_delta_neutral_hedge(proto: &proto::Order) -> Result<Option<DeltaNeutra
     Ok(Some(DeltaNeutralHedge {
         order_type,
         aux_price: optional_f64(proto.delta_neutral_aux_price),
-        con_id: proto.delta_neutral_con_id.unwrap_or_default(),
+        contract_id: proto.delta_neutral_con_id.unwrap_or_default(),
         settling_firm: s(&proto.delta_neutral_settling_firm),
         clearing_account: s(&proto.delta_neutral_clearing_account),
         clearing_intent: s(&proto.delta_neutral_clearing_intent),
@@ -336,7 +336,7 @@ pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     order.auto_cancel_date = s(&proto.auto_cancel_date);
     // Absent means unset upstream (Order.cs ctor sets decimal.MaxValue).
     order.filled_quantity = parse_decimal_or_zero(proto.filled_quantity.as_deref())?;
-    order.ref_futures_con_id = proto.ref_futures_con_id;
+    order.ref_futures_contract_id = proto.ref_futures_con_id;
     order.auto_cancel_parent = proto.auto_cancel_parent.unwrap_or_default();
     order.shareholder = s(&proto.shareholder);
     order.imbalance_only = proto.imbalance_only.unwrap_or_default();
@@ -494,7 +494,7 @@ pub(crate) fn decode_execution(proto: &proto::Execution) -> Result<Execution, Er
         client_id: proto.client_id.unwrap_or_default(),
         execution_id: s(&proto.exec_id),
         time: s(&proto.time),
-        account_number: s(&proto.acct_number),
+        account: s(&proto.acct_number),
         exchange: s(&proto.exchange),
         side: parse_required::<ExecutionSide>(proto.side.as_deref(), "side")?,
         // Absent means 0 upstream (Execution.cs ctor sets Shares/CumQty to 0).
@@ -504,7 +504,7 @@ pub(crate) fn decode_execution(proto: &proto::Execution) -> Result<Execution, Er
         is_liquidation: proto.is_liquidation.unwrap_or_default(),
         cumulative_quantity: parse_decimal_or_zero(proto.cum_qty.as_deref())?,
         average_price: proto.avg_price.unwrap_or_default(),
-        order_reference: s(&proto.order_ref),
+        order_ref: s(&proto.order_ref),
         ev_rule: s(&proto.ev_rule),
         ev_multiplier: optional_f64(proto.ev_multiplier),
         model_code: s(&proto.model_code),

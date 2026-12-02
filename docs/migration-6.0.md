@@ -1990,7 +1990,7 @@ price only under a hedge order type. 5.x could send fields that TWS ignored.
 | 5.x `Order` field | 6.0 |
 |---|---|
 | `delta_neutral_order_type: Option<OrderType>` | `delta_neutral: Option<DeltaNeutralHedge>`; `None` for no hedge |
-| `delta_neutral_aux_price`, `delta_neutral_con_id`, `delta_neutral_settling_firm`, `delta_neutral_clearing_account`, `delta_neutral_clearing_intent` | `aux_price`, `con_id`, `settling_firm`, `clearing_account`, `clearing_intent` on `DeltaNeutralHedge`, same types |
+| `delta_neutral_aux_price`, `delta_neutral_con_id`, `delta_neutral_settling_firm`, `delta_neutral_clearing_account`, `delta_neutral_clearing_intent` | `aux_price`, `contract_id`, `settling_firm`, `clearing_account`, `clearing_intent` on `DeltaNeutralHedge`, same types |
 | `delta_neutral_open_close: String` | `open_close: Option<OrderOpenClose>` on `DeltaNeutralHedge` (§61) |
 | `delta_neutral_short_sale: bool`, `delta_neutral_short_sale_slot: ShortSaleSlot`, `delta_neutral_designated_location: String` | `short_sale: HedgeShortSale` on `DeltaNeutralHedge` |
 
@@ -2014,7 +2014,7 @@ if let Some(t) = &order.delta_neutral_order_type { /* hedged */ }
 
 // 6.0
 order.delta_neutral = Some(DeltaNeutralHedge {
-    con_id: 265598,
+    contract_id: 265598,
     short_sale: HedgeShortSale::ThirdParty { designated_location: "XYZ".into() },
     ..DeltaNeutralHedge::new(OrderType::Market)
 });
@@ -2191,7 +2191,7 @@ It has the same `contract`, `order` and `order_state` fields. `Orders`, which `o
 // 5.x
 let id = data.order_id;          // -1 on a completed record
 for row in client.completed_orders(ApiOnly::No)?.iter_data() {
-    if let Orders::OrderData(data) = row? {
+    if let Orders::OpenOrder(data) = row? {
         println!("{} {}", data.order.perm_id, data.order_state.status);
     }
 }
@@ -2738,3 +2738,67 @@ client.place_order(order_id, &contract, &order)?;
 let order = client.order(&contract).buy(100).limit(50.0).oca_group("MyOCA", OcaType::ReduceWithoutBlock).build_order()?;
 client.place_order(order_id, &contract, &order)?;
 ```
+
+### 84. `Order::ref_futures_con_id` is `ref_futures_contract_id`
+
+Every other contract id in the crate is spelled `contract_id`, including the hedge's
+`DeltaNeutralHedge::contract_id` (§62). `Order::ref_futures_con_id` is renamed to match; its type
+(`Option<i32>`) and meaning are unchanged.
+
+```rust,ignore
+// 5.x
+order.ref_futures_con_id = Some(495512563);
+
+// 6.0
+order.ref_futures_contract_id = Some(495512563);
+```
+
+`Order` derives `Serialize` / `Deserialize`, so the serde key changes from `ref_futures_con_id` to
+`ref_futures_contract_id`. The compiler doesn't catch this: `Order` JSON written with the old key
+still deserializes, but serde ignores the unknown `ref_futures_con_id` key and reads the missing
+`Option` as `None`, so the value is silently dropped. Rename the key in stored JSON.
+
+### 85. `Orders::OrderData` is `Orders::OpenOrder`
+
+The open-order variant of `Orders` (from `open_orders`, `all_open_orders` and `auto_open_orders`)
+is renamed to match `PlaceOrder::OpenOrder` and `OrderUpdate::OpenOrder`. It still carries an
+`OrderData`.
+
+```rust,ignore
+use ibapi::orders::Orders;
+
+// 5.x
+if let Orders::OrderData(data) = row { /* data.order, data.contract */ }
+
+// 6.0
+if let Orders::OpenOrder(data) = row { /* data.order, data.contract */ }
+```
+
+`Orders` has no serde derive; the `utoipa` schema names the variant `OpenOrder`.
+
+### 86. `Execution` and `ExecutionFilter` account and order-ref fields are renamed
+
+Fields now use the names the rest of the crate uses for the same values (`Order::account`,
+`Order::order_ref`):
+
+| 5.x | 6.0 |
+|---|---|
+| `Execution::account_number` | `Execution::account` |
+| `Execution::order_reference` | `Execution::order_ref` |
+| `ExecutionFilter::account_code` | `ExecutionFilter::account` |
+
+Types and meaning are unchanged.
+
+```rust,ignore
+// 5.x
+let filter = ExecutionFilter { account_code: "DU1234567".into(), ..Default::default() };
+println!("{} {}", execution.account_number, execution.order_reference);
+
+// 6.0
+let filter = ExecutionFilter { account: "DU1234567".into(), ..Default::default() };
+println!("{} {}", execution.account, execution.order_ref);
+```
+
+Neither type derives `Serialize` / `Deserialize`, so no serde keys move; a caller that serializes
+them through its own mirror type keeps its own keys. The `utoipa` schema field names change to
+`account` and `order_ref`.

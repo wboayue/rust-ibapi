@@ -3860,7 +3860,7 @@ async fn wait_for_fill_lookup_ends_do_not_end_next_requests() {
     let mut orders = client.open_orders().await.unwrap();
     let first = tokio::time::timeout(Duration::from_secs(1), orders.next()).await.expect("no reply");
     assert!(
-        matches!(&first, Some(Ok(SubscriptionItem::Data(Orders::OrderData(d)))) if d.order.order_id == 7),
+        matches!(&first, Some(Ok(SubscriptionItem::Data(Orders::OpenOrder(d)))) if d.order.order_id == 7),
         "{first:?}"
     );
     drop(tws.await.unwrap());

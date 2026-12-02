@@ -22,7 +22,7 @@ fn order_row(client_id: i32, order_id: i32, kind: OrderStatusKind, filled: f64) 
     data.order.total_quantity = 100.0 - filled;
     data.order.filled_quantity = filled;
     data.order_state.status = kind;
-    Orders::OrderData(data)
+    Orders::OpenOrder(data)
 }
 
 fn status_row(order_id: i32, kind: OrderStatusKind) -> Orders {
@@ -104,7 +104,7 @@ fn working_carries_the_last_order_and_status() {
 
 /// The completed-orders counterpart of [`order_row`], with the same fields.
 fn completed_row(client_id: i32, order_id: i32, kind: OrderStatusKind, filled: f64) -> CompletedOrder {
-    let Orders::OrderData(data) = order_row(client_id, order_id, kind, filled) else {
+    let Orders::OpenOrder(data) = order_row(client_id, order_id, kind, filled) else {
         unreachable!()
     };
     CompletedOrder {

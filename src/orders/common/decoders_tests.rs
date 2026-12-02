@@ -66,12 +66,12 @@ fn decode_open_order_id_prefers_order_then_top_level() {
 /// TWS leaves `refFuturesConId` out of a stock order's frame (live, server 226); absent
 /// must not read as con id 0.
 #[test]
-fn decode_open_order_ref_futures_con_id_by_presence() {
+fn decode_open_order_ref_futures_contract_id_by_presence() {
     for (label, sent, expected) in [("sent", Some(495512563), Some(495512563)), ("absent", None, None)] {
         let mut proto_msg = crate::testdata::builders::orders::open_order().to_proto();
         proto_msg.order.as_mut().unwrap().ref_futures_con_id = sent;
         let result = decode_open_order_proto(proto_msg).unwrap();
-        assert_eq!(result.order.ref_futures_con_id, expected, "{label}");
+        assert_eq!(result.order.ref_futures_contract_id, expected, "{label}");
     }
 }
 
@@ -1090,7 +1090,7 @@ fn decode_order_delta_neutral_hedge_round_trips() {
         order.delta_neutral,
         Some(DeltaNeutralHedge {
             aux_price: Some(0.5),
-            con_id: 265598,
+            contract_id: 265598,
             settling_firm: "FIRM".into(),
             clearing_account: "ACCT".into(),
             clearing_intent: "Away".into(),

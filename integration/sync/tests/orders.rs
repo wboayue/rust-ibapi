@@ -145,7 +145,7 @@ fn open_orders_include_order_with_live_subscription() {
             .unwrap_or_else(|e| panic!("{name} did not end: {e}"));
         let found = rows
             .iter()
-            .any(|row| matches!(row, Orders::OrderData(data) if data.order.order_id == order_id && data.order.client_id == client.client_id()));
+            .any(|row| matches!(row, Orders::OpenOrder(data) if data.order.order_id == order_id && data.order.client_id == client.client_id()));
         assert!(found, "{name} is missing order {order_id}: {rows:?}");
     }
 

@@ -473,9 +473,9 @@ pub struct Order {
     pub auto_cancel_date: String,
     /// Specifies the initial order quantity to be filled.
     pub filled_quantity: f64,
-    /// Identifies the reference future conId. `None` when TWS sends none, as it does for a
+    /// Contract id of the reference future. `None` when TWS sends none, as it does for a
     /// stock order.
-    pub ref_futures_con_id: Option<i32>,
+    pub ref_futures_contract_id: Option<i32>,
     /// Cancels the parent order if child order was cancelled.
     pub auto_cancel_parent: bool,
     /// Identifies the Shareholder.
@@ -696,7 +696,7 @@ impl Default for Order {
             dont_use_auto_price_for_hedge: false,
             auto_cancel_date: "".to_owned(),
             filled_quantity: 0.0,
-            ref_futures_con_id: None,
+            ref_futures_contract_id: None,
             auto_cancel_parent: false,
             shareholder: "".to_owned(),
             imbalance_only: false,
@@ -1705,7 +1705,7 @@ pub struct Execution {
     /// (`20261110 20:17:28 US/Central`), or `yyyymmdd-HH:MM:SSZ` under UTC format.
     pub time: String,
     /// The account to which the order was allocated.
-    pub account_number: String,
+    pub account: String,
     /// The exchange where the execution took place.
     pub exchange: String,
     /// Specifies if the transaction was buy or sale: [`ExecutionSide::Bought`]
@@ -1726,7 +1726,7 @@ pub struct Execution {
     /// Used in regular trades, combo trades and legs of the combo. Does not include commissions.
     pub average_price: f64,
     /// The OrderRef is a user-customizable string that can be set from the API or TWS and will be associated with an order for its lifetime.
-    pub order_reference: String,
+    pub order_ref: String,
     /// The Economic Value Rule name and the respective optional argument.
     /// The two values should be separated by a colon. For example, aussieBond:YearsToExpiration=3. When the optional argument is not present, the first value will be followed by a colon.
     pub ev_rule: String,
@@ -1974,7 +1974,7 @@ pub enum CancelOrder {
 #[allow(clippy::large_enum_variant)]
 pub enum Orders {
     /// An open order.
-    OrderData(OrderData),
+    OpenOrder(OrderData),
     /// Order status update.
     OrderStatus(OrderStatus),
 }
@@ -2129,7 +2129,7 @@ pub struct ExecutionFilter {
     /// The API client which placed the order.
     pub client_id: Option<i32>,
     /// The account to which the order was allocated to
-    pub account_code: String,
+    pub account: String,
     /// Return only executions reported after this instant, e.g.
     /// `Some(datetime!(2026-11-15 15:52 UTC))`. `None` sends no time filter.
     ///
