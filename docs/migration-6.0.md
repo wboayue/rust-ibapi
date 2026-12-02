@@ -3435,6 +3435,8 @@ values such as `Sec5`. It now takes `(contract, period: Duration, trading_hours)
 `head_timestamp`.
 
 ```rust,ignore
+use ibapi::market_data::historical::ToDuration; // for 1.weeks(), 3.days()
+
 // 5.x
 client.histogram_data(&contract, TradingHours::Regular, BarSize::Week)?;
 

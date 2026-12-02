@@ -44,7 +44,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     for (symbol, contract, period, trading_hours, description) in test_cases {
         println!("\n{symbol} Histogram ({description}):");
-        println!("Period: {period}, Trading hours: {trading_hours:?}");
 
         match client.histogram_data(&contract, period, trading_hours).await {
             Ok(histogram) => {

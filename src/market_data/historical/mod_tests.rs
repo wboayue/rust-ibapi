@@ -487,6 +487,7 @@ fn duration_histogram_period_spells_the_unit_out() {
         (Duration::weeks(2), "2 weeks"),
         (Duration::WEEK, "1 week"),
         (Duration::months(3), "3 months"),
+        (Duration::MONTH, "1 month"),
         (Duration::years(2), "2 years"),
         (Duration::YEAR, "1 year"),
     ];

@@ -392,23 +392,27 @@ server 226. TRADES, no end date, one request at a time with 15 s gaps, client
 
 ### Histogram periods spell the unit out
 
-*Live 2026-12-02 17:18-17:40 ET (US after-hours), paper IB Gateway, server 226; AAPL,
-regular hours; #1451.*
+*Live 2026-12-02 17:18-17:40 ET (US after-hours), paper IB Gateway, server 226; AAPL with
+`useRTH` on, except where noted; #1451.*
 
 `reqHistogramData`'s `timePeriod`, sent raw:
 
-- Accepted: `"<count> <unit>"` with the unit as a lowercase word, singular or plural, or
-  abbreviated: `seconds`, `sec`, `secs`, `min`, `mins`, `minutes`, `hour(s)`, `day(s)`,
-  `week(s)`, `month(s)`, `year(s)`. `"1 days"`, `"2 day"` and `"3days"` (no space) were accepted too.
+- Accepted: `"<count> <unit>"` with the unit a lowercase word, singular or plural
+  (`second(s)`, `minute(s)`, `hour(s)`, `day(s)`, `week(s)`, `month(s)`, `year(s)`), or one of
+  the abbreviations `sec`, `secs`, `min`, `mins`. `"1 days"`, `"2 day"` and `"3days"` (no
+  space) were accepted too.
 - Rejected with 321 "Invalid time period": the bar request's one-letter units (`"3 D"`, `"1 W"`,
   `"1 M"`, `"1 Y"`), uppercase (`"3 DAYS"`), a zero, negative or fractional count (`"0 days"`,
   `"-1 days"`, `"1.5 days"`), and unknown units (`"1 fortnight"`).
-- Second counts stand in for longer units: `"3600 seconds"` and `"1 hour"` both returned 200
-  entries, `"86400 seconds"` and `"1 week"` 1106.
+- A count of seconds is not the same span in another unit. `"86400 seconds"` returned 1106
+  entries, as `"1 week"` did, where `"1 day"` returned 284. `"3600 seconds"`, `"7200 seconds"`,
+  `"1 hour"` and `"2 hours"` all returned 200; with no session in the last hour or two, what
+  TWS anchors those to was not established.
 - Answer times grow with the period: `"1 day"` 0.3 s, `"2 weeks"` 3.8 s, `"1 month"` 8.8 s,
   `"13 weeks"` 43 s, `"2 years"` 166 s (19163 entries). `"1 year"` was cut off at 60 s; it took
   95 s in the run below.
-- **Not probed:** RTH; non-stock contracts; extended hours.
+- Through `histogram_data` on the branch: `2.weeks()` with `useRTH` off returned 1920 entries.
+- **Not probed:** during market hours; non-stock contracts; why second counts map as they do.
 
 ### Historical bar and histogram answer times
 

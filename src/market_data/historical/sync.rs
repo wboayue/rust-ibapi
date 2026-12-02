@@ -202,8 +202,9 @@ impl Client {
     /// # Arguments
     /// * `contract`      - [Contract] to retrieve [Histogram Entries](HistogramEntry) for.
     /// * `period`        - How far back the histogram reaches, ending now: any [`Duration`],
-    ///   such as `3.days()`, `2.weeks()` or `Duration::seconds(3600)`. TWS answered seconds through
-    ///   years (live: 2026-12-02, paper); "1 year" took 95 s, "2 years" 166 s.
+    ///   such as `3.days()`, `2.weeks()` or `Duration::MONTH`. TWS answered seconds through
+    ///   years (live: 2026-12-02, paper, after hours: "1 year" took 95 s, "2 years" 166 s). A
+    ///   count of seconds is not the same span as the matching days or weeks (`docs/wire-facts/market-data.md#histogram-periods-spell-the-unit-out`).
     /// * `trading_hours` - Regular trading hours only, or include extended hours.
     ///
     /// # Errors

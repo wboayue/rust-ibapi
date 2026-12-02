@@ -453,7 +453,10 @@ impl Duration {
             'D' => "day",
             'W' => "week",
             'M' => "month",
-            _ => "year",
+            'Y' => "year",
+            // Only a deserialized `Duration` can hold another unit; send it as is,
+            // and TWS answers 321.
+            _ => return self.to_string(),
         };
         let plural = if self.value == 1 { "" } else { "s" };
         format!("{} {unit}{plural}", self.value)

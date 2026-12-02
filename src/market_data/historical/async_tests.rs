@@ -1535,7 +1535,7 @@ async fn non_positive_duration_rejected_before_sending() {
 /// A zero or negative period is refused before sending: TWS answers it with 321.
 #[tokio::test]
 async fn histogram_data_rejects_a_non_positive_period() {
-    for period in [Duration::days(0), Duration::weeks(-1)] {
+    for (label, period) in [("zero days", Duration::days(0)), ("negative weeks", Duration::weeks(-1))] {
         let message_bus = Arc::new(MessageBusStub::default());
         let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
 
@@ -1546,8 +1546,8 @@ async fn histogram_data_rejects_a_non_positive_period() {
                 result,
                 Err(Error::Validation(crate::builder::ValidationError::InvalidField { field: "Duration", .. }))
             ),
-            "{period}: got {result:?}"
+            "{label}: got {result:?}"
         );
-        assert_eq!(request_message_count(&message_bus), 0, "{period}: nothing sent");
+        assert_eq!(request_message_count(&message_bus), 0, "{label}: nothing sent");
     }
 }
