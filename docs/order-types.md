@@ -950,12 +950,12 @@ use ibapi::orders::OcaType;
 let order1 = client.order(&contract1)
     .buy(100)
     .limit(50.00)
-    .build_order()?;
+    .build()?;
 
 let order2 = client.order(&contract2)
     .buy(100)
     .limit(45.00)
-    .build_order()?;
+    .build()?;
 
 // Puts every order in "MyOCA" with the given type, overwriting any group already set.
 let order_ids = client.submit_oca_orders("MyOCA", OcaType::CancelWithBlock, vec![
@@ -978,11 +978,11 @@ false on every order but the last, and TWS holds the chain until the last one re
 ```rust
 let (parent_id, first_id, last_id) = (client.next_order_id(), client.next_order_id(), client.next_order_id());
 
-let mut entry = client.order(&contract).buy(100).limit(150.0).build_order()?;
+let mut entry = client.order(&contract).buy(100).limit(150.0).build()?;
 entry.transmit = false;
-let mut first_exit = client.order(&contract).sell(50).limit(160.0).parent(parent_id).build_order()?;
+let mut first_exit = client.order(&contract).sell(50).limit(160.0).parent(parent_id).build()?;
 first_exit.transmit = false;
-let last_exit = client.order(&contract).sell(50).limit(170.0).parent(parent_id).build_order()?;
+let last_exit = client.order(&contract).sell(50).limit(170.0).parent(parent_id).build()?;
 
 client.submit_orders([
     (parent_id, &contract, &entry),
@@ -1552,7 +1552,7 @@ match result {
 }
 ```
 
-`build()`, `submit()`, `analyze()` and `build_order()` return a bad value as `Error::Validation(ValidationError)`, as do `place_order`, `submit_order`, `cancel_order_with` and `global_cancel_with` for an `ext_operator` TWS would reject (`ValidationError::InvalidField`). A required input the type can't track is `Error::InvalidArgument`: `.order_type(..)` with a type whose price no earlier setter wrote (`.order_type(OrderType::Limit)` with no limit price), `pegged_to_benchmark` without `reference_contract`, or `time_in_force(TimeInForce::GoodTillDate)` without a date.
+`build()`, `submit()` and `analyze()` return a bad value as `Error::Validation(ValidationError)`, as do `place_order`, `submit_order`, `cancel_order_with` and `global_cancel_with` for an `ext_operator` TWS would reject (`ValidationError::InvalidField`). A required input the type can't track is `Error::InvalidArgument`: `.order_type(..)` with a type whose price no earlier setter wrote (`.order_type(OrderType::Limit)` with no limit price), `pegged_to_benchmark` without `reference_contract`, or `time_in_force(TimeInForce::GoodTillDate)` without a date.
 
 ## Custom Order Construction
 

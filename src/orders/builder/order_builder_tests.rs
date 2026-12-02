@@ -286,7 +286,7 @@ fn time_in_force_variants_encode_to_wire() {
     for (tif, wire) in cases {
         let mut builder = OrderBuilder::new(&client, &contract).buy(100).limit(50.0).time_in_force(tif.clone());
         if tif == TimeInForce::GoodTillDate {
-            builder = builder.good_till_time("20240630 23:59:59");
+            builder = builder.good_till_date("20240630 23:59:59");
         }
         let order = builder.build().unwrap();
         assert_eq!(order.tif, tif, "tif for {wire}");
@@ -349,33 +349,6 @@ fn unknown_time_in_force_reaches_the_wire_unchanged() {
         .build()
         .unwrap();
     assert_eq!(encode_order(&order).tif.as_deref(), Some("GTZ"));
-}
-
-// good_till_date and good_till_time write the same field; the last call wins.
-#[test]
-fn good_till_date_last_write_wins() {
-    let client = MockClient;
-    let contract = create_test_contract();
-
-    let order = OrderBuilder::new(&client, &contract)
-        .buy(100)
-        .limit(50.0)
-        .good_till_date("20240630 23:59:59")
-        .good_till_time("20240701 23:59:59")
-        .build()
-        .unwrap();
-    assert_eq!(order.tif, TimeInForce::GoodTillDate);
-    assert_eq!(order.good_till_date, "20240701 23:59:59");
-
-    let order = OrderBuilder::new(&client, &contract)
-        .buy(100)
-        .limit(50.0)
-        .good_till_time("20240701 23:59:59")
-        .good_till_date("20240630 23:59:59")
-        .build()
-        .unwrap();
-    assert_eq!(order.tif, TimeInForce::GoodTillDate);
-    assert_eq!(order.good_till_date, "20240630 23:59:59");
 }
 
 #[test]

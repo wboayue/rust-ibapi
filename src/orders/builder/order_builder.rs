@@ -217,7 +217,7 @@ pub struct Detached;
 
 impl<'a, C> OrderBuilder<ClientBound<'a, C>> {
     /// Creates a builder that submits to `client` for `contract`.
-    pub fn new(client: &'a C, contract: &'a Contract) -> Self {
+    pub(crate) fn new(client: &'a C, contract: &'a Contract) -> Self {
         Self::with_target(ClientBound { client, contract })
     }
 }
@@ -259,21 +259,21 @@ impl<'a, C> OrderBuilder<ClientBound<'a, C>, Action> {
     /// A bracket needs the side first:
     ///
     /// ```compile_fail,E0599
-    /// use ibapi::contracts::Contract;
-    /// use ibapi::orders::OrderBuilder;
+    /// use ibapi::orders::{ClientBound, OrderBuilder};
     ///
-    /// let contract = Contract::stock("AAPL").build();
-    /// let bracket = OrderBuilder::new(&(), &contract).bracket();
+    /// fn bracket<C>(builder: OrderBuilder<ClientBound<'_, C>>) {
+    ///     let _ = builder.bracket();
+    /// }
     /// ```
     ///
     /// Nor after an order type, which the entry setter would otherwise silently replace:
     ///
     /// ```compile_fail,E0599
-    /// use ibapi::contracts::Contract;
-    /// use ibapi::orders::OrderBuilder;
+    /// use ibapi::orders::{ClientBound, OrderBuilder};
     ///
-    /// let contract = Contract::stock("AAPL").build();
-    /// let bracket = OrderBuilder::new(&(), &contract).buy(100).limit(150.0).bracket();
+    /// fn bracket<C>(builder: OrderBuilder<ClientBound<'_, C>>) {
+    ///     let _ = builder.buy(100).limit(150.0).bracket();
+    /// }
     /// ```
     pub fn bracket(self) -> BracketOrderBuilder<'a, C> {
         BracketOrderBuilder::new(self)
@@ -336,15 +336,6 @@ impl<'a, C> OrderBuilder<ClientBound<'a, C>, Action, OrderType> {
     /// ```
     pub fn preset_profit_taker(self) -> AttachedOrdersBuilder<'a, C> {
         AttachedOrdersBuilder::new(self).preset_profit_taker()
-    }
-
-    /// Build the order and return it without submitting
-    /// Useful for batch operations or custom submission logic
-    ///
-    /// # Errors
-    /// Same as [`build`](OrderBuilder::build).
-    pub fn build_order(self) -> Result<Order, crate::Error> {
-        self.build()
     }
 }
 
@@ -1356,12 +1347,6 @@ impl<T, S, O> OrderBuilder<T, S, O> {
         self
     }
 
-    /// Set good till time (stored in good_till_date field)
-    pub fn good_till_time(mut self, time: impl Into<String>) -> Self {
-        self.fields.good_till_date = Some(time.into());
-        self
-    }
-
     // Pegged order configuration
 
     /// Set the minimum quantity per fill, for IBKRATS orders. TWS may reject it with error 10302
@@ -1796,7 +1781,7 @@ impl<T> OrderBuilder<T, Action, OrderType> {
         // Validate time in force specific requirements
         if self.fields.time_in_force == TimeInForce::GoodTillDate && self.fields.good_till_date.is_none() {
             return Err(crate::Error::InvalidArgument(
-                "TimeInForce::GoodTillDate needs a date: use .good_till_date(date) or .good_till_time(time)".into(),
+                "TimeInForce::GoodTillDate needs a date: use .good_till_date(date)".into(),
             ));
         }
 

@@ -138,6 +138,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- `OrderBuilder::build_order()` (an alias of `build()`) and `OrderBuilder::good_till_time(..)` (wrote the GTD date without setting `TimeInForce::GoodTillDate`; use `good_till_date(..)`) are removed. `OrderBuilder::new` is crate-private: start from `client.order(&contract)` or `Order::builder()`. `orders::builder::Quantity` and `Price`, which no public API took or returned, are crate-private. See `docs/migration-6.0.md` §87 (#1445).
 - `generic_tick::ETF_NAV_BID` (`576`) and `generic_tick::ETF_NAV_FROZEN_LAST` (`578`), deprecated in 5.1.0 because TWS rejects both ids with error 321, have no `GenericTick` constant. See `docs/migration-6.0.md` §77 (#1362).
 - `OrderData::order_id` is removed; read `order.order_id`. The field duplicated it on open orders and was always `-1` on completed orders. When an `OpenOrder` frame's order leaves its id out, `order.order_id` takes the frame's top-level id. Serialized `OrderData` has no `order_id` key. See `docs/migration-6.0.md` §66 (#1263).
 - `ibapi::protocol` is crate-private. Its 53 constants deprecated in 5.1 (at or below the server version 213 connection floor, so a check always passed) are deleted, along with `is_supported` and `include_if_supported`, which nothing called. The three remaining gates (`CANCEL_CONTRACT_DATA`, `CONFIG`, `UPDATE_CONFIG`) are checked by the requests themselves, which return `Error::ServerVersion` from a server too old for them. See `docs/migration-6.0.md` §1 (#990, #1157).

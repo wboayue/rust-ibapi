@@ -189,7 +189,7 @@ impl Client {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await?;
     ///
     ///     let contract = Contract::stock("MSFT").build();
-    ///     let order = client.order(&contract).buy(100).market().build_order()?;
+    ///     let order = client.order(&contract).buy(100).market().build()?;
     ///     let order_id = client.next_order_id();
     ///
     ///     // Submit order without waiting for confirmation
@@ -266,11 +266,11 @@ impl Client {
     ///
     ///     let (parent_id, first_id, last_id) = (client.next_order_id(), client.next_order_id(), client.next_order_id());
     ///
-    ///     let mut entry = client.order(&contract).buy(100).limit(150.0).build_order()?;
+    ///     let mut entry = client.order(&contract).buy(100).limit(150.0).build()?;
     ///     entry.transmit = false;
-    ///     let mut first_exit = client.order(&contract).sell(50).limit(160.0).parent(parent_id).build_order()?;
+    ///     let mut first_exit = client.order(&contract).sell(50).limit(160.0).parent(parent_id).build()?;
     ///     first_exit.transmit = false;
-    ///     let last_exit = client.order(&contract).sell(50).limit(170.0).parent(parent_id).build_order()?;
+    ///     let last_exit = client.order(&contract).sell(50).limit(170.0).parent(parent_id).build()?;
     ///
     ///     client
     ///         .submit_orders([
@@ -339,8 +339,8 @@ impl Client {
     ///     let contract1 = Contract::stock("AAPL").build();
     ///     let contract2 = Contract::stock("MSFT").build();
     ///
-    ///     let order1 = client.order(&contract1).buy(100).limit(50.0).build_order().expect("order build failed");
-    ///     let order2 = client.order(&contract2).buy(100).limit(45.0).build_order().expect("order build failed");
+    ///     let order1 = client.order(&contract1).buy(100).limit(50.0).build().expect("order build failed");
+    ///     let order2 = client.order(&contract2).buy(100).limit(45.0).build().expect("order build failed");
     ///
     ///     let order_ids = client
     ///         .submit_oca_orders("MyOCA", OcaType::CancelWithBlock, vec![(contract1, order1), (contract2, order2)])
@@ -450,7 +450,7 @@ impl Client {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await?;
     ///
     ///     let contract = Contract::stock("MSFT").build();
-    ///     let order = client.order(&contract).buy(100).market().build_order()?;
+    ///     let order = client.order(&contract).buy(100).market().build()?;
     ///     let order_id = client.next_order_id();
     ///
     ///     let mut events = client.place_order(order_id, &contract, &order).await?.filter_data();

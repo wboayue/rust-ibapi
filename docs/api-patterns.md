@@ -214,29 +214,33 @@ Each condition builder uses the type-state pattern to ensure valid configuration
 
 ```rust
 use ibapi::orders::conditions::{PriceCondition, TriggerMethod};
+use ibapi::orders::OrderCondition;
 
-// Builder starts with required fields only
+// Builder starts with required fields only; it has no build() yet
 let builder = PriceCondition::builder(265598, "SMART");
 
-// Threshold and direction set together (type-safe)
-let condition = builder.greater_than(150.0);  // Sets price + direction
-// or
-let condition = builder.less_than(140.0);     // Sets price + direction
+// Threshold and direction set together: greater_than() or less_than()
+let builder = builder.greater_than(150.0);
 
 // Optional configuration
-let condition = condition
-    .trigger_method(TriggerMethod::Last)  // Use last price
-    .conjunction(true);                   // AND with next condition
+let builder = builder.trigger_method(TriggerMethod::Last); // Use last price
 
-// Convert to OrderCondition
-let condition = condition.build();
+// build() returns the PriceCondition
+let condition: PriceCondition = builder.build();
+
+// Or convert the builder straight into an OrderCondition
+let condition: OrderCondition = PriceCondition::builder(265598, "SMART").less_than(140.0).into();
 ```
 
 All condition builders follow this pattern:
 - **Required parameters** in the constructor (contract ID, exchange, etc.)
-- **Threshold and direction** set together via `greater_than()` or `less_than()`
+- **Threshold and direction** set together via `greater_than()` or `less_than()`; `build()`
+  doesn't compile before one of them
 - **Optional parameters** via chainable methods
-- **Type conversion** via `.build()` or automatic `Into<OrderCondition>`
+- **Type conversion** via `.build()` to the concrete condition, or `Into<OrderCondition>`, which
+  `OrderBuilder::condition` / `and_condition` / `or_condition` accept directly. Those three set
+  the flag joining each condition to the next, overriding `.conjunction(..)`; it is for a
+  condition you put in `Order::conditions` yourself
 
 #### Old vs New API Comparison
 
@@ -330,7 +334,7 @@ Create reusable condition components for common trading scenarios:
 
 ```rust
 use ibapi::orders::builder::{price, time, volume, margin};
-use ibapi::orders::conditions::OrderCondition;
+use ibapi::orders::OrderCondition;
 
 // Reusable condition builders
 fn liquidity_check(contract_id: i32, min_volume: i32) -> impl Into<OrderCondition> {

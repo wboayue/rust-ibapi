@@ -334,7 +334,7 @@ fn oca_group_without_a_type_is_rejected_before_sending() {
         .buy(1)
         .limit(1.0)
         .oca_group("G", OcaType::None)
-        .build_order()
+        .build()
         .expect("the builder doesn't check the type");
 
     let rejected = |result: Result<(), Error>, what: &str| {
@@ -1158,13 +1158,13 @@ fn submit_oca_orders_numbers_each_order_and_sets_the_group() {
     let microsoft = Contract::stock("MSFT").build();
 
     // No group on the first; a different one on the second, which the call overwrites.
-    let first = client.order(&apple).buy(100).limit(50.0).build_order().expect("order should build");
+    let first = client.order(&apple).buy(100).limit(50.0).build().expect("order should build");
     let second = client
         .order(&microsoft)
         .buy(100)
         .limit(45.0)
         .oca_group("Other", OcaType::ReduceWithBlock)
-        .build_order()
+        .build()
         .expect("order should build");
 
     let ids = client
@@ -1188,7 +1188,7 @@ fn submit_oca_orders_rejects_an_empty_group() {
     let (client, bus) = create_blocking_test_client();
     client.id_manager().raise_order_id(OrderId::from(9300));
     let contract = Contract::stock("AAPL").build();
-    let order = client.order(&contract).buy(100).limit(50.0).build_order().expect("order should build");
+    let order = client.order(&contract).buy(100).limit(50.0).build().expect("order should build");
 
     let result = client.submit_oca_orders("", OcaType::CancelWithBlock, vec![(contract, order)]);
 
@@ -1211,7 +1211,7 @@ fn submit_oca_orders_rejects_oca_type_none() {
     let (client, bus) = create_blocking_test_client();
     client.id_manager().raise_order_id(OrderId::from(9300));
     let contract = Contract::stock("AAPL").build();
-    let order = client.order(&contract).buy(100).limit(50.0).build_order().expect("order should build");
+    let order = client.order(&contract).buy(100).limit(50.0).build().expect("order should build");
 
     let result = client.submit_oca_orders("TestOCA", OcaType::None, vec![(contract, order)]);
 
@@ -1237,8 +1237,8 @@ fn submit_oca_orders_sends_nothing_when_a_later_order_fails() {
     client.id_manager().raise_order_id(OrderId::from(REQUEST_ID_FLOOR - 1));
     let apple = Contract::stock("AAPL").build();
     let microsoft = Contract::stock("MSFT").build();
-    let first = client.order(&apple).buy(100).limit(50.0).build_order().expect("order should build");
-    let second = client.order(&microsoft).buy(100).limit(45.0).build_order().expect("order should build");
+    let first = client.order(&apple).buy(100).limit(50.0).build().expect("order should build");
+    let second = client.order(&microsoft).buy(100).limit(45.0).build().expect("order should build");
 
     let result = client.submit_oca_orders("TestOCA", OcaType::CancelWithBlock, vec![(apple, first), (microsoft, second)]);
 
@@ -1320,8 +1320,8 @@ fn submit_oca_orders_reports_the_orders_sent_when_a_send_fails() {
     client.id_manager().raise_order_id(OrderId::from(9300));
     let apple = Contract::stock("AAPL").build();
     let microsoft = Contract::stock("MSFT").build();
-    let first = client.order(&apple).buy(100).limit(50.0).build_order().expect("order should build");
-    let second = client.order(&microsoft).buy(100).limit(45.0).build_order().expect("order should build");
+    let first = client.order(&apple).buy(100).limit(50.0).build().expect("order should build");
+    let second = client.order(&microsoft).buy(100).limit(45.0).build().expect("order should build");
 
     let result = client.submit_oca_orders("TestOCA", OcaType::CancelWithBlock, vec![(apple, first), (microsoft, second)]);
 
@@ -1422,7 +1422,7 @@ fn submit_orders_returns_a_refused_first_send_bare() {
 fn submit_order_rejects_order_id_zero() {
     let (client, bus) = create_blocking_test_client();
     let contract = Contract::stock("AAPL").build();
-    let order = client.order(&contract).buy(100).limit(50.0).build_order().expect("order should build");
+    let order = client.order(&contract).buy(100).limit(50.0).build().expect("order should build");
 
     let result = client.submit_order(0, &contract, &order);
 
@@ -1439,7 +1439,7 @@ fn submit_order_returns_a_failed_send_unwrapped() {
     let bus = Arc::new(MessageBusStub::default().with_failing_sends());
     let client = Client::stubbed(bus.clone(), server_versions::SIZE_RULES);
     let contract = Contract::stock("AAPL").build();
-    let order = client.order(&contract).buy(100).limit(50.0).build_order().expect("order should build");
+    let order = client.order(&contract).buy(100).limit(50.0).build().expect("order should build");
 
     let result = client.submit_order(9400, &contract, &order);
 
@@ -1447,7 +1447,7 @@ fn submit_order_returns_a_failed_send_unwrapped() {
 }
 
 #[test]
-fn build_order_does_not_reach_the_wire() {
+fn build_does_not_reach_the_wire() {
     let (client, bus) = create_blocking_test_client();
     let contract = Contract::stock("AAPL").build();
 
@@ -1455,7 +1455,7 @@ fn build_order_does_not_reach_the_wire() {
         .order(&contract)
         .sell(100)
         .trailing_stop(TrailBy::Percent(5.0), 95.0)
-        .build_order()
+        .build()
         .expect("order should build");
 
     assert_eq!(order.order_type, Some(OrderType::TrailingStop));

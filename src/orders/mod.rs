@@ -189,7 +189,7 @@ pub struct Order {
     /// use ibapi::contracts::Contract;
     ///
     /// let contract = Contract::stock("AAPL").build();
-    /// let mut order = client.order(&contract).buy(100).limit(150.0).build_order()?;
+    /// let mut order = client.order(&contract).buy(100).limit(150.0).build()?;
     /// let order_id = client.next_order_id();
     /// order.preset_stop_loss_order_id = Some(client.next_order_id());
     /// order.preset_profit_taker_order_id = Some(client.next_order_id());
