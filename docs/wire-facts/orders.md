@@ -1224,6 +1224,53 @@ connections, AAPL BUY 1 LMT 1.00 (rests), every order cancelled afterwards.*
   position), whether TWS records or acts on either time, a time in the future or far past,
   futures, and live (non-paper) accounts.
 
+### `good_till_date`, `good_after_time` and time-condition formats
+
+*Live 2026-12-02 09:55 ET (US RTH), paper Gateway, server 226; #1453. AAPL `SMART` BUY 1 LMT $1,
+one order per form, cancelled after 5 s. Times named 2026-12-03 19:00 UTC (14:00 US/Eastern).*
+
+| Sent | `good_till_date` (GTD) | `good_after_time` | `TimeCondition.time` |
+|---|---|---|---|
+| `20261203 19:00:00 UTC` | accepted | accepted | accepted |
+| `20261203-19:00:00` | accepted | accepted | accepted |
+| `20261203 14:00:00 US/Eastern` | accepted | accepted | accepted |
+| `20261203 19:00:00` (no zone) | accepted + 2174 | accepted | accepted |
+| `20261203` (date only) | accepted | 337 | 10314 |
+| `20261203 19:00:00 GMT` | 343 | 337 | 10314 |
+| `20261203 19:00:00 Etc/UTC` | 343 | 337 | 10314 |
+| `20261203-19:00:00 UTC` | 343 | 337 | 10314 |
+| `20261203 19:00 UTC` (no seconds) | 343 | 337 | 10314 |
+
+- 343 "End Time", 337 "Start Time" and 10314 "Time" all read "The date, time, or time-zone
+  entered is invalid", and no order is created. They give the same format help as 10300.
+- **The echo is zoned text.** Every accepted UTC or dash form came back as
+  `20261203 14:00:00 US/Eastern` in all three fields: the same instant, rendered in the
+  instrument's zone (`send_instrument_timezone` is `instrument` on this Gateway). The date-only
+  GTD echoed `20261203`.
+- **A zone-less time is read as US/Eastern, not UTC.** It echoed `20261203 19:00:00 US/Eastern`,
+  five hours later than the UTC forms. Only the GTD drew 2174 ("date-time attributes without
+  explicit time zone ... Implied time zone functionality will be removed"). It was the first
+  zone-less order on the connection, so the 2174 may be sent once per connection.
+- So `yyyymmdd hh:mm:ss UTC`, the form the client already sends for manual order times, works
+  for all three fields. Read back, each field is zoned text that can't be parsed without
+  resolving a zone.
+- **Not probed:** a non-US instrument (whether a zone-less time follows the instrument or the
+  operator zone); `send_instrument_timezone` set to `operator` or `utc`; whether the 2174 repeats
+  on a new connection; times in the past; futures.
+
+### `clearing_intent` is ignored on a paper order
+
+*Live 2026-12-02 09:56 ET (US RTH), paper Gateway, server 226; #1453. AAPL `SMART` BUY 1 LMT $1,
+cancelled after 5 s.*
+
+- `IB`, `Away`, `PTA`, `Bogus` and `ib` were all accepted (PreSubmitted, then Submitted). No
+  notice came back, and every open-order echo carried `clearing_intent` `IB`.
+- TWS doesn't validate the field here, so this run can't confirm or bound its vocabulary.
+  The [delta-neutral hedge fields](#delta-neutral-hedge-fields-echo) entry has `Away` coming back
+  empty on the hedge.
+- **Not probed:** an account set up for away clearing; `hedge_type` values other than those in
+  the delta-neutral entries.
+
 ### `adjusted_order_type` and `delta_neutral_order_type` echo
 
 *Live 2026-11-15 00:44–00:46Z (Saturday evening ET, off-hours), paper Gateway, server 226; #1220.*
