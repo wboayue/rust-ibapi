@@ -120,6 +120,9 @@ turn the reading into an instant. The zone is used in three places:
 | `HistoricalDataEnd` start/end | each timestamp, when the gateway sends instrument time zone (the default) | `Error::UnsupportedTimeZone` |
 | `HistoricalSchedule` sessions | the schedule's `time_zone` field | `Error::UnsupportedTimeZone` |
 
+`Client::time_zone()` returns an `ibapi::Tz`; with `use ibapi::TimeZone`, `tz.name()` gives the
+IANA name.
+
 It is not used anywhere else. Historical request end dates are always sent in
 UTC, and bar and tick timestamps arrive as epoch seconds. Text time fields such
 as `Execution::time` and `OrderState::completed_time` are passed through as the

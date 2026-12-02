@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `ibapi::Tz` re-exports `time_tz::Tz`, the type `Client::time_zone()` returns, so a caller can name it without depending on `time_tz` (#1454).
+- `ibapi::Tz` and `ibapi::TimeZone` re-export `time_tz::Tz`, the type `Client::time_zone()` returns, and the `time_tz` trait that reads its name and converts times with it, so a caller needs no `time_tz` dependency of its own (#1454).
 - Accounts types derive what their siblings do: `PnL`, `PnLSingle` and `AccountValue` are `Clone` and `PartialEq`; `Position` and `PositionMulti` are `PartialEq`; `FamilyCode`, `AccountPortfolioValue`, `AccountUpdateTime`, `AccountMultiValue`, `UserInfo`, `FaConfig`, `ReplaceFaResult`, `VerificationChallenge` and `VerificationResult` are `Clone`; `AccountSummaryResult`, `PositionUpdate`, `PositionUpdateMulti`, `AccountUpdate` and `AccountUpdateMulti` are `Clone`, `PartialEq` and serde; `AccountId`, `ModelCode` and `AccountGroup` are serde, serializing as a bare string like `OrderId`; `LedgerOnly` is serde (#1457).
 - `DisplayGroupUpdate` is serde (#1457).
 - Market data types derive what their siblings do: `TickTypes`, `TickPrice`, `TickSize`, `TickString`, `TickGeneric`, `TickPriceSize`, `TickRequestParameters` and `DepthMarketDataDescription` are `Clone`, `PartialEq` and serde, and `TickAttribute` is serde; `MarketDepth`, `MarketDepthL2` and `MarketDepths` are `Clone`; `realtime::Bar` is `Copy`; `historical::Duration` is `Eq` and `Hash`; `TradingHours` is `Hash`; `IgnoreSize` and `SmartDepth` are serde (#1457).

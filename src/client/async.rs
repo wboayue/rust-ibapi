@@ -217,8 +217,9 @@ impl Client {
 
     /// Returns the time zone of the gateway host, from the connection handshake.
     ///
-    /// The type is [`ibapi::Tz`](crate::Tz), a re-export of `time_tz::Tz`, so a
-    /// caller can name it without depending on `time_tz`.
+    /// The type is [`ibapi::Tz`](crate::Tz), a re-export of `time_tz::Tz`; its name and time
+    /// conversions are on the [`ibapi::TimeZone`](crate::TimeZone) trait, also re-exported, so a
+    /// caller needs no `time_tz` dependency of its own.
     ///
     /// Informational: the crate does not convert any data with it. `None` if
     /// the gateway sent a name that no alias or IANA zone matches (logged as a
@@ -231,14 +232,13 @@ impl Client {
     /// # Examples
     ///
     /// ```no_run
-    /// use ibapi::{Client, Tz};
+    /// use ibapi::{Client, TimeZone}; // TimeZone for name()
     ///
     /// #[tokio::main]
     /// async fn main() {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
-    ///     let time_zone: Option<&'static Tz> = client.time_zone();
-    ///     match time_zone {
-    ///         Some(tz) => println!("gateway time zone: {tz:?}"),
+    ///     match client.time_zone() {
+    ///         Some(tz) => println!("gateway time zone: {}", tz.name()),
     ///         None => println!("gateway time zone not recognized"),
     ///     }
     /// }
