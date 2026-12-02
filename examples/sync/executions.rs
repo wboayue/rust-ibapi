@@ -19,7 +19,7 @@ fn main() -> anyhow::Result<()> {
     // filter.account = account.to_owned();
     // filter.time = Some(time::macros::datetime!(2026-11-15 15:52 UTC));
     // filter.symbol = symbol.to_owned();
-    // filter.security_type = security_type.to_owned();
+    // filter.security_type = Some(ibapi::contracts::SecurityType::Stock);
     // filter.exchange = exchange.to_owned();
     // filter.side = Some(ibapi::orders::ExecutionFilterSide::Buy);
 

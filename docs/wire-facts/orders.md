@@ -1206,6 +1206,24 @@ connections, AAPL BUY 1 LMT 1.00 (rests), every order cancelled afterwards.*
   hyphen, any indicator value other than 0/1, what reverts a wedged PendingCancel (the reset or
   a timeout), and live (non-paper) accounts.
 
+### Manual order time and manual cancel time
+
+*Live 2026-12-02 01:48 ET (overnight), paper Gateway, server 226; #1447.*
+
+- **Order, `manualOrderTime`:** AAPL BUY 1 LMT $1, sent with `20261202-06:47:07` (IB's documented
+  UTC form) and with `20261202 06:47:07 UTC`. Both were accepted (PreSubmitted, then the usual
+  399 "will not be placed at the exchange until" warning). `notatime` drew 10300 "Manual Order
+  Time: The date, time, or time-zone entered is invalid" and no order. The 10300 text names
+  `yyyymmdd hh:mm:ss xx/xxxx` (zone optional) and `yyyymmdd-hh:mm:ss` in UTC.
+- **The open-order echo has `manualOrderTime` empty** for both accepted forms.
+- **Cancel, `manualOrderCancelTime`:** each form above cancelled a PreSubmitted AAPL order
+  (OrderStatus Cancelled + 202). `notatime` drew 10301 "Manual Order Cancel Time: ... invalid"
+  with the order left working; a plain cancel then cancelled it.
+- The client sends `yyyymmdd hh:mm:ss UTC` for both, and for `ExerciseOptionsBuilder::manual_order_time`.
+- **Not probed:** exercise requests (`ExerciseOptionsRequest.manualOrderTime`; needs an option
+  position), whether TWS records or acts on either time, a time in the future or far past,
+  futures, and live (non-paper) accounts.
+
 ### `adjusted_order_type` and `delta_neutral_order_type` echo
 
 *Live 2026-11-15 00:44–00:46Z (Saturday evening ET, off-hours), paper Gateway, server 226; #1220.*

@@ -89,7 +89,8 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
     }
 
     /// Time at which the options should be exercised. Defaults to now. Requires TWS API 10.26 or
-    /// higher.
+    /// higher. Sent in UTC as `yyyymmdd hh:mm:ss UTC`, the form TWS accepted for an order's and
+    /// a cancel's manual time; not probed on an exercise request.
     pub fn manual_order_time(mut self, time: OffsetDateTime) -> Self {
         self.fields.manual_order_time = Some(time);
         self

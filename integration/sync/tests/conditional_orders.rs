@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use ibapi::client::blocking::Client;
-use ibapi::contracts::Contract;
+use ibapi::contracts::{Contract, SecurityType};
 use ibapi::orders::conditions::{
     ExecutionCondition, MarginCondition, PercentChangeCondition, PriceCondition, TimeCondition, TriggerMethod, VolumeCondition,
 };
@@ -115,7 +115,7 @@ fn margin_condition() {
 #[serial(orders)]
 fn execution_condition() {
     let (client, _client_id) = connect();
-    let condition = ExecutionCondition::builder("MSFT", "STK", "SMART").build();
+    let condition = ExecutionCondition::builder("MSFT", SecurityType::Stock, "SMART").build();
 
     let contract = Contract::stock("AAPL").build();
     let order = conditional_limit_order(Action::Buy, 10.0, vec![OrderCondition::Execution(condition)]);

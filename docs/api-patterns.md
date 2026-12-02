@@ -153,6 +153,7 @@ The library provides a fluent API for building conditional orders with type-safe
 Helper functions provide a concise way to create condition builders:
 
 ```rust
+use ibapi::contracts::SecurityType;
 use ibapi::orders::builder::{price, time, margin, volume, execution, percent_change};
 
 // Helper functions return partially-built condition builders.
@@ -163,7 +164,7 @@ let volume_cond = volume(76792991, "SMART").greater_than(50_000_000);
 let pct_change_cond = percent_change(756733, "SMART").greater_than(2.0);
 
 // Execution condition returns OrderCondition directly (no threshold).
-let exec_cond = execution("TSLA", "STK", "SMART");
+let exec_cond = execution("TSLA", SecurityType::Stock, "SMART");
 
 // Attach a condition via the fluent order builder; submit() allocates the id.
 let order_id = client.order(&contract)

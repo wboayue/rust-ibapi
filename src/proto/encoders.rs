@@ -74,6 +74,11 @@ pub(crate) fn some_display<T: std::fmt::Display>(opt: Option<&T>) -> Option<Stri
     opt.map(|v| v.to_string())
 }
 
+/// A security type's wire string; `None` when unset (or an empty `Other`).
+pub(crate) fn some_security_type(security_type: Option<&contracts::SecurityType>) -> Option<String> {
+    security_type.and_then(|t| some_str(t.as_str()))
+}
+
 // === Contract ===
 
 pub fn encode_contract(contract: &Contract) -> proto::Contract {
@@ -84,7 +89,7 @@ pub fn encode_contract_with_order(contract: &Contract, order: Option<&Order>) ->
     proto::Contract {
         con_id: some_i32_ne(contract.contract_id, 0),
         symbol: some_str(&contract.symbol.to_string()),
-        sec_type: contract.security_type.as_ref().and_then(|t| some_str(t.as_str())),
+        sec_type: some_security_type(contract.security_type.as_ref()),
         last_trade_date_or_contract_month: contract
             .last_trade_date_or_contract_month
             .as_ref()

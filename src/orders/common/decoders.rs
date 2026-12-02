@@ -398,7 +398,7 @@ fn decode_order_condition(proto: &proto::OrderCondition) -> Result<OrderConditio
         }),
         5 => OrderCondition::Execution(ExecutionCondition {
             symbol: s(&proto.symbol),
-            security_type: s(&proto.sec_type),
+            security_type: parse_optional(proto.sec_type.as_deref(), "sec_type")?,
             exchange: s(&proto.exchange),
             is_conjunction,
         }),

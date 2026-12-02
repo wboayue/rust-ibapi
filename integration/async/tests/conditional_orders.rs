@@ -1,5 +1,5 @@
 use futures::StreamExt;
-use ibapi::contracts::Contract;
+use ibapi::contracts::{Contract, SecurityType};
 use ibapi::orders::conditions::{
     ExecutionCondition, MarginCondition, PercentChangeCondition, PriceCondition, TimeCondition, TriggerMethod, VolumeCondition,
 };
@@ -108,7 +108,7 @@ async fn margin_condition() {
 #[serial(orders)]
 async fn execution_condition() {
     let (client, _client_id) = connect().await;
-    let condition = ExecutionCondition::builder("MSFT", "STK", "SMART").build();
+    let condition = ExecutionCondition::builder("MSFT", SecurityType::Stock, "SMART").build();
 
     let contract = Contract::stock("AAPL").build();
     let order = conditional_limit_order(Action::Buy, 10.0, vec![OrderCondition::Execution(condition)]);

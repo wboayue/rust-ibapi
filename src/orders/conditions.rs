@@ -4,7 +4,7 @@
 //! with type safety and validation.
 
 use crate::builder::Missing;
-use crate::contracts::ContractId;
+use crate::contracts::{ContractId, SecurityType};
 use serde::{Deserialize, Serialize};
 
 /// Price evaluation method for price conditions.
@@ -206,11 +206,12 @@ pub struct MarginCondition {
 /// # Examples
 ///
 /// ```no_run
+/// use ibapi::contracts::SecurityType;
 /// use ibapi::orders::conditions::ExecutionCondition;
 /// use ibapi::orders::OrderCondition;
 ///
 /// // Trigger when MSFT stock executes on SMART exchange
-/// let condition = ExecutionCondition::builder("MSFT", "STK", "SMART")
+/// let condition = ExecutionCondition::builder("MSFT", SecurityType::Stock, "SMART")
 ///     .build();
 ///
 /// let order_condition = OrderCondition::Execution(condition);
@@ -220,8 +221,9 @@ pub struct MarginCondition {
 pub struct ExecutionCondition {
     /// Symbol of the contract to monitor for executions.
     pub symbol: String,
-    /// Security type: "STK" (stock), "OPT" (option), "FUT" (future), "FOP" (future option), etc.
-    pub security_type: String,
+    /// Security type of the contract to monitor. `None` only on a condition TWS sent without
+    /// one; the builders always set it.
+    pub security_type: Option<SecurityType>,
     /// Exchange where execution is monitored (e.g., "SMART", "NASDAQ", "NYSE").
     pub exchange: String,
     /// True for AND condition (all conditions must be met), false for OR condition (any condition triggers).
@@ -679,9 +681,10 @@ impl Default for MarginConditionBuilder {
 /// # Examples
 ///
 /// ```no_run
+/// use ibapi::contracts::SecurityType;
 /// use ibapi::orders::conditions::ExecutionCondition;
 ///
-/// let condition = ExecutionCondition::builder("AAPL", "STK", "SMART")
+/// let condition = ExecutionCondition::builder("AAPL", SecurityType::Stock, "SMART")
 ///     .conjunction(false)
 ///     .build();
 /// ```
@@ -689,7 +692,7 @@ impl Default for MarginConditionBuilder {
 #[must_use = "ExecutionConditionBuilder does nothing until you call .build()"]
 pub struct ExecutionConditionBuilder {
     symbol: String,
-    security_type: String,
+    security_type: SecurityType,
     exchange: String,
     is_conjunction: bool,
 }
@@ -700,9 +703,9 @@ impl ExecutionCondition {
     /// # Parameters
     ///
     /// - `symbol`: Symbol of the contract
-    /// - `security_type`: Security type (e.g., "STK", "OPT")
+    /// - `security_type`: Security type (e.g., [`SecurityType::Stock`])
     /// - `exchange`: Exchange where execution is monitored
-    pub fn builder(symbol: impl Into<String>, security_type: impl Into<String>, exchange: impl Into<String>) -> ExecutionConditionBuilder {
+    pub fn builder(symbol: impl Into<String>, security_type: SecurityType, exchange: impl Into<String>) -> ExecutionConditionBuilder {
         ExecutionConditionBuilder::new(symbol, security_type, exchange)
     }
 }
@@ -713,12 +716,12 @@ impl ExecutionConditionBuilder {
     /// # Parameters
     ///
     /// - `symbol`: Symbol of the contract
-    /// - `security_type`: Security type (e.g., "STK", "OPT")
+    /// - `security_type`: Security type (e.g., [`SecurityType::Stock`])
     /// - `exchange`: Exchange where execution is monitored
-    pub fn new(symbol: impl Into<String>, security_type: impl Into<String>, exchange: impl Into<String>) -> Self {
+    pub fn new(symbol: impl Into<String>, security_type: SecurityType, exchange: impl Into<String>) -> Self {
         Self {
             symbol: symbol.into(),
-            security_type: security_type.into(),
+            security_type,
             exchange: exchange.into(),
             is_conjunction: true, // Default: AND condition
         }
@@ -736,7 +739,7 @@ impl ExecutionConditionBuilder {
     pub fn build(self) -> ExecutionCondition {
         ExecutionCondition {
             symbol: self.symbol,
-            security_type: self.security_type,
+            security_type: Some(self.security_type),
             exchange: self.exchange,
             is_conjunction: self.is_conjunction,
         }

@@ -267,7 +267,7 @@ fn global_cancel() {
 
 fn tagged_cancel() -> crate::orders::OrderCancel {
     crate::orders::OrderCancel {
-        manual_order_cancel_time: "20261110-14:30:00".to_owned(),
+        manual_order_cancel_time: Some(time::macros::datetime!(2026-11-10 9:30 -5)),
         ext_operator: "TRADER7".to_owned(),
         manual_order_indicator: Some(1),
     }
@@ -506,7 +506,7 @@ fn executions() {
         account: "xyz".to_owned(),
         time: Some(time::macros::datetime!(2026-11-15 10:52 -5)),
         symbol: "TSLA".to_owned(),
-        security_type: "STK".to_owned(),
+        security_type: Some(SecurityType::Stock),
         exchange: "ISLAND".to_owned(),
         side: Some(ExecutionFilterSide::Buy),
         ..Default::default()
@@ -516,7 +516,7 @@ fn executions() {
         account: "xyz".to_owned(),
         time: Some(time::macros::datetime!(2026-11-15 10:52 -5)),
         symbol: "TSLA".to_owned(),
-        security_type: "STK".to_owned(),
+        security_type: Some(SecurityType::Stock),
         exchange: "ISLAND".to_owned(),
         side: Some(ExecutionFilterSide::Buy),
         ..Default::default()

@@ -38,6 +38,7 @@
 //! cargo build --no-default-features --features sync --example conditional_orders
 //! ```
 
+use ibapi::contracts::SecurityType;
 use ibapi::orders::conditions::TriggerMethod;
 use ibapi::orders::{
     order_builder, Action, ExecutionCondition, MarginCondition, OrderCondition, PercentChangeCondition, PriceCondition, TimeCondition,
@@ -102,9 +103,9 @@ fn main() {
     println!("   Scenario: Buy protective puts after buying stock");
 
     let execution_condition = ExecutionCondition::builder(
-        "TSLA",  // Symbol
-        "STK",   // Stock security type
-        "SMART", // Exchange
+        "TSLA",              // Symbol
+        SecurityType::Stock, // Security type
+        "SMART",             // Exchange
     )
     .build();
 

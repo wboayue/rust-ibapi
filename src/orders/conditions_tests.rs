@@ -74,10 +74,12 @@ fn margin_condition_builder() {
 
 #[test]
 fn execution_condition_builder() {
-    let condition = ExecutionCondition::builder("AAPL", "STK", "SMART").conjunction(false).build();
+    let condition = ExecutionCondition::builder("AAPL", SecurityType::Stock, "SMART")
+        .conjunction(false)
+        .build();
 
     assert_eq!(condition.symbol, "AAPL");
-    assert_eq!(condition.security_type, "STK");
+    assert_eq!(condition.security_type, Some(SecurityType::Stock));
     assert_eq!(condition.exchange, "SMART");
     assert!(!condition.is_conjunction);
 }

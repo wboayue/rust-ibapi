@@ -202,7 +202,7 @@ mod complex_order_tests {
     fn one_cancels_all_works() {
         let order1 = limit_order(Action::Buy, 100.0, 50.0);
         let order2 = limit_order(Action::Sell, 100.0, 52.0);
-        let orders = one_cancels_all("TestOCA", vec![order1, order2], OcaType::ReduceWithBlock);
+        let orders = one_cancels_all("TestOCA", OcaType::ReduceWithBlock, vec![order1, order2]);
 
         for order in &orders {
             assert_eq!(order.oca_group, "TestOCA");
@@ -420,13 +420,13 @@ mod miscellaneous_order_tests {
 
     #[test]
     fn limit_order_with_manual_order_time_works() {
-        let order = limit_order_with_manual_order_time(Action::Buy, 100.0, 50.0, "20240101 10:00:00");
+        let order = limit_order_with_manual_order_time(Action::Buy, 100.0, 50.0, time::macros::datetime!(2024-01-01 10:00 +2));
 
         assert_eq!(order.action, Action::Buy);
         assert_eq!(order.order_type, Some(OrderType::Limit));
         assert_eq!(order.total_quantity, 100.0);
         assert_eq!(order.limit_price, Some(50.0));
-        assert_eq!(order.manual_order_time, "20240101 10:00:00");
+        assert_eq!(order.manual_order_time, "20240101 08:00:00 UTC");
     }
 
     #[test]

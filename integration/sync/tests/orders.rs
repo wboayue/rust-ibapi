@@ -301,8 +301,7 @@ fn place_pegged_to_benchmark() {
 
     let order = Order::builder()
         .buy(1)
-        .pegged_to_benchmark(1.0)
-        .reference_contract(reference_id, "ISLAND")
+        .pegged_to_benchmark(1.0, reference_id, "ISLAND")
         .pegged_change_amount(0.01)
         .reference_change_amount(0.01)
         .stock_reference_price(1.0)
