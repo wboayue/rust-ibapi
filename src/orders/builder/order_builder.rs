@@ -483,23 +483,68 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     // Order type methods
 
     /// Create a market order
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType};
+    ///
+    /// let order = Order::builder().buy(100).market().build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::Market));
+    /// assert_eq!(order.limit_price, None);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn market(self) -> OrderBuilder<T, S, OrderType> {
         self.order_type(OrderType::Market)
     }
 
     /// Create a limit order at the specified price
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType};
+    ///
+    /// let order = Order::builder().buy(100).limit(150.0).build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::Limit));
+    /// assert_eq!(order.limit_price, Some(150.0));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn limit(mut self, price: impl Into<f64>) -> OrderBuilder<T, S, OrderType> {
         self.fields.limit_price = Some(price.into());
         self.order_type(OrderType::Limit)
     }
 
     /// Create a stop order at the specified stop price
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType};
+    ///
+    /// let order = Order::builder().sell(100).stop(145.0).build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::Stop));
+    /// assert_eq!(order.aux_price, Some(145.0));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn stop(mut self, stop_price: impl Into<f64>) -> OrderBuilder<T, S, OrderType> {
         self.fields.stop_price = Some(stop_price.into());
         self.order_type(OrderType::Stop)
     }
 
     /// Create a stop-limit order
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType};
+    ///
+    /// let order = Order::builder().sell(100).stop_limit(145.0, 144.5).build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::StopLimit));
+    /// assert_eq!(order.aux_price, Some(145.0));
+    /// assert_eq!(order.limit_price, Some(144.5));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn stop_limit(mut self, stop_price: impl Into<f64>, limit_price: impl Into<f64>) -> OrderBuilder<T, S, OrderType> {
         self.fields.stop_price = Some(stop_price.into());
         self.fields.limit_price = Some(limit_price.into());
@@ -601,12 +646,35 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     }
 
     /// Market if Touched - triggers market order when price is touched
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType};
+    ///
+    /// let order = Order::builder().buy(100).market_if_touched(145.0).build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::MarketIfTouched));
+    /// assert_eq!(order.aux_price, Some(145.0));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn market_if_touched(mut self, trigger_price: impl Into<f64>) -> OrderBuilder<T, S, OrderType> {
         self.fields.aux_price = Some(trigger_price.into());
         self.order_type(OrderType::MarketIfTouched)
     }
 
     /// Limit if Touched - triggers limit order when price is touched
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType};
+    ///
+    /// let order = Order::builder().buy(100).limit_if_touched(145.0, 145.5).build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::LimitIfTouched));
+    /// assert_eq!(order.aux_price, Some(145.0));
+    /// assert_eq!(order.limit_price, Some(145.5));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn limit_if_touched(mut self, trigger_price: impl Into<f64>, limit_price: impl Into<f64>) -> OrderBuilder<T, S, OrderType> {
         self.fields.aux_price = Some(trigger_price.into());
         self.fields.limit_price = Some(limit_price.into());
@@ -614,6 +682,17 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     }
 
     /// Market to Limit - starts as market order, remainder becomes limit
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType};
+    ///
+    /// let order = Order::builder().buy(100).market_to_limit().build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::MarketToLimit));
+    /// assert_eq!(order.limit_price, None);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn market_to_limit(mut self) -> OrderBuilder<T, S, OrderType> {
         // `build()` sends `limit_price` for MTL (an auction order carries one), so clear one an
         // earlier setter wrote; C# `OrderSamples.MarketToLimit` sets none.
@@ -622,6 +701,17 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     }
 
     /// Discretionary order - limit order with hidden discretionary amount
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType};
+    ///
+    /// let order = Order::builder().buy(100).discretionary(150.0, 0.10).build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::Limit));
+    /// assert_eq!(order.discretionary_amt, 0.10);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn discretionary(mut self, limit_price: impl Into<f64>, discretionary_amt: f64) -> OrderBuilder<T, S, OrderType> {
         self.fields.limit_price = Some(limit_price.into());
         self.fields.discretionary_amt = Some(discretionary_amt);
@@ -629,6 +719,17 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     }
 
     /// Sweep to Fill - prioritizes speed of execution over price
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType};
+    ///
+    /// let order = Order::builder().buy(100).sweep_to_fill(150.0).build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::Limit));
+    /// assert!(order.sweep_to_fill);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn sweep_to_fill(mut self, limit_price: impl Into<f64>) -> OrderBuilder<T, S, OrderType> {
         self.fields.limit_price = Some(limit_price.into());
         self.fields.sweep_to_fill = true;
@@ -636,6 +737,17 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     }
 
     /// Block order - for large volume option orders (min 50 contracts)
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType};
+    ///
+    /// let order = Order::builder().buy(50).block(2.50).build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::Limit));
+    /// assert!(order.block_order);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn block(mut self, limit_price: impl Into<f64>) -> OrderBuilder<T, S, OrderType> {
         self.fields.limit_price = Some(limit_price.into());
         self.fields.block_order = true;
@@ -701,6 +813,17 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     }
 
     /// Passive Relative - seeks less aggressive price than NBBO
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType};
+    ///
+    /// let order = Order::builder().buy(100).passive_relative(0.02).build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::PassiveRelative));
+    /// assert_eq!(order.aux_price, Some(0.02));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn passive_relative(mut self, offset: f64) -> OrderBuilder<T, S, OrderType> {
         self.fields.aux_price = Some(offset);
         self.order_type(OrderType::PassiveRelative)
@@ -743,6 +866,18 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     }
 
     /// At Auction - for pre-market opening period execution: `MTL` with `TimeInForce::Auction`
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType, TimeInForce};
+    ///
+    /// let order = Order::builder().buy(100).at_auction(150.0).build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::MarketToLimit));
+    /// assert_eq!(order.tif, TimeInForce::Auction);
+    /// assert_eq!(order.limit_price, Some(150.0));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn at_auction(mut self, price: impl Into<f64>) -> OrderBuilder<T, S, OrderType> {
         self.fields.time_in_force = TimeInForce::Auction;
         self.fields.limit_price = Some(price.into());
@@ -750,23 +885,67 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     }
 
     /// Market on Close - executes as market order at or near closing price
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType};
+    ///
+    /// let order = Order::builder().buy(100).market_on_close().build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::MarketOnClose));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn market_on_close(self) -> OrderBuilder<T, S, OrderType> {
         self.order_type(OrderType::MarketOnClose)
     }
 
     /// Limit on Close - executes as limit order at close if price is met
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType};
+    ///
+    /// let order = Order::builder().buy(100).limit_on_close(150.0).build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::LimitOnClose));
+    /// assert_eq!(order.limit_price, Some(150.0));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn limit_on_close(mut self, limit_price: impl Into<f64>) -> OrderBuilder<T, S, OrderType> {
         self.fields.limit_price = Some(limit_price.into());
         self.order_type(OrderType::LimitOnClose)
     }
 
     /// Market on Open - executes as market order at market open: `MKT` with `TimeInForce::OnOpen`
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType, TimeInForce};
+    ///
+    /// let order = Order::builder().buy(100).market_on_open().build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::Market));
+    /// assert_eq!(order.tif, TimeInForce::OnOpen);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn market_on_open(mut self) -> OrderBuilder<T, S, OrderType> {
         self.fields.time_in_force = TimeInForce::OnOpen;
         self.order_type(OrderType::Market)
     }
 
     /// Limit on Open - executes as limit order at market open: `LMT` with `TimeInForce::OnOpen`
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType, TimeInForce};
+    ///
+    /// let order = Order::builder().buy(100).limit_on_open(150.0).build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::Limit));
+    /// assert_eq!(order.tif, TimeInForce::OnOpen);
+    /// assert_eq!(order.limit_price, Some(150.0));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn limit_on_open(mut self, limit_price: impl Into<f64>) -> OrderBuilder<T, S, OrderType> {
         self.fields.time_in_force = TimeInForce::OnOpen;
         self.fields.limit_price = Some(limit_price.into());
@@ -795,11 +974,32 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     }
 
     /// Market with Protection - market order with protection against extreme price movements (futures only)
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType};
+    ///
+    /// let order = Order::builder().buy(1).market_with_protection().build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::MarketWithProtection));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn market_with_protection(self) -> OrderBuilder<T, S, OrderType> {
         self.order_type(OrderType::MarketWithProtection)
     }
 
     /// Stop with Protection - stop order with protection against extreme price movements (futures only)
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType};
+    ///
+    /// let order = Order::builder().sell(1).stop_with_protection(4500.0).build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::StopWithProtection));
+    /// assert_eq!(order.aux_price, Some(4500.0));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn stop_with_protection(mut self, stop_price: impl Into<f64>) -> OrderBuilder<T, S, OrderType> {
         self.fields.stop_price = Some(stop_price.into());
         self.order_type(OrderType::StopWithProtection)
@@ -808,18 +1008,48 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     // Time in force methods
 
     /// Set time in force for the order
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, TimeInForce};
+    ///
+    /// let order = Order::builder().buy(100).limit(150.0).time_in_force(TimeInForce::ImmediateOrCancel).build()?;
+    /// assert_eq!(order.tif, TimeInForce::ImmediateOrCancel);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn time_in_force(mut self, tif: TimeInForce) -> Self {
         self.fields.time_in_force = tif;
         self
     }
 
     /// Order valid for the day only
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, TimeInForce};
+    ///
+    /// let order = Order::builder().buy(100).limit(150.0).day_order().build()?;
+    /// assert_eq!(order.tif, TimeInForce::Day);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn day_order(mut self) -> Self {
         self.fields.time_in_force = TimeInForce::Day;
         self
     }
 
     /// Good till canceled order
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, TimeInForce};
+    ///
+    /// let order = Order::builder().buy(100).limit(150.0).good_till_canceled().build()?;
+    /// assert_eq!(order.tif, TimeInForce::GoodTillCanceled);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn good_till_canceled(mut self) -> Self {
         self.fields.time_in_force = TimeInForce::GoodTillCanceled;
         self
@@ -873,24 +1103,64 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     }
 
     /// Good till crossing order
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, TimeInForce};
+    ///
+    /// let order = Order::builder().buy(100).limit(150.0).good_till_crossing().build()?;
+    /// assert_eq!(order.tif, TimeInForce::GoodTillCrossing);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn good_till_crossing(mut self) -> Self {
         self.fields.time_in_force = TimeInForce::GoodTillCrossing;
         self
     }
 
     /// Day till canceled order
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, TimeInForce};
+    ///
+    /// let order = Order::builder().buy(100).limit(150.0).day_till_canceled().build()?;
+    /// assert_eq!(order.tif, TimeInForce::DayTillCanceled);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn day_till_canceled(mut self) -> Self {
         self.fields.time_in_force = TimeInForce::DayTillCanceled;
         self
     }
 
     /// Fill or kill order
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, TimeInForce};
+    ///
+    /// let order = Order::builder().buy(100).limit(150.0).fill_or_kill().build()?;
+    /// assert_eq!(order.tif, TimeInForce::FillOrKill);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn fill_or_kill(mut self) -> Self {
         self.fields.time_in_force = TimeInForce::FillOrKill;
         self
     }
 
     /// Immediate or cancel order
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, TimeInForce};
+    ///
+    /// let order = Order::builder().buy(100).limit(150.0).immediate_or_cancel().build()?;
+    /// assert_eq!(order.tif, TimeInForce::ImmediateOrCancel);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn immediate_or_cancel(mut self) -> Self {
         self.fields.time_in_force = TimeInForce::ImmediateOrCancel;
         self
@@ -919,18 +1189,49 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     // Trading hours
 
     /// Allow order execution outside regular trading hours
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().buy(100).limit(150.0).outside_rth().build()?;
+    /// assert!(order.outside_rth);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn outside_rth(mut self) -> Self {
         self.fields.outside_rth = true;
         self
     }
 
     /// Restrict order to regular trading hours only
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().buy(100).limit(150.0).outside_rth().regular_hours_only().build()?;
+    /// assert!(!order.outside_rth);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn regular_hours_only(mut self) -> Self {
         self.fields.outside_rth = false;
         self
     }
 
     /// Set trading hours preference
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::TradingHours;
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().buy(100).limit(150.0).trading_hours(TradingHours::Extended).build()?;
+    /// assert!(order.outside_rth);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn trading_hours(mut self, hours: TradingHours) -> Self {
         self.fields.outside_rth = matches!(hours, TradingHours::Extended);
         self
@@ -939,18 +1240,48 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     // Order attributes
 
     /// Hide order from market depth (only works for NASDAQ-routed orders)
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().buy(100).limit(150.0).hidden().build()?;
+    /// assert!(order.hidden);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn hidden(mut self) -> Self {
         self.fields.hidden = true;
         self
     }
 
     /// Set account for order
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().buy(100).limit(150.0).account("DU1234567").build()?;
+    /// assert_eq!(order.account, "DU1234567");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn account(mut self, account: impl Into<AccountId>) -> Self {
         self.fields.account = Some(account.into().0);
         self
     }
 
     /// Set parent order ID for attached orders
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().sell(100).limit(155.0).parent(1001).build()?;
+    /// assert_eq!(order.parent_id, 1001);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn parent(mut self, parent_id: impl Into<OrderId>) -> Self {
         self.fields.parent_id = Some(parent_id.into().value());
         self
@@ -1137,6 +1468,17 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     }
 
     /// Do not transmit order immediately
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().buy(100).limit(150.0).do_not_transmit().build()?;
+    /// // TWS holds the order until one sent with `transmit` set releases it.
+    /// assert!(!order.transmit);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn do_not_transmit(mut self) -> Self {
         self.fields.transmit = false;
         self
@@ -1151,7 +1493,8 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     ///
     /// # Examples
     ///
-    /// ```ignore
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
     /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
     /// # use ibapi::client::Client;
     /// # use ibapi::contracts::Contract;
@@ -1164,6 +1507,7 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     ///     .market()
     ///     .condition(price(265598, "SMART").greater_than(150.0))
     ///     .submit().await?;
+    /// println!("placed order {order_id}");
     /// # Ok(())
     /// # }
     /// ```
@@ -1187,7 +1531,8 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     ///
     /// # Examples
     ///
-    /// ```ignore
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
     /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
     /// # use ibapi::client::Client;
     /// # use ibapi::contracts::Contract;
@@ -1201,6 +1546,7 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     ///     .condition(price(265598, "SMART").greater_than(150.0))
     ///     .and_condition(margin().greater_than(30))
     ///     .submit().await?;
+    /// println!("placed order {order_id}");
     /// # Ok(())
     /// # }
     /// ```
@@ -1216,7 +1562,8 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     ///
     /// # Examples
     ///
-    /// ```ignore
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
     /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
     /// # use ibapi::client::Client;
     /// # use ibapi::contracts::Contract;
@@ -1230,6 +1577,7 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     ///     .condition(price(265598, "SMART").less_than(100.0))
     ///     .or_condition(volume(265598, "SMART").greater_than(50_000_000))
     ///     .submit().await?;
+    /// println!("placed order {order_id}");
     /// # Ok(())
     /// # }
     /// ```
@@ -1247,9 +1595,12 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     ///
     /// Accepts either a strategy name (string) or an algo builder.
     ///
-    /// # Example with builder
+    /// # Examples
     ///
-    /// ```ignore
+    /// With an algo builder:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
     /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
     /// # use ibapi::client::Client;
     /// # use ibapi::contracts::Contract;
@@ -1266,13 +1617,15 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     ///         .end_time("16:00:00 US/Eastern")
     ///         .build()?)
     ///     .submit().await?;
+    /// println!("placed order {order_id}");
     /// # Ok(())
     /// # }
     /// ```
     ///
-    /// # Example with string (for custom strategies)
+    /// With a strategy name and [`algo_param`](Self::algo_param), for strategies with no builder:
     ///
-    /// ```ignore
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
     /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
     /// # use ibapi::client::Client;
     /// # use ibapi::contracts::Contract;
@@ -1284,6 +1637,7 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     ///     .algo("Vwap")
     ///     .algo_param("maxPctVol", "0.2")
     ///     .submit().await?;
+    /// println!("placed order {order_id}");
     /// # Ok(())
     /// # }
     /// ```
@@ -1298,6 +1652,18 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     ///
     /// Use this to add individual parameters when using a strategy name string.
     /// When using algo builders, parameters are set via the builder methods.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().buy(1000).limit(150.0).algo("Vwap").algo_param("maxPctVol", "0.2").build()?;
+    /// assert_eq!(order.algo_strategy, "Vwap");
+    /// assert_eq!(order.algo_params[0].tag, "maxPctVol");
+    /// assert_eq!(order.algo_params[0].value, "0.2");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn algo_param(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.fields.algo_params.push(TagValue {
             tag: key.into(),
@@ -1309,6 +1675,16 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     // What-if orders
 
     /// Mark as what-if order for margin/commission calculation
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().buy(100).limit(150.0).what_if().build()?;
+    /// assert!(order.what_if);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn what_if(mut self) -> Self {
         self.fields.what_if = true;
         self
@@ -1353,6 +1729,16 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     ///
     /// Sets the figure only, not the order type; [`volatility_order`](Self::volatility_order)
     /// builds a VOL order in one call.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType, VolatilityType};
+    ///
+    /// let order = Order::builder().buy(1).order_type(OrderType::Volatility).volatility(40.0).volatility_type(VolatilityType::Annual).build()?;
+    /// assert_eq!(order.volatility, Some(40.0));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn volatility(mut self, volatility: f64) -> Self {
         self.fields.volatility = Some(volatility);
         self
@@ -1419,12 +1805,32 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     }
 
     /// Mark order as not held
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().buy(100).limit(150.0).not_held().build()?;
+    /// assert!(order.not_held);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn not_held(mut self) -> Self {
         self.fields.not_held = true;
         self
     }
 
     /// Mark order as all or none
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().buy(100).limit(150.0).all_or_none().build()?;
+    /// assert!(order.all_or_none);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn all_or_none(mut self) -> Self {
         self.fields.all_or_none = true;
         self
@@ -1457,12 +1863,33 @@ impl<T, S, O> OrderBuilder<T, S, O> {
 
     /// Set the minimum quantity per fill, for IBKRATS orders. TWS may reject it with error 10302
     /// ("not allowed for this order"), as it did on a paper account.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().buy(1000).limit(150.0).min_trade_qty(100).build()?;
+    /// assert_eq!(order.min_trade_qty, Some(100));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn min_trade_qty(mut self, qty: i32) -> Self {
         self.fields.min_trade_qty = Some(qty);
         self
     }
 
     /// Set the minimum size of the quotes a [`peg_best`](Self::peg_best) order competes against.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::CompeteAgainstBest;
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().buy(100).peg_best(150.0, CompeteAgainstBest::Offset(0.01)).min_compete_size(200).build()?;
+    /// assert_eq!(order.min_compete_size, Some(200));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn min_compete_size(mut self, size: i32) -> Self {
         self.fields.min_compete_size = Some(size);
         self
@@ -1630,6 +2057,16 @@ impl<T, S, O> OrderBuilder<T, S, O> {
 
     /// Set the stock reference price a pegged-to-stock or pegged-to-benchmark order measures
     /// price changes from.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().buy(1).pegged_to_stock(0.5, 2.10).stock_reference_price(150.0).build()?;
+    /// assert_eq!(order.stock_ref_price, Some(150.0));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn stock_reference_price(mut self, price: impl Into<f64>) -> Self {
         self.fields.stock_ref_price = Some(price.into());
         self
@@ -1638,6 +2075,17 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// Cancel a pegged-to-stock order when the underlying trades outside `lower`..`upper`.
     ///
     /// Writes the same `Order` fields as [`reference_range`](Self::reference_range).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().buy(1).pegged_to_stock(0.5, 2.10).stock_range(140.0, 160.0).build()?;
+    /// assert_eq!(order.stock_range_lower, Some(140.0));
+    /// assert_eq!(order.stock_range_upper, Some(160.0));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn stock_range(mut self, lower: impl Into<f64>, upper: impl Into<f64>) -> Self {
         self.fields.stock_range_lower = Some(lower.into());
         self.fields.stock_range_upper = Some(upper.into());
@@ -1682,12 +2130,32 @@ impl<T, S, O> OrderBuilder<T, S, O> {
 
     /// Set how much a pegged-to-benchmark order's price moves per
     /// [`reference_change_amount`](Self::reference_change_amount) of reference-contract movement.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().buy(100).pegged_to_benchmark(50.0, 12345, "ISLAND").pegged_change_amount(0.02).build()?;
+    /// assert_eq!(order.pegged_change_amount, Some(0.02));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn pegged_change_amount(mut self, amount: f64) -> Self {
         self.fields.pegged_change_amount = Some(amount);
         self
     }
 
     /// Move a pegged-to-benchmark order's price opposite the reference contract.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().buy(100).pegged_to_benchmark(50.0, 12345, "ISLAND").pegged_change_amount_decrease().build()?;
+    /// assert!(order.is_pegged_change_amount_decrease);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn pegged_change_amount_decrease(mut self) -> Self {
         self.fields.is_pegged_change_amount_decrease = true;
         self
@@ -1695,6 +2163,16 @@ impl<T, S, O> OrderBuilder<T, S, O> {
 
     /// Set the reference-contract price change that triggers a
     /// [`pegged_change_amount`](Self::pegged_change_amount) adjustment.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().buy(100).pegged_to_benchmark(50.0, 12345, "ISLAND").reference_change_amount(0.01).build()?;
+    /// assert_eq!(order.reference_change_amount, Some(0.01));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn reference_change_amount(mut self, amount: f64) -> Self {
         self.fields.reference_change_amount = Some(amount);
         self
@@ -1705,6 +2183,17 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     ///
     /// Writes the same `Order` fields (`stock_range_lower` / `stock_range_upper`) as
     /// [`stock_range`](Self::stock_range).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().buy(100).pegged_to_benchmark(50.0, 12345, "ISLAND").reference_range(48.0, 52.0).build()?;
+    /// assert_eq!(order.stock_range_lower, Some(48.0));
+    /// assert_eq!(order.stock_range_upper, Some(52.0));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn reference_range(self, lower: impl Into<f64>, upper: impl Into<f64>) -> Self {
         self.stock_range(lower, upper)
     }
@@ -1811,6 +2300,22 @@ impl<T> OrderBuilder<T, Action, OrderType> {
     /// [`order_type`](OrderBuilder::order_type) whose price or parameter no earlier setter
     /// wrote, a [`price_cap`](OrderBuilder::price_cap) on a type other than midprice or relative,
     /// or `time_in_force(TimeInForce::GoodTillDate)` without a date.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Action, Order};
+    ///
+    /// let order = Order::builder().buy(100).limit(150.0).build()?;
+    /// assert_eq!(order.action, Action::Buy);
+    /// assert_eq!(order.total_quantity, 100.0);
+    /// assert_eq!(order.limit_price, Some(150.0));
+    ///
+    /// // Values are checked here, not by the setters.
+    /// let zero = Order::builder().buy(0).limit(150.0).build();
+    /// assert!(matches!(zero, Err(ibapi::Error::Validation(_))));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn build(self) -> Result<Order, crate::Error> {
         let action = self.side;
         let order_type = self.order_type;
@@ -2224,21 +2729,109 @@ impl<'a, C, E, P, L> BracketOrderBuilder<'a, C, E, P, L> {
     }
 
     /// Set entry as market order (immediate execution)
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client) -> Result<(), ibapi::Error> {
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let contract = Contract::stock("AAPL").build();
+    /// let ids = client
+    ///     .order(&contract)
+    ///     .buy(100)
+    ///     .bracket()
+    ///     .entry_market()
+    ///     .take_profit(160.0)
+    ///     .stop_loss(145.0)
+    ///     .submit_all()
+    ///     .await?;
+    /// println!("parent {} take-profit {} stop-loss {}", ids.parent, ids.take_profit, ids.stop_loss);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn entry_market(self) -> BracketOrderBuilder<'a, C, OrderType, P, L> {
         self.map_state(|parent, take_profit, stop_loss| (parent.market(), take_profit, stop_loss))
     }
 
     /// Set entry limit price
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client) -> Result<(), ibapi::Error> {
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let contract = Contract::stock("AAPL").build();
+    /// let ids = client
+    ///     .order(&contract)
+    ///     .buy(100)
+    ///     .bracket()
+    ///     .entry_limit(150.0)
+    ///     .take_profit(160.0)
+    ///     .stop_loss(145.0)
+    ///     .submit_all()
+    ///     .await?;
+    /// println!("parent {} take-profit {} stop-loss {}", ids.parent, ids.take_profit, ids.stop_loss);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn entry_limit(self, price: impl Into<f64>) -> BracketOrderBuilder<'a, C, OrderType, P, L> {
         self.map_state(|parent, take_profit, stop_loss| (parent.limit(price), take_profit, stop_loss))
     }
 
     /// Set take profit price
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client) -> Result<(), ibapi::Error> {
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let contract = Contract::stock("AAPL").build();
+    /// let ids = client
+    ///     .order(&contract)
+    ///     .buy(100)
+    ///     .bracket()
+    ///     .entry_limit(150.0)
+    ///     .take_profit(160.0)
+    ///     .stop_loss(145.0)
+    ///     .submit_all()
+    ///     .await?;
+    /// println!("parent {} take-profit {} stop-loss {}", ids.parent, ids.take_profit, ids.stop_loss);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn take_profit(self, price: impl Into<f64>) -> BracketOrderBuilder<'a, C, E, f64, L> {
         self.map_state(|parent, _, stop_loss| (parent, price.into(), stop_loss))
     }
 
     /// Set stop loss price
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client) -> Result<(), ibapi::Error> {
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let contract = Contract::stock("AAPL").build();
+    /// let ids = client
+    ///     .order(&contract)
+    ///     .buy(100)
+    ///     .bracket()
+    ///     .entry_limit(150.0)
+    ///     .stop_loss(145.0)
+    ///     .take_profit(160.0)
+    ///     .submit_all()
+    ///     .await?;
+    /// println!("parent {} take-profit {} stop-loss {}", ids.parent, ids.take_profit, ids.stop_loss);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn stop_loss(self, price: impl Into<f64>) -> BracketOrderBuilder<'a, C, E, P, f64> {
         self.map_state(|parent, take_profit, _| (parent, take_profit, price.into()))
     }

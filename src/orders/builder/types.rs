@@ -34,6 +34,16 @@ pub struct BracketOrderIds {
 
 impl BracketOrderIds {
     /// Creates a new BracketOrderIds
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::BracketOrderIds;
+    ///
+    /// let ids = BracketOrderIds::new(100, 101, 102);
+    /// assert_eq!(ids.take_profit, 101);
+    /// assert_eq!(ids.to_string(), "BracketOrder(parent: 100, tp: 101, sl: 102)");
+    /// ```
     pub fn new(parent: i32, take_profit: i32, stop_loss: i32) -> Self {
         Self {
             parent,
@@ -43,6 +53,16 @@ impl BracketOrderIds {
     }
 
     /// Returns all order IDs as a vector
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::BracketOrderIds;
+    ///
+    /// let ids = BracketOrderIds::new(100, 101, 102);
+    /// // Parent, take-profit, stop-loss: the order `submit_all` sends them in.
+    /// assert_eq!(ids.as_vec(), vec![100, 101, 102]);
+    /// ```
     pub fn as_vec(&self) -> Vec<i32> {
         vec![self.parent, self.take_profit, self.stop_loss]
     }

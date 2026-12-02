@@ -801,6 +801,16 @@ pub enum Action {
 
 impl Action {
     /// Return the logical opposite action (buy ↔ sell).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Action;
+    ///
+    /// // The side that closes a position opened with `Buy`.
+    /// assert_eq!(Action::Buy.reverse(), Action::Sell);
+    /// assert_eq!(Action::SellShort.reverse(), Action::SellLong);
+    /// ```
     pub fn reverse(self) -> Action {
         match self {
             Action::Buy => Action::Sell,
