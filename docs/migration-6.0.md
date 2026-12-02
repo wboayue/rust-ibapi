@@ -2999,7 +2999,9 @@ let quotes = client.tick_by_tick(&contract).history(10).bid_ask(IgnoreSize::No)?
 ```
 
 The compiler finds every call. A count held in an `i32` needs a conversion
-(`u16::try_from(n)?`); a negative count, which TWS had to interpret, can no longer be sent.
+(`u16::try_from(n)`; `ibapi::Error` has no `From<TryFromIntError>`, so `?` on it needs a
+function returning `Box<dyn Error>`, or a `map_err`); a negative count, which TWS had to
+interpret, can no longer be sent.
 
 ### `DepthMarketDataDescription` fields are typed
 
@@ -3111,6 +3113,7 @@ do. A count of 0, which TWS rejects with error 321, makes `subscribe()` return
 let depth = client.market_depth(&contract, rows).subscribe()?; // rows: i32
 
 // 6.0
+// `?` on try_from needs a fn returning Box<dyn Error> (ibapi::Error has no From<TryFromIntError>)
 let depth = client.market_depth(&contract, u16::try_from(rows)?).subscribe()?;
 ```
 
@@ -3120,8 +3123,7 @@ At compile time: a non-negative integer literal compiles unchanged and sends the
 At runtime, which the compiler will not catch: in 5.x `market_depth(&contract, 0).subscribe()`
 returned `Ok`, and the subscription's first item was `Err(Error::Notice)` with TWS error 321. It
 now returns `Error::Validation` with `ValidationError::InvalidField` from `subscribe()`, and
-nothing is sent. No upper bound is
-checked. TWS may send fewer rows than requested
+nothing is sent. No upper bound is checked. TWS may send fewer rows than requested
 ([wire facts](wire-facts/market-data.md#market-depth-rows)).
 
 ## Historical data
@@ -3835,7 +3837,7 @@ unchecked. An `i32` variable needs a conversion; a non-negative literal compiles
 // 5.x
 client.wsh_event_data_by_filter(filter).limit(n)        // n: i32
 // 6.0
-client.wsh_event_data_by_filter(filter).limit(u16::try_from(n)?)
+client.wsh_event_data_by_filter(filter).limit(u16::try_from(n)?) // in a fn returning Box<dyn Error>
 ```
 
 `AutoFill::is_specified()` is removed; nothing in the crate called it. Test the three fields
