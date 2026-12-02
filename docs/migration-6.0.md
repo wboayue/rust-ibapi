@@ -3210,9 +3210,8 @@ The count is a `u16`, not a `usize` like `HistoricalTicksBuilder::count`: neithe
 nor a probe gives it an upper bound to validate against, and a `u16` converts losslessly to the
 `i32` wire field, so no value can fail.
 
-TWS sends those ticks in one historical-ticks frame before the first live tick, and the
-subscription does not yet yield it, in 6.0 as in 5.x: it yields the live ticks only (#1470)
-(`docs/wire-facts/market-data.md#tick-by-tick-history-arrives-as-a-historical-ticks-frame`).
+TWS sends those ticks in one historical-ticks frame before the first live tick. 5.x dropped
+that frame; 6.0 yields its ticks (§113).
 
 ```rust,ignore
 // 5.x
@@ -3390,3 +3389,32 @@ let text = settings.logging_level.as_ref().map(LoggingLevel::as_str); // the 5.x
 
 The compiler finds every use. The JSON form is the wire text, as before; a stored `""` (5.x JSON
 of an empty value) loads as `None`.
+
+### 113. `tick_by_tick` yields the ticks `history(n)` replays
+
+TWS answers `history(n)` (5.x: a non-zero second argument to `tick_by_tick`) with one
+historical-ticks frame before the first live tick, and 5.x dropped that frame, so the count had
+no visible effect. In 6.0 the subscription yields the replayed ticks first, as the same
+`TickLast`, `TickBidAsk` or `TickMidpoint` items as the live ones, then the live ticks. The stream
+goes on after the replay.
+
+Nothing marks where the replay ends and the live ticks begin, and the compiler flags nothing: a
+loop that read only live ticks now sees past ones first. To keep the 5.x behavior, drop
+`.history(n)` (the default sends 0, and TWS replays nothing). To tell them apart, compare each
+tick's `time` with the time of the request. That is a heuristic on the local clock, so allow
+for skew between it and TWS's; and a replayed tick can share the second of the first live one.
+
+```rust,ignore
+// 5.x: the 10 past trades were dropped; this loop saw live trades only
+let trades = client.tick_by_tick(&contract, 10).last()?;
+
+// 6.0: the loop sees the replayed trades first, then live ones
+let trades = client.tick_by_tick(&contract).history(10).last()?;
+
+// 6.0, live trades only, as 5.x behaved
+let trades = client.tick_by_tick(&contract).last()?;
+```
+
+TWS doesn't replay exactly `n` ticks. Live, `n` of 1 to 10 drew from 0 to 38 ticks, `n` of 50
+to 1000 a few more than `n`, always whole seconds of ticks; once no replay came at all
+(`docs/wire-facts/market-data.md#tick-by-tick-history-arrives-as-a-historical-ticks-frame`).

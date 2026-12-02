@@ -913,3 +913,161 @@ fn market_data_10167_is_a_notice_before_delayed_ticks() {
         other => panic!("expected the delayed bid, got {other:?}"),
     }
 }
+
+/// Through the dispatcher over `MemoryStream`: TWS replays `history(n)` as one
+/// historical-ticks frame with `done` set, ahead of the live frames. The stream
+/// yields the replayed ticks first, then the live ones, and `done` doesn't end it.
+#[test]
+fn tick_by_tick_yields_history_replay_before_live_ticks() {
+    use crate::common::test_utils::helpers::binary_proto;
+    use crate::connection::sync::Connection;
+    use crate::testdata::builders::market_data::historical_ticks_last_response;
+    use crate::transport::sync::{MemoryStream, TcpMessageBus};
+    use std::time::Duration;
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    let stream = MemoryStream::default();
+    let connection = Connection::stubbed(stream.clone(), 100);
+    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+    let bus = Arc::new(TcpMessageBus::new(connection));
+    bus.process_messages().unwrap();
+    let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let trades = client.tick_by_tick(&Contract::stock("AAPL").build()).history(2).last().unwrap();
+
+    let replay = historical_ticks_last_response()
+        .tick(tick_last(1796224548, 351.26, 40.0, "ARCA"))
+        .tick(tick_last(1796224549, 351.27, 100.0, "FINRA"))
+        .done(true);
+    stream.push_inbound(binary_proto(IncomingMessages::HistoricalTickLast as i32, &replay.to_proto()));
+    stream.push_inbound(binary_proto(
+        IncomingMessages::TickByTick as i32,
+        &tick_by_tick_last_response(tick_last(1796224550, 351.28, 50.0, "NASDAQ")).to_proto(),
+    ));
+
+    let prices: Vec<f64> = (0..3)
+        .map(|_| match trades.next_timeout(WAIT) {
+            Some(Ok(SubscriptionItem::Data(trade))) => trade.price,
+            other => panic!("expected a trade, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(prices, [351.26, 351.27, 351.28]);
+    assert!(!trades.is_terminated(), "the replay's `done` must not end the stream");
+}
+
+/// An empty replay frame, which TWS sent live for `history(10)`, yields nothing.
+#[test]
+fn tick_by_tick_skips_an_empty_history_replay() {
+    use crate::testdata::builders::market_data::historical_ticks_bid_ask_response;
+
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        proto_response(IncomingMessages::HistoricalTickBidAsk, historical_ticks_bid_ask_response().encode_proto()),
+        proto_response(
+            IncomingMessages::TickByTick,
+            tick_by_tick_bid_ask_response(tick_bid_ask(1678745793, 3895.5, 3896.0, 9.0, 11.0)).encode_proto(),
+        ),
+    ]));
+    let client = Client::stubbed(message_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let quotes = client
+        .tick_by_tick(&Contract::stock("AAPL").build())
+        .history(10)
+        .bid_ask(IgnoreSize::No)
+        .unwrap();
+
+    let quote = quotes.next_data().expect("no quote").expect("subscription error");
+    assert_eq!((quote.price_bid, quote.price_ask), (3895.5, 3896.0));
+}
+
+#[test]
+fn tick_by_tick_midpoint_yields_history_replay() {
+    use crate::testdata::builders::market_data::historical_ticks_response;
+
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        proto_response(
+            IncomingMessages::HistoricalTick,
+            historical_ticks_response()
+                .tick(tick_midpoint(1796224447, 351.355))
+                .tick(tick_midpoint(1796224448, 351.36))
+                .encode_proto(),
+        ),
+        proto_response(
+            IncomingMessages::TickByTick,
+            tick_by_tick_midpoint_response(tick_midpoint(1796224448, 351.365)).encode_proto(),
+        ),
+    ]));
+    let client = Client::stubbed(message_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let midpoints = client.tick_by_tick(&Contract::stock("AAPL").build()).history(2).mid_point().unwrap();
+
+    let prices: Vec<f64> = midpoints.iter_data().take(3).map(|r| r.expect("subscription error").price).collect();
+    assert_eq!(prices, [351.355, 351.36, 351.365]);
+}
+
+/// A replay frame that fails to decode ends the stream with that error, as a
+/// live frame would; the live tick behind it is not read.
+#[test]
+fn tick_by_tick_malformed_history_replay_ends_the_stream() {
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        // Field 2 (the ticks) announces 5 bytes and carries none.
+        proto_response(IncomingMessages::HistoricalTickLast, vec![0x12, 0x05]),
+        proto_response(
+            IncomingMessages::TickByTick,
+            tick_by_tick_last_response(tick_last(1796224550, 351.28, 50.0, "NASDAQ")).encode_proto(),
+        ),
+    ]));
+    let client = Client::stubbed(message_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let trades = client.tick_by_tick(&Contract::stock("AAPL").build()).history(10).last().unwrap();
+
+    match trades.next() {
+        Some(Err(e)) => assert!(e.to_string().contains("protobuf decode error"), "{e}"),
+        other => panic!("expected a decode error, got {other:?}"),
+    }
+    assert!(trades.next().is_none());
+    assert!(trades.is_terminated());
+}
+
+#[test]
+fn tick_by_tick_bid_ask_yields_history_replay_in_order() {
+    use crate::testdata::builders::market_data::historical_ticks_bid_ask_response;
+
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        proto_response(
+            IncomingMessages::HistoricalTickBidAsk,
+            historical_ticks_bid_ask_response()
+                .tick(tick_bid_ask(1796224460, 351.17, 351.28, 200.0, 120.0))
+                .tick(tick_bid_ask(1796224461, 351.18, 351.27, 160.0, 80.0))
+                .encode_proto(),
+        ),
+        proto_response(
+            IncomingMessages::TickByTick,
+            tick_by_tick_bid_ask_response(tick_bid_ask(1796224461, 351.19, 351.26, 100.0, 90.0)).encode_proto(),
+        ),
+    ]));
+    let client = Client::stubbed(message_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let quotes = client
+        .tick_by_tick(&Contract::stock("AAPL").build())
+        .history(2)
+        .bid_ask(IgnoreSize::No)
+        .unwrap();
+
+    let received: Vec<(i64, f64, f64, f64, f64)> = quotes
+        .iter_data()
+        .take(3)
+        .map(|r| {
+            let q: TickBidAsk = r.expect("subscription error");
+            (q.time.unix_timestamp(), q.price_bid, q.price_ask, q.size_bid, q.size_ask)
+        })
+        .collect();
+    assert_eq!(
+        received,
+        [
+            (1796224460, 351.17, 351.28, 200.0, 120.0),
+            (1796224461, 351.18, 351.27, 160.0, 80.0),
+            (1796224461, 351.19, 351.26, 100.0, 90.0),
+        ]
+    );
+}

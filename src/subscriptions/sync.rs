@@ -1,8 +1,9 @@
 //! Synchronous subscription implementation
 
+use std::collections::VecDeque;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use log::{debug, error, warn};
@@ -15,6 +16,7 @@ use super::{log_cancel_error, StreamDecoder};
 use crate::client::ids::RequestId;
 use crate::errors::Error;
 use crate::messages::Notice;
+use crate::transport::common::lock;
 use crate::transport::{InternalSubscription, MessageBus, SharedTicket};
 
 /// A [Subscription] is a stream of responses returned from TWS. A [Subscription] is normally returned when invoking an API that can return more than one value.
@@ -66,6 +68,9 @@ pub struct Subscription<T: StreamDecoder<T>> {
     /// `cancel_and_drain`. Skips the cancel only where the decoder's
     /// `rejection_ends_request` says TWS ended the request too.
     rejected: OnceLock<Notice>,
+    /// The rest of a frame that carried several items
+    /// (`StreamDecoder::decode_batch`), yielded before the next frame is read.
+    queued: Mutex<VecDeque<T>>,
     subscription: InternalSubscription,
 }
 
@@ -100,6 +105,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
             batch_ended: AtomicBool::new(false),
             ended_natively: AtomicBool::new(false),
             rejected: OnceLock::new(),
+            queued: Mutex::new(VecDeque::new()),
         }
     }
 
@@ -108,8 +114,12 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// Writes TWS's cancel unless the request has already finished (end
     /// marker, snapshot end, or a TWS error its type knows ends the request)
     /// or its type has none. Either way the subscription stops receiving: it
-    /// yields what was already queued, then `Err(Error::Cancelled)`, then
-    /// ends. Idempotent; also called on drop.
+    /// yields what was already queued, the rest of a multi-item frame already
+    /// read (a tick-by-tick history replay) included, then
+    /// `Err(Error::Cancelled)`, then ends. Idempotent; also called on drop.
+    ///
+    /// The async `Subscription::cancel` differs: its next poll yields
+    /// `Err(Error::Cancelled)` at once and skips the rest of such a frame.
     pub fn cancel(&self) {
         // One atomic swap, not a load then a store: two threads cancelling the
         // same handle would otherwise both reach the bus, and on a shared
@@ -363,6 +373,9 @@ impl<T: StreamDecoder<T>> Subscription<T> {
         }
 
         loop {
+            if let Some(item) = self.next_queued() {
+                return Some(item);
+            }
             match self.handle_response(self.subscription.next_routed()) {
                 NextAction::Return(val) => return val,
                 NextAction::Skip => continue,
@@ -382,29 +395,16 @@ impl<T: StreamDecoder<T>> Subscription<T> {
                 self.ended_natively.store(true, Ordering::Relaxed);
                 NextAction::Return(None)
             }
-            Some(RoutedItem::Response(message)) => match T::decode(&self.context, &message) {
-                Ok(val) => {
-                    if val.is_snapshot_end(&self.context) {
-                        self.snapshot_ended.store(true, Ordering::Relaxed);
-                    }
-                    if val.is_batch_end() {
-                        self.batch_ended.store(true, Ordering::Relaxed);
-                    }
-                    if val.ends_request() {
-                        self.stream_ended.store(true, Ordering::Relaxed);
-                        self.ended_natively.store(true, Ordering::Relaxed);
-                    }
-                    NextAction::Return(Some(Ok(SubscriptionItem::Data(val))))
+            Some(RoutedItem::Response(message)) => match T::decode_batch(&self.context, &message) {
+                Some(Ok(items)) => {
+                    lock(&self.queued).extend(items);
+                    NextAction::Skip
                 }
-                Err(err) => {
-                    match &err {
-                        Error::Notice(n) => warn!("subscription terminated by TWS error {n}"),
-                        _ => error!("error decoding message: {err}"),
-                    }
-                    self.stream_ended.store(true, Ordering::Relaxed);
-                    self.note_rejection(&err);
-                    NextAction::Return(Some(Err(err)))
-                }
+                Some(Err(err)) => self.decode_failed(err),
+                None => match T::decode(&self.context, &message) {
+                    Ok(val) => NextAction::Return(Some(Ok(self.deliver(val)))),
+                    Err(err) => self.decode_failed(err),
+                },
             },
             Some(RoutedItem::Notice(notice)) => {
                 let ends = T::notice_ends_request(&notice);
@@ -429,6 +429,37 @@ impl<T: StreamDecoder<T>> Subscription<T> {
         }
     }
 
+    /// Records what a decoded item says about the request, and wraps it.
+    fn deliver(&self, val: T) -> SubscriptionItem<T> {
+        if val.is_snapshot_end(&self.context) {
+            self.snapshot_ended.store(true, Ordering::Relaxed);
+        }
+        if val.is_batch_end() {
+            self.batch_ended.store(true, Ordering::Relaxed);
+        }
+        if val.ends_request() {
+            self.stream_ended.store(true, Ordering::Relaxed);
+            self.ended_natively.store(true, Ordering::Relaxed);
+        }
+        SubscriptionItem::Data(val)
+    }
+
+    fn decode_failed(&self, err: Error) -> NextAction<Result<SubscriptionItem<T>, Error>> {
+        match &err {
+            Error::Notice(n) => warn!("subscription terminated by TWS error {n}"),
+            _ => error!("error decoding message: {err}"),
+        }
+        self.stream_ended.store(true, Ordering::Relaxed);
+        self.note_rejection(&err);
+        NextAction::Return(Some(Err(err)))
+    }
+
+    /// The next item left from a batch frame, ahead of any frame not yet read.
+    fn next_queued(&self) -> Option<Result<SubscriptionItem<T>, Error>> {
+        let val = lock(&self.queued).pop_front()?;
+        Some(Ok(self.deliver(val)))
+    }
+
     /// Returns the next item without blocking.
     ///
     /// Same `SubscriptionItem<T>` shape as [`next`](Self::next): `Data`, `Notice`,
@@ -443,6 +474,9 @@ impl<T: StreamDecoder<T>> Subscription<T> {
             return None;
         }
         loop {
+            if let Some(item) = self.next_queued() {
+                return Some(item);
+            }
             match self.handle_response(self.subscription.try_next_routed()) {
                 NextAction::Return(val) => return val,
                 NextAction::Skip => continue,
@@ -467,6 +501,9 @@ impl<T: StreamDecoder<T>> Subscription<T> {
         }
         let deadline = Instant::now() + timeout;
         loop {
+            if let Some(item) = self.next_queued() {
+                return Some(item);
+            }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return None;

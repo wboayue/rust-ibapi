@@ -1,5 +1,6 @@
 //! Asynchronous subscription implementation
 
+use std::collections::VecDeque;
 use std::marker::PhantomData;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -99,7 +100,15 @@ pub struct Subscription<T: StreamDecoder<T>> {
     /// Per-clone — each clone has its own `BroadcastStream` position, so a terminal event
     /// on one clone must not short-circuit other clones' polls.
     stream_ended: AtomicBool,
+    /// Per-clone — the rest of a frame that carried several items
+    /// (`StreamDecoder::decode_batch`), yielded before the next frame is read.
+    queued: VecDeque<T>,
 }
+
+/// Nothing in a subscription is ever pinned in place: `poll_next` works through
+/// `&mut Self`. Stated rather than derived because `queued` holds `T` by value,
+/// which would make `Unpin` depend on `T`.
+impl<T: StreamDecoder<T>> Unpin for Subscription<T> {}
 
 /// What a subscription's clones share: the request's identity and lifecycle
 /// flags. Its `Drop` runs once, with the last clone, and cancels the request
@@ -152,6 +161,8 @@ impl<T: StreamDecoder<T>> Clone for Subscription<T> {
             waker: self.request.stop.waker_slot(),
             // Clone gets a fresh stream_ended — independent BroadcastStream position.
             stream_ended: AtomicBool::new(false),
+            // And no batch remainder: the frame it came from was read before the clone.
+            queued: VecDeque::new(),
         }
     }
 }
@@ -159,7 +170,7 @@ impl<T: StreamDecoder<T>> Clone for Subscription<T> {
 #[allow(private_bounds)]
 impl<T: StreamDecoder<T>> Subscription<T> {
     /// Create a subscription from an internal subscription. `T` is the decoder:
-    /// `poll_next` calls `T::decode` directly, as the sync side does.
+    /// `poll_next` calls `T::decode_batch`, then `T::decode`, as the sync side does.
     ///
     /// `pub(crate)` because the parameter types (`AsyncInternalSubscription`,
     /// `DecoderContext`) are not part of the public API. External callers
@@ -193,6 +204,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
             request,
             subscription: internal,
             stream_ended: AtomicBool::new(false),
+            queued: VecDeque::new(),
         }
     }
 
@@ -584,9 +596,9 @@ impl<T: StreamDecoder<T> + Send + 'static> Stream for Subscription<T> {
     type Item = Result<SubscriptionItem<T>, Error>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        // Subscription<T> is auto-Unpin: BroadcastStream uses ReusableBoxFuture
-        // (boxed → Unpin externally), and every other field is an `Arc` or an
-        // atomic. Safe to project to &mut Self.
+        // Subscription<T> is `Unpin` (see its impl): BroadcastStream uses
+        // ReusableBoxFuture (boxed → Unpin externally), and no field is
+        // structurally pinned. Safe to project to &mut Self.
         let this = self.get_mut();
 
         if this.stream_ended.load(Ordering::Relaxed) {
@@ -605,15 +617,19 @@ impl<T: StreamDecoder<T> + Send + 'static> Stream for Subscription<T> {
             request,
             subscription,
             stream_ended,
+            queued,
             ..
         } = this;
         let RequestState {
             context,
-            snapshot_ended,
             batch_ended,
             ended_natively,
             ..
         } = &**request;
+
+        if let Some(val) = queued.pop_front() {
+            return Poll::Ready(Some(Ok(request.deliver(val, stream_ended))));
+        }
         // Drain the BroadcastStream synchronously while items are ready, so
         // skipped frames don't re-yield to the executor between
         // immediately-available items.
@@ -637,26 +653,25 @@ impl<T: StreamDecoder<T> + Send + 'static> Stream for Subscription<T> {
                         ended_natively.store(true, Ordering::Relaxed);
                         return Poll::Ready(None);
                     }
-                    match T::decode(context, &message) {
-                        Ok(val) => {
-                            if val.is_snapshot_end(context) {
-                                snapshot_ended.store(true, Ordering::Relaxed);
+                    let decoded = match T::decode_batch(context, &message) {
+                        Some(Ok(items)) => {
+                            queued.extend(items);
+                            match queued.pop_front() {
+                                Some(val) => Ok(val),
+                                None => continue,
                             }
-                            if val.is_batch_end() {
-                                batch_ended.store(true, Ordering::Relaxed);
-                            }
-                            if val.ends_request() {
-                                stream_ended.store(true, Ordering::Relaxed);
-                                ended_natively.store(true, Ordering::Relaxed);
-                            }
-                            return Poll::Ready(Some(Ok(SubscriptionItem::Data(val))));
                         }
+                        Some(Err(err)) => Err(err),
+                        None => T::decode(context, &message),
+                    };
+                    return match decoded {
+                        Ok(val) => Poll::Ready(Some(Ok(request.deliver(val, stream_ended)))),
                         Err(err) => {
                             stream_ended.store(true, Ordering::Relaxed);
                             request.note_rejection(&err);
-                            return Poll::Ready(Some(Err(err)));
+                            Poll::Ready(Some(Err(err)))
                         }
-                    }
+                    };
                 }
                 RoutedItem::Notice(notice) => {
                     let ends = T::notice_ends_request(&notice);
@@ -690,8 +705,12 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// marker, snapshot end, or a TWS error its type knows ends the request)
     /// or its type has none. Either way the stream stops, for every clone: the
     /// next poll yields `Err(Error::Cancelled)`, frames not yet read are
-    /// skipped, and the stream ends. A clone already waiting in `next()` is
-    /// woken to yield it. Idempotent.
+    /// skipped, and so is the rest of a multi-item frame already read (a
+    /// tick-by-tick history replay), and the stream ends. A clone already
+    /// waiting in `next()` is woken to yield it. Idempotent.
+    ///
+    /// The blocking `Subscription::cancel` differs: it yields what was already
+    /// queued, the rest of such a frame included, before `Err(Error::Cancelled)`.
     ///
     /// A shared-channel cancel (`positions`, account updates) keeps running if
     /// the caller stops waiting.
@@ -754,6 +773,22 @@ impl<T: StreamDecoder<T>> RequestState<T> {
     /// The id a cancel names: the request id, else the order id.
     fn id(&self) -> Option<i32> {
         self.request_id.or(self.order_id)
+    }
+
+    /// Records what a decoded item says about the request, and wraps it.
+    /// `stream_ended` is the polling clone's.
+    fn deliver(&self, val: T, stream_ended: &AtomicBool) -> SubscriptionItem<T> {
+        if val.is_snapshot_end(&self.context) {
+            self.snapshot_ended.store(true, Ordering::Relaxed);
+        }
+        if val.is_batch_end() {
+            self.batch_ended.store(true, Ordering::Relaxed);
+        }
+        if val.ends_request() {
+            stream_ended.store(true, Ordering::Relaxed);
+            self.ended_natively.store(true, Ordering::Relaxed);
+        }
+        SubscriptionItem::Data(val)
     }
 
     /// Records a terminal TWS error for the request. Request-id streams only:

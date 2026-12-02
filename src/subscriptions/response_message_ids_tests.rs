@@ -64,7 +64,8 @@ fn probe(kind: IncomingMessages) -> ResponseMessage {
 /// circular. The exemption is gone; this keeps the declarations gone with it.
 const DISPATCHER_INTERCEPTED: &[IncomingMessages] = &[IncomingMessages::Error, IncomingMessages::Shutdown];
 
-/// One decoder's declared list against its `decode` arms.
+/// One decoder's declared list against its `decode` arms. For a
+/// `StreamDecoder`, a frame `decode_batch` takes counts as an arm.
 ///
 /// `decode` arrives as a closure because the two traits spell it differently —
 /// `StreamDecoder` also takes a `DecoderContext`, and `TickDecoder` returns a
@@ -147,7 +148,10 @@ fn check_stream<D: StreamDecoder<D>>(roster: &mut Roster) {
         std::any::type_name::<D>(),
         D::RESPONSE_MESSAGE_IDS,
         D::END_MESSAGES,
-        |message| <D as StreamDecoder<D>>::decode(&context, message).map(|_| ()),
+        |message| match <D as StreamDecoder<D>>::decode_batch(&context, message) {
+            Some(batch) => batch.map(|_| ()),
+            None => <D as StreamDecoder<D>>::decode(&context, message).map(|_| ()),
+        },
     ));
 }
 

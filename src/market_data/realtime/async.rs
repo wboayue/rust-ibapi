@@ -158,8 +158,8 @@ impl Client {
     ///
     /// Pick the tick stream with the terminal — `.last()` / `.all_last()` /
     /// `.bid_ask(IgnoreSize)` / `.mid_point()`. `.history(n)` sets how many recent ticks
-    /// TWS sends before the live stream (defaults to 0); the subscription does not yet yield
-    /// them (#1470). See [`TickByTickBuilder`].
+    /// TWS replays before the live stream (defaults to 0); the subscription yields them first.
+    /// See [`TickByTickBuilder`].
     ///
     /// # Examples
     ///
