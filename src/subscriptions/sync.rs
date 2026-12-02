@@ -255,7 +255,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
         cancel_frame::<T>(&self.context, self.id())
     }
 
-    /// Cancel the request and wait, up to `deadline`, for TWS to confirm it
+    /// Cancel the request and wait, up to `timeout`, for TWS to confirm it
     /// is over, discarding anything that arrives meanwhile.
     ///
     /// Use it when the request id must be known finished before it's reused,
@@ -266,13 +266,13 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// | --- | --- |
     /// | [`Drained::Ended`] | TWS sent the end marker or a snapshot's end, before or after the cancel. Nothing is written if it had already been read. |
     /// | [`Drained::Rejected`] | TWS answered with an error for the request, before or during the drain. |
-    /// | [`Drained::Unconfirmed`] | The deadline passed, or the stream had already ended with an error on our side (such as [`Error::BufferLimitExceeded`]). Treat the id as possibly live. |
+    /// | [`Drained::Unconfirmed`] | The timeout elapsed, or the stream had already ended with an error on our side (such as [`Error::BufferLimitExceeded`]). Treat the id as possibly live. |
     /// | `Err` | The cancel write failed, or the connection reset or the client shut down meanwhile. TWS's state is unknown. |
     ///
     /// The cancel is written whenever TWS may still be running the request,
     /// after an error on our side too. A successful write means only that the
     /// bytes went out: not that TWS acknowledged the cancel, nor that a pacing
-    /// slot is free. The write blocks until the transport takes it; `deadline`
+    /// slot is free. The write blocks until the transport takes it; `timeout`
     /// bounds only the wait after it.
     ///
     /// The cancel is TWS's native one, where the request type has one (contract
@@ -281,7 +281,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// details after the cancel: the rest of a prepared 714-row result, then
     /// the end marker; and 8,000+ rows over 150 s of an unfiltered option
     /// query with no end marker yet. So the drain usually waits out the whole
-    /// result: size `deadline` for it, and prefer narrow queries. A stream with
+    /// result: size `timeout` for it, and prefer narrow queries. A stream with
     /// no end marker (market data) always ends `Unconfirmed`. Subscriptions
     /// without a request id (shared, order and order-update streams) are cancelled as by
     /// [`cancel`](Self::cancel) and return `Unconfirmed` immediately.
@@ -292,7 +292,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// use ibapi::client::blocking::Client;
     /// use ibapi::contracts::Contract;
     /// use ibapi::subscriptions::Drained;
-    /// use std::time::{Duration, Instant};
+    /// use std::time::Duration;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     ///
@@ -301,13 +301,14 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// let first = subscription.next_data();
     /// println!("first row: {first:?}");
     ///
-    /// match subscription.cancel_and_drain(Instant::now() + Duration::from_secs(10)) {
+    /// match subscription.cancel_and_drain(Duration::from_secs(10)) {
     ///     Ok(Drained::Ended) | Ok(Drained::Rejected(_)) => println!("request finished at TWS"),
     ///     Ok(Drained::Unconfirmed) => println!("not confirmed; don't reuse the request slot yet"),
     ///     Err(e) => eprintln!("session error: {e}"),
     /// }
     /// ```
-    pub fn cancel_and_drain(self, deadline: Instant) -> Result<Drained, Error> {
+    pub fn cancel_and_drain(self, timeout: Duration) -> Result<Drained, Error> {
+        let deadline = Instant::now() + timeout;
         // A finished snapshot is complete at TWS too; `cancel()` writes nothing for it.
         if self.ended_natively() || self.snapshot_ended.load(Ordering::Relaxed) {
             return Ok(Drained::Ended);
@@ -356,7 +357,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
                     }
                 }
                 None if self.ended_natively() => return Ok(Drained::Ended),
-                // The deadline passed; the loop returns `Unconfirmed`. The
+                // The timeout elapsed; the loop returns `Unconfirmed`. The
                 // channel can't close under us: the subscription holds a sender.
                 None => {}
             }
