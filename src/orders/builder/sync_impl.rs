@@ -22,7 +22,12 @@ impl OrderBuilder<ClientBound<'_, Client>, Action, OrderType> {
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     /// let contract = Contract::stock("AAPL").build();
-    /// let order_id = client.order(&contract).buy(100).limit(150.0).submit().expect("submit failed");
+    /// let order_id = client
+    ///     .order(&contract)
+    ///     .buy(100)
+    ///     .limit(150.0)
+    ///     .submit()
+    ///     .expect("submit failed");
     /// println!("submitted order {order_id}");
     /// ```
     pub fn submit(self) -> Result<i32, Error> {
@@ -51,7 +56,12 @@ impl OrderBuilder<ClientBound<'_, Client>, Action, OrderType> {
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     /// let contract = Contract::stock("AAPL").build();
     /// // A what-if order: TWS reports its margin and commission impact without placing it.
-    /// let state = client.order(&contract).buy(100).limit(150.0).analyze().expect("analyze failed");
+    /// let state = client
+    ///     .order(&contract)
+    ///     .buy(100)
+    ///     .limit(150.0)
+    ///     .analyze()
+    ///     .expect("analyze failed");
     /// println!("initial margin after: {:?}", state.initial_margin_after);
     /// println!("commission: {:?} {}", state.commission_and_fees, state.commission_and_fees_currency);
     /// ```

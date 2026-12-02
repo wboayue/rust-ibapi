@@ -41,8 +41,9 @@ impl BracketOrderIds {
     /// use ibapi::orders::BracketOrderIds;
     ///
     /// let ids = BracketOrderIds::new(100, 101, 102);
+    /// assert_eq!(ids.parent, 100);
     /// assert_eq!(ids.take_profit, 101);
-    /// assert_eq!(ids.to_string(), "BracketOrder(parent: 100, tp: 101, sl: 102)");
+    /// assert_eq!(ids.stop_loss, 102);
     /// ```
     pub fn new(parent: i32, take_profit: i32, stop_loss: i32) -> Self {
         Self {

@@ -507,13 +507,19 @@ impl<Threshold> PriceConditionBuilder<Threshold> {
     ///
     /// Default is `true` (AND).
     ///
+    /// Takes effect when the condition is added to `Order::conditions` directly;
+    /// `OrderBuilder::condition` / `and_condition` / `or_condition` set this flag themselves.
+    ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::conditions::PriceCondition;
     ///
-    /// // OR this condition with the next one on the order.
-    /// let condition = PriceCondition::builder(265598, "SMART").greater_than(150.0).conjunction(false).build();
+    /// // OR with the next condition in a hand-built `Order::conditions`.
+    /// let condition = PriceCondition::builder(265598, "SMART")
+    ///     .greater_than(150.0)
+    ///     .conjunction(false)
+    ///     .build();
     /// assert!(!condition.is_conjunction);
     /// ```
     pub fn conjunction(mut self, is_conjunction: bool) -> Self {
@@ -526,6 +532,9 @@ impl PriceConditionBuilder<f64> {
     /// Build the price condition.
     ///
     /// # Examples
+    ///
+    /// [`OrderBuilder::condition`](crate::orders::OrderBuilder::condition) takes the builder directly;
+    /// `build()` is only needed for the [`PriceCondition`] struct itself.
     ///
     /// ```
     /// use ibapi::orders::conditions::PriceCondition;
@@ -590,7 +599,9 @@ impl TimeCondition {
     /// use ibapi::orders::conditions::TimeCondition;
     /// use time::macros::datetime;
     ///
-    /// let condition = TimeCondition::builder().greater_than(datetime!(2026-12-03 14:30 UTC)).build();
+    /// let condition = TimeCondition::builder()
+    ///     .greater_than(datetime!(2026-12-03 14:30 UTC))
+    ///     .build();
     /// assert_eq!(condition.time, "20261203 14:30:00 UTC");
     /// assert!(condition.is_more);
     /// ```
@@ -609,7 +620,9 @@ impl TimeConditionBuilder<Missing> {
     /// use time::macros::datetime;
     ///
     /// // Same as `TimeCondition::builder()`.
-    /// let condition = TimeConditionBuilder::new().greater_than(datetime!(2026-12-03 14:30 UTC)).build();
+    /// let condition = TimeConditionBuilder::new()
+    ///     .greater_than(datetime!(2026-12-03 14:30 UTC))
+    ///     .build();
     /// assert_eq!(condition.time, "20261203 14:30:00 UTC");
     /// ```
     pub fn new() -> Self {
@@ -671,14 +684,20 @@ impl<Threshold> TimeConditionBuilder<Threshold> {
     ///
     /// Default is `true` (AND).
     ///
+    /// Takes effect when the condition is added to `Order::conditions` directly;
+    /// `OrderBuilder::condition` / `and_condition` / `or_condition` set this flag themselves.
+    ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::conditions::TimeCondition;
     /// use time::macros::datetime;
     ///
-    /// // OR this condition with the next one on the order.
-    /// let condition = TimeCondition::builder().greater_than(datetime!(2026-12-03 14:30 UTC)).conjunction(false).build();
+    /// // OR with the next condition in a hand-built `Order::conditions`.
+    /// let condition = TimeCondition::builder()
+    ///     .greater_than(datetime!(2026-12-03 14:30 UTC))
+    ///     .conjunction(false)
+    ///     .build();
     /// assert!(!condition.is_conjunction);
     /// ```
     pub fn conjunction(mut self, is_conjunction: bool) -> Self {
@@ -692,12 +711,17 @@ impl TimeConditionBuilder<String> {
     ///
     /// # Examples
     ///
+    /// [`OrderBuilder::condition`](crate::orders::OrderBuilder::condition) takes the builder directly;
+    /// `build()` is only needed for the [`TimeCondition`] struct itself.
+    ///
     /// ```
     /// use ibapi::orders::conditions::TimeCondition;
     /// use ibapi::orders::{Order, OrderCondition};
     /// use time::macros::datetime;
     ///
-    /// let condition = TimeCondition::builder().greater_than(datetime!(2026-12-03 14:30 UTC)).build();
+    /// let condition = TimeCondition::builder()
+    ///     .greater_than(datetime!(2026-12-03 14:30 UTC))
+    ///     .build();
     /// let order = Order::builder()
     ///     .buy(100)
     ///     .market()
@@ -830,12 +854,15 @@ impl<Threshold> MarginConditionBuilder<Threshold> {
     ///
     /// Default is `true` (AND).
     ///
+    /// Takes effect when the condition is added to `Order::conditions` directly;
+    /// `OrderBuilder::condition` / `and_condition` / `or_condition` set this flag themselves.
+    ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::conditions::MarginCondition;
     ///
-    /// // OR this condition with the next one on the order.
+    /// // OR with the next condition in a hand-built `Order::conditions`.
     /// let condition = MarginCondition::builder().greater_than(40).conjunction(false).build();
     /// assert!(!condition.is_conjunction);
     /// ```
@@ -849,6 +876,9 @@ impl MarginConditionBuilder<i32> {
     /// Build the margin condition.
     ///
     /// # Examples
+    ///
+    /// [`OrderBuilder::condition`](crate::orders::OrderBuilder::condition) takes the builder directly;
+    /// `build()` is only needed for the [`MarginCondition`] struct itself.
     ///
     /// ```
     /// use ibapi::orders::conditions::MarginCondition;
@@ -946,7 +976,8 @@ impl ExecutionConditionBuilder {
     /// use ibapi::orders::conditions::ExecutionConditionBuilder;
     ///
     /// // Same as `ExecutionCondition::builder(..)`.
-    /// let condition = ExecutionConditionBuilder::new("AAPL", SecurityType::Stock, "SMART").build();
+    /// let condition = ExecutionConditionBuilder::new("AAPL", SecurityType::Stock, "SMART")
+    ///     .build();
     /// assert_eq!(condition.exchange, "SMART");
     /// ```
     pub fn new(symbol: impl Into<String>, security_type: SecurityType, exchange: impl Into<String>) -> Self {
@@ -962,14 +993,19 @@ impl ExecutionConditionBuilder {
     ///
     /// Default is `true` (AND).
     ///
+    /// Takes effect when the condition is added to `Order::conditions` directly;
+    /// `OrderBuilder::condition` / `and_condition` / `or_condition` set this flag themselves.
+    ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::contracts::SecurityType;
     /// use ibapi::orders::conditions::ExecutionCondition;
     ///
-    /// // OR this condition with the next one on the order.
-    /// let condition = ExecutionCondition::builder("AAPL", SecurityType::Stock, "SMART").conjunction(false).build();
+    /// // OR with the next condition in a hand-built `Order::conditions`.
+    /// let condition = ExecutionCondition::builder("AAPL", SecurityType::Stock, "SMART")
+    ///     .conjunction(false)
+    ///     .build();
     /// assert!(!condition.is_conjunction);
     /// ```
     pub fn conjunction(mut self, is_conjunction: bool) -> Self {
@@ -980,6 +1016,9 @@ impl ExecutionConditionBuilder {
     /// Build the execution condition.
     ///
     /// # Examples
+    ///
+    /// [`OrderBuilder::condition`](crate::orders::OrderBuilder::condition) takes the builder directly;
+    /// `build()` is only needed for the [`ExecutionCondition`] struct itself.
     ///
     /// ```
     /// use ibapi::contracts::SecurityType;
@@ -1062,7 +1101,9 @@ impl VolumeConditionBuilder<Missing> {
     /// use ibapi::orders::conditions::VolumeConditionBuilder;
     ///
     /// // Same as `VolumeCondition::builder(..)`.
-    /// let condition = VolumeConditionBuilder::new(265598, "SMART").greater_than(50_000_000).build();
+    /// let condition = VolumeConditionBuilder::new(265598, "SMART")
+    ///     .greater_than(50_000_000)
+    ///     .build();
     /// assert_eq!(condition.volume, 50_000_000);
     /// ```
     pub fn new(contract_id: impl Into<ContractId>, exchange: impl Into<String>) -> Self {
@@ -1122,13 +1163,19 @@ impl<Threshold> VolumeConditionBuilder<Threshold> {
     ///
     /// Default is `true` (AND).
     ///
+    /// Takes effect when the condition is added to `Order::conditions` directly;
+    /// `OrderBuilder::condition` / `and_condition` / `or_condition` set this flag themselves.
+    ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::conditions::VolumeCondition;
     ///
-    /// // OR this condition with the next one on the order.
-    /// let condition = VolumeCondition::builder(265598, "SMART").greater_than(50_000_000).conjunction(false).build();
+    /// // OR with the next condition in a hand-built `Order::conditions`.
+    /// let condition = VolumeCondition::builder(265598, "SMART")
+    ///     .greater_than(50_000_000)
+    ///     .conjunction(false)
+    ///     .build();
     /// assert!(!condition.is_conjunction);
     /// ```
     pub fn conjunction(mut self, is_conjunction: bool) -> Self {
@@ -1141,6 +1188,9 @@ impl VolumeConditionBuilder<i32> {
     /// Build the volume condition.
     ///
     /// # Examples
+    ///
+    /// [`OrderBuilder::condition`](crate::orders::OrderBuilder::condition) takes the builder directly;
+    /// `build()` is only needed for the [`VolumeCondition`] struct itself.
     ///
     /// ```
     /// use ibapi::orders::conditions::VolumeCondition;
@@ -1231,7 +1281,9 @@ impl PercentChangeConditionBuilder<Missing> {
     /// use ibapi::orders::conditions::PercentChangeConditionBuilder;
     ///
     /// // Same as `PercentChangeCondition::builder(..)`.
-    /// let condition = PercentChangeConditionBuilder::new(265598, "SMART").greater_than(5.0).build();
+    /// let condition = PercentChangeConditionBuilder::new(265598, "SMART")
+    ///     .greater_than(5.0)
+    ///     .build();
     /// assert_eq!(condition.percent, 5.0);
     /// ```
     pub fn new(contract_id: impl Into<ContractId>, exchange: impl Into<String>) -> Self {
@@ -1291,13 +1343,19 @@ impl<Threshold> PercentChangeConditionBuilder<Threshold> {
     ///
     /// Default is `true` (AND).
     ///
+    /// Takes effect when the condition is added to `Order::conditions` directly;
+    /// `OrderBuilder::condition` / `and_condition` / `or_condition` set this flag themselves.
+    ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::conditions::PercentChangeCondition;
     ///
-    /// // OR this condition with the next one on the order.
-    /// let condition = PercentChangeCondition::builder(265598, "SMART").greater_than(5.0).conjunction(false).build();
+    /// // OR with the next condition in a hand-built `Order::conditions`.
+    /// let condition = PercentChangeCondition::builder(265598, "SMART")
+    ///     .greater_than(5.0)
+    ///     .conjunction(false)
+    ///     .build();
     /// assert!(!condition.is_conjunction);
     /// ```
     pub fn conjunction(mut self, is_conjunction: bool) -> Self {
@@ -1310,6 +1368,9 @@ impl PercentChangeConditionBuilder<f64> {
     /// Build the percent change condition.
     ///
     /// # Examples
+    ///
+    /// [`OrderBuilder::condition`](crate::orders::OrderBuilder::condition) takes the builder directly;
+    /// `build()` is only needed for the [`PercentChangeCondition`] struct itself.
     ///
     /// ```
     /// use ibapi::orders::conditions::PercentChangeCondition;

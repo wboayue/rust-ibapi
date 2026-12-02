@@ -1014,7 +1014,11 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// ```
     /// use ibapi::orders::{Order, TimeInForce};
     ///
-    /// let order = Order::builder().buy(100).limit(150.0).time_in_force(TimeInForce::ImmediateOrCancel).build()?;
+    /// let order = Order::builder()
+    ///     .buy(100)
+    ///     .limit(150.0)
+    ///     .time_in_force(TimeInForce::ImmediateOrCancel)
+    ///     .build()?;
     /// assert_eq!(order.tif, TimeInForce::ImmediateOrCancel);
     /// # Ok::<(), ibapi::Error>(())
     /// ```
@@ -1211,7 +1215,12 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// ```
     /// use ibapi::orders::Order;
     ///
-    /// let order = Order::builder().buy(100).limit(150.0).outside_rth().regular_hours_only().build()?;
+    /// let order = Order::builder()
+    ///     .buy(100)
+    ///     .limit(150.0)
+    ///     .outside_rth()
+    ///     .regular_hours_only()
+    ///     .build()?;
     /// assert!(!order.outside_rth);
     /// # Ok::<(), ibapi::Error>(())
     /// ```
@@ -1228,7 +1237,11 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// use ibapi::market_data::TradingHours;
     /// use ibapi::orders::Order;
     ///
-    /// let order = Order::builder().buy(100).limit(150.0).trading_hours(TradingHours::Extended).build()?;
+    /// let order = Order::builder()
+    ///     .buy(100)
+    ///     .limit(150.0)
+    ///     .trading_hours(TradingHours::Extended)
+    ///     .build()?;
     /// assert!(order.outside_rth);
     /// # Ok::<(), ibapi::Error>(())
     /// ```
@@ -1475,7 +1488,8 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// use ibapi::orders::Order;
     ///
     /// let order = Order::builder().buy(100).limit(150.0).do_not_transmit().build()?;
-    /// // TWS holds the order until one sent with `transmit` set releases it.
+    /// // TWS holds the order without sending it to the exchange. A later child in its group
+    /// // sent with `transmit` set (as a bracket's last leg is) releases them together.
     /// assert!(!order.transmit);
     /// # Ok::<(), ibapi::Error>(())
     /// ```
@@ -1658,7 +1672,12 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// ```
     /// use ibapi::orders::Order;
     ///
-    /// let order = Order::builder().buy(1000).limit(150.0).algo("Vwap").algo_param("maxPctVol", "0.2").build()?;
+    /// let order = Order::builder()
+    ///     .buy(1000)
+    ///     .limit(150.0)
+    ///     .algo("Vwap")
+    ///     .algo_param("maxPctVol", "0.2")
+    ///     .build()?;
     /// assert_eq!(order.algo_strategy, "Vwap");
     /// assert_eq!(order.algo_params[0].tag, "maxPctVol");
     /// assert_eq!(order.algo_params[0].value, "0.2");
@@ -1735,7 +1754,13 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// ```
     /// use ibapi::orders::{Order, OrderType, VolatilityType};
     ///
-    /// let order = Order::builder().buy(1).order_type(OrderType::Volatility).volatility(40.0).volatility_type(VolatilityType::Annual).build()?;
+    /// let order = Order::builder()
+    ///     .buy(1)
+    ///     .order_type(OrderType::Volatility)
+    ///     .volatility(40.0)
+    ///     .volatility_type(VolatilityType::Annual)
+    ///     .build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::Volatility));
     /// assert_eq!(order.volatility, Some(40.0));
     /// # Ok::<(), ibapi::Error>(())
     /// ```
@@ -1886,7 +1911,11 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// use ibapi::orders::builder::CompeteAgainstBest;
     /// use ibapi::orders::Order;
     ///
-    /// let order = Order::builder().buy(100).peg_best(150.0, CompeteAgainstBest::Offset(0.01)).min_compete_size(200).build()?;
+    /// let order = Order::builder()
+    ///     .buy(100)
+    ///     .peg_best(150.0, CompeteAgainstBest::Offset(0.01))
+    ///     .min_compete_size(200)
+    ///     .build()?;
     /// assert_eq!(order.min_compete_size, Some(200));
     /// # Ok::<(), ibapi::Error>(())
     /// ```
@@ -2063,7 +2092,11 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// ```
     /// use ibapi::orders::Order;
     ///
-    /// let order = Order::builder().buy(1).pegged_to_stock(0.5, 2.10).stock_reference_price(150.0).build()?;
+    /// let order = Order::builder()
+    ///     .buy(1)
+    ///     .pegged_to_stock(0.5, 2.10)
+    ///     .stock_reference_price(150.0)
+    ///     .build()?;
     /// assert_eq!(order.stock_ref_price, Some(150.0));
     /// # Ok::<(), ibapi::Error>(())
     /// ```
@@ -2081,7 +2114,11 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// ```
     /// use ibapi::orders::Order;
     ///
-    /// let order = Order::builder().buy(1).pegged_to_stock(0.5, 2.10).stock_range(140.0, 160.0).build()?;
+    /// let order = Order::builder()
+    ///     .buy(1)
+    ///     .pegged_to_stock(0.5, 2.10)
+    ///     .stock_range(140.0, 160.0)
+    ///     .build()?;
     /// assert_eq!(order.stock_range_lower, Some(140.0));
     /// assert_eq!(order.stock_range_upper, Some(160.0));
     /// # Ok::<(), ibapi::Error>(())
@@ -2136,7 +2173,11 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// ```
     /// use ibapi::orders::Order;
     ///
-    /// let order = Order::builder().buy(100).pegged_to_benchmark(50.0, 12345, "ISLAND").pegged_change_amount(0.02).build()?;
+    /// let order = Order::builder()
+    ///     .buy(100)
+    ///     .pegged_to_benchmark(50.0, 12345, "ISLAND")
+    ///     .pegged_change_amount(0.02)
+    ///     .build()?;
     /// assert_eq!(order.pegged_change_amount, Some(0.02));
     /// # Ok::<(), ibapi::Error>(())
     /// ```
@@ -2152,7 +2193,11 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// ```
     /// use ibapi::orders::Order;
     ///
-    /// let order = Order::builder().buy(100).pegged_to_benchmark(50.0, 12345, "ISLAND").pegged_change_amount_decrease().build()?;
+    /// let order = Order::builder()
+    ///     .buy(100)
+    ///     .pegged_to_benchmark(50.0, 12345, "ISLAND")
+    ///     .pegged_change_amount_decrease()
+    ///     .build()?;
     /// assert!(order.is_pegged_change_amount_decrease);
     /// # Ok::<(), ibapi::Error>(())
     /// ```
@@ -2169,7 +2214,11 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// ```
     /// use ibapi::orders::Order;
     ///
-    /// let order = Order::builder().buy(100).pegged_to_benchmark(50.0, 12345, "ISLAND").reference_change_amount(0.01).build()?;
+    /// let order = Order::builder()
+    ///     .buy(100)
+    ///     .pegged_to_benchmark(50.0, 12345, "ISLAND")
+    ///     .reference_change_amount(0.01)
+    ///     .build()?;
     /// assert_eq!(order.reference_change_amount, Some(0.01));
     /// # Ok::<(), ibapi::Error>(())
     /// ```
@@ -2189,7 +2238,11 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// ```
     /// use ibapi::orders::Order;
     ///
-    /// let order = Order::builder().buy(100).pegged_to_benchmark(50.0, 12345, "ISLAND").reference_range(48.0, 52.0).build()?;
+    /// let order = Order::builder()
+    ///     .buy(100)
+    ///     .pegged_to_benchmark(50.0, 12345, "ISLAND")
+    ///     .reference_range(48.0, 52.0)
+    ///     .build()?;
     /// assert_eq!(order.stock_range_lower, Some(48.0));
     /// assert_eq!(order.stock_range_upper, Some(52.0));
     /// # Ok::<(), ibapi::Error>(())
@@ -2738,7 +2791,7 @@ impl<'a, C, E, P, L> BracketOrderBuilder<'a, C, E, P, L> {
     /// use ibapi::contracts::Contract;
     ///
     /// let contract = Contract::stock("AAPL").build();
-    /// let ids = client
+    /// client
     ///     .order(&contract)
     ///     .buy(100)
     ///     .bracket()
@@ -2747,7 +2800,6 @@ impl<'a, C, E, P, L> BracketOrderBuilder<'a, C, E, P, L> {
     ///     .stop_loss(145.0)
     ///     .submit_all()
     ///     .await?;
-    /// println!("parent {} take-profit {} stop-loss {}", ids.parent, ids.take_profit, ids.stop_loss);
     /// # Ok(())
     /// # }
     /// ```
@@ -2765,7 +2817,7 @@ impl<'a, C, E, P, L> BracketOrderBuilder<'a, C, E, P, L> {
     /// use ibapi::contracts::Contract;
     ///
     /// let contract = Contract::stock("AAPL").build();
-    /// let ids = client
+    /// client
     ///     .order(&contract)
     ///     .buy(100)
     ///     .bracket()
@@ -2774,7 +2826,6 @@ impl<'a, C, E, P, L> BracketOrderBuilder<'a, C, E, P, L> {
     ///     .stop_loss(145.0)
     ///     .submit_all()
     ///     .await?;
-    /// println!("parent {} take-profit {} stop-loss {}", ids.parent, ids.take_profit, ids.stop_loss);
     /// # Ok(())
     /// # }
     /// ```
@@ -2792,7 +2843,7 @@ impl<'a, C, E, P, L> BracketOrderBuilder<'a, C, E, P, L> {
     /// use ibapi::contracts::Contract;
     ///
     /// let contract = Contract::stock("AAPL").build();
-    /// let ids = client
+    /// client
     ///     .order(&contract)
     ///     .buy(100)
     ///     .bracket()
@@ -2801,7 +2852,6 @@ impl<'a, C, E, P, L> BracketOrderBuilder<'a, C, E, P, L> {
     ///     .stop_loss(145.0)
     ///     .submit_all()
     ///     .await?;
-    /// println!("parent {} take-profit {} stop-loss {}", ids.parent, ids.take_profit, ids.stop_loss);
     /// # Ok(())
     /// # }
     /// ```
@@ -2819,16 +2869,15 @@ impl<'a, C, E, P, L> BracketOrderBuilder<'a, C, E, P, L> {
     /// use ibapi::contracts::Contract;
     ///
     /// let contract = Contract::stock("AAPL").build();
-    /// let ids = client
+    /// client
     ///     .order(&contract)
     ///     .buy(100)
     ///     .bracket()
     ///     .entry_limit(150.0)
-    ///     .stop_loss(145.0)
     ///     .take_profit(160.0)
+    ///     .stop_loss(145.0)
     ///     .submit_all()
     ///     .await?;
-    /// println!("parent {} take-profit {} stop-loss {}", ids.parent, ids.take_profit, ids.stop_loss);
     /// # Ok(())
     /// # }
     /// ```

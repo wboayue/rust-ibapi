@@ -63,7 +63,12 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
     /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
     /// use ibapi::prelude::*;
     ///
-    /// let mut events = client.exercise_options(contract).exercise(1).submit().await?.filter_data();
+    /// let mut events = client
+    ///     .exercise_options(contract)
+    ///     .exercise(1)
+    ///     .submit()
+    ///     .await?
+    ///     .filter_data();
     /// if let Some(event) = events.next().await {
     ///     println!("first exercise event: {:?}", event?);
     /// }
@@ -81,12 +86,11 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
     /// ```no_run
     /// # #[cfg(feature = "async")]
     /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
-    /// use ibapi::prelude::*;
-    ///
-    /// let mut events = client.exercise_options(contract).lapse(1).submit().await?.filter_data();
-    /// if let Some(event) = events.next().await {
-    ///     println!("first exercise event: {:?}", event?);
-    /// }
+    /// let subscription = client
+    ///     .exercise_options(contract)
+    ///     .lapse(1)
+    ///     .submit()
+    ///     .await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -112,12 +116,12 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
     /// ```no_run
     /// # #[cfg(feature = "async")]
     /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
-    /// use ibapi::prelude::*;
-    ///
-    /// let mut events = client.exercise_options(contract).exercise(1).account("DU1234567").submit().await?.filter_data();
-    /// if let Some(event) = events.next().await {
-    ///     println!("first exercise event: {:?}", event?);
-    /// }
+    /// let subscription = client
+    ///     .exercise_options(contract)
+    ///     .exercise(1)
+    ///     .account("DU1234567")
+    ///     .submit()
+    ///     .await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -134,13 +138,13 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
     /// ```no_run
     /// # #[cfg(feature = "async")]
     /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
-    /// use ibapi::prelude::*;
-    ///
     /// // Exercise even though the option is out of the money.
-    /// let mut events = client.exercise_options(contract).exercise(1).override_natural_action().submit().await?.filter_data();
-    /// if let Some(event) = events.next().await {
-    ///     println!("first exercise event: {:?}", event?);
-    /// }
+    /// let subscription = client
+    ///     .exercise_options(contract)
+    ///     .exercise(1)
+    ///     .override_natural_action()
+    ///     .submit()
+    ///     .await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -158,12 +162,14 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
     /// ```no_run
     /// # #[cfg(feature = "async")]
     /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
-    /// use ibapi::prelude::*;
+    /// use time::macros::datetime;
     ///
-    /// let mut events = client.exercise_options(contract).exercise(1).manual_order_time(time::OffsetDateTime::now_utc()).submit().await?.filter_data();
-    /// if let Some(event) = events.next().await {
-    ///     println!("first exercise event: {:?}", event?);
-    /// }
+    /// let subscription = client
+    ///     .exercise_options(contract)
+    ///     .exercise(1)
+    ///     .manual_order_time(datetime!(2026-12-18 15:00 UTC))
+    ///     .submit()
+    ///     .await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -182,12 +188,12 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
     /// ```no_run
     /// # #[cfg(feature = "async")]
     /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
-    /// use ibapi::prelude::*;
-    ///
-    /// let mut events = client.exercise_options(contract).exercise(1).customer_account("CUST001").submit().await?.filter_data();
-    /// if let Some(event) = events.next().await {
-    ///     println!("first exercise event: {:?}", event?);
-    /// }
+    /// let subscription = client
+    ///     .exercise_options(contract)
+    ///     .exercise(1)
+    ///     .customer_account("CUST001")
+    ///     .submit()
+    ///     .await?;
     /// # Ok(())
     /// # }
     /// ```
@@ -205,12 +211,12 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
     /// ```no_run
     /// # #[cfg(feature = "async")]
     /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
-    /// use ibapi::prelude::*;
-    ///
-    /// let mut events = client.exercise_options(contract).exercise(1).professional_customer().submit().await?.filter_data();
-    /// if let Some(event) = events.next().await {
-    ///     println!("first exercise event: {:?}", event?);
-    /// }
+    /// let subscription = client
+    ///     .exercise_options(contract)
+    ///     .exercise(1)
+    ///     .professional_customer()
+    ///     .submit()
+    ///     .await?;
     /// # Ok(())
     /// # }
     /// ```
