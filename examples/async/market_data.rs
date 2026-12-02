@@ -106,7 +106,7 @@ async fn example_streaming_with_tick_types(client: &Arc<Client>, contract: &Cont
 async fn example_snapshot(client: &Arc<Client>, contract: &Contract) -> Result<(), Box<dyn std::error::Error>> {
     println!("Example 2: One-time snapshot\n");
 
-    let ticks = client.market_data(contract).snapshot_once(Duration::from_secs(5)).await?;
+    let ticks = client.market_data(contract).fetch_snapshot(Duration::from_secs(5)).await?;
     let quote = Quote::from_ticks(&ticks);
     println!("Snapshot ({} ticks): {quote:#?}", ticks.len());
     Ok(())

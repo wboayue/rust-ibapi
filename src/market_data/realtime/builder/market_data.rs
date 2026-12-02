@@ -11,7 +11,7 @@ mod tests;
 /// Builder for creating market data subscriptions with a fluent interface.
 ///
 /// Defaults: no generic ticks, streaming (not snapshot), no regulatory
-/// snapshot. Terminals: `.subscribe()`, or `.snapshot_once(timeout)` for a
+/// snapshot. Terminals: `.subscribe()`, or `.fetch_snapshot(timeout)` for a
 /// collected one-shot snapshot.
 #[must_use = "MarketDataBuilder does nothing until you call .subscribe()"]
 pub struct MarketDataBuilder<'a, C> {
@@ -208,15 +208,29 @@ impl<'a> MarketDataBuilder<'a, crate::client::sync::Client> {
         crate::market_data::realtime::sync::market_data(self.client, self.contract, &self.generic_ticks, self.snapshot, self.regulatory_snapshot)
     }
 
-    /// Request a one-shot snapshot and collect the resulting ticks.
+    /// Request a one-shot snapshot and return its ticks.
     ///
     /// Forces [`snapshot`](Self::snapshot) mode, subscribes, and collects every
-    /// tick until the snapshot completes (or `timeout` elapses), returning the
-    /// accumulated [`TickTypes`]; fold them with
+    /// tick until TWS's snapshot end, returning the [`TickTypes`] without the
+    /// end marker; fold them with
     /// [`Quote::from_ticks`](crate::market_data::realtime::Quote::from_ticks).
-    /// This replaces the hand-written collect-with-timeout loop. See
-    /// [`Subscription::collect_for`](crate::subscriptions::sync::Subscription::collect_for)
-    /// for the underlying terminal and its stop conditions.
+    /// Live, snapshots ended 0.2 to 0.6 s after the request (2026-12-02, paper
+    /// IB Gateway 226: AAPL, SPY, IBKR, EUR.USD), so `timeout` is a safety bound.
+    ///
+    /// # Errors
+    ///
+    /// A snapshot that doesn't complete is an error, never a shorter `Vec`
+    /// ([`Subscription::collect_to_end_within`](crate::subscriptions::sync::Subscription::collect_to_end_within)):
+    ///
+    /// | Outcome | Result |
+    /// |---|---|
+    /// | Snapshot end | `Ok(ticks)` |
+    /// | TWS rejects the request, such as 354 (no market data permission) or 10089 | [`Error::Notice`] |
+    /// | `timeout` passes first | [`Error::Timeout`]; ticks read so far are dropped |
+    /// | Stream closed without the end | [`Error::UnexpectedEndOfStream`] |
+    ///
+    /// Notices that don't end the request, such as 10167 (delayed data
+    /// follows), are logged at `warn!`.
     ///
     /// # Examples
     ///
@@ -229,14 +243,13 @@ impl<'a> MarketDataBuilder<'a, crate::client::sync::Client> {
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     /// let contract = Contract::stock("AAPL").build();
     ///
-    /// let ticks = client.market_data(&contract).snapshot_once(Duration::from_secs(5)).expect("snapshot failed");
+    /// let ticks = client.market_data(&contract).fetch_snapshot(Duration::from_secs(5)).expect("snapshot failed");
     /// let quote = Quote::from_ticks(&ticks);
     /// println!("bid {:?} ask {:?} last {:?}", quote.bid, quote.ask, quote.last);
     /// ```
-    pub fn snapshot_once(mut self, timeout: Duration) -> Result<Vec<TickTypes>, Error> {
+    pub fn fetch_snapshot(mut self, timeout: Duration) -> Result<Vec<TickTypes>, Error> {
         self.snapshot = true;
-        let subscription = self.subscribe()?;
-        Ok(subscription.collect_for(timeout))
+        self.subscribe()?.collect_to_end_within(timeout)
     }
 }
 
@@ -281,15 +294,29 @@ impl<'a> MarketDataBuilder<'a, crate::client::r#async::Client> {
             .await
     }
 
-    /// Request a one-shot snapshot and collect the resulting ticks.
+    /// Request a one-shot snapshot and return its ticks.
     ///
     /// Forces [`snapshot`](Self::snapshot) mode, subscribes, and collects every
-    /// tick until the snapshot completes (or `timeout` elapses), returning the
-    /// accumulated [`TickTypes`]; fold them with
+    /// tick until TWS's snapshot end, returning the [`TickTypes`] without the
+    /// end marker; fold them with
     /// [`Quote::from_ticks`](crate::market_data::realtime::Quote::from_ticks).
-    /// This replaces the hand-written collect-with-timeout loop. See
-    /// [`Subscription::collect_for`](crate::subscriptions::Subscription::collect_for)
-    /// for the underlying terminal and its stop conditions.
+    /// Live, snapshots ended 0.2 to 0.6 s after the request (2026-12-02, paper
+    /// IB Gateway 226: AAPL, SPY, IBKR, EUR.USD), so `timeout` is a safety bound.
+    ///
+    /// # Errors
+    ///
+    /// A snapshot that doesn't complete is an error, never a shorter `Vec`
+    /// ([`Subscription::collect_to_end_within`](crate::subscriptions::Subscription::collect_to_end_within)):
+    ///
+    /// | Outcome | Result |
+    /// |---|---|
+    /// | Snapshot end | `Ok(ticks)` |
+    /// | TWS rejects the request, such as 354 (no market data permission) or 10089 | [`Error::Notice`] |
+    /// | `timeout` passes first | [`Error::Timeout`]; ticks read so far are dropped |
+    /// | Stream closed without the end | [`Error::UnexpectedEndOfStream`] |
+    ///
+    /// Notices that don't end the request, such as 10167 (delayed data
+    /// follows), are logged at `warn!`.
     ///
     /// # Examples
     ///
@@ -302,14 +329,13 @@ impl<'a> MarketDataBuilder<'a, crate::client::r#async::Client> {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///     let contract = Contract::stock("AAPL").build();
     ///
-    ///     let ticks = client.market_data(&contract).snapshot_once(Duration::from_secs(5)).await.expect("snapshot failed");
+    ///     let ticks = client.market_data(&contract).fetch_snapshot(Duration::from_secs(5)).await.expect("snapshot failed");
     ///     let quote = Quote::from_ticks(&ticks);
     ///     println!("bid {:?} ask {:?} last {:?}", quote.bid, quote.ask, quote.last);
     /// }
     /// ```
-    pub async fn snapshot_once(mut self, timeout: Duration) -> Result<Vec<TickTypes>, Error> {
+    pub async fn fetch_snapshot(mut self, timeout: Duration) -> Result<Vec<TickTypes>, Error> {
         self.snapshot = true;
-        let mut subscription = self.subscribe().await?;
-        Ok(subscription.collect_for(timeout).await)
+        self.subscribe().await?.collect_to_end_within(timeout).await
     }
 }

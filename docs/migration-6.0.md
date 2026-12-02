@@ -147,6 +147,7 @@ then the serde rows and notes.
 | [115](#115-subscriptioncancel_and_drain-takes-a-duration) | `Subscription::cancel_and_drain` takes a `Duration` | compile |  |
 | [116](#116-contractstrike-is-optionf64) | `Contract::strike` is `Option<f64>` | compile + serde | serde: an unset strike is `null`, was `0.0` |
 | [117](#117-attach_adjustable_stop-takes-the-parents-order-id) | `attach_adjustable_stop` takes the parent's order id | compile |  |
+| [118](#118-snapshot_once-is-fetch_snapshot-which-returns-a-rejection-as-an-error) | `snapshot_once` is `fetch_snapshot`, which returns a rejection as an error | compile |  |
 
 ## Breaking changes
 
@@ -3688,3 +3689,34 @@ let stop = attach_adjustable_stop(&parent, 29.0, adjustment);
 // 6.0
 let stop = attach_adjustable_stop(parent_id, &parent, 29.0, adjustment);
 ```
+
+### 118. `snapshot_once` is `fetch_snapshot`, which returns a rejection as an error
+
+`MarketDataBuilder::snapshot_once(timeout)` collected with `collect_for`, which logs a terminal
+error and returns what it has. A rejected snapshot came back as `Ok` with the ticks read before
+the error: live, a snapshot of VOD on LSE without the market data permission drew 10090, then
+354, and `snapshot_once` returned `Ok` with one tick. A snapshot that timed out came back as `Ok`
+with partial ticks.
+
+`fetch_snapshot(timeout)` (async and blocking) replaces it, and returns:
+
+| Outcome | 5.x `snapshot_once` | 6.0 `fetch_snapshot` |
+|---|---|---|
+| Snapshot end | `Ok(ticks)` | `Ok(ticks)` |
+| TWS rejects the request (354, 10089, ...) | `Ok(ticks so far)` | `Err(Error::Notice(..))` |
+| `timeout` passes first | `Ok(ticks so far)` | `Err(Error::Timeout)` |
+| Stream closed without the end | `Ok(ticks so far)` | `Err(Error::UnexpectedEndOfStream)` |
+
+```rust,ignore
+// 5.x
+let ticks = client.market_data(&contract).snapshot_once(Duration::from_secs(5))?;
+
+// 6.0
+let ticks = client.market_data(&contract).fetch_snapshot(Duration::from_secs(5))?;
+```
+
+The rename is what makes this a compile break: each call site is flagged, so check what it does
+with an empty or partial result. Live, snapshots ended 0.2 to 0.6 s after the request (AAPL,
+SPY, IBKR, EUR.USD, paper IB Gateway 226, 2026-12-02), so a timeout of a few seconds is not
+cut short by a normal snapshot. To keep partial ticks, subscribe with `.snapshot().subscribe()`
+and call `collect_for(timeout)` on the subscription, as `snapshot_once` did.
