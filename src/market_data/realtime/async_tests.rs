@@ -465,7 +465,7 @@ async fn market_depth() {
         &market_depth_request()
             .request_id(TEST_REQ_ID_FIRST)
             .contract(&contract)
-            .number_of_rows(number_of_rows)
+            .number_of_rows(number_of_rows.into())
             .smart_depth(matches!(smart_depth, SmartDepth::Yes)),
     );
 }

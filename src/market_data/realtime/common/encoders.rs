@@ -53,14 +53,14 @@ pub(crate) fn encode_cancel_tick_by_tick(request_id: i32) -> Result<Vec<u8>, Err
     crate::proto::encoders::encode_cancel_by_id!(request_id, CancelTickByTick, OutgoingMessages::CancelTickByTickData)
 }
 
-pub(crate) fn encode_request_market_depth(request_id: i32, contract: &Contract, number_of_rows: i32, is_smart_depth: bool) -> Result<Vec<u8>, Error> {
+pub(crate) fn encode_request_market_depth(request_id: i32, contract: &Contract, number_of_rows: u16, is_smart_depth: bool) -> Result<Vec<u8>, Error> {
     use crate::messages::encode_protobuf_message;
     use crate::proto::encoders::some_bool;
     use prost::Message;
     let request = crate::proto::MarketDepthRequest {
         req_id: Some(request_id),
         contract: Some(crate::proto::encoders::encode_contract(contract)),
-        num_rows: Some(number_of_rows),
+        num_rows: Some(i32::from(number_of_rows)),
         is_smart_depth: some_bool(is_smart_depth),
         market_depth_options: Default::default(),
     };
