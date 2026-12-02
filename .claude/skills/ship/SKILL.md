@@ -39,7 +39,7 @@ git diff --name-only origin/main...HEAD
 | Behavior a user would notice | [changelog entry](../../../docs/rules/docs/changelog-entry.md) under `## [Unreleased]`, same PR |
 | Removed or renamed public item | [user docs sync](../../../docs/rules/docs/user-docs-sync.md); `grep -rn <old name> README.md docs/ examples/` |
 | Deleted or renamed any symbol | `grep -rn <symbol> docs/rules/ docs/wire-facts/ .claude/skills/` |
-| A breaking change | stop and ask: it queues for the next major |
+| A breaking change | stop and ask: it queues for the next major. Its migration-guide section: unnumbered, at the end of its area, with a classed Contents row, cited by anchor link ([user docs sync](../../../docs/rules/docs/user-docs-sync.md)) |
 
 Docs-only diffs (`*.md`, skills) skip the cargo gates but not `rules-check`.
 

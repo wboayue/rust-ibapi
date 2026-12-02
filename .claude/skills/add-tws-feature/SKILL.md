@@ -123,6 +123,8 @@ Order: types → message ids → registration → encoder → decoder → sync �
   can't catch a missing routing entry.
 - `CHANGELOG.md` under `## [Unreleased]`
   ([changelog entry](../../../docs/rules/docs/changelog-entry.md)).
+- A breaking change also adds its section to the next major's migration guide: unnumbered, at the end of its area, with a classed Contents row, cited by anchor link
+  ([user docs sync](../../../docs/rules/docs/user-docs-sync.md)).
 
 ## 7. Verify live
 
