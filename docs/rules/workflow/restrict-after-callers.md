@@ -10,7 +10,7 @@ triggers:
   - a plan says a narrowing is "transparent" to callers
 symbols: [non_exhaustive, must_use, private_interfaces, pub(crate)]
 related: [integration-crate-builds, modernize-touched-modules, floor-ratchet-splits]
-precedents: ["#547", "#548", "#581", "#665", "#1081", "#1232", "#1234", "#1251", "#1317", "#1463"]
+precedents: ["#547", "#548", "#581", "#665", "#1081", "#1232", "#1234", "#1251", "#1317", "#1463", "#1464"]
 ---
 
 A PR that adds a compile-time restriction to a public type — `#[non_exhaustive]`, `#[must_use]`,
@@ -103,3 +103,10 @@ probe found only the event-contract strings worth decoding, and they fit in the 
 - #1463 — `orders::builder::{Quantity, Price}` narrowed to `pub(crate)` with no
   `private_interfaces` fallout: no public fn, field, trait or `Error` payload named them. The
   only other public surface was the `ValidationError` rustdoc citing `Quantity::new`.
+- #1464 — `#[non_exhaustive]` on `subscriptions::Gap` and `IncomingMessages`, in one PR with
+  no PR-A: the caller fixes were a few `match` arms (two doctests, two examples, two `docs/`
+  snippets) and one import, the mechanical-noise exception. `Gap` qualified because the crate
+  produces every variant and every arm is the same resync, so a `_` arm costs a caller nothing;
+  `Gap::LiveUpdatesLost` had already broken the documented exhaustive match. `IncomingMessages`
+  qualified because supporting a new TWS message adds a variant; unknown ids already decode as
+  `NotValid`, so the set only grows across releases.

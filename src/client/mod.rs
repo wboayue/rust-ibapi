@@ -15,7 +15,7 @@
 //!   is enabled, `ibapi::Client` also resolves to the blocking client.
 //!
 //! The `client::sync` and `client::r#async` submodules where the impls live
-//! are crate-private; these two spellings are the only public paths.
+//! are crate-private; the two spellings above are the canonical public paths.
 
 pub(crate) mod builders;
 pub(crate) mod handshake_state;

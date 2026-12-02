@@ -2827,14 +2827,15 @@ let order = client.order(&contract).buy(100).limit(50.0).good_till_date("2026123
 takes one; requests are made through `Client` methods.
 
 `ibapi::IncomingMessages` stays public, since `StartupMessage::message_type` returns it, but is
-now `#[non_exhaustive]`: each new TWS message type is a new variant, which is no longer a breaking
-change. A `match` on it outside the crate needs a `_` arm.
+now `#[non_exhaustive]`. An id the client does not know already decodes as `NotValid`, but
+supporting a new TWS message adds a variant, so the set grows across releases; with the attribute
+that is no longer a breaking change. An exhaustive `match` on it outside the crate now needs a `_`
+arm.
 
 ```rust,ignore
 use ibapi::IncomingMessages;
 
-// 5.x: compiled only while it named every variant
-// 6.0
+// 6.0: a `_` arm is now required; 5.x compiled only while every variant was named
 match message_type {
     IncomingMessages::NextValidId => on_next_valid_id(),
     IncomingMessages::ManagedAccounts => on_managed_accounts(),

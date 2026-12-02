@@ -29,7 +29,9 @@ pub(crate) const MESSAGE_ID_LEN: usize = 4;
 
 /// Messages emitted by TWS/Gateway over the market data socket.
 ///
-/// `#[non_exhaustive]`: TWS adds message types, and each one becomes a variant.
+/// `#[non_exhaustive]`: an id the client does not know already decodes as
+/// [`NotValid`](Self::NotValid), but supporting a new TWS message adds a
+/// variant, so the set grows across releases.
 #[derive(Debug, Default, PartialEq, Eq, Hash, Copy, Clone)]
 #[non_exhaustive]
 pub enum IncomingMessages {
