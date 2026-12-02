@@ -665,20 +665,22 @@ close (17:58-18:05 ET), paper Gateway, server 226; the first two runs AAPL with 
   (one paper account); a reply of more than one frame, which was not seen; non-US stocks; both
   anchors with bid/ask or midpoint ticks.
 
-### Snapshots end within a second
+### Snapshot end timing
 
-*Live 2026-12-02 16:37 ET (US after-hours), paper IB Gateway, server 226; #1452.*
+*Live 2026-12-02 16:37-16:55 ET (US after-hours), paper IB Gateway, server 226; #1452.*
 
-`reqMktData` snapshots, two rounds each, timed from the request:
+`reqMktData` snapshots, timed from the request; market data types 1 (real-time) and 3
+(delayed) where noted:
 
-- AAPL, SPY, IBKR: first tick 0.12-0.18 s, `TickSnapshotEnd` 0.19-0.25 s, after 11-12 ticks.
-- EUR.USD: `TickSnapshotEnd` at 0.58 s, then 0.19 s, after 9 ticks.
+- AAPL, MSFT, SPY, IBKR, SIRI: `TickSnapshotEnd` 0.19-0.42 s, after 11-12 ticks, types 1 and 3.
+- ES front month: 0.18-0.59 s, 12 ticks, types 1 and 3. EUR.USD: 0.19-0.65 s, 9 ticks.
+- AAPL 300 call, Jan 2027: 11.49 s (type 3) and 11.70 s (type 1), 10 ticks. This matches the C#
+  `EWrapper.tickSnapshotEnd` doc ("expected to occur 11 seconds after beginning of request"):
+  TWS ends a snapshot that lacks some ticks itself, at about 11 s, with what it has.
 - VOD (LSE, GBP; no permission on this account): 10090 at 0.5-1.7 s, then 354 right after,
   which ended the request. No `TickSnapshotEnd`.
-- So `MarketDataBuilder::fetch_snapshot` treats a missing end as an error: a snapshot that
-  completes does so well inside a few seconds.
-- **Not probed:** RTH; an illiquid or halted contract; options and futures; delayed data types
-  (3, 4); the regulatory snapshot.
+- **Not probed:** RTH; a halted contract; futures options; delayed-frozen types (2, 4); the
+  regulatory snapshot.
 
 ### Market data type and permission notices
 

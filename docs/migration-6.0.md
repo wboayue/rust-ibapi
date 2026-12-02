@@ -3712,11 +3712,13 @@ with partial ticks.
 let ticks = client.market_data(&contract).snapshot_once(Duration::from_secs(5))?;
 
 // 6.0
-let ticks = client.market_data(&contract).fetch_snapshot(Duration::from_secs(5))?;
+let ticks = client.market_data(&contract).fetch_snapshot(Duration::from_secs(15))?;
 ```
 
 The rename is what makes this a compile break: each call site is flagged, so check what it does
-with an empty or partial result. Live, snapshots ended 0.2 to 0.6 s after the request (AAPL,
-SPY, IBKR, EUR.USD, paper IB Gateway 226, 2026-12-02), so a timeout of a few seconds is not
-cut short by a normal snapshot. To keep partial ticks, subscribe with `.snapshot().subscribe()`
+with an empty or partial result, and its timeout. TWS ends a snapshot itself about 11 s after
+the request at the latest, with the ticks it has. Live, stocks, ES and EUR.USD ended in 0.2 to
+0.6 s, but an after-hours option took 11.5 to 11.7 s (paper IB Gateway 226, 2026-12-02), so a
+5 s timeout that returned that option's partial ticks before now returns `Err(Error::Timeout)`.
+Use more than 11 s. To keep partial ticks, subscribe with `.snapshot().subscribe()`
 and call `collect_for(timeout)` on the subscription, as `snapshot_once` did.

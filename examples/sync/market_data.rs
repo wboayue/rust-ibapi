@@ -101,7 +101,7 @@ fn example_snapshot(client: &Client, contract: &Contract) {
 
     let ticks = client
         .market_data(contract)
-        .fetch_snapshot(Duration::from_secs(5))
+        .fetch_snapshot(Duration::from_secs(15))
         .expect("Failed to request snapshot");
     let quote = Quote::from_ticks(&ticks);
     println!("Snapshot ({} ticks): {quote:#?}", ticks.len());

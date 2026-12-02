@@ -97,7 +97,7 @@ impl Quote {
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     /// let contract = Contract::stock("AAPL").build();
     ///
-    /// let ticks = client.market_data(&contract).fetch_snapshot(Duration::from_secs(5)).expect("snapshot failed");
+    /// let ticks = client.market_data(&contract).fetch_snapshot(Duration::from_secs(15)).expect("snapshot failed");
     /// let quote = Quote::from_ticks(&ticks);
     /// println!("bid {:?} ask {:?} last {:?}", quote.bid, quote.ask, quote.last);
     /// # }

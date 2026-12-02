@@ -214,8 +214,11 @@ impl<'a> MarketDataBuilder<'a, crate::client::sync::Client> {
     /// tick until TWS's snapshot end, returning the [`TickTypes`] without the
     /// end marker; fold them with
     /// [`Quote::from_ticks`](crate::market_data::realtime::Quote::from_ticks).
-    /// Live, snapshots ended 0.2 to 0.6 s after the request (2026-12-02, paper
-    /// IB Gateway 226: AAPL, SPY, IBKR, EUR.USD), so `timeout` is a safety bound.
+    /// TWS ends a snapshot itself, with the ticks it has, about 11 s after the
+    /// request at the latest: live, stocks, ES and EUR.USD ended in 0.2 to 0.6 s
+    /// and an after-hours option in 11.5 to 11.7 s, real-time and delayed alike
+    /// (2026-12-02, paper IB Gateway 226). Give `timeout` more than 11 s; it
+    /// bounds only a snapshot TWS never ends.
     ///
     /// # Errors
     ///
@@ -243,7 +246,7 @@ impl<'a> MarketDataBuilder<'a, crate::client::sync::Client> {
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     /// let contract = Contract::stock("AAPL").build();
     ///
-    /// let ticks = client.market_data(&contract).fetch_snapshot(Duration::from_secs(5)).expect("snapshot failed");
+    /// let ticks = client.market_data(&contract).fetch_snapshot(Duration::from_secs(15)).expect("snapshot failed");
     /// let quote = Quote::from_ticks(&ticks);
     /// println!("bid {:?} ask {:?} last {:?}", quote.bid, quote.ask, quote.last);
     /// ```
@@ -300,8 +303,11 @@ impl<'a> MarketDataBuilder<'a, crate::client::r#async::Client> {
     /// tick until TWS's snapshot end, returning the [`TickTypes`] without the
     /// end marker; fold them with
     /// [`Quote::from_ticks`](crate::market_data::realtime::Quote::from_ticks).
-    /// Live, snapshots ended 0.2 to 0.6 s after the request (2026-12-02, paper
-    /// IB Gateway 226: AAPL, SPY, IBKR, EUR.USD), so `timeout` is a safety bound.
+    /// TWS ends a snapshot itself, with the ticks it has, about 11 s after the
+    /// request at the latest: live, stocks, ES and EUR.USD ended in 0.2 to 0.6 s
+    /// and an after-hours option in 11.5 to 11.7 s, real-time and delayed alike
+    /// (2026-12-02, paper IB Gateway 226). Give `timeout` more than 11 s; it
+    /// bounds only a snapshot TWS never ends.
     ///
     /// # Errors
     ///
@@ -329,7 +335,7 @@ impl<'a> MarketDataBuilder<'a, crate::client::r#async::Client> {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///     let contract = Contract::stock("AAPL").build();
     ///
-    ///     let ticks = client.market_data(&contract).fetch_snapshot(Duration::from_secs(5)).await.expect("snapshot failed");
+    ///     let ticks = client.market_data(&contract).fetch_snapshot(Duration::from_secs(15)).await.expect("snapshot failed");
     ///     let quote = Quote::from_ticks(&ticks);
     ///     println!("bid {:?} ask {:?} last {:?}", quote.bid, quote.ask, quote.last);
     /// }

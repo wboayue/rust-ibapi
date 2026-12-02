@@ -1,40 +1,53 @@
 use crate::common::test_utils::helpers::{proto_error_response, proto_response, TEST_REQ_ID_FIRST};
+use crate::market_data::realtime::TickTypes;
 use crate::messages::{IncomingMessages, ResponseMessage};
 use crate::stubs::MessageBusStub;
-use crate::testdata::builders::market_data::tick_price;
+use crate::testdata::builders::market_data::{tick_price, tick_snapshot_end};
 use crate::testdata::builders::ResponseProtoEncoder;
 use crate::Error;
 
-/// A snapshot that doesn't reach its end: each case's responses, and the error
-/// `fetch_snapshot` must return instead of the ticks read so far.
-struct SnapshotFailure {
+/// What `fetch_snapshot` returns for each way a snapshot can go: only a
+/// snapshot end is `Ok`; any other exit is an error, not the ticks read so far.
+struct SnapshotOutcome {
     label: &'static str,
     bus: MessageBusStub,
-    expected: fn(&Error) -> bool,
+    expected: fn(&Result<Vec<TickTypes>, Error>) -> bool,
 }
 
-fn snapshot_failures() -> Vec<SnapshotFailure> {
+fn snapshot_outcomes() -> Vec<SnapshotOutcome> {
     let tick = || proto_response(IncomingMessages::TickPrice, tick_price().tick_type(4).price(185.50).encode_proto());
     let ticks_then = |rest: Vec<ResponseMessage>| [vec![tick()], rest].concat();
     vec![
-        SnapshotFailure {
+        SnapshotOutcome {
+            label: "a notice that doesn't end the request (10167), then the end",
+            bus: MessageBusStub::with_ordered_responses(ticks_then(vec![
+                proto_error_response(
+                    TEST_REQ_ID_FIRST,
+                    10167,
+                    "Requested market data is not subscribed. Displaying delayed market data.",
+                ),
+                proto_response(IncomingMessages::TickSnapshotEnd, tick_snapshot_end().encode_proto()),
+            ])),
+            expected: |r| matches!(r, Ok(ticks) if ticks.len() == 1),
+        },
+        SnapshotOutcome {
             label: "rejected with 354",
             bus: MessageBusStub::with_ordered_responses(ticks_then(vec![proto_error_response(
                 TEST_REQ_ID_FIRST,
                 354,
                 "Requested market data is not subscribed.",
             )])),
-            expected: |e| matches!(e, Error::Notice(n) if n.code == 354),
+            expected: |r| matches!(r, Err(Error::Notice(n)) if n.code == 354),
         },
-        SnapshotFailure {
+        SnapshotOutcome {
             label: "no end before the timeout",
             bus: MessageBusStub::with_ordered_responses(ticks_then(vec![])).keeping_channels_open(),
-            expected: |e| matches!(e, Error::Timeout),
+            expected: |r| matches!(r, Err(Error::Timeout)),
         },
-        SnapshotFailure {
+        SnapshotOutcome {
             label: "stream closed without the end",
             bus: MessageBusStub::with_ordered_responses(ticks_then(vec![])),
-            expected: |e| matches!(e, Error::UnexpectedEndOfStream),
+            expected: |r| matches!(r, Err(Error::UnexpectedEndOfStream)),
         },
     ]
 }
@@ -263,16 +276,15 @@ mod sync_tests {
         assert_eq!(request_message_count(&bus), 1, "Should send one request message");
         assert_request_msg_id(&bus, 0, OutgoingMessages::RequestMarketData);
     }
+
     #[test]
-    fn fetch_snapshot_fails_without_snapshot_end() {
-        for case in super::snapshot_failures() {
+    fn fetch_snapshot_outcomes() {
+        for case in super::snapshot_outcomes() {
             let client = crate::client::blocking::Client::stubbed(Arc::new(case.bus), server_versions::SIZE_RULES);
             let contract = Contract::stock("AAPL").build();
 
-            match client.market_data(&contract).fetch_snapshot(Duration::from_millis(100)) {
-                Err(ref e) if (case.expected)(e) => {}
-                other => panic!("{}: got {other:?}", case.label),
-            }
+            let result = client.market_data(&contract).fetch_snapshot(Duration::from_millis(100));
+            assert!((case.expected)(&result), "{}: got {result:?}", case.label);
         }
     }
 }
@@ -398,15 +410,13 @@ mod async_tests {
     }
 
     #[tokio::test]
-    async fn fetch_snapshot_fails_without_snapshot_end() {
-        for case in super::snapshot_failures() {
+    async fn fetch_snapshot_outcomes() {
+        for case in super::snapshot_outcomes() {
             let client = crate::Client::stubbed(Arc::new(case.bus), server_versions::SIZE_RULES);
             let contract = Contract::stock("AAPL").build();
 
-            match client.market_data(&contract).fetch_snapshot(Duration::from_millis(100)).await {
-                Err(ref e) if (case.expected)(e) => {}
-                other => panic!("{}: got {other:?}", case.label),
-            }
+            let result = client.market_data(&contract).fetch_snapshot(Duration::from_millis(100)).await;
+            assert!((case.expected)(&result), "{}: got {result:?}", case.label);
         }
     }
 }
