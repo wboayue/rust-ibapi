@@ -605,10 +605,6 @@ pub struct DeltaNeutralContract {
 }
 
 /// ContractDetails provides extended contract details.
-///
-/// TWS also sends `minAlgoSize` and last price and size precision. They aren't decoded: a live
-/// check found `minAlgoSize` always `0` and the precision fields only on a stock, with no
-/// documented meaning (`docs/wire-facts/contracts.md#event-contract-minalgosize-and-precision-fields`).
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContractDetails {
@@ -768,6 +764,27 @@ pub struct ContractDetails {
     ///
     /// `None` when TWS reports no size rules for the contract; see [`Self::min_size`].
     pub suggested_size_increment: Option<f64>,
+    /// IBKR's `minAlgoSize`; by its name, a minimum algo-order size.
+    ///
+    /// A live check found `Some(0.0)` on every contract probed (stock, future, forex, crypto,
+    /// event contract), including AAPL, which takes algo orders, so `0` does not mean algos are
+    /// refused (`docs/wire-facts/contracts.md#event-contract-minalgosize-and-precision-fields`).
+    /// `None` when TWS leaves it out.
+    #[serde(default)]
+    pub min_algo_size: Option<f64>,
+    /// Last price precision, IBKR's `lastPricePrecision`: a step such as `0.000001`, not a digit
+    /// count.
+    ///
+    /// A live check found it only on a stock (AAPL, `0.000001`, smaller than its `min_tick`),
+    /// and `None` on futures, forex, crypto and event contracts. What the step governs is
+    /// undocumented
+    /// (`docs/wire-facts/contracts.md#event-contract-minalgosize-and-precision-fields`).
+    #[serde(default)]
+    pub last_price_precision: Option<f64>,
+    /// Last size precision, IBKR's `lastSizePrecision`: a step such as `0.000001`, not a digit
+    /// count. Seen with [`last_price_precision`](Self::last_price_precision); see there.
+    #[serde(default)]
+    pub last_size_precision: Option<f64>,
 
     // Fund fields (populated only for FUND security type)
     /// Fund name.

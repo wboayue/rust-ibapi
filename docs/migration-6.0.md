@@ -3014,3 +3014,17 @@ if requested.0 == "DU1234567" { /* .. */ }
 Err(Error::AccountUpdatesInUse { active, .. }) => client.account_updates(&active),
 if requested == "DU1234567" { /* .. */ }
 ```
+
+### 98. `ContractDetails` and `TickRequestParameters` gain the precision fields
+
+`ContractDetails` has three new `Option<f64>` fields, IBKR's `minAlgoSize`, `lastPricePrecision`
+and `lastSizePrecision`, and `TickRequestParameters` the last two. TWS sent them, and the client
+dropped them. As with §35, code that reads fields, or builds either type with
+`..Default::default()`, is unaffected. Two forms stop compiling:
+
+- A struct literal that names every field: add the three, or end it with
+  `..Default::default()`.
+- A destructuring pattern that names every field: add them, or end it with `..`.
+
+Serialized `ContractDetails` JSON from 5.x still deserializes: the three fields default to
+`None` when absent. `TickRequestParameters` has no serde derive.

@@ -535,12 +535,20 @@ fn sessions_skip_empty_entries_and_fail_on_one_bad_entry() {
     assert!(matches!(details.liquid_sessions(), Err(Error::Parse { value, .. }) if value == "20090507:0700-1830"));
 }
 
-/// JSON written before the event-contract fields existed still deserializes, with them empty.
+/// JSON written before the event-contract, `min_algo_size` and precision fields existed still
+/// deserializes, with them empty.
 #[test]
-fn contract_details_json_without_event_contract_fields_deserializes() {
+fn contract_details_json_without_6_0_fields_deserializes() {
     let mut json = serde_json::to_value(ContractDetails::default()).unwrap();
     let object = json.as_object_mut().unwrap();
-    for key in ["event_contract_topic", "event_contract_description", "event_contract_question"] {
+    for key in [
+        "event_contract_topic",
+        "event_contract_description",
+        "event_contract_question",
+        "min_algo_size",
+        "last_price_precision",
+        "last_size_precision",
+    ] {
         assert!(object.remove(key).is_some(), "{key} is serialized");
     }
 

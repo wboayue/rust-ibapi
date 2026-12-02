@@ -98,7 +98,8 @@ pub(crate) fn parse_optional_decimal(opt: Option<&str>) -> Result<Option<f64>, E
 ///
 /// **Transitional.** The fields whose absent value was reachable and meaningful
 /// use [`parse_optional_decimal`] and are `Option<f64>`: the histogram sizes,
-/// `ContractDetails::{min_size, size_increment, suggested_size_increment}`, and
+/// `ContractDetails::{min_size, size_increment, suggested_size_increment, min_algo_size,
+/// last_price_precision, last_size_precision}`, and
 /// the realtime and historical `Bar::{volume, wap}`, which TWS omits or sends as
 /// `-1` on a bar without trade data (`docs/wire-facts/market-data.md`). The C#
 /// reference client guards several remaining call sites with `HasX ?
