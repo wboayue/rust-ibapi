@@ -384,6 +384,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// [`buffer_limit`](Self::buffer_limit) all apply. The bars come as TWS sent
     /// them: after `between`, build a [`HistoricalData`] from them and the `End`
     /// window and call [`trim_to`](HistoricalData::trim_to).
+    /// `collect_to_end_within` returns both frames, `[Bars, End]`.
     ///
     /// Dropping the subscription before `End` sends `cancelHistoricalData`. To
     /// know when TWS is done with the request, use `cancel_and_drain`. Every TWS
@@ -662,6 +663,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// [`buffer_limit`](Self::buffer_limit) all apply. The bars come as TWS sent
     /// them: after `between`, build a [`HistoricalData`] from them and the `End`
     /// window and call [`trim_to`](HistoricalData::trim_to).
+    /// `collect_to_end_within` returns both frames, `[Bars, End]`.
     ///
     /// Dropping the subscription before `End` sends `cancelHistoricalData`. To
     /// know when TWS is done with the request, use `cancel_and_drain`. Every TWS

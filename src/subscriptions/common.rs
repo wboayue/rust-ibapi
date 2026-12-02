@@ -224,8 +224,9 @@ pub(crate) enum Bound<I> {
 }
 
 /// Applies one item to `rows`. Returns `Some` when collection ends: on a
-/// terminal error, a snapshot-end sentinel (not appended), or once `stop`
-/// fires on the rows (the triggering row is appended). Notices are logged; a
+/// terminal error, a snapshot end (appended only when it carries data,
+/// [`StreamDecoder::SNAPSHOT_END_CARRIES_DATA`]), or once `stop` fires on the
+/// rows (the triggering row is appended). Notices are logged; a
 /// gap is terminal ([`gap_as_error`]): the rows would be incomplete.
 pub(crate) fn collect_step<T: StreamDecoder<T>>(
     rows: &mut Vec<T>,
@@ -234,7 +235,12 @@ pub(crate) fn collect_step<T: StreamDecoder<T>>(
     context: &DecoderContext,
 ) -> Option<CollectStop> {
     match filter_notice(gap_as_error(item))? {
-        Ok(value) if value.is_snapshot_end(context) => Some(CollectStop::Stopped),
+        Ok(value) if value.is_snapshot_end(context) => {
+            if T::SNAPSHOT_END_CARRIES_DATA {
+                rows.push(value);
+            }
+            Some(CollectStop::Stopped)
+        }
         Ok(value) => {
             rows.push(value);
             stop(rows).then_some(CollectStop::Stopped)
@@ -511,6 +517,11 @@ pub(crate) trait StreamDecoder<T> {
     fn is_snapshot_end(&self, _context: &DecoderContext) -> bool {
         false
     }
+
+    /// Whether a snapshot-end item carries data, so the collect helpers and
+    /// `next_batch` append it before stopping. A bare sentinel such as
+    /// `TickTypes::SnapshotEnd` is left out. Default: `false`.
+    const SNAPSHOT_END_CARRIES_DATA: bool = false;
 
     /// Whether this item is the last TWS sends for the request, which TWS has
     /// ended with it. The stream yields the item, then ends as on an end
