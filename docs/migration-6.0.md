@@ -102,6 +102,7 @@ rows and notes.
 | [`ContractDetails::contract_month` and `real_expiration_date` are `Option<Expiry>`](#contractdetailscontract_month-and-real_expiration_date-are-optionexpiry) | compile + serde | serde: unset is `null` |
 | [`Contract::strike` is `Option<f64>`](#contractstrike-is-optionf64) | compile + serde | serde: an unset strike is `null`, was `0.0` |
 | [`contract_details` returns a builder; `contract_details_stream` is removed](#contract_details-returns-a-builder-contract_details_stream-is-removed) | compile |  |
+| [Contract builders drop the symbol type parameter](#contract-builders-drop-the-symbol-type-parameter) | compile |  |
 
 **[Orders and executions](#orders-and-executions)**
 
@@ -253,7 +254,7 @@ use ibapi::contracts::Missing;
 use ibapi::builder::Missing;
 ```
 
-Only code that names a builder's type needs the import, such as `OptionBuilder<Symbol, Missing, Missing>` in a signature.
+Only code that names a builder's type needs the import, such as `OptionBuilder<Missing, Missing>` in a signature.
 
 ### Bool fields keep the protobuf `is_` prefix
 
@@ -1158,7 +1159,7 @@ let option = Contract::call("AAPL").strike(150.0).expires_on(2024, 12, 20).build
 
 Every option `build()` call gains `?` (or handling of the error); the compiler finds each one where a `Contract` is expected.
 
-After `strike()`, the builder's strike type parameter is `f64`, where it was the validated `Strike`. Code that names the type writes `OptionBuilder<Symbol, f64, ExpirationDate>`. `Strike::new` returns `Result<Strike, ValidationError>` (`InvalidPrice`) instead of `Result<Strike, String>`; code that compared the error to its message text matches the variant instead.
+After `strike()`, the builder's strike type parameter is `f64`, where it was the validated `Strike`. Code that names the type writes `OptionBuilder<f64, ExpirationDate>`. `Strike::new` returns `Result<Strike, ValidationError>` (`InvalidPrice`) instead of `Result<Strike, String>`; code that compared the error to its message text matches the variant instead.
 
 ### `ContractDetails::market_rule_ids` is `Vec<i32>`
 
@@ -1623,6 +1624,37 @@ let subscription = client.contract_details(&contract).subscribe()?;
 On the async client, add `.fetch().await` where `.await` was. The compiler finds every site: a
 `Vec` method or `?` on the builder does not compile, and an unused builder warns through
 `#[must_use]`.
+### Contract builders drop the symbol type parameter
+
+`StockBuilder`, `OptionBuilder`, `FuturesBuilder` and `ContinuousFuturesBuilder` had a type
+parameter for the symbol, but every way to get one of them (`Contract::stock`, `call`, `put`,
+`futures`, `continuous_futures` and the builders' own `new`, `call` and `put`) takes the symbol,
+so it was always `Symbol`. The parameter is removed. The strike, expiry and month parameters
+are unchanged.
+
+| 5.x declaration | 5.x type after `Contract::..` | 6.0 type after `Contract::..` |
+|---|---|---|
+| `StockBuilder<S>` | `StockBuilder<Symbol>` | `StockBuilder` |
+| `OptionBuilder<Symbol, Strike, Expiry>` | `OptionBuilder<Symbol, Missing, Missing>` | `OptionBuilder<Missing, Missing>` |
+| `FuturesBuilder<Symbol, Month>` | `FuturesBuilder<Symbol, Missing>` | `FuturesBuilder<Missing>` |
+| `ContinuousFuturesBuilder<Symbol>` | `ContinuousFuturesBuilder<Symbol>` | `ContinuousFuturesBuilder` |
+
+```rust,ignore
+// 5.x
+fn cboe_call(symbol: &str) -> OptionBuilder<Symbol, Missing, Missing> {
+    Contract::call(symbol).on_exchange("CBOE")
+}
+
+// 6.0
+fn cboe_call(symbol: &str) -> OptionBuilder<Missing, Missing> {
+    Contract::call(symbol).on_exchange("CBOE")
+}
+```
+
+Method chains compile unchanged and build the same `Contract`. The compiler flags every use of
+a type written with the symbol argument; a `Symbol` import used only for that argument becomes
+unused. A short form that relied on the defaults, such as `FuturesBuilder<Symbol>`, now reads
+`Symbol` as the month and fails as a type mismatch where a builder is passed.
 
 ## Orders and executions
 

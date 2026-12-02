@@ -420,12 +420,12 @@ The builders use Rust's type system to track required fields:
 
 ```rust
 use ibapi::builder::Missing;
-use ibapi::contracts::{Contract, ExpirationDate, OptionBuilder, Symbol};
+use ibapi::contracts::{Contract, ExpirationDate, OptionBuilder};
 
 // The option builder tracks which fields are set in its type parameters
-let builder1: OptionBuilder<Symbol, Missing, Missing> = Contract::call("AAPL");
-let builder2: OptionBuilder<Symbol, f64, Missing> = builder1.strike(150.0);
-let builder3: OptionBuilder<Symbol, f64, ExpirationDate> = builder2.expires_on(2024, 12, 20);
+let builder1: OptionBuilder<Missing, Missing> = Contract::call("AAPL");
+let builder2: OptionBuilder<f64, Missing> = builder1.strike(150.0);
+let builder3: OptionBuilder<f64, ExpirationDate> = builder2.expires_on(2024, 12, 20);
 let contract = builder3.build()?;  // Build only available when all required fields are set
 
 // A spread tracks whether it has a leg yet
