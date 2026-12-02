@@ -38,9 +38,8 @@ The async client is on by default; features are additive:
 
 - **`main`** — 6.0 development (`6.0.0-dev`), the only maintained branch. 5.6.0 was the
   last 5.x release from `main`. Breaking changes (consistent naming, idiomatic API, cleanup;
-  see the 6.0 milestone) land here, each with its section and Contents row (with its class) in
-  `docs/migration-6.0.md`: unnumbered, at the end of its area, cited by anchor link, never `§N`.
-  `docs/migration-5.0.md` is frozen.
+  see the 6.0 milestone) land here, each with its section in `docs/migration-6.0.md`
+  ([user docs sync](docs/rules/docs/user-docs-sync.md)). `docs/migration-5.0.md` is frozen.
 - **`v2-stable`** — frozen. Touch it only to backport a specific named bug on explicit request.
 
 All changes go through pull requests.
@@ -161,10 +160,8 @@ precedents.
   [user docs sync](docs/rules/docs/user-docs-sync.md) — `README.md` and the next major's
   migration guide ship with the change; their fenced Rust snippets are compiled by nothing
 - **Adding a migration-guide section, or citing one from the CHANGELOG, another section or a
-  node** → [user docs sync](docs/rules/docs/user-docs-sync.md) — an unnumbered `### Title` at
-  the end of its `## Area`, plus a row at the end of that area's Contents table classed compile,
-  compile + serde, serde, runtime, mixed or none; cite it by anchor link
-  (`docs/migration-6.0.md#heading-slug`), never `§N`. `just rules-check` enforces the shape
+  node** → [user docs sync](docs/rules/docs/user-docs-sync.md) — unnumbered, at the end of its
+  area, with a classed Contents row, cited by anchor link
 - **A multi-PR arc concludes** (floor reached, major version, sweep finished) →
   [end-of-arc sweep](docs/rules/docs/user-docs-sync.md#at-the-end-of-an-arc) — one docs-only PR
   over `AGENTS.md`, `docs/rules/`, `README.md` and `docs/`
