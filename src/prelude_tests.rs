@@ -14,20 +14,23 @@ fn id_newtypes_convert_both_ways() {
     string_id::<AccountGroup>();
 }
 
+// Export guards: compile-only. Each fails to build when the prelude or module stops
+// exporting the name it uses.
+
 #[cfg(feature = "sync")]
-#[test]
-fn subscription_item_iter_ext_filters_notices() {
-    let items: Vec<Result<SubscriptionItem<i32>, Error>> = vec![
-        Ok(SubscriptionItem::Data(1)),
-        Ok(SubscriptionItem::Notice(crate::common::test_utils::helpers::test_notice(2104, "farm OK"))),
-        Ok(SubscriptionItem::Data(2)),
-    ];
-    let data: Vec<i32> = items.into_iter().filter_data().map(Result::unwrap).collect();
-    assert_eq!(data, vec![1, 2]);
+#[allow(dead_code)]
+fn prelude_exports_subscription_item_iter_ext(
+    items: std::vec::IntoIter<Result<SubscriptionItem<i32>, Error>>,
+) -> impl Iterator<Item = Result<i32, Error>> {
+    items.filter_data()
 }
 
-// Compiles only while the prelude names the builder.
 #[allow(dead_code)]
-fn contract_details_builder_in_prelude(builder: ContractDetailsBuilder<'_, Client>) -> i32 {
+fn prelude_exports_contract_details_builder(builder: ContractDetailsBuilder<'_, Client>) -> i32 {
     builder.request_id()
+}
+
+#[allow(dead_code)]
+fn realtime_exports_quote_side(side: crate::market_data::realtime::QuoteSide) -> f64 {
+    side.price
 }

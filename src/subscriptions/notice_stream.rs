@@ -371,7 +371,7 @@ pub mod async_impl {
     use std::pin::Pin;
     use std::task::{Context, Poll};
 
-    use futures::stream::Stream;
+    use futures::stream::{FusedStream, Stream};
     use futures::FutureExt;
     use tokio::sync::broadcast;
     use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
@@ -383,7 +383,8 @@ pub mod async_impl {
     /// A handle for receiving globally routed notices on the async transport.
     ///
     /// Implements [`Stream`], so the `StreamExt` combinators (`.take`,
-    /// `.filter`, ...) apply directly.
+    /// `.filter`, ...) apply directly, and [`FusedStream`], so it works in
+    /// `futures::select!` without `.fuse()`.
     ///
     /// If the consumer falls behind the fan-out, the evicted notices are
     /// replaced by one [`Gap::Lagged`] naming the dropped count, so a stateful
@@ -480,11 +481,15 @@ pub mod async_impl {
         /// }
         /// ```
         pub fn try_next(&mut self) -> Option<NoticeEvent> {
+            // One poll with a no-op waker. No wakeup is lost: a `Pending` poll leaves
+            // the receive future parked inside `BroadcastStream`, and the next real
+            // poll re-registers that future with its own waker before waiting.
             self.next().now_or_never().flatten()
         }
 
         /// `Stream` adapter for combinator-style consumption (`.take`, `.filter`, ...).
-        /// `NoticeStream` is itself a [`Stream`]; this borrows it as one.
+        /// Equivalent to `&mut notices`, since `NoticeStream` is itself a [`Stream`];
+        /// kept for compatibility.
         ///
         /// # Examples
         ///
@@ -514,6 +519,12 @@ pub mod async_impl {
         /// ```
         pub fn stream(&mut self) -> impl Stream<Item = NoticeEvent> + Unpin + '_ {
             self
+        }
+    }
+
+    impl FusedStream for NoticeStream {
+        fn is_terminated(&self) -> bool {
+            NoticeStream::is_terminated(self)
         }
     }
 

@@ -326,32 +326,103 @@ async fn subscription_no_retries_after_end_of_stream() {
     assert!(subscription.next().await.is_none(), "data yielded after the end marker");
 }
 
+/// `IntItem` plus both ways a request ends without its end marker: the item
+/// `99` (`ends_request`) and notice 10197 (`notice_ends_request`).
+#[derive(Debug)]
+struct EndingItem(i32);
+
+impl StreamDecoder<EndingItem> for EndingItem {
+    const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages] = &[IncomingMessages::TickPrice, IncomingMessages::TickSnapshotEnd];
+    const END_MESSAGES: &'static [IncomingMessages] = &[IncomingMessages::TickSnapshotEnd];
+
+    fn decode(_context: &DecoderContext, msg: &ResponseMessage) -> Result<EndingItem, Error> {
+        Ok(EndingItem(msg.peek_int(1)?))
+    }
+
+    fn is_snapshot_end(&self, _context: &DecoderContext) -> bool {
+        self.0 == -1
+    }
+
+    fn ends_request(&self) -> bool {
+        self.0 == 99
+    }
+
+    fn notice_ends_request(notice: &crate::messages::Notice) -> bool {
+        notice.code == 10197
+    }
+}
+
 #[tokio::test]
-async fn is_terminated_after_end_marker_or_error_not_snapshot_end() {
+async fn is_terminated_once_the_last_item_is_read() {
+    enum Then {
+        Read,
+        CloseThenRead,
+        CancelThenRead,
+    }
+    // (label, frames sent, then, items read, terminated after)
+    let cases: Vec<(&str, Vec<RoutedItem>, Then, usize, bool)> = vec![
+        ("new subscription", vec![], Then::Read, 0, false),
+        ("after a data item", vec![int_frame(10)], Then::Read, 1, false),
+        ("after the end marker", vec![int_frame(10), end_frame()], Then::Read, 2, true),
+        ("reads go on after a snapshot end", vec![int_frame(-1)], Then::Read, 1, false),
+        ("after an item that ends the request", vec![int_frame(99)], Then::Read, 1, true),
+        (
+            "after a notice that ends the request",
+            vec![RoutedItem::Notice(test_notice(10197, "ends"))],
+            Then::Read,
+            1,
+            true,
+        ),
+        (
+            "not after a notice that doesn't",
+            vec![RoutedItem::Notice(test_notice(2104, "farm OK"))],
+            Then::Read,
+            1,
+            false,
+        ),
+        (
+            "after a terminal error",
+            vec![RoutedItem::Error(Error::ConnectionReset)],
+            Then::Read,
+            1,
+            true,
+        ),
+        ("after the channel closes", vec![], Then::CloseThenRead, 1, true),
+        ("after a cancel", vec![], Then::CancelThenRead, 1, true),
+    ];
+    for (label, frames, then, reads, terminated) in cases {
+        let (mut sub, tx) = subscription::<EndingItem>();
+        for frame in frames {
+            tx.send(frame).unwrap();
+        }
+        match then {
+            Then::Read => {}
+            Then::CloseThenRead => drop(tx),
+            Then::CancelThenRead => sub.cancel().await,
+        }
+        for _ in 0..reads {
+            tokio::time::timeout(Duration::from_secs(1), sub.next()).await.expect(label);
+        }
+        assert_eq!(sub.is_terminated(), terminated, "{label}");
+        assert_eq!(FusedStream::is_terminated(&sub), terminated, "{label}: FusedStream");
+    }
+}
+
+#[tokio::test]
+async fn fused_subscription_works_in_select() {
     let (mut sub, tx) = subscription::<IntItem>();
-    assert!(!sub.is_terminated(), "new subscription");
     tx.send(int_frame(10)).unwrap();
-    assert!(matches!(sub.next().await, Some(Ok(SubscriptionItem::Data(IntItem(10))))));
-    assert!(!sub.is_terminated(), "after a data item");
     tx.send(end_frame()).unwrap();
-    assert!(sub.next().await.is_none());
-    assert!(sub.is_terminated(), "after the end marker");
 
-    // -1 is `IntItem`'s snapshot-end sentinel.
-    let (mut sub, tx) = subscription::<IntItem>();
-    tx.send(int_frame(-1)).unwrap();
-    assert!(matches!(sub.next().await, Some(Ok(SubscriptionItem::Data(IntItem(-1))))));
-    assert!(!sub.is_terminated(), "reads go on after a snapshot end");
-
-    let (mut sub, tx) = subscription::<IntItem>();
-    tx.send(RoutedItem::Error(Error::ConnectionReset)).unwrap();
-    assert!(matches!(sub.next().await, Some(Err(Error::ConnectionReset))));
-    assert!(sub.is_terminated(), "after a terminal error");
-
-    let (mut sub, _tx) = subscription::<IntItem>();
-    sub.cancel().await;
-    assert!(matches!(next_after_cancel(&mut sub).await, Some(Err(Error::Cancelled))));
-    assert!(sub.is_terminated(), "after a cancel");
+    let mut seen = Vec::new();
+    loop {
+        futures::select! {
+            item = sub.select_next_some() => seen.push(item.expect("item")),
+            complete => break,
+        }
+    }
+    assert!(matches!(seen.as_slice(), [SubscriptionItem::Data(IntItem(10))]), "{seen:?}");
+    assert!(sub.is_terminated());
 }
 
 #[tokio::test]

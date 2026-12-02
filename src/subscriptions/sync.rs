@@ -174,9 +174,10 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     }
 
     /// Whether the stream has terminated. Set once a `next`, `try_next` or
-    /// `next_timeout` call has returned TWS's end marker (as `None`), a
-    /// terminal error, or `Err(Error::Cancelled)` after [`cancel`](Self::cancel);
-    /// from then on those calls return `None` without reading. A snapshot's end
+    /// `next_timeout` call has yielded the stream's last item: TWS's end marker
+    /// (as `None`), an item or notice that ends the request, a terminal error,
+    /// or `Err(Error::Cancelled)` after [`cancel`](Self::cancel); from then on
+    /// those calls return `None` without reading. A snapshot's end
     /// tick does not set it, since the reads go on after it; the end tick is
     /// itself the signal that a snapshot is complete. Distinguishes between the
     /// `None` that [`try_next`](Self::try_next) and

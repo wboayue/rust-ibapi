@@ -276,4 +276,24 @@ mod async_tests {
         assert!(stream.is_terminated());
         assert!(stream.next().await.is_none());
     }
+
+    #[tokio::test]
+    async fn fused_notice_stream_works_in_select() {
+        use futures::stream::FusedStream;
+
+        let (sender, receiver) = broadcast::channel(8);
+        let mut stream = NoticeStream::new(receiver);
+        sender.send(notice_event(2104, "")).unwrap();
+        drop(sender);
+
+        let mut codes = Vec::new();
+        loop {
+            futures::select! {
+                event = stream.select_next_some() => codes.push(code(event)),
+                complete => break,
+            }
+        }
+        assert_eq!(codes, vec![2104]);
+        assert!(FusedStream::is_terminated(&stream));
+    }
 }
