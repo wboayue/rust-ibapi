@@ -222,8 +222,8 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// or a terminal error occurs. Notices are filtered (logged at `warn!`); the
     /// snapshot-end sentinel is not included in the returned `Vec`, but an end
     /// that carries data is, such as
-    /// [`HistoricalDataFrame::End`](crate::market_data::historical::HistoricalDataFrame::End). On a terminal
-    /// error the items collected so far are returned (the error is logged at
+    /// [`HistoricalDataFrame::End`](crate::market_data::historical::HistoricalDataFrame::End).
+    /// On a terminal error the items collected so far are returned (the error is logged at
     /// `warn!`). A [`SubscriptionItem::Gap`] counts as one: collection stops at
     /// the gap, so the rows have no hole.
     ///
@@ -358,7 +358,7 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     ///
     /// | Outcome | Result |
     /// |---|---|
-    /// | Batch-end marker | `Some(Ok(rows))`, the marker last |
+    /// | Batch-end marker, or a snapshot end that carries data | `Some(Ok(rows))`, the marker last |
     /// | `quiet` passed after a row | `Some(Ok(rows))` |
     /// | Stream ended | `Some(Ok(rows))` if any were read, else `None` |
     /// | Terminal error | `Some(Err(_))`; rows of the partial batch are dropped |
