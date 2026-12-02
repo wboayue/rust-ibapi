@@ -333,6 +333,26 @@ fn decode_contract_types_last_trade_date_or_contract_month() {
     }
 }
 
+#[test]
+fn decode_contract_reads_absent_or_zero_strike_as_none() {
+    // TWS sends strike 0.0 as a present field on non-option contracts
+    // (docs/wire-facts/contracts.md#strike-on-non-option-contracts).
+    let cases = [
+        (None, None),
+        (Some(0.0), None),
+        (Some(-0.0), None),
+        (Some(150.0), Some(150.0)),
+        (Some(0.5), Some(0.5)),
+    ];
+    for (raw, expected) in cases {
+        let proto_contract = proto::Contract {
+            strike: raw,
+            ..stk_contract()
+        };
+        assert_eq!(decode_contract(&proto_contract).unwrap().strike, expected, "{raw:?}");
+    }
+}
+
 /// A `proto::Contract` carrying a `sec_type`, for tests that are not about the
 /// absent `sec_type` above.
 fn stk_contract() -> proto::Contract {

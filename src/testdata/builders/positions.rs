@@ -8,7 +8,7 @@ use super::{RequestEncoder, ResponseProtoEncoder};
 use crate::common::test_utils::helpers::constants::{TEST_ACCOUNT, TEST_CONTRACT_ID, TEST_TICKER_ID};
 use crate::messages::OutgoingMessages;
 use crate::proto;
-use crate::proto::encoders::{some_f64_ne, some_i32_ne, some_str};
+use crate::proto::encoders::{some_i32_ne, some_str};
 
 #[derive(Clone, Debug)]
 pub struct PositionResponse {
@@ -17,7 +17,7 @@ pub struct PositionResponse {
     pub symbol: String,
     pub security_type: String,
     pub last_trade_date_or_contract_month: String,
-    pub strike: f64,
+    pub strike: Option<f64>,
     pub right: String,
     pub multiplier: String,
     pub exchange: String,
@@ -36,7 +36,7 @@ impl Default for PositionResponse {
             symbol: "TSLA".to_string(),
             security_type: "STK".to_string(),
             last_trade_date_or_contract_month: String::new(),
-            strike: 0.0,
+            strike: None,
             right: String::new(),
             multiplier: String::new(),
             exchange: "NASDAQ".to_string(),
@@ -87,7 +87,7 @@ impl ResponseProtoEncoder for PositionResponse {
                 symbol: some_str(&self.symbol),
                 sec_type: some_str(&self.security_type),
                 last_trade_date_or_contract_month: some_str(&self.last_trade_date_or_contract_month),
-                strike: some_f64_ne(self.strike, 0.0),
+                strike: self.strike,
                 right: some_str(&self.right),
                 multiplier: self.multiplier.parse::<f64>().ok(),
                 exchange: some_str(&self.exchange),
@@ -121,7 +121,7 @@ pub struct PositionMultiResponse {
     pub symbol: String,
     pub security_type: String,
     pub last_trade_date_or_contract_month: String,
-    pub strike: f64,
+    pub strike: Option<f64>,
     pub right: String,
     pub multiplier: String,
     pub exchange: String,
@@ -142,7 +142,7 @@ impl Default for PositionMultiResponse {
             symbol: "TSLA".to_string(),
             security_type: "STK".to_string(),
             last_trade_date_or_contract_month: String::new(),
-            strike: 0.0,
+            strike: None,
             right: String::new(),
             multiplier: String::new(),
             exchange: "NASDAQ".to_string(),
@@ -203,7 +203,7 @@ impl ResponseProtoEncoder for PositionMultiResponse {
                 symbol: some_str(&self.symbol),
                 sec_type: some_str(&self.security_type),
                 last_trade_date_or_contract_month: some_str(&self.last_trade_date_or_contract_month),
-                strike: some_f64_ne(self.strike, 0.0),
+                strike: self.strike,
                 right: some_str(&self.right),
                 multiplier: self.multiplier.parse::<f64>().ok(),
                 exchange: some_str(&self.exchange),

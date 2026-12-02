@@ -210,7 +210,7 @@ impl<E> OptionBuilder<Symbol, Missing, E> {
     /// use ibapi::contracts::Contract;
     ///
     /// let call = Contract::call("AAPL").strike(150.0).expires_on(2026, 12, 18).build()?;
-    /// assert_eq!(call.strike, 150.0);
+    /// assert_eq!(call.strike, Some(150.0));
     /// # Ok::<(), ibapi::Error>(())
     /// ```
     pub fn strike(self, price: f64) -> OptionBuilder<Symbol, f64, E> {
@@ -434,7 +434,7 @@ impl OptionBuilder<Symbol, f64, ExpirationDate> {
         Ok(Contract {
             symbol: self.symbol,
             security_type: Some(SecurityType::Option),
-            strike: strike.value(),
+            strike: Some(strike.value()),
             right: Some(self.right),
             last_trade_date_or_contract_month: Some(expiry.into()),
             exchange: self.exchange,

@@ -32,7 +32,7 @@ async fn strikes(client: &Client, expiry: &str, right: OptionRight) -> BTreeMap<
         .expect("option contract details failed");
     details
         .iter()
-        .map(|d| ((d.contract.strike * 100.0).round() as i64, d.contract.contract_id))
+        .filter_map(|d| Some(((d.contract.strike? * 100.0).round() as i64, d.contract.contract_id)))
         .collect()
 }
 

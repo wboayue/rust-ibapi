@@ -104,7 +104,7 @@ fn contract_builder_build_stock_success() {
     assert_eq!(contract.exchange, "NASDAQ");
     assert_eq!(contract.currency, "USD");
     assert_eq!(contract.contract_id, 12345);
-    assert_eq!(contract.strike, 0.0);
+    assert_eq!(contract.strike, None);
     assert_eq!(contract.right, None);
     assert_eq!(contract.last_trade_date_or_contract_month, None);
     assert!(!contract.include_expired);
@@ -123,7 +123,7 @@ fn contract_builder_build_option_success() {
     assert_eq!(contract.security_type, Some(SecurityType::Option));
     assert_eq!(contract.exchange, "SMART");
     assert_eq!(contract.currency, "USD");
-    assert_eq!(contract.strike, 150.0);
+    assert_eq!(contract.strike, Some(150.0));
     assert_eq!(contract.right, Some(OptionRight::Call));
     assert_eq!(contract.last_trade_date_or_contract_month, Some("20231215".parse().unwrap()));
 }
@@ -250,7 +250,7 @@ fn contract_builder_build_futures_option_missing_contract_month() {
 /// when only the symbol identifies the contract.
 #[test]
 fn contract_builder_build_rejects_invalid_strike() {
-    for strike in [-10.0, 0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+    for strike in [-10.0, -0.01, -0.0, 0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let err = ContractBuilder::option("AAPL", "SMART", "USD")
             .strike(strike)
             .right(OptionRight::Call)
@@ -400,7 +400,7 @@ fn contract_builder_defaults() {
     assert_eq!(contract.symbol, "TEST");
     assert_eq!(contract.security_type, None);
     assert_eq!(contract.last_trade_date_or_contract_month, None);
-    assert_eq!(contract.strike, 0.0);
+    assert_eq!(contract.strike, None);
     assert_eq!(contract.right, None);
     assert_eq!(contract.multiplier, "");
     assert_eq!(contract.exchange, "");
@@ -496,7 +496,7 @@ fn setter_parity_with_contract_fields() {
     assert_eq!(symbol, "X");
     assert_eq!(security_type, Some(SecurityType::Stock));
     assert_eq!(last_trade_date_or_contract_month, Some("20241220".parse().unwrap()));
-    assert_eq!(strike, 150.0);
+    assert_eq!(strike, Some(150.0));
     assert_eq!(right, Some(OptionRight::Call));
     assert_eq!(multiplier, "100");
     assert_eq!(exchange, "SMART");
@@ -516,32 +516,40 @@ fn setter_parity_with_contract_fields() {
     assert_eq!(description, "description");
 }
 
-/// Strike 0 is TWS's "unset": allowed when a contract id or local symbol identifies the
-/// option; a negative or NaN strike is still rejected.
+/// With a contract id or local symbol the strike may stay unset, or be `0.0`, TWS's "unset":
+/// both build `None` and send no strike. A negative or NaN strike is still rejected.
 #[test]
-fn contract_builder_build_zero_strike_with_identifier() {
+fn contract_builder_build_unset_strike_with_identifier() {
     let by_id = ContractBuilder::new()
         .contract_id(896736796)
         .security_type(SecurityType::FuturesOption)
-        .strike(0.0)
         .right(OptionRight::Call)
         .last_trade_date_or_contract_month("202612");
-    assert_eq!(by_id.clone().build().unwrap().strike, 0.0);
-    assert!(matches!(
-        by_id.strike(-1.0).build(),
-        Err(Error::Validation(ValidationError::InvalidPrice(price))) if price == -1.0
-    ));
+    assert_eq!(by_id.clone().build().unwrap().strike, None);
 
     let by_local_symbol = ContractBuilder::option("AAPL", "SMART", "USD")
         .local_symbol("AAPL  261218C00250000")
-        .strike(0.0)
         .right(OptionRight::Call)
         .last_trade_date_or_contract_month("20261218");
-    assert_eq!(by_local_symbol.clone().build().unwrap().strike, 0.0);
-    assert!(matches!(
-        by_local_symbol.strike(f64::NAN).build(),
-        Err(Error::Validation(ValidationError::InvalidPrice(price))) if price.is_nan()
-    ));
+    assert_eq!(by_local_symbol.clone().build().unwrap().strike, None);
+
+    for builder in [by_id.clone(), by_local_symbol.clone()] {
+        let contract = builder.strike(0.0).build().expect("zero strike beside an identifier");
+        assert_eq!(contract.strike, None);
+        assert_eq!(crate::proto::encoders::encode_contract(&contract).strike, None);
+    }
+
+    for strike in [-1.0, f64::NAN] {
+        for builder in [by_id.clone(), by_local_symbol.clone()] {
+            match builder.strike(strike).build().unwrap_err() {
+                Error::Validation(ValidationError::InvalidPrice(price)) => {
+                    assert!(price == strike || (price.is_nan() && strike.is_nan()), "{strike}: got {price}")
+                }
+                other => panic!("strike {strike}: got {other:?}"),
+            }
+        }
+    }
+    assert_eq!(by_id.strike(450.0).build().unwrap().strike, Some(450.0));
 }
 
 /// A contract id or local symbol names one contract: TWS resolves a future without a month,
@@ -568,7 +576,7 @@ fn identified_contract_builds_without_expiry_strike_or_right() {
     for builder in builders {
         let contract = builder.clone().build().unwrap_or_else(|err| panic!("{builder:?}: {err:?}"));
         assert_eq!(contract.last_trade_date_or_contract_month, None);
-        assert_eq!(contract.strike, 0.0);
+        assert_eq!(contract.strike, None);
         assert_eq!(contract.right, None);
 
         let proto = crate::proto::encoders::encode_contract(&contract);

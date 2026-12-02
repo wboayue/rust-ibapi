@@ -40,7 +40,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut calls = client
         .contract_details(&Contract::option("SPY", expiration, 0.0, OptionRight::Call))
         .await?;
-    calls.sort_by(|a, b| a.contract.strike.total_cmp(&b.contract.strike));
+    calls.sort_by(|a, b| a.contract.strike.unwrap_or_default().total_cmp(&b.contract.strike.unwrap_or_default()));
     let contract = calls.get(calls.len() / 2).ok_or("no listed strikes")?.contract.clone();
     println!("Exercising 1 {} (contract id {})", contract.local_symbol, contract.contract_id);
 

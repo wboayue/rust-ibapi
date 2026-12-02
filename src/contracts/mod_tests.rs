@@ -20,7 +20,7 @@ fn v2_builders() {
     let call = Contract::call("AAPL").strike(150.0).expires_on(2023, 12, 15).build().unwrap();
     assert_eq!(call.symbol, Symbol::from("AAPL"));
     assert_eq!(call.security_type, Some(SecurityType::Option));
-    assert_eq!(call.strike, 150.0);
+    assert_eq!(call.strike, Some(150.0));
     assert_eq!(call.right, Some(OptionRight::Call));
     assert_eq!(call.last_trade_date_or_contract_month, Some("20231215".parse().unwrap()));
 
@@ -28,7 +28,7 @@ fn v2_builders() {
     let put = Contract::put("SPY").strike(450.0).expires_on(2024, 1, 19).build().unwrap();
     assert_eq!(put.symbol, Symbol::from("SPY"));
     assert_eq!(put.right, Some(OptionRight::Put));
-    assert_eq!(put.strike, 450.0);
+    assert_eq!(put.strike, Some(450.0));
 
     // Test crypto builder
     let btc = Contract::crypto("BTC").build();
@@ -54,11 +54,17 @@ fn v2_builders() {
     let option = Contract::option("AAPL", ExpirationDate::new(2023, 12, 15).unwrap(), 150.0, OptionRight::Call);
     assert_eq!(option.symbol, Symbol::from("AAPL"));
     assert_eq!(option.security_type, Some(SecurityType::Option));
-    assert_eq!(option.strike, 150.0);
+    assert_eq!(option.strike, Some(150.0));
     assert_eq!(option.right, Some(OptionRight::Call));
 
     let option = Contract::option(Symbol::from("AAPL"), ExpirationDate::new(2023, 12, 15).unwrap(), 150.0, OptionRight::Call);
     assert_eq!(option.symbol, Symbol::from("AAPL"));
+
+    assert_eq!(Contract::default().strike, None);
+    // A zero strike is unset: the query for every strike of the expiry.
+    let zero = Contract::option("AAPL", ExpirationDate::new(2023, 12, 15).unwrap(), 0.0, OptionRight::Call);
+    assert_eq!(zero.strike, None);
+    assert_eq!(crate::proto::encoders::encode_contract(&zero).strike, None);
 }
 
 /// Every modeled `SecurityType` with its wire string. A new variant stops

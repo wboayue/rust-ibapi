@@ -455,7 +455,7 @@ async fn exercise_options() {
             .symbol("ES")
             .security_type("FOP")
             .last_trade_date_or_contract_month("20250919")
-            .strike(5800.0)
+            .strike(Some(5800.0))
             .right("C")
             .multiplier("50")
             .exchange("CME")
@@ -473,7 +473,7 @@ async fn exercise_options() {
         exchange: Exchange::from("CME"),
         currency: Currency::from("USD"),
         last_trade_date_or_contract_month: Some("20250919".parse().unwrap()),
-        strike: 5800.0,
+        strike: Some(5800.0),
         right: Some(OptionRight::Call),
         ..Default::default()
     };

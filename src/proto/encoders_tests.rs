@@ -35,6 +35,26 @@ fn encode_contract_omits_unset_or_empty_sec_type() {
 }
 
 #[test]
+fn encode_contract_omits_unset_or_zero_strike() {
+    // A strike of 0 is unset; sent, it matches no contract
+    // (docs/wire-facts/contracts.md#an-explicit-strike-00-matches-no-contract).
+    let cases = [
+        (None, None),
+        (Some(0.0), None),
+        (Some(-0.0), None),
+        (Some(150.0), Some(150.0)),
+        (Some(0.5), Some(0.5)),
+    ];
+    for (strike, expected) in cases {
+        let contract = Contract {
+            strike,
+            ..Default::default()
+        };
+        assert_eq!(encode_contract(&contract).strike, expected, "{strike:?}");
+    }
+}
+
+#[test]
 fn encode_contract_basic() {
     let contract = Contract {
         contract_id: 265598,

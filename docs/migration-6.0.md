@@ -426,7 +426,7 @@ These now return `Error::Validation` where they returned `Error::InvalidArgument
 
 - `OrderBuilder::submit` and `analyze`, the bracket and attached-order submits and `ExerciseOptionsBuilder::submit`, with the `ValidationError` that `OrderBuilder::build` already returned: `InvalidQuantity`, `InvalidPrice`, `InvalidCombination`, `InvalidStopPrice`, `InvalidLimitPrice`, `InvalidBracketOrder` or `InvalidPercentage`.
 - `place_order`, `submit_order`, `cancel_order_with` and `global_cancel_with` (sync and async), for an `ext_operator` TWS would reject: `InvalidField { field: "Order::ext_operator" | "OrderCancel::ext_operator", .. }`.
-- Option `build()` and `ContractBuilder::build()` for a bad strike (`InvalidPrice`) or expiry (`InvalidDate`); see §13, §30 and §34. `ContractBuilder::build()` rejected only a negative strike; it now also rejects NaN and infinite ones for an option, and zero unless a `contract_id` or `local_symbol` identifies the contract (TWS reads strike 0 as unset).
+- Option `build()` and `ContractBuilder::build()` for a bad strike (`InvalidPrice`) or expiry (`InvalidDate`); see §13, §30 and §34. `ContractBuilder::build()` rejected only a negative strike; it now also rejects NaN and infinite ones for an option, and zero unless a `contract_id` or `local_symbol` identifies the contract (a strike of 0 is unset and not sent; see [§116](#116-contractstrike-is-optionf64)).
 
 `?` on a `ValidationError` in a function returning `Result<_, ibapi::Error>` gives `Error::Validation`.
 
@@ -3481,6 +3481,50 @@ a zero timeout, with the same outcome as a past deadline in 5.x.
 
 The timeout runs from the call. In async that is the first poll of the returned future, so a
 future built ahead of its `.await` no longer loses time before it is polled.
+
+### 116. `Contract::strike` is `Option<f64>`
+
+The field was an `f64` with `0.0` for "no strike": the client left a `0.0` out of a request, and
+read a contract TWS sent without a strike as `0.0`. It is now `Option<f64>`, `None` when unset
+(a stock, a query for every strike), like `right` and `last_trade_date_or_contract_month`. TWS
+sends `0.0` on a contract with no strike
+([wire facts](wire-facts/contracts.md#strike-on-non-option-contracts)), so a `0.0` from TWS
+decodes to `None`, as a missing strike does.
+
+```rust,ignore
+// 5.x
+let call = Contract { strike: 150.0, ..contract };
+let every_strike = Contract { strike: 0.0, ..contract };
+if details.contract.strike == 0.0 { /* no strike */ }
+println!("{}", details.contract.strike);
+
+// 6.0
+let call = Contract { strike: Some(150.0), ..contract };
+let every_strike = Contract { strike: None, ..contract };
+if details.contract.strike.is_none() { /* no strike */ }
+if let Some(strike) = details.contract.strike {
+    println!("{strike}");
+}
+```
+
+`Contract::option(..)`, `Contract::call(..).strike(..)`, `Contract::put(..).strike(..)` and
+`ContractBuilder::strike(..)` still take an `f64`, and a `0.0` there still means unset:
+`Contract::option` and `ContractBuilder::build()` store it as `None`, and the request sends no
+strike. The query for every strike of an expiry is unchanged:
+
+```rust,ignore
+// 5.x and 6.0
+let calls = client.contract_details(&Contract::option("SPY", expiration, 0.0, OptionRight::Call))?;
+```
+
+A struct literal or assignment with `strike: Some(0.0)` is sent the same way, as no strike: an
+explicit strike of `0.0` matches no contract
+([wire facts](wire-facts/contracts.md#an-explicit-strike-00-matches-no-contract)).
+
+The compiler finds every read or write of the field as an `f64`; the wire is unchanged. A
+serialized `Contract` writes `null` for an unset strike where it wrote `0.0`. Deserializing
+reads `0.0`, `null` and a missing key as `None`, so 5.x JSON loads. The `utoipa` schema is a
+nullable number.
 
 ### 117. `attach_adjustable_stop` takes the parent's order id
 
