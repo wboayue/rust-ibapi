@@ -159,8 +159,8 @@ precedents.
 - **Removing or renaming anything public** →
   [user docs sync](docs/rules/docs/user-docs-sync.md) — `README.md` and the next major's
   migration guide ship with the change; their fenced Rust snippets are compiled by nothing; a
-  new migration section also adds its Contents row, classed compile, compile + serde, serde,
-  runtime, mixed or none
+  new migration section goes at the end of its area, unnumbered, and adds its Contents row,
+  classed compile, compile + serde, serde, runtime, mixed or none; cite it by anchor link
 - **A multi-PR arc concludes** (floor reached, major version, sweep finished) →
   [end-of-arc sweep](docs/rules/docs/user-docs-sync.md#at-the-end-of-an-arc) — one docs-only PR
   over `AGENTS.md`, `docs/rules/`, `README.md` and `docs/`

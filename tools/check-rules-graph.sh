@@ -17,10 +17,17 @@
 #   6. no node carries a `memory:` key — private memory lives outside the repo,
 #      so every such reference is dead for other readers and unverifiable here.
 #      Put the evidence in the node.
-#   7. docs/migration-6.0.md's Contents table matches its `### N. Title`
-#      sections one for one and in order: same number, same title, a link
-#      equal to the heading's GitHub slug, and a class from the legend. Every
-#      `(#anchor)` link in the guide resolves to a heading slug.
+#   7. docs/migration-6.0.md's Contents matches its body: one `**[Area](#slug)**`
+#      table per `## Area`, in the same order, and one row per `### Title`
+#      section, in order and in its area, with the same title, a link equal to
+#      the heading's GitHub slug, and a class from the legend. Every `(#anchor)`
+#      link in the guide resolves to a heading slug. Sections carry no numbers
+#      and nothing in the guide cites one (`### N.`, `§N`): numbers churned on
+#      every concurrent merge (#1489).
+#   8. every `migration-6.0.md#anchor` link in CHANGELOG.md, README.md, docs/**
+#      and .claude/skills/** resolves to a guide heading, and none of them cites
+#      a 6.0 section by number. A renamed heading breaks its anchor; this makes
+#      that loud.
 
 set -uo pipefail
 
@@ -125,24 +132,33 @@ done
 # --- 7. migration guide Contents table -------------------------------------
 
 GUIDE="docs/migration-6.0.md"
+GUIDE_SLUGS="$(mktemp)"
+trap 'rm -f "$ERRORS" "$GUIDE_SLUGS"' EXIT
 if [ -f "$GUIDE" ]; then
-    LC_ALL=C awk -v guide="$GUIDE" '
+    LC_ALL=C awk -v guide="$GUIDE" -v slugfile="$GUIDE_SLUGS" '
         function slug(h) { h = tolower(h); gsub(/[^a-z0-9_ -]/, "", h); gsub(/ /, "-", h); return h }
+        {
+            line = $0; gsub(/\(migration-5\.0\.md\) §[0-9]+/, "", line)
+            if (line ~ /§[0-9]/) printf "%s:%d: cites a section by number; link its heading instead\n", guide, NR
+        }
         /^```/ { fence = !fence; next }
         fence { next }
         /^#+ / {
             h = $0; sub(/^#+ /, "", h); s = slug(h)
-            n = seen[s]++; slugs[n ? s "-" n : s] = 1
-            if (match($0, /^### [0-9]+\. /)) {
-                secs++; num[secs] = substr($0, 5, RLENGTH - 6); title[secs] = substr($0, RLENGTH + 1)
-                anchor[secs] = s
-            }
+            n = seen[s]++; s = n ? s "-" n : s; slugs[s] = 1; print s > slugfile
+            if ($0 ~ /^## /) { incontents = (h == "Contents"); if (!incontents && h != "") { nareas++; area[nareas] = h; aslug[nareas] = s } }
+            if ($0 ~ /^### [0-9]+\. /) printf "%s:%d: numbered section heading; drop the number\n", guide, NR
+            else if ($0 ~ /^### / && nareas) { secs++; title[secs] = h; anchor[secs] = s; sarea[secs] = nareas }
         }
-        /^\| \[[0-9]+\]\(#/ {
-            split($0, f, / \| /); rows++
-            rnum[rows] = f[1]; sub(/^\| \[/, "", rnum[rows]); sub(/\].*/, "", rnum[rows])
-            rlink[rows] = f[1]; sub(/^[^#]*#/, "", rlink[rows]); sub(/\)$/, "", rlink[rows])
-            rtitle[rows] = f[2]; rclass[rows] = f[3]
+        incontents && /^\*\*\[.*\]\(#[^)]*\)\*\*$/ {
+            ncareas++; l = $0; sub(/^\*\*\[/, "", l); sub(/\)\*\*$/, "", l)
+            i = index(l, "](#"); clabel[ncareas] = substr(l, 1, i - 1); clink[ncareas] = substr(l, i + 3)
+        }
+        incontents && /^\| \[/ {
+            split($0, f, / \| /); rows++; rarea[rows] = ncareas
+            l = f[1]; sub(/^\| \[/, "", l); sub(/\)$/, "", l)
+            i = index(l, "](#"); rtitle[rows] = substr(l, 1, i - 1); rlink[rows] = substr(l, i + 3)
+            rclass[rows] = f[2]
         }
         {
             line = $0
@@ -151,16 +167,36 @@ if [ -f "$GUIDE" ]; then
             }
         }
         END {
+            if (ncareas != nareas) printf "%s: Contents has %d area tables for %d areas\n", guide, ncareas, nareas
+            for (i = 1; i <= ncareas && i <= nareas; i++) {
+                if (clabel[i] != area[i]) { printf "%s: Contents area %d is \"%s\", expected \"%s\" (later areas not compared)\n", guide, i, clabel[i], area[i]; break }
+                if (clink[i] != aslug[i]) printf "%s: Contents area \"%s\" links #%s, heading slug is #%s\n", guide, area[i], clink[i], aslug[i]
+            }
             if (rows != secs) printf "%s: Contents has %d rows for %d sections\n", guide, rows, secs
             for (i = 1; i <= rows && i <= secs; i++) {
-                if (rnum[i] != num[i]) { printf "%s: Contents row %d is section %s, expected %s (later rows not compared)\n", guide, i, rnum[i], num[i]; break }
-                if (rtitle[i] != title[i]) printf "%s: Contents row %s title differs from its heading\n", guide, rnum[i]
-                if (rlink[i] != anchor[i]) printf "%s: Contents row %s links #%s, heading slug is #%s\n", guide, rnum[i], rlink[i], anchor[i]
-                if (rclass[i] !~ /^(compile|compile \+ serde|serde|runtime|mixed|none)$/) printf "%s: Contents row %s has unknown class \"%s\"\n", guide, rnum[i], rclass[i]
+                if (rtitle[i] != title[i]) { printf "%s: Contents row %d is \"%s\", expected section \"%s\" (later rows not compared)\n", guide, i, rtitle[i], title[i]; break }
+                if (rarea[i] != sarea[i]) printf "%s: Contents row \"%s\" is under area %d, its section under %d\n", guide, title[i], rarea[i], sarea[i]
+                if (rlink[i] != anchor[i]) printf "%s: Contents row \"%s\" links #%s, heading slug is #%s\n", guide, title[i], rlink[i], anchor[i]
+                if (rclass[i] !~ /^(compile|compile \+ serde|serde|runtime|mixed|none)$/) printf "%s: Contents row \"%s\" has unknown class \"%s\"\n", guide, title[i], rclass[i]
             }
             for (i = 1; i <= nlinks; i++) if (!(links[i] in slugs)) printf "%s: link #%s resolves to no heading\n", guide, links[i]
         }
     ' "$GUIDE" >>"$ERRORS"
+fi
+
+# --- 8. links into the migration guide from elsewhere ------------------------
+
+if [ -f "$GUIDE" ]; then
+    # shellcheck disable=SC2046
+    for file in CHANGELOG.md README.md $(find docs .claude/skills -name '*.md' ! -path "$GUIDE"); do
+        LC_ALL=C grep -no 'migration-6\.0\.md#[a-z0-9_-]*)' "$file" | while IFS=: read -r line target; do
+            anchor="${target#migration-6.0.md#}"; anchor="${anchor%)}"
+            grep -qxF "$anchor" "$GUIDE_SLUGS" ||
+                echo "$file:$line: link migration-6.0.md#$anchor resolves to no heading"
+        done
+        LC_ALL=C grep -nE 'migration-6\.0\.md`? §[0-9]|6\.0 migration guide §[0-9]|migration §[0-9]' "$file" |
+            sed "s|^\([0-9]*\):.*|$file:\1: cites a 6.0 migration section by number; link its heading|"
+    done >>"$ERRORS"
 fi
 
 # --- report -----------------------------------------------------------------

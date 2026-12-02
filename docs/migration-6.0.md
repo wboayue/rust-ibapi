@@ -1,8 +1,9 @@
 # Migration Guide: 5.x to 6.0
 
-This guide covers the breaking changes in `ibapi` 6.0, which is in development on `main`. Each
-breaking change adds its section here, and its row in [Contents](#contents) with its class, in
-the PR that makes it. For 4.x → 5.0, see [`migration-5.0.md`](migration-5.0.md).
+This guide covers the breaking changes in `ibapi` 6.0, which is in development on `main`. The
+sections are grouped by area. Each breaking change adds its section at the end of its area, and
+its row to that area's table in [Contents](#contents) with its class, in the PR that makes it.
+For 4.x → 5.0, see [`migration-5.0.md`](migration-5.0.md).
 
 Planned changes are tracked on the
 [6.0 milestone](https://github.com/wboayue/rust-ibapi/milestone/11).
@@ -20,137 +21,185 @@ Each row's class says what code written for 5.6.0 sees:
 - **none**: changes an API new in 6.0, so no 5.x code breaks.
 
 Two rules decide the serde part. A row counts it when the serialized form changes, not when the
-type derives `Serialize`: §9, §10 and §37 change a field's type but serialize the same number.
-A change to an enum's wire form everywhere it appears belongs to the section that made it
-([§47](#47-wire-enums-serialize-in-their-wire-form), and §82 for `ShortSaleSlot`), so §2 and §46
-defer to those. The Audit note of a runtime or mixed row also names any serde part.
+type derives `Serialize`: the [`MarketDepth`](#marketdepth-and-marketdepthl2-operation-and-side-are-enums),
+[`NewsBulletin`](#newsbulletinmessage_type-is-a-bulletintype) and
+[`adjustable_trailing_unit`](#orderadjustable_trailing_unit-is-an-adjustabletrailingunit) changes
+alter a field's type but serialize the same number. A change to an enum's wire form everywhere it
+appears belongs to the section that made it ([wire enums](#wire-enums-serialize-in-their-wire-form),
+and [`ShortSaleSlot::ThirdParty`](#shortsaleslotthirdparty-carries-the-designated-location) for
+`ShortSaleSlot`), so the [`ComboLegOpenClose`](#combolegopenclose-and-marketdatatype-keep-unrecognized-codes)
+and [`ComboLeg::short_sale_slot`](#combolegshort_sale_slot-and-orderdelta_neutral_short_sale_slot-are-shortsaleslot)
+sections defer to those. The Audit note of a runtime or mixed row also names any serde part.
 
-If you store or exchange JSON, start with [§47](#47-wire-enums-serialize-in-their-wire-form),
-then the serde rows and notes.
+If you store or exchange JSON, start with
+[Wire enums serialize in their wire form](#wire-enums-serialize-in-their-wire-form), then the serde
+rows and notes.
 
-| § | Change | Class | Audit |
-|---|---|---|---|
-| [1](#1-ibapiprotocol-is-no-longer-public) | `ibapi::protocol` is no longer public | compile |  |
-| [2](#2-combolegopenclose-and-marketdatatype-keep-unrecognized-codes) | `ComboLegOpenClose` and `MarketDataType` keep unrecognized codes | mixed | a leg's unmodeled code is sent back as received, not `3`; serde: wire code (§47) |
-| [3](#3-articletype-keeps-unrecognized-codes) | `ArticleType` keeps unrecognized codes | mixed | `news_article` returns unknown article types instead of `Error::Parse` |
-| [4](#4-commissionreport-is-now-commissionandfeesreport) | `CommissionReport` is now `CommissionAndFeesReport` | compile |  |
-| [5](#5-contractspread-takes-the-combo-symbol) | `Contract::spread` takes the combo symbol | compile |  |
-| [6](#6-ticktypeunknown-carries-the-tick-id) | `TickType::Unknown` carries the tick id | mixed | `Display` of an unknown tick is `Unknown(<id>)` |
-| [7](#7-fund-enums-keep-unknown-values-their-fields-are-option) | Fund enums keep unknown values; their fields are `Option` | compile + serde | serde: unset is `null`; 5.x `"None"` no longer loads |
-| [8](#8-newsarticletime-is-option) | `NewsArticle::time` is `Option` | mixed | news streams no longer end on a bad timestamp; serde `null` |
-| [9](#9-marketdepth-and-marketdepthl2-operation-and-side-are-enums) | `MarketDepth` and `MarketDepthL2` `operation` and `side` are enums | compile |  |
-| [10](#10-newsbulletinmessage_type-is-a-bulletintype) | `NewsBulletin::message_type` is a `BulletinType` | compile |  |
-| [11](#11-missing-moves-to-ibapibuilder) | `Missing` moves to `ibapi::builder` | compile |  |
-| [12](#12-condition-builders-require-a-comparison-before-build) | Condition builders require a comparison before `build()` | compile |  |
-| [13](#13-optionbuilderbuild-returns-result) | `OptionBuilder::build()` returns `Result` | compile |  |
-| [14](#14-bool-fields-keep-the-protobuf-is_-prefix) | Bool fields keep the protobuf `is_` prefix | compile + serde | serde key `is_smart_depth` |
-| [15](#15-pnl-figures-are-optionf64) | PnL figures are `Option<f64>` | compile + serde | serde: an unset figure is `null` |
-| [16](#16-account_updates_multi-takes-a-ledgeronly) | `account_updates_multi` takes a `LedgerOnly` | compile |  |
-| [17](#17-orderfa_profile-basis_points-and-basis_points_type-are-removed) | `Order::fa_profile`, `basis_points` and `basis_points_type` are removed | compile + serde | serde: the three `Order` keys are gone |
-| [18](#18-errorvalidation-replaces-errorinvalidargument-for-bad-input-values) | `Error::Validation` replaces `Error::InvalidArgument` for bad input values | mixed | bad values return `Error::Validation`; old `InvalidArgument` arms stop firing; `Display` |
-| [19](#19-cancel_and_drain-returns-a-failed-cancel-write-as-err) | `cancel_and_drain` returns a failed cancel write as `Err` | runtime | a failed cancel write is `Err` |
-| [20](#20-orderuse_price_mgmt_algo-and-route_marketable_to_bbo-are-optionbool) | `Order::use_price_mgmt_algo` and `route_marketable_to_bbo` are `Option<bool>` | compile + serde | serde `null`; a stored `false` loads as `Some(false)` and sends `0` |
-| [21](#21-historical_news-takes-total_results-u16) | `historical_news` takes `total_results: u16` | compile |  |
-| [22](#22-historical_datastream-is-subscribe_with_updates-yielding-historicaldataframe) | `historical_data(..).stream()` is `subscribe_with_updates()`, yielding `HistoricalDataFrame` | compile + serde | serde form of the first frame |
-| [23](#23-ticktypes-and-marketdepths-gain-reroute) | `TickTypes` and `MarketDepths` gain `Reroute` | mixed | wildcard arms drop the reroute; the stream ends after it; serde |
-| [24](#24-contractdetailsmarket_rule_ids-is-veci32) | `ContractDetails::market_rule_ids` is `Vec<i32>` | mixed | a non-integer id is `Error::Parse`; serde numbers |
-| [25](#25-clientnotice_stream-returns-noticestream-not-result) | `Client::notice_stream()` returns `NoticeStream`, not `Result` | compile |  |
-| [26](#26-historical_news-returns-a-builder) | `historical_news` returns a builder | mixed | the time bound now applies, and TWS uses only one |
-| [27](#27-ids-go-in-as-impl-intoxid-and-come-out-raw) | Ids go in as `impl Into<XId>` and come out raw | compile |  |
-| [28](#28-last_trade_date_or_contract_month-holds-only-the-date) | `last_trade_date_or_contract_month` holds only the date | runtime | date only, also when re-sent to TWS; serde value changes |
-| [29](#29-exercise_options-yields-placeorder-exerciseoptions-is-removed) | `exercise_options` yields `PlaceOrder`; `ExerciseOptions` is removed | compile |  |
-| [30](#30-contractlast_trade_date_or_contract_month-is-optionexpiry) | `Contract::last_trade_date_or_contract_month` is `Option<Expiry>` | mixed | string setter `build()` rejects bad text; serde `null` |
-| [31](#31-cancel_order-takes-only-the-order-id) | `cancel_order` takes only the order id | compile |  |
-| [32](#32-orders-order-type-fields-are-optionordertype-not-string) | `Order`'s order-type fields are `Option<OrderType>`, not `String` | mixed | serde; `is_delta_neutral()`; `MarketToLimit` sends its limit |
-| [33](#33-accudistrbuilderroute_order_type-takes-an-ordertype) | `AccuDistrBuilder::route_order_type` takes an `OrderType` | compile |  |
-| [34](#34-expirationdatenew-and-contractmonthnew-return-result) | `ExpirationDate::new` and `ContractMonth::new` return `Result` | mixed | a bad `expires_on` date fails at `build()` |
-| [35](#35-contractdetails-gains-the-event-contract-fields) | `ContractDetails` gains the event-contract fields | compile |  |
-| [36](#36-executionfilterspecific_dates-is-vectimedate) | `ExecutionFilter::specific_dates` is `Vec<time::Date>` | compile |  |
-| [37](#37-orderadjustable_trailing_unit-is-an-adjustabletrailingunit) | `Order::adjustable_trailing_unit` is an `AdjustableTrailingUnit` | compile |  |
-| [38](#38-barvolume-wap-and-count-are-option) | `Bar::volume`, `wap` and `count` are `Option` | compile + serde | serde `null`; stored `-1` reads as `Some(-1)` |
-| [39](#39-tick-by-tick-and-historical-ticks-share-ticklast-tickbidask-and-tickmidpoint) | Tick-by-tick and historical ticks share `TickLast`, `TickBidAsk` and `TickMidpoint` | mixed | an absent historical size is `0.0`; serde keys; printed sizes |
-| [40](#40-optionchainexpirations-is-vecexpiry) | `OptionChain::expirations` is `Vec<Expiry>` | compile |  |
-| [41](#41-contractdetailsunder_security_type-is-optionsecuritytype) | `ContractDetails::under_security_type` is `Option<SecurityType>` | compile + serde | serde: unset is `null` |
-| [42](#42-contractdescriptionderivative_security_types-is-vecsecuritytype) | `ContractDescription::derivative_security_types` is `Vec<SecurityType>` | compile |  |
-| [43](#43-securitytype-gains-structuredproduct-and-eventcontract) | `SecurityType` gains `StructuredProduct` and `EventContract` | mixed | `Other("IOPT")` / `Other("EC")` no longer match |
-| [44](#44-executionfiltertime-is-optiontimeoffsetdatetime) | `ExecutionFilter::time` is `Option<time::OffsetDateTime>` | compile |  |
-| [45](#45-completed_orders-auto_open_orders-and-news_bulletins-take-an-enum-not-a-bool) | `completed_orders`, `auto_open_orders` and `news_bulletins` take an enum, not a `bool` | compile |  |
-| [46](#46-combolegshort_sale_slot-and-orderdelta_neutral_short_sale_slot-are-shortsaleslot) | `ComboLeg::short_sale_slot` and `Order::delta_neutral_short_sale_slot` are `ShortSaleSlot` | compile |  |
-| [47](#47-wire-enums-serialize-in-their-wire-form) | Wire enums serialize in their wire form | serde | JSON and `utoipa` form of every wire enum; convert stored JSON |
-| [48](#48-six-error-variants-are-removed) | Six `Error` variants are removed | compile |  |
-| [49](#49-errorparse-and-errorserverversion-have-named-fields-historicalparseerror-is-removed) | `Error::Parse` and `Error::ServerVersion` have named fields; `HistoricalParseError` is removed | mixed | `Display` of `Error::Parse` and the `FromStr` errors |
-| [50](#50-validationerror-is-non_exhaustive) | `ValidationError` is `#[non_exhaustive]` | compile |  |
-| [51](#51-order-builders-require-a-side-an-order-type-and-bracket-legs-at-compile-time) | Order builders require a side, an order type and bracket legs at compile time | compile |  |
-| [52](#52-historical_data-and-contractspread-reject-a-missing-or-conflicting-setting-at-compile-time) | `historical_data` and `Contract::spread` reject a missing or conflicting setting at compile time | compile |  |
-| [53](#53-submit_oca_orders-takes-the-group-oca-and-bracket-submits-check-every-order-first-and-return-errororderspartiallysent-if-a-send-fails-partway) | `submit_oca_orders` takes the group; OCA and bracket submits check every order first and return `Error::OrdersPartiallySent` if a send fails partway | mixed | every order is checked first; `submit_all` returns `OrdersPartiallySent` |
-| [54](#54-contractsecurity_type-is-optionsecuritytype-securitytype-has-no-default) | `Contract::security_type` is `Option<SecurityType>`; `SecurityType` has no `Default` | mixed | an unset type no longer means `STK`; serde `null` |
-| [55](#55-a-request-refused-while-the-client-reconnects-is-errorreconnecting) | A request refused while the client reconnects is `Error::Reconnecting` | runtime | `Error::Reconnecting`, not `ConnectionReset`, for an unsent request |
-| [56](#56-notice-1104-is-a-system-message-and-reaches-the-orders-it-names-orderoutcomependingcreation) | Notice 1104 is a system message and reaches the orders it names; `OrderOutcome::PendingCreation` | mixed | 1104 fails no request and reaches the orders it names |
-| [57](#57-positions-ends-on-notice-2151-before-its-positionend) | `positions()` ends on notice 2151 before its `PositionEnd` | runtime | `positions()` ends with `Err(Notice)` on 2151 |
-| [58](#58-stream-gaps-are-subscriptionitemgap-not-negative-code-notices) | Stream gaps are `SubscriptionItem::Gap`, not negative-code notices | mixed | wildcard arms get gaps; collecting readers return `Error::Gap` |
-| [59](#59-historical_ticks-returns-the-ticks-ticksubscription-is-removed) | `historical_ticks` returns the ticks; `TickSubscription` is removed | mixed | notices skipped; resent after a reset; count checked locally |
-| [60](#60-notice_stream-yields-noticeevent-the-negative-notice-codes-are-removed) | `notice_stream` yields `NoticeEvent`; the negative notice codes are removed | compile |  |
-| [61](#61-the-hedges-openclose-is-optionorderopenclose) | The hedge's open/close is `Option<OrderOpenClose>` | compile + serde | serde: unset is `null` |
-| [62](#62-delta-neutral-hedge-fields-move-into-orderdelta_neutral) | Delta-neutral hedge fields move into `Order::delta_neutral` | compile + serde | serde: one `delta_neutral` key |
-| [63](#63-scannersubscriptionnew-takes-the-instrument-and-scan-code-filters-move-into-the-struct) | `ScannerSubscription::new` takes the instrument and scan code; filters move into the struct | mixed | blank instrument or scan code is a local `Error::Validation`; serde |
-| [64](#64-scannersubscriptionnumber_of_rows-is-optioni32) | `ScannerSubscription::number_of_rows` is `Option<i32>` | mixed | `Some(n)` with `n < 1` is a local `Error::Validation`; serde: stored `-1` loads as `None` |
-| [65](#65-order-codes-outside-200-399-move-out-of-noticecategoryerror) | Order codes outside 200-399 move out of `NoticeCategory::Error` | runtime | notice categories; which streams and waits end |
-| [66](#66-orderdataorder_id-is-removed-completed_orders-returns-subscriptioncompletedorder) | `OrderData::order_id` is removed; `completed_orders` returns `Subscription<CompletedOrder>` | compile + serde | serde: no `order_id` key |
-| [67](#67-order-ids-0-and--1-are-rejected-before-sending) | Order ids 0 and -1 are rejected before sending | runtime | order ids 0 and -1 fail locally |
-| [68](#68-cancel_order-ends-at-the-cancels-outcome) | `cancel_order` ends at the cancel's outcome | runtime | the cancel subscription ends on its own |
-| [69](#69-404-held-for-a-locate-is-a-warning) | 404 "held for a locate" is a warning | runtime | 404 no longer ends `place_order` |
-| [70](#70-a-cancel-or-modify-no-longer-ends-the-orders-earlier-subscription) | A cancel or modify no longer ends the order's earlier subscription | runtime | earlier order subscriptions stay live; where refusals land |
-| [71](#71-executions-replies-no-longer-reach-order-subscriptions-or-order_update_stream) | `executions()` replies no longer reach order subscriptions or `order_update_stream` | runtime | `executions()` replies reach only `executions()` |
-| [72](#72-resubscribing-reopens-historical-bars-that-tws-ended-with-10182-gapliveupdateslost) | `resubscribing` reopens historical bars that TWS ended with 10182; `Gap::LiveUpdatesLost` | runtime | the stream reopens after 10182 instead of ending; `Gap` is new in 6.0, so its new variant breaks no 5.x code |
-| [73](#73-market-data-streams-read-on-after-10197) | Market data streams read on after 10197 | runtime | market data streams read on after 10197 |
-| [74](#74-contractindex-returns-an-indexbuilder-that-requires-the-exchange-index-and-option-take-impl-intosymbol) | `Contract::index` returns an `IndexBuilder` that requires the exchange; `index` and `option` take `impl Into<Symbol>` | mixed | no exchange table; currency unset |
-| [75](#75-request-id-one-shots-time-out-by-default-30-s-for-a-lookup-30-minutes-for-a-download) | Request-id one-shots time out by default: 30 s for a lookup, 30 minutes for a download | runtime | request-id one-shots return `Error::Timeout` by default |
-| [76](#76-timeinforce-gains-minutes) | `TimeInForce` gains `Minutes` | mixed | `Unknown("Minutes")` no longer matches |
-| [77](#77-generic-tick-ids-are-generictick-not-strings) | Generic tick ids are `GenericTick`, not strings | compile |  |
-| [78](#78-quote-reads-none-for-a-side-with-no-quote) | `Quote` reads `None` for a side with no quote | runtime | `Quote` reads `None` for an empty side |
-| [79](#79-quote-equality-includes-tick-attributes) | `Quote` equality includes tick attributes | runtime | `Quote` `==` compares tick attributes |
-| [80](#80-a-reversed-between-range-is-validationerrorinvalidrange) | A reversed `between` range is `ValidationError::InvalidRange` | runtime | `InvalidRange`, not `InvalidArgument` |
-| [81](#81-error-10089-ends-the-subscription) | Error 10089 ends the subscription | runtime | 10089 ends the stream with `Err` |
-| [82](#82-shortsaleslotthirdparty-carries-the-designated-location) | `ShortSaleSlot::ThirdParty` carries the designated location | mixed | a location with slot `None` / `Broker` is dropped; serde form |
-| [83](#83-an-oca-group-with-ocatypenone-is-errorvalidation) | An OCA group with `OcaType::None` is `Error::Validation` | runtime | an OCA group with `OcaType::None` fails locally |
-| [84](#84-orderref_futures_con_id-is-ref_futures_contract_id) | `Order::ref_futures_con_id` is `ref_futures_contract_id` | compile + serde | serde key renamed |
-| [85](#85-ordersorderdata-is-ordersopenorder) | `Orders::OrderData` is `Orders::OpenOrder` | compile + serde | `utoipa` schema variant name |
-| [86](#86-execution-and-executionfilter-account-and-order-ref-fields-are-renamed) | `Execution` and `ExecutionFilter` account and order-ref fields are renamed | compile + serde | `utoipa` schema field names |
-| [87](#87-orderbuilder-drops-build_order-good_till_time-and-its-public-new-quantity-and-price-are-crate-private) | `OrderBuilder` drops `build_order`, `good_till_time` and its public `new`; `Quantity` and `Price` are crate-private | mixed | `good_till_date` also sets `TimeInForce::GoodTillDate` |
-| [88](#88-outgoingmessages-is-crate-private-incomingmessages-is-non_exhaustive) | `OutgoingMessages` is crate-private; `IncomingMessages` is `#[non_exhaustive]` | compile |  |
-| [89](#89-gap-is-non_exhaustive) | `Gap` is `#[non_exhaustive]` | none | `Gap` is new in 6.0 (§58), so no 5.x code breaks; earlier 6.0 code adds a `_` arm |
-| [90](#90-the-hidden-sync--rasync-modules-are-crate-private) | The hidden `sync` / `r#async` modules are crate-private | compile |  |
-| [91](#91-contractsmax_buffer_limit-is-removed) | `contracts::MAX_BUFFER_LIMIT` is removed | compile |  |
-| [92](#92-errorparsetime-is-removed) | `Error::ParseTime` is removed | compile |  |
-| [93](#93-request_fa-is-fa_config-subscribe_to_group_events-is-display_group_events) | `request_fa` is `fa_config`; `subscribe_to_group_events` is `display_group_events` | compile |  |
-| [94](#94-positionupdateend-positionupdatemultiend-and-familycodeaccount) | `PositionUpdate::End`, `PositionUpdateMulti::End` and `FamilyCode::account` | compile + serde | serde key `account` |
-| [95](#95-wsh-limit-takes-u16-autofillis_specified-and-displaygroupupdatenew-are-removed) | WSH `limit` takes `u16`; `AutoFill::is_specified` and `DisplayGroupUpdate::new` are removed | compile |  |
-| [96](#96-account-newtypes-live-at-accounts-account_summary-takes-impl-intoaccountgroup) | Account newtypes live at `accounts::`; `account_summary` takes `impl Into<AccountGroup>` | compile |  |
-| [97](#97-erroraccountupdatesinuse-holds-strings) | `Error::AccountUpdatesInUse` holds `String`s | compile |  |
-| [98](#98-contractdetails-and-tickrequestparameters-gain-the-precision-fields) | `ContractDetails` and `TickRequestParameters` gain the precision fields | compile |  |
-| [99](#99-cancel_contract_details-and-contractsleg-are-removed) | `cancel_contract_details` and `contracts::Leg` are removed | compile |  |
-| [100](#100-contractdetails-and-optioncomputation-field-renames) | `ContractDetails` and `OptionComputation` field renames | compile + serde | serde keys renamed |
-| [101](#101-manual-order-and-cancel-times-are-offsetdatetime) | Manual order and cancel times are `OffsetDateTime` | compile |  |
-| [102](#102-execution-filter-and-condition-security-types-are-securitytype) | Execution filter and condition security types are `SecurityType` | compile + serde | serde: unset is `null` |
-| [103](#103-midprice-and-relative-take-no-price-cap-price_cap-sets-it) | `midprice` and `relative` take no price cap; `price_cap(..)` sets it | compile |  |
-| [104](#104-pegged_to_benchmark-takes-the-reference-contract-reference_contract-is-removed) | `pegged_to_benchmark` takes the reference contract; `reference_contract` is removed | compile |  |
-| [105](#105-one_cancels_all-takes-the-oca-type-before-the-orders) | `one_cancels_all` takes the OCA type before the orders | compile |  |
-| [106](#106-tick_by_tick-takes-only-the-contract-historyn-sets-the-tick-count) | `tick_by_tick` takes only the contract; `.history(n)` sets the tick count | compile |  |
-| [107](#107-historical_schedules-is-historical_schedule) | `historical_schedules` is `historical_schedule` | compile |  |
-| [108](#108-depthmarketdatadescription-fields-are-typed) | `DepthMarketDataDescription` fields are typed | compile + serde | `utoipa` schema field name and types |
-| [109](#109-wait_for_fill-returns-a-failed-order-lookup) | `wait_for_fill` returns a failed order lookup | runtime | `wait_for_fill` returns lookup errors |
-| [110](#110-order-and-time-condition-times-are-offsetdatetime) | Order and time-condition times are `OffsetDateTime` | compile |  |
-| [111](#111-contractdetailscontract_month-and-real_expiration_date-are-optionexpiry) | `ContractDetails::contract_month` and `real_expiration_date` are `Option<Expiry>` | compile + serde | serde: unset is `null` |
-| [112](#112-config-vocabulary-fields-are-open-enums) | Config vocabulary fields are open enums | mixed | an empty value is no longer written back by `update_config`; serde: stored `""` loads as `None` |
-| [113](#113-tick_by_tick-yields-the-ticks-historyn-replays) | `tick_by_tick` yields the ticks `history(n)` replays | runtime | replayed ticks arrive before live ones |
-| [114](#114-error-display-text-is-lowercase-words-not-variant-names) | `Error` display text is lowercase words, not variant names | runtime | `Error` `Display` text |
-| [115](#115-subscriptioncancel_and_drain-takes-a-duration) | `Subscription::cancel_and_drain` takes a `Duration` | compile |  |
-| [116](#116-contractstrike-is-optionf64) | `Contract::strike` is `Option<f64>` | compile + serde | serde: an unset strike is `null`, was `0.0` |
-| [117](#117-attach_adjustable_stop-takes-the-parents-order-id) | `attach_adjustable_stop` takes the parent's order id | compile |  |
+**[Crate-wide and serde](#crate-wide-and-serde)**
 
-## Breaking changes
+| Change | Class | Audit |
+|---|---|---|
+| [`ibapi::protocol` is no longer public](#ibapiprotocol-is-no-longer-public) | compile |  |
+| [`Missing` moves to `ibapi::builder`](#missing-moves-to-ibapibuilder) | compile |  |
+| [Bool fields keep the protobuf `is_` prefix](#bool-fields-keep-the-protobuf-is_-prefix) | compile + serde | serde key `is_smart_depth` |
+| [Ids go in as `impl Into<XId>` and come out raw](#ids-go-in-as-impl-intoxid-and-come-out-raw) | compile |  |
+| [Wire enums serialize in their wire form](#wire-enums-serialize-in-their-wire-form) | serde | JSON and `utoipa` form of every wire enum; convert stored JSON |
+| [`OutgoingMessages` is crate-private; `IncomingMessages` is `#[non_exhaustive]`](#outgoingmessages-is-crate-private-incomingmessages-is-non_exhaustive) | compile |  |
+| [The hidden `sync` / `r#async` modules are crate-private](#the-hidden-sync--rasync-modules-are-crate-private) | compile |  |
 
-### 1. `ibapi::protocol` is no longer public
+**[Errors](#errors)**
+
+| Change | Class | Audit |
+|---|---|---|
+| [`Error::Validation` replaces `Error::InvalidArgument` for bad input values](#errorvalidation-replaces-errorinvalidargument-for-bad-input-values) | mixed | bad values return `Error::Validation`; old `InvalidArgument` arms stop firing; `Display` |
+| [Six `Error` variants are removed](#six-error-variants-are-removed) | compile |  |
+| [`Error::Parse` and `Error::ServerVersion` have named fields; `HistoricalParseError` is removed](#errorparse-and-errorserverversion-have-named-fields-historicalparseerror-is-removed) | mixed | `Display` of `Error::Parse` and the `FromStr` errors |
+| [`ValidationError` is `#[non_exhaustive]`](#validationerror-is-non_exhaustive) | compile |  |
+| [`Error::ParseTime` is removed](#errorparsetime-is-removed) | compile |  |
+| [`Error::AccountUpdatesInUse` holds `String`s](#erroraccountupdatesinuse-holds-strings) | compile |  |
+| [`Error` display text is lowercase words, not variant names](#error-display-text-is-lowercase-words-not-variant-names) | runtime | `Error` `Display` text |
+
+**[Client, connection and subscriptions](#client-connection-and-subscriptions)**
+
+| Change | Class | Audit |
+|---|---|---|
+| [`cancel_and_drain` returns a failed cancel write as `Err`](#cancel_and_drain-returns-a-failed-cancel-write-as-err) | runtime | a failed cancel write is `Err` |
+| [`Client::notice_stream()` returns `NoticeStream`, not `Result`](#clientnotice_stream-returns-noticestream-not-result) | compile |  |
+| [A request refused while the client reconnects is `Error::Reconnecting`](#a-request-refused-while-the-client-reconnects-is-errorreconnecting) | runtime | `Error::Reconnecting`, not `ConnectionReset`, for an unsent request |
+| [Stream gaps are `SubscriptionItem::Gap`, not negative-code notices](#stream-gaps-are-subscriptionitemgap-not-negative-code-notices) | mixed | wildcard arms get gaps; collecting readers return `Error::Gap` |
+| [`notice_stream` yields `NoticeEvent`; the negative notice codes are removed](#notice_stream-yields-noticeevent-the-negative-notice-codes-are-removed) | compile |  |
+| [Request-id one-shots time out by default: 30 s for a lookup, 30 minutes for a download](#request-id-one-shots-time-out-by-default-30-s-for-a-lookup-30-minutes-for-a-download) | runtime | request-id one-shots return `Error::Timeout` by default |
+| [Error 10089 ends the subscription](#error-10089-ends-the-subscription) | runtime | 10089 ends the stream with `Err` |
+| [`Gap` is `#[non_exhaustive]`](#gap-is-non_exhaustive) | none | `Gap` is new in 6.0 ([`SubscriptionItem::Gap`](#stream-gaps-are-subscriptionitemgap-not-negative-code-notices)), so no 5.x code breaks; earlier 6.0 code adds a `_` arm |
+| [Config vocabulary fields are open enums](#config-vocabulary-fields-are-open-enums) | mixed | an empty value is no longer written back by `update_config`; serde: stored `""` loads as `None` |
+| [`Subscription::cancel_and_drain` takes a `Duration`](#subscriptioncancel_and_drain-takes-a-duration) | compile |  |
+
+**[Contracts](#contracts)**
+
+| Change | Class | Audit |
+|---|---|---|
+| [`ComboLegOpenClose` and `MarketDataType` keep unrecognized codes](#combolegopenclose-and-marketdatatype-keep-unrecognized-codes) | mixed | a leg's unmodeled code is sent back as received, not `3`; serde: wire code ([wire enums](#wire-enums-serialize-in-their-wire-form)) |
+| [`Contract::spread` takes the combo symbol](#contractspread-takes-the-combo-symbol) | compile |  |
+| [Fund enums keep unknown values; their fields are `Option`](#fund-enums-keep-unknown-values-their-fields-are-option) | compile + serde | serde: unset is `null`; 5.x `"None"` no longer loads |
+| [`OptionBuilder::build()` returns `Result`](#optionbuilderbuild-returns-result) | compile |  |
+| [`ContractDetails::market_rule_ids` is `Vec<i32>`](#contractdetailsmarket_rule_ids-is-veci32) | mixed | a non-integer id is `Error::Parse`; serde numbers |
+| [`last_trade_date_or_contract_month` holds only the date](#last_trade_date_or_contract_month-holds-only-the-date) | runtime | date only, also when re-sent to TWS; serde value changes |
+| [`Contract::last_trade_date_or_contract_month` is `Option<Expiry>`](#contractlast_trade_date_or_contract_month-is-optionexpiry) | mixed | string setter `build()` rejects bad text; serde `null` |
+| [`ExpirationDate::new` and `ContractMonth::new` return `Result`](#expirationdatenew-and-contractmonthnew-return-result) | mixed | a bad `expires_on` date fails at `build()` |
+| [`ContractDetails` gains the event-contract fields](#contractdetails-gains-the-event-contract-fields) | compile |  |
+| [`OptionChain::expirations` is `Vec<Expiry>`](#optionchainexpirations-is-vecexpiry) | compile |  |
+| [`ContractDetails::under_security_type` is `Option<SecurityType>`](#contractdetailsunder_security_type-is-optionsecuritytype) | compile + serde | serde: unset is `null` |
+| [`ContractDescription::derivative_security_types` is `Vec<SecurityType>`](#contractdescriptionderivative_security_types-is-vecsecuritytype) | compile |  |
+| [`SecurityType` gains `StructuredProduct` and `EventContract`](#securitytype-gains-structuredproduct-and-eventcontract) | mixed | `Other("IOPT")` / `Other("EC")` no longer match |
+| [`Contract::security_type` is `Option<SecurityType>`; `SecurityType` has no `Default`](#contractsecurity_type-is-optionsecuritytype-securitytype-has-no-default) | mixed | an unset type no longer means `STK`; serde `null` |
+| [`Contract::index` returns an `IndexBuilder` that requires the exchange; `index` and `option` take `impl Into<Symbol>`](#contractindex-returns-an-indexbuilder-that-requires-the-exchange-index-and-option-take-impl-intosymbol) | mixed | no exchange table; currency unset |
+| [`contracts::MAX_BUFFER_LIMIT` is removed](#contractsmax_buffer_limit-is-removed) | compile |  |
+| [`ContractDetails` and `TickRequestParameters` gain the precision fields](#contractdetails-and-tickrequestparameters-gain-the-precision-fields) | compile |  |
+| [`cancel_contract_details` and `contracts::Leg` are removed](#cancel_contract_details-and-contractsleg-are-removed) | compile |  |
+| [`ContractDetails` and `OptionComputation` field renames](#contractdetails-and-optioncomputation-field-renames) | compile + serde | serde keys renamed |
+| [`ContractDetails::contract_month` and `real_expiration_date` are `Option<Expiry>`](#contractdetailscontract_month-and-real_expiration_date-are-optionexpiry) | compile + serde | serde: unset is `null` |
+| [`Contract::strike` is `Option<f64>`](#contractstrike-is-optionf64) | compile + serde | serde: an unset strike is `null`, was `0.0` |
+
+**[Orders and executions](#orders-and-executions)**
+
+| Change | Class | Audit |
+|---|---|---|
+| [`CommissionReport` is now `CommissionAndFeesReport`](#commissionreport-is-now-commissionandfeesreport) | compile |  |
+| [Condition builders require a comparison before `build()`](#condition-builders-require-a-comparison-before-build) | compile |  |
+| [`Order::fa_profile`, `basis_points` and `basis_points_type` are removed](#orderfa_profile-basis_points-and-basis_points_type-are-removed) | compile + serde | serde: the three `Order` keys are gone |
+| [`Order::use_price_mgmt_algo` and `route_marketable_to_bbo` are `Option<bool>`](#orderuse_price_mgmt_algo-and-route_marketable_to_bbo-are-optionbool) | compile + serde | serde `null`; a stored `false` loads as `Some(false)` and sends `0` |
+| [`exercise_options` yields `PlaceOrder`; `ExerciseOptions` is removed](#exercise_options-yields-placeorder-exerciseoptions-is-removed) | compile |  |
+| [`cancel_order` takes only the order id](#cancel_order-takes-only-the-order-id) | compile |  |
+| [`Order`'s order-type fields are `Option<OrderType>`, not `String`](#orders-order-type-fields-are-optionordertype-not-string) | mixed | serde; `is_delta_neutral()`; `MarketToLimit` sends its limit |
+| [`AccuDistrBuilder::route_order_type` takes an `OrderType`](#accudistrbuilderroute_order_type-takes-an-ordertype) | compile |  |
+| [`ExecutionFilter::specific_dates` is `Vec<time::Date>`](#executionfilterspecific_dates-is-vectimedate) | compile |  |
+| [`Order::adjustable_trailing_unit` is an `AdjustableTrailingUnit`](#orderadjustable_trailing_unit-is-an-adjustabletrailingunit) | compile |  |
+| [`ExecutionFilter::time` is `Option<time::OffsetDateTime>`](#executionfiltertime-is-optiontimeoffsetdatetime) | compile |  |
+| [`completed_orders`, `auto_open_orders` and `news_bulletins` take an enum, not a `bool`](#completed_orders-auto_open_orders-and-news_bulletins-take-an-enum-not-a-bool) | compile |  |
+| [`ComboLeg::short_sale_slot` and `Order::delta_neutral_short_sale_slot` are `ShortSaleSlot`](#combolegshort_sale_slot-and-orderdelta_neutral_short_sale_slot-are-shortsaleslot) | compile |  |
+| [Order builders require a side, an order type and bracket legs at compile time](#order-builders-require-a-side-an-order-type-and-bracket-legs-at-compile-time) | compile |  |
+| [`submit_oca_orders` takes the group; OCA and bracket submits check every order first and return `Error::OrdersPartiallySent` if a send fails partway](#submit_oca_orders-takes-the-group-oca-and-bracket-submits-check-every-order-first-and-return-errororderspartiallysent-if-a-send-fails-partway) | mixed | every order is checked first; `submit_all` returns `OrdersPartiallySent` |
+| [Notice 1104 is a system message and reaches the orders it names; `OrderOutcome::PendingCreation`](#notice-1104-is-a-system-message-and-reaches-the-orders-it-names-orderoutcomependingcreation) | mixed | 1104 fails no request and reaches the orders it names |
+| [The hedge's open/close is `Option<OrderOpenClose>`](#the-hedges-openclose-is-optionorderopenclose) | compile + serde | serde: unset is `null` |
+| [Delta-neutral hedge fields move into `Order::delta_neutral`](#delta-neutral-hedge-fields-move-into-orderdelta_neutral) | compile + serde | serde: one `delta_neutral` key |
+| [Order codes outside 200-399 move out of `NoticeCategory::Error`](#order-codes-outside-200-399-move-out-of-noticecategoryerror) | runtime | notice categories; which streams and waits end |
+| [`OrderData::order_id` is removed; `completed_orders` returns `Subscription<CompletedOrder>`](#orderdataorder_id-is-removed-completed_orders-returns-subscriptioncompletedorder) | compile + serde | serde: no `order_id` key |
+| [Order ids 0 and -1 are rejected before sending](#order-ids-0-and--1-are-rejected-before-sending) | runtime | order ids 0 and -1 fail locally |
+| [`cancel_order` ends at the cancel's outcome](#cancel_order-ends-at-the-cancels-outcome) | runtime | the cancel subscription ends on its own |
+| [404 "held for a locate" is a warning](#404-held-for-a-locate-is-a-warning) | runtime | 404 no longer ends `place_order` |
+| [A cancel or modify no longer ends the order's earlier subscription](#a-cancel-or-modify-no-longer-ends-the-orders-earlier-subscription) | runtime | earlier order subscriptions stay live; where refusals land |
+| [`executions()` replies no longer reach order subscriptions or `order_update_stream`](#executions-replies-no-longer-reach-order-subscriptions-or-order_update_stream) | runtime | `executions()` replies reach only `executions()` |
+| [`TimeInForce` gains `Minutes`](#timeinforce-gains-minutes) | mixed | `Unknown("Minutes")` no longer matches |
+| [`ShortSaleSlot::ThirdParty` carries the designated location](#shortsaleslotthirdparty-carries-the-designated-location) | mixed | a location with slot `None` / `Broker` is dropped; serde form |
+| [An OCA group with `OcaType::None` is `Error::Validation`](#an-oca-group-with-ocatypenone-is-errorvalidation) | runtime | an OCA group with `OcaType::None` fails locally |
+| [`Order::ref_futures_con_id` is `ref_futures_contract_id`](#orderref_futures_con_id-is-ref_futures_contract_id) | compile + serde | serde key renamed |
+| [`Orders::OrderData` is `Orders::OpenOrder`](#ordersorderdata-is-ordersopenorder) | compile + serde | `utoipa` schema variant name |
+| [`Execution` and `ExecutionFilter` account and order-ref fields are renamed](#execution-and-executionfilter-account-and-order-ref-fields-are-renamed) | compile + serde | `utoipa` schema field names |
+| [`OrderBuilder` drops `build_order`, `good_till_time` and its public `new`; `Quantity` and `Price` are crate-private](#orderbuilder-drops-build_order-good_till_time-and-its-public-new-quantity-and-price-are-crate-private) | mixed | `good_till_date` also sets `TimeInForce::GoodTillDate` |
+| [Manual order and cancel times are `OffsetDateTime`](#manual-order-and-cancel-times-are-offsetdatetime) | compile |  |
+| [Execution filter and condition security types are `SecurityType`](#execution-filter-and-condition-security-types-are-securitytype) | compile + serde | serde: unset is `null` |
+| [`midprice` and `relative` take no price cap; `price_cap(..)` sets it](#midprice-and-relative-take-no-price-cap-price_cap-sets-it) | compile |  |
+| [`pegged_to_benchmark` takes the reference contract; `reference_contract` is removed](#pegged_to_benchmark-takes-the-reference-contract-reference_contract-is-removed) | compile |  |
+| [`one_cancels_all` takes the OCA type before the orders](#one_cancels_all-takes-the-oca-type-before-the-orders) | compile |  |
+| [`wait_for_fill` returns a failed order lookup](#wait_for_fill-returns-a-failed-order-lookup) | runtime | `wait_for_fill` returns lookup errors |
+| [Order and time-condition times are `OffsetDateTime`](#order-and-time-condition-times-are-offsetdatetime) | compile |  |
+| [`attach_adjustable_stop` takes the parent's order id](#attach_adjustable_stop-takes-the-parents-order-id) | compile |  |
+
+**[Market data](#market-data)**
+
+| Change | Class | Audit |
+|---|---|---|
+| [`TickType::Unknown` carries the tick id](#ticktypeunknown-carries-the-tick-id) | mixed | `Display` of an unknown tick is `Unknown(<id>)` |
+| [`MarketDepth` and `MarketDepthL2` `operation` and `side` are enums](#marketdepth-and-marketdepthl2-operation-and-side-are-enums) | compile |  |
+| [`TickTypes` and `MarketDepths` gain `Reroute`](#ticktypes-and-marketdepths-gain-reroute) | mixed | wildcard arms drop the reroute; the stream ends after it; serde |
+| [Tick-by-tick and historical ticks share `TickLast`, `TickBidAsk` and `TickMidpoint`](#tick-by-tick-and-historical-ticks-share-ticklast-tickbidask-and-tickmidpoint) | mixed | an absent historical size is `0.0`; serde keys; printed sizes |
+| [Market data streams read on after 10197](#market-data-streams-read-on-after-10197) | runtime | market data streams read on after 10197 |
+| [Generic tick ids are `GenericTick`, not strings](#generic-tick-ids-are-generictick-not-strings) | compile |  |
+| [`Quote` reads `None` for a side with no quote](#quote-reads-none-for-a-side-with-no-quote) | runtime | `Quote` reads `None` for an empty side |
+| [`Quote` equality includes tick attributes](#quote-equality-includes-tick-attributes) | runtime | `Quote` `==` compares tick attributes |
+| [`tick_by_tick` takes only the contract; `.history(n)` sets the tick count](#tick_by_tick-takes-only-the-contract-historyn-sets-the-tick-count) | compile |  |
+| [`DepthMarketDataDescription` fields are typed](#depthmarketdatadescription-fields-are-typed) | compile + serde | `utoipa` schema field name and types |
+| [`tick_by_tick` yields the ticks `history(n)` replays](#tick_by_tick-yields-the-ticks-historyn-replays) | runtime | replayed ticks arrive before live ones |
+
+**[Historical data](#historical-data)**
+
+| Change | Class | Audit |
+|---|---|---|
+| [`historical_data(..).stream()` is `subscribe_with_updates()`, yielding `HistoricalDataFrame`](#historical_datastream-is-subscribe_with_updates-yielding-historicaldataframe) | compile + serde | serde form of the first frame |
+| [`Bar::volume`, `wap` and `count` are `Option`](#barvolume-wap-and-count-are-option) | compile + serde | serde `null`; stored `-1` reads as `Some(-1)` |
+| [`historical_data` and `Contract::spread` reject a missing or conflicting setting at compile time](#historical_data-and-contractspread-reject-a-missing-or-conflicting-setting-at-compile-time) | compile |  |
+| [`historical_ticks` returns the ticks; `TickSubscription` is removed](#historical_ticks-returns-the-ticks-ticksubscription-is-removed) | mixed | notices skipped; resent after a reset; count checked locally |
+| [`resubscribing` reopens historical bars that TWS ended with 10182; `Gap::LiveUpdatesLost`](#resubscribing-reopens-historical-bars-that-tws-ended-with-10182-gapliveupdateslost) | runtime | the stream reopens after 10182 instead of ending; `Gap` is new in 6.0, so its new variant breaks no 5.x code |
+| [A reversed `between` range is `ValidationError::InvalidRange`](#a-reversed-between-range-is-validationerrorinvalidrange) | runtime | `InvalidRange`, not `InvalidArgument` |
+| [`historical_schedules` is `historical_schedule`](#historical_schedules-is-historical_schedule) | compile |  |
+
+**[Accounts and portfolio](#accounts-and-portfolio)**
+
+| Change | Class | Audit |
+|---|---|---|
+| [PnL figures are `Option<f64>`](#pnl-figures-are-optionf64) | compile + serde | serde: an unset figure is `null` |
+| [`account_updates_multi` takes a `LedgerOnly`](#account_updates_multi-takes-a-ledgeronly) | compile |  |
+| [`positions()` ends on notice 2151 before its `PositionEnd`](#positions-ends-on-notice-2151-before-its-positionend) | runtime | `positions()` ends with `Err(Notice)` on 2151 |
+| [`request_fa` is `fa_config`; `subscribe_to_group_events` is `display_group_events`](#request_fa-is-fa_config-subscribe_to_group_events-is-display_group_events) | compile |  |
+| [`PositionUpdate::End`, `PositionUpdateMulti::End` and `FamilyCode::account`](#positionupdateend-positionupdatemultiend-and-familycodeaccount) | compile + serde | serde key `account` |
+| [Account newtypes live at `accounts::`; `account_summary` takes `impl Into<AccountGroup>`](#account-newtypes-live-at-accounts-account_summary-takes-impl-intoaccountgroup) | compile |  |
+
+**[News, scanner and WSH](#news-scanner-and-wsh)**
+
+| Change | Class | Audit |
+|---|---|---|
+| [`ArticleType` keeps unrecognized codes](#articletype-keeps-unrecognized-codes) | mixed | `news_article` returns unknown article types instead of `Error::Parse` |
+| [`NewsArticle::time` is `Option`](#newsarticletime-is-option) | mixed | news streams no longer end on a bad timestamp; serde `null` |
+| [`NewsBulletin::message_type` is a `BulletinType`](#newsbulletinmessage_type-is-a-bulletintype) | compile |  |
+| [`historical_news` takes `total_results: u16`](#historical_news-takes-total_results-u16) | compile |  |
+| [`historical_news` returns a builder](#historical_news-returns-a-builder) | mixed | the time bound now applies, and TWS uses only one |
+| [`ScannerSubscription::new` takes the instrument and scan code; filters move into the struct](#scannersubscriptionnew-takes-the-instrument-and-scan-code-filters-move-into-the-struct) | mixed | blank instrument or scan code is a local `Error::Validation`; serde |
+| [`ScannerSubscription::number_of_rows` is `Option<i32>`](#scannersubscriptionnumber_of_rows-is-optioni32) | mixed | `Some(n)` with `n < 1` is a local `Error::Validation`; serde: stored `-1` loads as `None` |
+| [WSH `limit` takes `u16`; `AutoFill::is_specified` and `DisplayGroupUpdate::new` are removed](#wsh-limit-takes-u16-autofillis_specified-and-displaygroupupdatenew-are-removed) | compile |  |
+
+## Crate-wide and serde
+
+### `ibapi::protocol` is no longer public
 
 The module held `Features`, `ProtocolFeature`, `check_version`, `is_supported` and
 `include_if_supported`, so a caller could check a server version before making a request.
@@ -162,7 +211,7 @@ That check was never needed:
 - **The three remaining gates (`CANCEL_CONTRACT_DATA`, `CONFIG`, `UPDATE_CONFIG`) are checked
   by the requests themselves.** A server too old for one returns
   `Error::ServerVersion { required, actual, feature }` from that call. `CANCEL_CONTRACT_DATA`
-  has no call left (§99): below it, dropping a `contract_details_stream` or `historical_ticks`
+  has no call left ([`cancel_contract_details` removal](#cancel_contract_details-and-contractsleg-are-removed)): below it, dropping a `contract_details_stream` or `historical_ticks`
   subscription sends no cancel.
 - **`is_supported` and `include_if_supported` are removed.** Nothing in the crate called them.
 
@@ -186,240 +235,9 @@ match client.config() {
 To branch on the version without making the request, compare `client.server_version()` with
 the number from the error or the TWS API docs (`CONFIG` is 219).
 
-### 2. `ComboLegOpenClose` and `MarketDataType` keep unrecognized codes
+### `Missing` moves to `ibapi::builder`
 
-Both mapped any code they did not model to a unit `Unknown`, losing the value. `ComboLegOpenClose::Unknown` was itself wire code `3`, so a leg TWS reported with code `4` or higher was sent back as `3` when the contract was reused in an order. Both now take the shape the order enums already use (`Liquidity`, `OcaType`, ...):
-
-- **`Unknown` carries the code: `Unknown(i32)`.** `From<i32>` keeps any code outside the table, and the new `From<T> for i32` returns it unchanged. `ComboLegOpenClose` code `3` (IB's "unknown" position) is now `Unknown(3)`. An absent `MarketDataType` decodes as `Unknown(0)`, as before.
-- **The variants no longer have explicit discriminants**, so `value as i32` no longer compiles. Use `i32::from(value)`.
-- **`switch_market_data_type(MarketDataType::Unknown(n))` sends `n`.** It always sent `0` before.
-- **`ToField for ComboLegOpenClose` is removed**: a leftover from the text wire format with no remaining caller.
-- **Serde:** both serialize as the wire code; see §47.
-
-```rust,ignore
-// 5.x
-let code = leg.open_close as i32;
-if market_data_type == MarketDataType::Unknown { /* ... */ }
-
-// 6.0
-let code = i32::from(leg.open_close);
-if let MarketDataType::Unknown(code) = market_data_type { /* ... */ }
-```
-
-### 3. `ArticleType` keeps unrecognized codes
-
-In 5.x, `From<i32> for ArticleType` read any code it did not model as `Text`. `news_article`
-did not use it; since 5.4.0 it has returned `Error::Parse` for such a code and dropped the
-article. `ArticleType` now takes the shape of the other integer-coded enums (§2):
-
-- **A new `Unknown(i32)` variant.** `news_article` returns the article with
-  `ArticleType::Unknown(code)` and the body passed through unchanged; it no longer fails.
-  `From<i32>` returns `Unknown(code)` outside `0` (`Text`) and `1` (`Binary`). The new
-  `From<ArticleType> for i32` returns the code unchanged.
-- **The variants no longer have explicit discriminants**, so `value as i32` no longer compiles.
-  Use `i32::from(value)`.
-- An exhaustive `match` needs an arm for `Unknown`. `ArticleType` is now also `Copy` and `Eq`.
-
-```rust,ignore
-// 6.0
-match article.article_type {
-    ArticleType::Text => { /* HTML or plain text */ }
-    ArticleType::Binary => { /* Base64; decode it */ }
-    ArticleType::Unknown(code) => { /* a type this version doesn't model */ }
-}
-```
-
-### 4. `CommissionReport` is now `CommissionAndFeesReport`
-
-IBKR renamed commissions to "commissions and fees" (C# `CommissionAndFeesReport`, proto
-`CommissionAndFeesReport`), so the public names follow. The data and the wire are unchanged.
-The renames also cover the what-if commission fields on `OrderState` and the message-type
-variant.
-
-| 5.x | 6.0 |
-|---|---|
-| `orders::CommissionReport` | `orders::CommissionAndFeesReport` |
-| `CommissionReport::commission` | `CommissionAndFeesReport::commission_and_fees` |
-| `PlaceOrder::CommissionReport(..)` | `PlaceOrder::CommissionAndFeesReport(..)` |
-| `OrderUpdate::CommissionReport(..)` | `OrderUpdate::CommissionAndFeesReport(..)` |
-| `Executions::CommissionReport(..)` | `Executions::CommissionAndFeesReport(..)` |
-| `IncomingMessages::CommissionsReport` | `IncomingMessages::CommissionsAndFeesReport` |
-| `OrderState::commission` | `OrderState::commission_and_fees` |
-| `OrderState::minimum_commission` | `OrderState::min_commission_and_fees` |
-| `OrderState::maximum_commission` | `OrderState::max_commission_and_fees` |
-| `OrderState::commission_currency` | `OrderState::commission_and_fees_currency` |
-
-```rust,ignore
-// 5.x
-Ok(OrderUpdate::CommissionReport(report)) => println!("{}", report.commission),
-let cost = order_state.commission;
-
-// 6.0
-Ok(OrderUpdate::CommissionAndFeesReport(report)) => println!("{}", report.commission_and_fees),
-let cost = order_state.commission_and_fees;
-```
-
-There's no deprecated `CommissionReport` alias. A type alias would keep only `use` lines
-compiling, while every match arm and field read changes anyway. Pairing a report with its
-execution by `execution_id` is unchanged.
-
-### 5. `Contract::spread` takes the combo symbol
-
-TWS rejects a combo without a symbol with error 321. In 5.x the symbol was an optional
-`.symbol(..)` setter, so a combo built without it compiled, built, and failed only when the order
-was placed. The symbol is now the argument to `Contract::spread`:
-
-- **`Contract::spread(symbol)` and `SpreadBuilder::new(symbol)`** take it up front.
-- **`SpreadBuilder::symbol(..)` and `impl Default for SpreadBuilder` are removed.**
-- **`build()` returns `ValidationError::InvalidField` for an empty symbol.** A spread with no
-  legs has no `build()` (§52). `?` in a function returning `Result<_, Error>` converts the error
-  to `Error::Validation`.
-
-```rust,ignore
-// 5.x
-let spread = Contract::spread().symbol("AAPL").vertical(long_call, short_call).build()?;
-
-// 6.0
-let spread = Contract::spread("AAPL").vertical(long_call, short_call).build()?;
-```
-
-### 6. `TickType::Unknown` carries the tick id
-
-`TickType` mapped any tick id it did not model to a unit `Unknown`, so a tick IBKR added later lost
-its id on every market data stream. It now takes the shape of §2:
-
-- **`Unknown(i32)`** holds the id as received. Match `TickType::Unknown(_)`, or bind the id.
-- **The variants no longer have explicit discriminants**, so `tick_type as i32` no longer compiles.
-  Use `i32::from(tick_type)`; `TickType::from(i32)` is unchanged for modeled ids.
-- **`From<&str>` is replaced by `TickType::from_name(&str) -> Option<TickType>`**, which returns
-  `None` for a name it doesn't know instead of `Unknown`. `name()` is its inverse. Both use the
-  TWS API field names (`"bidSize"`, `"bidPrice"`), not the `Display` text.
-- **`Display` of an unknown tick is `Unknown(<id>)`**, for example `Unknown(500)`, where it was
-  `Unknown`.
-- **`TickType::default()` is `Unknown(-1)`**, the same value as before.
-
-```rust,ignore
-// 5.x
-let id = tick.tick_type as i32;
-let bid_size = TickType::from("bidSize");
-if tick.tick_type == TickType::Unknown { /* ... */ }
-
-// 6.0
-let id = i32::from(tick.tick_type);
-let bid_size = TickType::from_name("bidSize"); // Option<TickType>
-if let TickType::Unknown(id) = tick.tick_type { /* ... */ }
-```
-
-### 7. Fund enums keep unknown values; their fields are `Option`
-
-`FundAssetType` and `FundDistributionPolicyIndicator` read any value they didn't recognize as
-`None`, so a new code from TWS looked the same as no value. Now:
-
-- **The `None` variant is removed** from both enums, along with their `Default`.
-  `ContractDetails::fund_asset_type` and `fund_distribution_policy_indicator` are `Option<T>`:
-  `None` when TWS sends no value.
-- **An unrecognized value is `Unknown(String)`**, carrying the raw wire string.
-- **`From<&str>` is replaced by `FromStr`** (`"004".parse::<FundAssetType>()`), which rejects
-  only an empty string. `as_str()` and `Display` return the wire value (`"004"`, `"Y"`).
-- **Serde:** both serialize as the wire string, `Unknown` included (§47). An unset field is
-  `null`, so JSON saved by 5.x with `"None"` for either field no longer deserializes.
-
-```rust,ignore
-// 5.x
-if details.fund_asset_type == FundAssetType::Equity { /* ... */ }
-if details.fund_asset_type == FundAssetType::None { /* no value */ }
-
-// 6.0
-if details.fund_asset_type == Some(FundAssetType::Equity) { /* ... */ }
-if details.fund_asset_type.is_none() { /* no value */ }
-```
-
-### 8. `NewsArticle::time` is `Option`
-
-An article with no time, or one the client couldn't parse, arrived dated 1970-01-01, which
-looked like a real date to code that sorts or filters by time. A tick news timestamp out of
-range instead ended the `contract_news` or `broad_tape_news` subscription with `Error::Parse`.
-Now:
-
-- **`NewsArticle::time` is `Option<OffsetDateTime>`**, `None` in all of those cases. The
-  subscription carries on, and unparseable text or an out-of-range timestamp is logged with
-  `log::warn!` and the raw value.
-- **Serde:** an unset time serializes as `null`.
-
-```rust,ignore
-// 5.x
-println!("{}", article.time);
-articles.sort_by_key(|a| a.time);
-
-// 6.0
-match article.time {
-    Some(time) => println!("{time}"),
-    None => println!("time unknown"),
-}
-articles.sort_by_key(|a| a.time); // None sorts first
-```
-
-### 9. `MarketDepth` and `MarketDepthL2` `operation` and `side` are enums
-
-`MarketDepth::operation`, `MarketDepth::side`, `MarketDepthL2::operation` and `MarketDepthL2::side` held the wire codes as `i32`: operation `0` insert, `1` update, `2` delete; side `0` ask, `1` bid. They are now `market_data::realtime::DepthOperation` (`Insert`, `Update`, `Delete`) and `market_data::realtime::DepthSide` (`Ask`, `Bid`), each with `Unknown(i32)` for a code this version does not model, which keeps the code as received. `DepthOperation::from(i32)`, `DepthSide::from(i32)` and `i32::from(..)` convert between the two.
-
-```rust,ignore
-// 5.x
-if row.side == 1 {
-    match row.operation {
-        0 | 1 => bids[row.position as usize] = Some((row.price, row.size)),
-        2 => bids[row.position as usize] = None,
-        _ => {}
-    }
-}
-
-// 6.0
-use ibapi::market_data::realtime::{DepthOperation, DepthSide};
-
-if row.side == DepthSide::Bid {
-    match row.operation {
-        DepthOperation::Insert | DepthOperation::Update => bids[row.position as usize] = Some((row.price, row.size)),
-        DepthOperation::Delete => bids[row.position as usize] = None,
-        DepthOperation::Unknown(_) => {}
-    }
-}
-let code = i32::from(row.operation); // where the wire code is needed
-```
-
-Match on the variants, or call `i32::from(..)` where the wire code is needed. The compiler finds every comparison with an integer.
-
-Serialized, `operation` and `side` are the wire code (§47), the number 5.x wrote, so `MarketDepth` and `MarketDepthL2` JSON written by 5.x still deserializes. The `utoipa` schemas are integers, as before.
-
-### 10. `NewsBulletin::message_type` is a `BulletinType`
-
-`NewsBulletin::message_type` held the bulletin's wire code as an `i32`: `1` regular bulletin, `2` exchange no longer available for trading, `3` exchange available for trading. It is now a `news::BulletinType` with a variant for each of those codes and `Unknown(i32)` for a code this version does not model, which keeps the code as received. `BulletinType::from(i32)` and `i32::from(BulletinType)` convert between the two.
-
-```rust,ignore
-// 5.x
-match bulletin.message_type {
-    2 => mark_closed(&bulletin.exchange),
-    3 => mark_open(&bulletin.exchange),
-    _ => {}
-}
-
-// 6.0
-use ibapi::news::BulletinType;
-
-match bulletin.message_type {
-    BulletinType::ExchangeUnavailable => mark_closed(&bulletin.exchange),
-    BulletinType::ExchangeAvailable => mark_open(&bulletin.exchange),
-    BulletinType::Regular | BulletinType::Unknown(_) => {}
-}
-let code = i32::from(bulletin.message_type); // where the wire code is needed
-```
-
-Match on the variants, or call `i32::from(..)` where the wire code is needed. The compiler finds every comparison with an integer.
-
-Serialized, `message_type` is the wire code (§47), the number 5.x wrote, so `NewsBulletin` JSON written by 5.x still deserializes. The `utoipa` schema is an integer, as before.
-
-### 11. `Missing` moves to `ibapi::builder`
-
-`Missing`, the marker a typestate builder carries for a required field it has not been given, was `ibapi::contracts::Missing`. The order condition builders use it too now (§12), so it lives in a shared module, `ibapi::builder`. No other path is kept. `ValidationError` moves there too (§18).
+`Missing`, the marker a typestate builder carries for a required field it has not been given, was `ibapi::contracts::Missing`. The order condition builders use it too now ([condition builders](#condition-builders-require-a-comparison-before-build)), so it lives in a shared module, `ibapi::builder`. No other path is kept. `ValidationError` moves there too ([`Error::Validation`](#errorvalidation-replaces-errorinvalidargument-for-bad-input-values)).
 
 ```rust,ignore
 // 5.x
@@ -431,38 +249,7 @@ use ibapi::builder::Missing;
 
 Only code that names a builder's type needs the import, such as `OptionBuilder<Symbol, Missing, Missing>` in a signature.
 
-### 12. Condition builders require a comparison before `build()`
-
-`PriceConditionBuilder`, `TimeConditionBuilder`, `MarginConditionBuilder`, `VolumeConditionBuilder` and `PercentChangeConditionBuilder` panicked in `build()` when neither `greater_than()` nor `less_than()` had been called. They are now typestate builders: `build()`, and the `From<..> for OrderCondition` conversion that `OrderBuilder::condition`, `and_condition` and `or_condition` use, exist only after a comparison. A missing comparison is a compile error rather than a panic.
-
-Code that sets a comparison before building compiles unchanged, through the builders and through the helpers in `orders::builder` (`price()`, `time()`, `margin()`, `volume()`, `percent_change()`):
-
-```rust,ignore
-let condition = price(265598, "SMART").greater_than(150.0).build(); // 5.x and 6.0
-let condition = price(265598, "SMART").build();                     // 5.x: panicked; 6.0: does not compile
-```
-
-Each builder now takes a type parameter for its threshold, `Missing` until a comparison sets it (§11): `PriceConditionBuilder<f64>`, `TimeConditionBuilder<String>`, `MarginConditionBuilder<i32>`, `VolumeConditionBuilder<i32>`, `PercentChangeConditionBuilder<f64>`. Code that names a builder's type after the comparison writes it with the parameter; the bare name means the state before one.
-
-`greater_than()` and `less_than()` can be called once per builder. A second call, which used to replace the first, no longer compiles.
-
-### 13. `OptionBuilder::build()` returns `Result`
-
-`Contract::call(..)` / `Contract::put(..)` checked the strike in `strike()` and panicked on one that was not positive and finite (zero, negative, NaN or infinite). `strike()` now takes any `f64`, and `build()` checks it, returning `Result<Contract, ValidationError>`: `ValidationError::InvalidPrice(strike)` for a bad strike (§18). This is the shape of `SpreadBuilder::build()`. `?` in a function returning `Result<_, Error>` converts it to `Error::Validation`.
-
-```rust,ignore
-// 5.x
-let option = Contract::call("AAPL").strike(150.0).expires_on(2024, 12, 20).build();
-
-// 6.0
-let option = Contract::call("AAPL").strike(150.0).expires_on(2024, 12, 20).build()?;
-```
-
-Every option `build()` call gains `?` (or handling of the error); the compiler finds each one where a `Contract` is expected.
-
-After `strike()`, the builder's strike type parameter is `f64`, where it was the validated `Strike`. Code that names the type writes `OptionBuilder<Symbol, f64, ExpirationDate>`. `Strike::new` returns `Result<Strike, ValidationError>` (`InvalidPrice`) instead of `Result<Strike, String>`; code that compared the error to its message text matches the variant instead.
-
-### 14. Bool fields keep the protobuf `is_` prefix
+### Bool fields keep the protobuf `is_` prefix
 
 Public bool fields take their protobuf field's name. Three dropped its `is_` prefix and now keep it:
 
@@ -486,280 +273,7 @@ if row.is_smart_depth { /* ... */ }
 
 The compiler finds every use. It does not catch the serialized form: `MarketDepthL2` derives `Serialize` / `Deserialize`, so its JSON key is now `is_smart_depth`, and rows written by 5.x no longer deserialize. `Execution` has no serde derive. The `utoipa` schemas rename all three properties, and `is_liquidation` becomes a boolean.
 
-### 15. PnL figures are `Option<f64>`
-
-`PnLSingle::daily_pnl`, `unrealized_pnl`, `realized_pnl` and `value`, and `PnL::daily_pnl`, were `f64`. A figure TWS left out of the frame decoded as `0.0`, indistinguishable from a real zero. TWS leaves out `unrealized_pnl` for a flat position, for one. They are now `Option<f64>`, `None` for a figure TWS left out, as `PnL::unrealized_pnl` and `realized_pnl` already were.
-
-```rust,ignore
-// 5.x
-println!("daily {:.2}", pnl.daily_pnl);
-
-// 6.0
-if let Some(daily) = pnl.daily_pnl {
-    println!("daily {daily:.2}");
-}
-let daily = pnl.daily_pnl.unwrap_or(0.0); // where the old numeric reading is wanted
-```
-
-Handle `None`, or call `unwrap_or(0.0)` where the old reading of an unset figure as `0.0` is wanted. The compiler finds every use of the five fields as `f64`.
-
-The compiler does not catch the serialized form. `PnL` and `PnLSingle` derive `Serialize` / `Deserialize`, and an unset figure now serializes as `null`, where it was a number; the `utoipa` schemas mark the five fields nullable. JSON written by 5.x still deserializes, but an unset figure stored as `0` reads back as `Some(0.0)`, not `None`.
-
-### 16. `account_updates_multi` takes a `LedgerOnly`
-
-`Client::account_updates_multi` (async and blocking) takes `ledger_only: accounts::LedgerOnly`, TWS's `ledgerAndNLV` flag for the account-updates-by-model request. `LedgerOnly::Yes` delivers only the per-currency ledger keys (`CashBalance`, `NetLiquidationByCurrency`, ...), TWS's light-weight request; `LedgerOnly::No` delivers those plus the account-level keys (`NetLiquidation`, `BuyingPower`, `AvailableFunds`, ...). The ledger keys carry a `$LEDGER-` prefix (`$LEDGER-CashBalance`) only when the TWS/Gateway API setting "Prepend '$LEDGER-' prefix to per-currency account values" is on. 5.x always sent `Yes`, so the account-level keys could not be requested.
-
-```rust,ignore
-use ibapi::accounts::LedgerOnly;
-
-// 5.x
-let updates = client.account_updates_multi(Some(&account), None)?;
-
-// 6.0: `LedgerOnly::Yes` keeps the 5.x request
-let updates = client.account_updates_multi(LedgerOnly::Yes).account(&account).subscribe()?;
-// or ask for the account-level keys as well
-let updates = client.account_updates_multi(LedgerOnly::No).account(&account).subscribe()?;
-```
-
-Add the argument. The compiler finds every call that lacks it. It does not choose the value for you, and `LedgerOnly` has no default: pass `Yes` to receive what 5.x received, or `No` to receive the account-level keys as well, as verified against a live gateway (`docs/wire-facts/accounts.md`). The method also returns a builder now; see §27.
-
-### 17. `Order::fa_profile`, `basis_points` and `basis_points_type` are removed
-
-All three are text-protocol fields: `faProfile` went out in the text `placeOrder` until IB desupported FA profiles at server 177, and `basisPoints` / `basisPointsType` came back in the text `openOrder` for EFP orders ("download only" in IB's client). IB's protobuf `Order` message, the only shape the crate has spoken since 3.0, has no field for any of them, so nothing has sent or read them since. They are removed. Deleting an assignment changes nothing TWS sees. For a Financial Advisor allocation, use `fa_group` and `fa_method`, which are transmitted.
-
-```rust,ignore
-// 5.x
-let order = Order {
-    fa_group: "Group1".to_owned(),
-    fa_profile: "Profile1".to_owned(),    // no longer sent
-    ..Order::default()
-};
-
-// 6.0
-let order = Order {
-    fa_group: "Group1".to_owned(),
-    ..Order::default()
-};
-```
-
-The compiler finds every use of the three fields. It does not catch the serialized form: a serialized `Order` no longer has the `fa_profile`, `basis_points` and `basis_points_type` keys. `Order` does not use `deny_unknown_fields`, so an `Order` serialized by 5.x still deserializes and the three keys are ignored.
-
-### 18. `Error::Validation` replaces `Error::InvalidArgument` for bad input values
-
-A failure is now one of two shapes, by what the check rejects:
-
-- **`Error::Validation(ValidationError)`**: a data value that fails a check on its value, such as a quantity, a price or strike, a date or date range, or a field on a caller-built `Order`. Match the variant.
-- **`Error::InvalidArgument(String)`**: a wrong request shape or setting, such as a builder missing a required field (`ContractBuilder` without a symbol or option strike), `.ending()` on a continuous future, or a bad `ClientBuilder` setting. Fix the code; nothing to match. A spread without legs and conflicting `historical_data` settings no longer compile (§52), and the order builders track their required fields in their type (§51).
-
-`ValidationError` moves from `ibapi::orders::builder` to `ibapi::builder`, beside `Missing` (§11). No other path is kept:
-
-```rust,ignore
-// 5.x
-use ibapi::orders::builder::ValidationError;
-
-// 6.0
-use ibapi::builder::ValidationError;
-```
-
-It gains two variants: `InvalidField { field, value, reason }` and `InvalidDate { value, expected }`. Code that matches it exhaustively adds arms for them.
-
-These now return `Error::Validation` where they returned `Error::InvalidArgument` with the message text:
-
-- `OrderBuilder::submit` and `analyze`, the bracket and attached-order submits and `ExerciseOptionsBuilder::submit`, with the `ValidationError` that `OrderBuilder::build` already returned: `InvalidQuantity`, `InvalidPrice`, `InvalidCombination`, `InvalidStopPrice`, `InvalidLimitPrice`, `InvalidBracketOrder` or `InvalidPercentage`.
-- `place_order`, `submit_order`, `cancel_order_with` and `global_cancel_with` (sync and async), for an `ext_operator` TWS would reject: `InvalidField { field: "Order::ext_operator" | "OrderCancel::ext_operator", .. }`.
-- Option `build()` and `ContractBuilder::build()` for a bad strike (`InvalidPrice`) or expiry (`InvalidDate`); see §13, §30 and §34. `ContractBuilder::build()` rejected only a negative strike; it now also rejects NaN and infinite ones for an option, and zero unless a `contract_id` or `local_symbol` identifies the contract (a strike of 0 is unset and not sent; see [§116](#116-contractstrike-is-optionf64)).
-
-`?` on a `ValidationError` in a function returning `Result<_, ibapi::Error>` gives `Error::Validation`.
-
-```rust,ignore
-// 5.x
-match client.order(&contract).buy(0).market().submit() {
-    Ok(order_id) => println!("placed {order_id}"),
-    Err(Error::InvalidArgument(msg)) if msg.starts_with("Invalid quantity") => fix_quantity(),
-    Err(e) => return Err(e),
-}
-
-// 6.0
-use ibapi::builder::ValidationError;
-
-match client.order(&contract).buy(0).market().submit() {
-    Ok(order_id) => println!("placed {order_id}"),
-    Err(Error::Validation(ValidationError::InvalidQuantity(_))) => fix_quantity(),
-    Err(e) => return Err(e),
-}
-```
-
-Match `Error::Validation` and its `ValidationError` variant instead of `Error::InvalidArgument` and the message text.
-
-The compiler does not catch any of this. `Error` is `#[non_exhaustive]`, so every match on it already has a wildcard arm: the old `Error::InvalidArgument` arm still compiles, no longer fires for these methods, and their failures fall through to the wildcard. The moved import and any exhaustive `match` on `ValidationError` are compile errors. The `Display` text changes from `InvalidArgument: Invalid quantity: 0` to `validation error: Invalid quantity: 0`, which matters to code that compares or parses it. `std::error::Error::source()` returns the `ValidationError`, where it returned `None`.
-
-### 19. `cancel_and_drain` returns a failed cancel write as `Err`
-
-`Subscription::cancel_and_drain` (sync and async) logged a failed cancel write and went on draining, so the failure showed up later, if at all, as `Drained::Unconfirmed` or a connection reset. It now returns the write's error. The cancel is also written when the stream had already ended with an error on our side (a decode error, `Error::BufferLimitExceeded`), where 5.x left it to the drop and its log. A `Drained::Unconfirmed` arm that stood for "the write may have failed" now gets those cases as `Err`; treat the request id as possibly live there too.
-
-In async, the timeout now bounds the write as well. A write still pending when it elapses gives `Drained::Unconfirmed` and finishes in its own task, where a failure is only logged. `cancel()` still returns `()`.
-
-### 20. `Order::use_price_mgmt_algo` and `route_marketable_to_bbo` are `Option<bool>`
-
-Both fields were `bool`. The order sent `true` as `1` and `false` as nothing, which leaves the TWS default in place, so a caller could not turn either feature off; an open order TWS reported with `0` (explicitly off) read as `false`, the same as unset. They are now `Option<bool>`: `None` sends nothing, `Some(false)` sends `0`, `Some(true)` sends `1`. An open order decodes absent / `0` / `1` the same way; TWS (server 226) sends both fields on every open order, so a read is `Some(false)` or `Some(true)`, and an order placed with `None` reads back `Some(false)` when the default is off.
-
-```rust,ignore
-// 5.x
-order.use_price_mgmt_algo = true;
-order.route_marketable_to_bbo = false; // could only mean "leave the TWS default"
-
-// 6.0
-order.use_price_mgmt_algo = Some(true);
-order.route_marketable_to_bbo = None; // leave the TWS default
-order.route_marketable_to_bbo = Some(false); // turn it off
-```
-
-Replace `true` with `Some(true)` and `false` with `None`, and use `Some(false)` where the feature must be off. The compiler finds every use of the two fields as `bool`.
-
-The compiler does not catch two things. `route_marketable_to_bbo: Some(false)` is sent, so it needs server version 217 (`ADDITIONAL_ORDER_PARAMS_2`), as `Some(true)` always did; against an older server the order now fails with `Error::ServerVersion` where `false` used to pass. `Order` derives `Serialize` / `Deserialize`, and an unset field now serializes as `null`; JSON written by 5.x, which has `true` or `false`, still deserializes, as `Some(true)` or `Some(false)`, so a stored `false` that meant "leave the default" now sends `0`.
-
-### 21. `historical_news` takes `total_results: u16`
-
-`Client::historical_news` (async and blocking) took `total_results: u8`, which capped a request at 255 headlines. IB documents the maximum as 300. The parameter is now `u16`.
-
-```rust,ignore
-// 5.x
-let total_results: u8 = 255;
-let headlines = client.historical_news(contract_id, &["BRFG"], start, end, total_results)?;
-
-// 6.0 (with §26's builder)
-let total_results: u16 = 300;
-let headlines = client.historical_news(contract_id, &["BRFG"]).since(start).limit(total_results).subscribe()?;
-```
-
-Integer literals and untyped bindings compile unchanged. Where the argument is a typed `u8`, the compiler reports it; convert with `.into()` or declare it `u16`. The compiler does not check the range: the crate sends any `u16` as given. TWS returns at most 300 headlines for a larger value, without a notice, and rejects 0 with error 321 ([wire facts](wire-facts/news.md#historical-news-total_results-range)).
-
-§26 replaces the signature with a builder; `total_results` is now `.limit(n)`.
-
-### 22. `historical_data(..).stream()` is `subscribe_with_updates()`, yielding `HistoricalDataFrame`
-
-The keep-up-to-date terminal is renamed `subscribe_with_updates()`, beside `subscribe()`, and both yield one enum, `HistoricalDataFrame`. `HistoricalBarUpdate` is gone:
-
-| 5.x `HistoricalBarUpdate` | 6.0 `HistoricalDataFrame` |
-|---|---|
-| `Historical(HistoricalData)` | `Bars(Vec<Bar>)` |
-| `Update(Bar)` | `Update(Bar)` |
-| `End { start, end }` | `End { start, end }` |
-
-`Historical` held a `HistoricalData` whose `start` and `end` were always `OffsetDateTime::UNIX_EPOCH` placeholders: TWS sends the requested window in a separate frame, which the stream already yields as `End { start, end }`. `Bars` holds only the bars. `historical_data(..).fetch()` and `HistoricalData` are unchanged.
-
-```rust,ignore
-// 5.x
-let subscription = client.historical_data(&contract, BarSize::Min).duration(1.days()).stream()?;
-for update in subscription.iter_data() {
-    match update? {
-        HistoricalBarUpdate::Historical(data) => println!("{} bars", data.bars.len()),
-        HistoricalBarUpdate::Update(bar) => println!("{bar:?}"),
-        HistoricalBarUpdate::End { start, end } => println!("{start} - {end}"),
-    }
-}
-
-// 6.0
-let subscription = client.historical_data(&contract, BarSize::Min).duration(1.days()).subscribe_with_updates()?;
-for update in subscription.iter_data() {
-    match update? {
-        HistoricalDataFrame::Bars(bars) => println!("{} bars", bars.len()),
-        HistoricalDataFrame::Update(bar) => println!("{bar:?}"),
-        HistoricalDataFrame::End { start, end } => println!("{start} - {end}"),
-    }
-}
-```
-
-Rename the terminal and the type, bind the `Vec<Bar>` in the `Bars` arm, and take the window from `End`. The compiler finds all of these. It does not catch the serialized form: `HistoricalDataFrame` derives `Serialize` / `Deserialize` as `HistoricalBarUpdate` did, and the first frame is now `{"Bars":[..]}` where it was `{"Historical":{start, end, bars}}`, so JSON written by 5.x does not deserialize. The `utoipa` schema is renamed and updated the same way.
-
-`subscribe()`, new in 6.0, never yields `Update`, but a `match` on its frames needs an arm for it. To trim with `HistoricalData::trim_to`, build `HistoricalData { start, end, bars }` from the `Bars` and `End` frames, as the `historical_data_subscribe` examples do.
-
-### 23. `TickTypes` and `MarketDepths` gain `Reroute`
-
-TWS answers a market data or market depth request for a CFD with the underlying contract to request in its place. Those frames reached no subscription and were dropped with an info-level log. A `market_data` subscription now yields them as `TickTypes::Reroute(Reroute)` and a `market_depth` subscription as `MarketDepths::Reroute(Reroute)`, where `market_data::realtime::Reroute` carries the underlying's `contract_id` and `exchange`. It is the last item: TWS has already ended the CFD request, so the stream ends after it and drop writes no cancel. Stock CFDs are rerouted to the stock; index CFDs are not. `Quote::apply` ignores `TickTypes::Reroute`.
-
-```rust,ignore
-// 5.x
-match depth? {
-    MarketDepths::MarketDepth(row) => apply(&mut book, row),
-    MarketDepths::MarketDepthL2(row) => apply_l2(&mut book, row),
-    MarketDepths::Reset => book.clear(),
-}
-
-// 6.0
-match depth? {
-    MarketDepths::MarketDepth(row) => apply(&mut book, row),
-    MarketDepths::MarketDepthL2(row) => apply_l2(&mut book, row),
-    MarketDepths::Reset => book.clear(),
-    MarketDepths::Reroute(reroute) => resubscribe(reroute.contract_id, &reroute.exchange),
-}
-```
-
-Add a `Reroute` arm to exhaustive matches on `TickTypes` and `MarketDepths`; on it, request the named contract on the named exchange. The compiler finds every exhaustive match, since neither enum is `#[non_exhaustive]`. It does not catch a match with a wildcard arm (`_ => {}`): that compiles unchanged and drops the reroute as silently as 5.x did. `MarketDepths` derives `Serialize` / `Deserialize`, and the new variant serializes as `{"Reroute":{"contract_id":..,"exchange":".."}}`, which a 5.x reader does not deserialize.
-
-### 24. `ContractDetails::market_rule_ids` is `Vec<i32>`
-
-`ContractDetails::market_rule_ids` held TWS's comma-separated market rule ids as strings, although `Client::market_rule` takes an `i32`, so each id had to be parsed first. It is now `Vec<i32>`. An absent or empty list is still empty. A `contract_details` reply whose list has an entry that is not an integer now fails with `Error::Parse`, where 5.x kept the text.
-
-```rust,ignore
-// 5.x
-let rule_id: i32 = details.market_rule_ids.first().and_then(|id| id.parse().ok()).expect("no market rule ids");
-let rule = client.market_rule(rule_id)?;
-
-// 6.0
-let rule_id = details.market_rule_id("SMART").expect("no market rule for SMART");
-let rule = client.market_rule(rule_id)?;
-```
-
-Drop the `.parse()` and pass the id directly. The ids are one per entry of `valid_exchanges`, in the same order, and can differ by exchange, so `.first()` is the first valid exchange's rule, not necessarily the one you trade on. `ContractDetails::market_rule_id(exchange)`, new in 6.0, looks it up. The compiler finds every use that treats an id as a string. It does not catch two runtime differences: a non-integer id in a reply is now an `Error::Parse` from `contract_details`, and `ContractDetails` derives `Serialize` / `Deserialize`, so the ids now serialize as numbers and JSON written by 5.x, with string ids, no longer deserializes. The `utoipa` schema is an integer array.
-
-### 25. `Client::notice_stream()` returns `NoticeStream`, not `Result`
-
-`Client::notice_stream()` (async and blocking) returned `Result<NoticeStream, Error>`, but it never returned `Err`: subscribing to the notice stream cannot fail. It now returns the `NoticeStream` directly. `ClientBuilder::connect_with_notice_stream()` is unchanged.
-
-```rust,ignore
-// 5.x
-let notices = client.notice_stream()?;
-let notices = client.notice_stream().expect("notice subscription failed");
-
-// 6.0
-let notices = client.notice_stream();
-```
-
-Drop the `?`, `.expect(..)` or `match` on the result. The compiler reports each of them. No error path is lost, since none existed, and nothing changes at runtime.
-
-### 26. `historical_news` returns a builder
-
-`Client::historical_news` (async and blocking) took `start_time`, `end_time` and
-`total_results` and returned the headline stream. It now takes `contract_id` and
-`provider_codes` and returns a `HistoricalNewsBuilder`:
-
-- `.before(time)`: headlines strictly before `time`.
-- `.since(time)`: headlines at or after `time`.
-- `.limit(n)`: at most `n` headlines, 1 – 300; default 300.
-- `.subscribe()`: the stream `historical_news` returned.
-- `.page()`: a `HistoricalNewsPage`, the headlines plus TWS's `has_more` flag.
-
-```rust,ignore
-// 5.x
-let headlines = client.historical_news(contract_id, &["BRFG"], start, end, 10)?;
-
-// 6.0
-let headlines = client.historical_news(contract_id, &["BRFG"]).since(start).limit(10).subscribe()?;
-```
-
-**Results change.** The 5.x range had no effect: the times were sent in a format TWS ignores
-without a notice, so every request returned the newest headlines. TWS also uses only one bound per
-request: given both, it reads the start time as the newest bound and ignores the end time
-([wire facts](wire-facts/news.md#historical-news-range-and-has_more)). So pick the bound that
-matches the intent. For "what happened since `start`", use `.since(start)`. For "the latest
-headlines before `end`", use `.before(end)`.
-A 5.x call whose range was not the latest headlines returned the wrong ones; the same call with a
-bound now returns what it asked for.
-
-The compiler reports every call. Nothing it can check depends on which bound you choose.
-
-### 27. Ids go in as `impl Into<XId>` and come out raw
+### Ids go in as `impl Into<XId>` and come out raw
 
 These id parameters now accept both the raw value and the typed id:
 
@@ -874,515 +388,7 @@ let id: i32 = client.order(&contract).buy(100).market().submit()?;
 
 Serialized `BracketOrderIds` and `AttachedOrderIds` are unchanged: `OrderId` serialized as its inner integer.
 
-### 28. `last_trade_date_or_contract_month` holds only the date
-
-`contract_details` decoded a future's or option's `last_trade_date_or_contract_month` as TWS sends it, with the last trade time and zone appended (`"20261218 08:30:00 US/Central"`). It now holds the date alone (`"20261218"`), the time goes to `ContractDetails::last_trade_time` (`"08:30:00"`), and the zone is dropped; `ContractDetails::time_zone_id` holds the product's zone. This is what IB's own clients do (`EDecoderUtils.SetLastTradeDate`). Bonds are unchanged.
-
-```rust,ignore
-// 5.x
-let date = details.contract.last_trade_date_or_contract_month.split_whitespace().next().unwrap_or_default();
-
-// 6.0
-let date = &details.contract.last_trade_date_or_contract_month; // Option<Expiry>, see §30
-let time = &details.last_trade_time;
-let zone = &details.time_zone_id;
-```
-
-Code that split the field itself can drop that step. The field's type changes too (§30). For a typed date, `details.contract.last_trade_date` (`Option<time::Date>`) already carries the last trading day of a future or option.
-
-### 29. `exercise_options` yields `PlaceOrder`; `ExerciseOptions` is removed
-
-TWS reports an exercise as an order on the option, so an `exercise_options` subscription now yields `PlaceOrder`, the item type of `place_order`, and `ExerciseOptions` is gone. The subscription also yields the exercise's two executions (on the underlying and on the option) as `PlaceOrder::ExecutionData`, each with `Execution::option_exercise_type` set; they were dropped before. TWS sends no commission report for them.
-
-```rust,ignore
-// 5.x
-match item {
-    SubscriptionItem::Data(ExerciseOptions::OpenOrder(order)) => {}
-    SubscriptionItem::Data(ExerciseOptions::OrderStatus(status)) => {}
-    SubscriptionItem::Notice(notice) => {}
-}
-
-// 6.0
-match item {
-    SubscriptionItem::Data(PlaceOrder::OpenOrder(order)) => {}
-    SubscriptionItem::Data(PlaceOrder::OrderStatus(status)) => {}
-    SubscriptionItem::Data(PlaceOrder::ExecutionData(data)) => {
-        // data.execution.option_exercise_type is Exercise, Lapse, ...
-    }
-    SubscriptionItem::Data(PlaceOrder::CommissionAndFeesReport(_)) => {}
-    SubscriptionItem::Notice(notice) => {}
-}
-```
-
-Rename `ExerciseOptions` to `PlaceOrder` and add the two arms; the compiler reports each site. `ExerciseOptions` derived `PartialEq` and serde; `PlaceOrder` does not, so code that compared or serialized the items compares or serializes the fields it needs instead. The subscription does not end on its own: stop reading after the execution on the option (the `ExecutionData` whose `contract.security_type` is the option's). An open order and a `Filled` status follow it and repeat the fill; the earlier `Filled` status is no end marker, since its `filled` counts the underlying's shares (100 for one contract).
-
-### 30. `Contract::last_trade_date_or_contract_month` is `Option<Expiry>`
-
-The field was a `String` that held `YYYYMMDD` (last trading day) or `YYYYMM` (contract month), and a typo surfaced only as TWS error 200. It is now `Option<Expiry>`:
-
-- `Expiry::Date(ExpirationDate)` and `Expiry::Month(ContractMonth)` for the two forms.
-- `Expiry::Unknown(String)` for any other text TWS sends: a bond's `"20430504 16:00 Europe/London"`, or a shape not seen yet. It is sent back to TWS as received. Parsing never produces it; decoding and deserializing do, so a contract in a position or order stream never fails to decode over this field.
-- `None` where the field was `""`: stocks, an open futures query.
-
-`ExpirationDate`, `ContractMonth` and `Expiry` gain `FromStr` and `TryFrom<&str>`, which check that the text is a real date or month. Their error type is `ValidationError` (`InvalidDate { value, expected }`, with `value` the text); `?` turns it into `Error::Validation`. `Contract::option` takes an `ExpirationDate` instead of `&str`: it returns a `Contract`, not a `Result`, so it had no way to report a bad string.
-
-```rust,ignore
-// 5.x
-let contract = Contract { last_trade_date_or_contract_month: "202612".into(), ..Default::default() };
-let call = Contract::option("AAPL", "20261218", 150.0, OptionRight::Call);
-if details.contract.last_trade_date_or_contract_month.is_empty() { /* none */ }
-println!("{}", details.contract.last_trade_date_or_contract_month);
-
-// 6.0
-let contract = Contract { last_trade_date_or_contract_month: Some(ContractMonth::new(2026, 12)?.into()), ..Default::default() };
-let call = Contract::option("AAPL", ExpirationDate::new(2026, 12, 18)?, 150.0, OptionRight::Call); // §34
-if details.contract.last_trade_date_or_contract_month.is_none() { /* none */ }
-if let Some(expiry) = &details.contract.last_trade_date_or_contract_month {
-    println!("{expiry}"); // Display is the wire text: "20261218"
-}
-match details.contract.last_trade_date_or_contract_month {
-    Some(Expiry::Date(date)) => {}
-    Some(Expiry::Month(month)) => {}
-    Some(Expiry::Unknown(raw)) => {}
-    None => {}
-}
-```
-
-- `ContractBuilder::last_trade_date_or_contract_month("202612")` still takes a string. `build()` now rejects one that is neither form with `Error::Validation(ValidationError::InvalidDate { .. })`, including the zoned `"20261218 08:30:00 US/Central"` form TWS also accepts (send the date alone). `ContractBuilder::expiry(..)` takes a typed value.
-- `""` passed to the string setter still means unset, as in 5.x.
-- `Expiry` is not ordered: a month and a date don't compare. To sort or filter contracts by expiry, use `contract.last_trade_date` (`Option<time::Date>`), or compare `ExpirationDate` / `ContractMonth`, which are `Ord` and `Hash`.
-- A contract sent as a month comes back from TWS as its last trading day: an order on ES `202612` is echoed as `20261218`. Match on the variant you get, not the one you sent.
-- Serialized, the field is the wire string as before (`"20261218"`); an unset field is `null` instead of `""`. Deserializing still reads `""` as `None`, so 5.x JSON loads. Any other text loads as `Expiry::Unknown`, unchecked.
-- `Expiry` is in the prelude. The compiler reports every site that reads or writes the field.
-
-### 31. `cancel_order` takes only the order id
-
-`Client::cancel_order(order_id, manual_order_cancel_time)` (async and blocking) took the manual cancel time as a `&str`. It now takes only the order id and sends an immediate cancel with default `OrderCancel` fields (no manual cancel time, operator ID or manual order indicator), as `cancel_order(id, "")` did. `cancel_order_with(order_id, &OrderCancel)`, new in 6.0, carries the time in `OrderCancel::manual_order_cancel_time`, beside the operator ID and manual order indicator. `global_cancel()` and `global_cancel_with(&OrderCancel)` are unchanged.
-
-```rust,ignore
-// 5.x
-client.cancel_order(order_id, "")?;
-client.cancel_order(order_id, "20260101-15:30:00")?;
-
-// 6.0
-use ibapi::orders::OrderCancel;
-use time::macros::datetime;
-
-client.cancel_order(order_id)?;
-client.cancel_order_with(
-    order_id,
-    &OrderCancel {
-        manual_order_cancel_time: Some(datetime!(2026-01-01 15:30 UTC)),
-        ..OrderCancel::default()
-    },
-)?;
-```
-
-The compiler flags every call. `cancel_order(id)` sends the same request as 5.x's `cancel_order(id, "")`; nothing changes on the wire.
-
-### 32. `Order`'s order-type fields are `Option<OrderType>`, not `String`
-
-| Field | 5.x | 6.0 |
-|---|---|---|
-| `Order::order_type` | `String` (`"LMT"`, `""` unset) | `Option<OrderType>` (`None` unset) |
-| `Order::adjusted_order_type` | `String` (`"TRAIL"`, `""` unset) | `Option<OrderType>` |
-| `Order::delta_neutral_order_type` | `String` (`"LMT"`, `""` unset) | `Option<OrderType>` |
-
-`Order::order_type` held the TWS order-type code as a `String` while `OrderBuilder::order_type` took the builder's `OrderType` enum, so an order read back from `open_orders()` could only be compared to what was built by its code string; `adjusted_order_type` and `delta_neutral_order_type` held codes from the same set. All three are now `Option<orders::OrderType>` (also at `orders::builder::OrderType`), the enum the builder takes. `Display` and `as_str()` give the code, `s.parse::<OrderType>()` reads one, and a code this version does not list decodes as `OrderType::Unknown(raw)` and is sent back unchanged, so an order read from TWS round-trips. `None` is unset: `Order::default()` holds it, it is sent as no value, as the empty string was, and an absent or empty wire value decodes to it. TWS reports an unset `adjusted_order_type` or `delta_neutral_order_type` as the string `"None"` (see `docs/wire-facts/orders.md`); that decodes to `None` as well, so neither field is ever `Some(Unknown("None"))` on an order read from TWS. `attach_adjustable_stop` writes `Some(OrderType::Stop)`, `Some(OrderType::StopLimit)` or `Some(OrderType::TrailingStop)` where it wrote `"STP"`, `"STP LMT"` or `"TRAIL"`.
-
-Five variants that shared a code with another are removed: `ComboLimit` and `ComboMarket` sent `LMT` / `MKT`, the same as `Limit` / `Market`; `MarketOnOpen`, `LimitOnOpen` and `AtAuction` sent `MKT`, `LMT` and `MTL` and set `TimeInForce::OnOpen` or `Auction`. `.order_type(..)` no longer sets a time in force; `market_on_open()`, `limit_on_open(price)` and `at_auction(price)` set the type and the time in force, as before.
-
-```rust,ignore
-let open_order: OrderData = /* from open_orders() */;
-let stop: Order = /* from attach_adjustable_stop(..) */;
-
-// 5.x
-let order = Order { order_type: "LMT".to_string(), ..Default::default() };
-let is_limit = open_order.order.order_type == "LMT";
-let code: &str = open_order.order.order_type.as_str();
-let adjusts_to_trail = stop.adjusted_order_type == "TRAIL";
-let on_open = Order::builder().buy(100).limit(50.0).order_type(OrderType::LimitOnOpen).build()?;
-
-// 6.0
-let order = Order { order_type: Some(OrderType::Limit), ..Default::default() };     // Some(..) in literals
-let is_limit = open_order.order.order_type == Some(OrderType::Limit);               // compare to Some(..)
-let code: &str = open_order.order.order_type.as_ref().map_or("", OrderType::as_str); // as_str() is on OrderType, not Option
-let adjusts_to_trail = stop.adjusted_order_type == Some(OrderType::TrailingStop);
-let on_open = Order::builder().buy(100).limit_on_open(50.0).build()?;             // LimitOnOpen is removed
-```
-
-Wrap the variant in `Some(..)` in struct literals and comparisons (`OrderType::as_str` lists the codes), replace `ComboLimit` / `ComboMarket` with `Limit` / `Market`, and `.order_type(MarketOnOpen | LimitOnOpen | AtAuction)` with `market_on_open()`, `limit_on_open(..)` or `at_auction(..)`. A code the enum does not list is sent as `Some(OrderType::Unknown("SNAP MID".into()))` or `"SNAP MID".parse::<OrderType>()?`; `.order_type(OrderType::Unknown(..))` sends every price set earlier in the chain, unchecked, since the builder can't know which the code takes. The compiler finds every struct literal, assignment and comparison that uses a `String` or `&str` or a bare `OrderType`, every `.as_str()` or `.is_empty()` on the three fields, every use of the five removed variants, and every exhaustive `match` on `OrderType`, which needs an `Unknown(_)` arm. It does not catch the serialized forms. `Order` derives `Serialize` / `Deserialize`: an unset field now serializes as `null` where it was `""` (or `"None"` for an adjusted or delta-neutral type read from TWS); JSON written by 5.x still deserializes, with `""` and `"None"` read as `None`. `OrderType` on its own was the variant name (`"Limit"`) and is now the code (`"LMT"`), so `OrderType` JSON written by 5.x deserializes as `Unknown("Limit")` rather than failing, and the `utoipa` schema becomes a plain string where it listed the variant names; the three `Order` fields are nullable strings. An order type TWS reports that this version does not list no longer reads as a string to compare against; match `Some(OrderType::Unknown(code))` instead. `Order::is_delta_neutral()` is `delta_neutral_order_type.is_some()`; TWS reports an order without a hedge with the string `"None"` in that field, which 5.x kept, so it returned `true` for every order read from TWS and now returns `false`. One builder change is also runtime only: `MarketToLimit` now sends a limit price when one is set, so `.limit(p).order_type(OrderType::MarketToLimit)` sends `p` as the limit where 5.x dropped it (TWS accepts it on a day or GTC order and drops it there, echoing 0); `market_to_limit()` clears an earlier limit price and `at_auction(p)` sends `p` whatever time in force follows, both as in 5.x.
-
-### 33. `AccuDistrBuilder::route_order_type` takes an `OrderType`
-
-The child-order type of an AccuDistr algo was a free-form string; it is now the `OrderType` that `Order::order_type` holds.
-
-```rust
-// 5.x
-accu_distr().route_order_type("LMT")
-
-// 6.0
-use ibapi::orders::OrderType;
-accu_distr().route_order_type(OrderType::Limit)
-```
-
-The wire value is unchanged (`OrderType::as_str` lists the codes). A code the enum does not list is `OrderType::Unknown("CODE".into())`. The compiler finds every call.
-
-### 34. `ExpirationDate::new` and `ContractMonth::new` return `Result`
-
-Both built any value they were given: `ExpirationDate::new(2026, 13, 40)` was sent to TWS as
-`20261340` and surfaced only as TWS error 200. They now return `Result<Self, ValidationError>`, with
-`ValidationError::InvalidDate` unless the components form a real calendar date (`ExpirationDate`) or
-month 1–12 (`ContractMonth`), with a year of at most 9999 (§18). `?` in a function returning
-`Result<_, ibapi::Error>` converts it. `FromStr` and `TryFrom<&str>` already
-checked text this way.
-
-```rust,ignore
-// 5.x
-let date = ExpirationDate::new(2026, 12, 18);
-let es = Contract::futures("ES").expires_in(ContractMonth::new(2026, 12)).build();
-
-// 6.0
-let date = ExpirationDate::new(2026, 12, 18)?;
-let es = Contract::futures("ES").expires_in(ContractMonth::new(2026, 12)?).build();
-```
-
-`OptionBuilder::expires_on(year, month, day)` still chains: `build()`, which already returns
-`Result` (§13), now also returns `ValidationError::InvalidDate { .. }` for a date that isn't real. The
-compiler finds every `new` call; it does not find an `expires_on` date that used to pass and now
-fails at `build()`. `ExpirationDate::next_friday()`, `third_friday_of_month()`,
-`ContractMonth::front()` and `next_quarter()` are unchanged.
-
-### 35. `ContractDetails` gains the event-contract fields
-
-`ContractDetails` has three new `String` fields, `event_contract_topic`,
-`event_contract_description` and `event_contract_question`, which TWS sends for ForecastEx event
-contracts and leaves out for everything else (empty there). Code that reads fields, or builds a
-`ContractDetails` with `..Default::default()`, is unaffected. Two forms stop compiling:
-
-- A struct literal that names every field: add the three, or end it with
-  `..Default::default()`.
-- A destructuring pattern that names every field: add them, or end it with `..`.
-
-Serialized `ContractDetails` JSON from 5.x still deserializes: the three fields default to
-empty when absent.
-
-### 36. `ExecutionFilter::specific_dates` is `Vec<time::Date>`
-
-`specific_dates` was a `Vec<String>` of `yyyymmdd` text. An entry that did not parse as an
-integer, such as `"2026-01-30"` or `"20260130 "`, was dropped without an error, so the filter
-asked for fewer dates than the caller gave, and with none left the request had no date filter
-(for an otherwise default filter, today only).
-The field now holds `time::Date`s, so a malformed date can't be written.
-
-```rust,ignore
-// 5.x
-let filter = ExecutionFilter { specific_dates: vec!["20260130".to_string()], ..Default::default() };
-
-// 6.0
-use time::macros::date;
-let filter = ExecutionFilter { specific_dates: vec![date!(2026 - 01 - 30)], ..Default::default() };
-```
-
-The compiler finds every site that builds the list. A date read from text parses with
-`time::Date::parse(text, time::macros::format_description!("[year][month][day]"))`. TWS reads
-each date as the execution's day in UTC or in the operator's time zone (live tests did not
-distinguish between the two), not in the instrument's; this is unchanged. IB's `ExecutionFilter.proto` asks for dates
-within the past week; whether TWS returns executions for an older date is not known
-([wire facts](wire-facts/orders.md#executions-last_n_days-and-specific_dates)).
-
-### 37. `Order::adjustable_trailing_unit` is an `AdjustableTrailingUnit`
-
-`adjustable_trailing_unit` was an `i32` whose rustdoc, following IB's `Order` reference, gave
-`0` for an amount and `1` for a percentage. TWS rejects `1` with error 201 and takes `100` for
-a percentage ([wire facts](wire-facts/orders.md#adjustable_trailing_unit)). The field is now an
-`orders::AdjustableTrailingUnit`: `Amount` (`0`, the default) or `Percent` (`100`), with `Unknown(i32)`
-for a code this version does not model.
-
-```rust,ignore
-// 5.x
-order.adjustable_trailing_unit = 100;
-
-// 6.0
-order.adjustable_trailing_unit = AdjustableTrailingUnit::Percent;
-```
-
-`attach_adjustable_stop` sets the field from its `TrailBy` as before. `i32::from(unit)` gives the
-code. The compiler finds every assignment and comparison that uses an integer. Serialized, the
-field is the wire code (§47), the number 5.x wrote, so `Order` JSON written by 5.x still
-deserializes it.
-
-### 38. `Bar::volume`, `wap` and `count` are `Option`
-
-On both bar types, realtime (`market_data::realtime::Bar`) and historical
-(`market_data::historical::Bar`), `volume` and `wap` are `Option<f64>` and `count` is
-`Option<i32>`. Each is `None` on a bar type without trade data: MIDPOINT, BID, ASK, BID_ASK and
-the like. A TRADES bar in which nothing traded is `Some(0.0)` / `Some(0)`.
-
-5.x had a different "not applicable" per field. A realtime bar decoded the volume and WAP TWS
-leaves out as `0.0`, the same as a quiet TRADES bar, and kept `count` as the `-1` TWS sends.
-A historical bar kept the `-1` TWS sends for all three, so summing `volume` over MIDPOINT
-bars gave a negative total.
-
-The rule goes by value, not by `WhatToShow`: volume and count are `None` when TWS leaves them
-out or sends `-1`, and WAP is `None` whenever volume is. ADJUSTED_LAST and AGGTRADES bars carry
-real trade values. HISTORICAL_VOLATILITY and OPTION_IMPLIED_VOLATILITY bars come through as
-volume `Some(1.0)` and count `Some(0)`, neither a traded quantity.
-
-```rust,ignore
-// 5.x
-println!("volume {} vwap {:.2} trades {}", bar.volume, bar.wap, bar.count);
-if bar.count != -1 { /* TRADES bar */ }
-
-// 6.0
-if let (Some(volume), Some(wap), Some(count)) = (bar.volume, bar.wap, bar.count) {
-    println!("volume {volume} vwap {wap:.2} trades {count}");
-}
-if bar.count.is_some() { /* bar with trade data */ }
-let volume = bar.volume.unwrap_or(0.0); // where a plain number is wanted
-```
-
-The compiler finds every use as `f64` or `i32`. It doesn't catch the serialized form: both
-types derive `Serialize` / `Deserialize`, and an absent value now serializes as `null`; the
-`utoipa` schemas mark the three fields nullable. JSON written by 5.x still deserializes, but a
-stored `-1` reads back as `Some(-1.0)` / `Some(-1)`, not `None`, and a realtime bar's stored
-`0` volume as `Some(0.0)`. Re-fetch, or map `-1` to `None` after loading, where the
-distinction matters.
-
-### 39. Tick-by-tick and historical ticks share `TickLast`, `TickBidAsk` and `TickMidpoint`
-
-A tick-by-tick frame carries the same three TWS tick messages as a historical ticks reply, but
-5.x decoded them into two unrelated families of structs. Both requests now yield one set of
-types, defined in `market_data` and re-exported from `market_data::realtime` and
-`market_data::historical`. Field names follow the proto's (`time`, `price_bid`, `size_bid`);
-each struct's attribute field is `attributes`.
-
-| 5.x | 6.0 |
-|---|---|
-| `realtime::Trade` | `TickLast` |
-| `realtime::BidAsk` | `TickBidAsk` |
-| `realtime::MidPoint` | `TickMidpoint` |
-| `realtime::TradeAttribute`, `realtime::BidAskAttribute` | `TickAttributeLast`, `TickAttributeBidAsk` |
-| `Trade::trade_attribute`, `BidAsk::bid_ask_attribute` | `attributes` |
-| `BidAsk::bid_price`, `ask_price`, `bid_size`, `ask_size` | `price_bid`, `price_ask`, `size_bid`, `size_ask` |
-| `MidPoint::mid_point` | `price` |
-| historical `timestamp` | `time` |
-| historical `tick_attribute_last`, `tick_attribute_bid_ask` | `attributes` |
-| historical `TickLast::size`, `TickBidAsk::size_bid`, `size_ask` (`Option<f64>`) | `f64` |
-| historical `TickMidpoint::size` | removed: TWS sends `0` on every historical midpoint tick and no size on a live one |
-| `HistoricalTicksBuilder::trade()` | `last()` |
-
-```rust,ignore
-// 5.x
-let mut volume = 0.0;
-let trades = client.tick_by_tick(&contract, 0).last()?;
-for trade in trades.iter_data() {
-    let trade = trade?;
-    volume += trade.size;
-    let unreported = trade.trade_attribute.unreported;
-}
-let quotes = client.tick_by_tick(&contract, 0).bid_ask(IgnoreSize::No)?;
-// quote.bid_price, quote.ask_size, quote.bid_ask_attribute
-let history = client.historical_ticks(&contract, 100).ending(end).trade()?;
-// tick.timestamp, tick.tick_attribute_last, tick.size.unwrap_or(0.0)
-
-// 6.0
-let mut volume = 0.0;
-let trades = client.tick_by_tick(&contract).last()?;
-for trade in trades.iter_data() {
-    let trade = trade?;
-    volume += trade.size;
-    let unreported = trade.attributes.unreported;
-}
-let quotes = client.tick_by_tick(&contract).bid_ask(IgnoreSize::No)?; // §106
-// quote.price_bid, quote.size_ask, quote.attributes
-let history = client.historical_ticks(&contract).ending(end).count(100).last()?; // §59
-// tick.time, tick.attributes, tick.size
-```
-
-(`client` is a connected `Client`, `contract` a `Contract`, `end` an `OffsetDateTime`.)
-
-The compiler finds every use of a removed type, a renamed field or `trade()`, and every
-historical size used as an `Option` or read from a midpoint. It does not catch three runtime changes:
-
-- A historical trade or bid/ask size TWS did not send (or sent as the unset sentinel) reads as
-  `0.0`, where 5.x gave `None`. TWS sent one on every tick probed, live and historical
-  ([wire facts](wire-facts/market-data.md#tick-by-tick-sizes-and-ignoresize)).
-- The types derive `Serialize` / `Deserialize`, and the keys change with the field names
-  (`timestamp` -> `time`, `bid_price` -> `price_bid`, `trade_attribute` -> `attributes`,
-  `mid_point` -> `price`), so JSON written by 5.x for them no longer deserializes. The `utoipa`
-  schema names change to match.
-- Code that only prints or serializes a historical size still compiles but changes output:
-  `{:?}` gives `100.0` where it gave `Some(100.0)`, and a stored `null` size no longer
-  deserializes.
-
-### 40. `OptionChain::expirations` is `Vec<Expiry>`
-
-In live checks of stock, index and futures option chains, TWS sent every expiration as a
-`YYYYMMDD` date. The field was `Vec<String>`, so finding the nearest expiration meant parsing or
-comparing text. It is now `Vec<Expiry>`: each date is an `Expiry::Date(ExpirationDate)`, which
-goes straight into `Contract::option`. A `YYYYMM` entry is an `Expiry::Month` and an empty one
-is dropped. Any other text is kept as `Expiry::Unknown`, so a value TWS adds later never ends the
-stream. `Expiry` itself has no order, so `expirations.sort()` no longer compiles: take the dates
-with `Expiry::date`, which order chronologically.
-
-```rust,ignore
-// 5.x
-let mut expirations = chain.expirations.clone();
-expirations.sort();
-let nearest: ExpirationDate = expirations[0].parse()?;
-
-// 6.0
-let nearest = chain
-    .expirations
-    .iter()
-    .filter_map(Expiry::date)
-    .min(); // None if no dates
-let text: Vec<String> = chain.expirations.iter().map(ToString::to_string).collect(); // the 5.x strings
-```
-
-The compiler finds every use as a `String`.
-
-### 41. `ContractDetails::under_security_type` is `Option<SecurityType>`
-
-TWS sends the underlying's security type as one of its codes, for example `STK` for a stock
-option, `FUT` for a futures option and `IND` for a future on an index. It sends nothing when
-the contract has no underlying (a stock or an index). The field was a `String`, empty when TWS
-sent nothing. It is now `Option<SecurityType>`, `None` when TWS sends nothing; a code the crate
-doesn't model is `SecurityType::Other`.
-
-```rust,ignore
-// 5.x
-if details.under_security_type == "FUT" { /* futures option */ }
-
-// 6.0
-if details.under_security_type == Some(SecurityType::Future) { /* futures option */ }
-let code = details.under_security_type.as_ref().map_or("", SecurityType::as_str); // the 5.x text
-```
-
-The compiler finds every use as a `String`. It doesn't catch the serialized form:
-`ContractDetails` derives `Serialize` / `Deserialize`, and an unset field now serializes as
-`null` where it was `""`. A set field is the wire code (`"STK"`, §47) as in 5.x, so 5.x JSON with
-a code still deserializes; one with `""` doesn't.
-
-### 42. `ContractDescription::derivative_security_types` is `Vec<SecurityType>`
-
-`matching_symbols` lists the security types of the derivatives on each contract it finds. TWS
-sends them as codes (`OPT`, `WAR`, `FUT`, `CFD`, ...), and the field was a `Vec<String>` of that
-text. It is now `Vec<SecurityType>`. A code the crate doesn't model is `SecurityType::Other`, and
-an empty entry is dropped.
-
-```rust,ignore
-// 5.x
-if description.derivative_security_types.iter().any(|t| t == "OPT") { /* has options */ }
-println!("{}", description.derivative_security_types.join(", "));
-
-// 6.0
-if description.derivative_security_types.contains(&SecurityType::Option) { /* has options */ }
-let codes: Vec<&str> = description.derivative_security_types.iter().map(SecurityType::as_str).collect();
-println!("{}", codes.join(", ")); // the 5.x text
-```
-
-The compiler finds every use as a `String`. `ContractDescription` doesn't derive `Serialize`,
-so there is no serialized form to migrate.
-
-### 43. `SecurityType` gains `StructuredProduct` and `EventContract`
-
-TWS uses `IOPT` for Dutch warrants and structured products and `EC` for event contracts; both
-appear among the derivative types `matching_symbols` reports (§42). 5.x decoded them as
-`SecurityType::Other("IOPT")` and `Other("EC")`. They are now `SecurityType::StructuredProduct`
-and `SecurityType::EventContract`, and they encode back to the same codes.
-
-The compiler finds an exhaustive `match` on `SecurityType` that lacks the new arms. It doesn't
-catch a comparison or match against `Other("IOPT")` or `Other("EC")`: that code still compiles
-and no longer matches. Serialized, `SecurityType` is the wire code (§47), so a `Contract` with
-one of these types writes `"IOPT"` or `"EC"` and reads back as the new variant.
-
-### 44. `ExecutionFilter::time` is `Option<time::OffsetDateTime>`
-
-`time` was a `String` passed to TWS as written. TWS rejected every zone suffix tried except
-`UTC` and `Europe/London`, including the instrument's own zone (the form IB's error text gives
-as its example), with error 10314 and no fills. The zone-less form drew a deprecation
-warning (2174). The field now holds an instant, and the client sends it in UTC as
-`yyyymmdd hh:mm:ss UTC`, dropping sub-seconds. `None` sends no time filter, as an empty
-string did.
-
-```rust,ignore
-// 5.x
-let filter = ExecutionFilter { time: "20261115-15:52:00".to_string(), ..Default::default() };
-
-// 6.0
-use time::macros::datetime;
-let filter = ExecutionFilter { time: Some(datetime!(2026-11-15 15:52 UTC)), ..Default::default() };
-```
-
-The compiler finds every site that sets the field. A dashed `yyyymmdd-hh:mm:ss` string was
-UTC, so it parses with
-`time::PrimitiveDateTime::parse(text, time::macros::format_description!("[year][month][day]-[hour]:[minute]:[second]"))?.assume_utc()`.
-As before, `time` filters within the days the filter covers and never extends them
-([wire facts](wire-facts/orders.md#executiontime-rendering)).
-
-### 45. `completed_orders`, `auto_open_orders` and `news_bulletins` take an enum, not a `bool`
-
-The last three `bool` flags on `Client` methods are two-variant enums, as `LedgerOnly` (§16),
-`SmartDepth` and `IgnoreSize` already are, so the call site says what the flag selects:
-
-| Method (sync and async) | 5.x | 6.0 |
-|---|---|---|
-| `completed_orders` | `api_only: bool` | `api_only: orders::ApiOnly` |
-| `auto_open_orders` | `auto_bind: bool` | `auto_bind: orders::AutoBind` |
-| `news_bulletins` | `all_messages: bool` | `all_messages: news::AllMessages` |
-
-`Yes` is the old `true` and `No` the old `false`. None of the three has a `Default`. `ApiOnly`
-and `AutoBind` are in the prelude; `AllMessages` is imported from `ibapi::news`.
-
-```rust,ignore
-use ibapi::news::AllMessages;
-use ibapi::orders::{ApiOnly, AutoBind};
-
-// client: ibapi::client::blocking::Client (the async calls add `.await`)
-
-// 5.x
-let completed = client.completed_orders(true)?;
-let orders = client.auto_open_orders(false)?;
-let bulletins = client.news_bulletins(true)?;
-
-// 6.0
-let completed = client.completed_orders(ApiOnly::Yes)?;   // only orders placed through the API
-let orders = client.auto_open_orders(AutoBind::No)?;      // new TWS orders are not bound to this client
-let bulletins = client.news_bulletins(AllMessages::Yes)?; // all the existing bulletins for the current day
-```
-
-The compiler reports every call. Nothing changes on the wire or at runtime.
-
-### 46. `ComboLeg::short_sale_slot` and `Order::delta_neutral_short_sale_slot` are `ShortSaleSlot`
-
-Both were `i32` codes (`1` clearing broker, `2` third party) beside `Order::short_sale_slot`,
-which is an `orders::ShortSaleSlot`. All three now hold the enum. A code the crate doesn't
-model is `ShortSaleSlot::Unknown { slot, designated_location }` (§82) and is sent back unchanged. `ShortSaleSlot::None`
-(code `0`) is still sent as no value; neither field is an `Option`.
-
-```rust,ignore
-use ibapi::orders::ShortSaleSlot;
-
-// leg: ibapi::contracts::ComboLeg, order: ibapi::orders::Order
-
-// 5.x
-leg.short_sale_slot = 2;
-leg.designated_location = "XYZ".into();
-if leg.short_sale_slot == 0 { /* no slot given */ }
-
-// 6.0
-leg.short_sale_slot = ShortSaleSlot::ThirdParty { designated_location: "XYZ".into() }; // §82
-if leg.short_sale_slot == ShortSaleSlot::None { /* no slot given */ }
-```
-
-The hedge's slot moved again, into `DeltaNeutralHedge::short_sale` (§62), and the designated
-location moved into `ShortSaleSlot::ThirdParty` (§82), which also gives the serialized form. The
-compiler finds every assignment and comparison; `ComboLeg { .., ..Default::default() }`
-literals compile unchanged.
-
-### 47. Wire enums serialize in their wire form
+### Wire enums serialize in their wire form
 
 5.x serialized most wire enums by their Rust variant name (`"Buy"`), with an unrecognized value in
 the tagged form (`{"Unknown":3}`). Every one of them now serializes as the value TWS sends: a
@@ -1412,7 +418,7 @@ components `HistoricalWhatToShow` and `RealtimeWhatToShow`.
 | `BarSize` | `"Min5"` | `"5 mins"`; `"Min5"` still loads |
 
 `OrderType`, `TimeInForce`, `OrderStatusKind` and `Expiry` already serialized this way
-(`ShortSaleSlot` did until it took in the designated location, §82), and
+(`ShortSaleSlot` did until it took in the designated location, [`ShortSaleSlot::ThirdParty`](#shortsaleslotthirdparty-carries-the-designated-location)), and
 `PriceCondition::trigger_method` was already a number. `TickType`, `MarketDataType`, `Liquidity` and `OptionExerciseType` gain `Serialize` / `Deserialize`, as the
 wire code, and `market_data::realtime::WhatToShow` as the wire string (`"MIDPOINT"`). `BarSize`
 also parses its wire text now (`"5 mins".parse()`), and still parses the variant name in any
@@ -1427,7 +433,98 @@ unrecognized code. A `Contract` stored by 5.x with `"security_type":"Stock"` loa
 `SecurityType::Other("Stock")`, and a request built from it sends `Stock` to TWS. Convert stored JSON before loading it, by mapping each variant name to
 its code (`as_str()` lists the codes for the string enums, `i32::from` for the integer ones).
 
-### 48. Six `Error` variants are removed
+### `OutgoingMessages` is crate-private; `IncomingMessages` is `#[non_exhaustive]`
+
+`ibapi::OutgoingMessages`, the opcodes the client sends, is no longer public. No public method
+takes one; requests are made through `Client` methods.
+
+`ibapi::IncomingMessages` stays public, since `StartupMessage::message_type` returns it, but is
+now `#[non_exhaustive]`. An id the client does not know already decodes as `NotValid`, but
+supporting a new TWS message adds a variant, so the set grows across releases; with the attribute
+that is no longer a breaking change. An exhaustive `match` on it outside the crate now needs a `_`
+arm.
+
+```rust,ignore
+use ibapi::IncomingMessages;
+
+// 6.0: a `_` arm is now required; 5.x compiled only while every variant was named
+match message_type {
+    IncomingMessages::NextValidId => on_next_valid_id(),
+    IncomingMessages::ManagedAccounts => on_managed_accounts(),
+    _ => {}
+}
+```
+
+### The hidden `sync` / `r#async` modules are crate-private
+
+`client::sync`, `client::r#async`, `subscriptions::sync`, `subscriptions::r#async`, and the
+empty `market_data::realtime::{sync, r#async}` and `market_data::historical::{sync, r#async}`
+were `#[doc(hidden)]` but public, a second path to public types. They are crate-private. Use the
+canonical paths:
+
+```rust,ignore
+// 5.x
+use ibapi::client::sync::Client;
+use ibapi::subscriptions::sync::Subscription;
+use ibapi::client::r#async::Client as AsyncClient;
+
+// 6.0
+use ibapi::client::blocking::{Client, Subscription};
+use ibapi::Client as AsyncClient; // with the default `async` feature
+```
+
+## Errors
+
+### `Error::Validation` replaces `Error::InvalidArgument` for bad input values
+
+A failure is now one of two shapes, by what the check rejects:
+
+- **`Error::Validation(ValidationError)`**: a data value that fails a check on its value, such as a quantity, a price or strike, a date or date range, or a field on a caller-built `Order`. Match the variant.
+- **`Error::InvalidArgument(String)`**: a wrong request shape or setting, such as a builder missing a required field (`ContractBuilder` without a symbol or option strike), `.ending()` on a continuous future, or a bad `ClientBuilder` setting. Fix the code; nothing to match. A spread without legs and conflicting `historical_data` settings no longer compile ([compile-time setting checks](#historical_data-and-contractspread-reject-a-missing-or-conflicting-setting-at-compile-time)), and the order builders track their required fields in their type ([order builder typestate](#order-builders-require-a-side-an-order-type-and-bracket-legs-at-compile-time)).
+
+`ValidationError` moves from `ibapi::orders::builder` to `ibapi::builder`, beside `Missing` ([`Missing` moves to `ibapi::builder`](#missing-moves-to-ibapibuilder)). No other path is kept:
+
+```rust,ignore
+// 5.x
+use ibapi::orders::builder::ValidationError;
+
+// 6.0
+use ibapi::builder::ValidationError;
+```
+
+It gains two variants: `InvalidField { field, value, reason }` and `InvalidDate { value, expected }`. Code that matches it exhaustively adds arms for them.
+
+These now return `Error::Validation` where they returned `Error::InvalidArgument` with the message text:
+
+- `OrderBuilder::submit` and `analyze`, the bracket and attached-order submits and `ExerciseOptionsBuilder::submit`, with the `ValidationError` that `OrderBuilder::build` already returned: `InvalidQuantity`, `InvalidPrice`, `InvalidCombination`, `InvalidStopPrice`, `InvalidLimitPrice`, `InvalidBracketOrder` or `InvalidPercentage`.
+- `place_order`, `submit_order`, `cancel_order_with` and `global_cancel_with` (sync and async), for an `ext_operator` TWS would reject: `InvalidField { field: "Order::ext_operator" | "OrderCancel::ext_operator", .. }`.
+- Option `build()` and `ContractBuilder::build()` for a bad strike (`InvalidPrice`) or expiry (`InvalidDate`); see [`OptionBuilder::build()` returns `Result`](#optionbuilderbuild-returns-result), [`Option<Expiry>` expiry](#contractlast_trade_date_or_contract_month-is-optionexpiry) and [`ExpirationDate::new`](#expirationdatenew-and-contractmonthnew-return-result). `ContractBuilder::build()` rejected only a negative strike; it now also rejects NaN and infinite ones for an option, and zero unless a `contract_id` or `local_symbol` identifies the contract (a strike of 0 is unset and not sent; see [`Contract::strike` is `Option<f64>`](#contractstrike-is-optionf64)).
+
+`?` on a `ValidationError` in a function returning `Result<_, ibapi::Error>` gives `Error::Validation`.
+
+```rust,ignore
+// 5.x
+match client.order(&contract).buy(0).market().submit() {
+    Ok(order_id) => println!("placed {order_id}"),
+    Err(Error::InvalidArgument(msg)) if msg.starts_with("Invalid quantity") => fix_quantity(),
+    Err(e) => return Err(e),
+}
+
+// 6.0
+use ibapi::builder::ValidationError;
+
+match client.order(&contract).buy(0).market().submit() {
+    Ok(order_id) => println!("placed {order_id}"),
+    Err(Error::Validation(ValidationError::InvalidQuantity(_))) => fix_quantity(),
+    Err(e) => return Err(e),
+}
+```
+
+Match `Error::Validation` and its `ValidationError` variant instead of `Error::InvalidArgument` and the message text.
+
+The compiler does not catch any of this. `Error` is `#[non_exhaustive]`, so every match on it already has a wildcard arm: the old `Error::InvalidArgument` arm still compiles, no longer fires for these methods, and their failures fall through to the wildcard. The moved import and any exhaustive `match` on `ValidationError` are compile errors. The `Display` text changes from `InvalidArgument: Invalid quantity: 0` to `validation error: Invalid quantity: 0`, which matters to code that compares or parses it. `std::error::Error::source()` returns the `ValidationError`, where it returned `None`.
+
+### Six `Error` variants are removed
 
 The crate never returned five of these to a caller (see the table). `Poison` reached one only
 after a panic poisoned a blocking-client lock.
@@ -1447,7 +544,7 @@ type (or `Box<dyn std::error::Error>`): no crate API takes a caller's `ibapi::Er
 used `?` to turn a `ParseIntError`, `FromUtf8Error` or `PoisonError` into an `ibapi::Error` needs
 its own conversion.
 
-### 49. `Error::Parse` and `Error::ServerVersion` have named fields; `HistoricalParseError` is removed
+### `Error::Parse` and `Error::ServerVersion` have named fields; `HistoricalParseError` is removed
 
 `Error::Parse(usize, String, String)` held a text-protocol field index, which every
 protobuf-era site set to `0`, and a second slot that was the offending value at some sites and
@@ -1499,7 +596,7 @@ that matches on the text would see:
 
 `ServerVersion`'s `Display` is unchanged.
 
-### 50. `ValidationError` is `#[non_exhaustive]`
+### `ValidationError` is `#[non_exhaustive]`
 
 `ibapi::builder::ValidationError` gains a variant for each new kind of input check, so it is
 `#[non_exhaustive]` and later variants are not breaking changes. A `match` on it outside the
@@ -1521,7 +618,1245 @@ match err {
 }
 ```
 
-### 51. Order builders require a side, an order type and bracket legs at compile time
+### `Error::ParseTime` is removed
+
+A date or time from TWS that fails to parse is `Error::Parse`, like every other unparseable value,
+with the text in `value` and the `time` crate's message in `reason`. The crate returned
+`ParseTime` only from the historical decoders (`historical_schedule` session times and the
+`HistoricalDataEnd` range). `Error` no longer implements `From<time::error::Parse>`, so a `?` on
+a `time` parse in code returning `ibapi::Error` needs a `map_err`.
+
+```rust,ignore
+// 5.x
+Err(Error::ParseTime(e)) => log::warn!("bad timestamp: {e}"),
+
+// 6.0
+Err(Error::Parse { value, reason, .. }) => log::warn!("bad value {value:?}: {reason}"),
+```
+
+### `Error::AccountUpdatesInUse` holds `String`s
+
+`Error::AccountUpdatesInUse { active, requested }` carries both accounts as `String` instead of
+`AccountId`: ids go in typed and come out raw (`docs/rules/style/id-parameters.md`). The message
+text is unchanged.
+
+```rust,ignore
+// 5.x
+Err(Error::AccountUpdatesInUse { active, .. }) => client.account_updates(active.clone()),
+if requested.0 == "DU1234567" { /* .. */ }
+// 6.0
+Err(Error::AccountUpdatesInUse { active, .. }) => client.account_updates(&active),
+if requested == "DU1234567" { /* .. */ }
+```
+
+### `Error` display text is lowercase words, not variant names
+
+Eleven `Error` variants displayed their own name, alone or as a prefix, while the rest
+displayed a phrase. They now display a phrase too. Only the text changes: the variants, their
+fields, `Debug` output and `source()` are the same.
+
+| Variant | 5.x `Display` | 6.0 `Display` |
+|---|---|---|
+| `InvalidArgument(msg)` | `InvalidArgument: {msg}` | `invalid argument: {msg}` |
+| `ConnectionFailed` | `ConnectionFailed` | `connection failed` |
+| `ConnectionReset` | `ConnectionReset` | `connection reset` |
+| `Reconnecting` | `Reconnecting` | `reconnecting` |
+| `Cancelled` | `Cancelled` | `canceled` |
+| `Shutdown` | `Shutdown` | `client shut down` |
+| `UnexpectedResponse(msg)` | `UnexpectedResponse: {msg}` | `unexpected response: {msg}` |
+| `UnexpectedWireFormat(msg)` | `UnexpectedWireFormat: {msg}` | `unexpected wire format: {msg}` |
+| `UnexpectedEndOfStream` | `UnexpectedEndOfStream` | `unexpected end of stream` |
+| `InvalidFrame(msg)` | `InvalidFrame: {msg}` | `invalid frame: {msg}` |
+| `AlreadySubscribed` | `AlreadySubscribed` | `already subscribed` |
+
+The compiler flags nothing. Code that compares or searches `to_string()` output for these
+names, and log alerts keyed on them, stop matching. Match the variant instead:
+
+```rust,ignore
+// 5.x
+if err.to_string() == "ConnectionReset" { /* ... */ }
+
+// 6.0
+if matches!(err, Error::ConnectionReset) { /* ... */ }
+```
+
+## Client, connection and subscriptions
+
+### `cancel_and_drain` returns a failed cancel write as `Err`
+
+`Subscription::cancel_and_drain` (sync and async) logged a failed cancel write and went on draining, so the failure showed up later, if at all, as `Drained::Unconfirmed` or a connection reset. It now returns the write's error. The cancel is also written when the stream had already ended with an error on our side (a decode error, `Error::BufferLimitExceeded`), where 5.x left it to the drop and its log. A `Drained::Unconfirmed` arm that stood for "the write may have failed" now gets those cases as `Err`; treat the request id as possibly live there too.
+
+In async, the timeout now bounds the write as well. A write still pending when it elapses gives `Drained::Unconfirmed` and finishes in its own task, where a failure is only logged. `cancel()` still returns `()`.
+
+### `Client::notice_stream()` returns `NoticeStream`, not `Result`
+
+`Client::notice_stream()` (async and blocking) returned `Result<NoticeStream, Error>`, but it never returned `Err`: subscribing to the notice stream cannot fail. It now returns the `NoticeStream` directly. `ClientBuilder::connect_with_notice_stream()` is unchanged.
+
+```rust,ignore
+// 5.x
+let notices = client.notice_stream()?;
+let notices = client.notice_stream().expect("notice subscription failed");
+
+// 6.0
+let notices = client.notice_stream();
+```
+
+Drop the `?`, `.expect(..)` or `match` on the result. The compiler reports each of them. No error path is lost, since none existed, and nothing changes at runtime.
+
+### A request refused while the client reconnects is `Error::Reconnecting`
+
+While the connection is down and the client reconnects, every request is refused before anything
+is written. Before 6.0 that refusal was `Error::ConnectionReset`, the same error a write cut off by
+the dropped connection returns, so a caller couldn't tell "not sent" from "may have been sent".
+It is now the new `Error::Reconnecting`:
+
+| Error | Means |
+|---|---|
+| `Error::Reconnecting` | refused before the write while the client reconnects; nothing reached TWS |
+| `Error::ConnectionReset` | the connection dropped: a stream or one-shot open at the time, or a write it cut off, which may have reached TWS |
+
+`is_connection_lost()` and `is_unsent()` both return `true` for `Reconnecting`, so code that
+branches through `is_connection_lost()` (wait with `wait_connected`, then retry or resubscribe)
+needs no change. A `match` on `Error::ConnectionReset` for a request call must also match
+`Error::Reconnecting`:
+
+```rust,ignore
+// before
+match client.submit_order(order_id, &contract, &order) {
+    Err(Error::ConnectionReset) => { /* sent or not? query open orders */ }
+    // ...
+}
+
+// 6.0
+match client.submit_order(order_id, &contract, &order) {
+    Err(Error::Reconnecting) => { /* not sent: wait_connected, then resend */ }
+    Err(Error::ConnectionReset) => { /* may have been sent: query open orders */ }
+    // ...
+}
+```
+
+One-shot requests (`server_time`, `managed_accounts`, `historical_data`, ...) retry on either
+error. A last attempt refused after an earlier attempt may have been written still returns
+`ConnectionReset`, since the earlier one may have reached TWS. Streams that were open when the
+connection dropped still end with `ConnectionReset`. `submit_oca_orders` and `submit_all` return
+`Reconnecting` when their first send is refused, and otherwise list a refused order in
+`OrdersPartiallySent::not_sent` ([OCA and bracket submits](#submit_oca_orders-takes-the-group-oca-and-bracket-submits-check-every-order-first-and-return-errororderspartiallysent-if-a-send-fails-partway)). Refusals after the reconnect gives up
+(`ConnectionFailed`) or after a shutdown (`Shutdown`) are unchanged.
+
+### Stream gaps are `SubscriptionItem::Gap`, not negative-code notices
+
+In 5.x the client reported two of its own events on a subscription as a `SubscriptionItem::Notice`
+with a negative code:
+
+- the consumer fell behind its channel and frames were dropped (`SUBSCRIPTION_LAG_CODE`, -6,
+  async only)
+- `Client::resubscribing` reopened the stream after a reconnect (`TRANSPORT_RECONNECT_CODE`, -8)
+
+These shared a type with TWS's notices and classified as `NoticeCategory::Error`, so an
+`is_error()` arm took them for a TWS rejection. In 6.0 they are a new variant,
+`SubscriptionItem::Gap(Gap)`, where `Gap` is `Lagged { skipped }` or `Reconnected`. A
+`Notice` on a subscription now always comes from TWS (#1370).
+
+```rust,ignore
+// 5.x
+match item {
+    Ok(SubscriptionItem::Data(bar)) => process(bar),
+    Ok(SubscriptionItem::Notice(n)) if n.code == TRANSPORT_RECONNECT_CODE => resync(),
+    Ok(SubscriptionItem::Notice(n)) if n.code == SUBSCRIPTION_LAG_CODE => resync(),
+    Ok(SubscriptionItem::Notice(n)) => log::info!("{n}"),
+    Err(e) => return Err(e),
+}
+
+// 6.0
+use ibapi::subscriptions::Gap; // also in the prelude
+match item {
+    Ok(SubscriptionItem::Data(bar)) => process(bar),
+    Ok(SubscriptionItem::Gap(_)) => resync(), // Reconnected, Lagged, LiveUpdatesLost
+    Ok(SubscriptionItem::Notice(n)) => log::info!("{n}"),
+    Err(e) => return Err(e),
+}
+```
+
+`SubscriptionItem` is not `#[non_exhaustive]`, so a match without a wildcard arm stops compiling
+until it handles `Gap`. A match with a wildcard arm compiles and sends gaps there.
+
+Readers that assemble a complete result (`collect_to_end_within`, `next_batch` and what is built
+on them, such as `contract_details` and account-summary snapshots) returned
+`Err(Error::Notice(n))` with `n.code == SUBSCRIPTION_LAG_CODE`. They now return
+`Err(Error::Gap(gap))`:
+
+```rust,ignore
+// 5.x
+Err(Error::Notice(n)) if n.code == SUBSCRIPTION_LAG_CODE => retry(),
+// 6.0
+Err(Error::Gap(_)) => retry(),
+```
+
+Data-only readers (`iter_data`, `next_data`, `filter_data`, `into_data`) drop a gap and log it
+at `warn!`, as they dropped the lag and reconnect notices.
+
+`SUBSCRIPTION_LAG_CODE` is removed. The notice stream's reconnect moved to a typed event too; see
+[`NoticeEvent`](#notice_stream-yields-noticeevent-the-negative-notice-codes-are-removed).
+
+### `notice_stream` yields `NoticeEvent`; the negative notice codes are removed
+
+`NoticeStream` (`next`, `try_next`, `next_timeout`, `iter`, `stream`) and the stream from
+`ClientBuilder::connect_with_notice_stream` now yield `NoticeEvent` instead of `Notice`. TWS's
+notices arrive as `NoticeEvent::Notice`. The client's own events, which 5.x sent as notices with
+negative codes, have their own variants (#1370):
+
+| 5.x notice code | 6.0 event |
+|---|---|
+| `HANDSHAKE_UNKNOWN_FRAME_CODE` (-3) | `NoticeEvent::DroppedFrame(DroppedFrame::UnexpectedInHandshake { kind })` |
+| `HANDSHAKE_DECODE_FAILURE_CODE` (-4) | `NoticeEvent::DroppedFrame(DroppedFrame::DecodeFailed { kind, error })` |
+| `UNKNOWN_MESSAGE_TYPE_CODE` (-5) | `NoticeEvent::DroppedFrame(DroppedFrame::UnknownType { message_id })` |
+| `NOTICE_STREAM_LAG_CODE` (-7, async) | `NoticeEvent::Gap(Gap::Lagged { skipped })` |
+| `TRANSPORT_RECONNECT_CODE` (-8) | `NoticeEvent::Gap(Gap::Reconnected)` |
+
+The constants are removed, along with `Notice::is_client_synthesized` and
+`Notice::is_handshake_synthetic`: every `Notice` now comes from TWS. Delivery is unchanged:
+the same conditions are reported at the same points. Each `DroppedFrame` is logged at `warn!`,
+including a handshake `DecodeFailed`, which 5.x did not log. The message id in `UnknownType`,
+which 5.x put in the notice text, is now a field.
+
+`NoticeEvent` and `DroppedFrame` are not `Serialize`. To serialize the stream, serialize the
+`Notice` inside `NoticeEvent::Notice`.
+
+```rust,ignore
+// 5.x
+for notice in notices.iter() {
+    match notice.code {
+        TRANSPORT_RECONNECT_CODE => resubscribe(),
+        c if c < 0 => log::warn!("client event: {notice}"),
+        1101 | 1102 => resync(),
+        _ => {}
+    }
+}
+
+// 6.0
+use ibapi::subscriptions::{Gap, NoticeEvent};
+
+for event in notices.iter() {
+    match event {
+        NoticeEvent::Gap(Gap::Reconnected) => resubscribe(),
+        // 5.x sent this to the `c < 0` arm; resyncing is the safe handling (async only).
+        NoticeEvent::Gap(Gap::Lagged { .. }) => resync(),
+        // `Gap` is `#[non_exhaustive]`. `LiveUpdatesLost` comes only from
+        // `Client::resubscribing`, never a notice stream.
+        NoticeEvent::Gap(_) => resync(),
+        NoticeEvent::DroppedFrame(frame) => log::warn!("client event: {frame}"),
+        NoticeEvent::Notice(n) if matches!(n.code, 1101 | 1102) => resync(),
+        NoticeEvent::Notice(_) => {}
+    }
+}
+```
+
+`NoticeEvent` and `DroppedFrame` are in `ibapi::subscriptions` and the prelude.
+
+### Request-id one-shots time out by default: 30 s for a lookup, 30 minutes for a download
+
+A one-shot request answered on its own request id now fails with `Error::Timeout` when the
+client sets no `ClientBuilder::one_shot_timeout`. In 5.x it waited without a limit, so a request
+TWS neither answered nor rejected never returned, and on the blocking client held its thread.
+The default bound depends on what the request asks for, on both clients:
+
+- **30 minutes**, historical downloads, which can take minutes: `historical_data(..).fetch()`, the `historical_ticks(..)` terminals (each page of
+  `between` / `latest`), `head_timestamp`, `histogram_data`, `historical_schedule(..).fetch()`
+  and `historical_news(..).page()`.
+- **30 seconds**, lookups: `calculate_option_price`, `calculate_implied_volatility`,
+  `matching_symbols`, `smart_components`, `soft_dollar_tiers`, `user_info`, `replace_fa`,
+  `config`, `UpdateConfigBuilder::submit`, `display_groups`, `news_article`, `wsh_metadata` and
+  `wsh_event_data_by_contract(..).fetch()`.
+
+The 30-minute bound clears the slowest download probed (341 s); the 30-second lookup bound is a
+choice, as the lookups weren't timed live. `one_shot_timeout` sets one bound for every kind, so
+raising it for a long download also lengthens every lookup's wait.
+
+The one-shots answered without a request id (`server_time`, `managed_accounts`, ...) keep their
+30-second bound. `contract_details` is not a one-shot of this kind and still waits without a
+limit (#1318).
+
+The clock works as an explicit `one_shot_timeout` did in 5.x: it starts with the call, runs
+across a reconnect and its resends, and a request TWS can cancel is cancelled when it runs out.
+The new `ClientBuilder::no_one_shot_timeout()` restores the 5.x wait; between it and
+`one_shot_timeout`, the last call applies.
+
+```rust,ignore
+use std::time::Duration;
+
+// 5.x: no setting; request-id one-shots wait without a limit, the rest 30 s
+let client = Client::builder().address("127.0.0.1:4002").client_id(100).connect()?;
+
+// 6.0: the same call bounds downloads at 30 minutes, every other one-shot at 30 s
+let client = Client::builder().address("127.0.0.1:4002").client_id(100).connect()?;
+
+// 6.0: the 5.x behavior
+let client = Client::builder().address("127.0.0.1:4002").client_id(100).no_one_shot_timeout().connect()?;
+
+// 5.x and 6.0: one bound for every one-shot, unchanged
+let client = Client::builder().address("127.0.0.1:4002").client_id(100).one_shot_timeout(Duration::from_secs(120)).connect()?;
+```
+
+The compiler catches none of this: no signature changes. A lookup unanswered after 30 s, or a
+download after 30 minutes, now returns `Error::Timeout`. Live, the slowest download measured was
+341 s, two months of 30-second bars on a continuous future, about a fifth of its default; a year
+of 1-minute bars on a continuous future drew no bars and no error in an hour
+([wire facts](wire-facts/market-data.md#large-historical-bar-requests-stock-in-seconds-a-continuous-future-year-unanswered-in-an-hour)).
+A request TWS neither answers nor rejects, like that one, is what the bound ends. For a download
+you expect to run longer, raise the bound with `one_shot_timeout`, which applies to every
+one-shot, or remove it with `no_one_shot_timeout`. Code that already sets `one_shot_timeout`
+sees no change.
+
+### Error 10089 ends the subscription
+
+5.x treated 10089 ("Requested market data requires additional subscription for API ... Delayed
+market data is available") as a data advisory (#677): a `market_data`, `realtime_bars` or
+`tick_by_tick` stream yielded it as `SubscriptionItem::Notice` and stayed open. In the probes
+(paper account, off-hours) TWS sent nothing after it, whatever the market data type, so the
+stream waited forever, and its drop sent a cancel TWS answered with 300 (`docs/wire-facts/market-data.md#market-data-type-and-permission-notices`).
+
+It is now the stream's terminal error, `Err(Error::Notice)` with code 10089, and no cancel is
+sent. `Notice::category()` returns `NoticeCategory::Error` for it, `is_informational()` is
+`false`, and `DATA_ADVISORY_CODES` no longer lists it. Code that waited for delayed data after
+10089 should instead set a delayed market data type (`switch_market_data_type`). For a contract
+TWS has delayed data for (MSFT and IBM in the probe), it then sends 10167, which stays an
+advisory, before the delayed ticks; for one it has none for (AAPL on the probing account), it
+still sends 10089 and the stream ends.
+
+`market_depth` ends on 10089 the same way; it used to stay open after the notice with no rows,
+and its drop sent a cancel TWS answered with 310.
+
+### `Gap` is `#[non_exhaustive]`
+
+`subscriptions::Gap` is now `#[non_exhaustive]`. [`Gap::LiveUpdatesLost`](#resubscribing-reopens-historical-bars-that-tws-ended-with-10182-gapliveupdateslost) broke every
+exhaustive `match` on `Gap`; the attribute lets a later cause be added without that break. Every
+gap calls for the same handling, a resync, so handle the causes you report on and resync in a `_`
+arm:
+
+```rust,ignore
+use ibapi::subscriptions::{Gap, SubscriptionItem};
+
+// 5.x
+match item? {
+    SubscriptionItem::Gap(Gap::Reconnected) => reconcile()?,
+    SubscriptionItem::Gap(Gap::Lagged { .. }) => resync_all()?,
+    // ...
+}
+
+// 6.0
+match item? {
+    SubscriptionItem::Gap(Gap::Reconnected) => reconcile()?,
+    SubscriptionItem::Gap(_) => resync_all()?, // Lagged, LiveUpdatesLost, and any later cause
+    // ...
+}
+```
+
+The same applies to `NoticeEvent::Gap` and `Error::Gap`.
+
+### Config vocabulary fields are open enums
+
+Six `config()` fields with a fixed vocabulary in the protobuf comments were `Option<String>`:
+
+| Field | 6.0 type | Variants (wire text) |
+|---|---|---|
+| `ApiSettings::logging_level` | `Option<LoggingLevel>` | `System`, `Error`, `Warning`, `Info`, `Detail` (`system`, `error`, ...) |
+| `ApiSettings::encode_api_messages` | `Option<ApiMessageEncoding>` | `OsCodePage` (`osCodePage`), `Ascii7` (`ascii7`) |
+| `ApiSettings::send_instrument_timezone` | `Option<TimeZoneSource>` | `Instrument`, `Operator`, `Utc` (`instrument`, `operator`, `utc`) |
+| `LockAndExit::auto_logoff_type` | `Option<AutoLogoffType>` | `Logoff`, `Restart` (`logoff`, `restart`) |
+| `LockAndExit::auto_logoff_period` | `Option<AutoLogoffPeriod>` | `Am`, `Pm` (`AM`, `PM`) |
+| `MessageSetting::default_action` | `Option<MessageAction>` | `Yes`, `No`, `Hidden` |
+
+All are in `ibapi::config`. Each has an `Unknown(String)` variant: a value the crate doesn't
+model is kept as received and written back unchanged by `update_config`. An empty value reads as
+`None`, so it isn't written back; whether TWS treats an absent value and an empty one the same on
+`update_config` was not probed. `LockAndExit::auto_logoff_time` stays `Option<String>` (`HH:MM`).
+
+```rust,ignore
+// 5.x
+if settings.logging_level.as_deref() == Some("error") { /* ... */ }
+let edit = LockAndExit { auto_logoff_type: Some("restart".into()), ..Default::default() };
+
+// 6.0
+use ibapi::config::{AutoLogoffType, LoggingLevel};
+
+if settings.logging_level == Some(LoggingLevel::Error) { /* ... */ }
+let edit = LockAndExit { auto_logoff_type: Some(AutoLogoffType::Restart), ..Default::default() };
+let text = settings.logging_level.as_ref().map(LoggingLevel::as_str); // the 5.x text
+```
+
+The compiler finds every use. The JSON form is the wire text, as before; a stored `""` (5.x JSON
+of an empty value) loads as `None`.
+
+### `Subscription::cancel_and_drain` takes a `Duration`
+
+`Subscription::cancel_and_drain` took a deadline: a `std::time::Instant` on the blocking client
+and a `tokio::time::Instant` on the async one. It now takes `timeout: std::time::Duration` on
+both, as `collect_until` and `collect_to_end_within` do. The outcomes are unchanged ([`cancel_and_drain` errors](#cancel_and_drain-returns-a-failed-cancel-write-as-err)).
+
+```rust,ignore
+use std::time::Duration;
+
+// 5.x
+let outcome = subscription.cancel_and_drain(Instant::now() + Duration::from_secs(10))?; // blocking, std::time::Instant
+let outcome = subscription.cancel_and_drain(Instant::now() + Duration::from_secs(10)).await?; // async, tokio::time::Instant
+
+// 6.0
+let outcome = subscription.cancel_and_drain(Duration::from_secs(10))?; // blocking
+let outcome = subscription.cancel_and_drain(Duration::from_secs(10)).await?; // async
+
+// 6.0, one deadline shared by several calls
+let deadline = Instant::now() + Duration::from_secs(10);
+let outcome = first.cancel_and_drain(deadline.saturating_duration_since(Instant::now()))?;
+let outcome = second.cancel_and_drain(deadline.saturating_duration_since(Instant::now()))?;
+```
+
+Drop `Instant::now() +` from the argument, and the `Instant` import if nothing else uses it. The
+compiler finds every call: an `Instant` argument is a type mismatch. Code that passed one deadline
+to several drains, or to a drain after other waits, passes the time left instead, as in the last
+form (`tokio::time::Instant` has `saturating_duration_since` too); a deadline already past gives
+a zero timeout, with the same outcome as a past deadline in 5.x.
+
+The timeout runs from the call. In async that is the first poll of the returned future, so a
+future built ahead of its `.await` no longer loses time before it is polled.
+
+## Contracts
+
+### `ComboLegOpenClose` and `MarketDataType` keep unrecognized codes
+
+Both mapped any code they did not model to a unit `Unknown`, losing the value. `ComboLegOpenClose::Unknown` was itself wire code `3`, so a leg TWS reported with code `4` or higher was sent back as `3` when the contract was reused in an order. Both now take the shape the order enums already use (`Liquidity`, `OcaType`, ...):
+
+- **`Unknown` carries the code: `Unknown(i32)`.** `From<i32>` keeps any code outside the table, and the new `From<T> for i32` returns it unchanged. `ComboLegOpenClose` code `3` (IB's "unknown" position) is now `Unknown(3)`. An absent `MarketDataType` decodes as `Unknown(0)`, as before.
+- **The variants no longer have explicit discriminants**, so `value as i32` no longer compiles. Use `i32::from(value)`.
+- **`switch_market_data_type(MarketDataType::Unknown(n))` sends `n`.** It always sent `0` before.
+- **`ToField for ComboLegOpenClose` is removed**: a leftover from the text wire format with no remaining caller.
+- **Serde:** both serialize as the wire code; see [wire enums](#wire-enums-serialize-in-their-wire-form).
+
+```rust,ignore
+// 5.x
+let code = leg.open_close as i32;
+if market_data_type == MarketDataType::Unknown { /* ... */ }
+
+// 6.0
+let code = i32::from(leg.open_close);
+if let MarketDataType::Unknown(code) = market_data_type { /* ... */ }
+```
+
+### `Contract::spread` takes the combo symbol
+
+TWS rejects a combo without a symbol with error 321. In 5.x the symbol was an optional
+`.symbol(..)` setter, so a combo built without it compiled, built, and failed only when the order
+was placed. The symbol is now the argument to `Contract::spread`:
+
+- **`Contract::spread(symbol)` and `SpreadBuilder::new(symbol)`** take it up front.
+- **`SpreadBuilder::symbol(..)` and `impl Default for SpreadBuilder` are removed.**
+- **`build()` returns `ValidationError::InvalidField` for an empty symbol.** A spread with no
+  legs has no `build()` ([compile-time setting checks](#historical_data-and-contractspread-reject-a-missing-or-conflicting-setting-at-compile-time)). `?` in a function returning `Result<_, Error>` converts the error
+  to `Error::Validation`.
+
+```rust,ignore
+// 5.x
+let spread = Contract::spread().symbol("AAPL").vertical(long_call, short_call).build()?;
+
+// 6.0
+let spread = Contract::spread("AAPL").vertical(long_call, short_call).build()?;
+```
+
+### Fund enums keep unknown values; their fields are `Option`
+
+`FundAssetType` and `FundDistributionPolicyIndicator` read any value they didn't recognize as
+`None`, so a new code from TWS looked the same as no value. Now:
+
+- **The `None` variant is removed** from both enums, along with their `Default`.
+  `ContractDetails::fund_asset_type` and `fund_distribution_policy_indicator` are `Option<T>`:
+  `None` when TWS sends no value.
+- **An unrecognized value is `Unknown(String)`**, carrying the raw wire string.
+- **`From<&str>` is replaced by `FromStr`** (`"004".parse::<FundAssetType>()`), which rejects
+  only an empty string. `as_str()` and `Display` return the wire value (`"004"`, `"Y"`).
+- **Serde:** both serialize as the wire string, `Unknown` included ([wire enums](#wire-enums-serialize-in-their-wire-form)). An unset field is
+  `null`, so JSON saved by 5.x with `"None"` for either field no longer deserializes.
+
+```rust,ignore
+// 5.x
+if details.fund_asset_type == FundAssetType::Equity { /* ... */ }
+if details.fund_asset_type == FundAssetType::None { /* no value */ }
+
+// 6.0
+if details.fund_asset_type == Some(FundAssetType::Equity) { /* ... */ }
+if details.fund_asset_type.is_none() { /* no value */ }
+```
+
+### `OptionBuilder::build()` returns `Result`
+
+`Contract::call(..)` / `Contract::put(..)` checked the strike in `strike()` and panicked on one that was not positive and finite (zero, negative, NaN or infinite). `strike()` now takes any `f64`, and `build()` checks it, returning `Result<Contract, ValidationError>`: `ValidationError::InvalidPrice(strike)` for a bad strike ([`Error::Validation`](#errorvalidation-replaces-errorinvalidargument-for-bad-input-values)). This is the shape of `SpreadBuilder::build()`. `?` in a function returning `Result<_, Error>` converts it to `Error::Validation`.
+
+```rust,ignore
+// 5.x
+let option = Contract::call("AAPL").strike(150.0).expires_on(2024, 12, 20).build();
+
+// 6.0
+let option = Contract::call("AAPL").strike(150.0).expires_on(2024, 12, 20).build()?;
+```
+
+Every option `build()` call gains `?` (or handling of the error); the compiler finds each one where a `Contract` is expected.
+
+After `strike()`, the builder's strike type parameter is `f64`, where it was the validated `Strike`. Code that names the type writes `OptionBuilder<Symbol, f64, ExpirationDate>`. `Strike::new` returns `Result<Strike, ValidationError>` (`InvalidPrice`) instead of `Result<Strike, String>`; code that compared the error to its message text matches the variant instead.
+
+### `ContractDetails::market_rule_ids` is `Vec<i32>`
+
+`ContractDetails::market_rule_ids` held TWS's comma-separated market rule ids as strings, although `Client::market_rule` takes an `i32`, so each id had to be parsed first. It is now `Vec<i32>`. An absent or empty list is still empty. A `contract_details` reply whose list has an entry that is not an integer now fails with `Error::Parse`, where 5.x kept the text.
+
+```rust,ignore
+// 5.x
+let rule_id: i32 = details.market_rule_ids.first().and_then(|id| id.parse().ok()).expect("no market rule ids");
+let rule = client.market_rule(rule_id)?;
+
+// 6.0
+let rule_id = details.market_rule_id("SMART").expect("no market rule for SMART");
+let rule = client.market_rule(rule_id)?;
+```
+
+Drop the `.parse()` and pass the id directly. The ids are one per entry of `valid_exchanges`, in the same order, and can differ by exchange, so `.first()` is the first valid exchange's rule, not necessarily the one you trade on. `ContractDetails::market_rule_id(exchange)`, new in 6.0, looks it up. The compiler finds every use that treats an id as a string. It does not catch two runtime differences: a non-integer id in a reply is now an `Error::Parse` from `contract_details`, and `ContractDetails` derives `Serialize` / `Deserialize`, so the ids now serialize as numbers and JSON written by 5.x, with string ids, no longer deserializes. The `utoipa` schema is an integer array.
+
+### `last_trade_date_or_contract_month` holds only the date
+
+`contract_details` decoded a future's or option's `last_trade_date_or_contract_month` as TWS sends it, with the last trade time and zone appended (`"20261218 08:30:00 US/Central"`). It now holds the date alone (`"20261218"`), the time goes to `ContractDetails::last_trade_time` (`"08:30:00"`), and the zone is dropped; `ContractDetails::time_zone_id` holds the product's zone. This is what IB's own clients do (`EDecoderUtils.SetLastTradeDate`). Bonds are unchanged.
+
+```rust,ignore
+// 5.x
+let date = details.contract.last_trade_date_or_contract_month.split_whitespace().next().unwrap_or_default();
+
+// 6.0
+let date = &details.contract.last_trade_date_or_contract_month; // Option<Expiry>
+let time = &details.last_trade_time;
+let zone = &details.time_zone_id;
+```
+
+Code that split the field itself can drop that step. The field's type changes too ([`Option<Expiry>` expiry](#contractlast_trade_date_or_contract_month-is-optionexpiry)). For a typed date, `details.contract.last_trade_date` (`Option<time::Date>`) already carries the last trading day of a future or option.
+
+### `Contract::last_trade_date_or_contract_month` is `Option<Expiry>`
+
+The field was a `String` that held `YYYYMMDD` (last trading day) or `YYYYMM` (contract month), and a typo surfaced only as TWS error 200. It is now `Option<Expiry>`:
+
+- `Expiry::Date(ExpirationDate)` and `Expiry::Month(ContractMonth)` for the two forms.
+- `Expiry::Unknown(String)` for any other text TWS sends: a bond's `"20430504 16:00 Europe/London"`, or a shape not seen yet. It is sent back to TWS as received. Parsing never produces it; decoding and deserializing do, so a contract in a position or order stream never fails to decode over this field.
+- `None` where the field was `""`: stocks, an open futures query.
+
+`ExpirationDate`, `ContractMonth` and `Expiry` gain `FromStr` and `TryFrom<&str>`, which check that the text is a real date or month. Their error type is `ValidationError` (`InvalidDate { value, expected }`, with `value` the text); `?` turns it into `Error::Validation`. `Contract::option` takes an `ExpirationDate` instead of `&str`: it returns a `Contract`, not a `Result`, so it had no way to report a bad string.
+
+```rust,ignore
+// 5.x
+let contract = Contract { last_trade_date_or_contract_month: "202612".into(), ..Default::default() };
+let call = Contract::option("AAPL", "20261218", 150.0, OptionRight::Call);
+if details.contract.last_trade_date_or_contract_month.is_empty() { /* none */ }
+println!("{}", details.contract.last_trade_date_or_contract_month);
+
+// 6.0
+let contract = Contract { last_trade_date_or_contract_month: Some(ContractMonth::new(2026, 12)?.into()), ..Default::default() };
+let call = Contract::option("AAPL", ExpirationDate::new(2026, 12, 18)?, 150.0, OptionRight::Call);
+if details.contract.last_trade_date_or_contract_month.is_none() { /* none */ }
+if let Some(expiry) = &details.contract.last_trade_date_or_contract_month {
+    println!("{expiry}"); // Display is the wire text: "20261218"
+}
+match details.contract.last_trade_date_or_contract_month {
+    Some(Expiry::Date(date)) => {}
+    Some(Expiry::Month(month)) => {}
+    Some(Expiry::Unknown(raw)) => {}
+    None => {}
+}
+```
+
+- `ContractBuilder::last_trade_date_or_contract_month("202612")` still takes a string. `build()` now rejects one that is neither form with `Error::Validation(ValidationError::InvalidDate { .. })`, including the zoned `"20261218 08:30:00 US/Central"` form TWS also accepts (send the date alone). `ContractBuilder::expiry(..)` takes a typed value.
+- `""` passed to the string setter still means unset, as in 5.x.
+- `Expiry` is not ordered: a month and a date don't compare. To sort or filter contracts by expiry, use `contract.last_trade_date` (`Option<time::Date>`), or compare `ExpirationDate` / `ContractMonth`, which are `Ord` and `Hash`.
+- A contract sent as a month comes back from TWS as its last trading day: an order on ES `202612` is echoed as `20261218`. Match on the variant you get, not the one you sent.
+- Serialized, the field is the wire string as before (`"20261218"`); an unset field is `null` instead of `""`. Deserializing still reads `""` as `None`, so 5.x JSON loads. Any other text loads as `Expiry::Unknown`, unchecked.
+- `Expiry` is in the prelude. The compiler reports every site that reads or writes the field.
+
+### `ExpirationDate::new` and `ContractMonth::new` return `Result`
+
+Both built any value they were given: `ExpirationDate::new(2026, 13, 40)` was sent to TWS as
+`20261340` and surfaced only as TWS error 200. They now return `Result<Self, ValidationError>`, with
+`ValidationError::InvalidDate` unless the components form a real calendar date (`ExpirationDate`) or
+month 1–12 (`ContractMonth`), with a year of at most 9999 ([`Error::Validation`](#errorvalidation-replaces-errorinvalidargument-for-bad-input-values)). `?` in a function returning
+`Result<_, ibapi::Error>` converts it. `FromStr` and `TryFrom<&str>` already
+checked text this way.
+
+```rust,ignore
+// 5.x
+let date = ExpirationDate::new(2026, 12, 18);
+let es = Contract::futures("ES").expires_in(ContractMonth::new(2026, 12)).build();
+
+// 6.0
+let date = ExpirationDate::new(2026, 12, 18)?;
+let es = Contract::futures("ES").expires_in(ContractMonth::new(2026, 12)?).build();
+```
+
+`OptionBuilder::expires_on(year, month, day)` still chains: `build()`, which already returns
+`Result` ([`OptionBuilder::build()` returns `Result`](#optionbuilderbuild-returns-result)), now also returns `ValidationError::InvalidDate { .. }` for a date that isn't real. The
+compiler finds every `new` call; it does not find an `expires_on` date that used to pass and now
+fails at `build()`. `ExpirationDate::next_friday()`, `third_friday_of_month()`,
+`ContractMonth::front()` and `next_quarter()` are unchanged.
+
+### `ContractDetails` gains the event-contract fields
+
+`ContractDetails` has three new `String` fields, `event_contract_topic`,
+`event_contract_description` and `event_contract_question`, which TWS sends for ForecastEx event
+contracts and leaves out for everything else (empty there). Code that reads fields, or builds a
+`ContractDetails` with `..Default::default()`, is unaffected. Two forms stop compiling:
+
+- A struct literal that names every field: add the three, or end it with
+  `..Default::default()`.
+- A destructuring pattern that names every field: add them, or end it with `..`.
+
+Serialized `ContractDetails` JSON from 5.x still deserializes: the three fields default to
+empty when absent.
+
+### `OptionChain::expirations` is `Vec<Expiry>`
+
+In live checks of stock, index and futures option chains, TWS sent every expiration as a
+`YYYYMMDD` date. The field was `Vec<String>`, so finding the nearest expiration meant parsing or
+comparing text. It is now `Vec<Expiry>`: each date is an `Expiry::Date(ExpirationDate)`, which
+goes straight into `Contract::option`. A `YYYYMM` entry is an `Expiry::Month` and an empty one
+is dropped. Any other text is kept as `Expiry::Unknown`, so a value TWS adds later never ends the
+stream. `Expiry` itself has no order, so `expirations.sort()` no longer compiles: take the dates
+with `Expiry::date`, which order chronologically.
+
+```rust,ignore
+// 5.x
+let mut expirations = chain.expirations.clone();
+expirations.sort();
+let nearest: ExpirationDate = expirations[0].parse()?;
+
+// 6.0
+let nearest = chain
+    .expirations
+    .iter()
+    .filter_map(Expiry::date)
+    .min(); // None if no dates
+let text: Vec<String> = chain.expirations.iter().map(ToString::to_string).collect(); // the 5.x strings
+```
+
+The compiler finds every use as a `String`.
+
+### `ContractDetails::under_security_type` is `Option<SecurityType>`
+
+TWS sends the underlying's security type as one of its codes, for example `STK` for a stock
+option, `FUT` for a futures option and `IND` for a future on an index. It sends nothing when
+the contract has no underlying (a stock or an index). The field was a `String`, empty when TWS
+sent nothing. It is now `Option<SecurityType>`, `None` when TWS sends nothing; a code the crate
+doesn't model is `SecurityType::Other`.
+
+```rust,ignore
+// 5.x
+if details.under_security_type == "FUT" { /* futures option */ }
+
+// 6.0
+if details.under_security_type == Some(SecurityType::Future) { /* futures option */ }
+let code = details.under_security_type.as_ref().map_or("", SecurityType::as_str); // the 5.x text
+```
+
+The compiler finds every use as a `String`. It doesn't catch the serialized form:
+`ContractDetails` derives `Serialize` / `Deserialize`, and an unset field now serializes as
+`null` where it was `""`. A set field is the wire code (`"STK"`, [wire enums](#wire-enums-serialize-in-their-wire-form)) as in 5.x, so 5.x JSON with
+a code still deserializes; one with `""` doesn't.
+
+### `ContractDescription::derivative_security_types` is `Vec<SecurityType>`
+
+`matching_symbols` lists the security types of the derivatives on each contract it finds. TWS
+sends them as codes (`OPT`, `WAR`, `FUT`, `CFD`, ...), and the field was a `Vec<String>` of that
+text. It is now `Vec<SecurityType>`. A code the crate doesn't model is `SecurityType::Other`, and
+an empty entry is dropped.
+
+```rust,ignore
+// 5.x
+if description.derivative_security_types.iter().any(|t| t == "OPT") { /* has options */ }
+println!("{}", description.derivative_security_types.join(", "));
+
+// 6.0
+if description.derivative_security_types.contains(&SecurityType::Option) { /* has options */ }
+let codes: Vec<&str> = description.derivative_security_types.iter().map(SecurityType::as_str).collect();
+println!("{}", codes.join(", ")); // the 5.x text
+```
+
+The compiler finds every use as a `String`. `ContractDescription` doesn't derive `Serialize`,
+so there is no serialized form to migrate.
+
+### `SecurityType` gains `StructuredProduct` and `EventContract`
+
+TWS uses `IOPT` for Dutch warrants and structured products and `EC` for event contracts; both
+appear among the derivative types `matching_symbols` reports ([`derivative_security_types`](#contractdescriptionderivative_security_types-is-vecsecuritytype)). 5.x decoded them as
+`SecurityType::Other("IOPT")` and `Other("EC")`. They are now `SecurityType::StructuredProduct`
+and `SecurityType::EventContract`, and they encode back to the same codes.
+
+The compiler finds an exhaustive `match` on `SecurityType` that lacks the new arms. It doesn't
+catch a comparison or match against `Other("IOPT")` or `Other("EC")`: that code still compiles
+and no longer matches. Serialized, `SecurityType` is the wire code ([wire enums](#wire-enums-serialize-in-their-wire-form)), so a `Contract` with
+one of these types writes `"IOPT"` or `"EC"` and reads back as the new variant.
+
+### `Contract::security_type` is `Option<SecurityType>`; `SecurityType` has no `Default`
+
+An unset security type had two spellings. A `Contract` built without one, by
+`Contract::default()` or by a `ContractBuilder` with no `.security_type(..)`, held
+`SecurityType::Stock`, the enum's `Default`, and sent `STK`. A contract TWS sent without a
+`secType` decoded as `SecurityType::Other("")`. Both are now `None`, as for
+`ContractDetails::under_security_type` ([`under_security_type`](#contractdetailsunder_security_type-is-optionsecuritytype)). `SecurityType` no longer implements `Default`.
+
+```rust,ignore
+// 5.x
+if contract.security_type == SecurityType::Option { /* ... */ }
+let contract = Contract { security_type: SecurityType::Future, ..Default::default() };
+let code = contract.security_type.as_str();
+
+// 6.0
+if contract.security_type == Some(SecurityType::Option) { /* ... */ }
+let contract = Contract { security_type: Some(SecurityType::Future), ..Default::default() };
+let code = contract.security_type.as_ref().map_or("", SecurityType::as_str);
+```
+
+The typed entry points (`Contract::stock`, `Contract::call`, `Contract::futures`, ...) set the
+type as before. The compiler finds every comparison and struct-literal field. It doesn't find
+code that relied on the `Stock` default:
+
+- A `ContractBuilder` chain without `.security_type(..)` that names the contract by symbol or
+  local symbol now fails at `build()` with `Error::InvalidArgument`, since TWS would reject it
+  with error 321 ("Please enter a valid security type"). Set the type, or use `Contract::stock`.
+  A chain identified by `contract_id`, or by `security_id_type` plus `security_id`, still builds
+  without a type and sends none: TWS resolves those contracts from the id (live, server 226).
+- A struct literal that leaves `security_type` to `..Default::default()` now sends no `secType`.
+  For a lookup by symbol, TWS answers with error 321 where 5.x found the stock.
+
+`ContractBuilder::build` also accepts a contract identified only by `security_id_type` plus
+`security_id`, which 5.x rejected for lacking a symbol.
+
+`SecurityType::default()` and `unwrap_or_default()` on an `Option<SecurityType>` no longer
+compile. Write `SecurityType::Stock` where that was the intent.
+
+`Contract` derives `Serialize` / `Deserialize`. An unset field serializes as `null`. A set field
+is the wire code (`"STK"`, [wire enums](#wire-enums-serialize-in-their-wire-form)) as in 5.x, so 5.x JSON with a code still deserializes; one with
+`""` doesn't.
+
+### `Contract::index` returns an `IndexBuilder` that requires the exchange; `index` and `option` take `impl Into<Symbol>`
+
+`Contract::index(symbol)` returned a finished `Contract` with an exchange and currency picked
+from the symbol: CBOE/USD for SPX, NDX, DJI and RUT, EUREX/EUR for DAX, LSE/GBP for FTSE, and
+SMART/USD for any other symbol. Probed, only SPX and DAX resolved with those values; NDX, DJI,
+RUT, FTSE and VIX drew error 200 ("No security definition has been found for the request")
+([wire facts](wire-facts/contracts.md#index-exchanges-that-resolve)).
+
+It now returns `IndexBuilder`, with no exchange table. `on_exchange(..)` is required before
+`build()`, and `build()` returns `Contract`. `in_currency(..)` is optional and the currency is
+unset by default. Probed with six indices on their exchanges, an unset currency gave the same
+results as the index's own currency for `contract_details`, `historical_data`, `head_timestamp`,
+`historical_ticks` and delayed `market_data`, and a different currency (SPX with EUR, DAX with
+USD) drew 200 on each of them. `realtime_bars` and live market data are not settled: the paper
+account had no permission for them, and both forms drew the same permission errors.
+
+| 5.x | 6.0 |
+|---|---|
+| `Contract::index(symbol: &str) -> Contract` | `Contract::index(symbol: impl Into<Symbol>) -> IndexBuilder` |
+| `Contract::option(symbol: &str, ..) -> Contract` | `Contract::option(symbol: impl Into<Symbol>, ..) -> Contract` |
+
+```rust,ignore
+// 5.x
+let spx = Contract::index("SPX");  // CBOE, USD
+let vix = Contract::index("VIX");  // SMART, USD: error 200 at TWS
+
+// 6.0
+let spx = Contract::index("SPX").on_exchange("CBOE").build();  // currency unset
+let vix = Contract::index("VIX").on_exchange("CBOE").build();
+let dax = Contract::index("DAX").on_exchange("EUREX").in_currency("EUR").build();
+let spx = Contract::index("SPX").build();  // doesn't compile: no exchange
+```
+
+The compiler catches a call that uses the result as a `Contract` (E0308 or E0609) and a
+`build()` without `on_exchange` (E0599). It does not catch:
+
+- An exchange copied from the 5.x table. `on_exchange("CBOE")` for NDX, DJI or RUT still draws
+  200; NDX is on NASDAQ and RUT on RUSSELL. DJI and FTSE resolve under other symbols: the Dow
+  as INDU on CME (or DJX on CBOE), the FTSE 100 as Z on ICEEU (wire facts above).
+- The currency. A built index has `currency` `""`, not `"USD"` / `"EUR"` / `"GBP"`; code that
+  reads `contract.currency` from it sees the empty string. Call `in_currency(..)` to set it, or
+  read the currency from `contract_details`.
+- The requests. Without `in_currency(..)`, a request for the index goes out with no currency
+  where 5.x sent one. For the requests probed the results matched (above). For `realtime_bars`
+  and live market data that is not settled; `in_currency(..)` with the index's own currency
+  sends what 5.x sent for SPX and DAX.
+
+`Contract::option` with a `&str`, `String` or `&String` symbol compiles unchanged; it now also
+takes a `Symbol`.
+
+### `contracts::MAX_BUFFER_LIMIT` is removed
+
+Deprecated since 5.1.0. Use `subscriptions::MAX_BUFFER_LIMIT`, the same value, which applies to
+every builder with `buffer_limit`:
+
+```rust,ignore
+// 5.x
+use ibapi::contracts::MAX_BUFFER_LIMIT;
+
+// 6.0
+use ibapi::subscriptions::MAX_BUFFER_LIMIT;
+```
+
+### `ContractDetails` and `TickRequestParameters` gain the precision fields
+
+`ContractDetails` has three new `Option<f64>` fields, IBKR's `minAlgoSize`, `lastPricePrecision`
+and `lastSizePrecision`, and `TickRequestParameters` the last two. TWS sent them, and the client
+dropped them. As with [event-contract fields](#contractdetails-gains-the-event-contract-fields), code that reads fields, or builds either type with
+`..Default::default()`, is unaffected. Two forms stop compiling:
+
+- A struct literal that names every field: add the three, or end it with
+  `..Default::default()`.
+- A destructuring pattern that names every field: add them, or end it with `..`.
+
+Serialized `ContractDetails` JSON from 5.x still deserializes: the three fields default to
+`None` when absent. `TickRequestParameters` had no serde derive in 5.x, so it has no 5.x JSON
+to migrate.
+
+### `cancel_contract_details` and `contracts::Leg` are removed
+
+`Client::cancel_contract_details(request_id)` (sync and async) was the only cancel on `Client`
+that took a request id. Dropping a `contract_details_stream` subscription before its end sends
+the same cancel (server 215 and later; below that, TWS has no cancel for it and nothing is
+sent), and `cancel_and_drain` sends it and waits for TWS to finish.
+`ContractDetailsBuilder::request_id()` stays, like `OptionChainBuilder::request_id()`, for
+logging or matching the id before the request is sent.
+
+```rust,ignore
+// 5.x
+let request = client.contract_details_stream(&contract);
+let request_id = request.request_id();
+let subscription = request.subscribe()?;
+// ...
+client.cancel_contract_details(request_id)?;
+
+// 6.0
+let subscription = client.contract_details_stream(&contract).subscribe()?;
+// ...
+drop(subscription); // or subscription.cancel_and_drain(..) to wait for TWS
+```
+
+`contracts::Leg`, `SpreadBuilder`'s internal leg record, is crate-private. It had no public
+fields or constructor, so only code that named the type is affected; build legs with
+`SpreadBuilder::add_leg`.
+
+### `ContractDetails` and `OptionComputation` field renames
+
+| 5.x | 6.0 |
+|---|---|
+| `ContractDetails::putable` | `ContractDetails::puttable` |
+| `ContractDetails::under_contract_id` | `ContractDetails::underlying_contract_id` |
+| `OptionComputation::field` | `OptionComputation::tick_type` |
+
+`puttable` is the protobuf field's spelling ([Bool fields keep the protobuf `is_` prefix](#bool-fields-keep-the-protobuf-is_-prefix)). `underlying_contract_id` matches
+`OptionChain::underlying_contract_id`, which holds the same id, and `tick_type` matches every
+other market-data field holding a `TickType`. Types and values are unchanged.
+
+```rust,ignore
+// 5.x
+if details.putable { /* ... */ }
+let underlying = details.under_contract_id;
+match computation.field { TickType::ModelOption => { /* ... */ } _ => {} }
+
+// 6.0
+if details.puttable { /* ... */ }
+let underlying = details.underlying_contract_id;
+match computation.tick_type { TickType::ModelOption => { /* ... */ } _ => {} }
+```
+
+The compiler finds every use. It does not catch the serialized form: `ContractDetails` derives
+`Serialize` / `Deserialize`, so its JSON keys are now `puttable` and `underlying_contract_id`,
+and JSON written by 5.x no longer deserializes. `OptionComputation` has no serde derive. Both
+types' `utoipa` schemas rename the properties (`OptionComputation`'s `field` is `tick_type`).
+
+### `ContractDetails::contract_month` and `real_expiration_date` are `Option<Expiry>`
+
+Both were `String`, empty for a stock. They are `Option<Expiry>`, the type of
+`Contract::last_trade_date_or_contract_month`: `contract_month` holds `Expiry::Month` (`YYYYMM`)
+and `real_expiration_date` `Expiry::Date` (`YYYYMMDD`) on every derivative row checked live, and
+both are `None` for a stock (`docs/wire-facts/contracts.md#contract-details-date-fields`). Text in
+another form decodes as `Expiry::Unknown` rather than failing the response.
+
+```rust,ignore
+// 5.x
+let month = details.contract_month.clone();                   // "202701"
+let expires: Date = Date::parse(&details.real_expiration_date, format)?;
+
+// 6.0
+let month = details.contract_month.as_ref().and_then(Expiry::month);        // Option<ContractMonth>
+let expires = details.real_expiration_date.as_ref().and_then(Expiry::date); // Option<ExpirationDate>
+let text = details.contract_month.as_ref().map(ToString::to_string).unwrap_or_default(); // the 5.x text
+```
+
+`contract_month` is not always the expiry's month: CL `CLF7` has `contract_month` `202701` and
+`real_expiration_date` `20261221`. The compiler finds every use. `ContractDetails` JSON keeps the
+wire text, and 5.x JSON with `""` loads as `None`. An unset field now serializes as `null`
+where it was `""`.
+
+### `Contract::strike` is `Option<f64>`
+
+The field was an `f64` with `0.0` for "no strike": the client left a `0.0` out of a request, and
+read a contract TWS sent without a strike as `0.0`. It is now `Option<f64>`, `None` when unset
+(a stock, a query for every strike), like `right` and `last_trade_date_or_contract_month`. TWS
+sends `0.0` on a contract with no strike
+([wire facts](wire-facts/contracts.md#strike-on-non-option-contracts)), so a `0.0` from TWS
+decodes to `None`, as a missing strike does.
+
+```rust,ignore
+// 5.x
+let call = Contract { strike: 150.0, ..contract };
+let every_strike = Contract { strike: 0.0, ..contract };
+if details.contract.strike == 0.0 { /* no strike */ }
+println!("{}", details.contract.strike);
+
+// 6.0
+let call = Contract { strike: Some(150.0), ..contract };
+let every_strike = Contract { strike: None, ..contract };
+if details.contract.strike.is_none() { /* no strike */ }
+if let Some(strike) = details.contract.strike {
+    println!("{strike}");
+}
+```
+
+`Contract::option(..)`, `Contract::call(..).strike(..)`, `Contract::put(..).strike(..)` and
+`ContractBuilder::strike(..)` still take an `f64`, and a `0.0` there still means unset:
+`Contract::option` and `ContractBuilder::build()` store it as `None`, and the request sends no
+strike. The query for every strike of an expiry is unchanged:
+
+```rust,ignore
+// 5.x and 6.0
+let calls = client.contract_details(&Contract::option("SPY", expiration, 0.0, OptionRight::Call))?;
+```
+
+A struct literal or assignment with `strike: Some(0.0)` is sent the same way, as no strike: an
+explicit strike of `0.0` matches no contract
+([wire facts](wire-facts/contracts.md#an-explicit-strike-00-matches-no-contract)).
+
+The compiler finds every read or write of the field as an `f64`; the wire is unchanged. A
+serialized `Contract` writes `null` for an unset strike where it wrote `0.0`. Deserializing
+reads `0.0`, `null` and a missing key as `None`, so 5.x JSON loads. The `utoipa` schema is a
+nullable number.
+
+## Orders and executions
+
+### `CommissionReport` is now `CommissionAndFeesReport`
+
+IBKR renamed commissions to "commissions and fees" (C# `CommissionAndFeesReport`, proto
+`CommissionAndFeesReport`), so the public names follow. The data and the wire are unchanged.
+The renames also cover the what-if commission fields on `OrderState` and the message-type
+variant.
+
+| 5.x | 6.0 |
+|---|---|
+| `orders::CommissionReport` | `orders::CommissionAndFeesReport` |
+| `CommissionReport::commission` | `CommissionAndFeesReport::commission_and_fees` |
+| `PlaceOrder::CommissionReport(..)` | `PlaceOrder::CommissionAndFeesReport(..)` |
+| `OrderUpdate::CommissionReport(..)` | `OrderUpdate::CommissionAndFeesReport(..)` |
+| `Executions::CommissionReport(..)` | `Executions::CommissionAndFeesReport(..)` |
+| `IncomingMessages::CommissionsReport` | `IncomingMessages::CommissionsAndFeesReport` |
+| `OrderState::commission` | `OrderState::commission_and_fees` |
+| `OrderState::minimum_commission` | `OrderState::min_commission_and_fees` |
+| `OrderState::maximum_commission` | `OrderState::max_commission_and_fees` |
+| `OrderState::commission_currency` | `OrderState::commission_and_fees_currency` |
+
+```rust,ignore
+// 5.x
+Ok(OrderUpdate::CommissionReport(report)) => println!("{}", report.commission),
+let cost = order_state.commission;
+
+// 6.0
+Ok(OrderUpdate::CommissionAndFeesReport(report)) => println!("{}", report.commission_and_fees),
+let cost = order_state.commission_and_fees;
+```
+
+There's no deprecated `CommissionReport` alias. A type alias would keep only `use` lines
+compiling, while every match arm and field read changes anyway. Pairing a report with its
+execution by `execution_id` is unchanged.
+
+### Condition builders require a comparison before `build()`
+
+`PriceConditionBuilder`, `TimeConditionBuilder`, `MarginConditionBuilder`, `VolumeConditionBuilder` and `PercentChangeConditionBuilder` panicked in `build()` when neither `greater_than()` nor `less_than()` had been called. They are now typestate builders: `build()`, and the `From<..> for OrderCondition` conversion that `OrderBuilder::condition`, `and_condition` and `or_condition` use, exist only after a comparison. A missing comparison is a compile error rather than a panic.
+
+Code that sets a comparison before building compiles unchanged, through the builders and through the helpers in `orders::builder` (`price()`, `time()`, `margin()`, `volume()`, `percent_change()`):
+
+```rust,ignore
+let condition = price(265598, "SMART").greater_than(150.0).build(); // 5.x and 6.0
+let condition = price(265598, "SMART").build();                     // 5.x: panicked; 6.0: does not compile
+```
+
+Each builder now takes a type parameter for its threshold, `Missing` until a comparison sets it ([`Missing` moves to `ibapi::builder`](#missing-moves-to-ibapibuilder)): `PriceConditionBuilder<f64>`, `TimeConditionBuilder<String>`, `MarginConditionBuilder<i32>`, `VolumeConditionBuilder<i32>`, `PercentChangeConditionBuilder<f64>`. Code that names a builder's type after the comparison writes it with the parameter; the bare name means the state before one.
+
+`greater_than()` and `less_than()` can be called once per builder. A second call, which used to replace the first, no longer compiles.
+
+### `Order::fa_profile`, `basis_points` and `basis_points_type` are removed
+
+All three are text-protocol fields: `faProfile` went out in the text `placeOrder` until IB desupported FA profiles at server 177, and `basisPoints` / `basisPointsType` came back in the text `openOrder` for EFP orders ("download only" in IB's client). IB's protobuf `Order` message, the only shape the crate has spoken since 3.0, has no field for any of them, so nothing has sent or read them since. They are removed. Deleting an assignment changes nothing TWS sees. For a Financial Advisor allocation, use `fa_group` and `fa_method`, which are transmitted.
+
+```rust,ignore
+// 5.x
+let order = Order {
+    fa_group: "Group1".to_owned(),
+    fa_profile: "Profile1".to_owned(),    // no longer sent
+    ..Order::default()
+};
+
+// 6.0
+let order = Order {
+    fa_group: "Group1".to_owned(),
+    ..Order::default()
+};
+```
+
+The compiler finds every use of the three fields. It does not catch the serialized form: a serialized `Order` no longer has the `fa_profile`, `basis_points` and `basis_points_type` keys. `Order` does not use `deny_unknown_fields`, so an `Order` serialized by 5.x still deserializes and the three keys are ignored.
+
+### `Order::use_price_mgmt_algo` and `route_marketable_to_bbo` are `Option<bool>`
+
+Both fields were `bool`. The order sent `true` as `1` and `false` as nothing, which leaves the TWS default in place, so a caller could not turn either feature off; an open order TWS reported with `0` (explicitly off) read as `false`, the same as unset. They are now `Option<bool>`: `None` sends nothing, `Some(false)` sends `0`, `Some(true)` sends `1`. An open order decodes absent / `0` / `1` the same way; TWS (server 226) sends both fields on every open order, so a read is `Some(false)` or `Some(true)`, and an order placed with `None` reads back `Some(false)` when the default is off.
+
+```rust,ignore
+// 5.x
+order.use_price_mgmt_algo = true;
+order.route_marketable_to_bbo = false; // could only mean "leave the TWS default"
+
+// 6.0
+order.use_price_mgmt_algo = Some(true);
+order.route_marketable_to_bbo = None; // leave the TWS default
+order.route_marketable_to_bbo = Some(false); // turn it off
+```
+
+Replace `true` with `Some(true)` and `false` with `None`, and use `Some(false)` where the feature must be off. The compiler finds every use of the two fields as `bool`.
+
+The compiler does not catch two things. `route_marketable_to_bbo: Some(false)` is sent, so it needs server version 217 (`ADDITIONAL_ORDER_PARAMS_2`), as `Some(true)` always did; against an older server the order now fails with `Error::ServerVersion` where `false` used to pass. `Order` derives `Serialize` / `Deserialize`, and an unset field now serializes as `null`; JSON written by 5.x, which has `true` or `false`, still deserializes, as `Some(true)` or `Some(false)`, so a stored `false` that meant "leave the default" now sends `0`.
+
+### `exercise_options` yields `PlaceOrder`; `ExerciseOptions` is removed
+
+TWS reports an exercise as an order on the option, so an `exercise_options` subscription now yields `PlaceOrder`, the item type of `place_order`, and `ExerciseOptions` is gone. The subscription also yields the exercise's two executions (on the underlying and on the option) as `PlaceOrder::ExecutionData`, each with `Execution::option_exercise_type` set; they were dropped before. TWS sends no commission report for them.
+
+```rust,ignore
+// 5.x
+match item {
+    SubscriptionItem::Data(ExerciseOptions::OpenOrder(order)) => {}
+    SubscriptionItem::Data(ExerciseOptions::OrderStatus(status)) => {}
+    SubscriptionItem::Notice(notice) => {}
+}
+
+// 6.0
+match item {
+    SubscriptionItem::Data(PlaceOrder::OpenOrder(order)) => {}
+    SubscriptionItem::Data(PlaceOrder::OrderStatus(status)) => {}
+    SubscriptionItem::Data(PlaceOrder::ExecutionData(data)) => {
+        // data.execution.option_exercise_type is Exercise, Lapse, ...
+    }
+    SubscriptionItem::Data(PlaceOrder::CommissionAndFeesReport(_)) => {}
+    SubscriptionItem::Notice(notice) => {}
+}
+```
+
+Rename `ExerciseOptions` to `PlaceOrder` and add the two arms; the compiler reports each site. `ExerciseOptions` derived `PartialEq` and serde; `PlaceOrder` does not, so code that compared or serialized the items compares or serializes the fields it needs instead. The subscription does not end on its own: stop reading after the execution on the option (the `ExecutionData` whose `contract.security_type` is the option's). An open order and a `Filled` status follow it and repeat the fill; the earlier `Filled` status is no end marker, since its `filled` counts the underlying's shares (100 for one contract).
+
+### `cancel_order` takes only the order id
+
+`Client::cancel_order(order_id, manual_order_cancel_time)` (async and blocking) took the manual cancel time as a `&str`. It now takes only the order id and sends an immediate cancel with default `OrderCancel` fields (no manual cancel time, operator ID or manual order indicator), as `cancel_order(id, "")` did. `cancel_order_with(order_id, &OrderCancel)`, new in 6.0, carries the time in `OrderCancel::manual_order_cancel_time`, beside the operator ID and manual order indicator. `global_cancel()` and `global_cancel_with(&OrderCancel)` are unchanged.
+
+```rust,ignore
+// 5.x
+client.cancel_order(order_id, "")?;
+client.cancel_order(order_id, "20260101-15:30:00")?;
+
+// 6.0
+use ibapi::orders::OrderCancel;
+use time::macros::datetime;
+
+client.cancel_order(order_id)?;
+client.cancel_order_with(
+    order_id,
+    &OrderCancel {
+        manual_order_cancel_time: Some(datetime!(2026-01-01 15:30 UTC)),
+        ..OrderCancel::default()
+    },
+)?;
+```
+
+The compiler flags every call. `cancel_order(id)` sends the same request as 5.x's `cancel_order(id, "")`; nothing changes on the wire.
+
+### `Order`'s order-type fields are `Option<OrderType>`, not `String`
+
+| Field | 5.x | 6.0 |
+|---|---|---|
+| `Order::order_type` | `String` (`"LMT"`, `""` unset) | `Option<OrderType>` (`None` unset) |
+| `Order::adjusted_order_type` | `String` (`"TRAIL"`, `""` unset) | `Option<OrderType>` |
+| `Order::delta_neutral_order_type` | `String` (`"LMT"`, `""` unset) | `Option<OrderType>` |
+
+`Order::order_type` held the TWS order-type code as a `String` while `OrderBuilder::order_type` took the builder's `OrderType` enum, so an order read back from `open_orders()` could only be compared to what was built by its code string; `adjusted_order_type` and `delta_neutral_order_type` held codes from the same set. All three are now `Option<orders::OrderType>` (also at `orders::builder::OrderType`), the enum the builder takes. `Display` and `as_str()` give the code, `s.parse::<OrderType>()` reads one, and a code this version does not list decodes as `OrderType::Unknown(raw)` and is sent back unchanged, so an order read from TWS round-trips. `None` is unset: `Order::default()` holds it, it is sent as no value, as the empty string was, and an absent or empty wire value decodes to it. TWS reports an unset `adjusted_order_type` or `delta_neutral_order_type` as the string `"None"` (see `docs/wire-facts/orders.md`); that decodes to `None` as well, so neither field is ever `Some(Unknown("None"))` on an order read from TWS. `attach_adjustable_stop` writes `Some(OrderType::Stop)`, `Some(OrderType::StopLimit)` or `Some(OrderType::TrailingStop)` where it wrote `"STP"`, `"STP LMT"` or `"TRAIL"`.
+
+Five variants that shared a code with another are removed: `ComboLimit` and `ComboMarket` sent `LMT` / `MKT`, the same as `Limit` / `Market`; `MarketOnOpen`, `LimitOnOpen` and `AtAuction` sent `MKT`, `LMT` and `MTL` and set `TimeInForce::OnOpen` or `Auction`. `.order_type(..)` no longer sets a time in force; `market_on_open()`, `limit_on_open(price)` and `at_auction(price)` set the type and the time in force, as before.
+
+```rust,ignore
+let open_order: OrderData = /* from open_orders() */;
+let stop: Order = /* from attach_adjustable_stop(..) */;
+
+// 5.x
+let order = Order { order_type: "LMT".to_string(), ..Default::default() };
+let is_limit = open_order.order.order_type == "LMT";
+let code: &str = open_order.order.order_type.as_str();
+let adjusts_to_trail = stop.adjusted_order_type == "TRAIL";
+let on_open = Order::builder().buy(100).limit(50.0).order_type(OrderType::LimitOnOpen).build()?;
+
+// 6.0
+let order = Order { order_type: Some(OrderType::Limit), ..Default::default() };     // Some(..) in literals
+let is_limit = open_order.order.order_type == Some(OrderType::Limit);               // compare to Some(..)
+let code: &str = open_order.order.order_type.as_ref().map_or("", OrderType::as_str); // as_str() is on OrderType, not Option
+let adjusts_to_trail = stop.adjusted_order_type == Some(OrderType::TrailingStop);
+let on_open = Order::builder().buy(100).limit_on_open(50.0).build()?;             // LimitOnOpen is removed
+```
+
+Wrap the variant in `Some(..)` in struct literals and comparisons (`OrderType::as_str` lists the codes), replace `ComboLimit` / `ComboMarket` with `Limit` / `Market`, and `.order_type(MarketOnOpen | LimitOnOpen | AtAuction)` with `market_on_open()`, `limit_on_open(..)` or `at_auction(..)`. A code the enum does not list is sent as `Some(OrderType::Unknown("SNAP MID".into()))` or `"SNAP MID".parse::<OrderType>()?`; `.order_type(OrderType::Unknown(..))` sends every price set earlier in the chain, unchecked, since the builder can't know which the code takes. The compiler finds every struct literal, assignment and comparison that uses a `String` or `&str` or a bare `OrderType`, every `.as_str()` or `.is_empty()` on the three fields, every use of the five removed variants, and every exhaustive `match` on `OrderType`, which needs an `Unknown(_)` arm. It does not catch the serialized forms. `Order` derives `Serialize` / `Deserialize`: an unset field now serializes as `null` where it was `""` (or `"None"` for an adjusted or delta-neutral type read from TWS); JSON written by 5.x still deserializes, with `""` and `"None"` read as `None`. `OrderType` on its own was the variant name (`"Limit"`) and is now the code (`"LMT"`), so `OrderType` JSON written by 5.x deserializes as `Unknown("Limit")` rather than failing, and the `utoipa` schema becomes a plain string where it listed the variant names; the three `Order` fields are nullable strings. An order type TWS reports that this version does not list no longer reads as a string to compare against; match `Some(OrderType::Unknown(code))` instead. `Order::is_delta_neutral()` is `delta_neutral_order_type.is_some()`; TWS reports an order without a hedge with the string `"None"` in that field, which 5.x kept, so it returned `true` for every order read from TWS and now returns `false`. One builder change is also runtime only: `MarketToLimit` now sends a limit price when one is set, so `.limit(p).order_type(OrderType::MarketToLimit)` sends `p` as the limit where 5.x dropped it (TWS accepts it on a day or GTC order and drops it there, echoing 0); `market_to_limit()` clears an earlier limit price and `at_auction(p)` sends `p` whatever time in force follows, both as in 5.x.
+
+### `AccuDistrBuilder::route_order_type` takes an `OrderType`
+
+The child-order type of an AccuDistr algo was a free-form string; it is now the `OrderType` that `Order::order_type` holds.
+
+```rust
+// 5.x
+accu_distr().route_order_type("LMT")
+
+// 6.0
+use ibapi::orders::OrderType;
+accu_distr().route_order_type(OrderType::Limit)
+```
+
+The wire value is unchanged (`OrderType::as_str` lists the codes). A code the enum does not list is `OrderType::Unknown("CODE".into())`. The compiler finds every call.
+
+### `ExecutionFilter::specific_dates` is `Vec<time::Date>`
+
+`specific_dates` was a `Vec<String>` of `yyyymmdd` text. An entry that did not parse as an
+integer, such as `"2026-01-30"` or `"20260130 "`, was dropped without an error, so the filter
+asked for fewer dates than the caller gave, and with none left the request had no date filter
+(for an otherwise default filter, today only).
+The field now holds `time::Date`s, so a malformed date can't be written.
+
+```rust,ignore
+// 5.x
+let filter = ExecutionFilter { specific_dates: vec!["20260130".to_string()], ..Default::default() };
+
+// 6.0
+use time::macros::date;
+let filter = ExecutionFilter { specific_dates: vec![date!(2026 - 01 - 30)], ..Default::default() };
+```
+
+The compiler finds every site that builds the list. A date read from text parses with
+`time::Date::parse(text, time::macros::format_description!("[year][month][day]"))`. TWS reads
+each date as the execution's day in UTC or in the operator's time zone (live tests did not
+distinguish between the two), not in the instrument's; this is unchanged. IB's `ExecutionFilter.proto` asks for dates
+within the past week; whether TWS returns executions for an older date is not known
+([wire facts](wire-facts/orders.md#executions-last_n_days-and-specific_dates)).
+
+### `Order::adjustable_trailing_unit` is an `AdjustableTrailingUnit`
+
+`adjustable_trailing_unit` was an `i32` whose rustdoc, following IB's `Order` reference, gave
+`0` for an amount and `1` for a percentage. TWS rejects `1` with error 201 and takes `100` for
+a percentage ([wire facts](wire-facts/orders.md#adjustable_trailing_unit)). The field is now an
+`orders::AdjustableTrailingUnit`: `Amount` (`0`, the default) or `Percent` (`100`), with `Unknown(i32)`
+for a code this version does not model.
+
+```rust,ignore
+// 5.x
+order.adjustable_trailing_unit = 100;
+
+// 6.0
+order.adjustable_trailing_unit = AdjustableTrailingUnit::Percent;
+```
+
+`attach_adjustable_stop` sets the field from its `TrailBy` as before. `i32::from(unit)` gives the
+code. The compiler finds every assignment and comparison that uses an integer. Serialized, the
+field is the wire code ([wire enums](#wire-enums-serialize-in-their-wire-form)), the number 5.x wrote, so `Order` JSON written by 5.x still
+deserializes it.
+
+### `ExecutionFilter::time` is `Option<time::OffsetDateTime>`
+
+`time` was a `String` passed to TWS as written. TWS rejected every zone suffix tried except
+`UTC` and `Europe/London`, including the instrument's own zone (the form IB's error text gives
+as its example), with error 10314 and no fills. The zone-less form drew a deprecation
+warning (2174). The field now holds an instant, and the client sends it in UTC as
+`yyyymmdd hh:mm:ss UTC`, dropping sub-seconds. `None` sends no time filter, as an empty
+string did.
+
+```rust,ignore
+// 5.x
+let filter = ExecutionFilter { time: "20261115-15:52:00".to_string(), ..Default::default() };
+
+// 6.0
+use time::macros::datetime;
+let filter = ExecutionFilter { time: Some(datetime!(2026-11-15 15:52 UTC)), ..Default::default() };
+```
+
+The compiler finds every site that sets the field. A dashed `yyyymmdd-hh:mm:ss` string was
+UTC, so it parses with
+`time::PrimitiveDateTime::parse(text, time::macros::format_description!("[year][month][day]-[hour]:[minute]:[second]"))?.assume_utc()`.
+As before, `time` filters within the days the filter covers and never extends them
+([wire facts](wire-facts/orders.md#executiontime-rendering)).
+
+### `completed_orders`, `auto_open_orders` and `news_bulletins` take an enum, not a `bool`
+
+The last three `bool` flags on `Client` methods are two-variant enums, as `LedgerOnly` ([`account_updates_multi` takes a `LedgerOnly`](#account_updates_multi-takes-a-ledgeronly)),
+`SmartDepth` and `IgnoreSize` already are, so the call site says what the flag selects:
+
+| Method (sync and async) | 5.x | 6.0 |
+|---|---|---|
+| `completed_orders` | `api_only: bool` | `api_only: orders::ApiOnly` |
+| `auto_open_orders` | `auto_bind: bool` | `auto_bind: orders::AutoBind` |
+| `news_bulletins` | `all_messages: bool` | `all_messages: news::AllMessages` |
+
+`Yes` is the old `true` and `No` the old `false`. None of the three has a `Default`. `ApiOnly`
+and `AutoBind` are in the prelude; `AllMessages` is imported from `ibapi::news`.
+
+```rust,ignore
+use ibapi::news::AllMessages;
+use ibapi::orders::{ApiOnly, AutoBind};
+
+// client: ibapi::client::blocking::Client (the async calls add `.await`)
+
+// 5.x
+let completed = client.completed_orders(true)?;
+let orders = client.auto_open_orders(false)?;
+let bulletins = client.news_bulletins(true)?;
+
+// 6.0
+let completed = client.completed_orders(ApiOnly::Yes)?;   // only orders placed through the API
+let orders = client.auto_open_orders(AutoBind::No)?;      // new TWS orders are not bound to this client
+let bulletins = client.news_bulletins(AllMessages::Yes)?; // all the existing bulletins for the current day
+```
+
+The compiler reports every call. Nothing changes on the wire or at runtime.
+
+### `ComboLeg::short_sale_slot` and `Order::delta_neutral_short_sale_slot` are `ShortSaleSlot`
+
+Both were `i32` codes (`1` clearing broker, `2` third party) beside `Order::short_sale_slot`,
+which is an `orders::ShortSaleSlot`. All three now hold the enum. A code the crate doesn't
+model is `ShortSaleSlot::Unknown { slot, designated_location }` ([`ShortSaleSlot::ThirdParty`](#shortsaleslotthirdparty-carries-the-designated-location)) and is sent back unchanged. `ShortSaleSlot::None`
+(code `0`) is still sent as no value; neither field is an `Option`.
+
+```rust,ignore
+use ibapi::orders::ShortSaleSlot;
+
+// leg: ibapi::contracts::ComboLeg, order: ibapi::orders::Order
+
+// 5.x
+leg.short_sale_slot = 2;
+leg.designated_location = "XYZ".into();
+if leg.short_sale_slot == 0 { /* no slot given */ }
+
+// 6.0
+leg.short_sale_slot = ShortSaleSlot::ThirdParty { designated_location: "XYZ".into() };
+if leg.short_sale_slot == ShortSaleSlot::None { /* no slot given */ }
+```
+
+The hedge's slot moved again, into `DeltaNeutralHedge::short_sale` ([`Order::delta_neutral`](#delta-neutral-hedge-fields-move-into-orderdelta_neutral)), and the designated
+location moved into `ShortSaleSlot::ThirdParty` ([`ShortSaleSlot::ThirdParty`](#shortsaleslotthirdparty-carries-the-designated-location)), which also gives the serialized form. The
+compiler finds every assignment and comparison; `ComboLeg { .., ..Default::default() }`
+literals compile unchanged.
+
+### Order builders require a side, an order type and bracket legs at compile time
 
 `OrderBuilder`, `BracketOrderBuilder` and `ExerciseOptionsBuilder` returned
 `ValidationError::MissingRequiredField` at runtime for a missing side, order type, bracket leg or
@@ -1585,7 +1920,1225 @@ only `build()`'s error type changes, and the compiler finds that.
 Code that names a builder's type writes the state: `OrderBuilder<Detached, Action, OrderType>` for
 a builder ready to `build()`; the bare name `OrderBuilder<T>` means one with neither set.
 
-### 52. `historical_data` and `Contract::spread` reject a missing or conflicting setting at compile time
+### `submit_oca_orders` takes the group; OCA and bracket submits check every order first and return `Error::OrdersPartiallySent` if a send fails partway
+
+`submit_oca_orders` (sync and async) takes the group name and OCA type and sets them on every
+order:
+
+| 5.x | 6.0 |
+|---|---|
+| `submit_oca_orders(orders)` | `submit_oca_orders(group: impl Into<String>, oca_type: OcaType, orders)` |
+
+In 5.x the method only numbered the orders. One built without `.oca_group(..)` went out as an
+independent order, with no error. Now a group already on an order is overwritten, and an empty
+group or `OcaType::None` is `Error::Validation`, returned before any order id is allocated.
+`OcaType::None` is left off the wire, and TWS echoes an order sent with no type as
+`ReduceWithoutBlock` (`ocaType` 3), so pass the type you want.
+
+```rust,ignore
+// 5.x
+let order1 = client.order(&aapl).buy(100).limit(50.0).oca_group("MyOCA", OcaType::CancelWithBlock).build()?;
+let order2 = client.order(&msft).buy(100).limit(45.0).oca_group("MyOCA", OcaType::CancelWithBlock).build()?;
+let ids = client.submit_oca_orders(vec![(aapl, order1), (msft, order2)])?;
+
+// 6.0
+let order1 = client.order(&aapl).buy(100).limit(50.0).build()?;
+let order2 = client.order(&msft).buy(100).limit(45.0).build()?;
+let ids = client.submit_oca_orders("MyOCA", OcaType::CancelWithBlock, vec![(aapl, order1), (msft, order2)])?;
+```
+
+`submit_oca_orders` and `BracketOrderBuilder::submit_all` now check and encode every order
+before sending the first. In 5.x they sent one order at a time, so if a later order failed its
+checks (an id at or above 1,500,000,000, an `ext_operator` TWS would reject), the earlier
+orders were already live and the error didn't say so. For a bracket, that left the parent and
+take-profit held at TWS. Those errors now send nothing and keep their types; `submit_all`'s
+signature is unchanged.
+
+Only a transport error can still stop partway. Both methods then return the new
+`Error::OrdersPartiallySent { sent, not_sent, source }` instead of the bare transport error:
+`sent` lists the orders that may be at TWS (the last one's write failed), `not_sent` the ones
+never written, and `source` the transport error. A send refused while the client reconnects
+wrote nothing ([`Error::Reconnecting`](#a-request-refused-while-the-client-reconnects-is-errorreconnecting)): its order is in `not_sent`, and when it is the first, the method returns
+`Error::Reconnecting` itself. A `match` on `Error::ConnectionReset` or
+`Error::Io` from these two methods must match the new variant instead;
+`Error::is_connection_lost()` answers for `source`, so a check through it keeps working.
+
+```rust,ignore
+// 5.x
+match result {
+    Err(Error::ConnectionReset) => reconnect_and_check_open_orders(),
+    // ...
+}
+
+// 6.0
+match result {
+    Err(Error::OrdersPartiallySent { sent, .. }) => {
+        client.wait_connected()?;
+        for id in sent {
+            // TWS answers 10147 for one that never arrived; harmless.
+            let _cancellation = client.cancel_order(id)?;
+        }
+    }
+    // ...
+}
+```
+
+Cancel by id rather than by listing: a bracket's parent and take-profit are held until the
+stop-loss transmits, and TWS keeps held orders across a reconnect without listing them in
+`open_orders`. On the async client, dropping the future between sends (a timeout or a `select!`
+branch) also stops partway, and returns no error to carry the ids.
+
+### Notice 1104 is a system message and reaches the orders it names; `OrderOutcome::PendingCreation`
+
+After a 1100 (connectivity between TWS and IB lost) TWS sends 1104, "Pending to create 2
+orders: 55, 57", with no request id. In 5.x it classified as `NoticeCategory::Error`, so it
+failed every one-shot request in flight (`next_valid_order_id`, `managed_accounts`,
+`server_time`, ...) with `Err(Error::Notice(..))`, and it reached only `notice_stream`. The
+orders it names stayed at `ApiPending` on their `place_order` subscriptions with no sign of
+the outage (#1322).
+
+In 6.0:
+
+- 1104 is in `SYSTEM_MESSAGE_CODES` (now `[i32; 5]`), so `Notice::category()` is
+  `NoticeCategory::SystemMessage`, `is_system_message()` is `true` and `is_error()` is `false`.
+  It fails no request.
+- The `place_order` subscription and `order_status_stream`s of each order it names yield it
+  as `SubscriptionItem::Notice`, and `order_update_stream` yields it once. None of them ends.
+  `Notice::pending_order_ids()` reads the ids.
+- `wait_for_fill` returns the new `OrderOutcome::PendingCreation(notice)` for an order a 1104
+  names, where 5.x waited out the timeout. An exhaustive `match` on `OrderOutcome` needs the
+  arm:
+
+  ```rust,ignore
+  match client.wait_for_fill(order_id, timeout)? {
+      // ... Filled, Ended, TimedOut, Rejected as before
+      OrderOutcome::PendingCreation(notice) => {
+          // after 1101/1102, look the order up before re-sending it
+      }
+  }
+  ```
+
+```rust,ignore
+// 5.x: watch the notice stream and parse the text yourself
+if notice.code == 1104 { /* ... */ }
+
+// 6.0: on the order's own subscription
+match item? {
+    SubscriptionItem::Notice(n) if n.code == ORDER_CREATION_PENDING_CODE => {
+        // TWS has not created this order. Once connectivity returns (1101/1102),
+        // look it up in open_orders / completed_orders / executions before re-sending.
+    }
+    SubscriptionItem::Notice(n) => println!("notice: {n}"),
+    SubscriptionItem::Data(event) => { /* ... */ }
+}
+```
+
+Code that indexed `SYSTEM_MESSAGE_CODES` by position, or matched `is_system_message()` to
+mean "connectivity changed", sees 1104 too. Check `notice.code` to tell them apart. A loop
+that ends an order subscription on any `SubscriptionItem::Notice` now ends it on a 1104, while
+the order may still be pending at TWS.
+
+### The hedge's open/close is `Option<OrderOpenClose>`
+
+5.x `Order::delta_neutral_open_close` was a `String` (`"O"`, `"C"`, or empty for unset) beside
+`Order::open_close`, which is an `Option<orders::OrderOpenClose>`. Both now have that type; the
+hedge's field is now `DeltaNeutralHedge::open_close` ([`Order::delta_neutral`](#delta-neutral-hedge-fields-move-into-orderdelta_neutral)). `None` is unset and is sent as no
+value; a value the crate doesn't model is `OrderOpenClose::Unknown(raw)` and is sent back
+unchanged.
+
+```rust,ignore
+use ibapi::orders::OrderOpenClose;
+
+// order: ibapi::orders::Order; hedge: ibapi::orders::DeltaNeutralHedge
+
+// 5.x
+order.delta_neutral_open_close = "O".to_string();
+if order.delta_neutral_open_close.is_empty() { /* unset */ }
+
+// 6.0
+hedge.open_close = Some(OrderOpenClose::Open);
+if hedge.open_close.is_none() { /* unset */ }
+let code = hedge.open_close.as_ref().map(OrderOpenClose::as_str); // where "O" / "C" is wanted
+```
+
+The compiler finds every assignment and comparison. It doesn't catch the serialized form:
+`Order` derives `Serialize` / `Deserialize`, and an unset field now serializes as `null` where
+it was `""`. A set field is the wire code (`"O"`, [wire enums](#wire-enums-serialize-in-their-wire-form)) as in 5.x. The key moved under
+`delta_neutral` ([`Order::delta_neutral`](#delta-neutral-hedge-fields-move-into-orderdelta_neutral)); 5.x `Order` JSON as a whole already doesn't load ([wire enums](#wire-enums-serialize-in-their-wire-form), [`ShortSaleSlot::ThirdParty`](#shortsaleslotthirdparty-carries-the-designated-location)).
+
+### Delta-neutral hedge fields move into `Order::delta_neutral`
+
+The ten flat `delta_neutral_*` fields on `Order` are one `Option<orders::DeltaNeutralHedge>`.
+`None` is no hedge. A hedge always has an order type, so `DeltaNeutralHedge::order_type` is an
+`OrderType`, not an `Option`; the other fields keep their names without the prefix. TWS treats
+the hedge order type the same way: without one, it drops the hedge fields it is sent
+(`docs/wire-facts/orders.md`), and the C# client sends and reads every hedge field but the aux
+price only under a hedge order type. 5.x could send fields that TWS ignored.
+
+| 5.x `Order` field | 6.0 |
+|---|---|
+| `delta_neutral_order_type: Option<OrderType>` | `delta_neutral: Option<DeltaNeutralHedge>`; `None` for no hedge |
+| `delta_neutral_aux_price`, `delta_neutral_con_id`, `delta_neutral_settling_firm`, `delta_neutral_clearing_account`, `delta_neutral_clearing_intent` | `aux_price`, `contract_id`, `settling_firm`, `clearing_account`, `clearing_intent` on `DeltaNeutralHedge`, same types |
+| `delta_neutral_open_close: String` | `open_close: Option<OrderOpenClose>` on `DeltaNeutralHedge` ([hedge open/close](#the-hedges-openclose-is-optionorderopenclose)) |
+| `delta_neutral_short_sale: bool`, `delta_neutral_short_sale_slot: ShortSaleSlot`, `delta_neutral_designated_location: String` | `short_sale: HedgeShortSale` on `DeltaNeutralHedge` |
+
+`HedgeShortSale` holds only the combinations that mean something: `No`, `SlotUnset` (a short
+sale with no slot), `Broker`, `ThirdParty { designated_location }`, and
+`Unknown { slot, designated_location }` for a slot code this version doesn't model. A slot or
+location set without `delta_neutral_short_sale` has no 6.0 form. TWS clears such a slot itself.
+
+```rust,ignore
+use ibapi::orders::{order_builder, Action, DeltaNeutralHedge, HedgeShortSale, OrderType, ShortSaleSlot, VolatilityType};
+
+let mut order = order_builder::volatility(Action::Buy, 1.0, 20.0, VolatilityType::Annual);
+
+// 5.x
+order.delta_neutral_order_type = Some(OrderType::Market);
+order.delta_neutral_con_id = 265598;
+order.delta_neutral_short_sale = true;
+order.delta_neutral_short_sale_slot = 2;
+order.delta_neutral_designated_location = "XYZ".into();
+if let Some(t) = &order.delta_neutral_order_type { /* hedged */ }
+
+// 6.0
+order.delta_neutral = Some(DeltaNeutralHedge {
+    contract_id: 265598,
+    short_sale: HedgeShortSale::ThirdParty { designated_location: "XYZ".into() },
+    ..DeltaNeutralHedge::new(OrderType::Market)
+});
+if let Some(hedge) = &order.delta_neutral { /* hedged; hedge.order_type */ }
+```
+
+`Order::is_delta_neutral()` is unchanged and now returns `delta_neutral.is_some()`. Decoding an
+order that TWS sent with hedge fields but no hedge order type gives `delta_neutral: None`; TWS
+sends no such order (`docs/wire-facts/orders.md`).
+
+The compiler finds every read, write and struct literal. It doesn't catch the serialized form:
+`Order` derives `Serialize` / `Deserialize`, and the ten keys are now one `delta_neutral` key,
+`null` or an object. Its `short_sale` is `"No"`, `"SlotUnset"`, `"Broker"`,
+`{"ThirdParty":{"designated_location":"XYZ"}}` or `{"Unknown":{..}}`. 5.x `Order` JSON as a
+whole already doesn't load ([wire enums](#wire-enums-serialize-in-their-wire-form), [`ShortSaleSlot::ThirdParty`](#shortsaleslotthirdparty-carries-the-designated-location)). `HedgeShortSale` is `ShortSaleSlot` ([`ShortSaleSlot::ThirdParty`](#shortsaleslotthirdparty-carries-the-designated-location)) plus `No`.
+
+### Order codes outside 200-399 move out of `NoticeCategory::Error`
+
+Thirteen order codes outside the order-rejection band no longer classify as `NoticeCategory::Error`.
+Each was verified against a paper account (`docs/wire-facts/orders.md`):
+
+| Codes | Category | Meaning |
+| ----- | -------- | ------- |
+| 103, 110, 461, 10244, 10311, 10317 | `OrderRejection` | TWS rejected a new order and created none |
+| 104, 105, 10067, 10147, 10148, 10241, 10242 | `OrderChangeRejection` (new) | TWS refused a cancel or modify, and the request changed nothing |
+
+The two sets are public as `ORDER_REJECTION_CODES` and `ORDER_CHANGE_REJECTION_CODES`. One more
+order code outside the band, 404 (held for a locate), moves to `Warning`; see [404 "held for a locate" is a warning](#404-held-for-a-locate-is-a-warning).
+
+`NoticeCategory` is `#[non_exhaustive]`, so a `match` compiles unchanged, but a
+`NoticeCategory::Error` arm no longer sees these codes. `is_error()` is still true for all of
+them; which subscription ends on them is in [`cancel_order` ends at the cancel's outcome](#cancel_order-ends-at-the-cancels-outcome) and [cancel or modify](#a-cancel-or-modify-no-longer-ends-the-orders-earlier-subscription). TWS sends 10242 with request id 0, so it
+is reported against order id 0, not the modified order: `order_update_stream` sees it tagged as
+order 0, the modified order's `place_order` subscription gets no reply, and only a subscription
+for an order 0 the caller placed would receive it. A wildcard arm is where the seven
+`OrderChangeRejection` codes now land.
+
+Check code that drops an order on `is_order_rejection()`. On a modify of a working order, TWS also
+answers with an `OrderRejection` code (201, 321), and the order goes on working with its earlier
+terms. Treat the order as gone only when no status has been seen for it and the request was a new
+order; for an order from an earlier connection, which has no status on this one, look it up
+(`open_orders`, `completed_orders`) first. For an
+`OrderChangeRejection`, the order keeps its state; read its statuses or `open_orders` to learn it.
+
+A refused cancel or modify that arrives before any status for the order no longer starts an
+`order_status_stream`, so `wait_for_fill` does not report it as `OrderOutcome::Rejected`.
+
+Only an `OrderRejection` does (#1382). An error still classified as `NoticeCategory::Error`,
+such as 161 (not cancellable), 100 (message rate) or 10363 (non-ASCII `ext_operator`), used to
+end the stream and the wait as `Rejected` when it came before any status; it now reaches neither, and the wait ends on the order's status or at its timeout. The
+`place_order` subscription still yields it as `Err(Error::Notice)`. Code that relied on the old
+`Rejected` for such a code reads it from that subscription, or from `order_update_stream`.
+
+An `OrderRejection` before any status no longer ends them either when the order id is below the
+next valid id TWS gave the connection at its handshake (#1398). Such an order may have been placed
+on an earlier connection, and the rejection may refuse a modify of it: a modify to size 0 from a
+new connection drew 321 with no status while the order went on working (live 2026-11-30). The
+stream yields it as `SubscriptionItem::Notice` and goes on; `wait_for_fill` looks the order up and
+returns `OrderOutcome::Rejected` only when neither `open_orders` nor `completed_orders` lists it
+(a lookup cut short leaves the wait to its timeout; a read error such as a lost connection
+ends it, [`wait_for_fill` returns a failed order lookup](#wait_for_fill-returns-a-failed-order-lookup)).
+The stream does not end on such a rejection, even when TWS never created the order: a reader of the stream alone calls `find_order`.
+Code that matched `Err(Error::Notice)` on the stream for such an order matches the notice instead:
+
+```rust,ignore
+match item {
+    Err(Error::Notice(notice)) => { /* rejected: TWS created no order */ }
+    Ok(SubscriptionItem::Notice(notice)) if notice.is_order_rejection() => {
+        // may be a refused modify of an older order: settle with find_order
+    }
+    _ => {}
+}
+```
+
+### `OrderData::order_id` is removed; `completed_orders` returns `Subscription<CompletedOrder>`
+
+`OrderData::order_id` duplicated `order.order_id`. For an open order both held the same id; for a
+completed order it was always `-1`, because the `CompletedOrder` message has no top-level id and
+3.0 kept `-1` from the text decoder. The field is gone, so there is one place to read the id.
+`OpenOrder` still sends a top-level id: the decoder uses it for `order.order_id` when the order
+itself leaves the id out.
+
+A completed order is no longer an `OrderData`. `completed_orders` returns
+`Subscription<CompletedOrder>`, and `StartupMessage::CompletedOrder` carries a `CompletedOrder`.
+It has the same `contract`, `order` and `order_state` fields. `Orders`, which `open_orders`,
+`all_open_orders` and `auto_open_orders` still return, no longer decodes completed records.
+
+```rust,ignore
+// 5.x
+let id = data.order_id;          // -1 on a completed record
+for row in client.completed_orders(ApiOnly::No)?.iter_data() {
+    if let Orders::OrderData(data) = row? {
+        println!("{} {}", data.order.perm_id, data.order_state.status);
+    }
+}
+
+// 6.0
+let id = data.order.order_id;
+for completed in client.completed_orders(ApiOnly::No)?.iter_data() {
+    let completed = completed?;
+    println!("{} {}", completed.order.perm_id, completed.status().status);
+}
+```
+
+The compiler flags every read of the removed field and every `Orders` pattern on a
+`completed_orders` row. A function that took `Subscription<Orders>` or `Vec<Orders>` for both
+open and completed replies needs a second signature for `CompletedOrder`. Serialized `OrderData`
+has no `order_id` key; 5.x `OrderData` JSON already doesn't load, because `Order`'s doesn't
+([wire enums](#wire-enums-serialize-in-their-wire-form), [`ShortSaleSlot::ThirdParty`](#shortsaleslotthirdparty-carries-the-designated-location)).
+
+Order ids are per API client, so pair `order.order_id` with `order.client_id`: a second client can
+see another client's order under a low id such as `1`. A completed record can carry
+`order.order_id` `0` (cancelled orders listed with `order.client_id` `0`), so match a completed
+record on `order.perm_id`.
+
+To read a completed record's status and quantities, use `CompletedOrder::status()`.
+A completed order's `order.total_quantity` is the quantity left unfilled, not the size ordered.
+
+### Order ids 0 and -1 are rejected before sending
+
+`place_order`, `submit_order` and `submit_orders` return
+`Error::Validation(ValidationError::InvalidField { field: "OrderId", .. })` for order id 0 and
+send nothing. In 5.x the send succeeded and TWS answered with notice 10149 "Invalid order id: 0"
+on the order's stream, placing no order (live 2026-11-30).
+
+Order id -1 is refused the same way, by those three (as the order's own, parent or preset
+attached-order id) and by `cancel_order`, `cancel_order_with`, `order_status_stream`,
+`wait_for_fill` and `find_order`. TWS sends its replies for order -1 under -1, its "no id" value on
+error frames, so in 5.x they arrived on `notice_stream` as unbound notices and a
+`cancel_order(-1)` subscription never got an answer. Other negative ids are still sent: TWS
+creates delta-neutral hedge children under them (-2, -3, ...).
+
+Ids from `next_order_id()` follow the next valid id TWS sends, which no capture has shown as 0 or
+below, so the change reaches code that numbers orders itself.
+
+```rust,ignore
+// 5.x: Ok(()), then 10149 arrives as a notice
+client.submit_order(0, &contract, &order)?;
+
+// 6.0: the call fails, nothing is sent
+assert!(matches!(client.submit_order(0, &contract, &order), Err(Error::Validation(_))));
+```
+
+### `cancel_order` ends at the cancel's outcome
+
+The `cancel_order` and `cancel_order_with` subscriptions (sync and async) used to stay open until
+dropped, so a loop over one had to break on its own. It now ends at the cancel's outcome: after
+the 202 notice that follows a `Cancelled` status, or after a `Filled`, `ApiCancelled` or `Inactive`
+status. 10147, 10148 and 161 still end it as an error. Any other TWS error on the order ID, such
+as a refusal of a modify sent just before the cancel, arrives as a `SubscriptionItem::Notice`,
+and the subscription reads on to the cancel's outcome.
+
+A loop that broke only on notices never ended when a fill overtook the cancel: TWS then sends
+`Filled` and, in 3 of 4 paper Gateway trials, no notice (live 2026-11-30). A loop that breaks on
+the 202 or a terminal status works unchanged. Code that read later statuses from the cancel
+subscription stops at the outcome; use `order_status_stream` or `order_update_stream` for those.
+
+```rust,ignore
+// 5.x: never ends after a Filled with no notice
+for item in &client.cancel_order(order_id, "")? {
+    if let Ok(SubscriptionItem::Notice(n)) = &item {
+        if n.code == 202 { break; }
+    }
+}
+
+// 6.0: ends on its own
+for item in &client.cancel_order(order_id)? {
+    println!("{item:?}");
+}
+```
+
+### 404 "held for a locate" is a warning
+
+Notice 404 "Order held while securities are located." was `NoticeCategory::Error`. It is now
+`NoticeCategory::Warning`, so `Notice::is_warning()` is `true` for it, and the `place_order`
+subscription yields it as `SubscriptionItem::Notice` and stays open instead of ending with
+`Err(Error::Notice)`.
+
+TWS sends 404 for a short sale above the shares it can borrow at once, holds the order for a
+locate, and goes on with it: `Submitted` followed, the order stayed listed and working, and a
+modify and a cancel were accepted (live 2026-11-30, paper TWS 223). The 5.x subscription ended on
+the 404, so a caller lost the order's later frames on that subscription.
+
+```rust,ignore
+// 5.x: the stream ends on the hold
+for item in &client.place_order(order_id, &contract, &order)? {
+    if let Err(Error::Notice(n)) = &item {
+        if n.code == 404 { /* the stream ends here, but the order is working */ }
+    }
+}
+
+// 6.0: the hold is a notice; the order's statuses follow
+for item in &client.place_order(order_id, &contract, &order)? {
+    if let Ok(SubscriptionItem::Notice(n)) = &item {
+        if n.code == 404 { println!("held for a locate"); }
+    }
+}
+```
+
+### A cancel or modify no longer ends the order's earlier subscription
+
+5.x kept one subscription per order ID: `cancel_order`, or a modify through another
+`place_order` with the same ID, replaced the earlier subscription's route: on the async client
+that subscription ended at once, and on the blocking client it stopped receiving and its `next()`
+blocked. Fills that arrived after the cancel went only to `order_update_stream`. Every
+subscription on the ID now stays live and receives each of the order's frames once.
+
+- **After `cancel_order`**: the `place_order` subscription yields the `Cancelled` status, the
+  202 notice, and any fills and commission reports that follow. The `cancel_order` subscription
+  yields the statuses and notice up to the cancel's outcome ([`cancel_order` ends at the cancel's outcome](#cancel_order-ends-at-the-cancels-outcome)). Code that read the outcome
+  from the cancel because the `place_order` subscription ended can read the `Cancelled` status
+  and the 202 from the `place_order` subscription. It does not end on its own: break on a
+  terminal status, or use `order_status_stream` or `wait_for_fill`.
+- **After a modify**: the earlier `place_order` subscription keeps yielding the order's events
+  beside the new one. Drop the subscription you no longer read.
+- **A refused modify or cancel**: TWS sends its error (105, 104, 10148, ...) on the order ID
+  without identifying the request. The newest subscription on the ID ends with it as an `Err`,
+  unless it is a `cancel_order` subscription, which ends only on 10147, 10148 and 161;
+  every earlier one yields it as `SubscriptionItem::Notice` and keeps going, also after the newer
+  subscription is dropped (`let _ = client.cancel_order(id)?;`). Code that read the refusal from
+  the `place_order` subscription as an `Err` reads it as a notice there, or from the modify's or
+  cancel's own subscription. A modify followed by a cancel sees its refusal only as a notice: the
+  cancel's subscription is the newest and takes it as one.
+- **Commission reports** reach every subscription that received the matching execution, an
+  open `executions()` request included; before, only the subscription that received it last.
+- **A modify sent with `submit_order`** opens no subscription. If the `place_order` subscription
+  is the order's only one, it is the newest, and a refusal of that modify ends it with the error
+  although the order is still working, as in 5.x. Send modifies with `place_order` to keep it.
+
+```rust,ignore
+let placed = client.place_order(order_id, &contract, &order)?;
+let _ = client.cancel_order(order_id)?;
+
+// 5.x: `placed` stopped receiving (async: it ended)
+// 6.0: `placed` yields `Cancelled`, the 202 notice, and any fill that raced the cancel
+for item in &placed {
+    if let Ok(SubscriptionItem::Data(PlaceOrder::OrderStatus(status))) = &item {
+        if status.status.is_terminal() { break; }
+    }
+}
+```
+
+### `executions()` replies no longer reach order subscriptions or `order_update_stream`
+
+An `ExecutionData` frame that answers `executions()` carries that request's id; a live fill
+carries -1. 5.x delivered a reply row for an order with an open `place_order` subscription to
+that subscription instead of the request, so `executions()` came back without it, and copied
+every commission report in a reply, other clients' included, to `order_update_stream`.
+
+- **`executions()`**: receives every row and end marker of its reply, on both clients. A row
+  that races a live fill can come without its commission report; that report reaches
+  `order_update_stream` and `place_order`.
+- **`order_update_stream` and `place_order`**: receive this client's live executions and the
+  first commission report for each, once. Code that deduplicated the copies `executions()`
+  replies added can drop that. On a master client, other clients' commission reports no longer
+  reach `order_update_stream`, and 6.0 has no live feed of them: poll `executions()`, with an
+  `ExecutionFilter` naming the client, for a snapshot.
+
+### `TimeInForce` gains `Minutes`
+
+IB uses the time in force `Minutes` for cryptocurrency limit orders on PAXOS: an unfilled order
+is cancelled after 5 minutes. 5.x decoded it as `TimeInForce::Unknown("Minutes")`. It is now
+`TimeInForce::Minutes`, set by `OrderBuilder::minutes()`, and it encodes back to `Minutes`.
+
+The compiler finds an exhaustive `match` on `TimeInForce` that lacks the new arm. It doesn't catch
+a comparison or match against `Unknown("Minutes")`: that code still compiles and no longer
+matches. Serialized, `TimeInForce` is the wire string, so an `Order` with it writes `"Minutes"`
+and reads back as the new variant.
+
+### `ShortSaleSlot::ThirdParty` carries the designated location
+
+`Order` and `ComboLeg` each had a `short_sale_slot` and a `designated_location: String`, and the
+location means something only with slot `ThirdParty`. `designated_location` is removed from both;
+the location lives in the variant, as in `HedgeShortSale` ([`Order::delta_neutral`](#delta-neutral-hedge-fields-move-into-orderdelta_neutral)).
+
+| 5.x / earlier 6.0 | 6.0 |
+|---|---|
+| `ShortSaleSlot::ThirdParty` + `designated_location: "XYZ"` | `ShortSaleSlot::ThirdParty { designated_location: "XYZ".into() }` |
+| `ShortSaleSlot::Unknown(code)` | `ShortSaleSlot::Unknown { slot: code, designated_location }` |
+| `.short_sale_slot(ShortSaleSlot::ThirdParty).designated_location("XYZ")` | `.short_sale_slot(ShortSaleSlot::ThirdParty { designated_location: "XYZ".into() })` |
+| `i32::from(slot)`, `ShortSaleSlot::from(code)` | match on the variant; no public conversion |
+
+```rust,ignore
+use ibapi::orders::ShortSaleSlot;
+
+// 5.x
+order.short_sale_slot = ShortSaleSlot::ThirdParty;
+order.designated_location = "XYZ".into();
+leg.designated_location = "XYZ".into();
+
+// 6.0
+order.short_sale_slot = ShortSaleSlot::ThirdParty { designated_location: "XYZ".into() };
+leg.short_sale_slot = ShortSaleSlot::ThirdParty { designated_location: "XYZ".into() };
+if let ShortSaleSlot::ThirdParty { designated_location } = &order.short_sale_slot { /* .. */ }
+```
+
+A location set with slot `None` or `Broker` has no 6.0 form. On decode, a location TWS sends with
+either is dropped. In a live probe on a non-institutional paper account, TWS accepted a `Sell`
+order with any slot and location and echoed both cleared, and rejected a `Sell` combo leg with
+any slot but `None` with 321 ("Not an institutional account", inner code 346); it never echoed a location
+(`docs/wire-facts/orders.md#short-sale-slot-and-designated-location`).
+
+`ShortSaleSlot` is no longer `Copy`; clone it where a copy was taken. The compiler finds every
+use of the removed fields, setter and conversions. It doesn't catch the serialized form: `Order`
+and `ComboLeg` derive `Serialize` / `Deserialize`, and `short_sale_slot` is now the variant
+(`"None"`, `"Broker"`, `{"ThirdParty":{"designated_location":"XYZ"}}`,
+`{"Unknown":{"slot":7,"designated_location":""}}`) where it was the wire code ([`ShortSaleSlot`](#combolegshort_sale_slot-and-orderdelta_neutral_short_sale_slot-are-shortsaleslot), [wire enums](#wire-enums-serialize-in-their-wire-form)), and the
+`designated_location` key is gone. JSON with a numeric `short_sale_slot`, including `ComboLeg` JSON
+written by 5.x, no longer deserializes. The `utoipa` schema is the variant's, not an integer.
+
+### An OCA group with `OcaType::None` is `Error::Validation`
+
+`OcaType::None` is left off the wire, and TWS echoes an order sent with a named `oca_group` and
+no type as `ReduceWithoutBlock` (`ocaType` 3), the same as an order sent with 3
+(`docs/wire-facts/orders.md#oca-groups`). In 5.x such an order went out as type 3 without an
+error.
+
+`place_order`, `submit_order`, `submit_orders` and `OrderBuilder::submit` (sync and async) now
+return `Error::Validation(ValidationError::InvalidField { field: "Order::oca_type", .. })` for an
+order with a non-empty `oca_group` and a type whose wire code is 0 (`None` or `Unknown(0)`), with
+nothing sent. `submit_oca_orders` already rejected it ([OCA and bracket submits](#submit_oca_orders-takes-the-group-oca-and-bracket-submits-check-every-order-first-and-return-errororderspartiallysent-if-a-send-fails-partway)). An order with no group passes
+whatever its type, so an order taken from `open_orders` and sent back as a modify is unaffected.
+`build()`, `OrderBuilder::oca_group(.., OcaType::None, ..)` and
+`order_builder::one_cancels_all(.., OcaType::None, ..)` still succeed; the error comes when the order
+is sent.
+
+```rust,ignore
+use ibapi::orders::OcaType;
+
+// 5.x: sent; TWS echoes the group as ReduceWithoutBlock
+// 6.0: Err(Error::Validation(InvalidField { field: "Order::oca_type", .. })) from place_order
+let order = client.order(&contract).buy(100).limit(50.0).oca_group("MyOCA", OcaType::None).build()?;
+client.place_order(order_id, &contract, &order)?;
+
+// 6.0: name the type you want
+let order = client.order(&contract).buy(100).limit(50.0).oca_group("MyOCA", OcaType::ReduceWithoutBlock).build()?;
+client.place_order(order_id, &contract, &order)?;
+```
+
+### `Order::ref_futures_con_id` is `ref_futures_contract_id`
+
+Every other contract id in the crate is spelled `contract_id`, including the hedge's
+`DeltaNeutralHedge::contract_id` ([`Order::delta_neutral`](#delta-neutral-hedge-fields-move-into-orderdelta_neutral)). `Order::ref_futures_con_id` is renamed to match; its type
+(`Option<i32>`) and meaning are unchanged.
+
+```rust,ignore
+// 5.x
+order.ref_futures_con_id = Some(495512563);
+
+// 6.0
+order.ref_futures_contract_id = Some(495512563);
+```
+
+`Order` derives `Serialize`/`Deserialize`, so the key is now `ref_futures_contract_id`; 5.x `Order`
+JSON as a whole already doesn't load ([wire enums](#wire-enums-serialize-in-their-wire-form), [`ShortSaleSlot::ThirdParty`](#shortsaleslotthirdparty-carries-the-designated-location)).
+
+### `Orders::OrderData` is `Orders::OpenOrder`
+
+The open-order variant of `Orders` (from `open_orders`, `all_open_orders` and `auto_open_orders`)
+is renamed to match `PlaceOrder::OpenOrder` and `OrderUpdate::OpenOrder`. It still carries an
+`OrderData`.
+
+```rust,ignore
+use ibapi::orders::Orders;
+
+// 5.x
+if let Orders::OrderData(data) = row { /* data.order, data.contract */ }
+
+// 6.0
+if let Orders::OpenOrder(data) = row { /* data.order, data.contract */ }
+```
+
+`Orders` has no serde derive; the `utoipa` schema names the variant `OpenOrder`.
+
+### `Execution` and `ExecutionFilter` account and order-ref fields are renamed
+
+Fields now use the names the rest of the crate uses for the same values (`Order::account`,
+`Order::order_ref`):
+
+| 5.x | 6.0 |
+|---|---|
+| `Execution::account_number` | `Execution::account` |
+| `Execution::order_reference` | `Execution::order_ref` |
+| `ExecutionFilter::account_code` | `ExecutionFilter::account` |
+
+Types and meaning are unchanged.
+
+```rust,ignore
+// 5.x
+let filter = ExecutionFilter { account_code: "DU1234567".into(), ..Default::default() };
+println!("{} {}", execution.account_number, execution.order_reference);
+
+// 6.0
+let filter = ExecutionFilter { account: "DU1234567".into(), ..Default::default() };
+println!("{} {}", execution.account, execution.order_ref);
+```
+
+Neither type derives `Serialize` / `Deserialize`, so no serde keys move. The `utoipa` schema field names change to
+`account` and `order_ref`.
+
+### `OrderBuilder` drops `build_order`, `good_till_time` and its public `new`; `Quantity` and `Price` are crate-private
+
+| 5.x / earlier 6.0 | 6.0 |
+|---|---|
+| `client.order(&contract)...build_order()` | `client.order(&contract)...build()`; `build_order` was an alias |
+| `.good_till_time(time)` | `.good_till_date(time)`. `good_till_time` wrote the same field but left the time in force unchanged; `good_till_date` also sets `TimeInForce::GoodTillDate` |
+| `OrderBuilder::new(&client, &contract)` | `client.order(&contract)`, or `Order::builder()` for an order with no client |
+| `orders::builder::Quantity`, `orders::builder::Price` | removed from the public API; no public function took or returned them. Validate the `f64` yourself (`is_finite()`, `> 0.0` for a quantity); the builder's `build()` reports the same `ValidationError` |
+
+```rust,ignore
+// 5.x
+let order = client.order(&contract).buy(100).limit(50.0).good_till_time("20261231 23:59:59 UTC").build_order()?;
+
+// 6.0
+let order = client.order(&contract).buy(100).limit(50.0).good_till_date(datetime!(2026-12-31 23:59:59 UTC)).build()?;
+```
+
+`good_till_time` left an earlier time in force in place; `good_till_date` replaces it with
+`GoodTillDate`. To keep another time in force alongside the date, call `.time_in_force(..)` after
+`.good_till_date(..)`.
+
+### Manual order and cancel times are `OffsetDateTime`
+
+`OrderBuilder::manual_order_time` and `order_builder::limit_order_with_manual_order_time` took the
+time as text and sent it as written. The manual cancel time was a `&str` argument to
+`cancel_order` in 5.x ([`cancel_order` takes only the order id](#cancel_order-takes-only-the-order-id)) and a `String` on `OrderCancel` earlier in 6.0.
+`ExerciseOptionsBuilder::manual_order_time` already took an `OffsetDateTime`. All three now take
+an `OffsetDateTime` and send it in UTC as `yyyymmdd hh:mm:ss UTC`, whatever the offset, with
+sub-seconds dropped, the form `ExerciseOptionsBuilder` sends. TWS accepted this form on a placed
+order and on a cancel, as it did IB's documented `yyyymmdd-hh:mm:ss` (live 2026-12-02, paper;
+`docs/wire-facts/orders.md#manual-order-time-and-manual-cancel-time`); it rejects text in neither
+form with 10300 (order) or 10301 (cancel). `manual_order_cancel_time` is
+`Option<OffsetDateTime>`; `None` cancels immediately, as an empty string did.
+`Order::manual_order_time` stays a `String`: it also holds what TWS sends back.
+
+```rust,ignore
+use time::macros::datetime;
+
+// 5.x
+let order = client.order(&contract).buy(100).limit(50.0).manual_order_time("20260103 10:00:00 US/Eastern").build()?;
+let order = order_builder::limit_order_with_manual_order_time(Action::Buy, 100.0, 50.0, "20260103 10:00:00 US/Eastern");
+let cancellation = client.cancel_order(order_id, "20260103-15:00:00")?;
+
+// 6.0
+let order = client.order(&contract).buy(100).limit(50.0).manual_order_time(datetime!(2026-01-03 10:00 -5)).build()?;
+let order = order_builder::limit_order_with_manual_order_time(Action::Buy, 100.0, 50.0, datetime!(2026-01-03 10:00 -5));
+let cancel = OrderCancel { manual_order_cancel_time: Some(datetime!(2026-01-03 15:00 UTC)), ..OrderCancel::default() };
+let cancellation = client.cancel_order_with(order_id, &cancel)?;
+```
+
+The compiler flags every call and struct literal. `OrderCancel` is new in 6.0; its serialized
+form holds the time in `time`'s serde form, not text.
+
+### Execution filter and condition security types are `SecurityType`
+
+`ExecutionFilter::security_type` and `ExecutionCondition::security_type` were `String`s. Both are
+`Option<SecurityType>`, like `Contract::security_type` ([`Contract::security_type`](#contractsecurity_type-is-optionsecuritytype-securitytype-has-no-default)): `None` sends no security type, as
+an empty string did. `ExecutionCondition::builder`, `ExecutionConditionBuilder::new` and
+`orders::builder::execution` take a `SecurityType` between the symbol and the exchange, so the
+three arguments can no longer be swapped silently.
+
+```rust,ignore
+use ibapi::contracts::SecurityType;
+
+// 5.x
+let condition = ExecutionCondition::builder("MSFT", "STK", "SMART").build();
+let condition = execution("MSFT", "STK", "SMART");
+let filter = ExecutionFilter { security_type: "STK".to_owned(), ..Default::default() };
+
+// 6.0
+let condition = ExecutionCondition::builder("MSFT", SecurityType::Stock, "SMART").build();
+let condition = execution("MSFT", SecurityType::Stock, "SMART");
+let filter = ExecutionFilter { security_type: Some(SecurityType::Stock), ..Default::default() };
+```
+
+A security type this crate doesn't model is `SecurityType::Other("..".into())`, sent as written.
+A decoded execution condition reads its type into the enum; one TWS sends without a type is
+`None`. Serialized, a set type is its wire string as before ([wire enums](#wire-enums-serialize-in-their-wire-form)) and an unset one is `null`.
+
+### `midprice` and `relative` take no price cap; `price_cap(..)` sets it
+
+`OrderBuilder::midprice(price_cap: Option<f64>)` and `relative(offset, price_cap: Option<f64>)`
+made a caller without a cap pass a bare `None`. They are `midprice()` and `relative(offset)`;
+add `.price_cap(cap)`, before or after them, to cap the price. `build()` returns
+`Error::InvalidArgument` for a price cap on any other order type.
+
+```rust,ignore
+// 5.x
+let order_id = client.order(&contract).buy(100).midprice(Some(151.0)).submit()?;
+let order_id = client.order(&contract).buy(100).midprice(None).submit()?;
+let order_id = client.order(&contract).buy(100).relative(0.05, Some(150.5)).submit()?;
+
+// 6.0
+let order_id = client.order(&contract).buy(100).midprice().price_cap(151.0).submit()?;
+let order_id = client.order(&contract).buy(100).midprice().submit()?;
+let order_id = client.order(&contract).buy(100).relative(0.05).price_cap(150.5).submit()?;
+```
+
+### `pegged_to_benchmark` takes the reference contract; `reference_contract` is removed
+
+`OrderBuilder::pegged_to_benchmark(starting_price)` needed a separate
+`.reference_contract(contract_id, exchange)`, and `build()` returned `Error::InvalidArgument`
+without it. It is now `pegged_to_benchmark(starting_price, contract_id, exchange)`, and
+`reference_contract` is removed. Only `.order_type(OrderType::PeggedToBenchmark)` can still
+build such an order without a reference contract, and it returns `Error::InvalidArgument` as
+for any input `order_type(..)` leaves unset ([order builder typestate](#order-builders-require-a-side-an-order-type-and-bracket-legs-at-compile-time)).
+
+```rust,ignore
+// 5.x
+let order = Order::builder().buy(100).pegged_to_benchmark(50.0).reference_contract(12345, "ISLAND").build()?;
+
+// 6.0
+let order = Order::builder().buy(100).pegged_to_benchmark(50.0, 12345, "ISLAND").build()?;
+```
+
+### `one_cancels_all` takes the OCA type before the orders
+
+`order_builder::one_cancels_all(group, orders, oca_type)` now takes `(group, oca_type, orders)`,
+the order `submit_oca_orders(group, oca_type, orders)` uses.
+
+```rust,ignore
+// 5.x
+let orders = order_builder::one_cancels_all("MyOCA", vec![first, second], OcaType::CancelWithBlock);
+
+// 6.0
+let orders = order_builder::one_cancels_all("MyOCA", OcaType::CancelWithBlock, vec![first, second]);
+```
+
+### `wait_for_fill` returns a failed order lookup
+
+When `wait_for_fill` (sync and async) has no status for the order, it reads `open_orders` and
+`completed_orders` to learn whether TWS knows it. 5.x ignored any error while reading those replies
+and went on waiting for the order's status stream. 6.0 returns the error, unless it is `Error::Timeout`,
+`Error::UnexpectedEndOfStream` or a TWS notice (`Error::Notice`): those still leave the wait to
+its status stream and its timeout. A dropped connection during the lookup now ends the wait with
+`Err(Error::ConnectionReset)` or another connection-lost error, and so does a reply that fails to
+decode.
+
+```rust,ignore
+// 5.x and 6.0 compile alike. 6.0 adds an `Err` from the lookup.
+match client.wait_for_fill(order_id, Duration::from_secs(30)) {
+    Ok(outcome) => handle(outcome),
+    Err(e) if e.is_connection_lost() => { /* wait_connected(), then look the order up */ }
+    Err(e) => return Err(e),
+}
+```
+
+The compiler catches none of this. An `Err` from `wait_for_fill` says nothing about the order:
+code that treats one as a failed order should look the order up (`find_order`) instead.
+
+### Order and time-condition times are `OffsetDateTime`
+
+`OrderBuilder::good_till_date`, `OrderBuilder::good_after_time`, and
+`TimeConditionBuilder::greater_than` / `less_than` (also reached through
+`orders::builder::time()`) took text and sent it as written, so a zone name or a zone-less wall
+clock reached TWS unconverted; TWS reads a zone-less time as US/Eastern for a US stock, not UTC.
+They now take an `OffsetDateTime` and send it in UTC as `yyyymmdd hh:mm:ss UTC`, whatever the
+offset, with sub-seconds dropped, the form `manual_order_time` sends ([manual order times](#manual-order-and-cancel-times-are-offsetdatetime)). TWS accepted this
+form for all three fields (live 2026-12-02, paper;
+`docs/wire-facts/orders.md#good_till_date-good_after_time-and-time-condition-formats`).
+
+A GTD order good through a whole day, sent as a bare `yyyymmdd`, uses the new
+`OrderBuilder::good_till_day(time::Date)`. TWS accepts a date alone for GTD only; TWS chooses
+the day's end and its zone (not probed).
+
+`Order::good_till_date`, `Order::good_after_time` and `TimeCondition::time` stay `String`: TWS
+echoes them as zoned text (`20261203 14:00:00 US/Eastern`), which the crate doesn't resolve.
+
+```rust,ignore
+use time::macros::{date, datetime};
+
+// 5.x / earlier 6.0
+let order = client.order(&contract).buy(100).limit(50.0).good_till_date("20261203 14:00:00 US/Eastern").build()?;
+let order = client.order(&contract).buy(100).limit(50.0).good_till_date("20261203").build()?;
+let order = client.order(&contract).buy(100).limit(50.0).good_after_time("20261203 09:45:00 US/Eastern").build()?;
+let condition = time().greater_than("20261203 14:30:00 US/Eastern").build();
+
+// 6.0
+let order = client.order(&contract).buy(100).limit(50.0).good_till_date(datetime!(2026-12-03 14:00 -5)).build()?;
+let order = client.order(&contract).buy(100).limit(50.0).good_till_day(date!(2026 - 12 - 03)).build()?;
+let order = client.order(&contract).buy(100).limit(50.0).good_after_time(datetime!(2026-12-03 09:45 -5)).build()?;
+let condition = time().greater_than(datetime!(2026-12-03 14:30 -5)).build();
+```
+
+The compiler flags every call. A time built by hand on `Order` or `TimeCondition` is still sent
+as written.
+
+### `attach_adjustable_stop` takes the parent's order id
+
+`order_builder::attach_adjustable_stop` took the stop's `parent_id` from `parent.order_id`.
+`place_order` sends the id passed with the order, not that field, and an order from the fluent
+builder leaves it `0`, so the stop could carry `parent_id` 0, the unset value, instead of its parent's id. The
+parent's id is now the first argument, and `parent.order_id` is not read.
+
+```rust,ignore
+// 5.x
+parent.order_id = parent_id;
+let stop = attach_adjustable_stop(&parent, 29.0, adjustment);
+
+// 6.0
+let stop = attach_adjustable_stop(parent_id, &parent, 29.0, adjustment);
+```
+
+## Market data
+
+### `TickType::Unknown` carries the tick id
+
+`TickType` mapped any tick id it did not model to a unit `Unknown`, so a tick IBKR added later lost
+its id on every market data stream. It now takes the shape of the [`ComboLegOpenClose` and `MarketDataType`](#combolegopenclose-and-marketdatatype-keep-unrecognized-codes) enums:
+
+- **`Unknown(i32)`** holds the id as received. Match `TickType::Unknown(_)`, or bind the id.
+- **The variants no longer have explicit discriminants**, so `tick_type as i32` no longer compiles.
+  Use `i32::from(tick_type)`; `TickType::from(i32)` is unchanged for modeled ids.
+- **`From<&str>` is replaced by `TickType::from_name(&str) -> Option<TickType>`**, which returns
+  `None` for a name it doesn't know instead of `Unknown`. `name()` is its inverse. Both use the
+  TWS API field names (`"bidSize"`, `"bidPrice"`), not the `Display` text.
+- **`Display` of an unknown tick is `Unknown(<id>)`**, for example `Unknown(500)`, where it was
+  `Unknown`.
+- **`TickType::default()` is `Unknown(-1)`**, the same value as before.
+
+```rust,ignore
+// 5.x
+let id = tick.tick_type as i32;
+let bid_size = TickType::from("bidSize");
+if tick.tick_type == TickType::Unknown { /* ... */ }
+
+// 6.0
+let id = i32::from(tick.tick_type);
+let bid_size = TickType::from_name("bidSize"); // Option<TickType>
+if let TickType::Unknown(id) = tick.tick_type { /* ... */ }
+```
+
+### `MarketDepth` and `MarketDepthL2` `operation` and `side` are enums
+
+`MarketDepth::operation`, `MarketDepth::side`, `MarketDepthL2::operation` and `MarketDepthL2::side` held the wire codes as `i32`: operation `0` insert, `1` update, `2` delete; side `0` ask, `1` bid. They are now `market_data::realtime::DepthOperation` (`Insert`, `Update`, `Delete`) and `market_data::realtime::DepthSide` (`Ask`, `Bid`), each with `Unknown(i32)` for a code this version does not model, which keeps the code as received. `DepthOperation::from(i32)`, `DepthSide::from(i32)` and `i32::from(..)` convert between the two.
+
+```rust,ignore
+// 5.x
+if row.side == 1 {
+    match row.operation {
+        0 | 1 => bids[row.position as usize] = Some((row.price, row.size)),
+        2 => bids[row.position as usize] = None,
+        _ => {}
+    }
+}
+
+// 6.0
+use ibapi::market_data::realtime::{DepthOperation, DepthSide};
+
+if row.side == DepthSide::Bid {
+    match row.operation {
+        DepthOperation::Insert | DepthOperation::Update => bids[row.position as usize] = Some((row.price, row.size)),
+        DepthOperation::Delete => bids[row.position as usize] = None,
+        DepthOperation::Unknown(_) => {}
+    }
+}
+let code = i32::from(row.operation); // where the wire code is needed
+```
+
+Match on the variants, or call `i32::from(..)` where the wire code is needed. The compiler finds every comparison with an integer.
+
+Serialized, `operation` and `side` are the wire code ([wire enums](#wire-enums-serialize-in-their-wire-form)), the number 5.x wrote, so `MarketDepth` and `MarketDepthL2` JSON written by 5.x still deserializes. The `utoipa` schemas are integers, as before.
+
+### `TickTypes` and `MarketDepths` gain `Reroute`
+
+TWS answers a market data or market depth request for a CFD with the underlying contract to request in its place. Those frames reached no subscription and were dropped with an info-level log. A `market_data` subscription now yields them as `TickTypes::Reroute(Reroute)` and a `market_depth` subscription as `MarketDepths::Reroute(Reroute)`, where `market_data::realtime::Reroute` carries the underlying's `contract_id` and `exchange`. It is the last item: TWS has already ended the CFD request, so the stream ends after it and drop writes no cancel. Stock CFDs are rerouted to the stock; index CFDs are not. `Quote::apply` ignores `TickTypes::Reroute`.
+
+```rust,ignore
+// 5.x
+match depth? {
+    MarketDepths::MarketDepth(row) => apply(&mut book, row),
+    MarketDepths::MarketDepthL2(row) => apply_l2(&mut book, row),
+    MarketDepths::Reset => book.clear(),
+}
+
+// 6.0
+match depth? {
+    MarketDepths::MarketDepth(row) => apply(&mut book, row),
+    MarketDepths::MarketDepthL2(row) => apply_l2(&mut book, row),
+    MarketDepths::Reset => book.clear(),
+    MarketDepths::Reroute(reroute) => resubscribe(reroute.contract_id, &reroute.exchange),
+}
+```
+
+Add a `Reroute` arm to exhaustive matches on `TickTypes` and `MarketDepths`; on it, request the named contract on the named exchange. The compiler finds every exhaustive match, since neither enum is `#[non_exhaustive]`. It does not catch a match with a wildcard arm (`_ => {}`): that compiles unchanged and drops the reroute as silently as 5.x did. `MarketDepths` derives `Serialize` / `Deserialize`, and the new variant serializes as `{"Reroute":{"contract_id":..,"exchange":".."}}`, which a 5.x reader does not deserialize.
+
+### Tick-by-tick and historical ticks share `TickLast`, `TickBidAsk` and `TickMidpoint`
+
+A tick-by-tick frame carries the same three TWS tick messages as a historical ticks reply, but
+5.x decoded them into two unrelated families of structs. Both requests now yield one set of
+types, defined in `market_data` and re-exported from `market_data::realtime` and
+`market_data::historical`. Field names follow the proto's (`time`, `price_bid`, `size_bid`);
+each struct's attribute field is `attributes`.
+
+| 5.x | 6.0 |
+|---|---|
+| `realtime::Trade` | `TickLast` |
+| `realtime::BidAsk` | `TickBidAsk` |
+| `realtime::MidPoint` | `TickMidpoint` |
+| `realtime::TradeAttribute`, `realtime::BidAskAttribute` | `TickAttributeLast`, `TickAttributeBidAsk` |
+| `Trade::trade_attribute`, `BidAsk::bid_ask_attribute` | `attributes` |
+| `BidAsk::bid_price`, `ask_price`, `bid_size`, `ask_size` | `price_bid`, `price_ask`, `size_bid`, `size_ask` |
+| `MidPoint::mid_point` | `price` |
+| historical `timestamp` | `time` |
+| historical `tick_attribute_last`, `tick_attribute_bid_ask` | `attributes` |
+| historical `TickLast::size`, `TickBidAsk::size_bid`, `size_ask` (`Option<f64>`) | `f64` |
+| historical `TickMidpoint::size` | removed: TWS sends `0` on every historical midpoint tick and no size on a live one |
+| `HistoricalTicksBuilder::trade()` | `last()` |
+
+```rust,ignore
+// 5.x
+let mut volume = 0.0;
+let trades = client.tick_by_tick(&contract, 0).last()?;
+for trade in trades.iter_data() {
+    let trade = trade?;
+    volume += trade.size;
+    let unreported = trade.trade_attribute.unreported;
+}
+let quotes = client.tick_by_tick(&contract, 0).bid_ask(IgnoreSize::No)?;
+// quote.bid_price, quote.ask_size, quote.bid_ask_attribute
+let history = client.historical_ticks(&contract, 100).ending(end).trade()?;
+// tick.timestamp, tick.tick_attribute_last, tick.size.unwrap_or(0.0)
+
+// 6.0
+let mut volume = 0.0;
+let trades = client.tick_by_tick(&contract).last()?;
+for trade in trades.iter_data() {
+    let trade = trade?;
+    volume += trade.size;
+    let unreported = trade.attributes.unreported;
+}
+let quotes = client.tick_by_tick(&contract).bid_ask(IgnoreSize::No)?;
+// quote.price_bid, quote.size_ask, quote.attributes
+let history = client.historical_ticks(&contract).ending(end).count(100).last()?;
+// tick.time, tick.attributes, tick.size
+```
+
+(`client` is a connected `Client`, `contract` a `Contract`, `end` an `OffsetDateTime`.)
+
+The compiler finds every use of a removed type, a renamed field or `trade()`, and every
+historical size used as an `Option` or read from a midpoint. It does not catch three runtime changes:
+
+- A historical trade or bid/ask size TWS did not send (or sent as the unset sentinel) reads as
+  `0.0`, where 5.x gave `None`. TWS sent one on every tick probed, live and historical
+  ([wire facts](wire-facts/market-data.md#tick-by-tick-sizes-and-ignoresize)).
+- The types derive `Serialize` / `Deserialize`, and the keys change with the field names
+  (`timestamp` -> `time`, `bid_price` -> `price_bid`, `trade_attribute` -> `attributes`,
+  `mid_point` -> `price`), so JSON written by 5.x for them no longer deserializes. The `utoipa`
+  schema names change to match.
+- Code that only prints or serializes a historical size still compiles but changes output:
+  `{:?}` gives `100.0` where it gave `Some(100.0)`, and a stored `null` size no longer
+  deserializes.
+
+### Market data streams read on after 10197
+
+TWS sends error 10197 "No market data during competing live session" on market data streams in
+internet outages of 6 minutes or more, and while the account is logged in from a live session.
+In both cases it resumed the ticks on the same request once the farms were back or the live
+session logged out (live 2026-11-25 and 2026-11-30, paper TWS 223; 2026-12-01, paper IB Gateway
+226; `docs/wire-facts/protocol.md`, "Internet cut" and "10197 from a competing live session").
+The 5.x
+subscription ended with `Err(Error::Notice)` on it and cancelled a request TWS would have served
+again.
+
+A `market_data(..).subscribe()` stream now yields the 10197 as `SubscriptionItem::Notice` and
+keeps reading. A snapshot still ends on it: none was probed.
+
+```rust,ignore
+// 5.x: the stream ends; resubscribe yourself
+for item in &client.market_data(&contract).subscribe()? {
+    if let Err(Error::Notice(n)) = &item {
+        if n.code == 10197 { /* the stream ended here */ }
+    }
+}
+
+// 6.0: a notice; ticks resume on the same subscription
+for item in &client.market_data(&contract).subscribe()? {
+    match item {
+        Ok(SubscriptionItem::Notice(n)) if n.code == 10197 => mark_gap(),
+        Ok(SubscriptionItem::Data(tick)) => process(tick),
+        _ => {}
+    }
+}
+```
+
+### Generic tick ids are `GenericTick`, not strings
+
+A generic tick id is a number, and `market_data(..)` took it as text: `generic_ticks(&[&str])`
+and `add_generic_tick(impl AsRef<str>)` sent any string as written. Both now take
+`market_data::realtime::GenericTick` (also in the prelude), and the named ids are constants on
+that type.
+
+| 5.x | 6.0 |
+|---|---|
+| `generic_ticks(ticks: &[&str])` | `generic_ticks(ticks)`, any iterator of `GenericTick`s or `u16` numbers |
+| `add_generic_tick(tick: impl AsRef<str>)` | `add_generic_tick(tick: impl Into<GenericTick>)` |
+| `generic_tick::RT_VOLUME` (`&str`, and the other constants of that module) | `GenericTick::RT_VOLUME` |
+| `generic_tick::ETF_NAV_BID` (deprecated since 5.1.0) | removed, no replacement |
+| `generic_tick::ETF_NAV_FROZEN_LAST` (deprecated since 5.1.0) | removed; for the frozen NAV last price (tick 97) use `GenericTick::ETF_FROZEN_NAV_LAST` |
+| module `market_data::realtime::generic_tick` | removed |
+
+```rust,ignore
+// 5.x
+use ibapi::market_data::realtime::generic_tick;
+
+let ticks = client.market_data(&contract)
+    .generic_ticks(&[generic_tick::RT_VOLUME, "236"])
+    .add_generic_tick("258")
+    .subscribe()?;
+
+// 6.0
+use ibapi::market_data::realtime::GenericTick;
+
+let ticks = client.market_data(&contract)
+    .generic_ticks([GenericTick::RT_VOLUME, GenericTick::SHORTABLE])
+    .add_generic_tick(258) // a `u16` converts, for an id without a constant
+    .subscribe()?;
+```
+
+(`client` is a connected `Client`, `contract` a `Contract`.)
+
+The compiler reports every call that passes text and every use of a removed constant. Ids are
+sent as before, so nothing changes on the wire for a numeric id. What it does not catch:
+
+- A number that is not a generic tick id, or not one TWS accepts for the contract, still
+  compiles; TWS answers it with error 321.
+
+`market_data(..)` can no longer send the news tokens `mdoff` and `292:<provider>`, which share
+the generic tick field; use `Client::contract_news` or `Client::broad_tape_news`.
+
+### `Quote` reads `None` for a side with no quote
+
+TWS reports a side with no quote as size `0` and a placeholder price: `-1` for options and
+indices, `-1` times the price magnifier (`-100`) for a magnified contract, and `0` for combos.
+The two come in one price tick or as a price tick and a separate size tick. `Quote::apply` stored
+them, so `quote.bid` read `Some(-1.0)` although the field's `Option` says "no bid" with `None`.
+When a bid, ask or last side's stored price is `0` or below and its size `0`, `Quote::apply` now
+sets that side's price and size to `None`. A placeholder price whose size never arrives, as in
+some snapshots, stays stored with the size `None`. Neither value alone identifies the
+placeholder: a calendar spread's real bid can be `-71` (with a size), and EUR.USD sends real last
+prices with size `0`, which are still stored as sent.
+
+```rust,ignore
+// 5.x
+let bid = quote.bid.filter(|&price| price > 0.0 || quote.bid_size != Some(0.0));
+
+// 6.0
+let bid = quote.bid; // None while TWS reports no bid
+```
+
+The compiler catches none of this. Code that read the placeholder from `Quote` to detect an empty
+side sees `None` instead. The `TickPrice` and `TickPriceSize` ticks still carry the placeholder;
+`QuoteSide::new(tick.price, tick.size)` applies the same rule to a `TickPriceSize`.
+
+### `Quote` equality includes tick attributes
+
+`Quote` gains `bid_attributes` and `ask_attributes`, and its `PartialEq` compares them. Two
+quotes with the same prices and sizes but different `can_auto_execute`, `past_limit` or
+`pre_open` flags now compare unequal. Code that deduplicates or prints on change with `==` sees
+more changes; compare the fields it needs instead:
+
+```rust,ignore
+let changed = (quote.bid, quote.ask) != (previous.bid, previous.ask);
+```
+
+The compiler catches none of this. `Quote` is `#[non_exhaustive]`, so the new fields break no
+struct literal outside the crate.
+
+### `tick_by_tick` takes only the contract; `.history(n)` sets the tick count
+
+`tick_by_tick(&contract, number_of_ticks)` took `numberOfTicks`, the count of recent ticks TWS
+sends before the live stream, as an unchecked `i32` in second position, though most callers pass
+0. It now takes only the contract. `TickByTickBuilder::history(n: u16)` sets the count, and it
+defaults to 0, the C# client's default.
+
+The count is a `u16`, not a `usize` like `HistoricalTicksBuilder::count`: neither the C# client
+nor a probe gives it an upper bound to validate against, and a `u16` converts losslessly to the
+`i32` wire field, so no value can fail.
+
+TWS sends those ticks in one historical-ticks frame before the first live tick. 5.x dropped
+that frame; 6.0 yields its ticks ([replayed ticks](#tick_by_tick-yields-the-ticks-historyn-replays)).
+
+```rust,ignore
+// 5.x
+let trades = client.tick_by_tick(&contract, 0).last()?;
+let quotes = client.tick_by_tick(&contract, 10).bid_ask(IgnoreSize::No)?;
+
+// 6.0
+let trades = client.tick_by_tick(&contract).last()?;
+let quotes = client.tick_by_tick(&contract).history(10).bid_ask(IgnoreSize::No)?;
+```
+
+The compiler finds every call. A count held in an `i32` needs a conversion
+(`u16::try_from(n)?`); a negative count, which TWS had to interpret, can no longer be sent.
+
+### `DepthMarketDataDescription` fields are typed
+
+`market_depth_exchanges` returns `DepthMarketDataDescription`s. Three of their fields change:
+
+| 5.x | 6.0 |
+|---|---|
+| `exchange_name: String` | `exchange: String`, as on `Reroute` and `TickLast` |
+| `security_type: String`, empty when TWS sent none | `security_type: Option<SecurityType>`, `None` when TWS sends none |
+| `aggregated_group: Option<String>`, the number TWS sends as text | `aggregated_group: Option<i32>` |
+
+```rust,ignore
+// 5.x
+for d in client.market_depth_exchanges()? {
+    if d.security_type == "STK" && d.aggregated_group.as_deref() == Some("1") {
+        println!("{}", d.exchange_name);
+    }
+}
+
+// 6.0
+use ibapi::contracts::SecurityType;
+
+for d in client.market_depth_exchanges()? {
+    if d.security_type == Some(SecurityType::Stock) && d.aggregated_group == Some(1) {
+        println!("{}", d.exchange);
+    }
+    let code = d.security_type.as_ref().map_or("", SecurityType::as_str); // the 5.x text
+}
+```
+
+A security type code the crate doesn't model is `SecurityType::Other`, as for
+`ContractDetails::under_security_type` ([`under_security_type`](#contractdetailsunder_security_type-is-optionsecuritytype)). The compiler finds every use. It doesn't catch the
+`utoipa` schema: its `exchange_name` property is now `exchange`, `security_type` is nullable,
+and `aggregated_group` is an integer. `DepthMarketDataDescription` had no serde derive in 5.x.
+
+### `tick_by_tick` yields the ticks `history(n)` replays
+
+TWS answers `history(n)` (5.x: a non-zero second argument to `tick_by_tick`) with one
+historical-ticks frame before the first live tick, and 5.x dropped that frame, so the count had
+no visible effect. In 6.0 the subscription yields the replayed ticks first, as the same
+`TickLast`, `TickBidAsk` or `TickMidpoint` items as the live ones, then the live ticks. The stream
+goes on after the replay.
+
+Nothing marks where the replay ends and the live ticks begin, and the compiler flags nothing: a
+loop that read only live ticks now sees past ones first. To keep the 5.x behavior, drop
+`.history(n)` (the default sends 0, and TWS replays nothing). To tell them apart, compare each
+tick's `time` with the time of the request. That is a heuristic on the local clock, so allow
+for skew between it and TWS's; and a replayed tick can share the second of the first live one.
+
+```rust,ignore
+// 5.x: the 10 past trades were dropped; this loop saw live trades only
+let trades = client.tick_by_tick(&contract, 10).last()?;
+
+// 6.0: the loop sees the replayed trades first, then live ones
+let trades = client.tick_by_tick(&contract).history(10).last()?;
+
+// 6.0, live trades only, as 5.x behaved
+let trades = client.tick_by_tick(&contract).last()?;
+```
+
+TWS doesn't replay exactly `n` ticks. Live, `n` of 1 to 10 drew from 0 to 38 ticks, `n` of 50
+to 1000 a few more than `n`, always whole seconds of ticks; once no replay came at all
+(`docs/wire-facts/market-data.md#tick-by-tick-history-arrives-as-a-historical-ticks-frame`).
+
+## Historical data
+
+### `historical_data(..).stream()` is `subscribe_with_updates()`, yielding `HistoricalDataFrame`
+
+The keep-up-to-date terminal is renamed `subscribe_with_updates()`, beside `subscribe()`, and both yield one enum, `HistoricalDataFrame`. `HistoricalBarUpdate` is gone:
+
+| 5.x `HistoricalBarUpdate` | 6.0 `HistoricalDataFrame` |
+|---|---|
+| `Historical(HistoricalData)` | `Bars(Vec<Bar>)` |
+| `Update(Bar)` | `Update(Bar)` |
+| `End { start, end }` | `End { start, end }` |
+
+`Historical` held a `HistoricalData` whose `start` and `end` were always `OffsetDateTime::UNIX_EPOCH` placeholders: TWS sends the requested window in a separate frame, which the stream already yields as `End { start, end }`. `Bars` holds only the bars. `historical_data(..).fetch()` and `HistoricalData` are unchanged.
+
+```rust,ignore
+// 5.x
+let subscription = client.historical_data(&contract, BarSize::Min).duration(1.days()).stream()?;
+for update in subscription.iter_data() {
+    match update? {
+        HistoricalBarUpdate::Historical(data) => println!("{} bars", data.bars.len()),
+        HistoricalBarUpdate::Update(bar) => println!("{bar:?}"),
+        HistoricalBarUpdate::End { start, end } => println!("{start} - {end}"),
+    }
+}
+
+// 6.0
+let subscription = client.historical_data(&contract, BarSize::Min).duration(1.days()).subscribe_with_updates()?;
+for update in subscription.iter_data() {
+    match update? {
+        HistoricalDataFrame::Bars(bars) => println!("{} bars", bars.len()),
+        HistoricalDataFrame::Update(bar) => println!("{bar:?}"),
+        HistoricalDataFrame::End { start, end } => println!("{start} - {end}"),
+    }
+}
+```
+
+Rename the terminal and the type, bind the `Vec<Bar>` in the `Bars` arm, and take the window from `End`. The compiler finds all of these. It does not catch the serialized form: `HistoricalDataFrame` derives `Serialize` / `Deserialize` as `HistoricalBarUpdate` did, and the first frame is now `{"Bars":[..]}` where it was `{"Historical":{start, end, bars}}`, so JSON written by 5.x does not deserialize. The `utoipa` schema is renamed and updated the same way.
+
+`subscribe()`, new in 6.0, never yields `Update`, but a `match` on its frames needs an arm for it. To trim with `HistoricalData::trim_to`, build `HistoricalData { start, end, bars }` from the `Bars` and `End` frames, as the `historical_data_subscribe` examples do.
+
+### `Bar::volume`, `wap` and `count` are `Option`
+
+On both bar types, realtime (`market_data::realtime::Bar`) and historical
+(`market_data::historical::Bar`), `volume` and `wap` are `Option<f64>` and `count` is
+`Option<i32>`. Each is `None` on a bar type without trade data: MIDPOINT, BID, ASK, BID_ASK and
+the like. A TRADES bar in which nothing traded is `Some(0.0)` / `Some(0)`.
+
+5.x had a different "not applicable" per field. A realtime bar decoded the volume and WAP TWS
+leaves out as `0.0`, the same as a quiet TRADES bar, and kept `count` as the `-1` TWS sends.
+A historical bar kept the `-1` TWS sends for all three, so summing `volume` over MIDPOINT
+bars gave a negative total.
+
+The rule goes by value, not by `WhatToShow`: volume and count are `None` when TWS leaves them
+out or sends `-1`, and WAP is `None` whenever volume is. ADJUSTED_LAST and AGGTRADES bars carry
+real trade values. HISTORICAL_VOLATILITY and OPTION_IMPLIED_VOLATILITY bars come through as
+volume `Some(1.0)` and count `Some(0)`, neither a traded quantity.
+
+```rust,ignore
+// 5.x
+println!("volume {} vwap {:.2} trades {}", bar.volume, bar.wap, bar.count);
+if bar.count != -1 { /* TRADES bar */ }
+
+// 6.0
+if let (Some(volume), Some(wap), Some(count)) = (bar.volume, bar.wap, bar.count) {
+    println!("volume {volume} vwap {wap:.2} trades {count}");
+}
+if bar.count.is_some() { /* bar with trade data */ }
+let volume = bar.volume.unwrap_or(0.0); // where a plain number is wanted
+```
+
+The compiler finds every use as `f64` or `i32`. It doesn't catch the serialized form: both
+types derive `Serialize` / `Deserialize`, and an absent value now serializes as `null`; the
+`utoipa` schemas mark the three fields nullable. JSON written by 5.x still deserializes, but a
+stored `-1` reads back as `Some(-1.0)` / `Some(-1)`, not `None`, and a realtime bar's stored
+`0` volume as `Some(0.0)`. Re-fetch, or map `-1` to `None` after loading, where the
+distinction matters.
+
+### `historical_data` and `Contract::spread` reject a missing or conflicting setting at compile time
 
 Both builders returned `Error::InvalidArgument` from the terminal for a call that could never
 succeed. They now carry a type parameter that records what has been set, and the terminal
@@ -1644,12 +3197,12 @@ let bars = match end {
 The checks that depend on a runtime value still fail at runtime: `ending` on a continuous future
 and `buffer_limit` with `fetch` return `Error::InvalidArgument`; `between` with `end <= start`,
 and `between` on a continuous future starting at or after now, return
-`ValidationError::InvalidRange` (§80).
+`ValidationError::InvalidRange` ([`InvalidRange`](#a-reversed-between-range-is-validationerrorinvalidrange)).
 
 **`SpreadBuilder<L = Missing>`.** `build()` exists only on `SpreadBuilder<HasLegs>`, which
 `add_leg(..).done()` and every preset (`vertical`, `straddle`, `iron_condor`, ...) return.
 `build()` returns `Result<Contract, ValidationError>`, was `Result<Contract, Error>`. An empty
-symbol (§5 made the symbol required), the one check left, is a bad value rather than a caller
+symbol ([`Contract::spread` takes the combo symbol](#contractspread-takes-the-combo-symbol) made the symbol required), the one check left, is a bad value rather than a caller
 bug, so it is `ValidationError::InvalidField { field: "Contract::symbol", .. }`, not
 `Error::InvalidArgument`:
 
@@ -1691,294 +3244,7 @@ let spread = legs.fold(Contract::spread(symbol).add_leg(id, action).done(), |spr
 let contract = spread.build()?;
 ```
 
-### 53. `submit_oca_orders` takes the group; OCA and bracket submits check every order first and return `Error::OrdersPartiallySent` if a send fails partway
-
-`submit_oca_orders` (sync and async) takes the group name and OCA type and sets them on every
-order:
-
-| 5.x | 6.0 |
-|---|---|
-| `submit_oca_orders(orders)` | `submit_oca_orders(group: impl Into<String>, oca_type: OcaType, orders)` |
-
-In 5.x the method only numbered the orders. One built without `.oca_group(..)` went out as an
-independent order, with no error. Now a group already on an order is overwritten, and an empty
-group or `OcaType::None` is `Error::Validation`, returned before any order id is allocated.
-`OcaType::None` is left off the wire, and TWS echoes an order sent with no type as
-`ReduceWithoutBlock` (`ocaType` 3), so pass the type you want.
-
-```rust,ignore
-// 5.x
-let order1 = client.order(&aapl).buy(100).limit(50.0).oca_group("MyOCA", OcaType::CancelWithBlock).build()?;
-let order2 = client.order(&msft).buy(100).limit(45.0).oca_group("MyOCA", OcaType::CancelWithBlock).build()?;
-let ids = client.submit_oca_orders(vec![(aapl, order1), (msft, order2)])?;
-
-// 6.0
-let order1 = client.order(&aapl).buy(100).limit(50.0).build()?;
-let order2 = client.order(&msft).buy(100).limit(45.0).build()?;
-let ids = client.submit_oca_orders("MyOCA", OcaType::CancelWithBlock, vec![(aapl, order1), (msft, order2)])?;
-```
-
-`submit_oca_orders` and `BracketOrderBuilder::submit_all` now check and encode every order
-before sending the first. In 5.x they sent one order at a time, so if a later order failed its
-checks (an id at or above 1,500,000,000, an `ext_operator` TWS would reject), the earlier
-orders were already live and the error didn't say so. For a bracket, that left the parent and
-take-profit held at TWS. Those errors now send nothing and keep their types; `submit_all`'s
-signature is unchanged.
-
-Only a transport error can still stop partway. Both methods then return the new
-`Error::OrdersPartiallySent { sent, not_sent, source }` instead of the bare transport error:
-`sent` lists the orders that may be at TWS (the last one's write failed), `not_sent` the ones
-never written, and `source` the transport error. A send refused while the client reconnects
-wrote nothing (§55): its order is in `not_sent`, and when it is the first, the method returns
-`Error::Reconnecting` itself. A `match` on `Error::ConnectionReset` or
-`Error::Io` from these two methods must match the new variant instead;
-`Error::is_connection_lost()` answers for `source`, so a check through it keeps working.
-
-```rust,ignore
-// 5.x
-match result {
-    Err(Error::ConnectionReset) => reconnect_and_check_open_orders(),
-    // ...
-}
-
-// 6.0
-match result {
-    Err(Error::OrdersPartiallySent { sent, .. }) => {
-        client.wait_connected()?;
-        for id in sent {
-            // TWS answers 10147 for one that never arrived; harmless.
-            let _cancellation = client.cancel_order(id)?;
-        }
-    }
-    // ...
-}
-```
-
-Cancel by id rather than by listing: a bracket's parent and take-profit are held until the
-stop-loss transmits, and TWS keeps held orders across a reconnect without listing them in
-`open_orders`. On the async client, dropping the future between sends (a timeout or a `select!`
-branch) also stops partway, and returns no error to carry the ids.
-
-### 54. `Contract::security_type` is `Option<SecurityType>`; `SecurityType` has no `Default`
-
-An unset security type had two spellings. A `Contract` built without one, by
-`Contract::default()` or by a `ContractBuilder` with no `.security_type(..)`, held
-`SecurityType::Stock`, the enum's `Default`, and sent `STK`. A contract TWS sent without a
-`secType` decoded as `SecurityType::Other("")`. Both are now `None`, as for
-`ContractDetails::under_security_type` (§41). `SecurityType` no longer implements `Default`.
-
-```rust,ignore
-// 5.x
-if contract.security_type == SecurityType::Option { /* ... */ }
-let contract = Contract { security_type: SecurityType::Future, ..Default::default() };
-let code = contract.security_type.as_str();
-
-// 6.0
-if contract.security_type == Some(SecurityType::Option) { /* ... */ }
-let contract = Contract { security_type: Some(SecurityType::Future), ..Default::default() };
-let code = contract.security_type.as_ref().map_or("", SecurityType::as_str);
-```
-
-The typed entry points (`Contract::stock`, `Contract::call`, `Contract::futures`, ...) set the
-type as before. The compiler finds every comparison and struct-literal field. It doesn't find
-code that relied on the `Stock` default:
-
-- A `ContractBuilder` chain without `.security_type(..)` that names the contract by symbol or
-  local symbol now fails at `build()` with `Error::InvalidArgument`, since TWS would reject it
-  with error 321 ("Please enter a valid security type"). Set the type, or use `Contract::stock`.
-  A chain identified by `contract_id`, or by `security_id_type` plus `security_id`, still builds
-  without a type and sends none: TWS resolves those contracts from the id (live, server 226).
-- A struct literal that leaves `security_type` to `..Default::default()` now sends no `secType`.
-  For a lookup by symbol, TWS answers with error 321 where 5.x found the stock.
-
-`ContractBuilder::build` also accepts a contract identified only by `security_id_type` plus
-`security_id`, which 5.x rejected for lacking a symbol.
-
-`SecurityType::default()` and `unwrap_or_default()` on an `Option<SecurityType>` no longer
-compile. Write `SecurityType::Stock` where that was the intent.
-
-`Contract` derives `Serialize` / `Deserialize`. An unset field serializes as `null`. A set field
-is the wire code (`"STK"`, §47) as in 5.x, so 5.x JSON with a code still deserializes; one with
-`""` doesn't.
-
-### 55. A request refused while the client reconnects is `Error::Reconnecting`
-
-While the connection is down and the client reconnects, every request is refused before anything
-is written. Before 6.0 that refusal was `Error::ConnectionReset`, the same error a write cut off by
-the dropped connection returns, so a caller couldn't tell "not sent" from "may have been sent".
-It is now the new `Error::Reconnecting`:
-
-| Error | Means |
-|---|---|
-| `Error::Reconnecting` | refused before the write while the client reconnects; nothing reached TWS |
-| `Error::ConnectionReset` | the connection dropped: a stream or one-shot open at the time, or a write it cut off, which may have reached TWS |
-
-`is_connection_lost()` and `is_unsent()` both return `true` for `Reconnecting`, so code that
-branches through `is_connection_lost()` (wait with `wait_connected`, then retry or resubscribe)
-needs no change. A `match` on `Error::ConnectionReset` for a request call must also match
-`Error::Reconnecting`:
-
-```rust,ignore
-// before
-match client.submit_order(order_id, &contract, &order) {
-    Err(Error::ConnectionReset) => { /* sent or not? query open orders */ }
-    // ...
-}
-
-// 6.0
-match client.submit_order(order_id, &contract, &order) {
-    Err(Error::Reconnecting) => { /* not sent: wait_connected, then resend */ }
-    Err(Error::ConnectionReset) => { /* may have been sent: query open orders */ }
-    // ...
-}
-```
-
-One-shot requests (`server_time`, `managed_accounts`, `historical_data`, ...) retry on either
-error. A last attempt refused after an earlier attempt may have been written still returns
-`ConnectionReset`, since the earlier one may have reached TWS. Streams that were open when the
-connection dropped still end with `ConnectionReset`. `submit_oca_orders` and `submit_all` return
-`Reconnecting` when their first send is refused, and otherwise list a refused order in
-`OrdersPartiallySent::not_sent` (§53). Refusals after the reconnect gives up
-(`ConnectionFailed`) or after a shutdown (`Shutdown`) are unchanged.
-
-### 56. Notice 1104 is a system message and reaches the orders it names; `OrderOutcome::PendingCreation`
-
-After a 1100 (connectivity between TWS and IB lost) TWS sends 1104, "Pending to create 2
-orders: 55, 57", with no request id. In 5.x it classified as `NoticeCategory::Error`, so it
-failed every one-shot request in flight (`next_valid_order_id`, `managed_accounts`,
-`server_time`, ...) with `Err(Error::Notice(..))`, and it reached only `notice_stream`. The
-orders it names stayed at `ApiPending` on their `place_order` subscriptions with no sign of
-the outage (#1322).
-
-In 6.0:
-
-- 1104 is in `SYSTEM_MESSAGE_CODES` (now `[i32; 5]`), so `Notice::category()` is
-  `NoticeCategory::SystemMessage`, `is_system_message()` is `true` and `is_error()` is `false`.
-  It fails no request.
-- The `place_order` subscription and `order_status_stream`s of each order it names yield it
-  as `SubscriptionItem::Notice`, and `order_update_stream` yields it once. None of them ends.
-  `Notice::pending_order_ids()` reads the ids.
-- `wait_for_fill` returns the new `OrderOutcome::PendingCreation(notice)` for an order a 1104
-  names, where 5.x waited out the timeout. An exhaustive `match` on `OrderOutcome` needs the
-  arm:
-
-  ```rust,ignore
-  match client.wait_for_fill(order_id, timeout)? {
-      // ... Filled, Ended, TimedOut, Rejected as before
-      OrderOutcome::PendingCreation(notice) => {
-          // after 1101/1102, look the order up before re-sending it
-      }
-  }
-  ```
-
-```rust,ignore
-// 5.x: watch the notice stream and parse the text yourself
-if notice.code == 1104 { /* ... */ }
-
-// 6.0: on the order's own subscription
-match item? {
-    SubscriptionItem::Notice(n) if n.code == ORDER_CREATION_PENDING_CODE => {
-        // TWS has not created this order. Once connectivity returns (1101/1102),
-        // look it up in open_orders / completed_orders / executions before re-sending.
-    }
-    SubscriptionItem::Notice(n) => println!("notice: {n}"),
-    SubscriptionItem::Data(event) => { /* ... */ }
-}
-```
-
-Code that indexed `SYSTEM_MESSAGE_CODES` by position, or matched `is_system_message()` to
-mean "connectivity changed", sees 1104 too. Check `notice.code` to tell them apart. A loop
-that ends an order subscription on any `SubscriptionItem::Notice` now ends it on a 1104, while
-the order may still be pending at TWS.
-
-### 57. `positions()` ends on notice 2151 before its `PositionEnd`
-
-During an internet outage (after a 1100) TWS answers a new positions request with 2151,
-"Positions info is not available yet.", with no request id. After that it sends nothing more
-for the request, even after connectivity returns. In 5.x the 2151 reached only `notice_stream`,
-and the `positions()` subscription waited for a `PositionEnd` that never came (#1323).
-
-In 6.0 a positions subscription that has not yet received its `PositionEnd` ends with
-`Err(Error::Notice(notice))`, where `notice.code == POSITIONS_UNAVAILABLE_CODE`. A subscription
-that already has its `PositionEnd` is a live stream that TWS resumes after the outage. It yields
-the 2151 as `SubscriptionItem::Notice` and stays open. `notice_stream` still gets the 2151.
-
-```rust,ignore
-// 5.x: during an outage this loop never reached PositionEnd or an error
-// 6.0: it gets Err(Notice(2151)) instead
-for update in subscription.iter_data() {
-    match update {
-        Ok(PositionUpdate::Position(position)) => println!("{position:?}"),
-        Ok(PositionUpdate::End) => break,
-        Err(Error::Notice(n)) if n.code == POSITIONS_UNAVAILABLE_CODE => {
-            // TWS will not answer this request. Request positions again after the 1102
-            // (expected to be answered; unverified on this client after a 2151).
-            break;
-        }
-        Err(e) => return Err(e),
-    }
-}
-```
-
-A loop that treated every `Err` from `positions()` as a lost connection now also sees the 2151.
-Check `notice.code` to tell them apart.
-
-### 58. Stream gaps are `SubscriptionItem::Gap`, not negative-code notices
-
-In 5.x the client reported two of its own events on a subscription as a `SubscriptionItem::Notice`
-with a negative code:
-
-- the consumer fell behind its channel and frames were dropped (`SUBSCRIPTION_LAG_CODE`, -6,
-  async only)
-- `Client::resubscribing` reopened the stream after a reconnect (`TRANSPORT_RECONNECT_CODE`, -8)
-
-These shared a type with TWS's notices and classified as `NoticeCategory::Error`, so an
-`is_error()` arm took them for a TWS rejection. In 6.0 they are a new variant,
-`SubscriptionItem::Gap(Gap)`, where `Gap` is `Lagged { skipped }` or `Reconnected`. A
-`Notice` on a subscription now always comes from TWS (#1370).
-
-```rust,ignore
-// 5.x
-match item {
-    Ok(SubscriptionItem::Data(bar)) => process(bar),
-    Ok(SubscriptionItem::Notice(n)) if n.code == TRANSPORT_RECONNECT_CODE => resync(),
-    Ok(SubscriptionItem::Notice(n)) if n.code == SUBSCRIPTION_LAG_CODE => resync(),
-    Ok(SubscriptionItem::Notice(n)) => log::info!("{n}"),
-    Err(e) => return Err(e),
-}
-
-// 6.0
-use ibapi::subscriptions::Gap; // also in the prelude
-match item {
-    Ok(SubscriptionItem::Data(bar)) => process(bar),
-    Ok(SubscriptionItem::Gap(_)) => resync(), // Reconnected, Lagged, LiveUpdatesLost (§72)
-    Ok(SubscriptionItem::Notice(n)) => log::info!("{n}"),
-    Err(e) => return Err(e),
-}
-```
-
-`SubscriptionItem` is not `#[non_exhaustive]`, so a match without a wildcard arm stops compiling
-until it handles `Gap`. A match with a wildcard arm compiles and sends gaps there.
-
-Readers that assemble a complete result (`collect_to_end_within`, `next_batch` and what is built
-on them, such as `contract_details` and account-summary snapshots) returned
-`Err(Error::Notice(n))` with `n.code == SUBSCRIPTION_LAG_CODE`. They now return
-`Err(Error::Gap(gap))`:
-
-```rust,ignore
-// 5.x
-Err(Error::Notice(n)) if n.code == SUBSCRIPTION_LAG_CODE => retry(),
-// 6.0
-Err(Error::Gap(_)) => retry(),
-```
-
-Data-only readers (`iter_data`, `next_data`, `filter_data`, `into_data`) drop a gap and log it
-at `warn!`, as they dropped the lag and reconnect notices.
-
-`SUBSCRIPTION_LAG_CODE` is removed. The notice stream's reconnect moved to a typed event too; see
-§60.
-
-### 59. `historical_ticks` returns the ticks; `TickSubscription` is removed
+### `historical_ticks` returns the ticks; `TickSubscription` is removed
 
 A historical ticks reply is finite: TWS sends the ticks and marks the reply complete, in one
 frame in every capture taken ([wire facts](wire-facts/market-data.md#historical-ticks-reply)).
@@ -1988,7 +3254,7 @@ iterate.
 
 | Item (sync and async) | 5.x | 6.0 |
 |---|---|---|
-| `HistoricalTicksBuilder::last()` (5.x `trade()`, §39) | `TickSubscription<TickLast>` | `Vec<TickLast>` |
+| `HistoricalTicksBuilder::last()` (5.x `trade()`, [shared tick types](#tick-by-tick-and-historical-ticks-share-ticklast-tickbidask-and-tickmidpoint)) | `TickSubscription<TickLast>` | `Vec<TickLast>` |
 | `HistoricalTicksBuilder::mid_point()` | `TickSubscription<TickMidpoint>` | `Vec<TickMidpoint>` |
 | `HistoricalTicksBuilder::bid_ask(..)` | `TickSubscription<TickBidAsk>` | `Vec<TickBidAsk>` |
 | `TickSubscription`, `TickSubscriptionIter`, `TickSubscriptionOwnedIter`, `TickSubscriptionTryIter`, `TickSubscriptionTimeoutIter`, `TickDecoder` | public | removed |
@@ -2041,143 +3307,353 @@ subscription. What it does not show:
   `cancel_historical_ticks` required. That is why `cancel_historical_ticks` and
   `TickSubscription::request_id()` are gone.
 
-### 60. `notice_stream` yields `NoticeEvent`; the negative notice codes are removed
+### `resubscribing` reopens historical bars that TWS ended with 10182; `Gap::LiveUpdatesLost`
 
-`NoticeStream` (`next`, `try_next`, `next_timeout`, `iter`, `stream`) and the stream from
-`ClientBuilder::connect_with_notice_stream` now yield `NoticeEvent` instead of `Notice`. TWS's
-notices arrive as `NoticeEvent::Notice`. The client's own events, which 5.x sent as notices with
-negative codes, have their own variants (#1370):
+During an internet outage the API connection stays up, so `Client::resubscribing` saw no
+reconnect. TWS ends a historical bar request with live updates (`subscribe_with_updates`) with
+error 10182 "Failed to request live updates (disconnected)." when the request's HMDS farm breaks,
+and never serves that request again (live 2026-11-30, paper TWS 223). The 5.x stream ended with
+`Err(Error::Notice)` on it.
 
-| 5.x notice code | 6.0 event |
-|---|---|
-| `HANDSHAKE_UNKNOWN_FRAME_CODE` (-3) | `NoticeEvent::DroppedFrame(DroppedFrame::UnexpectedInHandshake { kind })` |
-| `HANDSHAKE_DECODE_FAILURE_CODE` (-4) | `NoticeEvent::DroppedFrame(DroppedFrame::DecodeFailed { kind, error })` |
-| `UNKNOWN_MESSAGE_TYPE_CODE` (-5) | `NoticeEvent::DroppedFrame(DroppedFrame::UnknownType { message_id })` |
-| `NOTICE_STREAM_LAG_CODE` (-7, async) | `NoticeEvent::Gap(Gap::Lagged { skipped })` |
-| `TRANSPORT_RECONNECT_CODE` (-8) | `NoticeEvent::Gap(Gap::Reconnected)` |
+The 6.0 stream logs the 10182, waits until TWS reports a recovery (the 1102, or each HMDS farm it
+reported broken back), opens the request again, and yields `SubscriptionItem::Gap(Gap::LiveUpdatesLost)`
+before the new request's first item. The new `Bars` hold the outage's bars and overlap the ones
+already received: replace your bars, don't append. The wait has no time limit; drop the async
+stream, or disconnect the client, to stop it.
 
-The constants are removed, along with `Notice::is_client_synthesized` and
-`Notice::is_handshake_synthetic`: every `Notice` now comes from TWS. Delivery is unchanged:
-the same conditions are reported at the same points. Each `DroppedFrame` is logged at `warn!`,
-including a handshake `DecodeFailed`, which 5.x did not log. The message id in `UnknownType`,
-which 5.x put in the notice text, is now a field.
-
-`NoticeEvent` and `DroppedFrame` are not `Serialize`. To serialize the stream, serialize the
-`Notice` inside `NoticeEvent::Notice`.
+`Gap` gains the `LiveUpdatesLost` variant. A `match` on `Gap` without a wildcard arm needs one
+for it, including one over `NoticeEvent::Gap`, which never carries it: the notice stream shares
+the `Gap` type.
 
 ```rust,ignore
-// 5.x
-for notice in notices.iter() {
-    match notice.code {
-        TRANSPORT_RECONNECT_CODE => resubscribe(),
-        c if c < 0 => log::warn!("client event: {notice}"),
-        1101 | 1102 => resync(),
+// 5.x: the stream ends on the farm loss
+for item in client.resubscribing(open) {
+    if let Err(Error::Notice(n)) = &item {
+        if n.code == 10182 { /* open the request again yourself, once the farm is back */ }
+    }
+}
+
+// 6.0: a gap, then the reopened request's bars
+for item in client.resubscribing(open) {
+    match item {
+        Ok(SubscriptionItem::Gap(Gap::LiveUpdatesLost)) => bars.clear(), // the next Bars replace them
+        Ok(SubscriptionItem::Data(frame)) => process(frame),
         _ => {}
     }
 }
+```
+
+### A reversed `between` range is `ValidationError::InvalidRange`
+
+`historical_data(..).between(start, end)` and `historical_ticks(..).between(start, end)` with
+`end <= start`, and `historical_data(..).between(start, end)` on a continuous future with `start`
+at or after now, returned `Error::InvalidArgument` with a message. They now return
+`Error::Validation(ValidationError::InvalidRange { start, end, reason })`, with the range as
+passed. A range computed at runtime, such as a backfill resuming from its last tick, can be
+matched without parsing the message.
+
+```rust,ignore
+// 5.x
+match client.historical_data(&contract, BarSize::Hour).between(start, end).fetch() {
+    Err(Error::InvalidArgument(msg)) if msg.contains("end > start") => skip(),
+    other => handle(other),
+}
 
 // 6.0
-use ibapi::subscriptions::{Gap, NoticeEvent};
+use ibapi::builder::ValidationError;
 
-for event in notices.iter() {
-    match event {
-        NoticeEvent::Gap(Gap::Reconnected) => resubscribe(),
-        // 5.x sent this to the `c < 0` arm; resyncing is the safe handling (async only).
-        NoticeEvent::Gap(Gap::Lagged { .. }) => resync(),
-        // `Gap` is `#[non_exhaustive]` (§89). `LiveUpdatesLost` comes only from
-        // `Client::resubscribing` (§72), never a notice stream.
-        NoticeEvent::Gap(_) => resync(),
-        NoticeEvent::DroppedFrame(frame) => log::warn!("client event: {frame}"),
-        NoticeEvent::Notice(n) if matches!(n.code, 1101 | 1102) => resync(),
-        NoticeEvent::Notice(_) => {}
+match client.historical_data(&contract, BarSize::Hour).between(start, end).fetch() {
+    Err(Error::Validation(ValidationError::InvalidRange { .. })) => skip(),
+    other => handle(other),
+}
+```
+
+For `historical_ticks`, the error is the `error` field of the `TicksBetweenError`.
+
+The compiler does not catch this: an arm matching `Error::InvalidArgument` for these checks still
+compiles and no longer matches. Search for `InvalidArgument` near `between` calls. `.ending()` on
+a continuous future and `buffer_limit` with `fetch` still return `Error::InvalidArgument`.
+
+### `historical_schedules` is `historical_schedule`
+
+The method returns one `Schedule`, so its name is singular now. Only the name changed; the
+builder, its `ending(..)` and its `fetch()` are as before. The examples are renamed to match:
+`historical_schedule`, `historical_schedule_ending_now` and `async_historical_schedule`.
+
+```rust,ignore
+// 5.x
+let schedule = client.historical_schedules(&contract, 30.days()).fetch()?;
+
+// 6.0
+let schedule = client.historical_schedule(&contract, 30.days()).fetch()?;
+```
+
+The compiler finds every call.
+
+## Accounts and portfolio
+
+### PnL figures are `Option<f64>`
+
+`PnLSingle::daily_pnl`, `unrealized_pnl`, `realized_pnl` and `value`, and `PnL::daily_pnl`, were `f64`. A figure TWS left out of the frame decoded as `0.0`, indistinguishable from a real zero. TWS leaves out `unrealized_pnl` for a flat position, for one. They are now `Option<f64>`, `None` for a figure TWS left out, as `PnL::unrealized_pnl` and `realized_pnl` already were.
+
+```rust,ignore
+// 5.x
+println!("daily {:.2}", pnl.daily_pnl);
+
+// 6.0
+if let Some(daily) = pnl.daily_pnl {
+    println!("daily {daily:.2}");
+}
+let daily = pnl.daily_pnl.unwrap_or(0.0); // where the old numeric reading is wanted
+```
+
+Handle `None`, or call `unwrap_or(0.0)` where the old reading of an unset figure as `0.0` is wanted. The compiler finds every use of the five fields as `f64`.
+
+The compiler does not catch the serialized form. `PnL` and `PnLSingle` derive `Serialize` / `Deserialize`, and an unset figure now serializes as `null`, where it was a number; the `utoipa` schemas mark the five fields nullable. JSON written by 5.x still deserializes, but an unset figure stored as `0` reads back as `Some(0.0)`, not `None`.
+
+### `account_updates_multi` takes a `LedgerOnly`
+
+`Client::account_updates_multi` (async and blocking) takes `ledger_only: accounts::LedgerOnly`, TWS's `ledgerAndNLV` flag for the account-updates-by-model request. `LedgerOnly::Yes` delivers only the per-currency ledger keys (`CashBalance`, `NetLiquidationByCurrency`, ...), TWS's light-weight request; `LedgerOnly::No` delivers those plus the account-level keys (`NetLiquidation`, `BuyingPower`, `AvailableFunds`, ...). The ledger keys carry a `$LEDGER-` prefix (`$LEDGER-CashBalance`) only when the TWS/Gateway API setting "Prepend '$LEDGER-' prefix to per-currency account values" is on. 5.x always sent `Yes`, so the account-level keys could not be requested.
+
+```rust,ignore
+use ibapi::accounts::LedgerOnly;
+
+// 5.x
+let updates = client.account_updates_multi(Some(&account), None)?;
+
+// 6.0: `LedgerOnly::Yes` keeps the 5.x request
+let updates = client.account_updates_multi(LedgerOnly::Yes).account(&account).subscribe()?;
+// or ask for the account-level keys as well
+let updates = client.account_updates_multi(LedgerOnly::No).account(&account).subscribe()?;
+```
+
+Add the argument. The compiler finds every call that lacks it. It does not choose the value for you, and `LedgerOnly` has no default: pass `Yes` to receive what 5.x received, or `No` to receive the account-level keys as well, as verified against a live gateway (`docs/wire-facts/accounts.md`). The method also returns a builder now; see [id parameters](#ids-go-in-as-impl-intoxid-and-come-out-raw).
+
+### `positions()` ends on notice 2151 before its `PositionEnd`
+
+During an internet outage (after a 1100) TWS answers a new positions request with 2151,
+"Positions info is not available yet.", with no request id. After that it sends nothing more
+for the request, even after connectivity returns. In 5.x the 2151 reached only `notice_stream`,
+and the `positions()` subscription waited for a `PositionEnd` that never came (#1323).
+
+In 6.0 a positions subscription that has not yet received its `PositionEnd` ends with
+`Err(Error::Notice(notice))`, where `notice.code == POSITIONS_UNAVAILABLE_CODE`. A subscription
+that already has its `PositionEnd` is a live stream that TWS resumes after the outage. It yields
+the 2151 as `SubscriptionItem::Notice` and stays open. `notice_stream` still gets the 2151.
+
+```rust,ignore
+// 5.x: during an outage this loop never reached PositionEnd or an error
+// 6.0: it gets Err(Notice(2151)) instead
+for update in subscription.iter_data() {
+    match update {
+        Ok(PositionUpdate::Position(position)) => println!("{position:?}"),
+        Ok(PositionUpdate::End) => break,
+        Err(Error::Notice(n)) if n.code == POSITIONS_UNAVAILABLE_CODE => {
+            // TWS will not answer this request. Request positions again after the 1102
+            // (expected to be answered; unverified on this client after a 2151).
+            break;
+        }
+        Err(e) => return Err(e),
     }
 }
 ```
 
-`NoticeEvent` and `DroppedFrame` are in `ibapi::subscriptions` and the prelude.
+A loop that treated every `Err` from `positions()` as a lost connection now also sees the 2151.
+Check `notice.code` to tell them apart.
 
-### 61. The hedge's open/close is `Option<OrderOpenClose>`
+### `request_fa` is `fa_config`; `subscribe_to_group_events` is `display_group_events`
 
-5.x `Order::delta_neutral_open_close` was a `String` (`"O"`, `"C"`, or empty for unset) beside
-`Order::open_close`, which is an `Option<orders::OrderOpenClose>`. Both now have that type; the
-hedge's field is now `DeltaNeutralHedge::open_close` (§62). `None` is unset and is sent as no
-value; a value the crate doesn't model is `OrderOpenClose::Unknown(raw)` and is sent back
-unchanged.
-
-```rust,ignore
-use ibapi::orders::OrderOpenClose;
-
-// order: ibapi::orders::Order; hedge: ibapi::orders::DeltaNeutralHedge (§62)
-
-// 5.x
-order.delta_neutral_open_close = "O".to_string();
-if order.delta_neutral_open_close.is_empty() { /* unset */ }
-
-// 6.0
-hedge.open_close = Some(OrderOpenClose::Open);
-if hedge.open_close.is_none() { /* unset */ }
-let code = hedge.open_close.as_ref().map(OrderOpenClose::as_str); // where "O" / "C" is wanted
-```
-
-The compiler finds every assignment and comparison. It doesn't catch the serialized form:
-`Order` derives `Serialize` / `Deserialize`, and an unset field now serializes as `null` where
-it was `""`. A set field is the wire code (`"O"`, §47) as in 5.x. The key moved under
-`delta_neutral` (§62); 5.x `Order` JSON as a whole already doesn't load (§47, §82).
-
-### 62. Delta-neutral hedge fields move into `Order::delta_neutral`
-
-The ten flat `delta_neutral_*` fields on `Order` are one `Option<orders::DeltaNeutralHedge>`.
-`None` is no hedge. A hedge always has an order type, so `DeltaNeutralHedge::order_type` is an
-`OrderType`, not an `Option`; the other fields keep their names without the prefix. TWS treats
-the hedge order type the same way: without one, it drops the hedge fields it is sent
-(`docs/wire-facts/orders.md`), and the C# client sends and reads every hedge field but the aux
-price only under a hedge order type. 5.x could send fields that TWS ignored.
-
-| 5.x `Order` field | 6.0 |
-|---|---|
-| `delta_neutral_order_type: Option<OrderType>` | `delta_neutral: Option<DeltaNeutralHedge>`; `None` for no hedge |
-| `delta_neutral_aux_price`, `delta_neutral_con_id`, `delta_neutral_settling_firm`, `delta_neutral_clearing_account`, `delta_neutral_clearing_intent` | `aux_price`, `contract_id`, `settling_firm`, `clearing_account`, `clearing_intent` on `DeltaNeutralHedge`, same types |
-| `delta_neutral_open_close: String` | `open_close: Option<OrderOpenClose>` on `DeltaNeutralHedge` (§61) |
-| `delta_neutral_short_sale: bool`, `delta_neutral_short_sale_slot: ShortSaleSlot`, `delta_neutral_designated_location: String` | `short_sale: HedgeShortSale` on `DeltaNeutralHedge` |
-
-`HedgeShortSale` holds only the combinations that mean something: `No`, `SlotUnset` (a short
-sale with no slot), `Broker`, `ThirdParty { designated_location }`, and
-`Unknown { slot, designated_location }` for a slot code this version doesn't model. A slot or
-location set without `delta_neutral_short_sale` has no 6.0 form. TWS clears such a slot itself.
+These were the only `request_*` / `subscribe_*` methods on `Client`; the getters around them are
+named for what they return (`display_groups`, `family_codes`, …). Both are renamed (async and
+blocking) with no deprecated alias. Arguments and return types are unchanged.
+`display_group_events` pairs with `display_groups()`.
 
 ```rust,ignore
-use ibapi::orders::{order_builder, Action, DeltaNeutralHedge, HedgeShortSale, OrderType, ShortSaleSlot, VolatilityType};
-
-let mut order = order_builder::volatility(Action::Buy, 1.0, 20.0, VolatilityType::Annual);
-
 // 5.x
-order.delta_neutral_order_type = Some(OrderType::Market);
-order.delta_neutral_con_id = 265598;
-order.delta_neutral_short_sale = true;
-order.delta_neutral_short_sale_slot = 2;
-order.delta_neutral_designated_location = "XYZ".into();
-if let Some(t) = &order.delta_neutral_order_type { /* hedged */ }
+let cfg = client.request_fa(FaDataType::Groups)?;
+let group = client.subscribe_to_group_events(1)?;
 
 // 6.0
-order.delta_neutral = Some(DeltaNeutralHedge {
-    contract_id: 265598,
-    short_sale: HedgeShortSale::ThirdParty { designated_location: "XYZ".into() },
-    ..DeltaNeutralHedge::new(OrderType::Market)
-});
-if let Some(hedge) = &order.delta_neutral { /* hedged; hedge.order_type */ }
+let cfg = client.fa_config(FaDataType::Groups)?;
+let group = client.display_group_events(1)?;
 ```
 
-`Order::is_delta_neutral()` is unchanged and now returns `delta_neutral.is_some()`. Decoding an
-order that TWS sent with hedge fields but no hedge order type gives `delta_neutral: None`; TWS
-sends no such order (`docs/wire-facts/orders.md`).
+The examples are renamed to match: `fa_config` / `async_fa_config`.
 
-The compiler finds every read, write and struct literal. It doesn't catch the serialized form:
-`Order` derives `Serialize` / `Deserialize`, and the ten keys are now one `delta_neutral` key,
-`null` or an object. Its `short_sale` is `"No"`, `"SlotUnset"`, `"Broker"`,
-`{"ThirdParty":{"designated_location":"XYZ"}}` or `{"Unknown":{..}}`. 5.x `Order` JSON as a
-whole already doesn't load (§47, §82). `HedgeShortSale` is `ShortSaleSlot` (§82) plus `No`.
+### `PositionUpdate::End`, `PositionUpdateMulti::End` and `FamilyCode::account`
 
-### 63. `ScannerSubscription::new` takes the instrument and scan code; filters move into the struct
+`PositionUpdate::PositionEnd` and `PositionUpdateMulti::PositionEnd` are `End`, as in
+`AccountUpdate`, `AccountUpdateMulti`, `AccountSummaryResult` and `HistoricalDataFrame`.
+`FamilyCode::account_id` is `account`, as in `Position`, `PositionMulti` and the other account
+structs.
+
+```rust,ignore
+// 5.x
+PositionUpdate::PositionEnd => break,
+println!("{}", family_code.account_id);
+
+// 6.0
+PositionUpdate::End => break,
+println!("{}", family_code.account);
+```
+
+The compiler finds every use. It doesn't catch the serialized form: `FamilyCode` derives
+`Serialize` / `Deserialize`, and its key is now `account`, so JSON written by 5.x with
+`account_id` no longer deserializes.
+
+### Account newtypes live at `accounts::`; `account_summary` takes `impl Into<AccountGroup>`
+
+`accounts::types` is crate-private. `AccountId`, `ModelCode` and `AccountGroup` are re-exported
+at `ibapi::accounts`, as `ContractId` is at `ibapi::contracts`, and stay in the prelude.
+
+```rust,ignore
+// 5.x
+use ibapi::accounts::types::{AccountGroup, AccountId, ModelCode};
+// 6.0
+use ibapi::accounts::{AccountGroup, AccountId, ModelCode};
+```
+
+`account_summary` and `account_summary_snapshots` (async and blocking) take
+`group: impl Into<AccountGroup>` instead of `&AccountGroup`, like the id parameters ([id parameters](#ids-go-in-as-impl-intoxid-and-come-out-raw)).
+`AccountGroup` gains `From<&String>` and `From<&AccountGroup>`, so `&str`, `String`, `&String`,
+`AccountGroup` and `&AccountGroup` all compile. Like `AccountId`, it also converts into `String`,
+derefs to `str` and implements `Hash`. An argument that took its type from the
+parameter (`&name.into()`) no longer does.
+
+```rust,ignore
+// 5.x
+let summary = client.account_summary(&AccountGroup("All".to_string()), AccountSummaryTags::ALL)?;
+// 6.0
+let summary = client.account_summary("All", AccountSummaryTags::ALL)?;
+```
+
+## News, scanner and WSH
+
+### `ArticleType` keeps unrecognized codes
+
+In 5.x, `From<i32> for ArticleType` read any code it did not model as `Text`. `news_article`
+did not use it; since 5.4.0 it has returned `Error::Parse` for such a code and dropped the
+article. `ArticleType` now takes the shape of the other integer-coded enums ([unrecognized codes](#combolegopenclose-and-marketdatatype-keep-unrecognized-codes)):
+
+- **A new `Unknown(i32)` variant.** `news_article` returns the article with
+  `ArticleType::Unknown(code)` and the body passed through unchanged; it no longer fails.
+  `From<i32>` returns `Unknown(code)` outside `0` (`Text`) and `1` (`Binary`). The new
+  `From<ArticleType> for i32` returns the code unchanged.
+- **The variants no longer have explicit discriminants**, so `value as i32` no longer compiles.
+  Use `i32::from(value)`.
+- An exhaustive `match` needs an arm for `Unknown`. `ArticleType` is now also `Copy` and `Eq`.
+
+```rust,ignore
+// 6.0
+match article.article_type {
+    ArticleType::Text => { /* HTML or plain text */ }
+    ArticleType::Binary => { /* Base64; decode it */ }
+    ArticleType::Unknown(code) => { /* a type this version doesn't model */ }
+}
+```
+
+### `NewsArticle::time` is `Option`
+
+An article with no time, or one the client couldn't parse, arrived dated 1970-01-01, which
+looked like a real date to code that sorts or filters by time. A tick news timestamp out of
+range instead ended the `contract_news` or `broad_tape_news` subscription with `Error::Parse`.
+Now:
+
+- **`NewsArticle::time` is `Option<OffsetDateTime>`**, `None` in all of those cases. The
+  subscription carries on, and unparseable text or an out-of-range timestamp is logged with
+  `log::warn!` and the raw value.
+- **Serde:** an unset time serializes as `null`.
+
+```rust,ignore
+// 5.x
+println!("{}", article.time);
+articles.sort_by_key(|a| a.time);
+
+// 6.0
+match article.time {
+    Some(time) => println!("{time}"),
+    None => println!("time unknown"),
+}
+articles.sort_by_key(|a| a.time); // None sorts first
+```
+
+### `NewsBulletin::message_type` is a `BulletinType`
+
+`NewsBulletin::message_type` held the bulletin's wire code as an `i32`: `1` regular bulletin, `2` exchange no longer available for trading, `3` exchange available for trading. It is now a `news::BulletinType` with a variant for each of those codes and `Unknown(i32)` for a code this version does not model, which keeps the code as received. `BulletinType::from(i32)` and `i32::from(BulletinType)` convert between the two.
+
+```rust,ignore
+// 5.x
+match bulletin.message_type {
+    2 => mark_closed(&bulletin.exchange),
+    3 => mark_open(&bulletin.exchange),
+    _ => {}
+}
+
+// 6.0
+use ibapi::news::BulletinType;
+
+match bulletin.message_type {
+    BulletinType::ExchangeUnavailable => mark_closed(&bulletin.exchange),
+    BulletinType::ExchangeAvailable => mark_open(&bulletin.exchange),
+    BulletinType::Regular | BulletinType::Unknown(_) => {}
+}
+let code = i32::from(bulletin.message_type); // where the wire code is needed
+```
+
+Match on the variants, or call `i32::from(..)` where the wire code is needed. The compiler finds every comparison with an integer.
+
+Serialized, `message_type` is the wire code ([wire enums](#wire-enums-serialize-in-their-wire-form)), the number 5.x wrote, so `NewsBulletin` JSON written by 5.x still deserializes. The `utoipa` schema is an integer, as before.
+
+### `historical_news` takes `total_results: u16`
+
+`Client::historical_news` (async and blocking) took `total_results: u8`, which capped a request at 255 headlines. IB documents the maximum as 300. The parameter is now `u16`.
+
+```rust,ignore
+// 5.x
+let total_results: u8 = 255;
+let headlines = client.historical_news(contract_id, &["BRFG"], start, end, total_results)?;
+
+// 6.0 (with the builder from the next section)
+let total_results: u16 = 300;
+let headlines = client.historical_news(contract_id, &["BRFG"]).since(start).limit(total_results).subscribe()?;
+```
+
+Integer literals and untyped bindings compile unchanged. Where the argument is a typed `u8`, the compiler reports it; convert with `.into()` or declare it `u16`. The compiler does not check the range: the crate sends any `u16` as given. TWS returns at most 300 headlines for a larger value, without a notice, and rejects 0 with error 321 ([wire facts](wire-facts/news.md#historical-news-total_results-range)).
+
+A later change, [`historical_news` returns a builder](#historical_news-returns-a-builder), replaces the signature with a builder; `total_results` is now `.limit(n)`.
+
+### `historical_news` returns a builder
+
+`Client::historical_news` (async and blocking) took `start_time`, `end_time` and
+`total_results` and returned the headline stream. It now takes `contract_id` and
+`provider_codes` and returns a `HistoricalNewsBuilder`:
+
+- `.before(time)`: headlines strictly before `time`.
+- `.since(time)`: headlines at or after `time`.
+- `.limit(n)`: at most `n` headlines, 1 – 300; default 300.
+- `.subscribe()`: the stream `historical_news` returned.
+- `.page()`: a `HistoricalNewsPage`, the headlines plus TWS's `has_more` flag.
+
+```rust,ignore
+// 5.x
+let headlines = client.historical_news(contract_id, &["BRFG"], start, end, 10)?;
+
+// 6.0
+let headlines = client.historical_news(contract_id, &["BRFG"]).since(start).limit(10).subscribe()?;
+```
+
+**Results change.** The 5.x range had no effect: the times were sent in a format TWS ignores
+without a notice, so every request returned the newest headlines. TWS also uses only one bound per
+request: given both, it reads the start time as the newest bound and ignores the end time
+([wire facts](wire-facts/news.md#historical-news-range-and-has_more)). So pick the bound that
+matches the intent. For "what happened since `start`", use `.since(start)`. For "the latest
+headlines before `end`", use `.before(end)`.
+A 5.x call whose range was not the latest headlines returned the wrong ones; the same call with a
+bound now returns what it asked for.
+
+The compiler reports every call. Nothing it can check depends on which bound you choose.
+
+### `ScannerSubscription::new` takes the instrument and scan code; filters move into the struct
 
 TWS rejects a scan that has no instrument or no scan code (error 162,
 [wire facts](wire-facts/scanner.md#scanner-required-fields-and-maturity-filters)), and
@@ -2231,7 +3707,7 @@ compiles unchanged; an `i32` variable needs `i64::from(..)`. What it does not ca
   `filter_options` is a new key, empty when missing.
 - `location_code` stays optional: TWS accepts a scan without one.
 
-### 64. `ScannerSubscription::number_of_rows` is `Option<i32>`
+### `ScannerSubscription::number_of_rows` is `Option<i32>`
 
 `number_of_rows` was an `i32` with two meanings of "not set": `-1`, the default, was sent to
 TWS, and `i32::MAX` was left off the wire. Both get TWS's maximum of 50 rows
@@ -2263,851 +3739,7 @@ The compiler reports a bare integer. What it does not catch:
 - JSON written by 5.x has `"number_of_rows": -1` by default. It deserializes as `None`, so a
   stored scan still gets TWS's maximum. Only `Some(-1)` built in code is rejected.
 
-### 65. Order codes outside 200-399 move out of `NoticeCategory::Error`
-
-Thirteen order codes outside the order-rejection band no longer classify as `NoticeCategory::Error`.
-Each was verified against a paper account (`docs/wire-facts/orders.md`):
-
-| Codes | Category | Meaning |
-| ----- | -------- | ------- |
-| 103, 110, 461, 10244, 10311, 10317 | `OrderRejection` | TWS rejected a new order and created none |
-| 104, 105, 10067, 10147, 10148, 10241, 10242 | `OrderChangeRejection` (new) | TWS refused a cancel or modify, and the request changed nothing |
-
-The two sets are public as `ORDER_REJECTION_CODES` and `ORDER_CHANGE_REJECTION_CODES`. One more
-order code outside the band, 404 (held for a locate), moves to `Warning`; see §69.
-
-`NoticeCategory` is `#[non_exhaustive]`, so a `match` compiles unchanged, but a
-`NoticeCategory::Error` arm no longer sees these codes. `is_error()` is still true for all of
-them; which subscription ends on them is in §68 and §70. TWS sends 10242 with request id 0, so it
-is reported against order id 0, not the modified order: `order_update_stream` sees it tagged as
-order 0, the modified order's `place_order` subscription gets no reply, and only a subscription
-for an order 0 the caller placed would receive it. A wildcard arm is where the seven
-`OrderChangeRejection` codes now land.
-
-Check code that drops an order on `is_order_rejection()`. On a modify of a working order, TWS also
-answers with an `OrderRejection` code (201, 321), and the order goes on working with its earlier
-terms. Treat the order as gone only when no status has been seen for it and the request was a new
-order; for an order from an earlier connection, which has no status on this one, look it up
-(`open_orders`, `completed_orders`) first. For an
-`OrderChangeRejection`, the order keeps its state; read its statuses or `open_orders` to learn it.
-
-A refused cancel or modify that arrives before any status for the order no longer starts an
-`order_status_stream`, so `wait_for_fill` does not report it as `OrderOutcome::Rejected`.
-
-Only an `OrderRejection` does (#1382). An error still classified as `NoticeCategory::Error`,
-such as 161 (not cancellable), 100 (message rate) or 10363 (non-ASCII `ext_operator`), used to
-end the stream and the wait as `Rejected` when it came before any status; it now reaches neither, and the wait ends on the order's status or at its timeout. The
-`place_order` subscription still yields it as `Err(Error::Notice)`. Code that relied on the old
-`Rejected` for such a code reads it from that subscription, or from `order_update_stream`.
-
-An `OrderRejection` before any status no longer ends them either when the order id is below the
-next valid id TWS gave the connection at its handshake (#1398). Such an order may have been placed
-on an earlier connection, and the rejection may refuse a modify of it: a modify to size 0 from a
-new connection drew 321 with no status while the order went on working (live 2026-11-30). The
-stream yields it as `SubscriptionItem::Notice` and goes on; `wait_for_fill` looks the order up and
-returns `OrderOutcome::Rejected` only when neither `open_orders` nor `completed_orders` lists it
-(a lookup cut short leaves the wait to its timeout; a read error such as a lost connection
-ends it, §109).
-The stream does not end on such a rejection, even when TWS never created the order: a reader of the stream alone calls `find_order`.
-Code that matched `Err(Error::Notice)` on the stream for such an order matches the notice instead:
-
-```rust,ignore
-match item {
-    Err(Error::Notice(notice)) => { /* rejected: TWS created no order */ }
-    Ok(SubscriptionItem::Notice(notice)) if notice.is_order_rejection() => {
-        // may be a refused modify of an older order: settle with find_order
-    }
-    _ => {}
-}
-```
-
-### 66. `OrderData::order_id` is removed; `completed_orders` returns `Subscription<CompletedOrder>`
-
-`OrderData::order_id` duplicated `order.order_id`. For an open order both held the same id; for a
-completed order it was always `-1`, because the `CompletedOrder` message has no top-level id and
-3.0 kept `-1` from the text decoder. The field is gone, so there is one place to read the id.
-`OpenOrder` still sends a top-level id: the decoder uses it for `order.order_id` when the order
-itself leaves the id out.
-
-A completed order is no longer an `OrderData`. `completed_orders` returns
-`Subscription<CompletedOrder>`, and `StartupMessage::CompletedOrder` carries a `CompletedOrder`.
-It has the same `contract`, `order` and `order_state` fields. `Orders`, which `open_orders`,
-`all_open_orders` and `auto_open_orders` still return, no longer decodes completed records.
-
-```rust,ignore
-// 5.x
-let id = data.order_id;          // -1 on a completed record
-for row in client.completed_orders(ApiOnly::No)?.iter_data() {
-    if let Orders::OrderData(data) = row? {
-        println!("{} {}", data.order.perm_id, data.order_state.status);
-    }
-}
-
-// 6.0
-let id = data.order.order_id;
-for completed in client.completed_orders(ApiOnly::No)?.iter_data() {
-    let completed = completed?;
-    println!("{} {}", completed.order.perm_id, completed.status().status);
-}
-```
-
-The compiler flags every read of the removed field and every `Orders` pattern on a
-`completed_orders` row. A function that took `Subscription<Orders>` or `Vec<Orders>` for both
-open and completed replies needs a second signature for `CompletedOrder`. Serialized `OrderData`
-has no `order_id` key; 5.x `OrderData` JSON already doesn't load, because `Order`'s doesn't
-(§47, §82).
-
-Order ids are per API client, so pair `order.order_id` with `order.client_id`: a second client can
-see another client's order under a low id such as `1`. A completed record can carry
-`order.order_id` `0` (cancelled orders listed with `order.client_id` `0`), so match a completed
-record on `order.perm_id`.
-
-To read a completed record's status and quantities, use `CompletedOrder::status()`.
-A completed order's `order.total_quantity` is the quantity left unfilled, not the size ordered.
-
-### 67. Order ids 0 and -1 are rejected before sending
-
-`place_order`, `submit_order` and `submit_orders` return
-`Error::Validation(ValidationError::InvalidField { field: "OrderId", .. })` for order id 0 and
-send nothing. In 5.x the send succeeded and TWS answered with notice 10149 "Invalid order id: 0"
-on the order's stream, placing no order (live 2026-11-30).
-
-Order id -1 is refused the same way, by those three (as the order's own, parent or preset
-attached-order id) and by `cancel_order`, `cancel_order_with`, `order_status_stream`,
-`wait_for_fill` and `find_order`. TWS sends its replies for order -1 under -1, its "no id" value on
-error frames, so in 5.x they arrived on `notice_stream` as unbound notices and a
-`cancel_order(-1)` subscription never got an answer. Other negative ids are still sent: TWS
-creates delta-neutral hedge children under them (-2, -3, ...).
-
-Ids from `next_order_id()` follow the next valid id TWS sends, which no capture has shown as 0 or
-below, so the change reaches code that numbers orders itself.
-
-```rust,ignore
-// 5.x: Ok(()), then 10149 arrives as a notice
-client.submit_order(0, &contract, &order)?;
-
-// 6.0: the call fails, nothing is sent
-assert!(matches!(client.submit_order(0, &contract, &order), Err(Error::Validation(_))));
-```
-
-### 68. `cancel_order` ends at the cancel's outcome
-
-The `cancel_order` and `cancel_order_with` subscriptions (sync and async) used to stay open until
-dropped, so a loop over one had to break on its own. It now ends at the cancel's outcome: after
-the 202 notice that follows a `Cancelled` status, or after a `Filled`, `ApiCancelled` or `Inactive`
-status. 10147, 10148 and 161 still end it as an error. Any other TWS error on the order ID, such
-as a refusal of a modify sent just before the cancel, arrives as a `SubscriptionItem::Notice`,
-and the subscription reads on to the cancel's outcome.
-
-A loop that broke only on notices never ended when a fill overtook the cancel: TWS then sends
-`Filled` and, in 3 of 4 paper Gateway trials, no notice (live 2026-11-30). A loop that breaks on
-the 202 or a terminal status works unchanged. Code that read later statuses from the cancel
-subscription stops at the outcome; use `order_status_stream` or `order_update_stream` for those.
-
-```rust,ignore
-// 5.x: never ends after a Filled with no notice
-for item in &client.cancel_order(order_id, "")? {
-    if let Ok(SubscriptionItem::Notice(n)) = &item {
-        if n.code == 202 { break; }
-    }
-}
-
-// 6.0: ends on its own
-for item in &client.cancel_order(order_id)? {
-    println!("{item:?}");
-}
-```
-
-### 69. 404 "held for a locate" is a warning
-
-Notice 404 "Order held while securities are located." was `NoticeCategory::Error`. It is now
-`NoticeCategory::Warning`, so `Notice::is_warning()` is `true` for it, and the `place_order`
-subscription yields it as `SubscriptionItem::Notice` and stays open instead of ending with
-`Err(Error::Notice)`.
-
-TWS sends 404 for a short sale above the shares it can borrow at once, holds the order for a
-locate, and goes on with it: `Submitted` followed, the order stayed listed and working, and a
-modify and a cancel were accepted (live 2026-11-30, paper TWS 223). The 5.x subscription ended on
-the 404, so a caller lost the order's later frames on that subscription.
-
-```rust,ignore
-// 5.x: the stream ends on the hold
-for item in &client.place_order(order_id, &contract, &order)? {
-    if let Err(Error::Notice(n)) = &item {
-        if n.code == 404 { /* the stream ends here, but the order is working */ }
-    }
-}
-
-// 6.0: the hold is a notice; the order's statuses follow
-for item in &client.place_order(order_id, &contract, &order)? {
-    if let Ok(SubscriptionItem::Notice(n)) = &item {
-        if n.code == 404 { println!("held for a locate"); }
-    }
-}
-```
-
-### 70. A cancel or modify no longer ends the order's earlier subscription
-
-5.x kept one subscription per order ID: `cancel_order`, or a modify through another
-`place_order` with the same ID, replaced the earlier subscription's route: on the async client
-that subscription ended at once, and on the blocking client it stopped receiving and its `next()`
-blocked. Fills that arrived after the cancel went only to `order_update_stream`. Every
-subscription on the ID now stays live and receives each of the order's frames once.
-
-- **After `cancel_order`**: the `place_order` subscription yields the `Cancelled` status, the
-  202 notice, and any fills and commission reports that follow. The `cancel_order` subscription
-  yields the statuses and notice up to the cancel's outcome (§68). Code that read the outcome
-  from the cancel because the `place_order` subscription ended can read the `Cancelled` status
-  and the 202 from the `place_order` subscription. It does not end on its own: break on a
-  terminal status, or use `order_status_stream` or `wait_for_fill`.
-- **After a modify**: the earlier `place_order` subscription keeps yielding the order's events
-  beside the new one. Drop the subscription you no longer read.
-- **A refused modify or cancel**: TWS sends its error (105, 104, 10148, ...) on the order ID
-  without identifying the request. The newest subscription on the ID ends with it as an `Err`,
-  unless it is a `cancel_order` subscription, which ends only on 10147, 10148 and 161;
-  every earlier one yields it as `SubscriptionItem::Notice` and keeps going, also after the newer
-  subscription is dropped (`let _ = client.cancel_order(id)?;`). Code that read the refusal from
-  the `place_order` subscription as an `Err` reads it as a notice there, or from the modify's or
-  cancel's own subscription. A modify followed by a cancel sees its refusal only as a notice: the
-  cancel's subscription is the newest and takes it as one.
-- **Commission reports** reach every subscription that received the matching execution, an
-  open `executions()` request included; before, only the subscription that received it last.
-- **A modify sent with `submit_order`** opens no subscription. If the `place_order` subscription
-  is the order's only one, it is the newest, and a refusal of that modify ends it with the error
-  although the order is still working, as in 5.x. Send modifies with `place_order` to keep it.
-
-```rust,ignore
-let placed = client.place_order(order_id, &contract, &order)?;
-let _ = client.cancel_order(order_id)?;
-
-// 5.x: `placed` stopped receiving (async: it ended)
-// 6.0: `placed` yields `Cancelled`, the 202 notice, and any fill that raced the cancel
-for item in &placed {
-    if let Ok(SubscriptionItem::Data(PlaceOrder::OrderStatus(status))) = &item {
-        if status.status.is_terminal() { break; }
-    }
-}
-```
-
-### 71. `executions()` replies no longer reach order subscriptions or `order_update_stream`
-
-An `ExecutionData` frame that answers `executions()` carries that request's id; a live fill
-carries -1. 5.x delivered a reply row for an order with an open `place_order` subscription to
-that subscription instead of the request, so `executions()` came back without it, and copied
-every commission report in a reply, other clients' included, to `order_update_stream`.
-
-- **`executions()`**: receives every row and end marker of its reply, on both clients. A row
-  that races a live fill can come without its commission report; that report reaches
-  `order_update_stream` and `place_order`.
-- **`order_update_stream` and `place_order`**: receive this client's live executions and the
-  first commission report for each, once. Code that deduplicated the copies `executions()`
-  replies added can drop that. On a master client, other clients' commission reports no longer
-  reach `order_update_stream`, and 6.0 has no live feed of them: poll `executions()`, with an
-  `ExecutionFilter` naming the client, for a snapshot.
-
-### 72. `resubscribing` reopens historical bars that TWS ended with 10182; `Gap::LiveUpdatesLost`
-
-During an internet outage the API connection stays up, so `Client::resubscribing` saw no
-reconnect. TWS ends a historical bar request with live updates (`subscribe_with_updates`) with
-error 10182 "Failed to request live updates (disconnected)." when the request's HMDS farm breaks,
-and never serves that request again (live 2026-11-30, paper TWS 223). The 5.x stream ended with
-`Err(Error::Notice)` on it.
-
-The 6.0 stream logs the 10182, waits until TWS reports a recovery (the 1102, or each HMDS farm it
-reported broken back), opens the request again, and yields `SubscriptionItem::Gap(Gap::LiveUpdatesLost)`
-before the new request's first item. The new `Bars` hold the outage's bars and overlap the ones
-already received: replace your bars, don't append. The wait has no time limit; drop the async
-stream, or disconnect the client, to stop it.
-
-`Gap` gains the `LiveUpdatesLost` variant. A `match` on `Gap` without a wildcard arm needs one
-for it, including one over `NoticeEvent::Gap`, which never carries it: the notice stream shares
-the `Gap` type.
-
-```rust,ignore
-// 5.x: the stream ends on the farm loss
-for item in client.resubscribing(open) {
-    if let Err(Error::Notice(n)) = &item {
-        if n.code == 10182 { /* open the request again yourself, once the farm is back */ }
-    }
-}
-
-// 6.0: a gap, then the reopened request's bars
-for item in client.resubscribing(open) {
-    match item {
-        Ok(SubscriptionItem::Gap(Gap::LiveUpdatesLost)) => bars.clear(), // the next Bars replace them
-        Ok(SubscriptionItem::Data(frame)) => process(frame),
-        _ => {}
-    }
-}
-```
-
-### 73. Market data streams read on after 10197
-
-TWS sends error 10197 "No market data during competing live session" on market data streams in
-internet outages of 6 minutes or more, and while the account is logged in from a live session.
-In both cases it resumed the ticks on the same request once the farms were back or the live
-session logged out (live 2026-11-25 and 2026-11-30, paper TWS 223; 2026-12-01, paper IB Gateway
-226; `docs/wire-facts/protocol.md`, "Internet cut" and "10197 from a competing live session").
-The 5.x
-subscription ended with `Err(Error::Notice)` on it and cancelled a request TWS would have served
-again.
-
-A `market_data(..).subscribe()` stream now yields the 10197 as `SubscriptionItem::Notice` and
-keeps reading. A snapshot still ends on it: none was probed.
-
-```rust,ignore
-// 5.x: the stream ends; resubscribe yourself
-for item in &client.market_data(&contract).subscribe()? {
-    if let Err(Error::Notice(n)) = &item {
-        if n.code == 10197 { /* the stream ended here */ }
-    }
-}
-
-// 6.0: a notice; ticks resume on the same subscription
-for item in &client.market_data(&contract).subscribe()? {
-    match item {
-        Ok(SubscriptionItem::Notice(n)) if n.code == 10197 => mark_gap(),
-        Ok(SubscriptionItem::Data(tick)) => process(tick),
-        _ => {}
-    }
-}
-```
-
-### 74. `Contract::index` returns an `IndexBuilder` that requires the exchange; `index` and `option` take `impl Into<Symbol>`
-
-`Contract::index(symbol)` returned a finished `Contract` with an exchange and currency picked
-from the symbol: CBOE/USD for SPX, NDX, DJI and RUT, EUREX/EUR for DAX, LSE/GBP for FTSE, and
-SMART/USD for any other symbol. Probed, only SPX and DAX resolved with those values; NDX, DJI,
-RUT, FTSE and VIX drew error 200 ("No security definition has been found for the request")
-([wire facts](wire-facts/contracts.md#index-exchanges-that-resolve)).
-
-It now returns `IndexBuilder`, with no exchange table. `on_exchange(..)` is required before
-`build()`, and `build()` returns `Contract`. `in_currency(..)` is optional and the currency is
-unset by default. Probed with six indices on their exchanges, an unset currency gave the same
-results as the index's own currency for `contract_details`, `historical_data`, `head_timestamp`,
-`historical_ticks` and delayed `market_data`, and a different currency (SPX with EUR, DAX with
-USD) drew 200 on each of them. `realtime_bars` and live market data are not settled: the paper
-account had no permission for them, and both forms drew the same permission errors.
-
-| 5.x | 6.0 |
-|---|---|
-| `Contract::index(symbol: &str) -> Contract` | `Contract::index(symbol: impl Into<Symbol>) -> IndexBuilder` |
-| `Contract::option(symbol: &str, ..) -> Contract` | `Contract::option(symbol: impl Into<Symbol>, ..) -> Contract` |
-
-```rust,ignore
-// 5.x
-let spx = Contract::index("SPX");  // CBOE, USD
-let vix = Contract::index("VIX");  // SMART, USD: error 200 at TWS
-
-// 6.0
-let spx = Contract::index("SPX").on_exchange("CBOE").build();  // currency unset
-let vix = Contract::index("VIX").on_exchange("CBOE").build();
-let dax = Contract::index("DAX").on_exchange("EUREX").in_currency("EUR").build();
-let spx = Contract::index("SPX").build();  // doesn't compile: no exchange
-```
-
-The compiler catches a call that uses the result as a `Contract` (E0308 or E0609) and a
-`build()` without `on_exchange` (E0599). It does not catch:
-
-- An exchange copied from the 5.x table. `on_exchange("CBOE")` for NDX, DJI or RUT still draws
-  200; NDX is on NASDAQ and RUT on RUSSELL. DJI and FTSE resolve under other symbols: the Dow
-  as INDU on CME (or DJX on CBOE), the FTSE 100 as Z on ICEEU (wire facts above).
-- The currency. A built index has `currency` `""`, not `"USD"` / `"EUR"` / `"GBP"`; code that
-  reads `contract.currency` from it sees the empty string. Call `in_currency(..)` to set it, or
-  read the currency from `contract_details`.
-- The requests. Without `in_currency(..)`, a request for the index goes out with no currency
-  where 5.x sent one. For the requests probed the results matched (above). For `realtime_bars`
-  and live market data that is not settled; `in_currency(..)` with the index's own currency
-  sends what 5.x sent for SPX and DAX.
-
-`Contract::option` with a `&str`, `String` or `&String` symbol compiles unchanged; it now also
-takes a `Symbol`.
-
-### 75. Request-id one-shots time out by default: 30 s for a lookup, 30 minutes for a download
-
-A one-shot request answered on its own request id now fails with `Error::Timeout` when the
-client sets no `ClientBuilder::one_shot_timeout`. In 5.x it waited without a limit, so a request
-TWS neither answered nor rejected never returned, and on the blocking client held its thread.
-The default bound depends on what the request asks for, on both clients:
-
-- **30 minutes**, historical downloads, which can take minutes: `historical_data(..).fetch()`, the `historical_ticks(..)` terminals (each page of
-  `between` / `latest`), `head_timestamp`, `histogram_data`, `historical_schedule(..).fetch()`
-  and `historical_news(..).page()`.
-- **30 seconds**, lookups: `calculate_option_price`, `calculate_implied_volatility`,
-  `matching_symbols`, `smart_components`, `soft_dollar_tiers`, `user_info`, `replace_fa`,
-  `config`, `UpdateConfigBuilder::submit`, `display_groups`, `news_article`, `wsh_metadata` and
-  `wsh_event_data_by_contract(..).fetch()`.
-
-The 30-minute bound clears the slowest download probed (341 s); the 30-second lookup bound is a
-choice, as the lookups weren't timed live. `one_shot_timeout` sets one bound for every kind, so
-raising it for a long download also lengthens every lookup's wait.
-
-The one-shots answered without a request id (`server_time`, `managed_accounts`, ...) keep their
-30-second bound. `contract_details` is not a one-shot of this kind and still waits without a
-limit (#1318).
-
-The clock works as an explicit `one_shot_timeout` did in 5.x: it starts with the call, runs
-across a reconnect and its resends, and a request TWS can cancel is cancelled when it runs out.
-The new `ClientBuilder::no_one_shot_timeout()` restores the 5.x wait; between it and
-`one_shot_timeout`, the last call applies.
-
-```rust,ignore
-use std::time::Duration;
-
-// 5.x: no setting; request-id one-shots wait without a limit, the rest 30 s
-let client = Client::builder().address("127.0.0.1:4002").client_id(100).connect()?;
-
-// 6.0: the same call bounds downloads at 30 minutes, every other one-shot at 30 s
-let client = Client::builder().address("127.0.0.1:4002").client_id(100).connect()?;
-
-// 6.0: the 5.x behavior
-let client = Client::builder().address("127.0.0.1:4002").client_id(100).no_one_shot_timeout().connect()?;
-
-// 5.x and 6.0: one bound for every one-shot, unchanged
-let client = Client::builder().address("127.0.0.1:4002").client_id(100).one_shot_timeout(Duration::from_secs(120)).connect()?;
-```
-
-The compiler catches none of this: no signature changes. A lookup unanswered after 30 s, or a
-download after 30 minutes, now returns `Error::Timeout`. Live, the slowest download measured was
-341 s, two months of 30-second bars on a continuous future, about a fifth of its default; a year
-of 1-minute bars on a continuous future drew no bars and no error in an hour
-([wire facts](wire-facts/market-data.md#large-historical-bar-requests-stock-in-seconds-a-continuous-future-year-unanswered-in-an-hour)).
-A request TWS neither answers nor rejects, like that one, is what the bound ends. For a download
-you expect to run longer, raise the bound with `one_shot_timeout`, which applies to every
-one-shot, or remove it with `no_one_shot_timeout`. Code that already sets `one_shot_timeout`
-sees no change.
-### 76. `TimeInForce` gains `Minutes`
-
-IB uses the time in force `Minutes` for cryptocurrency limit orders on PAXOS: an unfilled order
-is cancelled after 5 minutes. 5.x decoded it as `TimeInForce::Unknown("Minutes")`. It is now
-`TimeInForce::Minutes`, set by `OrderBuilder::minutes()`, and it encodes back to `Minutes`.
-
-The compiler finds an exhaustive `match` on `TimeInForce` that lacks the new arm. It doesn't catch
-a comparison or match against `Unknown("Minutes")`: that code still compiles and no longer
-matches. Serialized, `TimeInForce` is the wire string, so an `Order` with it writes `"Minutes"`
-and reads back as the new variant.
-
-### 77. Generic tick ids are `GenericTick`, not strings
-
-A generic tick id is a number, and `market_data(..)` took it as text: `generic_ticks(&[&str])`
-and `add_generic_tick(impl AsRef<str>)` sent any string as written. Both now take
-`market_data::realtime::GenericTick` (also in the prelude), and the named ids are constants on
-that type.
-
-| 5.x | 6.0 |
-|---|---|
-| `generic_ticks(ticks: &[&str])` | `generic_ticks(ticks)`, any iterator of `GenericTick`s or `u16` numbers |
-| `add_generic_tick(tick: impl AsRef<str>)` | `add_generic_tick(tick: impl Into<GenericTick>)` |
-| `generic_tick::RT_VOLUME` (`&str`, and the other constants of that module) | `GenericTick::RT_VOLUME` |
-| `generic_tick::ETF_NAV_BID` (deprecated since 5.1.0) | removed, no replacement |
-| `generic_tick::ETF_NAV_FROZEN_LAST` (deprecated since 5.1.0) | removed; for the frozen NAV last price (tick 97) use `GenericTick::ETF_FROZEN_NAV_LAST` |
-| module `market_data::realtime::generic_tick` | removed |
-
-```rust,ignore
-// 5.x
-use ibapi::market_data::realtime::generic_tick;
-
-let ticks = client.market_data(&contract)
-    .generic_ticks(&[generic_tick::RT_VOLUME, "236"])
-    .add_generic_tick("258")
-    .subscribe()?;
-
-// 6.0
-use ibapi::market_data::realtime::GenericTick;
-
-let ticks = client.market_data(&contract)
-    .generic_ticks([GenericTick::RT_VOLUME, GenericTick::SHORTABLE])
-    .add_generic_tick(258) // a `u16` converts, for an id without a constant
-    .subscribe()?;
-```
-
-(`client` is a connected `Client`, `contract` a `Contract`.)
-
-The compiler reports every call that passes text and every use of a removed constant. Ids are
-sent as before, so nothing changes on the wire for a numeric id. What it does not catch:
-
-- A number that is not a generic tick id, or not one TWS accepts for the contract, still
-  compiles; TWS answers it with error 321.
-
-`market_data(..)` can no longer send the news tokens `mdoff` and `292:<provider>`, which share
-the generic tick field; use `Client::contract_news` or `Client::broad_tape_news`.
-
-### 78. `Quote` reads `None` for a side with no quote
-
-TWS reports a side with no quote as size `0` and a placeholder price: `-1` for options and
-indices, `-1` times the price magnifier (`-100`) for a magnified contract, and `0` for combos.
-The two come in one price tick or as a price tick and a separate size tick. `Quote::apply` stored
-them, so `quote.bid` read `Some(-1.0)` although the field's `Option` says "no bid" with `None`.
-When a bid, ask or last side's stored price is `0` or below and its size `0`, `Quote::apply` now
-sets that side's price and size to `None`. A placeholder price whose size never arrives, as in
-some snapshots, stays stored with the size `None`. Neither value alone identifies the
-placeholder: a calendar spread's real bid can be `-71` (with a size), and EUR.USD sends real last
-prices with size `0`, which are still stored as sent.
-
-```rust,ignore
-// 5.x
-let bid = quote.bid.filter(|&price| price > 0.0 || quote.bid_size != Some(0.0));
-
-// 6.0
-let bid = quote.bid; // None while TWS reports no bid
-```
-
-The compiler catches none of this. Code that read the placeholder from `Quote` to detect an empty
-side sees `None` instead. The `TickPrice` and `TickPriceSize` ticks still carry the placeholder;
-`QuoteSide::new(tick.price, tick.size)` applies the same rule to a `TickPriceSize`.
-
-### 79. `Quote` equality includes tick attributes
-
-`Quote` gains `bid_attributes` and `ask_attributes`, and its `PartialEq` compares them. Two
-quotes with the same prices and sizes but different `can_auto_execute`, `past_limit` or
-`pre_open` flags now compare unequal. Code that deduplicates or prints on change with `==` sees
-more changes; compare the fields it needs instead:
-
-```rust,ignore
-let changed = (quote.bid, quote.ask) != (previous.bid, previous.ask);
-```
-
-The compiler catches none of this. `Quote` is `#[non_exhaustive]`, so the new fields break no
-struct literal outside the crate.
-
-### 80. A reversed `between` range is `ValidationError::InvalidRange`
-
-`historical_data(..).between(start, end)` and `historical_ticks(..).between(start, end)` with
-`end <= start`, and `historical_data(..).between(start, end)` on a continuous future with `start`
-at or after now, returned `Error::InvalidArgument` with a message. They now return
-`Error::Validation(ValidationError::InvalidRange { start, end, reason })`, with the range as
-passed. A range computed at runtime, such as a backfill resuming from its last tick, can be
-matched without parsing the message.
-
-```rust,ignore
-// 5.x
-match client.historical_data(&contract, BarSize::Hour).between(start, end).fetch() {
-    Err(Error::InvalidArgument(msg)) if msg.contains("end > start") => skip(),
-    other => handle(other),
-}
-
-// 6.0
-use ibapi::builder::ValidationError;
-
-match client.historical_data(&contract, BarSize::Hour).between(start, end).fetch() {
-    Err(Error::Validation(ValidationError::InvalidRange { .. })) => skip(),
-    other => handle(other),
-}
-```
-
-For `historical_ticks`, the error is the `error` field of the `TicksBetweenError`.
-
-The compiler does not catch this: an arm matching `Error::InvalidArgument` for these checks still
-compiles and no longer matches. Search for `InvalidArgument` near `between` calls. `.ending()` on
-a continuous future and `buffer_limit` with `fetch` still return `Error::InvalidArgument`.
-
-### 81. Error 10089 ends the subscription
-
-5.x treated 10089 ("Requested market data requires additional subscription for API ... Delayed
-market data is available") as a data advisory (#677): a `market_data`, `realtime_bars` or
-`tick_by_tick` stream yielded it as `SubscriptionItem::Notice` and stayed open. In the probes
-(paper account, off-hours) TWS sent nothing after it, whatever the market data type, so the
-stream waited forever, and its drop sent a cancel TWS answered with 300 (`docs/wire-facts/market-data.md#market-data-type-and-permission-notices`).
-
-It is now the stream's terminal error, `Err(Error::Notice)` with code 10089, and no cancel is
-sent. `Notice::category()` returns `NoticeCategory::Error` for it, `is_informational()` is
-`false`, and `DATA_ADVISORY_CODES` no longer lists it. Code that waited for delayed data after
-10089 should instead set a delayed market data type (`switch_market_data_type`). For a contract
-TWS has delayed data for (MSFT and IBM in the probe), it then sends 10167, which stays an
-advisory, before the delayed ticks; for one it has none for (AAPL on the probing account), it
-still sends 10089 and the stream ends.
-
-`market_depth` ends on 10089 the same way; it used to stay open after the notice with no rows,
-and its drop sent a cancel TWS answered with 310.
-
-### 82. `ShortSaleSlot::ThirdParty` carries the designated location
-
-`Order` and `ComboLeg` each had a `short_sale_slot` and a `designated_location: String`, and the
-location means something only with slot `ThirdParty`. `designated_location` is removed from both;
-the location lives in the variant, as in `HedgeShortSale` (§62).
-
-| 5.x / earlier 6.0 | 6.0 |
-|---|---|
-| `ShortSaleSlot::ThirdParty` + `designated_location: "XYZ"` | `ShortSaleSlot::ThirdParty { designated_location: "XYZ".into() }` |
-| `ShortSaleSlot::Unknown(code)` | `ShortSaleSlot::Unknown { slot: code, designated_location }` |
-| `.short_sale_slot(ShortSaleSlot::ThirdParty).designated_location("XYZ")` | `.short_sale_slot(ShortSaleSlot::ThirdParty { designated_location: "XYZ".into() })` |
-| `i32::from(slot)`, `ShortSaleSlot::from(code)` | match on the variant; no public conversion |
-
-```rust,ignore
-use ibapi::orders::ShortSaleSlot;
-
-// 5.x
-order.short_sale_slot = ShortSaleSlot::ThirdParty;
-order.designated_location = "XYZ".into();
-leg.designated_location = "XYZ".into();
-
-// 6.0
-order.short_sale_slot = ShortSaleSlot::ThirdParty { designated_location: "XYZ".into() };
-leg.short_sale_slot = ShortSaleSlot::ThirdParty { designated_location: "XYZ".into() };
-if let ShortSaleSlot::ThirdParty { designated_location } = &order.short_sale_slot { /* .. */ }
-```
-
-A location set with slot `None` or `Broker` has no 6.0 form. On decode, a location TWS sends with
-either is dropped. In a live probe on a non-institutional paper account, TWS accepted a `Sell`
-order with any slot and location and echoed both cleared, and rejected a `Sell` combo leg with
-any slot but `None` with 321 ("Not an institutional account", inner code 346); it never echoed a location
-(`docs/wire-facts/orders.md#short-sale-slot-and-designated-location`).
-
-`ShortSaleSlot` is no longer `Copy`; clone it where a copy was taken. The compiler finds every
-use of the removed fields, setter and conversions. It doesn't catch the serialized form: `Order`
-and `ComboLeg` derive `Serialize` / `Deserialize`, and `short_sale_slot` is now the variant
-(`"None"`, `"Broker"`, `{"ThirdParty":{"designated_location":"XYZ"}}`,
-`{"Unknown":{"slot":7,"designated_location":""}}`) where it was the wire code (§46, §47), and the
-`designated_location` key is gone. JSON with a numeric `short_sale_slot`, including `ComboLeg` JSON
-written by 5.x, no longer deserializes. The `utoipa` schema is the variant's, not an integer.
-
-### 83. An OCA group with `OcaType::None` is `Error::Validation`
-
-`OcaType::None` is left off the wire, and TWS echoes an order sent with a named `oca_group` and
-no type as `ReduceWithoutBlock` (`ocaType` 3), the same as an order sent with 3
-(`docs/wire-facts/orders.md#oca-groups`). In 5.x such an order went out as type 3 without an
-error.
-
-`place_order`, `submit_order`, `submit_orders` and `OrderBuilder::submit` (sync and async) now
-return `Error::Validation(ValidationError::InvalidField { field: "Order::oca_type", .. })` for an
-order with a non-empty `oca_group` and a type whose wire code is 0 (`None` or `Unknown(0)`), with
-nothing sent. `submit_oca_orders` already rejected it (§53). An order with no group passes
-whatever its type, so an order taken from `open_orders` and sent back as a modify is unaffected.
-`build()`, `OrderBuilder::oca_group(.., OcaType::None, ..)` and
-`order_builder::one_cancels_all(.., OcaType::None, ..)` still succeed; the error comes when the order
-is sent.
-
-```rust,ignore
-use ibapi::orders::OcaType;
-
-// 5.x: sent; TWS echoes the group as ReduceWithoutBlock
-// 6.0: Err(Error::Validation(InvalidField { field: "Order::oca_type", .. })) from place_order
-let order = client.order(&contract).buy(100).limit(50.0).oca_group("MyOCA", OcaType::None).build()?;
-client.place_order(order_id, &contract, &order)?;
-
-// 6.0: name the type you want
-let order = client.order(&contract).buy(100).limit(50.0).oca_group("MyOCA", OcaType::ReduceWithoutBlock).build()?;
-client.place_order(order_id, &contract, &order)?;
-```
-
-### 84. `Order::ref_futures_con_id` is `ref_futures_contract_id`
-
-Every other contract id in the crate is spelled `contract_id`, including the hedge's
-`DeltaNeutralHedge::contract_id` (§62). `Order::ref_futures_con_id` is renamed to match; its type
-(`Option<i32>`) and meaning are unchanged.
-
-```rust,ignore
-// 5.x
-order.ref_futures_con_id = Some(495512563);
-
-// 6.0
-order.ref_futures_contract_id = Some(495512563);
-```
-
-`Order` derives `Serialize`/`Deserialize`, so the key is now `ref_futures_contract_id`; 5.x `Order`
-JSON as a whole already doesn't load (§47, §82).
-
-### 85. `Orders::OrderData` is `Orders::OpenOrder`
-
-The open-order variant of `Orders` (from `open_orders`, `all_open_orders` and `auto_open_orders`)
-is renamed to match `PlaceOrder::OpenOrder` and `OrderUpdate::OpenOrder`. It still carries an
-`OrderData`.
-
-```rust,ignore
-use ibapi::orders::Orders;
-
-// 5.x
-if let Orders::OrderData(data) = row { /* data.order, data.contract */ }
-
-// 6.0
-if let Orders::OpenOrder(data) = row { /* data.order, data.contract */ }
-```
-
-`Orders` has no serde derive; the `utoipa` schema names the variant `OpenOrder`.
-
-### 86. `Execution` and `ExecutionFilter` account and order-ref fields are renamed
-
-Fields now use the names the rest of the crate uses for the same values (`Order::account`,
-`Order::order_ref`):
-
-| 5.x | 6.0 |
-|---|---|
-| `Execution::account_number` | `Execution::account` |
-| `Execution::order_reference` | `Execution::order_ref` |
-| `ExecutionFilter::account_code` | `ExecutionFilter::account` |
-
-Types and meaning are unchanged.
-
-```rust,ignore
-// 5.x
-let filter = ExecutionFilter { account_code: "DU1234567".into(), ..Default::default() };
-println!("{} {}", execution.account_number, execution.order_reference);
-
-// 6.0
-let filter = ExecutionFilter { account: "DU1234567".into(), ..Default::default() };
-println!("{} {}", execution.account, execution.order_ref);
-```
-
-Neither type derives `Serialize` / `Deserialize`, so no serde keys move. The `utoipa` schema field names change to
-`account` and `order_ref`.
-
-### 87. `OrderBuilder` drops `build_order`, `good_till_time` and its public `new`; `Quantity` and `Price` are crate-private
-
-| 5.x / earlier 6.0 | 6.0 |
-|---|---|
-| `client.order(&contract)...build_order()` | `client.order(&contract)...build()`; `build_order` was an alias |
-| `.good_till_time(time)` | `.good_till_date(time)`. `good_till_time` wrote the same field but left the time in force unchanged; `good_till_date` also sets `TimeInForce::GoodTillDate` |
-| `OrderBuilder::new(&client, &contract)` | `client.order(&contract)`, or `Order::builder()` for an order with no client |
-| `orders::builder::Quantity`, `orders::builder::Price` | removed from the public API; no public function took or returned them. Validate the `f64` yourself (`is_finite()`, `> 0.0` for a quantity); the builder's `build()` reports the same `ValidationError` |
-
-```rust,ignore
-// 5.x
-let order = client.order(&contract).buy(100).limit(50.0).good_till_time("20261231 23:59:59 UTC").build_order()?;
-
-// 6.0
-let order = client.order(&contract).buy(100).limit(50.0).good_till_date(datetime!(2026-12-31 23:59:59 UTC)).build()?;
-```
-
-`good_till_time` left an earlier time in force in place; `good_till_date` replaces it with
-`GoodTillDate`. To keep another time in force alongside the date, call `.time_in_force(..)` after
-`.good_till_date(..)`.
-### 88. `OutgoingMessages` is crate-private; `IncomingMessages` is `#[non_exhaustive]`
-
-`ibapi::OutgoingMessages`, the opcodes the client sends, is no longer public. No public method
-takes one; requests are made through `Client` methods.
-
-`ibapi::IncomingMessages` stays public, since `StartupMessage::message_type` returns it, but is
-now `#[non_exhaustive]`. An id the client does not know already decodes as `NotValid`, but
-supporting a new TWS message adds a variant, so the set grows across releases; with the attribute
-that is no longer a breaking change. An exhaustive `match` on it outside the crate now needs a `_`
-arm.
-
-```rust,ignore
-use ibapi::IncomingMessages;
-
-// 6.0: a `_` arm is now required; 5.x compiled only while every variant was named
-match message_type {
-    IncomingMessages::NextValidId => on_next_valid_id(),
-    IncomingMessages::ManagedAccounts => on_managed_accounts(),
-    _ => {}
-}
-```
-
-### 89. `Gap` is `#[non_exhaustive]`
-
-`subscriptions::Gap` is now `#[non_exhaustive]`. `Gap::LiveUpdatesLost` (§72) broke every
-exhaustive `match` on `Gap`; the attribute lets a later cause be added without that break. Every
-gap calls for the same handling, a resync, so handle the causes you report on and resync in a `_`
-arm:
-
-```rust,ignore
-use ibapi::subscriptions::{Gap, SubscriptionItem};
-
-// 5.x
-match item? {
-    SubscriptionItem::Gap(Gap::Reconnected) => reconcile()?,
-    SubscriptionItem::Gap(Gap::Lagged { .. }) => resync_all()?,
-    // ...
-}
-
-// 6.0
-match item? {
-    SubscriptionItem::Gap(Gap::Reconnected) => reconcile()?,
-    SubscriptionItem::Gap(_) => resync_all()?, // Lagged, LiveUpdatesLost, and any later cause
-    // ...
-}
-```
-
-The same applies to `NoticeEvent::Gap` and `Error::Gap`.
-
-### 90. The hidden `sync` / `r#async` modules are crate-private
-
-`client::sync`, `client::r#async`, `subscriptions::sync`, `subscriptions::r#async`, and the
-empty `market_data::realtime::{sync, r#async}` and `market_data::historical::{sync, r#async}`
-were `#[doc(hidden)]` but public, a second path to public types. They are crate-private. Use the
-canonical paths:
-
-```rust,ignore
-// 5.x
-use ibapi::client::sync::Client;
-use ibapi::subscriptions::sync::Subscription;
-use ibapi::client::r#async::Client as AsyncClient;
-
-// 6.0
-use ibapi::client::blocking::{Client, Subscription};
-use ibapi::Client as AsyncClient; // with the default `async` feature
-```
-
-### 91. `contracts::MAX_BUFFER_LIMIT` is removed
-
-Deprecated since 5.1.0. Use `subscriptions::MAX_BUFFER_LIMIT`, the same value, which applies to
-every builder with `buffer_limit`:
-
-```rust,ignore
-// 5.x
-use ibapi::contracts::MAX_BUFFER_LIMIT;
-
-// 6.0
-use ibapi::subscriptions::MAX_BUFFER_LIMIT;
-```
-
-### 92. `Error::ParseTime` is removed
-
-A date or time from TWS that fails to parse is `Error::Parse`, like every other unparseable value,
-with the text in `value` and the `time` crate's message in `reason`. The crate returned
-`ParseTime` only from the historical decoders (`historical_schedule` session times and the
-`HistoricalDataEnd` range). `Error` no longer implements `From<time::error::Parse>`, so a `?` on
-a `time` parse in code returning `ibapi::Error` needs a `map_err`.
-
-```rust,ignore
-// 5.x
-Err(Error::ParseTime(e)) => log::warn!("bad timestamp: {e}"),
-
-// 6.0
-Err(Error::Parse { value, reason, .. }) => log::warn!("bad value {value:?}: {reason}"),
-```
-
-### 93. `request_fa` is `fa_config`; `subscribe_to_group_events` is `display_group_events`
-
-These were the only `request_*` / `subscribe_*` methods on `Client`; the getters around them are
-named for what they return (`display_groups`, `family_codes`, …). Both are renamed (async and
-blocking) with no deprecated alias. Arguments and return types are unchanged.
-`display_group_events` pairs with `display_groups()`.
-
-```rust,ignore
-// 5.x
-let cfg = client.request_fa(FaDataType::Groups)?;
-let group = client.subscribe_to_group_events(1)?;
-
-// 6.0
-let cfg = client.fa_config(FaDataType::Groups)?;
-let group = client.display_group_events(1)?;
-```
-
-The examples are renamed to match: `fa_config` / `async_fa_config`.
-
-### 94. `PositionUpdate::End`, `PositionUpdateMulti::End` and `FamilyCode::account`
-
-`PositionUpdate::PositionEnd` and `PositionUpdateMulti::PositionEnd` are `End`, as in
-`AccountUpdate`, `AccountUpdateMulti`, `AccountSummaryResult` and `HistoricalDataFrame`.
-`FamilyCode::account_id` is `account`, as in `Position`, `PositionMulti` and the other account
-structs.
-
-```rust,ignore
-// 5.x
-PositionUpdate::PositionEnd => break,
-println!("{}", family_code.account_id);
-
-// 6.0
-PositionUpdate::End => break,
-println!("{}", family_code.account);
-```
-
-The compiler finds every use. It doesn't catch the serialized form: `FamilyCode` derives
-`Serialize` / `Deserialize`, and its key is now `account`, so JSON written by 5.x with
-`account_id` no longer deserializes.
-
-### 95. WSH `limit` takes `u16`; `AutoFill::is_specified` and `DisplayGroupUpdate::new` are removed
+### WSH `limit` takes `u16`; `AutoFill::is_specified` and `DisplayGroupUpdate::new` are removed
 
 `WshEventDataBuilder::limit` and `WshEventFilterBuilder::limit` take `u16` instead of `i32`, as
 `HistoricalNewsBuilder::limit` does, so a negative limit no longer compiles; it was sent to TWS
@@ -3123,568 +3755,3 @@ client.wsh_event_data_by_filter(filter).limit(u16::try_from(n)?)
 `AutoFill::is_specified()` is removed; nothing in the crate called it. Test the three fields
 directly: `fill.competitors || fill.portfolio || fill.watchlist`. `DisplayGroupUpdate::new` is
 removed; construct it with the public field, `DisplayGroupUpdate { contract_info }`.
-
-### 96. Account newtypes live at `accounts::`; `account_summary` takes `impl Into<AccountGroup>`
-
-`accounts::types` is crate-private. `AccountId`, `ModelCode` and `AccountGroup` are re-exported
-at `ibapi::accounts`, as `ContractId` is at `ibapi::contracts`, and stay in the prelude.
-
-```rust,ignore
-// 5.x
-use ibapi::accounts::types::{AccountGroup, AccountId, ModelCode};
-// 6.0
-use ibapi::accounts::{AccountGroup, AccountId, ModelCode};
-```
-
-`account_summary` and `account_summary_snapshots` (async and blocking) take
-`group: impl Into<AccountGroup>` instead of `&AccountGroup`, like the id parameters (§27).
-`AccountGroup` gains `From<&String>` and `From<&AccountGroup>`, so `&str`, `String`, `&String`,
-`AccountGroup` and `&AccountGroup` all compile. Like `AccountId`, it also converts into `String`,
-derefs to `str` and implements `Hash`. An argument that took its type from the
-parameter (`&name.into()`) no longer does.
-
-```rust,ignore
-// 5.x
-let summary = client.account_summary(&AccountGroup("All".to_string()), AccountSummaryTags::ALL)?;
-// 6.0
-let summary = client.account_summary("All", AccountSummaryTags::ALL)?;
-```
-
-### 97. `Error::AccountUpdatesInUse` holds `String`s
-
-`Error::AccountUpdatesInUse { active, requested }` carries both accounts as `String` instead of
-`AccountId`: ids go in typed and come out raw (`docs/rules/style/id-parameters.md`). The message
-text is unchanged.
-
-```rust,ignore
-// 5.x
-Err(Error::AccountUpdatesInUse { active, .. }) => client.account_updates(active.clone()),
-if requested.0 == "DU1234567" { /* .. */ }
-// 6.0
-Err(Error::AccountUpdatesInUse { active, .. }) => client.account_updates(&active),
-if requested == "DU1234567" { /* .. */ }
-```
-
-### 98. `ContractDetails` and `TickRequestParameters` gain the precision fields
-
-`ContractDetails` has three new `Option<f64>` fields, IBKR's `minAlgoSize`, `lastPricePrecision`
-and `lastSizePrecision`, and `TickRequestParameters` the last two. TWS sent them, and the client
-dropped them. As with §35, code that reads fields, or builds either type with
-`..Default::default()`, is unaffected. Two forms stop compiling:
-
-- A struct literal that names every field: add the three, or end it with
-  `..Default::default()`.
-- A destructuring pattern that names every field: add them, or end it with `..`.
-
-Serialized `ContractDetails` JSON from 5.x still deserializes: the three fields default to
-`None` when absent. `TickRequestParameters` had no serde derive in 5.x, so it has no 5.x JSON
-to migrate.
-
-### 99. `cancel_contract_details` and `contracts::Leg` are removed
-
-`Client::cancel_contract_details(request_id)` (sync and async) was the only cancel on `Client`
-that took a request id. Dropping a `contract_details_stream` subscription before its end sends
-the same cancel (server 215 and later; below that, TWS has no cancel for it and nothing is
-sent), and `cancel_and_drain` sends it and waits for TWS to finish.
-`ContractDetailsBuilder::request_id()` stays, like `OptionChainBuilder::request_id()`, for
-logging or matching the id before the request is sent.
-
-```rust,ignore
-// 5.x
-let request = client.contract_details_stream(&contract);
-let request_id = request.request_id();
-let subscription = request.subscribe()?;
-// ...
-client.cancel_contract_details(request_id)?;
-
-// 6.0
-let subscription = client.contract_details_stream(&contract).subscribe()?;
-// ...
-drop(subscription); // or subscription.cancel_and_drain(..) to wait for TWS
-```
-
-`contracts::Leg`, `SpreadBuilder`'s internal leg record, is crate-private. It had no public
-fields or constructor, so only code that named the type is affected; build legs with
-`SpreadBuilder::add_leg`.
-
-### 100. `ContractDetails` and `OptionComputation` field renames
-
-| 5.x | 6.0 |
-|---|---|
-| `ContractDetails::putable` | `ContractDetails::puttable` |
-| `ContractDetails::under_contract_id` | `ContractDetails::underlying_contract_id` |
-| `OptionComputation::field` | `OptionComputation::tick_type` |
-
-`puttable` is the protobuf field's spelling (§14). `underlying_contract_id` matches
-`OptionChain::underlying_contract_id`, which holds the same id, and `tick_type` matches every
-other market-data field holding a `TickType`. Types and values are unchanged.
-
-```rust,ignore
-// 5.x
-if details.putable { /* ... */ }
-let underlying = details.under_contract_id;
-match computation.field { TickType::ModelOption => { /* ... */ } _ => {} }
-
-// 6.0
-if details.puttable { /* ... */ }
-let underlying = details.underlying_contract_id;
-match computation.tick_type { TickType::ModelOption => { /* ... */ } _ => {} }
-```
-
-The compiler finds every use. It does not catch the serialized form: `ContractDetails` derives
-`Serialize` / `Deserialize`, so its JSON keys are now `puttable` and `underlying_contract_id`,
-and JSON written by 5.x no longer deserializes. `OptionComputation` has no serde derive. Both
-types' `utoipa` schemas rename the properties (`OptionComputation`'s `field` is `tick_type`).
-
-### 101. Manual order and cancel times are `OffsetDateTime`
-
-`OrderBuilder::manual_order_time` and `order_builder::limit_order_with_manual_order_time` took the
-time as text and sent it as written. The manual cancel time was a `&str` argument to
-`cancel_order` in 5.x (§31) and a `String` on `OrderCancel` earlier in 6.0.
-`ExerciseOptionsBuilder::manual_order_time` already took an `OffsetDateTime`. All three now take
-an `OffsetDateTime` and send it in UTC as `yyyymmdd hh:mm:ss UTC`, whatever the offset, with
-sub-seconds dropped, the form `ExerciseOptionsBuilder` sends. TWS accepted this form on a placed
-order and on a cancel, as it did IB's documented `yyyymmdd-hh:mm:ss` (live 2026-12-02, paper;
-`docs/wire-facts/orders.md#manual-order-time-and-manual-cancel-time`); it rejects text in neither
-form with 10300 (order) or 10301 (cancel). `manual_order_cancel_time` is
-`Option<OffsetDateTime>`; `None` cancels immediately, as an empty string did.
-`Order::manual_order_time` stays a `String`: it also holds what TWS sends back.
-
-```rust,ignore
-use time::macros::datetime;
-
-// 5.x
-let order = client.order(&contract).buy(100).limit(50.0).manual_order_time("20260103 10:00:00 US/Eastern").build()?;
-let order = order_builder::limit_order_with_manual_order_time(Action::Buy, 100.0, 50.0, "20260103 10:00:00 US/Eastern");
-let cancellation = client.cancel_order(order_id, "20260103-15:00:00")?;
-
-// 6.0
-let order = client.order(&contract).buy(100).limit(50.0).manual_order_time(datetime!(2026-01-03 10:00 -5)).build()?;
-let order = order_builder::limit_order_with_manual_order_time(Action::Buy, 100.0, 50.0, datetime!(2026-01-03 10:00 -5));
-let cancel = OrderCancel { manual_order_cancel_time: Some(datetime!(2026-01-03 15:00 UTC)), ..OrderCancel::default() };
-let cancellation = client.cancel_order_with(order_id, &cancel)?;
-```
-
-The compiler flags every call and struct literal. `OrderCancel` is new in 6.0; its serialized
-form holds the time in `time`'s serde form, not text.
-
-### 102. Execution filter and condition security types are `SecurityType`
-
-`ExecutionFilter::security_type` and `ExecutionCondition::security_type` were `String`s. Both are
-`Option<SecurityType>`, like `Contract::security_type` (§54): `None` sends no security type, as
-an empty string did. `ExecutionCondition::builder`, `ExecutionConditionBuilder::new` and
-`orders::builder::execution` take a `SecurityType` between the symbol and the exchange, so the
-three arguments can no longer be swapped silently.
-
-```rust,ignore
-use ibapi::contracts::SecurityType;
-
-// 5.x
-let condition = ExecutionCondition::builder("MSFT", "STK", "SMART").build();
-let condition = execution("MSFT", "STK", "SMART");
-let filter = ExecutionFilter { security_type: "STK".to_owned(), ..Default::default() };
-
-// 6.0
-let condition = ExecutionCondition::builder("MSFT", SecurityType::Stock, "SMART").build();
-let condition = execution("MSFT", SecurityType::Stock, "SMART");
-let filter = ExecutionFilter { security_type: Some(SecurityType::Stock), ..Default::default() };
-```
-
-A security type this crate doesn't model is `SecurityType::Other("..".into())`, sent as written.
-A decoded execution condition reads its type into the enum; one TWS sends without a type is
-`None`. Serialized, a set type is its wire string as before (§47) and an unset one is `null`.
-
-### 103. `midprice` and `relative` take no price cap; `price_cap(..)` sets it
-
-`OrderBuilder::midprice(price_cap: Option<f64>)` and `relative(offset, price_cap: Option<f64>)`
-made a caller without a cap pass a bare `None`. They are `midprice()` and `relative(offset)`;
-add `.price_cap(cap)`, before or after them, to cap the price. `build()` returns
-`Error::InvalidArgument` for a price cap on any other order type.
-
-```rust,ignore
-// 5.x
-let order_id = client.order(&contract).buy(100).midprice(Some(151.0)).submit()?;
-let order_id = client.order(&contract).buy(100).midprice(None).submit()?;
-let order_id = client.order(&contract).buy(100).relative(0.05, Some(150.5)).submit()?;
-
-// 6.0
-let order_id = client.order(&contract).buy(100).midprice().price_cap(151.0).submit()?;
-let order_id = client.order(&contract).buy(100).midprice().submit()?;
-let order_id = client.order(&contract).buy(100).relative(0.05).price_cap(150.5).submit()?;
-```
-
-### 104. `pegged_to_benchmark` takes the reference contract; `reference_contract` is removed
-
-`OrderBuilder::pegged_to_benchmark(starting_price)` needed a separate
-`.reference_contract(contract_id, exchange)`, and `build()` returned `Error::InvalidArgument`
-without it. It is now `pegged_to_benchmark(starting_price, contract_id, exchange)`, and
-`reference_contract` is removed. Only `.order_type(OrderType::PeggedToBenchmark)` can still
-build such an order without a reference contract, and it returns `Error::InvalidArgument` as
-for any input `order_type(..)` leaves unset (§51).
-
-```rust,ignore
-// 5.x
-let order = Order::builder().buy(100).pegged_to_benchmark(50.0).reference_contract(12345, "ISLAND").build()?;
-
-// 6.0
-let order = Order::builder().buy(100).pegged_to_benchmark(50.0, 12345, "ISLAND").build()?;
-```
-
-### 105. `one_cancels_all` takes the OCA type before the orders
-
-`order_builder::one_cancels_all(group, orders, oca_type)` now takes `(group, oca_type, orders)`,
-the order `submit_oca_orders(group, oca_type, orders)` uses.
-
-```rust,ignore
-// 5.x
-let orders = order_builder::one_cancels_all("MyOCA", vec![first, second], OcaType::CancelWithBlock);
-
-// 6.0
-let orders = order_builder::one_cancels_all("MyOCA", OcaType::CancelWithBlock, vec![first, second]);
-```
-
-### 106. `tick_by_tick` takes only the contract; `.history(n)` sets the tick count
-
-`tick_by_tick(&contract, number_of_ticks)` took `numberOfTicks`, the count of recent ticks TWS
-sends before the live stream, as an unchecked `i32` in second position, though most callers pass
-0. It now takes only the contract. `TickByTickBuilder::history(n: u16)` sets the count, and it
-defaults to 0, the C# client's default.
-
-The count is a `u16`, not a `usize` like `HistoricalTicksBuilder::count`: neither the C# client
-nor a probe gives it an upper bound to validate against, and a `u16` converts losslessly to the
-`i32` wire field, so no value can fail.
-
-TWS sends those ticks in one historical-ticks frame before the first live tick. 5.x dropped
-that frame; 6.0 yields its ticks (§113).
-
-```rust,ignore
-// 5.x
-let trades = client.tick_by_tick(&contract, 0).last()?;
-let quotes = client.tick_by_tick(&contract, 10).bid_ask(IgnoreSize::No)?;
-
-// 6.0
-let trades = client.tick_by_tick(&contract).last()?;
-let quotes = client.tick_by_tick(&contract).history(10).bid_ask(IgnoreSize::No)?;
-```
-
-The compiler finds every call. A count held in an `i32` needs a conversion
-(`u16::try_from(n)?`); a negative count, which TWS had to interpret, can no longer be sent.
-
-### 107. `historical_schedules` is `historical_schedule`
-
-The method returns one `Schedule`, so its name is singular now. Only the name changed; the
-builder, its `ending(..)` and its `fetch()` are as before. The examples are renamed to match:
-`historical_schedule`, `historical_schedule_ending_now` and `async_historical_schedule`.
-
-```rust,ignore
-// 5.x
-let schedule = client.historical_schedules(&contract, 30.days()).fetch()?;
-
-// 6.0
-let schedule = client.historical_schedule(&contract, 30.days()).fetch()?;
-```
-
-The compiler finds every call.
-
-### 108. `DepthMarketDataDescription` fields are typed
-
-`market_depth_exchanges` returns `DepthMarketDataDescription`s. Three of their fields change:
-
-| 5.x | 6.0 |
-|---|---|
-| `exchange_name: String` | `exchange: String`, as on `Reroute` and `TickLast` |
-| `security_type: String`, empty when TWS sent none | `security_type: Option<SecurityType>`, `None` when TWS sends none |
-| `aggregated_group: Option<String>`, the number TWS sends as text | `aggregated_group: Option<i32>` |
-
-```rust,ignore
-// 5.x
-for d in client.market_depth_exchanges()? {
-    if d.security_type == "STK" && d.aggregated_group.as_deref() == Some("1") {
-        println!("{}", d.exchange_name);
-    }
-}
-
-// 6.0
-use ibapi::contracts::SecurityType;
-
-for d in client.market_depth_exchanges()? {
-    if d.security_type == Some(SecurityType::Stock) && d.aggregated_group == Some(1) {
-        println!("{}", d.exchange);
-    }
-    let code = d.security_type.as_ref().map_or("", SecurityType::as_str); // the 5.x text
-}
-```
-
-A security type code the crate doesn't model is `SecurityType::Other`, as for
-`ContractDetails::under_security_type` (§41). The compiler finds every use. It doesn't catch the
-`utoipa` schema: its `exchange_name` property is now `exchange`, `security_type` is nullable,
-and `aggregated_group` is an integer. `DepthMarketDataDescription` had no serde derive in 5.x.
-
-### 109. `wait_for_fill` returns a failed order lookup
-
-When `wait_for_fill` (sync and async) has no status for the order, it reads `open_orders` and
-`completed_orders` to learn whether TWS knows it. 5.x ignored any error while reading those replies
-and went on waiting for the order's status stream. 6.0 returns the error, unless it is `Error::Timeout`,
-`Error::UnexpectedEndOfStream` or a TWS notice (`Error::Notice`): those still leave the wait to
-its status stream and its timeout. A dropped connection during the lookup now ends the wait with
-`Err(Error::ConnectionReset)` or another connection-lost error, and so does a reply that fails to
-decode.
-
-```rust,ignore
-// 5.x and 6.0 compile alike. 6.0 adds an `Err` from the lookup.
-match client.wait_for_fill(order_id, Duration::from_secs(30)) {
-    Ok(outcome) => handle(outcome),
-    Err(e) if e.is_connection_lost() => { /* wait_connected(), then look the order up */ }
-    Err(e) => return Err(e),
-}
-```
-
-The compiler catches none of this. An `Err` from `wait_for_fill` says nothing about the order:
-code that treats one as a failed order should look the order up (`find_order`) instead.
-
-### 110. Order and time-condition times are `OffsetDateTime`
-
-`OrderBuilder::good_till_date`, `OrderBuilder::good_after_time`, and
-`TimeConditionBuilder::greater_than` / `less_than` (also reached through
-`orders::builder::time()`) took text and sent it as written, so a zone name or a zone-less wall
-clock reached TWS unconverted; TWS reads a zone-less time as US/Eastern for a US stock, not UTC.
-They now take an `OffsetDateTime` and send it in UTC as `yyyymmdd hh:mm:ss UTC`, whatever the
-offset, with sub-seconds dropped, the form `manual_order_time` sends (§101). TWS accepted this
-form for all three fields (live 2026-12-02, paper;
-`docs/wire-facts/orders.md#good_till_date-good_after_time-and-time-condition-formats`).
-
-A GTD order good through a whole day, sent as a bare `yyyymmdd`, uses the new
-`OrderBuilder::good_till_day(time::Date)`. TWS accepts a date alone for GTD only; TWS chooses
-the day's end and its zone (not probed).
-
-`Order::good_till_date`, `Order::good_after_time` and `TimeCondition::time` stay `String`: TWS
-echoes them as zoned text (`20261203 14:00:00 US/Eastern`), which the crate doesn't resolve.
-
-```rust,ignore
-use time::macros::{date, datetime};
-
-// 5.x / earlier 6.0
-let order = client.order(&contract).buy(100).limit(50.0).good_till_date("20261203 14:00:00 US/Eastern").build()?;
-let order = client.order(&contract).buy(100).limit(50.0).good_till_date("20261203").build()?;
-let order = client.order(&contract).buy(100).limit(50.0).good_after_time("20261203 09:45:00 US/Eastern").build()?;
-let condition = time().greater_than("20261203 14:30:00 US/Eastern").build();
-
-// 6.0
-let order = client.order(&contract).buy(100).limit(50.0).good_till_date(datetime!(2026-12-03 14:00 -5)).build()?;
-let order = client.order(&contract).buy(100).limit(50.0).good_till_day(date!(2026 - 12 - 03)).build()?;
-let order = client.order(&contract).buy(100).limit(50.0).good_after_time(datetime!(2026-12-03 09:45 -5)).build()?;
-let condition = time().greater_than(datetime!(2026-12-03 14:30 -5)).build();
-```
-
-The compiler flags every call. A time built by hand on `Order` or `TimeCondition` is still sent
-as written.
-
-### 111. `ContractDetails::contract_month` and `real_expiration_date` are `Option<Expiry>`
-
-Both were `String`, empty for a stock. They are `Option<Expiry>`, the type of
-`Contract::last_trade_date_or_contract_month`: `contract_month` holds `Expiry::Month` (`YYYYMM`)
-and `real_expiration_date` `Expiry::Date` (`YYYYMMDD`) on every derivative row checked live, and
-both are `None` for a stock (`docs/wire-facts/contracts.md#contract-details-date-fields`). Text in
-another form decodes as `Expiry::Unknown` rather than failing the response.
-
-```rust,ignore
-// 5.x
-let month = details.contract_month.clone();                   // "202701"
-let expires: Date = Date::parse(&details.real_expiration_date, format)?;
-
-// 6.0
-let month = details.contract_month.as_ref().and_then(Expiry::month);        // Option<ContractMonth>
-let expires = details.real_expiration_date.as_ref().and_then(Expiry::date); // Option<ExpirationDate>
-let text = details.contract_month.as_ref().map(ToString::to_string).unwrap_or_default(); // the 5.x text
-```
-
-`contract_month` is not always the expiry's month: CL `CLF7` has `contract_month` `202701` and
-`real_expiration_date` `20261221`. The compiler finds every use. `ContractDetails` JSON keeps the
-wire text, and 5.x JSON with `""` loads as `None`. An unset field now serializes as `null`
-where it was `""`.
-
-### 112. Config vocabulary fields are open enums
-
-Six `config()` fields with a fixed vocabulary in the protobuf comments were `Option<String>`:
-
-| Field | 6.0 type | Variants (wire text) |
-|---|---|---|
-| `ApiSettings::logging_level` | `Option<LoggingLevel>` | `System`, `Error`, `Warning`, `Info`, `Detail` (`system`, `error`, ...) |
-| `ApiSettings::encode_api_messages` | `Option<ApiMessageEncoding>` | `OsCodePage` (`osCodePage`), `Ascii7` (`ascii7`) |
-| `ApiSettings::send_instrument_timezone` | `Option<TimeZoneSource>` | `Instrument`, `Operator`, `Utc` (`instrument`, `operator`, `utc`) |
-| `LockAndExit::auto_logoff_type` | `Option<AutoLogoffType>` | `Logoff`, `Restart` (`logoff`, `restart`) |
-| `LockAndExit::auto_logoff_period` | `Option<AutoLogoffPeriod>` | `Am`, `Pm` (`AM`, `PM`) |
-| `MessageSetting::default_action` | `Option<MessageAction>` | `Yes`, `No`, `Hidden` |
-
-All are in `ibapi::config`. Each has an `Unknown(String)` variant: a value the crate doesn't
-model is kept as received and written back unchanged by `update_config`. An empty value reads as
-`None`, so it isn't written back; whether TWS treats an absent value and an empty one the same on
-`update_config` was not probed. `LockAndExit::auto_logoff_time` stays `Option<String>` (`HH:MM`).
-
-```rust,ignore
-// 5.x
-if settings.logging_level.as_deref() == Some("error") { /* ... */ }
-let edit = LockAndExit { auto_logoff_type: Some("restart".into()), ..Default::default() };
-
-// 6.0
-use ibapi::config::{AutoLogoffType, LoggingLevel};
-
-if settings.logging_level == Some(LoggingLevel::Error) { /* ... */ }
-let edit = LockAndExit { auto_logoff_type: Some(AutoLogoffType::Restart), ..Default::default() };
-let text = settings.logging_level.as_ref().map(LoggingLevel::as_str); // the 5.x text
-```
-
-The compiler finds every use. The JSON form is the wire text, as before; a stored `""` (5.x JSON
-of an empty value) loads as `None`.
-
-### 113. `tick_by_tick` yields the ticks `history(n)` replays
-
-TWS answers `history(n)` (5.x: a non-zero second argument to `tick_by_tick`) with one
-historical-ticks frame before the first live tick, and 5.x dropped that frame, so the count had
-no visible effect. In 6.0 the subscription yields the replayed ticks first, as the same
-`TickLast`, `TickBidAsk` or `TickMidpoint` items as the live ones, then the live ticks. The stream
-goes on after the replay.
-
-Nothing marks where the replay ends and the live ticks begin, and the compiler flags nothing: a
-loop that read only live ticks now sees past ones first. To keep the 5.x behavior, drop
-`.history(n)` (the default sends 0, and TWS replays nothing). To tell them apart, compare each
-tick's `time` with the time of the request. That is a heuristic on the local clock, so allow
-for skew between it and TWS's; and a replayed tick can share the second of the first live one.
-
-```rust,ignore
-// 5.x: the 10 past trades were dropped; this loop saw live trades only
-let trades = client.tick_by_tick(&contract, 10).last()?;
-
-// 6.0: the loop sees the replayed trades first, then live ones
-let trades = client.tick_by_tick(&contract).history(10).last()?;
-
-// 6.0, live trades only, as 5.x behaved
-let trades = client.tick_by_tick(&contract).last()?;
-```
-
-TWS doesn't replay exactly `n` ticks. Live, `n` of 1 to 10 drew from 0 to 38 ticks, `n` of 50
-to 1000 a few more than `n`, always whole seconds of ticks; once no replay came at all
-(`docs/wire-facts/market-data.md#tick-by-tick-history-arrives-as-a-historical-ticks-frame`).
-
-### 114. `Error` display text is lowercase words, not variant names
-
-Eleven `Error` variants displayed their own name, alone or as a prefix, while the rest
-displayed a phrase. They now display a phrase too. Only the text changes: the variants, their
-fields, `Debug` output and `source()` are the same.
-
-| Variant | 5.x `Display` | 6.0 `Display` |
-|---|---|---|
-| `InvalidArgument(msg)` | `InvalidArgument: {msg}` | `invalid argument: {msg}` |
-| `ConnectionFailed` | `ConnectionFailed` | `connection failed` |
-| `ConnectionReset` | `ConnectionReset` | `connection reset` |
-| `Reconnecting` | `Reconnecting` | `reconnecting` |
-| `Cancelled` | `Cancelled` | `canceled` |
-| `Shutdown` | `Shutdown` | `client shut down` |
-| `UnexpectedResponse(msg)` | `UnexpectedResponse: {msg}` | `unexpected response: {msg}` |
-| `UnexpectedWireFormat(msg)` | `UnexpectedWireFormat: {msg}` | `unexpected wire format: {msg}` |
-| `UnexpectedEndOfStream` | `UnexpectedEndOfStream` | `unexpected end of stream` |
-| `InvalidFrame(msg)` | `InvalidFrame: {msg}` | `invalid frame: {msg}` |
-| `AlreadySubscribed` | `AlreadySubscribed` | `already subscribed` |
-
-The compiler flags nothing. Code that compares or searches `to_string()` output for these
-names, and log alerts keyed on them, stop matching. Match the variant instead:
-
-```rust,ignore
-// 5.x
-if err.to_string() == "ConnectionReset" { /* ... */ }
-
-// 6.0
-if matches!(err, Error::ConnectionReset) { /* ... */ }
-```
-
-### 115. `Subscription::cancel_and_drain` takes a `Duration`
-
-`Subscription::cancel_and_drain` took a deadline: a `std::time::Instant` on the blocking client
-and a `tokio::time::Instant` on the async one. It now takes `timeout: std::time::Duration` on
-both, as `collect_until` and `collect_to_end_within` do. The outcomes are unchanged (§19).
-
-```rust,ignore
-use std::time::Duration;
-
-// 5.x
-let outcome = subscription.cancel_and_drain(Instant::now() + Duration::from_secs(10))?; // blocking, std::time::Instant
-let outcome = subscription.cancel_and_drain(Instant::now() + Duration::from_secs(10)).await?; // async, tokio::time::Instant
-
-// 6.0
-let outcome = subscription.cancel_and_drain(Duration::from_secs(10))?; // blocking
-let outcome = subscription.cancel_and_drain(Duration::from_secs(10)).await?; // async
-
-// 6.0, one deadline shared by several calls
-let deadline = Instant::now() + Duration::from_secs(10);
-let outcome = first.cancel_and_drain(deadline.saturating_duration_since(Instant::now()))?;
-let outcome = second.cancel_and_drain(deadline.saturating_duration_since(Instant::now()))?;
-```
-
-Drop `Instant::now() +` from the argument, and the `Instant` import if nothing else uses it. The
-compiler finds every call: an `Instant` argument is a type mismatch. Code that passed one deadline
-to several drains, or to a drain after other waits, passes the time left instead, as in the last
-form (`tokio::time::Instant` has `saturating_duration_since` too); a deadline already past gives
-a zero timeout, with the same outcome as a past deadline in 5.x.
-
-The timeout runs from the call. In async that is the first poll of the returned future, so a
-future built ahead of its `.await` no longer loses time before it is polled.
-
-### 116. `Contract::strike` is `Option<f64>`
-
-The field was an `f64` with `0.0` for "no strike": the client left a `0.0` out of a request, and
-read a contract TWS sent without a strike as `0.0`. It is now `Option<f64>`, `None` when unset
-(a stock, a query for every strike), like `right` and `last_trade_date_or_contract_month`. TWS
-sends `0.0` on a contract with no strike
-([wire facts](wire-facts/contracts.md#strike-on-non-option-contracts)), so a `0.0` from TWS
-decodes to `None`, as a missing strike does.
-
-```rust,ignore
-// 5.x
-let call = Contract { strike: 150.0, ..contract };
-let every_strike = Contract { strike: 0.0, ..contract };
-if details.contract.strike == 0.0 { /* no strike */ }
-println!("{}", details.contract.strike);
-
-// 6.0
-let call = Contract { strike: Some(150.0), ..contract };
-let every_strike = Contract { strike: None, ..contract };
-if details.contract.strike.is_none() { /* no strike */ }
-if let Some(strike) = details.contract.strike {
-    println!("{strike}");
-}
-```
-
-`Contract::option(..)`, `Contract::call(..).strike(..)`, `Contract::put(..).strike(..)` and
-`ContractBuilder::strike(..)` still take an `f64`, and a `0.0` there still means unset:
-`Contract::option` and `ContractBuilder::build()` store it as `None`, and the request sends no
-strike. The query for every strike of an expiry is unchanged:
-
-```rust,ignore
-// 5.x and 6.0
-let calls = client.contract_details(&Contract::option("SPY", expiration, 0.0, OptionRight::Call))?;
-```
-
-A struct literal or assignment with `strike: Some(0.0)` is sent the same way, as no strike: an
-explicit strike of `0.0` matches no contract
-([wire facts](wire-facts/contracts.md#an-explicit-strike-00-matches-no-contract)).
-
-The compiler finds every read or write of the field as an `f64`; the wire is unchanged. A
-serialized `Contract` writes `null` for an unset strike where it wrote `0.0`. Deserializing
-reads `0.0`, `null` and a missing key as `None`, so 5.x JSON loads. The `utoipa` schema is a
-nullable number.
-
-### 117. `attach_adjustable_stop` takes the parent's order id
-
-`order_builder::attach_adjustable_stop` took the stop's `parent_id` from `parent.order_id`.
-`place_order` sends the id passed with the order, not that field, and an order from the fluent
-builder leaves it `0`, so the stop could carry `parent_id` 0, the unset value, instead of its parent's id. The
-parent's id is now the first argument, and `parent.order_id` is not read.
-
-```rust,ignore
-// 5.x
-parent.order_id = parent_id;
-let stop = attach_adjustable_stop(&parent, 29.0, adjustment);
-
-// 6.0
-let stop = attach_adjustable_stop(parent_id, &parent, 29.0, adjustment);
-```

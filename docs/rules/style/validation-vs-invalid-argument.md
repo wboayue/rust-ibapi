@@ -69,8 +69,9 @@ the crate-wide `Error::Validation` and contracts use it too. A constructor that 
 `#[from]`, so callers that return `ibapi::Error` see no difference.
 
 Typestate removes the error path entirely, as the condition builders did for a missing
-comparison (`docs/migration-6.0.md` §12) and the order builders for a side, an order type or a
-bracket leg (§51). `OrderBuilder` gained two parameters for it: a builder with dozens of optional
+comparison ([migration guide](../../migration-6.0.md#condition-builders-require-a-comparison-before-build)) and the
+order builders for a side, an order type or a bracket leg
+([migration guide](../../migration-6.0.md#order-builders-require-a-side-an-order-type-and-bracket-legs-at-compile-time)). `OrderBuilder` gained two parameters for it: a builder with dozens of optional
 fields still pays for typestate only in the setters that change the state.
 
 ## Precedents
@@ -105,7 +106,8 @@ fields still pays for typestate only in the setters that change the state.
   `SpreadBuilder` had no type parameters before; the directive dropped "if the type already
   carries type parameters" after a defaulted one cost no caller anything. Review caught the cost
   typestate does carry: an optional end date or a runtime list of legs can't be applied in place
-  any more (migration §52 shows the generic-function and first-leg patterns).
+  any more (the [migration guide](../../migration-6.0.md#historical_data-and-contractspread-reject-a-missing-or-conflicting-setting-at-compile-time)
+  shows the generic-function and first-leg patterns).
 - #1354 — `ContractBuilder::build` requires a security type unless a contract id or security id
   identifies the contract (TWS's 321 otherwise). `InvalidArgument`, not typestate: the
   requirement is an OR across three optional setters on the field-minimal escape hatch, which
