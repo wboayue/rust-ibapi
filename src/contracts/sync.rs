@@ -6,7 +6,6 @@ use crate::client::ids::RequestId;
 use crate::common::request_helpers::{self, empty_on_end_of_stream, expect_proto};
 use crate::contracts::ContractId;
 use crate::messages::OutgoingMessages;
-use crate::protocol::{check_version, Features};
 use crate::{client::sync::Client, Error};
 
 impl Client {
@@ -81,35 +80,6 @@ impl Client {
     /// ```
     pub fn contract_details_stream<'a>(&'a self, contract: &'a Contract) -> ContractDetailsBuilder<'a, Self> {
         ContractDetailsBuilder::new(self, contract, self.mint_request_id())
-    }
-
-    /// Cancels an in-flight contract details request.
-    ///
-    /// # Arguments
-    /// * `request_id` - The id of the request to cancel, e.g. from [ContractDetailsBuilder::request_id].
-    ///   Dropping a [Client::contract_details_stream] subscription already cancels it.
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::client::blocking::Client;
-    /// use ibapi::contracts::Contract;
-    ///
-    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
-    ///
-    /// let contract = Contract::stock("AAPL").build();
-    /// let builder = client.contract_details_stream(&contract);
-    /// let request_id = builder.request_id();
-    /// let _subscription = builder.subscribe().expect("request failed");
-    ///
-    /// // Cancelling a request that has already completed is harmless.
-    /// client.cancel_contract_details(request_id).expect("cancel failed");
-    /// ```
-    pub fn cancel_contract_details(&self, request_id: i32) -> Result<(), Error> {
-        check_version(self.server_version(), Features::CANCEL_CONTRACT_DATA)?;
-
-        let message = encoders::encode_cancel_contract_data(request_id)?;
-        self.send_message(message)?;
-        Ok(())
     }
 
     /// Requests details about a given market rule

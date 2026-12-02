@@ -542,7 +542,7 @@ mod tick_option_computation_tests {
             ..Default::default()
         };
         let result = decode_tick_option_computation_proto(proto_msg).expect("decode failed");
-        assert_eq!(result.field, TickType::Unknown(500));
+        assert_eq!(result.tick_type, TickType::Unknown(500));
     }
 
     #[test]
@@ -562,7 +562,7 @@ mod tick_option_computation_tests {
         };
 
         let result = decode_tick_option_computation_proto(proto_msg).expect("decode failed");
-        assert_eq!(result.field, TickType::ModelOption);
+        assert_eq!(result.tick_type, TickType::ModelOption);
         assert_eq!(result.tick_attribute, Some(1));
         assert_eq!(result.implied_volatility, Some(0.25));
         assert_eq!(result.delta, Some(0.5));

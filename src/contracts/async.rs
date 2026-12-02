@@ -8,7 +8,6 @@ use crate::client::ClientRequestBuilders;
 use crate::common::request_helpers::{self, empty_on_end_of_stream, expect_proto};
 use crate::contracts::ContractId;
 use crate::messages::OutgoingMessages;
-use crate::protocol::{check_version, Features};
 use crate::subscriptions::Subscription;
 use crate::{Client, Error};
 
@@ -285,29 +284,6 @@ impl Client {
             encoders::encode_calculate_implied_volatility(request_id, contract, option_price, underlying_price)
         })
         .await
-    }
-
-    /// Cancels an in-flight contract details request.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::prelude::*;
-    ///
-    /// #[tokio::main]
-    /// async fn main() {
-    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
-    ///     // `request_id` is the id of the request to cancel, e.g. from `ContractDetailsBuilder::request_id`.
-    ///     // Dropping a `contract_details_stream` subscription already cancels it.
-    ///     client.cancel_contract_details(42).await.expect("cancel failed");
-    /// }
-    /// ```
-    pub async fn cancel_contract_details(&self, request_id: i32) -> Result<(), Error> {
-        check_version(self.server_version(), Features::CANCEL_CONTRACT_DATA)?;
-
-        let message = encoders::encode_cancel_contract_data(request_id)?;
-        self.send_message(message).await?;
-        Ok(())
     }
 
     /// Build a request for an underlying's option chain: one [`OptionChain`] per

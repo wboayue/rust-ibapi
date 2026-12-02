@@ -224,7 +224,7 @@ pub(crate) fn decode_tick_generic_proto(msg: crate::proto::TickGeneric) -> Resul
 
 pub(crate) fn decode_tick_option_computation_proto(msg: crate::proto::TickOptionComputation) -> Result<OptionComputation, Error> {
     Ok(OptionComputation {
-        field: TickType::from(msg.tick_type.unwrap_or_default()),
+        tick_type: TickType::from(msg.tick_type.unwrap_or_default()),
         tick_attribute: msg.tick_attrib,
         implied_volatility: computed(msg.implied_vol, NOT_COMPUTED),
         delta: computed(msg.delta, NOT_COMPUTED_GREEK),

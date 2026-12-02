@@ -659,7 +659,7 @@ pub struct ContractDetails {
     /// same order as [`market_rule_ids`](Self::market_rule_ids).
     pub valid_exchanges: Vec<String>,
     /// For derivatives, the contract ID (conID) of the underlying instrument.
-    pub under_contract_id: i32,
+    pub underlying_contract_id: i32,
     /// Descriptive name of the product.
     pub long_name: String,
     /// Typically the contract month of the underlying for a Future contract.
@@ -728,7 +728,7 @@ pub struct ContractDetails {
     /// If true, the bond can be called by the issuer under certain conditions. This field is currently not available from the TWS API. For Bonds only.
     pub callable: bool,
     /// Values are True or False. If true, the bond can be sold back to the issuer under certain conditions. This field is currently not available from the TWS API. For Bonds only.
-    pub putable: bool,
+    pub puttable: bool,
     /// The interest rate used to calculate the amount you will receive in interest payments over the course of the year. This field is currently not available from the TWS API. For Bonds only.
     pub coupon: f64,
     /// Values are True or False. If true, the bond can be converted to stock under certain conditions. This field is currently not available from the TWS API. For Bonds only.
@@ -1079,7 +1079,7 @@ impl ToField for Vec<TagValue> {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct OptionComputation {
     /// Specifies the type of option computation.
-    pub field: TickType,
+    pub tick_type: TickType,
     /// 0 – return based, 1- price based.
     pub tick_attribute: Option<i32>,
     /// The implied volatility calculated by the TWS option modeler, using the specified tick type value.

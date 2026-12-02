@@ -32,9 +32,9 @@ fn size(tick_type: TickType, size: f64) -> TickTypes {
     TickTypes::Size(TickSize { tick_type, size })
 }
 
-fn greeks(field: TickType, delta: f64) -> OptionComputation {
+fn greeks(tick_type: TickType, delta: f64) -> OptionComputation {
     OptionComputation {
-        field,
+        tick_type,
         delta: Some(delta),
         ..Default::default()
     }

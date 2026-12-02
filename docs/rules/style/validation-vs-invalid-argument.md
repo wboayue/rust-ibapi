@@ -9,7 +9,7 @@ triggers:
   - about to write Error::InvalidArgument(format!(..))
 symbols: [Error::Validation, Error::InvalidArgument, ValidationError, ibapi::builder]
 related: [builder-enum-coverage, param-budget, id-partition]
-precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428"]
+precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428", "#1444"]
 ---
 
 Classify by what the check rejects, not by where the value probably came from or who is likely
@@ -20,9 +20,10 @@ to fix it:
   an id, a field of a caller-built `Order` or `Contract`, text parsed into a request parameter.
   An id check that has its own `Error` variant keeps it (`OrderIdInRequestRange`, see
   [id partition](../wire/id-partition.md)). Otherwise it is a typed
-  `ibapi::builder::ValidationError` variant: returned bare from a constructor or `FromStr`
-  (`Result<Self, ValidationError>`), wrapped as `Error::Validation` by anything returning
-  `ibapi::Error`.
+  `ibapi::builder::ValidationError` variant: returned bare from a constructor, `FromStr`, or a
+  builder's `build()` whose checks are all `ValidationError`s (`Result<Self, ValidationError>`);
+  a builder that can also return `InvalidArgument` returns `ibapi::Error`. Anything returning
+  `ibapi::Error` wraps it as `Error::Validation`.
 - **The request's shape or the client's configuration is wrong**: a missing or conflicting call
   the type can't track, a call that no value makes valid for this request (`.ending()` on a
   continuous future, `AdjustedLast` with an end date), or a tuning knob (`buffer_limit(0)`,
@@ -126,3 +127,7 @@ fields still pays for typestate only in the setters that change the state.
   dropped "who fixes it", which put this check on both sides, for "what the check rejects".
   `.ending()` on a continuous future and `buffer_limit` stayed `InvalidArgument`: no end date
   makes the first valid, and the second is a tuning knob.
+- #1444 — `OptionBuilder::build()` returned `Result<Contract, Error>` though its only checks
+  (strike, `expires_on` date) are `ValidationError`s; it now returns `ValidationError` bare,
+  like `SpreadBuilder::build()`. A builder returns `ibapi::Error` only when it also carries an
+  `InvalidArgument` (`OrderBuilder`, `ContractBuilder`).

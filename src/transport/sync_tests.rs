@@ -2517,7 +2517,7 @@ fn subscription_10091_preserves_later_option_computation() -> Result<(), Error> 
     }
     match subscription.next_timeout(TICK) {
         Some(Ok(SubscriptionItem::Data(TickTypes::OptionComputation(greeks)))) => {
-            assert_eq!(greeks.field, TickType::DelayedModelOption);
+            assert_eq!(greeks.tick_type, TickType::DelayedModelOption);
             assert_eq!(greeks.tick_attribute, Some(0));
             assert_eq!(greeks.delta, Some(0.5));
             assert_eq!(greeks.implied_volatility, None);

@@ -82,7 +82,7 @@ fn invalid_strike_price() {
 fn option_build_rejects_invalid_expires_on() {
     let result = Contract::call("AAPL").strike(150.0).expires_on(2026, 2, 30).build();
     assert!(
-        matches!(result, Err(Error::Validation(ValidationError::InvalidDate { ref value, .. })) if value == "2026-02-30"),
+        matches!(result, Err(ValidationError::InvalidDate { ref value, .. }) if value == "2026-02-30"),
         "got {result:?}"
     );
 
@@ -107,7 +107,7 @@ fn option_build_rejects_invalid_strike() {
         for builder in [Contract::call("AAPL"), Contract::put("AAPL")] {
             let result = builder.strike(strike).expires_on(2024, 12, 20).build();
             match result {
-                Err(Error::Validation(ValidationError::InvalidPrice(price))) => {
+                Err(ValidationError::InvalidPrice(price)) => {
                     assert!(price == strike || (price.is_nan() && strike.is_nan()), "{label}: {price}")
                 }
                 other => panic!("{label}: expected InvalidPrice, got {other:?}"),

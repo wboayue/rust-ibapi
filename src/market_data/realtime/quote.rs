@@ -213,7 +213,7 @@ impl Quote {
     }
 
     fn set_greeks(&mut self, computation: &OptionComputation) {
-        let slot = match computation.field {
+        let slot = match computation.tick_type {
             TickType::BidOption | TickType::DelayedBidOption => &mut self.bid_greeks,
             TickType::AskOption | TickType::DelayedAskOption => &mut self.ask_greeks,
             TickType::LastOption | TickType::DelayedLastOption => &mut self.last_greeks,

@@ -20,7 +20,9 @@ That check was never needed:
   always passed. They're removed.
 - **The three remaining gates (`CANCEL_CONTRACT_DATA`, `CONFIG`, `UPDATE_CONFIG`) are checked
   by the requests themselves.** A server too old for one returns
-  `Error::ServerVersion { required, actual, feature }` from that call.
+  `Error::ServerVersion { required, actual, feature }` from that call. `CANCEL_CONTRACT_DATA`
+  has no call left (§99): below it, dropping a `contract_details_stream` or `historical_ticks`
+  subscription sends no cancel.
 - **`is_supported` and `include_if_supported` are removed.** Nothing in the crate called them.
 
 ```rust,ignore
@@ -304,7 +306,7 @@ Each builder now takes a type parameter for its threshold, `Missing` until a com
 
 ### 13. `OptionBuilder::build()` returns `Result`
 
-`Contract::call(..)` / `Contract::put(..)` checked the strike in `strike()` and panicked on one that was not positive and finite (zero, negative, NaN or infinite). `strike()` now takes any `f64`, and `build()` checks it, returning `Result<Contract, Error>`: `Error::Validation(ValidationError::InvalidPrice(strike))` for a bad strike (§18). This is the shape of `SpreadBuilder::build()` and `ContractBuilder::build()`.
+`Contract::call(..)` / `Contract::put(..)` checked the strike in `strike()` and panicked on one that was not positive and finite (zero, negative, NaN or infinite). `strike()` now takes any `f64`, and `build()` checks it, returning `Result<Contract, ValidationError>`: `ValidationError::InvalidPrice(strike)` for a bad strike (§18). This is the shape of `SpreadBuilder::build()`. `?` in a function returning `Result<_, Error>` converts it to `Error::Validation`.
 
 ```rust,ignore
 // 5.x
@@ -903,7 +905,7 @@ let es = Contract::futures("ES").expires_in(ContractMonth::new(2026, 12)?).build
 ```
 
 `OptionBuilder::expires_on(year, month, day)` still chains: `build()`, which already returns
-`Result` (§13), now also returns `Error::Validation(ValidationError::InvalidDate { .. })` for a date that isn't real. The
+`Result` (§13), now also returns `ValidationError::InvalidDate { .. }` for a date that isn't real. The
 compiler finds every `new` call; it does not find an `expires_on` date that used to pass and now
 fails at `build()`. `ExpirationDate::next_friday()`, `third_friday_of_month()`,
 `ContractMonth::front()` and `next_quarter()` are unchanged.
@@ -3028,3 +3030,59 @@ dropped them. As with §35, code that reads fields, or builds either type with
 
 Serialized `ContractDetails` JSON from 5.x still deserializes: the three fields default to
 `None` when absent. `TickRequestParameters` has no serde derive.
+
+### 99. `cancel_contract_details` and `contracts::Leg` are removed
+
+`Client::cancel_contract_details(request_id)` (sync and async) was the only cancel on `Client`
+that took a request id. Dropping a `contract_details_stream` subscription before its end sends
+the same cancel (server 215 and later; below that, TWS has no cancel for it and nothing is
+sent), and `cancel_and_drain` sends it and waits for TWS to finish.
+`ContractDetailsBuilder::request_id()` stays, like `OptionChainBuilder::request_id()`, for
+logging or matching the id before the request is sent.
+
+```rust,ignore
+// 5.x
+let request = client.contract_details_stream(&contract);
+let request_id = request.request_id();
+let subscription = request.subscribe()?;
+// ...
+client.cancel_contract_details(request_id)?;
+
+// 6.0
+let subscription = client.contract_details_stream(&contract).subscribe()?;
+// ...
+drop(subscription); // or subscription.cancel_and_drain(..) to wait for TWS
+```
+
+`contracts::Leg`, `SpreadBuilder`'s internal leg record, is crate-private. It had no public
+fields or constructor, so only code that named the type is affected; build legs with
+`SpreadBuilder::add_leg`.
+
+### 100. `ContractDetails` and `OptionComputation` field renames
+
+| 5.x | 6.0 |
+|---|---|
+| `ContractDetails::putable` | `ContractDetails::puttable` |
+| `ContractDetails::under_contract_id` | `ContractDetails::underlying_contract_id` |
+| `OptionComputation::field` | `OptionComputation::tick_type` |
+
+`puttable` is the protobuf field's spelling (§14). `underlying_contract_id` matches
+`OptionChain::underlying_contract_id`, which holds the same id, and `tick_type` matches every
+other market-data field holding a `TickType`. Types and values are unchanged.
+
+```rust,ignore
+// 5.x
+if details.putable { /* ... */ }
+let underlying = details.under_contract_id;
+match computation.field { TickType::ModelOption => { /* ... */ } _ => {} }
+
+// 6.0
+if details.puttable { /* ... */ }
+let underlying = details.underlying_contract_id;
+match computation.tick_type { TickType::ModelOption => { /* ... */ } _ => {} }
+```
+
+The compiler finds every use. It does not catch the serialized form: `ContractDetails` derives
+`Serialize` / `Deserialize`, so its JSON keys are now `puttable` and `underlying_contract_id`,
+and JSON written by 5.x no longer deserializes. `OptionComputation` has no serde derive. Both
+types' `utoipa` schemas rename the properties (`OptionComputation`'s `field` is `tick_type`).

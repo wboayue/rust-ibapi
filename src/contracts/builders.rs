@@ -6,7 +6,6 @@ use super::types::*;
 use super::{ComboLeg, Contract, SecurityType};
 use crate::builder::{Missing, ValidationError};
 use crate::contracts::ContractId;
-use crate::Error;
 
 /// Stock contract builder with type-safe API
 #[derive(Debug, Clone)]
@@ -212,13 +211,10 @@ impl OptionBuilder<Symbol, f64, ExpirationDate> {
     ///
     /// # Errors
     ///
-    /// [`Error::Validation`] with [`ValidationError::InvalidPrice`] unless the strike is
-    /// positive and finite, or [`ValidationError::InvalidDate`] unless the
-    /// [`expires_on`](OptionBuilder::expires_on) date is a real calendar date.
-    ///
-    /// [`ValidationError::InvalidPrice`]: crate::builder::ValidationError::InvalidPrice
-    /// [`ValidationError::InvalidDate`]: crate::builder::ValidationError::InvalidDate
-    pub fn build(self) -> Result<Contract, Error> {
+    /// [`ValidationError::InvalidPrice`] unless the strike is positive and finite, or
+    /// [`ValidationError::InvalidDate`] unless the [`expires_on`](OptionBuilder::expires_on)
+    /// date is a real calendar date.
+    pub fn build(self) -> Result<Contract, ValidationError> {
         let strike = Strike::new(self.strike)?;
         let expiry = self.expiry.validated()?;
         Ok(Contract {
@@ -612,7 +608,7 @@ pub enum HasLegs {}
 
 /// Internal representation of a spread leg used by [SpreadBuilder].
 #[derive(Debug, Clone)]
-pub struct Leg {
+pub(crate) struct Leg {
     contract_id: i32,
     action: LegAction,
     ratio: i32,
