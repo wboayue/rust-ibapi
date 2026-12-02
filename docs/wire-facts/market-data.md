@@ -947,6 +947,22 @@ Reported downstream the same day: a 3-minute recording with 10 rows.*
 - **Not probed:** depth of other instruments (no CME or US stock depth permission); SMART depth
   (`MarketDepthL2`).
 
+### Market depth rows
+
+*Live 2026-11-15 weekend (Sunday 12:04 ET), paper Gateway, server 226; BTC on PAXOS and AAPL,
+8 s per request.*
+
+- `numRows` 0 drew 321 ("Error validating request.-'ReqMktDepth(10)' : cause - Market depth rows
+  requested must be greater than zero.") on BTC and on AAPL.
+- BTC with 5 rows updated positions 0-4. With 100 rows it updated only positions 0-9 in 8 s,
+  with no error.
+- AAPL (`Contract::stock`, exchange SMART, not SMART depth) with 5 or 100 rows drew 10092 ("Deep
+  market data is not supported for this combination of security type/exchange").
+- How TWS applies the row operations: [EUR.USD depth rows are fixed
+  positions](#eurusd-depth-rows-are-fixed-positions).
+- **Not probed:** stock depth on a direct exchange, or SMART depth, with a depth permission; RTH;
+  other instruments, so whether 10 rows is a cap for BTC on PAXOS, for PAXOS, or for this session.
+
 ### Long historical bar requests take minutes
 
 *Live 2026-11-25 19:12-19:16 UTC, paper TWS, server 223; one request at a time. ES `CONTFUT`
