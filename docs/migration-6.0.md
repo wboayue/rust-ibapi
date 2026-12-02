@@ -1939,7 +1939,7 @@ for event in notices.iter() {
         NoticeEvent::Gap(Gap::Reconnected) => resubscribe(),
         // 5.x sent this to the `c < 0` arm; resyncing is the safe handling (async only).
         NoticeEvent::Gap(Gap::Lagged { .. }) => resync(),
-        // `Gap` is `#[non_exhaustive]` (§85). `LiveUpdatesLost` comes only from
+        // `Gap` is `#[non_exhaustive]` (§89). `LiveUpdatesLost` comes only from
         // `Client::resubscribing` (§72), never a notice stream.
         NoticeEvent::Gap(_) => resync(),
         NoticeEvent::DroppedFrame(frame) => log::warn!("client event: {frame}"),
@@ -2821,7 +2821,7 @@ let order = client.order(&contract).buy(100).limit(50.0).good_till_date("2026123
 `good_till_time` left an earlier time in force in place; `good_till_date` replaces it with
 `GoodTillDate`. To keep another time in force alongside the date, call `.time_in_force(..)` after
 `.good_till_date(..)`.
-### 84. `OutgoingMessages` is crate-private; `IncomingMessages` is `#[non_exhaustive]`
+### 88. `OutgoingMessages` is crate-private; `IncomingMessages` is `#[non_exhaustive]`
 
 `ibapi::OutgoingMessages`, the opcodes the client sends, is no longer public. No public method
 takes one; requests are made through `Client` methods.
@@ -2843,7 +2843,7 @@ match message_type {
 }
 ```
 
-### 85. `Gap` is `#[non_exhaustive]`
+### 89. `Gap` is `#[non_exhaustive]`
 
 `subscriptions::Gap` is now `#[non_exhaustive]`. `Gap::LiveUpdatesLost` (§72) broke every
 exhaustive `match` on `Gap`; the attribute lets a later cause be added without that break. Every
@@ -2870,7 +2870,7 @@ match item? {
 
 The same applies to `NoticeEvent::Gap` and `Error::Gap`.
 
-### 86. The hidden `sync` / `r#async` modules are crate-private
+### 90. The hidden `sync` / `r#async` modules are crate-private
 
 `client::sync`, `client::r#async`, `subscriptions::sync`, `subscriptions::r#async`, and the
 empty `market_data::realtime::{sync, r#async}` and `market_data::historical::{sync, r#async}`
@@ -2888,7 +2888,7 @@ use ibapi::client::blocking::{Client, Subscription};
 use ibapi::Client as AsyncClient; // with the default `async` feature
 ```
 
-### 87. `contracts::MAX_BUFFER_LIMIT` is removed
+### 91. `contracts::MAX_BUFFER_LIMIT` is removed
 
 Deprecated since 5.1.0. Use `subscriptions::MAX_BUFFER_LIMIT`, the same value, which applies to
 every builder with `buffer_limit`:
@@ -2901,7 +2901,7 @@ use ibapi::contracts::MAX_BUFFER_LIMIT;
 use ibapi::subscriptions::MAX_BUFFER_LIMIT;
 ```
 
-### 88. `Error::ParseTime` is removed
+### 92. `Error::ParseTime` is removed
 
 A date or time from TWS that fails to parse is `Error::Parse`, like every other unparseable value,
 with the text in `value` and the `time` crate's message in `reason`. The crate returned
