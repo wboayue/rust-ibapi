@@ -48,7 +48,7 @@ pub mod tick_types;
 
 // Models
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 /// SecurityType enumerates available security types
 ///
 /// `Other` preserves a wire value this crate does not model; `Display` writes
@@ -1085,7 +1085,7 @@ impl ToField for Vec<TagValue> {
 ///
 /// A value is `None` when TWS has not computed it yet.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct OptionComputation {
     /// Specifies the type of option computation.
     pub tick_type: TickType,
@@ -1113,7 +1113,7 @@ pub struct OptionComputation {
 
 /// Option chain metadata for a specific underlying security.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OptionChain {
     /// The contract ID of the underlying security.
     pub underlying_contract_id: i32,
@@ -1140,7 +1140,7 @@ pub struct OptionChain {
 
 /// Contract data and list of derivative security types
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContractDescription {
     /// Fully qualified contract metadata.
     pub contract: Contract,
@@ -1152,7 +1152,7 @@ pub struct ContractDescription {
 }
 
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 /// Minimum price increment structure for a particular market rule ID.
 pub struct MarketRule {
     /// Market Rule ID requested.
@@ -1163,7 +1163,7 @@ pub struct MarketRule {
 
 /// Price ladder entry describing the minimum tick between price bands.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PriceIncrement {
     /// Lower inclusive edge where the increment applies.
     pub low_edge: f64,
@@ -1177,7 +1177,7 @@ pub struct PriceIncrement {
 /// (e.g. `"a6"`). Each entry maps a bit position in the consolidated
 /// quote to the underlying exchange and its single-letter abbreviation.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SmartComponent {
     /// Bit position in the consolidated quote.
     pub bit_number: i32,

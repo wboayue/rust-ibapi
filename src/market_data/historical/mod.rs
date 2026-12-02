@@ -353,7 +353,7 @@ impl_wire_string_serde!(BarSize {
 
 /// Duration specifier used in historical data requests (e.g. `1 D`).
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Clone, Debug, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Duration {
     value: i32,
     unit: char,

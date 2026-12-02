@@ -952,6 +952,7 @@ pub struct CollarLegs {
 }
 
 /// Builder for individual spread legs
+#[derive(Debug, Clone)]
 #[must_use = "LegBuilder must be terminated with .done() to add the leg to the SpreadBuilder"]
 pub struct LegBuilder {
     // `HasLegs` before the leg is pushed: `done()` is the only way out, and it pushes the leg.

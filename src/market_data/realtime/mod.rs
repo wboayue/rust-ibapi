@@ -120,7 +120,7 @@ impl StreamDecoder<TickMidpoint> for TickMidpoint {
 
 /// Represents a real-time bar with OHLCV data
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Bar {
     /// The timestamp of the bar in market timezone
     pub date: OffsetDateTime,
@@ -284,7 +284,7 @@ impl_wire_enum!(WhatToShow as "RealtimeWhatToShow", caller_input {
 /// [`Reroute`](Self::Reroute) names the underlying contract to request in
 /// place of the CFD; it is the last item, and the stream ends after it.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum MarketDepths {
     /// Depth update with no market maker or exchange per row (TWS `updateMktDepth`). Live
     /// probes of EUR.USD and ES depth received only this form; rows that name the market maker,
@@ -362,7 +362,7 @@ impl_wire_code!(DepthSide {
 
 /// Returns the order book.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MarketDepth {
     /// The order book's row being updated
     pub position: i32,
@@ -378,7 +378,7 @@ pub struct MarketDepth {
 
 /// Returns the order book.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MarketDepthL2 {
     /// The order book's row being updated
     pub position: i32,
@@ -437,7 +437,7 @@ impl StreamDecoder<MarketDepths> for MarketDepths {
 
 /// Stores depth market data description.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DepthMarketDataDescription {
     /// The exchange name
     pub exchange: String,
@@ -453,7 +453,7 @@ pub struct DepthMarketDataDescription {
 
 /// Various types of market data ticks.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum TickTypes {
     /// Price update tick.
     Price(TickPrice),
@@ -543,7 +543,7 @@ impl StreamDecoder<TickTypes> for TickTypes {
 
 /// Price tick data.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TickPrice {
     /// Type of price tick (bid, ask, last, etc.).
     pub tick_type: TickType,
@@ -555,7 +555,7 @@ pub struct TickPrice {
 
 /// Attributes associated with price ticks.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct TickAttribute {
     /// Indicates if the order can be automatically executed.
     pub can_auto_execute: bool,
@@ -567,7 +567,7 @@ pub struct TickAttribute {
 
 /// Size tick data.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TickSize {
     /// Type of size tick (bid size, ask size, etc.).
     pub tick_type: TickType,
@@ -577,7 +577,7 @@ pub struct TickSize {
 
 /// Combined price and size tick data.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TickPriceSize {
     /// Type of price tick.
     pub price_tick_type: TickType,
@@ -593,7 +593,7 @@ pub struct TickPriceSize {
 
 /// String-based tick data.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TickString {
     /// Type of string tick.
     pub tick_type: TickType,
@@ -603,7 +603,7 @@ pub struct TickString {
 
 /// Generic tick data.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TickGeneric {
     /// Type of generic tick.
     pub tick_type: TickType,
@@ -613,7 +613,7 @@ pub struct TickGeneric {
 
 /// Parameters related to tick data requests.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TickRequestParameters {
     /// Minimum tick increment.
     pub min_tick: f64,

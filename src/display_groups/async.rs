@@ -10,8 +10,8 @@ use crate::transport::AsyncMessageBus;
 use crate::{Client, Error};
 
 use super::common::decoders;
-use super::common::stream_decoders::DisplayGroupUpdate;
 use super::encoders;
+use super::DisplayGroupUpdate;
 
 /// A subscription to display group events with the ability to update the displayed contract.
 ///
