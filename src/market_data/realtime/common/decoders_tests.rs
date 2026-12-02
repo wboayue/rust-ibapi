@@ -1,6 +1,7 @@
 use super::*;
 use crate::common::test_utils::helpers::proto_response;
 use crate::common::test_utils::helpers::{assert_decimal_parse_error, assert_missing_field, assert_rejects_text_framing};
+use crate::contracts::SecurityType;
 use crate::market_data::realtime::{DepthOperation, DepthSide};
 use crate::messages::IncomingMessages;
 use crate::messages::ResponseMessage;
@@ -394,11 +395,33 @@ mod market_depth_tests {
 
         let exchanges = decode_market_depth_exchanges_proto(p).expect("decode failed");
         assert_eq!(exchanges.len(), 2);
-        assert_eq!(exchanges[0].exchange_name, "ISLAND");
+        assert_eq!(exchanges[0].exchange, "ISLAND");
+        assert_eq!(exchanges[0].security_type, Some(SecurityType::Stock));
         assert_eq!(exchanges[0].listing_exchange, "NASDAQ");
         assert_eq!(exchanges[0].service_data_type, "DEEP2");
-        assert_eq!(exchanges[0].aggregated_group, Some("1".to_string()));
-        assert_eq!(exchanges[1].exchange_name, "NYSE");
+        assert_eq!(exchanges[0].aggregated_group, Some(1));
+        assert_eq!(exchanges[1].exchange, "NYSE");
+    }
+
+    #[test]
+    fn decode_market_depth_exchanges_proto_unmodeled_sec_type_is_other() {
+        let p = mkt_depth_exchanges_response()
+            .description(depth_market_data_description().exchange("ISLAND").sec_type("XYZ"))
+            .to_proto();
+
+        let exchanges = decode_market_depth_exchanges_proto(p).expect("decode failed");
+        assert_eq!(exchanges[0].security_type, Some(SecurityType::Other("XYZ".to_owned())));
+    }
+
+    #[test]
+    fn decode_market_depth_exchanges_proto_absent_fields_are_none() {
+        let p = mkt_depth_exchanges_response()
+            .description(depth_market_data_description().exchange("ISLAND"))
+            .to_proto();
+
+        let exchanges = decode_market_depth_exchanges_proto(p).expect("decode failed");
+        assert_eq!(exchanges[0].security_type, None);
+        assert_eq!(exchanges[0].aggregated_group, None);
     }
 }
 

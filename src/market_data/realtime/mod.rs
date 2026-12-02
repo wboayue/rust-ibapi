@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::common::error_helpers;
-use crate::contracts::OptionComputation;
+use crate::contracts::{OptionComputation, SecurityType};
 use crate::messages::{
     IncomingMessages, Notice, ResponseMessage, COMPETING_LIVE_SESSION_CODE, MARKET_DATA_DELAYED_NOT_ENABLED_CODE, MARKET_DATA_NOT_SUBSCRIBED_CODE,
     MARKET_DATA_SUBSCRIPTION_REQUIRED_CODE, MARKET_DEPTH_RESET_CODE, NO_SECURITY_DEFINITION_CODE, REALTIME_QUERY_INVALID_CODE,
@@ -413,15 +413,15 @@ impl StreamDecoder<MarketDepths> for MarketDepths {
 #[derive(Debug, Default)]
 pub struct DepthMarketDataDescription {
     /// The exchange name
-    pub exchange_name: String,
-    /// The security type
-    pub security_type: String,
+    pub exchange: String,
+    /// The security type; `None` when TWS sends none.
+    pub security_type: Option<SecurityType>,
     /// The listing exchange name
     pub listing_exchange: String,
     /// The service data type
     pub service_data_type: String,
-    /// The aggregated group
-    pub aggregated_group: Option<String>,
+    /// The aggregated group; `None` when TWS sends none.
+    pub aggregated_group: Option<i32>,
 }
 
 /// Various types of market data ticks.

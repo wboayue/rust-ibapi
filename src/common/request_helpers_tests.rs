@@ -863,8 +863,8 @@ mod cancelling {
                 OutgoingMessages::CancelHistogramData,
             ),
             (
-                "historical_schedules",
-                |c| drop(c.historical_schedules(&stock(), Duration::days(1)).fetch()),
+                "historical_schedule",
+                |c| drop(c.historical_schedule(&stock(), Duration::days(1)).fetch()),
                 OutgoingMessages::CancelHistoricalData,
             ),
             (
@@ -908,8 +908,8 @@ mod cancelling {
         drop(client(&b).histogram_data(&stock(), TradingHours::Regular, BarSize::Week).await);
         runs.push(("histogram_data", b, OutgoingMessages::CancelHistogramData));
         let b = bus();
-        drop(client(&b).historical_schedules(&stock(), Duration::days(1)).fetch().await);
-        runs.push(("historical_schedules", b, OutgoingMessages::CancelHistoricalData));
+        drop(client(&b).historical_schedule(&stock(), Duration::days(1)).fetch().await);
+        runs.push(("historical_schedule", b, OutgoingMessages::CancelHistoricalData));
         let b = bus();
         drop(client(&b).calculate_option_price(&option(), 0.3, 235.0).await);
         runs.push(("calculate_option_price", b, OutgoingMessages::CancelOptionPrice));

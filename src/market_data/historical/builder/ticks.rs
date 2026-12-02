@@ -1,7 +1,7 @@
 use time::OffsetDateTime;
 
 use crate::contracts::Contract;
-use crate::market_data::historical::common::tick_pages::{PagedTick, MAX_TICKS_PER_REQUEST};
+use crate::market_data::historical::common::tick_pages::{PagedTick, MAX_TICKS_PER_REQUEST, MAX_TICKS_PER_REQUEST_COUNT};
 use crate::market_data::historical::{TickBidAsk, TickDecoder, TickLast, TickMidpoint};
 use crate::market_data::{IgnoreSize, TradingHours};
 use crate::Error;
@@ -60,7 +60,7 @@ pub struct HistoricalTicksBuilder<'a, C, A = Missing> {
     client: &'a C,
     contract: &'a Contract,
     anchor: A,
-    number_of_ticks: i32,
+    number_of_ticks: usize,
     trading_hours: TradingHours,
 }
 
@@ -70,7 +70,7 @@ impl<'a, C> HistoricalTicksBuilder<'a, C> {
             client,
             contract,
             anchor: Missing,
-            number_of_ticks: MAX_TICKS_PER_REQUEST,
+            number_of_ticks: MAX_TICKS_PER_REQUEST_COUNT,
             trading_hours: TradingHours::Regular,
         }
     }
@@ -346,7 +346,7 @@ async fn main() {
 ```
 "#
     )]
-    pub fn count(mut self, number_of_ticks: i32) -> Self {
+    pub fn count(mut self, number_of_ticks: usize) -> Self {
         self.number_of_ticks = number_of_ticks;
         self
     }
@@ -354,14 +354,16 @@ async fn main() {
     /// The count, checked before anything is sent: TWS rejects 0 (error 321) and more than
     /// 1000 (error 10187).
     fn checked_count(&self) -> Result<i32, Error> {
-        if (1..=MAX_TICKS_PER_REQUEST).contains(&self.number_of_ticks) {
-            return Ok(self.number_of_ticks);
-        }
-        Err(Error::Validation(ValidationError::InvalidField {
-            field: "HistoricalTicksBuilder::count",
-            value: self.number_of_ticks.to_string(),
-            reason: "TWS serves 1 to 1000 ticks a request".to_owned(),
-        }))
+        i32::try_from(self.number_of_ticks)
+            .ok()
+            .filter(|n| (1..=MAX_TICKS_PER_REQUEST).contains(n))
+            .ok_or_else(|| {
+                Error::Validation(ValidationError::InvalidField {
+                    field: "HistoricalTicksBuilder::count",
+                    value: self.number_of_ticks.to_string(),
+                    reason: "TWS serves 1 to 1000 ticks a request".to_owned(),
+                })
+            })
     }
 }
 

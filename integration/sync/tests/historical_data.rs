@@ -135,7 +135,7 @@ fn historical_schedule() {
 
     let contract = Contract::stock("AAPL").build();
     let schedule = client
-        .historical_schedules(&contract, Duration::months(1))
+        .historical_schedule(&contract, Duration::months(1))
         .fetch()
         .expect("historical_schedule failed");
 

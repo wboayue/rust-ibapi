@@ -109,7 +109,9 @@ impl Client {
     /// Returns a builder for a tick-by-tick real-time subscription.
     ///
     /// Pick the tick stream with the terminal — `.last()` / `.all_last()` /
-    /// `.bid_ask(IgnoreSize)` / `.mid_point()`. See [`TickByTickBuilder`].
+    /// `.bid_ask(IgnoreSize)` / `.mid_point()`. `.history(n)` sets how many recent ticks
+    /// TWS sends before the live stream (defaults to 0); the subscription does not yet yield
+    /// them (#1470). See [`TickByTickBuilder`].
     ///
     /// # Examples
     ///
@@ -122,7 +124,7 @@ impl Client {
     /// let contract = Contract::stock("AAPL").build();
     ///
     /// let quotes = client
-    ///     .tick_by_tick(&contract, 10)
+    ///     .tick_by_tick(&contract)
     ///     .bid_ask(IgnoreSize::No)
     ///     .expect("tick-by-tick bid/ask request failed");
     ///
@@ -133,8 +135,8 @@ impl Client {
     ///     }
     /// }
     /// ```
-    pub fn tick_by_tick<'a>(&'a self, contract: &'a Contract, number_of_ticks: i32) -> TickByTickBuilder<'a, Self> {
-        TickByTickBuilder::new(self, contract, number_of_ticks)
+    pub fn tick_by_tick<'a>(&'a self, contract: &'a Contract) -> TickByTickBuilder<'a, Self> {
+        TickByTickBuilder::new(self, contract)
     }
 
     /// Returns a builder for a level-2 market-depth (order book) subscription.
@@ -276,11 +278,11 @@ pub(crate) fn tick_by_tick<T: StreamDecoder<T>>(
     client: &Client,
     contract: &Contract,
     tick_type: &str,
-    number_of_ticks: i32,
+    history: u16,
     ignore_size: bool,
 ) -> Result<Subscription<T>, Error> {
     let builder = client.request();
-    let request = encoders::encode_tick_by_tick(builder.request_id(), contract, tick_type, number_of_ticks, ignore_size)?;
+    let request = encoders::encode_tick_by_tick(builder.request_id(), contract, tick_type, history, ignore_size)?;
     builder.send(request)
 }
 

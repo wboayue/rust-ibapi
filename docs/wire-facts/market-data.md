@@ -574,6 +574,20 @@ server 223.*
 - ES and EUR.USD tick-by-tick sizes, all sent: [Size fields are always sent](#size-fields-are-always-sent).
 - **Not probed:** live stock ticks during RTH, live accounts, TWS rather than the Gateway.
 
+### Tick-by-tick history arrives as a historical-ticks frame
+
+*Live 2026-12-02 06:47Z (Wednesday 01:47 ET), paper Gateway, server 226, EUR.USD IDEALPRO; #1450.*
+
+- `tick_by_tick` `BidAsk` with `numberOfTicks` 10: TWS sent one `HistoricalTicksBidAsk` frame
+  (message 97) on the request id, `done` set, holding 45 ticks across three whole seconds
+  (06:47:09-11Z), then the live `TickByTick` frames (99). With `numberOfTicks` 0, no 97 frame.
+- The history count is rounded out to whole seconds, as a historical ticks page is.
+- The subscription's decoders accept only `TickByTick`, so the 97 frame is dropped: the probe's
+  subscription yielded 31 items for 31 `TickByTick` frames, and nothing for the 97 frame.
+  Surfacing them is #1470.
+- **Not probed:** `Last` / `AllLast` (expected message 98) and `MidPoint` (96); stocks in RTH;
+  counts above 10; TWS rather than the Gateway.
+
 ### Historical ticks reply
 
 *Live 2026-11-15 weekend (Sunday 08:27 ET), 2026-11-16 RTH (09:58 ET) and 2026-11-16 after the

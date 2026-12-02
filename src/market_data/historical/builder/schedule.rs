@@ -43,7 +43,7 @@ impl<'a, C> HistoricalScheduleBuilder<'a, C> {
     fn validate(&self) -> Result<(), Error> {
         if self.ending.is_some() && self.contract.security_type == Some(SecurityType::ContinuousFuture) {
             return Err(Error::InvalidArgument(
-                "historical_schedules: TWS rejects .ending() for a continuous future (error 10339)".to_owned(),
+                "historical_schedule: TWS rejects .ending() for a continuous future (error 10339)".to_owned(),
             ));
         }
         Ok(())
@@ -84,14 +84,14 @@ impl<'a> HistoricalScheduleBuilder<'a, crate::client::sync::Client> {
     ///
     /// // Ending at a specific date:
     /// let schedule = client
-    ///     .historical_schedules(&contract, 30.days())
+    ///     .historical_schedule(&contract, 30.days())
     ///     .ending(datetime!(2023-04-15 0:00 UTC))
     ///     .fetch()
     ///     .expect("historical schedule request failed");
     ///
     /// // Extended-hours sessions, ending now:
     /// let schedule = client
-    ///     .historical_schedules(&contract, 30.days())
+    ///     .historical_schedule(&contract, 30.days())
     ///     .trading_hours(TradingHours::Extended)
     ///     .fetch()
     ///     .expect("historical schedule request failed");
@@ -127,7 +127,7 @@ impl<'a> HistoricalScheduleBuilder<'a, crate::client::r#async::Client> {
     ///
     ///     // Ending at a specific date:
     ///     let schedule = client
-    ///         .historical_schedules(&contract, 30.days())
+    ///         .historical_schedule(&contract, 30.days())
     ///         .ending(datetime!(2023-04-15 0:00 UTC))
     ///         .fetch()
     ///         .await
@@ -135,7 +135,7 @@ impl<'a> HistoricalScheduleBuilder<'a, crate::client::r#async::Client> {
     ///
     ///     // Extended-hours sessions, ending now:
     ///     let schedule = client
-    ///         .historical_schedules(&contract, 30.days())
+    ///         .historical_schedule(&contract, 30.days())
     ///         .trading_hours(TradingHours::Extended)
     ///         .fetch()
     ///         .await
