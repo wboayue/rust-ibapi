@@ -174,7 +174,9 @@ for 30 s on AAPL Dec 2026 350 call and put, Nov 27 350 call and Dec 500 call, an
 - `whatToShow=SCHEDULE` with 1-day bars over `5 D` is answered with a `HistoricalSchedule`
   frame, not bars. The bar subscription skipped it as undeclared and the request ran into its
   20 s one-shot timeout. The client now rejects `WhatToShow::Schedule` on `historical_data`.
-- **Not probed:** other security types, other bar sizes with a zero duration.
+- **Not probed:** negative `W`, `M` and `Y` counts; `historical_schedule` with a zero count in
+  units other than `D`; other security types; other bar sizes with a zero duration;
+  `head_timestamp` with `SCHEDULE`.
 
 ### CFD reroute ends the request on the TWS side
 

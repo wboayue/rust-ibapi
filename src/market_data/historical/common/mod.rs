@@ -10,7 +10,8 @@ use time::OffsetDateTime;
 use crate::market_data::historical::WhatToShow;
 use crate::Error;
 
-/// Validate preconditions for historical_data requests.
+/// Validate preconditions for historical_data requests. A non-positive `Duration` is checked
+/// in `encoders::encode_request_historical_data`, which every request goes through.
 pub(crate) fn validate_historical_data(end_date: Option<OffsetDateTime>, what_to_show: WhatToShow) -> Result<(), Error> {
     // TWS answers SCHEDULE with a HistoricalSchedule frame, which no bar decoder reads, so the
     // request would wait out its timeout (live: 2026-12-02, paper, server 226).

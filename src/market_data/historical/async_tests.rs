@@ -1468,6 +1468,7 @@ mod download_default_bound {
     }
 }
 
+// One call per terminal, not a table: each terminal is on a different builder type.
 #[tokio::test]
 async fn historical_data_rejects_schedule_before_sending() {
     let message_bus = Arc::new(MessageBusStub::default());
@@ -1501,6 +1502,7 @@ async fn historical_data_rejects_schedule_before_sending() {
     assert_eq!(request_message_count(&message_bus), 0);
 }
 
+// One call per terminal, not a table: each terminal is on a different builder type.
 #[tokio::test]
 async fn non_positive_duration_rejected_before_sending() {
     let message_bus = Arc::new(MessageBusStub::default());
@@ -1521,7 +1523,8 @@ async fn non_positive_duration_rejected_before_sending() {
         .duration(Duration::days(-1))
         .subscribe()
         .await;
-    assert!(subscribed.as_ref().err().is_some_and(is_duration_error), "subscribe");
+    // `Subscription` has no `Debug`, so this message can't print the result.
+    assert!(subscribed.as_ref().is_err_and(is_duration_error), "subscribe");
 
     let schedule = client.historical_schedule(&contract, Duration::days(0)).fetch().await;
     assert!(schedule.as_ref().is_err_and(is_duration_error), "schedule: {schedule:?}");

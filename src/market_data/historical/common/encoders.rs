@@ -43,6 +43,7 @@ pub(crate) fn encode_request_historical_data(
     use crate::messages::encode_protobuf_message;
     use crate::proto::encoders::{some_bool, some_str};
     use prost::Message;
+    // Every Duration reaches TWS through here, so this is the one place its sign is checked.
     duration.check()?;
     let end_str = end_date.to_field();
     let request = crate::proto::HistoricalDataRequest {

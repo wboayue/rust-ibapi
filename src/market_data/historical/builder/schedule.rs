@@ -55,7 +55,8 @@ impl<'a, C> HistoricalScheduleBuilder<'a, C> {
         self
     }
 
-    /// Reject what TWS is known to reject, before anything is sent.
+    /// Reject what TWS is known to reject, before anything is sent. A non-positive duration is
+    /// rejected by the encoder, shared with `historical_data`.
     fn validate(&self) -> Result<(), Error> {
         if self.ending.is_some() && self.contract.security_type == Some(SecurityType::ContinuousFuture) {
             return Err(Error::InvalidArgument(

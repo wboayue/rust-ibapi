@@ -1394,6 +1394,7 @@ fn historical_ticks_one_shot_timeout_cancels_between_frames() {
     assert_eq!(tick_requests_and_cancels(&bus), (1, 1));
 }
 
+// One call per terminal, not a table: each terminal is on a different builder type.
 #[test]
 fn historical_data_rejects_schedule_before_sending() {
     let message_bus = Arc::new(MessageBusStub::default());
@@ -1424,6 +1425,7 @@ fn historical_data_rejects_schedule_before_sending() {
     assert_eq!(request_message_count(&message_bus), 0);
 }
 
+// One call per terminal, not a table: each terminal is on a different builder type.
 #[test]
 fn non_positive_duration_rejected_before_sending() {
     let message_bus = Arc::new(MessageBusStub::default());
@@ -1440,7 +1442,8 @@ fn non_positive_duration_rejected_before_sending() {
     assert!(fetched.as_ref().is_err_and(is_duration_error), "fetch: {fetched:?}");
 
     let subscribed = client.historical_data(&contract, BarSize::Hour).duration((-1).days()).subscribe();
-    assert!(subscribed.as_ref().err().is_some_and(is_duration_error), "subscribe");
+    // `Subscription` has no `Debug`, so this message can't print the result.
+    assert!(subscribed.as_ref().is_err_and(is_duration_error), "subscribe");
 
     let schedule = client.historical_schedule(&contract, 0.days()).fetch();
     assert!(schedule.as_ref().is_err_and(is_duration_error), "schedule: {schedule:?}");
