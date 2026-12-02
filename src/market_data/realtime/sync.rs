@@ -148,7 +148,10 @@ impl Client {
     ///
     /// # Arguments
     /// * `contract` - The [Contract] to request the order book for.
-    /// * `number_of_rows` - The number of rows (price levels) on each side of the book.
+    /// * `number_of_rows` - The number of rows (price levels) on each side of the book, at least 1.
+    ///   For 0, `subscribe()` returns [`Error::Validation`] without sending; TWS rejects 0 with
+    ///   error 321. TWS may send fewer rows than requested (live: 2026-11-15, paper;
+    ///   `docs/wire-facts/market-data.md#market-depth-rows`).
     ///
     /// # Examples
     ///
@@ -176,7 +179,7 @@ impl Client {
     ///     }
     /// }
     /// ```
-    pub fn market_depth<'a>(&'a self, contract: &'a Contract, number_of_rows: i32) -> MarketDepthBuilder<'a, Self> {
+    pub fn market_depth<'a>(&'a self, contract: &'a Contract, number_of_rows: u16) -> MarketDepthBuilder<'a, Self> {
         MarketDepthBuilder::new(self, contract, number_of_rows)
     }
 
@@ -270,7 +273,7 @@ pub(crate) fn realtime_bars(
 pub(crate) fn market_depth(
     client: &Client,
     contract: &Contract,
-    number_of_rows: i32,
+    number_of_rows: u16,
     smart_depth: SmartDepth,
 ) -> Result<Subscription<MarketDepths>, Error> {
     let is_smart_depth = matches!(smart_depth, SmartDepth::Yes);

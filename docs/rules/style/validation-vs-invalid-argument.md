@@ -9,7 +9,7 @@ triggers:
   - about to write Error::InvalidArgument(format!(..))
 symbols: [Error::Validation, Error::InvalidArgument, ValidationError, ibapi::builder]
 related: [builder-enum-coverage, param-budget, id-partition]
-precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428", "#1444", "#1467", "#1482"]
+precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428", "#1444", "#1467", "#1482", "#1495"]
 ---
 
 Classify by what the check rejects, not by where the value probably came from or who is likely
@@ -141,3 +141,6 @@ fields still pays for typestate only in the setters that change the state.
   answers with a schedule frame the bar decoder can't read). A non-positive `Duration` is
   `ValidationError::InvalidField`: a data value TWS rejects with 321, checked in `FromStr` and in
   the one encoder every duration is sent through.
+- #1495 — `market_depth` takes its row count as `u16`, and a count of 0 is
+  `ValidationError::InvalidField` from `subscribe()`: a data value TWS rejects with 321, checked
+  in the builder as `HistoricalTicksBuilder::count` is.

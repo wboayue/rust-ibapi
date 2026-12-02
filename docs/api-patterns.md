@@ -136,7 +136,7 @@ A decoder that needs request-time settings (smart depth, the request type) gets
 them through a `DecoderContext` passed with the request:
 
 ```rust
-pub(crate) fn market_depth(client: &Client, contract: &Contract, number_of_rows: i32, smart_depth: SmartDepth)
+pub(crate) fn market_depth(client: &Client, contract: &Contract, number_of_rows: u16, smart_depth: SmartDepth)
     -> Result<Subscription<MarketDepths>, Error>
 {
     let is_smart_depth = matches!(smart_depth, SmartDepth::Yes);
