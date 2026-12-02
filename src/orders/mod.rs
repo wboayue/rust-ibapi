@@ -1421,6 +1421,11 @@ impl CompletedOrder {
 }
 
 /// Provides an active order's current state.
+///
+/// The fields from [`average_price`](Self::average_price) to
+/// [`scale_progress`](Self::scale_progress) came with TWS API 1053.01, with no server-version
+/// gate. Paper IB Gateway 226 sent none of them on open, filled, modified, trailing or
+/// what-if orders (live: 2026-12-02), so on that server they read `None` or empty.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OrderState {
@@ -1486,6 +1491,35 @@ pub struct OrderState {
     /// Free-form descriptive status sent at completion (e.g. `"Cancelled by Trader"`,
     /// `"Filled Size: 1"`). For the canonical lifecycle state, use [`status`](Self::status).
     pub completed_status: String,
+    // TWS API 1053.01 fields (proto 31-43) start here; see the struct docs.
+    /// The order's average fill price. `None` when TWS sends none. See also
+    /// [`OrderStatus::average_fill_price`].
+    pub average_price: Option<f64>,
+    /// The quantity of the order that has been submitted. `None` when TWS sends none.
+    pub submitted_quantity: Option<f64>,
+    /// The order's current price. `None` when TWS sends none.
+    pub current_price: Option<f64>,
+    /// The number the broker assigned to the client. Empty when TWS sends none.
+    pub broker_to_client_assigned_number: String,
+    /// The exchange the order is funded to. Empty when TWS sends none.
+    pub exchange_to_fund: String,
+    /// When the order was last submitted or modified, passed through unparsed. Empty when TWS
+    /// sends none.
+    pub recent_submit_modify_time: String,
+    /// When the order was submitted, passed through unparsed. Empty when TWS sends none.
+    pub submit_time: String,
+    /// The order's routing strategy. Empty when TWS sends none.
+    pub routing_strategy: String,
+    /// The user or desk the order is assigned to. Empty when TWS sends none.
+    pub assigned_to: String,
+    /// The key identifying a trailing order. Empty when TWS sends none.
+    pub trailing_key: String,
+    /// The order's cross type. Empty when TWS sends none.
+    pub cross_type: String,
+    /// The session that owns the order ticket. Empty when TWS sends none.
+    pub ticket_owner_session: String,
+    /// A scale order's progress. `None` when TWS sends none.
+    pub scale_progress: Option<i32>,
 }
 
 /// Allocation of an order across accounts.

@@ -473,6 +473,19 @@ pub(crate) fn decode_order_state(proto: &proto::OrderState) -> Result<OrderState
         warning_text: s(&proto.warning_text),
         completed_time: s(&proto.completed_time),
         completed_status: s(&proto.completed_status),
+        average_price: optional_f64(proto.average_price),
+        submitted_quantity: parse_optional_decimal(proto.submitted_quantity.as_deref())?,
+        current_price: optional_f64(proto.current_price),
+        broker_to_client_assigned_number: s(&proto.broker_to_client_assigned_number),
+        exchange_to_fund: s(&proto.exchange_to_fund),
+        recent_submit_modify_time: s(&proto.recent_submit_modify_time),
+        submit_time: s(&proto.submit_time),
+        routing_strategy: s(&proto.routing_strategy),
+        assigned_to: s(&proto.assigned_to),
+        trailing_key: s(&proto.trailing_key),
+        cross_type: s(&proto.cross_type),
+        ticket_owner_session: s(&proto.ticket_owner_session),
+        scale_progress: proto.scale_progress.filter(|&v| v != i32::MAX),
     })
 }
 
