@@ -17,6 +17,7 @@ use time::OffsetDateTime;
 
 use crate::common::error_helpers;
 use crate::contracts::{OptionComputation, SecurityType};
+use crate::market_data::historical::{tick_kind, TickDecoder};
 use crate::messages::{
     IncomingMessages, Notice, ResponseMessage, COMPETING_LIVE_SESSION_CODE, MARKET_DATA_DELAYED_NOT_ENABLED_CODE, MARKET_DATA_NOT_SUBSCRIBED_CODE,
     MARKET_DATA_SUBSCRIPTION_REQUIRED_CODE, MARKET_DEPTH_RESET_CODE, NO_SECURITY_DEFINITION_CODE, REALTIME_QUERY_INVALID_CODE,
@@ -50,14 +51,28 @@ use crate::contracts::tick_types::TickType;
 
 // === Models ===
 
+/// The ticks of a tick-by-tick request's history replay, or `None` for any
+/// other frame. TWS sends the `numberOfTicks` history as one historical-ticks
+/// frame of `T`'s kind, `done` set, before the first live frame; the stream
+/// goes on after it, so `done` is ignored. Live 2026-12-02,
+/// `docs/wire-facts/market-data.md#tick-by-tick-history-arrives-as-a-historical-ticks-frame`.
+fn history_replay<T: TickDecoder<T>>(message: &ResponseMessage) -> Option<Result<Vec<T>, Error>> {
+    (tick_kind(message.message_type()) == Some(T::WHAT_TO_SHOW)).then(|| T::decode(message).map(|(ticks, _done)| ticks))
+}
+
 impl StreamDecoder<TickBidAsk> for TickBidAsk {
-    const RESPONSE_MESSAGE_IDS: &[IncomingMessages] = &[IncomingMessages::TickByTick];
+    /// `HistoricalTickBidAsk` carries the history replay (see [`history_replay`]).
+    const RESPONSE_MESSAGE_IDS: &[IncomingMessages] = &[IncomingMessages::TickByTick, IncomingMessages::HistoricalTickBidAsk];
 
     fn decode(_context: &DecoderContext, message: &ResponseMessage) -> Result<Self, Error> {
         match message.message_type() {
             IncomingMessages::TickByTick => common::decoders::decode_bid_ask_tick(message),
             _ => Err(Error::unexpected_response(message)),
         }
+    }
+
+    fn decode_batch(_context: &DecoderContext, message: &ResponseMessage) -> Option<Result<Vec<Self>, Error>> {
+        history_replay(message)
     }
 
     fn cancel_message(_server_version: i32, request_id: Option<i32>, _context: Option<&DecoderContext>) -> Result<Option<Vec<u8>>, Error> {
@@ -75,13 +90,18 @@ impl StreamDecoder<TickBidAsk> for TickBidAsk {
 }
 
 impl StreamDecoder<TickMidpoint> for TickMidpoint {
-    const RESPONSE_MESSAGE_IDS: &[IncomingMessages] = &[IncomingMessages::TickByTick];
+    /// `HistoricalTick` carries the history replay (see [`history_replay`]).
+    const RESPONSE_MESSAGE_IDS: &[IncomingMessages] = &[IncomingMessages::TickByTick, IncomingMessages::HistoricalTick];
 
     fn decode(_context: &DecoderContext, message: &ResponseMessage) -> Result<Self, Error> {
         match message.message_type() {
             IncomingMessages::TickByTick => common::decoders::decode_mid_point_tick(message),
             _ => Err(Error::unexpected_response(message)),
         }
+    }
+
+    fn decode_batch(_context: &DecoderContext, message: &ResponseMessage) -> Option<Result<Vec<Self>, Error>> {
+        history_replay(message)
     }
 
     fn cancel_message(_server_version: i32, request_id: Option<i32>, _context: Option<&DecoderContext>) -> Result<Option<Vec<u8>>, Error> {
@@ -173,13 +193,18 @@ impl StreamDecoder<Bar> for Bar {
 }
 
 impl StreamDecoder<TickLast> for TickLast {
-    const RESPONSE_MESSAGE_IDS: &[IncomingMessages] = &[IncomingMessages::TickByTick];
+    /// `HistoricalTickLast` carries the history replay (see [`history_replay`]).
+    const RESPONSE_MESSAGE_IDS: &[IncomingMessages] = &[IncomingMessages::TickByTick, IncomingMessages::HistoricalTickLast];
 
     fn decode(_context: &DecoderContext, message: &ResponseMessage) -> Result<Self, Error> {
         match message.message_type() {
             IncomingMessages::TickByTick => common::decoders::decode_trade_tick(message),
             _ => Err(Error::unexpected_response(message)),
         }
+    }
+
+    fn decode_batch(_context: &DecoderContext, message: &ResponseMessage) -> Option<Result<Vec<Self>, Error>> {
+        history_replay(message)
     }
 
     fn cancel_message(_server_version: i32, request_id: Option<i32>, _context: Option<&DecoderContext>) -> Result<Option<Vec<u8>>, Error> {

@@ -39,12 +39,14 @@ impl<'a, C> TickByTickBuilder<'a, C> {
         }
     }
 
-    /// Sets `numberOfTicks`, the count of recent ticks TWS sends before the live stream
+    /// Sets `numberOfTicks`, the count of recent ticks TWS replays before the live stream
     /// (defaults to 0).
     ///
-    /// This client does not yet surface them: TWS sends them in one historical-ticks frame,
-    /// at least `n` ticks rounded out to whole seconds, and the subscription yields only the
-    /// live tick-by-tick frames; #1470 tracks surfacing them (live 2026-12-02,
+    /// The subscription yields the replayed ticks first, as the same item type as the live
+    /// ticks; nothing marks where the replay ends. TWS doesn't replay exactly `n`:
+    /// live, `n` of 1 to 10 drew from 0 to 38 ticks and larger `n` a few more than `n`, always
+    /// whole seconds of ticks. With a replay, the first tick came 2-3 s after the request
+    /// rather than under 0.5 s (live 2026-12-02,
     /// `docs/wire-facts/market-data.md#tick-by-tick-history-arrives-as-a-historical-ticks-frame`).
     ///
     /// # Examples

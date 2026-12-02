@@ -576,17 +576,34 @@ server 223.*
 
 ### Tick-by-tick history arrives as a historical-ticks frame
 
-*Live 2026-12-02 06:47Z (Wednesday 01:47 ET), paper Gateway, server 226, EUR.USD IDEALPRO; #1450.*
+*Live 2026-12-02 10:12-10:18 ET (RTH), paper Gateway, server 226, AAPL (SMART) and EUR.USD
+(IDEALPRO), 21 requests read for 6-12 s each; #1470. First seen 06:47Z the same day on EUR.USD
+`BidAsk`, #1450.*
 
-- `tick_by_tick` `BidAsk` with `numberOfTicks` 10: TWS sent one `HistoricalTicksBidAsk` frame
-  (message 97) on the request id, `done` set, holding 45 ticks across three whole seconds
-  (06:47:09-11Z), then the live `TickByTick` frames (99). With `numberOfTicks` 0, no 97 frame.
-- The history count is rounded out to whole seconds, as a historical ticks page is.
-- The subscription's decoders accept only `TickByTick`, so the 97 frame is dropped: the probe's
-  subscription yielded 31 items for 31 `TickByTick` frames, and nothing for the 97 frame.
-  Surfacing them is #1470.
-- **Not probed:** `Last` / `AllLast` (expected message 98) and `MidPoint` (96); stocks in RTH;
-  counts above 10; TWS rather than the Gateway.
+- `numberOfTicks` above 0 draws one historical-ticks frame on the request id, of the kind the
+  tick type implies: `MidPoint` → `HistoricalTick` (96), `BidAsk` → `HistoricalTickBidAsk` (97),
+  `Last` and `AllLast` → `HistoricalTickLast` (98). `done` was set on all 19 frames (20
+  requests; one drew none, below).
+- The frame came before every live `TickByTick` (99) frame, 2.2-3.4 s after the request; the
+  first live frame followed within 0.1 s. With `numberOfTicks` 0 there was no frame, and the
+  first live frame came at 0.44 s.
+- The count is not `numberOfTicks`. `n` 10: 0, 1, 2, 5, 6, 8, 11, 11, 12, 13, 13, 13, 18 and
+  29 ticks across the kinds (45 in the 06:47Z EUR.USD run); `n` 1: 1 (`MidPoint`) and 38 (`AllLast`, all in one second); `n` 50: 54;
+  `n` 100: 103; `n` 1000: 1011 (`Last`, 135 s of ticks). The replay spans whole seconds, and an
+  empty frame (`Last`, `n` 10, `done` set) is possible.
+- One `Last` request with `n` 10 got no historical-ticks frame at all in 6 s, only live frames.
+- The ticks have the historical form, which carries the same fields as the live tick: a
+  midpoint tick carries `size` `"0"` (the live one none), and a `Last` replay doesn't say
+  `Last` or `AllLast`. Bid/ask and trade ticks carry their attributes, exchange and special
+  conditions as live ones do.
+- The last replayed tick and the first live tick can share a second (`MidPoint`: both at the
+  same second and price); whether that is the same tick sent twice is not determinable at
+  one-second resolution.
+- Before #1470 the subscription's decoders accepted only `TickByTick`, so the frame was dropped.
+- **Not probed:** futures, options and crypto; outside RTH beyond the first EUR.USD run; TWS
+  rather than the Gateway; whether the replay can be split across frames with `done` false;
+  the order of ticks within a frame (the probe logged only each frame's first and last tick,
+  and the first was never later than the last).
 
 ### Historical ticks reply
 

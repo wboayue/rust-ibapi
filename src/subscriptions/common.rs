@@ -456,6 +456,18 @@ pub(crate) trait StreamDecoder<T> {
     /// handshake is their only caller now.
     fn decode(context: &DecoderContext, message: &ResponseMessage) -> Result<T, Error>;
 
+    /// Decode a frame that carries several items, or `None` when the frame
+    /// holds one and goes to [`Self::decode`]. The stream yields the items in
+    /// order, each as if decoded alone, before it reads the next frame; an
+    /// empty batch yields nothing. The frame's type must be in
+    /// `RESPONSE_MESSAGE_IDS`, as for `decode`. Default: `None` for every frame.
+    ///
+    /// The tick-by-tick streams use it: TWS replays a request's history as one
+    /// historical-ticks frame ahead of the live ticks.
+    fn decode_batch(_context: &DecoderContext, _message: &ResponseMessage) -> Option<Result<Vec<T>, Error>> {
+        None
+    }
+
     /// The messages TWS sends after the last item. The stream ends on one
     /// without calling `decode`, so each must also be in
     /// `RESPONSE_MESSAGE_IDS` and `decode` has no arm for it;
