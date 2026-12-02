@@ -42,6 +42,17 @@ async fn accessors_round_trip() {
 }
 
 #[tokio::test]
+async fn debug_shows_server_version_and_client_id() {
+    let client = stubbed_client();
+
+    let debug = format!("{client:?}");
+    assert_eq!(
+        debug,
+        format!("Client {{ server_version: {SERVER_VERSION}, server_time: None, client_id: 100 }}")
+    );
+}
+
+#[tokio::test]
 async fn decoder_context_is_constructable() {
     let client = stubbed_client();
 

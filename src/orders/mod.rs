@@ -1650,7 +1650,7 @@ impl_wire_enum!(OrderOpenClose, fallback Unknown);
 /// }
 /// ```
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CommissionAndFeesReport {
     /// The [`Execution::execution_id`] this commission belongs to. Use it to
     /// join the commission to its execution deterministically (see the
@@ -1742,7 +1742,7 @@ impl_wire_code!(OptionExerciseType {
 /// [`SecurityType::Spread`] (wire `BAG`); see
 /// `docs/wire-facts/orders.md#combo-bag-executions-and-commissions`.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Execution {
     /// The API client's order Id. May not be unique to an account.
     pub order_id: i32,
@@ -1801,7 +1801,7 @@ pub struct Execution {
 
 /// Contains execution information including the request ID, contract, and execution details.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ExecutionData {
     /// The request ID associated with this execution.
     pub request_id: i32,
@@ -1813,7 +1813,7 @@ pub struct ExecutionData {
 
 /// Responses from placing an order.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[allow(clippy::large_enum_variant)]
 pub enum PlaceOrder {
     /// Order status update.
@@ -1829,7 +1829,7 @@ pub enum PlaceOrder {
 /// Updates received when monitoring order activity.
 /// This enum is used by `order_update_stream` to deliver real-time order updates.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[allow(clippy::large_enum_variant)]
 pub enum OrderUpdate {
     /// Order status update.
@@ -2014,7 +2014,7 @@ pub enum OrderLookup {
 
 /// Enumerates possible results from cancelling an order.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum CancelOrder {
     /// Order status information.
     OrderStatus(OrderStatus),
@@ -2023,7 +2023,7 @@ pub enum CancelOrder {
 /// A row of an open-orders reply, from `open_orders`, `all_open_orders` or
 /// `auto_open_orders`. Completed orders are [`CompletedOrder`]s.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[allow(clippy::large_enum_variant)]
 pub enum Orders {
     /// An open order.
@@ -2180,7 +2180,7 @@ pub struct OrderCancel {
 }
 
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq)]
 /// Filter criteria used to determine which execution reports are returned.
 pub struct ExecutionFilter {
     /// The API client which placed the order.
@@ -2225,7 +2225,7 @@ pub struct ExecutionFilter {
 
 /// Enumerates possible results from querying an [Execution].
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[allow(clippy::large_enum_variant)]
 pub enum Executions {
     /// Execution data payload.
@@ -2236,7 +2236,7 @@ pub enum Executions {
 
 /// Exercise action for options.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExerciseAction {
     /// Exercise the option.
     Exercise = 1,

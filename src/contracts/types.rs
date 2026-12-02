@@ -48,7 +48,7 @@ impl From<ContractId> for i32 {
 
 /// Strong type for trading symbols
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Symbol(pub String);
 
 impl Symbol {
@@ -112,7 +112,7 @@ impl_str_partial_eq!(Symbol);
 /// assert_eq!(Contract::default().exchange, Exchange::default());
 /// ```
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Exchange(pub String);
 
 impl Exchange {
@@ -189,7 +189,7 @@ impl_str_partial_eq!(Exchange);
 /// assert_eq!(Contract::default().currency, Currency::default());
 /// ```
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Currency(pub String);
 
 impl Currency {
@@ -744,7 +744,7 @@ impl TryFrom<&str> for ContractMonth {
 /// assert_eq!(date.to_string(), "20261218");
 /// # Ok::<(), ibapi::Error>(())
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Expiry {
     /// Last trading day, `YYYYMMDD`.
     Date(ExpirationDate),

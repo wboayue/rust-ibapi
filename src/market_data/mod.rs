@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 /// Specifies whether to include only regular trading hours or extended hours
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum TradingHours {
     /// Regular Trading Hours only (RTH)
     #[default]
@@ -46,7 +46,7 @@ impl TradingHours {
 /// [`HistoricalTicksBuilder`](crate::market_data::historical::HistoricalTicksBuilder)
 /// and [`TickByTickBuilder`](crate::market_data::realtime::TickByTickBuilder).
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum IgnoreSize {
     /// Updates that change only a size are not sent; each update still carries its sizes
     /// (`docs/wire-facts/market-data.md#tick-by-tick-sizes-and-ignoresize`).
@@ -62,7 +62,7 @@ pub enum IgnoreSize {
 /// Used by
 /// [`MarketDepthBuilder`](crate::market_data::realtime::MarketDepthBuilder).
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum SmartDepth {
     /// Aggregate the order book across exchanges.
     Yes,

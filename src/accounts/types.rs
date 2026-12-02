@@ -5,7 +5,7 @@ use std::ops::Deref;
 
 /// Account identifier
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct AccountId(pub String);
 
 impl Deref for AccountId {
@@ -54,7 +54,7 @@ impl From<AccountId> for String {
 
 /// Model code identifier
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ModelCode(pub String);
 
 impl Deref for ModelCode {
@@ -103,7 +103,7 @@ impl From<ModelCode> for String {
 
 /// Account group for filtering
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct AccountGroup(pub String);
 
 impl Deref for AccountGroup {
