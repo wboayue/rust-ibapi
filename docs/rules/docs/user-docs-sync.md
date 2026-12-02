@@ -11,7 +11,7 @@ triggers:
   - a multi-PR arc concludes (floor reached, major version, sweep finished)
 symbols: [README.md, migration-6.0.md]
 related: [changelog-entry, public-api-examples, restrict-after-callers, modernize-touched-modules]
-precedents: ["#549", "#771", "#884"]
+precedents: ["#549", "#771", "#884", "#1487"]
 ---
 
 Treat `README.md` and the **next major's** migration guide as public API: a breaking change
@@ -85,3 +85,7 @@ docs-only PR. #656 is the shape.
 - #884 — 5.0: the same failure again; thirteen "Unreleased" sections in the shipped 4.0 guide
   moved to `docs/migration-5.0.md` as §1–13, and the #845 changelog entry had been filed under
   4.2.0 though it merged after the tag.
+- #1487 — Contents table for the 6.0 guide, 114 sections classed after the fact. Two of the
+  four sections the issue called mixed (§47, §65) were runtime only, and two sections (§108,
+  §111) had changed their serialized form without saying so: classing from the section text, row
+  by row as each lands, is cheaper than an audit.
