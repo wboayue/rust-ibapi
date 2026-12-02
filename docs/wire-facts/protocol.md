@@ -463,8 +463,9 @@ update.*
 
 - Each string field with a vocabulary in the proto comments returned a value from that list:
   `logging_level` `error`; `encode_api_messages` `ascii7`; `send_instrument_timezone`
-  `instrument`; `auto_logoff_type` `restart`; `auto_logoff_period` `PM`; `auto_logoff_time`
-  `10:00`. Of 21 message settings, `default_action` was `Hidden` on 11 and `Yes` on 10.
+  `instrument`; `auto_logoff_type` `restart`; `auto_logoff_period` `PM`. Of 21 message settings,
+  `default_action` was `Hidden` on 12 and `Yes` on 9.
+- `auto_logoff_time` was `10:00`, matching the documented `HH:MM` format.
 - `option_exercise_request_type` was `editable`, a field with no vocabulary in the proto.
 - **Not probed:** the other documented values (`system`, `warning`, `info`, `detail`;
   `osCodePage`; `operator`, `utc`; `logoff`; `AM`; `No`); TWS rather than Gateway; an

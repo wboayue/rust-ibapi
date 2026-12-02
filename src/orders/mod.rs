@@ -219,10 +219,17 @@ pub struct Order {
     /// If set to true, the order will not be visible when viewing the market depth. This option only applies to orders routed to the NASDAQ exchange.
     pub hidden: bool,
     /// Specifies the date and time after which the order will be active.
-    /// Format: yyyymmdd hh:mm:ss {optional Timezone}.
+    /// Format: `yyyymmdd hh:mm:ss <zone>`, or `yyyymmdd-hh:mm:ss` in UTC. The zone is
+    /// `UTC` or a TWS zone name such as `US/Eastern`; TWS rejects `GMT`, `Etc/UTC` and `yyyymmdd-hh:mm:ss UTC` (337). A time without a zone is read as US/Eastern for a US
+    /// stock, not UTC; a date alone is rejected. TWS echoes it as zoned text
+    /// (`... US/Eastern` for a US stock). *Live 2026-12-02, paper Gateway, server 226.*
     pub good_after_time: String,
     /// The date and time until the order will be active.
-    /// You must enter GTD as the time in force to use this string. The trade's "Good Till Date," format "yyyyMMdd HH:mm:ss (optional time zone)" or UTC "yyyyMMdd-HH:mm:ss".
+    /// You must enter GTD as the time in force to use this string. Format:
+    /// `yyyymmdd hh:mm:ss <zone>`, `yyyymmdd-hh:mm:ss` in UTC, or `yyyymmdd` alone. The zone is
+    /// `UTC` or a TWS zone name such as `US/Eastern`; TWS rejects `GMT`, `Etc/UTC` and `yyyymmdd-hh:mm:ss UTC` (343). A time without a zone is read as US/Eastern for a US
+    /// stock, not UTC, and draws warning 2174. TWS echoes it as zoned text
+    /// (`... US/Eastern` for a US stock). *Live 2026-12-02, paper Gateway, server 226.*
     pub good_till_date: String,
     /// Overrides TWS constraints.
     /// Precautionary constraints are defined on the TWS Presets page, and help ensure that your price and size order values are reasonable. Orders sent from the API are also validated against these safety constraints, and may be rejected if any constraint is violated. To override validation, set this parameter's value to True.
