@@ -80,9 +80,10 @@ impl DeltaNeutralHedge {
 
 /// Whether a [`DeltaNeutralHedge`] is a short sale, and where its shares come from.
 ///
-/// On the wire this is three fields: a short-sale flag, a [`ShortSaleSlot`] and a designated
-/// location. A slot only means something on a short sale, and the location only with
-/// [`ThirdParty`](Self::ThirdParty), so the variants carry exactly those combinations. TWS
+/// On the wire this is three fields: a short-sale flag, a slot code and a designated location.
+/// A slot only means something on a short sale, and the location only with
+/// [`ThirdParty`](Self::ThirdParty), so the variants carry exactly those combinations: the
+/// [`ShortSaleSlot`] variants, plus [`No`](Self::No). TWS
 /// agrees: it clears a slot sent without the short-sale flag (`docs/wire-facts/orders.md`).
 /// On decode, a location TWS sends with any other slot is dropped.
 ///
@@ -116,27 +117,27 @@ pub enum HedgeShortSale {
 
 impl HedgeShortSale {
     /// The three wire fields: short-sale flag, slot, designated location.
-    pub(crate) fn to_wire(&self) -> (bool, ShortSaleSlot, &str) {
+    pub(crate) fn to_wire(&self) -> (bool, i32, &str) {
         match self {
-            HedgeShortSale::No => (false, ShortSaleSlot::None, ""),
-            HedgeShortSale::SlotUnset => (true, ShortSaleSlot::None, ""),
-            HedgeShortSale::Broker => (true, ShortSaleSlot::Broker, ""),
-            HedgeShortSale::ThirdParty { designated_location } => (true, ShortSaleSlot::ThirdParty, designated_location),
-            HedgeShortSale::Unknown { slot, designated_location } => (true, ShortSaleSlot::from(*slot), designated_location),
+            HedgeShortSale::No => (false, ShortSaleSlot::NONE_CODE, ""),
+            HedgeShortSale::SlotUnset => (true, ShortSaleSlot::NONE_CODE, ""),
+            HedgeShortSale::Broker => (true, ShortSaleSlot::BROKER_CODE, ""),
+            HedgeShortSale::ThirdParty { designated_location } => (true, ShortSaleSlot::THIRD_PARTY_CODE, designated_location),
+            HedgeShortSale::Unknown { slot, designated_location } => (true, *slot, designated_location),
         }
     }
 
     /// Reads the three wire fields. Without the short-sale flag, the slot and location are
     /// ignored, as TWS ignores them.
-    pub(crate) fn from_wire(short_sale: bool, slot: ShortSaleSlot, designated_location: String) -> Self {
+    pub(crate) fn from_wire(short_sale: bool, slot: i32, designated_location: String) -> Self {
         if !short_sale {
             return HedgeShortSale::No;
         }
-        match slot {
+        match ShortSaleSlot::from_wire(slot, designated_location) {
             ShortSaleSlot::None => HedgeShortSale::SlotUnset,
             ShortSaleSlot::Broker => HedgeShortSale::Broker,
-            ShortSaleSlot::ThirdParty => HedgeShortSale::ThirdParty { designated_location },
-            ShortSaleSlot::Unknown(slot) => HedgeShortSale::Unknown { slot, designated_location },
+            ShortSaleSlot::ThirdParty { designated_location } => HedgeShortSale::ThirdParty { designated_location },
+            ShortSaleSlot::Unknown { slot, designated_location } => HedgeShortSale::Unknown { slot, designated_location },
         }
     }
 }

@@ -285,17 +285,35 @@ fn order_origin_round_trips_every_wire_code() {
 }
 
 #[test]
-fn short_sale_slot_round_trips_every_wire_code() {
-    check_wire_code_round_trip(
-        &[
-            (ShortSaleSlot::None, 0),
-            (ShortSaleSlot::Broker, 1),
-            (ShortSaleSlot::ThirdParty, 2),
-            (ShortSaleSlot::Unknown(3), 3),
-            (ShortSaleSlot::Unknown(-1), -1),
-        ],
-        ShortSaleSlot::Unknown,
-    );
+fn short_sale_slot_wire_round_trip() {
+    let unknown = |slot| ShortSaleSlot::Unknown {
+        slot,
+        designated_location: "L".into(),
+    };
+    // (variant, slot code, location)
+    let cases = [
+        (ShortSaleSlot::None, 0, ""),
+        (ShortSaleSlot::Broker, 1, ""),
+        (
+            ShortSaleSlot::ThirdParty {
+                designated_location: "XYZ".into(),
+            },
+            2,
+            "XYZ",
+        ),
+        (unknown(3), 3, "L"),
+        (unknown(-1), -1, "L"),
+    ];
+    for (variant, slot, location) in cases {
+        assert_eq!(variant.to_wire(), (slot, location), "to_wire {variant:?}");
+        assert_eq!(ShortSaleSlot::from_wire(slot, location.into()), variant, "from_wire {variant:?}");
+    }
+}
+
+#[test]
+fn short_sale_slot_from_wire_drops_location_off_third_party() {
+    assert_eq!(ShortSaleSlot::from_wire(0, "XYZ".into()), ShortSaleSlot::None);
+    assert_eq!(ShortSaleSlot::from_wire(1, "XYZ".into()), ShortSaleSlot::Broker);
 }
 
 #[test]

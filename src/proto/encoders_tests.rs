@@ -149,8 +149,9 @@ fn encode_combo_legs_pairs_each_leg_with_its_order_price() {
                 action: LegAction::Buy,
                 exchange: "SMART".into(),
                 open_close: ComboLegOpenClose::Open,
-                short_sale_slot: ShortSaleSlot::ThirdParty,
-                designated_location: "LOC".into(),
+                short_sale_slot: ShortSaleSlot::ThirdParty {
+                    designated_location: "LOC".into(),
+                },
                 exempt_code: 7,
             },
             ComboLeg {
@@ -223,21 +224,37 @@ fn encode_combo_legs_sends_unknown_open_close_code_unchanged() {
 fn encode_combo_legs_short_sale_slot() {
     use crate::contracts::ComboLeg;
 
+    // (slot, expected slot code, expected location)
     let cases = [
-        (ShortSaleSlot::None, None),
-        (ShortSaleSlot::Broker, Some(1)),
-        (ShortSaleSlot::ThirdParty, Some(2)),
-        (ShortSaleSlot::Unknown(7), Some(7)),
+        (ShortSaleSlot::None, None, None),
+        (ShortSaleSlot::Broker, Some(1), None),
+        (
+            ShortSaleSlot::ThirdParty {
+                designated_location: "LOC".into(),
+            },
+            Some(2),
+            Some("LOC"),
+        ),
+        (
+            ShortSaleSlot::Unknown {
+                slot: 7,
+                designated_location: "L".into(),
+            },
+            Some(7),
+            Some("L"),
+        ),
     ];
-    for (short_sale_slot, expected) in cases {
+    for (short_sale_slot, expected_slot, expected_location) in cases {
         let contract = Contract {
             combo_legs: vec![ComboLeg {
-                short_sale_slot,
+                short_sale_slot: short_sale_slot.clone(),
                 ..Default::default()
             }],
             ..Default::default()
         };
-        assert_eq!(encode_combo_legs(&contract, None)[0].short_sales_slot, expected, "{short_sale_slot:?}");
+        let leg = &encode_combo_legs(&contract, None)[0];
+        assert_eq!(leg.short_sales_slot, expected_slot, "{short_sale_slot:?}");
+        assert_eq!(leg.designated_location.as_deref(), expected_location, "{short_sale_slot:?}");
     }
 }
 

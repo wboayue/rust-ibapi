@@ -1214,7 +1214,7 @@ The compiler reports every call. Nothing changes on the wire or at runtime.
 
 Both were `i32` codes (`1` clearing broker, `2` third party) beside `Order::short_sale_slot`,
 which is an `orders::ShortSaleSlot`. All three now hold the enum. A code the crate doesn't
-model is `ShortSaleSlot::Unknown(code)` and is sent back unchanged. `ShortSaleSlot::None`
+model is `ShortSaleSlot::Unknown { slot, designated_location }` (§82) and is sent back unchanged. `ShortSaleSlot::None`
 (code `0`) is still sent as no value; neither field is an `Option`.
 
 ```rust,ignore
@@ -1224,22 +1224,18 @@ use ibapi::orders::ShortSaleSlot;
 
 // 5.x
 leg.short_sale_slot = 2;
-order.delta_neutral_short_sale_slot = 1;
-if leg.short_sale_slot == 0 { /* not a short sale */ }
+leg.designated_location = "XYZ".into();
+if leg.short_sale_slot == 0 { /* no slot given */ }
 
 // 6.0
-leg.short_sale_slot = ShortSaleSlot::ThirdParty;
-order.delta_neutral_short_sale_slot = ShortSaleSlot::Broker;
-if leg.short_sale_slot == ShortSaleSlot::None { /* not a short sale */ }
-let code = i32::from(leg.short_sale_slot); // where the number is wanted
+leg.short_sale_slot = ShortSaleSlot::ThirdParty { designated_location: "XYZ".into() }; // §82
+if leg.short_sale_slot == ShortSaleSlot::None { /* no slot given */ }
 ```
 
-The compiler finds every assignment and comparison; `ComboLeg { .., ..Default::default() }`
-literals compile unchanged. Serialized, `ShortSaleSlot` is its wire code (§47), so the two fields keep
-their 5.x form (`2`, or the bare number for an unmodeled code) and `ComboLeg` JSON written by 5.x
-still deserializes. The compiler doesn't catch that `Order::short_sale_slot` changes the other
-way: it serialized as the variant name (`"Broker"`, `{"Unknown":7}`) and is now the number. The
-`utoipa` schema for all three fields is an integer.
+The hedge's slot moved again, into `DeltaNeutralHedge::short_sale` (§62), and the designated
+location moved into `ShortSaleSlot::ThirdParty` (§82), which also gives the serialized form. The
+compiler finds every assignment and comparison; `ComboLeg { .., ..Default::default() }`
+literals compile unchanged.
 
 ### 47. Wire enums serialize in their wire form
 
@@ -1270,9 +1266,9 @@ components `HistoricalWhatToShow` and `RealtimeWhatToShow`.
 | `DepthOperation`, `DepthSide`, `BulletinType`, `AdjustableTrailingUnit` | number (as an `i32` field) | number, unchanged from 5.x |
 | `BarSize` | `"Min5"` | `"5 mins"`; `"Min5"` still loads |
 
-`OrderType`, `TimeInForce`, `OrderStatusKind`, `ShortSaleSlot` and `Expiry` already serialized
-this way, and `PriceCondition::trigger_method` was already a number. `TickType`,
-`MarketDataType`, `Liquidity` and `OptionExerciseType` gain `Serialize` / `Deserialize`, as the
+`OrderType`, `TimeInForce`, `OrderStatusKind` and `Expiry` already serialized this way
+(`ShortSaleSlot` did until it took in the designated location, §82), and
+`PriceCondition::trigger_method` was already a number. `TickType`, `MarketDataType`, `Liquidity` and `OptionExerciseType` gain `Serialize` / `Deserialize`, as the
 wire code, and `market_data::realtime::WhatToShow` as the wire string (`"MIDPOINT"`). `BarSize`
 also parses its wire text now (`"5 mins".parse()`), and still parses the variant name in any
 case (`"MIN5"`), so its 5.x JSON loads.
@@ -2010,7 +2006,7 @@ let mut order = order_builder::volatility(Action::Buy, 1.0, 20.0, VolatilityType
 order.delta_neutral_order_type = Some(OrderType::Market);
 order.delta_neutral_con_id = 265598;
 order.delta_neutral_short_sale = true;
-order.delta_neutral_short_sale_slot = ShortSaleSlot::ThirdParty;
+order.delta_neutral_short_sale_slot = 2;
 order.delta_neutral_designated_location = "XYZ".into();
 if let Some(t) = &order.delta_neutral_order_type { /* hedged */ }
 
@@ -2031,7 +2027,7 @@ The compiler finds every read, write and struct literal. It doesn't catch the se
 `Order` derives `Serialize` / `Deserialize`, and the ten keys are now one `delta_neutral` key,
 `null` or an object. Its `short_sale` is `"No"`, `"SlotUnset"`, `"Broker"`,
 `{"ThirdParty":{"designated_location":"XYZ"}}` or `{"Unknown":{..}}`. 5.x `Order` JSON as a
-whole already doesn't load (§46, §47).
+whole already doesn't load (§47, §82). `HedgeShortSale` is `ShortSaleSlot` (§82) plus `No`.
 
 ### 63. `ScannerSubscription::new` takes the instrument and scan code; filters move into the struct
 
@@ -2666,3 +2662,44 @@ still sends 10089 and the stream ends.
 
 `market_depth` ends on 10089 the same way; it used to stay open after the notice with no rows,
 and its drop sent a cancel TWS answered with 310.
+
+### 82. `ShortSaleSlot::ThirdParty` carries the designated location
+
+`Order` and `ComboLeg` each had a `short_sale_slot` and a `designated_location: String`, and the
+location means something only with slot `ThirdParty`. `designated_location` is removed from both;
+the location lives in the variant, as in `HedgeShortSale` (§62).
+
+| 5.x / earlier 6.0 | 6.0 |
+|---|---|
+| `ShortSaleSlot::ThirdParty` + `designated_location: "XYZ"` | `ShortSaleSlot::ThirdParty { designated_location: "XYZ".into() }` |
+| `ShortSaleSlot::Unknown(code)` | `ShortSaleSlot::Unknown { slot: code, designated_location }` |
+| `.short_sale_slot(ShortSaleSlot::ThirdParty).designated_location("XYZ")` | `.short_sale_slot(ShortSaleSlot::ThirdParty { designated_location: "XYZ".into() })` |
+| `i32::from(slot)`, `ShortSaleSlot::from(code)` | match on the variant; no public conversion |
+
+```rust,ignore
+use ibapi::orders::ShortSaleSlot;
+
+// 5.x
+order.short_sale_slot = ShortSaleSlot::ThirdParty;
+order.designated_location = "XYZ".into();
+leg.designated_location = "XYZ".into();
+
+// 6.0
+order.short_sale_slot = ShortSaleSlot::ThirdParty { designated_location: "XYZ".into() };
+leg.short_sale_slot = ShortSaleSlot::ThirdParty { designated_location: "XYZ".into() };
+if let ShortSaleSlot::ThirdParty { designated_location } = &order.short_sale_slot { /* .. */ }
+```
+
+A location set with slot `None` or `Broker` has no 6.0 form. On decode, a location TWS sends with
+either is dropped. In a live probe on a non-institutional paper account, TWS accepted a `Sell`
+order with any slot and location and echoed both cleared, and rejected a `Sell` combo leg with
+any slot but `None` with 321 ("Not an institutional account", inner code 346); it never echoed a location
+(`docs/wire-facts/orders.md#short-sale-slot-and-designated-location`).
+
+`ShortSaleSlot` is no longer `Copy`; clone it where a copy was taken. The compiler finds every
+use of the removed fields, setter and conversions. It doesn't catch the serialized form: `Order`
+and `ComboLeg` derive `Serialize` / `Deserialize`, and `short_sale_slot` is now the variant
+(`"None"`, `"Broker"`, `{"ThirdParty":{"designated_location":"XYZ"}}`,
+`{"Unknown":{"slot":7,"designated_location":""}}`) where it was the wire code (§46, §47), and the
+`designated_location` key is gone. JSON with a numeric `short_sale_slot`, including `ComboLeg` JSON
+written by 5.x, no longer deserializes. The `utoipa` schema is the variant's, not an integer.

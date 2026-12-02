@@ -580,20 +580,25 @@ fn origin_sets_the_field_and_the_wire_code() {
 }
 
 #[test]
-fn short_sale_slot_and_designated_location_reach_the_wire() {
+fn short_sale_slot_with_designated_location_reaches_the_wire() {
     let client = MockClient;
     let contract = create_test_contract();
 
     let order = OrderBuilder::new(&client, &contract)
         .sell_short(100)
         .market()
-        .short_sale_slot(ShortSaleSlot::ThirdParty)
-        .designated_location("ABC SECURITIES")
+        .short_sale_slot(ShortSaleSlot::ThirdParty {
+            designated_location: "ABC SECURITIES".into(),
+        })
         .build()
         .unwrap();
 
-    assert_eq!(order.short_sale_slot, ShortSaleSlot::ThirdParty);
-    assert_eq!(order.designated_location, "ABC SECURITIES");
+    assert_eq!(
+        order.short_sale_slot,
+        ShortSaleSlot::ThirdParty {
+            designated_location: "ABC SECURITIES".into()
+        }
+    );
 
     let proto = encode_order(&order);
     assert_eq!(proto.short_sale_slot, Some(2));

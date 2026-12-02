@@ -270,13 +270,9 @@ pub struct Order {
     ///
     /// See [`OrderOrigin`] for available options.
     pub origin: OrderOrigin,
-    /// For institutions only. Specifies the short sale slot.
-    ///
-    /// See [`ShortSaleSlot`] for available options.
+    /// For institutions only. Where the shares of a short sale come from, with the designated
+    /// location for a third party. See [`ShortSaleSlot`].
     pub short_sale_slot: ShortSaleSlot,
-    /// For institutions only. Indicates the location where the shares to short come from.
-    /// Used only when short sale slot is set to `ThirdParty`.
-    pub designated_location: String,
     /// Only available with IB Execution-Only accounts with applicable securities.
     /// Mark order as exempt from short sale uptick rule.
     pub exempt_code: i32,
@@ -635,7 +631,6 @@ impl Default for Order {
             open_close: None,
             origin: OrderOrigin::Customer,
             short_sale_slot: ShortSaleSlot::None,
-            designated_location: "".to_owned(),
             exempt_code: -1,
             discretionary_amt: 0.0,
             opt_out_smart_routing: false,
@@ -1075,27 +1070,80 @@ impl_wire_code!(OrderOrigin {
     Firm = 1,
 });
 
-/// Specifies the short sale slot (for institutional short sales).
+/// Where the shares of an institutional short sale come from, and for a third party, which one.
 ///
-/// Serde and utoipa use the wire code, a bare integer; see `impl_wire_code!`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// On the wire this is two fields: a slot code and a designated location. The location only
+/// means something with [`ThirdParty`](Self::ThirdParty), so only that variant (and
+/// [`Unknown`](Self::Unknown)) carries it. On decode, a location TWS sends with any other slot
+/// is dropped. [`HedgeShortSale`] is the same shape plus a "not a short sale" case, for the
+/// delta-neutral hedge.
+///
+/// Institutional accounts only. On a non-institutional paper account TWS accepted a `Sell`
+/// order with any slot and echoed it cleared (slot `0`, no location), and rejected a `Sell`
+/// combo leg with any slot but [`None`](Self::None) with 321 ("Not an institutional account, or an away clearing
+/// order"); live 2026-12-01, `docs/wire-facts/orders.md#short-sale-slot-and-designated-location`.
+///
+/// # Examples
+///
+/// ```
+/// use ibapi::orders::{order_builder, Action, ShortSaleSlot};
+///
+/// let mut order = order_builder::limit_order(Action::Sell, 100.0, 150.0);
+/// order.short_sale_slot = ShortSaleSlot::ThirdParty {
+///     designated_location: "ABC SECURITIES".into(),
+/// };
+/// ```
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ShortSaleSlot {
-    /// Not a short sale. Wire code `0`.
+    /// No slot given. Wire code `0`, sent as no value.
     #[default]
     None,
-    /// Broker holds shares. Wire code `1`.
+    /// The clearing broker holds the shares. Wire code `1`.
     Broker,
-    /// Shares come from elsewhere (third party). Use with `designated_location` field. Wire code `2`.
-    ThirdParty,
-    /// Short sale slot code not modeled by this version of the API.
-    Unknown(i32),
+    /// The shares are delivered from a third party. Wire code `2`.
+    ThirdParty {
+        /// Identifies the third party the shares come from.
+        designated_location: String,
+    },
+    /// A slot code this version of the API does not model: a code outside 0–2. A modeled code
+    /// decodes to its named variant, so construct this only for a code outside 0–2.
+    Unknown {
+        /// The slot's wire code.
+        slot: i32,
+        /// The designated location, as sent.
+        designated_location: String,
+    },
 }
 
-impl_wire_code!(ShortSaleSlot {
-    None = 0,
-    Broker = 1,
-    ThirdParty = 2,
-});
+impl ShortSaleSlot {
+    /// Wire code of [`None`](Self::None).
+    pub(crate) const NONE_CODE: i32 = 0;
+    /// Wire code of [`Broker`](Self::Broker).
+    pub(crate) const BROKER_CODE: i32 = 1;
+    /// Wire code of [`ThirdParty`](Self::ThirdParty).
+    pub(crate) const THIRD_PARTY_CODE: i32 = 2;
+
+    /// The two wire fields: slot code, designated location.
+    pub(crate) fn to_wire(&self) -> (i32, &str) {
+        match self {
+            ShortSaleSlot::None => (Self::NONE_CODE, ""),
+            ShortSaleSlot::Broker => (Self::BROKER_CODE, ""),
+            ShortSaleSlot::ThirdParty { designated_location } => (Self::THIRD_PARTY_CODE, designated_location),
+            ShortSaleSlot::Unknown { slot, designated_location } => (*slot, designated_location),
+        }
+    }
+
+    /// Reads the two wire fields. A location sent with slot `None` or `Broker` is dropped.
+    pub(crate) fn from_wire(slot: i32, designated_location: String) -> Self {
+        match slot {
+            Self::NONE_CODE => ShortSaleSlot::None,
+            Self::BROKER_CODE => ShortSaleSlot::Broker,
+            Self::THIRD_PARTY_CODE => ShortSaleSlot::ThirdParty { designated_location },
+            slot => ShortSaleSlot::Unknown { slot, designated_location },
+        }
+    }
+}
 
 /// Volatility type for VOL orders.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

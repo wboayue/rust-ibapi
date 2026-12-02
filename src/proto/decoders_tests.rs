@@ -239,15 +239,28 @@ fn combo_leg_preserves_unknown_open_close_code() {
 
 #[test]
 fn combo_leg_short_sale_slot() {
+    // Every case carries a location; only `ThirdParty` and `Unknown` keep it.
     let cases = [
         (None, ShortSaleSlot::None),
         (Some(1), ShortSaleSlot::Broker),
-        (Some(2), ShortSaleSlot::ThirdParty),
-        (Some(7), ShortSaleSlot::Unknown(7)),
+        (
+            Some(2),
+            ShortSaleSlot::ThirdParty {
+                designated_location: "LOC".into(),
+            },
+        ),
+        (
+            Some(7),
+            ShortSaleSlot::Unknown {
+                slot: 7,
+                designated_location: "LOC".into(),
+            },
+        ),
     ];
     for (short_sales_slot, expected) in cases {
         let proto_leg = proto::ComboLeg {
             short_sales_slot,
+            designated_location: Some("LOC".into()),
             ..proto_leg(Some("BUY"))
         };
         assert_eq!(decode_combo_leg(&proto_leg).unwrap().short_sale_slot, expected, "{short_sales_slot:?}");
