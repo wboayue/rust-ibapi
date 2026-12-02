@@ -2921,7 +2921,8 @@ Err(Error::Parse { value, reason, .. }) => log::warn!("bad value {value:?}: {rea
 
 These were the only `request_*` / `subscribe_*` methods on `Client`; the getters around them are
 named for what they return (`display_groups`, `family_codes`, …). Both are renamed (async and
-blocking) with no deprecated alias. Arguments and return types are unchanged. `display_group_events` pairs with `display_groups()`.
+blocking) with no deprecated alias. Arguments and return types are unchanged.
+`display_group_events` pairs with `display_groups()`.
 
 ```rust,ignore
 // 5.x
