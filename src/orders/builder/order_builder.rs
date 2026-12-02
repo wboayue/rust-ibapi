@@ -105,7 +105,6 @@ pub(crate) struct OrderFields {
     trigger_method: TriggerMethod,
     origin: OrderOrigin,
     short_sale_slot: ShortSaleSlot,
-    designated_location: Option<String>,
     rule_80_a: Option<Rule80A>,
     open_close: Option<OrderOpenClose>,
 
@@ -176,7 +175,6 @@ impl Default for OrderFields {
             trigger_method: TriggerMethod::Default,
             origin: OrderOrigin::Customer,
             short_sale_slot: ShortSaleSlot::None,
-            designated_location: None,
             rule_80_a: None,
             open_close: None,
             delta: None,
@@ -966,9 +964,8 @@ impl<T, S, O> OrderBuilder<T, S, O> {
         self
     }
 
-    /// Set the short sale slot. Institutional short sales only; see [`ShortSaleSlot`].
-    ///
-    /// [`ShortSaleSlot::ThirdParty`] also needs [`designated_location`](Self::designated_location).
+    /// Set where the shares of an institutional short sale come from; see [`ShortSaleSlot`].
+    /// [`ShortSaleSlot::ThirdParty`] carries the designated location.
     ///
     /// # Examples
     ///
@@ -985,43 +982,15 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     ///     .order(&contract)
     ///     .sell_short(100)
     ///     .market()
-    ///     .short_sale_slot(ShortSaleSlot::Broker)
+    ///     .short_sale_slot(ShortSaleSlot::ThirdParty {
+    ///         designated_location: "ABC SECURITIES".into(),
+    ///     })
     ///     .submit()
     ///     .await?;
     /// # Ok(()) }
     /// ```
     pub fn short_sale_slot(mut self, slot: ShortSaleSlot) -> Self {
         self.fields.short_sale_slot = slot;
-        self
-    }
-
-    /// Set where the shares to short come from.
-    ///
-    /// Only meaningful with [`ShortSaleSlot::ThirdParty`].
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// # #[cfg(feature = "async")]
-    /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    /// # use ibapi::Client;
-    /// # use ibapi::contracts::Contract;
-    /// # let client = Client::connect("127.0.0.1:4002", 100).await?;
-    /// # let contract = Contract::stock("AAPL").build();
-    /// use ibapi::orders::ShortSaleSlot;
-    ///
-    /// let _ = client
-    ///     .order(&contract)
-    ///     .sell_short(100)
-    ///     .market()
-    ///     .short_sale_slot(ShortSaleSlot::ThirdParty)
-    ///     .designated_location("ABC SECURITIES")
-    ///     .submit()
-    ///     .await?;
-    /// # Ok(()) }
-    /// ```
-    pub fn designated_location(mut self, location: impl Into<String>) -> Self {
-        self.fields.designated_location = Some(location.into());
         self
     }
 
@@ -1894,10 +1863,6 @@ impl<T> OrderBuilder<T, Action, OrderType> {
         order.trigger_method = self.fields.trigger_method;
         order.origin = self.fields.origin;
         order.short_sale_slot = self.fields.short_sale_slot;
-
-        if let Some(location) = self.fields.designated_location {
-            order.designated_location = location;
-        }
 
         order.rule_80_a = self.fields.rule_80_a;
         order.open_close = self.fields.open_close;

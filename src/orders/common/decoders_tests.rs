@@ -686,6 +686,28 @@ fn proto_order() -> proto::Order {
 }
 
 #[test]
+fn decode_order_short_sale_slot_keeps_location_only_for_third_party() {
+    for (slot, expected) in [
+        (
+            2,
+            ShortSaleSlot::ThirdParty {
+                designated_location: "XYZ".into(),
+            },
+        ),
+        (1, ShortSaleSlot::Broker),
+        (0, ShortSaleSlot::None),
+    ] {
+        let order = decode_order(&proto::Order {
+            short_sale_slot: Some(slot),
+            designated_location: Some("XYZ".into()),
+            ..proto_order()
+        })
+        .unwrap();
+        assert_eq!(order.short_sale_slot, expected, "slot {slot}");
+    }
+}
+
+#[test]
 fn decode_order_absent_short_sale_slots_are_none() {
     let order = decode_order(&proto_order()).unwrap();
     assert_eq!(order.short_sale_slot, ShortSaleSlot::None);
@@ -1123,7 +1145,13 @@ fn decode_order_preserves_unknown_integer_codes() {
     assert_eq!(order.volatility_type, Some(VolatilityType::Unknown(9)));
     assert_eq!(order.reference_price_type, Some(ReferencePriceType::Unknown(9)));
     assert_eq!(order.origin, OrderOrigin::Unknown(9));
-    assert_eq!(order.short_sale_slot, ShortSaleSlot::Unknown(9));
+    assert_eq!(
+        order.short_sale_slot,
+        ShortSaleSlot::Unknown {
+            slot: 9,
+            designated_location: String::new()
+        }
+    );
     assert_eq!(
         order.delta_neutral.unwrap().short_sale,
         HedgeShortSale::Unknown {

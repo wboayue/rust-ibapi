@@ -84,7 +84,6 @@ fn utoipa_schemas_resolve() {
     assert_eq!(orders::Action::name(), "Action");
 
     for (name, schema) in [
-        ("ShortSaleSlot", to_json(orders::ShortSaleSlot::schema())),
         ("OcaType", to_json(orders::OcaType::schema())),
         ("TickType", to_json(contracts::tick_types::TickType::schema())),
     ] {

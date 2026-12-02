@@ -1308,6 +1308,34 @@ cancel of parent    S 1 Cancelled  202 (id 1)  S -2 Cancelled  202 (id -2)
 - **Not probed:** hedge types other than `MKT` and `LMT`; a parent of more than one lot; whether the
   child's re-sized quantity (54) follows a delta computed at the fill.
 
+### Short-sale slot and designated location
+
+*Live 2026-12-01 19:34 ET (Tuesday, off-hours), paper Gateway, server 226; #1376. Real
+placements, cancelled after 5 s. Order: AAPL LMT 1 @ 1000. Combo: QQQ (320227571) Buy 1, SPY
+(756733) Sell 1, `NonGuaranteed`, BUY 1 LMT -1000, slot on the SPY leg. Each run five ways:
+slot `Broker`; `ThirdParty` with location `XYZ`; `ThirdParty` with no location; `Broker` with
+`XYZ`; `None` with `XYZ`.*
+
+- **Order, `Action::Sell`:** all five accepted (`PreSubmitted`, 399 "will not be placed until
+  09:30"). Every echo had slot `0` and no location. TWS clears both rather than rejecting them,
+  as it does for a hedge slot sent without the short-sale flag
+  ([Delta-neutral hedge fields echo](#delta-neutral-hedge-fields-echo)).
+- **Order, `Action::SellShort`:** 321 "Invalid side field was entered" on all five, and with no
+  slot either. On this account the side is what TWS rejects, so these runs say nothing about the
+  slot.
+- **Combo leg, `LegAction::Sell`:** slot `Broker` or `ThirdParty`, with or without a location →
+  321 "The combo details for leg '1' are invalid. ... m_code=346 m_msg=Not an institutional
+  account, or an away clearing order". `ThirdParty` with no location draws the same text, not a
+  separate error. Slot `None` with location `XYZ` → accepted, and the echo's legs had slot `0`
+  and no location.
+- **Combo leg, `LegAction::SellShort`:** the same 346 on all five, and with no slot or location.
+- Like the hedge, TWS never echoed a location on this account, so the location was never seen
+  without `ThirdParty`.
+- **Not probed:** an institutional or away-clearing account, so neither a slot nor a location
+  was ever accepted on an order or a leg. Untested there: whether TWS keeps a location sent
+  with `Broker` or `None`, and whether it rejects `ThirdParty` with no location. Also untested:
+  what-if, and TWS as opposed to the Gateway.
+
 ### Open order fields TWS leaves out
 
 *Live 2026-11-15 Sun 22:27 ET (overnight), paper, server 226; raw capture.*

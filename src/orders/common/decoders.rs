@@ -153,7 +153,7 @@ fn decode_delta_neutral_hedge(proto: &proto::Order) -> Result<Option<DeltaNeutra
         open_close: parse_optional::<OrderOpenClose>(proto.delta_neutral_open_close.as_deref(), "delta_neutral_open_close")?,
         short_sale: HedgeShortSale::from_wire(
             proto.delta_neutral_short_sale.unwrap_or_default(),
-            ShortSaleSlot::from(proto.delta_neutral_short_sale_slot.unwrap_or_default()),
+            proto.delta_neutral_short_sale_slot.unwrap_or_default(),
             s(&proto.delta_neutral_designated_location),
         ),
     }))
@@ -264,8 +264,7 @@ pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     // institutional orders
     order.open_close = parse_optional::<OrderOpenClose>(proto.open_close.as_deref(), "open_close")?;
     order.origin = OrderOrigin::from(proto.origin.unwrap_or_default());
-    order.short_sale_slot = ShortSaleSlot::from(proto.short_sale_slot.unwrap_or_default());
-    order.designated_location = s(&proto.designated_location);
+    order.short_sale_slot = ShortSaleSlot::from_wire(proto.short_sale_slot.unwrap_or_default(), s(&proto.designated_location));
     order.exempt_code = proto.exempt_code.unwrap_or(-1);
 
     // SMART routing

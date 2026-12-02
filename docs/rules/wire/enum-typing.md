@@ -9,7 +9,7 @@ triggers:
   - adding a FromStr impl for a wire value
 symbols: [parse_required, parse_optional, FromStr, impl_wire_enum, impl_wire_code, Error::Parse, Unknown]
 related: [proto-only-decoding, fixture-builders, modernize-touched-modules]
-precedents: ["#518", "#556", "#558", "#559", "#647", "#774", "#822", "#825", "#829", "#832", "#827", "#855", "#1070", "#1071", "#1180", "#1218", "#1220", "#1222", "#1233", "#1238", "#1245", "#1253", "#1254", "#1258", "#1261", "#1302", "#1303", "#1330", "#1364", "#1375", "#1362"]
+precedents: ["#518", "#556", "#558", "#559", "#647", "#774", "#822", "#825", "#829", "#832", "#827", "#855", "#1070", "#1071", "#1180", "#1218", "#1220", "#1222", "#1233", "#1238", "#1245", "#1253", "#1254", "#1258", "#1261", "#1302", "#1303", "#1330", "#1364", "#1375", "#1362", "#1376"]
 ---
 
 Before typing a `String` field as an enum, **verify the wire actually carries enumerated
@@ -203,3 +203,7 @@ Shipped-outcome ledger: `docs/migration-3.0.md` §5, §9–§12, §23, §29, §3
   constants, not a closed enum, since IB adds ids and a caller must be able to send one the crate
   lacks. Text is no longer accepted, so a misspelt name is a compile error; a wrong number still
   draws 321.
+- #1376 — counter-example to wire-code serde: `ShortSaleSlot` took in its coupled designated
+  location (`ThirdParty { designated_location }`, like `HedgeShortSale`), so it lost
+  `impl_wire_code!` and serializes as the variant. Live probe: a non-institutional account clears
+  an order's slot and rejects a leg's with 321/346; a location was never echoed.

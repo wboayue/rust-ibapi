@@ -563,15 +563,18 @@ fn contract_json_security_type() {
     assert_eq!(serde_json::from_value::<Contract>(json).unwrap(), stock);
 }
 
-/// `short_sale_slot` keeps the number 5.x wrote, so a 5.x leg still deserializes.
+/// `short_sale_slot` carries the designated location inside `ThirdParty`.
 #[test]
-fn combo_leg_json_short_sale_slot_is_wire_code() {
+fn combo_leg_json_short_sale_slot_carries_location() {
     let leg = ComboLeg {
-        short_sale_slot: ShortSaleSlot::ThirdParty,
+        short_sale_slot: ShortSaleSlot::ThirdParty {
+            designated_location: "XYZ".into(),
+        },
         ..Default::default()
     };
     let json = serde_json::to_value(&leg).unwrap();
-    assert_eq!(json["short_sale_slot"], 2, "serialized: {json}");
+    assert_eq!(json["short_sale_slot"]["ThirdParty"]["designated_location"], "XYZ", "serialized: {json}");
+    assert!(json.get("designated_location").is_none(), "serialized: {json}");
 
     assert_eq!(serde_json::from_value::<ComboLeg>(json).unwrap(), leg);
 }

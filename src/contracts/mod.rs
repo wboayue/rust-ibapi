@@ -563,13 +563,11 @@ pub struct ComboLeg {
     /// Specifies whether an order is an open or closing order.
     /// For institutional customers to determine if this order is to open or close a position.
     pub open_close: ComboLegOpenClose,
-    /// For stock legs when doing short selling: [`ShortSaleSlot::Broker`] or
-    /// [`ShortSaleSlot::ThirdParty`] (same type as
+    /// For stock legs when doing institutional short selling: where the shares come from, with
+    /// the designated location for [`ShortSaleSlot::ThirdParty`] (same type as
     /// [`Order::short_sale_slot`](crate::orders::Order::short_sale_slot)).
     /// [`ShortSaleSlot::None`] is sent as no value, and an absent value decodes to it.
     pub short_sale_slot: ShortSaleSlot,
-    /// When `short_sale_slot` is [`ShortSaleSlot::ThirdParty`], this field shall contain the designated location.
-    pub designated_location: String,
     /// Short sale uptick rule code for the leg: `0` does not apply the rule, `-1` applies it
     /// (`ComboLeg.proto`). `0` is sent as no value.
     pub exempt_code: i32,

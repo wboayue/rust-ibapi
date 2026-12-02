@@ -73,21 +73,34 @@ fn encode_order_open_close_fields() {
 
 #[test]
 fn encode_order_short_sale_slots() {
+    // (slot, expected slot code, expected location)
     let cases = [
-        (ShortSaleSlot::None, None),
-        (ShortSaleSlot::Broker, Some(1)),
-        (ShortSaleSlot::ThirdParty, Some(2)),
-        (ShortSaleSlot::Unknown(7), Some(7)),
+        (ShortSaleSlot::None, None, None),
+        (ShortSaleSlot::Broker, Some(1), None),
+        (
+            ShortSaleSlot::ThirdParty {
+                designated_location: "XYZ".into(),
+            },
+            Some(2),
+            Some("XYZ"),
+        ),
+        (
+            ShortSaleSlot::Unknown {
+                slot: 7,
+                designated_location: "L".into(),
+            },
+            Some(7),
+            Some("L"),
+        ),
     ];
-    for (slot, expected) in cases {
-        let order = Order {
-            short_sale_slot: slot,
+    for (slot, expected_slot, expected_location) in cases {
+        let proto = encode_order(&Order {
+            short_sale_slot: slot.clone(),
             ..Default::default()
-        };
+        });
 
-        let proto = encode_order(&order);
-
-        assert_eq!(proto.short_sale_slot, expected, "short_sale_slot {slot:?}");
+        assert_eq!(proto.short_sale_slot, expected_slot, "short_sale_slot {slot:?}");
+        assert_eq!(proto.designated_location.as_deref(), expected_location, "designated_location {slot:?}");
     }
 }
 

@@ -133,14 +133,15 @@ fn encode_combo_legs(contract: &Contract, order: Option<&Order>) -> Vec<proto::C
 }
 
 fn encode_combo_leg(leg: &contracts::ComboLeg, per_leg_price: Option<f64>) -> proto::ComboLeg {
+    let (slot, location) = leg.short_sale_slot.to_wire();
     proto::ComboLeg {
         con_id: some_i32_ne(leg.contract_id, 0),
         ratio: some_i32_ne(leg.ratio, 0),
         action: Some(leg.action.to_string()),
         exchange: some_str(&leg.exchange),
         open_close: some_i32_ne(i32::from(leg.open_close), 0),
-        short_sales_slot: some_i32_ne(i32::from(leg.short_sale_slot), 0),
-        designated_location: some_str(&leg.designated_location),
+        short_sales_slot: some_i32_ne(slot, 0),
+        designated_location: some_str(location),
         exempt_code: some_i32_ne(leg.exempt_code, 0),
         per_leg_price,
     }
