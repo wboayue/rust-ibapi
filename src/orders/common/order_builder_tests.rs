@@ -476,7 +476,7 @@ mod adjustable_order_tests {
     use super::*;
 
     fn attach(to: AdjustTo) -> Order {
-        // The field is not read: the argument is the parent's id.
+        // parent.order_id (3) differs from the argument (7): the stop takes the argument.
         let parent = Order {
             order_id: 3,
             ..stop(Action::Buy, 100.0, 50.0)

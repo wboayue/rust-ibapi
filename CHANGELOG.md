@@ -173,7 +173,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `AccountId`, `ModelCode` and `AccountGroup` are re-exported at `ibapi::accounts`, and `accounts::types` is crate-private; `use ibapi::accounts::types::X` becomes `use ibapi::accounts::X`. The prelude is unchanged. See `docs/migration-6.0.md` §96 (#1449).
 - `Client::account_summary` and `account_summary_snapshots` (async and blocking) take `group: impl Into<AccountGroup>` instead of `&AccountGroup`, so `client.account_summary("All", tags)` compiles; `&AccountGroup` and `&String` still do. See `docs/migration-6.0.md` §96 (#1449).
 - `Error::AccountUpdatesInUse { active, requested }` holds `String`s instead of `AccountId`s. See `docs/migration-6.0.md` §97 (#1449).
-- `order_builder::attach_adjustable_stop` takes the parent's order id as its first argument, `attach_adjustable_stop(parent_id, &parent, stop_price, adjustment)`, instead of reading `parent.order_id`, which `place_order` doesn't send and the fluent builder leaves `0`: a stop attached to such a parent carried `parent_id` 0, the unset value, instead of its parent's id. See `docs/migration-6.0.md` §115 (#1488).
+- `order_builder::attach_adjustable_stop` takes the parent's order id as its first argument, `attach_adjustable_stop(parent_id, &parent, stop_price, adjustment)`, instead of reading `parent.order_id`, which `place_order` doesn't send and the fluent builder leaves `0`: a stop attached to such a parent could carry `parent_id` 0, the unset value, instead of its parent's id. See `docs/migration-6.0.md` §117 (#1488).
 
 ### Removed
 

@@ -518,11 +518,11 @@ pub fn pegged_to_midpoint(action: Action, quantity: f64, offset: f64, limit_pric
 ///
 /// Returns the parent (LMT at `prices.entry`), take-profit (LMT) and stop-loss (STP) orders, with
 /// [`Order::order_id`] `parent_order_id`, `+1` and `+2`, and the children's `parent_id`
-/// `parent_order_id`. `place_order` sends the id passed with the order, not its `order_id`, so
-/// place each under its own, as in the example: placed under other ids, the children name a
-/// different order as their parent. The client's bracket builder,
-/// [`BracketOrderBuilder::submit_all`](crate::orders::BracketOrderBuilder), takes the ids from
-/// the client and numbers the orders itself. Fails with [`ValidationError::InvalidPrice`] for a
+/// `parent_order_id`. `place_order` sends the id it is passed, not `Order::order_id`. Place each
+/// order under its own `order_id`, as in the example; under any other id, the children's
+/// `parent_id` names a different order. The client's bracket builder,
+/// [`BracketOrderBuilder`](crate::orders::BracketOrderBuilder), takes the ids from the client
+/// in `submit_all` and numbers the orders itself. Fails with [`ValidationError::InvalidPrice`] for a
 /// non-finite price, and [`ValidationError::InvalidBracketOrder`] when the take profit and stop
 /// loss are on the wrong side of the entry.
 ///
@@ -539,7 +539,7 @@ pub fn pegged_to_midpoint(action: Action, quantity: f64, offset: f64, limit_pric
 /// assert_eq!(orders[2].aux_price, Some(45.0));
 ///
 /// // Place each under its own id:
-/// // client.submit_orders(orders.iter().map(|order| (order.order_id, &contract, order)))?;
+/// // client.submit_orders(orders.iter().map(|order| (order.order_id, &contract, order))) // .await on async
 /// # Ok::<(), ibapi::builder::ValidationError>(())
 /// ```
 pub fn bracket_order(
