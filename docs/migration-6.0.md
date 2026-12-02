@@ -9,11 +9,13 @@ Planned changes are tracked on the
 
 ## Contents
 
-**compile**: the compiler finds every affected site. **runtime**: code compiles unchanged and
-behaves differently; audit by hand. **mixed**: both; the Audit column names what the compiler misses.
+**compile**: the compiler finds every affected site. **compile + serde**: the same, and the
+serialized form (JSON, `utoipa` schema) also changes. **serde**: code compiles unchanged and only the
+serialized form changes. **runtime**: code compiles unchanged and behaves differently; audit by
+hand. **mixed**: a compile break plus a behavior change the compiler misses, named in the Audit
+column. Audit notes also name any serde part.
 
-Most runtime parts of mixed rows are the serialized form. If you store or exchange JSON, start
-with §47.
+If you store or exchange JSON, start with §47, then the serde rows and notes.
 
 | § | Change | Class | Audit |
 |---|---|---|---|
@@ -23,28 +25,28 @@ with §47.
 | [4](#4-commissionreport-is-now-commissionandfeesreport) | `CommissionReport` is now `CommissionAndFeesReport` | compile |  |
 | [5](#5-contractspread-takes-the-combo-symbol) | `Contract::spread` takes the combo symbol | compile |  |
 | [6](#6-ticktypeunknown-carries-the-tick-id) | `TickType::Unknown` carries the tick id | mixed | `Display` of an unknown tick is `Unknown(<id>)` |
-| [7](#7-fund-enums-keep-unknown-values-their-fields-are-option) | Fund enums keep unknown values; their fields are `Option` | mixed | serde: unset is `null`; 5.x `"None"` no longer loads |
+| [7](#7-fund-enums-keep-unknown-values-their-fields-are-option) | Fund enums keep unknown values; their fields are `Option` | compile + serde | serde: unset is `null`; 5.x `"None"` no longer loads |
 | [8](#8-newsarticletime-is-option) | `NewsArticle::time` is `Option` | mixed | news streams no longer end on a bad timestamp; serde `null` |
 | [9](#9-marketdepth-and-marketdepthl2-operation-and-side-are-enums) | `MarketDepth` and `MarketDepthL2` `operation` and `side` are enums | compile |  |
 | [10](#10-newsbulletinmessage_type-is-a-bulletintype) | `NewsBulletin::message_type` is a `BulletinType` | compile |  |
 | [11](#11-missing-moves-to-ibapibuilder) | `Missing` moves to `ibapi::builder` | compile |  |
 | [12](#12-condition-builders-require-a-comparison-before-build) | Condition builders require a comparison before `build()` | compile |  |
 | [13](#13-optionbuilderbuild-returns-result) | `OptionBuilder::build()` returns `Result` | compile |  |
-| [14](#14-bool-fields-keep-the-protobuf-is_-prefix) | Bool fields keep the protobuf `is_` prefix | mixed | serde key `is_smart_depth` |
-| [15](#15-pnl-figures-are-optionf64) | PnL figures are `Option<f64>` | mixed | serde: an unset figure is `null` |
+| [14](#14-bool-fields-keep-the-protobuf-is_-prefix) | Bool fields keep the protobuf `is_` prefix | compile + serde | serde key `is_smart_depth` |
+| [15](#15-pnl-figures-are-optionf64) | PnL figures are `Option<f64>` | compile + serde | serde: an unset figure is `null` |
 | [16](#16-account_updates_multi-takes-a-ledgeronly) | `account_updates_multi` takes a `LedgerOnly` | compile |  |
-| [17](#17-orderfa_profile-basis_points-and-basis_points_type-are-removed) | `Order::fa_profile`, `basis_points` and `basis_points_type` are removed | mixed | serde: the three `Order` keys are gone |
+| [17](#17-orderfa_profile-basis_points-and-basis_points_type-are-removed) | `Order::fa_profile`, `basis_points` and `basis_points_type` are removed | compile + serde | serde: the three `Order` keys are gone |
 | [18](#18-errorvalidation-replaces-errorinvalidargument-for-bad-input-values) | `Error::Validation` replaces `Error::InvalidArgument` for bad input values | mixed | bad values return `Error::Validation`; old `InvalidArgument` arms stop firing; `Display` |
 | [19](#19-cancel_and_drain-returns-a-failed-cancel-write-as-err) | `cancel_and_drain` returns a failed cancel write as `Err` | runtime | a failed cancel write is `Err` |
-| [20](#20-orderuse_price_mgmt_algo-and-route_marketable_to_bbo-are-optionbool) | `Order::use_price_mgmt_algo` and `route_marketable_to_bbo` are `Option<bool>` | mixed | serde `null`; a stored `false` now sends `0` |
+| [20](#20-orderuse_price_mgmt_algo-and-route_marketable_to_bbo-are-optionbool) | `Order::use_price_mgmt_algo` and `route_marketable_to_bbo` are `Option<bool>` | compile + serde | serde `null`; a stored `false` loads as `Some(false)` and sends `0` |
 | [21](#21-historical_news-takes-total_results-u16) | `historical_news` takes `total_results: u16` | compile |  |
-| [22](#22-historical_datastream-is-subscribe_with_updates-yielding-historicaldataframe) | `historical_data(..).stream()` is `subscribe_with_updates()`, yielding `HistoricalDataFrame` | mixed | serde form of the first frame |
+| [22](#22-historical_datastream-is-subscribe_with_updates-yielding-historicaldataframe) | `historical_data(..).stream()` is `subscribe_with_updates()`, yielding `HistoricalDataFrame` | compile + serde | serde form of the first frame |
 | [23](#23-ticktypes-and-marketdepths-gain-reroute) | `TickTypes` and `MarketDepths` gain `Reroute` | mixed | wildcard arms drop the reroute; the stream ends after it; serde |
 | [24](#24-contractdetailsmarket_rule_ids-is-veci32) | `ContractDetails::market_rule_ids` is `Vec<i32>` | mixed | a non-integer id is `Error::Parse`; serde numbers |
 | [25](#25-clientnotice_stream-returns-noticestream-not-result) | `Client::notice_stream()` returns `NoticeStream`, not `Result` | compile |  |
 | [26](#26-historical_news-returns-a-builder) | `historical_news` returns a builder | mixed | the time bound now applies, and TWS uses only one |
 | [27](#27-ids-go-in-as-impl-intoxid-and-come-out-raw) | Ids go in as `impl Into<XId>` and come out raw | compile |  |
-| [28](#28-last_trade_date_or_contract_month-holds-only-the-date) | `last_trade_date_or_contract_month` holds only the date | runtime | date only; serialized and re-sent value changes |
+| [28](#28-last_trade_date_or_contract_month-holds-only-the-date) | `last_trade_date_or_contract_month` holds only the date | runtime | date only, also when re-sent to TWS; serde value changes |
 | [29](#29-exercise_options-yields-placeorder-exerciseoptions-is-removed) | `exercise_options` yields `PlaceOrder`; `ExerciseOptions` is removed | compile |  |
 | [30](#30-contractlast_trade_date_or_contract_month-is-optionexpiry) | `Contract::last_trade_date_or_contract_month` is `Option<Expiry>` | mixed | string setter `build()` rejects bad text; serde `null` |
 | [31](#31-cancel_order-takes-only-the-order-id) | `cancel_order` takes only the order id | compile |  |
@@ -54,35 +56,35 @@ with §47.
 | [35](#35-contractdetails-gains-the-event-contract-fields) | `ContractDetails` gains the event-contract fields | compile |  |
 | [36](#36-executionfilterspecific_dates-is-vectimedate) | `ExecutionFilter::specific_dates` is `Vec<time::Date>` | compile |  |
 | [37](#37-orderadjustable_trailing_unit-is-an-adjustabletrailingunit) | `Order::adjustable_trailing_unit` is an `AdjustableTrailingUnit` | compile |  |
-| [38](#38-barvolume-wap-and-count-are-option) | `Bar::volume`, `wap` and `count` are `Option` | mixed | serde `null`; stored `-1` reads as `Some(-1)` |
+| [38](#38-barvolume-wap-and-count-are-option) | `Bar::volume`, `wap` and `count` are `Option` | compile + serde | serde `null`; stored `-1` reads as `Some(-1)` |
 | [39](#39-tick-by-tick-and-historical-ticks-share-ticklast-tickbidask-and-tickmidpoint) | Tick-by-tick and historical ticks share `TickLast`, `TickBidAsk` and `TickMidpoint` | mixed | an absent historical size is `0.0`; serde keys; printed sizes |
 | [40](#40-optionchainexpirations-is-vecexpiry) | `OptionChain::expirations` is `Vec<Expiry>` | compile |  |
-| [41](#41-contractdetailsunder_security_type-is-optionsecuritytype) | `ContractDetails::under_security_type` is `Option<SecurityType>` | mixed | serde: unset is `null` |
+| [41](#41-contractdetailsunder_security_type-is-optionsecuritytype) | `ContractDetails::under_security_type` is `Option<SecurityType>` | compile + serde | serde: unset is `null` |
 | [42](#42-contractdescriptionderivative_security_types-is-vecsecuritytype) | `ContractDescription::derivative_security_types` is `Vec<SecurityType>` | compile |  |
 | [43](#43-securitytype-gains-structuredproduct-and-eventcontract) | `SecurityType` gains `StructuredProduct` and `EventContract` | mixed | `Other("IOPT")` / `Other("EC")` no longer match |
 | [44](#44-executionfiltertime-is-optiontimeoffsetdatetime) | `ExecutionFilter::time` is `Option<time::OffsetDateTime>` | compile |  |
 | [45](#45-completed_orders-auto_open_orders-and-news_bulletins-take-an-enum-not-a-bool) | `completed_orders`, `auto_open_orders` and `news_bulletins` take an enum, not a `bool` | compile |  |
 | [46](#46-combolegshort_sale_slot-and-orderdelta_neutral_short_sale_slot-are-shortsaleslot) | `ComboLeg::short_sale_slot` and `Order::delta_neutral_short_sale_slot` are `ShortSaleSlot` | compile |  |
-| [47](#47-wire-enums-serialize-in-their-wire-form) | Wire enums serialize in their wire form | runtime | JSON and `utoipa` form of every wire enum; convert stored JSON |
+| [47](#47-wire-enums-serialize-in-their-wire-form) | Wire enums serialize in their wire form | serde | JSON and `utoipa` form of every wire enum; convert stored JSON |
 | [48](#48-six-error-variants-are-removed) | Six `Error` variants are removed | compile |  |
 | [49](#49-errorparse-and-errorserverversion-have-named-fields-historicalparseerror-is-removed) | `Error::Parse` and `Error::ServerVersion` have named fields; `HistoricalParseError` is removed | mixed | `Display` of `Error::Parse` and the `FromStr` errors |
 | [50](#50-validationerror-is-non_exhaustive) | `ValidationError` is `#[non_exhaustive]` | compile |  |
 | [51](#51-order-builders-require-a-side-an-order-type-and-bracket-legs-at-compile-time) | Order builders require a side, an order type and bracket legs at compile time | compile |  |
 | [52](#52-historical_data-and-contractspread-reject-a-missing-or-conflicting-setting-at-compile-time) | `historical_data` and `Contract::spread` reject a missing or conflicting setting at compile time | compile |  |
 | [53](#53-submit_oca_orders-takes-the-group-oca-and-bracket-submits-check-every-order-first-and-return-errororderspartiallysent-if-a-send-fails-partway) | `submit_oca_orders` takes the group; OCA and bracket submits check every order first and return `Error::OrdersPartiallySent` if a send fails partway | mixed | every order is checked first; `submit_all` returns `OrdersPartiallySent` |
-| [54](#54-contractsecurity_type-is-optionsecuritytype-securitytype-has-no-default) | `Contract::security_type` is `Option<SecurityType>`; `SecurityType` has no `Default` | mixed | an unset type no longer means `STK` |
+| [54](#54-contractsecurity_type-is-optionsecuritytype-securitytype-has-no-default) | `Contract::security_type` is `Option<SecurityType>`; `SecurityType` has no `Default` | mixed | an unset type no longer means `STK`; serde `null` |
 | [55](#55-a-request-refused-while-the-client-reconnects-is-errorreconnecting) | A request refused while the client reconnects is `Error::Reconnecting` | runtime | `Error::Reconnecting`, not `ConnectionReset`, for an unsent request |
 | [56](#56-notice-1104-is-a-system-message-and-reaches-the-orders-it-names-orderoutcomependingcreation) | Notice 1104 is a system message and reaches the orders it names; `OrderOutcome::PendingCreation` | mixed | 1104 fails no request and reaches the orders it names |
 | [57](#57-positions-ends-on-notice-2151-before-its-positionend) | `positions()` ends on notice 2151 before its `PositionEnd` | runtime | `positions()` ends with `Err(Notice)` on 2151 |
 | [58](#58-stream-gaps-are-subscriptionitemgap-not-negative-code-notices) | Stream gaps are `SubscriptionItem::Gap`, not negative-code notices | mixed | wildcard arms get gaps; collecting readers return `Error::Gap` |
 | [59](#59-historical_ticks-returns-the-ticks-ticksubscription-is-removed) | `historical_ticks` returns the ticks; `TickSubscription` is removed | mixed | notices skipped; resent after a reset; count checked locally |
 | [60](#60-notice_stream-yields-noticeevent-the-negative-notice-codes-are-removed) | `notice_stream` yields `NoticeEvent`; the negative notice codes are removed | compile |  |
-| [61](#61-the-hedges-openclose-is-optionorderopenclose) | The hedge's open/close is `Option<OrderOpenClose>` | mixed | serde: unset is `null` |
-| [62](#62-delta-neutral-hedge-fields-move-into-orderdelta_neutral) | Delta-neutral hedge fields move into `Order::delta_neutral` | mixed | serde: one `delta_neutral` key |
+| [61](#61-the-hedges-openclose-is-optionorderopenclose) | The hedge's open/close is `Option<OrderOpenClose>` | compile + serde | serde: unset is `null` |
+| [62](#62-delta-neutral-hedge-fields-move-into-orderdelta_neutral) | Delta-neutral hedge fields move into `Order::delta_neutral` | compile + serde | serde: one `delta_neutral` key |
 | [63](#63-scannersubscriptionnew-takes-the-instrument-and-scan-code-filters-move-into-the-struct) | `ScannerSubscription::new` takes the instrument and scan code; filters move into the struct | mixed | blank instrument or scan code is a local `Error::Validation`; serde |
-| [64](#64-scannersubscriptionnumber_of_rows-is-optioni32) | `ScannerSubscription::number_of_rows` is `Option<i32>` | mixed | `Some(n)` with `n < 1` is a local `Error::Validation` |
+| [64](#64-scannersubscriptionnumber_of_rows-is-optioni32) | `ScannerSubscription::number_of_rows` is `Option<i32>` | mixed | `Some(n)` with `n < 1` is a local `Error::Validation`; serde: stored `-1` loads as `None` |
 | [65](#65-order-codes-outside-200-399-move-out-of-noticecategoryerror) | Order codes outside 200-399 move out of `NoticeCategory::Error` | runtime | notice categories; which streams and waits end |
-| [66](#66-orderdataorder_id-is-removed-completed_orders-returns-subscriptioncompletedorder) | `OrderData::order_id` is removed; `completed_orders` returns `Subscription<CompletedOrder>` | mixed | serde: no `order_id` key |
+| [66](#66-orderdataorder_id-is-removed-completed_orders-returns-subscriptioncompletedorder) | `OrderData::order_id` is removed; `completed_orders` returns `Subscription<CompletedOrder>` | compile + serde | serde: no `order_id` key |
 | [67](#67-order-ids-0-and--1-are-rejected-before-sending) | Order ids 0 and -1 are rejected before sending | runtime | order ids 0 and -1 fail locally |
 | [68](#68-cancel_order-ends-at-the-cancels-outcome) | `cancel_order` ends at the cancel's outcome | runtime | the cancel subscription ends on its own |
 | [69](#69-404-held-for-a-locate-is-a-warning) | 404 "held for a locate" is a warning | runtime | 404 no longer ends `place_order` |
@@ -100,9 +102,9 @@ with §47.
 | [81](#81-error-10089-ends-the-subscription) | Error 10089 ends the subscription | runtime | 10089 ends the stream with `Err` |
 | [82](#82-shortsaleslotthirdparty-carries-the-designated-location) | `ShortSaleSlot::ThirdParty` carries the designated location | mixed | a location with slot `None` / `Broker` is dropped; serde form |
 | [83](#83-an-oca-group-with-ocatypenone-is-errorvalidation) | An OCA group with `OcaType::None` is `Error::Validation` | runtime | an OCA group with `OcaType::None` fails locally |
-| [84](#84-orderref_futures_con_id-is-ref_futures_contract_id) | `Order::ref_futures_con_id` is `ref_futures_contract_id` | mixed | serde key renamed |
-| [85](#85-ordersorderdata-is-ordersopenorder) | `Orders::OrderData` is `Orders::OpenOrder` | mixed | `utoipa` schema variant name |
-| [86](#86-execution-and-executionfilter-account-and-order-ref-fields-are-renamed) | `Execution` and `ExecutionFilter` account and order-ref fields are renamed | mixed | `utoipa` schema field names |
+| [84](#84-orderref_futures_con_id-is-ref_futures_contract_id) | `Order::ref_futures_con_id` is `ref_futures_contract_id` | compile + serde | serde key renamed |
+| [85](#85-ordersorderdata-is-ordersopenorder) | `Orders::OrderData` is `Orders::OpenOrder` | compile + serde | `utoipa` schema variant name |
+| [86](#86-execution-and-executionfilter-account-and-order-ref-fields-are-renamed) | `Execution` and `ExecutionFilter` account and order-ref fields are renamed | compile + serde | `utoipa` schema field names |
 | [87](#87-orderbuilder-drops-build_order-good_till_time-and-its-public-new-quantity-and-price-are-crate-private) | `OrderBuilder` drops `build_order`, `good_till_time` and its public `new`; `Quantity` and `Price` are crate-private | mixed | `good_till_date` also sets `TimeInForce::GoodTillDate` |
 | [88](#88-outgoingmessages-is-crate-private-incomingmessages-is-non_exhaustive) | `OutgoingMessages` is crate-private; `IncomingMessages` is `#[non_exhaustive]` | compile |  |
 | [89](#89-gap-is-non_exhaustive) | `Gap` is `#[non_exhaustive]` | compile |  |
@@ -110,25 +112,25 @@ with §47.
 | [91](#91-contractsmax_buffer_limit-is-removed) | `contracts::MAX_BUFFER_LIMIT` is removed | compile |  |
 | [92](#92-errorparsetime-is-removed) | `Error::ParseTime` is removed | compile |  |
 | [93](#93-request_fa-is-fa_config-subscribe_to_group_events-is-display_group_events) | `request_fa` is `fa_config`; `subscribe_to_group_events` is `display_group_events` | compile |  |
-| [94](#94-positionupdateend-positionupdatemultiend-and-familycodeaccount) | `PositionUpdate::End`, `PositionUpdateMulti::End` and `FamilyCode::account` | mixed | serde key `account` |
+| [94](#94-positionupdateend-positionupdatemultiend-and-familycodeaccount) | `PositionUpdate::End`, `PositionUpdateMulti::End` and `FamilyCode::account` | compile + serde | serde key `account` |
 | [95](#95-wsh-limit-takes-u16-autofillis_specified-and-displaygroupupdatenew-are-removed) | WSH `limit` takes `u16`; `AutoFill::is_specified` and `DisplayGroupUpdate::new` are removed | compile |  |
 | [96](#96-account-newtypes-live-at-accounts-account_summary-takes-impl-intoaccountgroup) | Account newtypes live at `accounts::`; `account_summary` takes `impl Into<AccountGroup>` | compile |  |
 | [97](#97-erroraccountupdatesinuse-holds-strings) | `Error::AccountUpdatesInUse` holds `String`s | compile |  |
 | [98](#98-contractdetails-and-tickrequestparameters-gain-the-precision-fields) | `ContractDetails` and `TickRequestParameters` gain the precision fields | compile |  |
 | [99](#99-cancel_contract_details-and-contractsleg-are-removed) | `cancel_contract_details` and `contracts::Leg` are removed | compile |  |
-| [100](#100-contractdetails-and-optioncomputation-field-renames) | `ContractDetails` and `OptionComputation` field renames | mixed | serde keys renamed |
-| [101](#101-manual-order-and-cancel-times-are-offsetdatetime) | Manual order and cancel times are `OffsetDateTime` | mixed | serde form of `OrderCancel`'s time |
-| [102](#102-execution-filter-and-condition-security-types-are-securitytype) | Execution filter and condition security types are `SecurityType` | mixed | serde: unset is `null` |
+| [100](#100-contractdetails-and-optioncomputation-field-renames) | `ContractDetails` and `OptionComputation` field renames | compile + serde | serde keys renamed |
+| [101](#101-manual-order-and-cancel-times-are-offsetdatetime) | Manual order and cancel times are `OffsetDateTime` | compile + serde | serde form of `OrderCancel`'s time |
+| [102](#102-execution-filter-and-condition-security-types-are-securitytype) | Execution filter and condition security types are `SecurityType` | compile + serde | serde: unset is `null` |
 | [103](#103-midprice-and-relative-take-no-price-cap-price_cap-sets-it) | `midprice` and `relative` take no price cap; `price_cap(..)` sets it | compile |  |
 | [104](#104-pegged_to_benchmark-takes-the-reference-contract-reference_contract-is-removed) | `pegged_to_benchmark` takes the reference contract; `reference_contract` is removed | compile |  |
 | [105](#105-one_cancels_all-takes-the-oca-type-before-the-orders) | `one_cancels_all` takes the OCA type before the orders | compile |  |
 | [106](#106-tick_by_tick-takes-only-the-contract-historyn-sets-the-tick-count) | `tick_by_tick` takes only the contract; `.history(n)` sets the tick count | compile |  |
 | [107](#107-historical_schedules-is-historical_schedule) | `historical_schedules` is `historical_schedule` | compile |  |
-| [108](#108-depthmarketdatadescription-fields-are-typed) | `DepthMarketDataDescription` fields are typed | mixed | serde keys and types |
+| [108](#108-depthmarketdatadescription-fields-are-typed) | `DepthMarketDataDescription` fields are typed | compile + serde | serde keys and types |
 | [109](#109-wait_for_fill-returns-a-failed-order-lookup) | `wait_for_fill` returns a failed order lookup | runtime | `wait_for_fill` returns lookup errors |
 | [110](#110-order-and-time-condition-times-are-offsetdatetime) | Order and time-condition times are `OffsetDateTime` | compile |  |
-| [111](#111-contractdetailscontract_month-and-real_expiration_date-are-optionexpiry) | `ContractDetails::contract_month` and `real_expiration_date` are `Option<Expiry>` | mixed | serde: unset is `null` |
-| [112](#112-config-vocabulary-fields-are-open-enums) | Config vocabulary fields are open enums | mixed | an empty value is no longer written back by `update_config` |
+| [111](#111-contractdetailscontract_month-and-real_expiration_date-are-optionexpiry) | `ContractDetails::contract_month` and `real_expiration_date` are `Option<Expiry>` | compile + serde | serde: unset is `null` |
+| [112](#112-config-vocabulary-fields-are-open-enums) | Config vocabulary fields are open enums | mixed | an empty value is no longer written back by `update_config`; serde: stored `""` loads as `None` |
 | [113](#113-tick_by_tick-yields-the-ticks-historyn-replays) | `tick_by_tick` yields the ticks `history(n)` replays | runtime | replayed ticks arrive before live ones |
 | [114](#114-error-display-text-is-lowercase-words-not-variant-names) | `Error` display text is lowercase words, not variant names | runtime | `Error` `Display` text |
 
