@@ -1078,9 +1078,9 @@ impl_wire_code!(OrderOrigin {
 /// is dropped. [`HedgeShortSale`] is the same shape plus a "not a short sale" case, for the
 /// delta-neutral hedge.
 ///
-/// Institutional accounts only. On a non-institutional paper account TWS accepted an order with
-/// any slot and echoed it cleared (slot `0`, no location), and rejected a combo leg with any
-/// slot but [`None`](Self::None) with 321 ("Not an institutional account, or an away clearing
+/// Institutional accounts only. On a non-institutional paper account TWS accepted a `Sell`
+/// order with any slot and echoed it cleared (slot `0`, no location), and rejected a `Sell`
+/// combo leg with any slot but [`None`](Self::None) with 321 ("Not an institutional account, or an away clearing
 /// order"); live 2026-12-01, `docs/wire-facts/orders.md#short-sale-slot-and-designated-location`.
 ///
 /// # Examples
@@ -1107,7 +1107,7 @@ pub enum ShortSaleSlot {
         designated_location: String,
     },
     /// A slot code this version of the API does not model: a code outside 0–2. A modeled code
-    /// decodes to its named variant.
+    /// decodes to its named variant, so construct this only for a code outside 0–2.
     Unknown {
         /// The slot's wire code.
         slot: i32,
@@ -1117,22 +1117,29 @@ pub enum ShortSaleSlot {
 }
 
 impl ShortSaleSlot {
+    /// Wire code of [`None`](Self::None).
+    pub(crate) const NONE_CODE: i32 = 0;
+    /// Wire code of [`Broker`](Self::Broker).
+    pub(crate) const BROKER_CODE: i32 = 1;
+    /// Wire code of [`ThirdParty`](Self::ThirdParty).
+    pub(crate) const THIRD_PARTY_CODE: i32 = 2;
+
     /// The two wire fields: slot code, designated location.
     pub(crate) fn to_wire(&self) -> (i32, &str) {
         match self {
-            ShortSaleSlot::None => (0, ""),
-            ShortSaleSlot::Broker => (1, ""),
-            ShortSaleSlot::ThirdParty { designated_location } => (2, designated_location),
+            ShortSaleSlot::None => (Self::NONE_CODE, ""),
+            ShortSaleSlot::Broker => (Self::BROKER_CODE, ""),
+            ShortSaleSlot::ThirdParty { designated_location } => (Self::THIRD_PARTY_CODE, designated_location),
             ShortSaleSlot::Unknown { slot, designated_location } => (*slot, designated_location),
         }
     }
 
-    /// Reads the two wire fields. A location sent with slot `0` or `1` is dropped.
+    /// Reads the two wire fields. A location sent with slot `None` or `Broker` is dropped.
     pub(crate) fn from_wire(slot: i32, designated_location: String) -> Self {
         match slot {
-            0 => ShortSaleSlot::None,
-            1 => ShortSaleSlot::Broker,
-            2 => ShortSaleSlot::ThirdParty { designated_location },
+            Self::NONE_CODE => ShortSaleSlot::None,
+            Self::BROKER_CODE => ShortSaleSlot::Broker,
+            Self::THIRD_PARTY_CODE => ShortSaleSlot::ThirdParty { designated_location },
             slot => ShortSaleSlot::Unknown { slot, designated_location },
         }
     }

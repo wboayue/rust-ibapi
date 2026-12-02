@@ -119,10 +119,10 @@ impl HedgeShortSale {
     /// The three wire fields: short-sale flag, slot, designated location.
     pub(crate) fn to_wire(&self) -> (bool, i32, &str) {
         match self {
-            HedgeShortSale::No => (false, 0, ""),
-            HedgeShortSale::SlotUnset => (true, 0, ""),
-            HedgeShortSale::Broker => (true, 1, ""),
-            HedgeShortSale::ThirdParty { designated_location } => (true, 2, designated_location),
+            HedgeShortSale::No => (false, ShortSaleSlot::NONE_CODE, ""),
+            HedgeShortSale::SlotUnset => (true, ShortSaleSlot::NONE_CODE, ""),
+            HedgeShortSale::Broker => (true, ShortSaleSlot::BROKER_CODE, ""),
+            HedgeShortSale::ThirdParty { designated_location } => (true, ShortSaleSlot::THIRD_PARTY_CODE, designated_location),
             HedgeShortSale::Unknown { slot, designated_location } => (true, *slot, designated_location),
         }
     }
