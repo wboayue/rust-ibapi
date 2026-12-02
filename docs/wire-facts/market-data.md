@@ -54,8 +54,8 @@ Generic ticks, option computations, tick types and historical bars. Format: [REA
 CBOT grains closed), paper TWS, server 223. Real-time data only for EUR.USD and XAUUSD; US
 stocks drew 10089 for every market data type, CME and CBOT 354 / 10167 (delayed only).*
 
-`reqMktData`, streaming and snapshot. A side with no quote arrives as a `TickPrice` with a size
-of `"0"`:
+`reqMktData`, streaming and snapshot. A side with no quote arrives as a placeholder price with
+size `"0"`, in one `TickPrice` or split across a `TickPrice` and a size tick (2026-12-01, below):
 
 | Contract                               | Data type               | Empty side (price, size) |
 | -------------------------------------- | ----------------------- | ------------------------ |
@@ -71,7 +71,8 @@ of `"0"`:
   stays empty. The 425 put got a real frozen bid and ask.
 - Negative prices with sizes are real: an ES Dec/Mar calendar (BAG, delayed) quoted `-71` x `1` /
   `-68.75` x `2`, and the reverse spread `68.75` / `71`.
-- Every bid, ask and last price tick carried its size. No price tick arrived without one.
+- Every bid, ask and last price tick in this run carried its size. A later run sent the
+  placeholder without one (below).
 - Historical bid/ask ticks: an AAPL 110 put (2026-11-23 20:55-21:00 UTC) sent all 1009 ticks with
   bid `0` x `0` and a real ask. AAPL (2166) and a corn option (1001) had no zero or negative
   value; no tick carried `-1`.
@@ -85,6 +86,19 @@ of `"0"`:
   non-delayed tick types). The empty bid and ask of AAPL Dec 2026 110 put and 400 call came as
   `-1` x `0` with `can_auto_execute` set, so a placeholder can carry attributes. Real AAPL, SPX
   and EUR.USD quotes set no flag in this run, unlike the 2026-11-26 EUR.USD run; cause unknown.
+- *Live 2026-12-01 Tue 17:46-18:32 ET, paper Gateway, server 226, CBOT corn options (OZC Mar and
+  Jul 2027, far strikes; real-time):* the placeholder arrives in two forms. Ten snapshots in
+  one session sent bid and ask as `-100` x `0` in one tick. A later session on OZCH7 C1500 sent
+  `-100` with no size: streaming followed it with separate `BidSize` / `AskSize` `0` ticks,
+  snapshots sent no size at all. Untraded options sent no last price, only `LastSize` `0`.
+  Frozen data for the same option: a real ask `0.125` x `40869`, no bid tick.
+- *Live 2026-12-01 Tue 18:53 ET, paper Gateway, server 226, combos (BAG), real-time, 20 s
+  streaming and a snapshot each:* ES Z6/H7 and ZC Z6/H7 long and short calendars. Every real
+  bid, ask and last, negative ones included (`-70.15` x `2`, `-14.75` x `1`), came with its size
+  in one tick; no size-less negative price. Streaming then repeats each size as its own
+  `BidSize` / `AskSize` / `LastSize` tick, so after a `0` x `0` placeholder the size stays `0`.
+  An AAPL Dec 115/110 put vertical (US closed) streamed `0` x `0` bid and ask plus size ticks of
+  `0`; its snapshot sent bid and ask `0` with no size.
 - Real-time EUR.USD (IDEALPRO) for 10 minutes (*live 2026-11-26 16:28-16:38 UTC, US
   Thanksgiving holiday, paper TWS, server 223*): 427 bid and ask `TickPrice` ticks and 1157
   `BidSize` / `AskSize` ticks, none with size `0` and none with a price of `0` or below.
