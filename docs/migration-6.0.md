@@ -173,6 +173,7 @@ rows and notes.
 | [`resubscribing` reopens historical bars that TWS ended with 10182; `Gap::LiveUpdatesLost`](#resubscribing-reopens-historical-bars-that-tws-ended-with-10182-gapliveupdateslost) | runtime | the stream reopens after 10182 instead of ending; `Gap` is new in 6.0, so its new variant breaks no 5.x code |
 | [A reversed `between` range is `ValidationError::InvalidRange`](#a-reversed-between-range-is-validationerrorinvalidrange) | runtime | `InvalidRange`, not `InvalidArgument` |
 | [`historical_schedules` is `historical_schedule`](#historical_schedules-is-historical_schedule) | compile |  |
+| [`histogram_data` takes a `Duration` period before `trading_hours`](#histogram_data-takes-a-duration-period-before-trading_hours) | compile |  |
 
 **[Accounts and portfolio](#accounts-and-portfolio)**
 
@@ -3423,6 +3424,29 @@ let schedule = client.historical_schedule(&contract, 30.days()).fetch()?;
 ```
 
 The compiler finds every call.
+
+### `histogram_data` takes a `Duration` period before `trading_hours`
+
+`Client::histogram_data` (async and blocking) took `(contract, trading_hours, period: BarSize)`.
+TWS's period is how far back the histogram reaches, and it takes any count of seconds through
+years, but a `BarSize` could only send one day, one week or one month, and allowed meaningless
+values such as `Sec5`. It now takes `(contract, period: Duration, trading_hours)`, the
+`historical::Duration` that `historical_data` uses, with `trading_hours` last as in
+`head_timestamp`.
+
+```rust,ignore
+use ibapi::market_data::historical::ToDuration; // for 1.weeks(), 3.days()
+
+// 5.x
+client.histogram_data(&contract, TradingHours::Regular, BarSize::Week)?;
+
+// 6.0
+client.histogram_data(&contract, 1.weeks(), TradingHours::Regular)?; // or Duration::WEEK
+client.histogram_data(&contract, 3.days(), TradingHours::Regular)?;
+```
+
+`BarSize::Day`, `Week` and `Month` become `Duration::DAY`, `WEEK` and `MONTH`. A zero or negative
+count returns `Error::Validation` without sending; TWS rejects it with 321.
 
 ## Accounts and portfolio
 

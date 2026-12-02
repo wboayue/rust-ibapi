@@ -211,7 +211,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // Example 5: Get histogram data
         println!("\n=== Histogram Data ===");
-        let histogram = client.histogram_data(&contract, TradingHours::Regular, HistoricalBarSize::Day).await?;
+        let histogram = client.histogram_data(&contract, 1.days(), TradingHours::Regular).await?;
 
         println!("Histogram entries: {}", histogram.len());
         for entry in histogram.iter().take(5) {

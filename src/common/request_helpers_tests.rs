@@ -563,7 +563,7 @@ mod cancelling {
     use super::super::{CancellableOneShot, OneShotKind};
     use crate::common::test_utils::helpers::{count_proto_msgs, proto_error_response, proto_response, TEST_REQ_ID_FIRST};
     use crate::contracts::Contract;
-    use crate::market_data::historical::{BarSize, Duration, WhatToShow};
+    use crate::market_data::historical::{Duration, WhatToShow};
     use crate::market_data::TradingHours;
     use crate::messages::{IncomingMessages, OutgoingMessages, ResponseMessage};
     use crate::stubs::MessageBusStub;
@@ -859,7 +859,7 @@ mod cancelling {
             ),
             (
                 "histogram_data",
-                |c| drop(c.histogram_data(&stock(), TradingHours::Regular, BarSize::Week)),
+                |c| drop(c.histogram_data(&stock(), Duration::DAY, TradingHours::Regular)),
                 OutgoingMessages::CancelHistogramData,
             ),
             (
@@ -905,7 +905,7 @@ mod cancelling {
         drop(client(&b).head_timestamp(&stock(), WhatToShow::Trades, TradingHours::Regular).await);
         runs.push(("head_timestamp", b, OutgoingMessages::CancelHeadTimestamp));
         let b = bus();
-        drop(client(&b).histogram_data(&stock(), TradingHours::Regular, BarSize::Week).await);
+        drop(client(&b).histogram_data(&stock(), Duration::DAY, TradingHours::Regular).await);
         runs.push(("histogram_data", b, OutgoingMessages::CancelHistogramData));
         let b = bus();
         drop(client(&b).historical_schedule(&stock(), Duration::days(1)).fetch().await);
