@@ -80,7 +80,7 @@ pub struct EventDataByContractTestCase {
     pub contract_id: i32,
     pub start_date: Option<Date>,
     pub end_date: Option<Date>,
-    pub limit: Option<i32>,
+    pub limit: Option<u16>,
     pub auto_fill: Option<AutoFill>,
     pub response_messages: Vec<ResponseMessage>,
     pub expected_json: String,
@@ -122,7 +122,7 @@ pub fn event_data_by_contract_test_cases() -> Vec<EventDataByContractTestCase> {
 pub struct SubscriptionTestCase {
     pub name: &'static str,
     pub filter: &'static str,
-    pub limit: Option<i32>,
+    pub limit: Option<u16>,
     pub auto_fill: Option<AutoFill>,
     pub response_messages: Vec<ResponseMessage>,
     pub expected_events: Vec<String>,

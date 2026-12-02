@@ -161,7 +161,7 @@ mod sync_impl {
 
     impl PositionsMultiBuilder<'_, Client> {
         /// Sends the request. TWS sends the current positions, then
-        /// [`PositionEnd`](PositionUpdateMulti::PositionEnd), then updates as positions change.
+        /// [`End`](PositionUpdateMulti::End), then updates as positions change.
         ///
         /// # Examples
         ///
@@ -174,7 +174,7 @@ mod sync_impl {
         /// for update in subscription.iter_data() {
         ///     match update? {
         ///         PositionUpdateMulti::Position(position) => println!("{position:?}"),
-        ///         PositionUpdateMulti::PositionEnd => break,
+        ///         PositionUpdateMulti::End => break,
         ///     }
         /// }
         /// # Ok::<(), ibapi::Error>(())
@@ -271,7 +271,7 @@ mod async_impl {
 
     impl PositionsMultiBuilder<'_, Client> {
         /// Sends the request. TWS sends the current positions, then
-        /// [`PositionEnd`](PositionUpdateMulti::PositionEnd), then updates as positions change.
+        /// [`End`](PositionUpdateMulti::End), then updates as positions change.
         ///
         /// # Examples
         ///
@@ -286,7 +286,7 @@ mod async_impl {
         ///     while let Some(update) = updates.next().await {
         ///         match update? {
         ///             PositionUpdateMulti::Position(position) => println!("{position:?}"),
-        ///             PositionUpdateMulti::PositionEnd => break,
+        ///             PositionUpdateMulti::End => break,
         ///         }
         ///     }
         ///     Ok(())

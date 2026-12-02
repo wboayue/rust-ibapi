@@ -42,7 +42,7 @@ pub(crate) mod r#async;
 /// # fn main() -> Result<(), ibapi::Error> {
 /// let client = Client::connect("127.0.0.1:4002", 100)?;
 ///
-/// let group: DisplayGroupSubscription = client.subscribe_to_group_events(1)?;
+/// let group: DisplayGroupSubscription = client.display_group_events(1)?;
 /// for update in group.iter_data() {
 ///     println!("{:?}", update?);
 /// }

@@ -43,8 +43,8 @@ async fn positions() {
 
     let second_update = subscription.next().await;
     assert!(
-        matches!(second_update, Some(Ok(SubscriptionItem::Data(PositionUpdate::PositionEnd)))),
-        "Expected PositionUpdate::PositionEnd, got {:?}",
+        matches!(second_update, Some(Ok(SubscriptionItem::Data(PositionUpdate::End)))),
+        "Expected PositionUpdate::End, got {:?}",
         second_update
     );
 
@@ -82,8 +82,8 @@ async fn positions_multi() {
 
     let second_update = subscription.next().await;
     assert!(
-        matches!(second_update, Some(Ok(SubscriptionItem::Data(PositionUpdateMulti::PositionEnd)))),
-        "Expected PositionUpdateMulti::PositionEnd"
+        matches!(second_update, Some(Ok(SubscriptionItem::Data(PositionUpdateMulti::End)))),
+        "Expected PositionUpdateMulti::End"
     );
 
     drop(subscription); // Trigger cancellation
@@ -271,14 +271,14 @@ async fn family_codes_works() {
     assert_eq!(
         codes[0],
         FamilyCode {
-            account_id: "ACC1".to_string(),
+            account: "ACC1".to_string(),
             family_code: "FC1".to_string()
         }
     );
     assert_eq!(
         codes[1],
         FamilyCode {
-            account_id: "ACC2".to_string(),
+            account: "ACC2".to_string(),
             family_code: "FC2".to_string()
         }
     );
@@ -700,7 +700,7 @@ async fn user_info_works() {
 }
 
 #[tokio::test]
-async fn request_fa() {
+async fn fa_config() {
     use crate::accounts::FaDataType;
 
     let (client, message_bus) = create_test_client_with_ordered_proto_responses(vec![proto_response(
@@ -708,7 +708,7 @@ async fn request_fa() {
         receive_fa().fa_data_type(1).xml("<groups/>").encode_proto(),
     )]);
 
-    let cfg = client.request_fa(FaDataType::Groups).await.expect("request_fa failed");
+    let cfg = client.fa_config(FaDataType::Groups).await.expect("fa_config failed");
     assert_eq!(cfg.fa_data_type, FaDataType::Groups);
     assert_eq!(cfg.xml, "<groups/>");
     assert_eq!(request_message_count(&message_bus), 1);
@@ -716,11 +716,11 @@ async fn request_fa() {
 }
 
 #[tokio::test]
-async fn request_fa_skips_another_datasets_frame() {
+async fn fa_config_skips_another_datasets_frame() {
     use crate::accounts::FaDataType;
 
-    // A concurrent request_fa(AccountAliases) was answered first; every
-    // live request_fa receives that frame too.
+    // A concurrent fa_config(AccountAliases) was answered first; every
+    // live fa_config receives that frame too.
     let (client, message_bus) = create_test_client_with_ordered_proto_responses(vec![
         proto_response(
             IncomingMessages::ReceiveFA,
@@ -735,7 +735,7 @@ async fn request_fa_skips_another_datasets_frame() {
         ),
     ]);
 
-    let cfg = client.request_fa(FaDataType::Groups).await.expect("request_fa failed");
+    let cfg = client.fa_config(FaDataType::Groups).await.expect("fa_config failed");
     assert_eq!(cfg.fa_data_type, FaDataType::Groups);
     assert_eq!(cfg.xml, "<groups/>");
     assert_eq!(request_message_count(&message_bus), 1);

@@ -20,7 +20,7 @@ async fn by_contract(
     contract_id: i32,
     start_date: Option<time::Date>,
     end_date: Option<time::Date>,
-    limit: Option<i32>,
+    limit: Option<u16>,
     auto_fill: Option<AutoFill>,
 ) -> Result<WshEventData, Error> {
     let mut builder = client.wsh_event_data_by_contract(contract_id);
@@ -39,7 +39,7 @@ async fn by_contract(
     builder.fetch().await
 }
 
-async fn by_filter(client: &Client, filter: &str, limit: Option<i32>, auto_fill: Option<AutoFill>) -> Result<Subscription<WshEventData>, Error> {
+async fn by_filter(client: &Client, filter: &str, limit: Option<u16>, auto_fill: Option<AutoFill>) -> Result<Subscription<WshEventData>, Error> {
     let mut builder = client.wsh_event_data_by_filter(filter);
     if let Some(limit) = limit {
         builder = builder.limit(limit);

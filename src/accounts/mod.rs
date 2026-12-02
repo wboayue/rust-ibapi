@@ -301,7 +301,7 @@ pub enum PositionUpdate {
     /// Update for a position in the account
     Position(Position),
     /// Indicates all positions have been transmitted
-    PositionEnd,
+    End,
 }
 
 /// Messages emitted while streaming model-code scoped position updates.
@@ -312,7 +312,7 @@ pub enum PositionUpdateMulti {
     /// Position update scoped to a specific account/model code pair.
     Position(PositionMulti),
     /// Indicates all positions have been transmitted.
-    PositionEnd,
+    End,
 }
 
 /// Position scoped to a specific account and model code.
@@ -336,7 +336,7 @@ pub struct PositionMulti {
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FamilyCode {
     /// Account ID for the account family
-    pub account_id: String,
+    pub account: String,
     /// Account family code
     pub family_code: String,
 }
@@ -545,7 +545,7 @@ impl FaDataType {
 
 impl_wire_enum!(FaDataType, integer { Groups, AccountAliases });
 
-/// Financial Advisor configuration data returned by `Client::request_fa`.
+/// Financial Advisor configuration data returned by `Client::fa_config`.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FaConfig {

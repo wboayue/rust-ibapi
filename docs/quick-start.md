@@ -214,14 +214,14 @@ let order_id = client.order(&contract)
 
 ```rust
 // Stream position updates. Each item is `PositionUpdate::Position(_)` until
-// IBKR sends `PositionUpdate::PositionEnd`. `iter_data()` strips notices.
+// IBKR sends `PositionUpdate::End`. `iter_data()` strips notices.
 let positions = client.positions()?;
 for update in positions.iter_data() {
     match update? {
         PositionUpdate::Position(p) => {
             println!("{}: {} shares", p.contract.symbol, p.position);
         }
-        PositionUpdate::PositionEnd => break,
+        PositionUpdate::End => break,
     }
 }
 

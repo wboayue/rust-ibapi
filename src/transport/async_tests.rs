@@ -862,7 +862,7 @@ async fn shared_subscription_cancel_waits_for_last_subscriber() {
         bus.read_and_route_message().await.unwrap();
     }
     let item = next_item(&mut second).await.expect("survivor received nothing").unwrap();
-    assert!(matches!(item, SubscriptionItem::Data(PositionUpdate::PositionEnd)), "got: {item:?}");
+    assert!(matches!(item, SubscriptionItem::Data(PositionUpdate::End)), "got: {item:?}");
 
     drop(second);
     assert_eq!(wait_for_frames(&stream, &cancel, 1).await, 1, "last drop must write exactly one cancel");
@@ -4659,7 +4659,7 @@ async fn positions_unavailable_ends_only_pending_positions() {
     bus.read_and_route_message().await.unwrap();
     assert!(matches!(
         next_item(&mut live).await,
-        Some(Ok(SubscriptionItem::Data(PositionUpdate::PositionEnd)))
+        Some(Ok(SubscriptionItem::Data(PositionUpdate::End)))
     ));
 
     let mut pending = positions_subscription(&bus).await;
@@ -4682,7 +4682,7 @@ async fn positions_unavailable_ends_only_pending_positions() {
     stream.push_inbound(position_end_frame());
     bus.read_and_route_message().await.unwrap();
     assert!(
-        matches!(next_item(&mut live).await, Some(Ok(SubscriptionItem::Data(PositionUpdate::PositionEnd)))),
+        matches!(next_item(&mut live).await, Some(Ok(SubscriptionItem::Data(PositionUpdate::End)))),
         "live subscription did not stay open"
     );
 

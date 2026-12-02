@@ -27,7 +27,7 @@ pub struct WshEventDataBuilder<'a, C> {
     contract_id: i32,
     start_date: Option<Date>,
     end_date: Option<Date>,
-    limit: Option<i32>,
+    limit: Option<u16>,
     auto_fill: Option<AutoFill>,
 }
 
@@ -56,7 +56,7 @@ impl<'a, C> WshEventDataBuilder<'a, C> {
     }
 
     /// Cap the number of events returned. TWS allows at most 100.
-    pub fn limit(mut self, limit: i32) -> Self {
+    pub fn limit(mut self, limit: u16) -> Self {
         self.limit = Some(limit);
         self
     }
@@ -73,7 +73,7 @@ impl<'a, C> WshEventDataBuilder<'a, C> {
 pub struct WshEventFilterBuilder<'a, C> {
     client: &'a C,
     filter: &'a str,
-    limit: Option<i32>,
+    limit: Option<u16>,
     auto_fill: Option<AutoFill>,
 }
 
@@ -88,7 +88,7 @@ impl<'a, C> WshEventFilterBuilder<'a, C> {
     }
 
     /// Cap the number of events returned. TWS allows at most 100.
-    pub fn limit(mut self, limit: i32) -> Self {
+    pub fn limit(mut self, limit: u16) -> Self {
         self.limit = Some(limit);
         self
     }

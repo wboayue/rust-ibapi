@@ -162,7 +162,7 @@ pub(crate) fn decode_family_codes_proto(p: crate::proto::FamilyCodes) -> Result<
     Ok(p.family_codes
         .into_iter()
         .map(|c| FamilyCode {
-            account_id: c.account_id.unwrap_or_default(),
+            account: c.account_id.unwrap_or_default(),
             family_code: c.family_code.unwrap_or_default(),
         })
         .collect())
@@ -178,9 +178,9 @@ pub(crate) fn decode_user_info_proto(p: crate::proto::UserInfo) -> Result<UserIn
     })
 }
 
-/// The `ReceiveFA` processor for `request_fa(fa_data_type)`. TWS answers on
+/// The `ReceiveFA` processor for `fa_config(fa_data_type)`. TWS answers on
 /// the shared channel with no request id, so a frame of another dataset is a
-/// concurrent `request_fa`'s answer: `Ok(None)`, and the caller reads on.
+/// concurrent `fa_config`'s answer: `Ok(None)`, and the caller reads on.
 pub(crate) fn receive_fa_for(fa_data_type: FaDataType) -> impl Fn(&crate::messages::ResponseMessage) -> Result<Option<FaConfig>, Error> {
     let decode = crate::common::request_helpers::expect_proto(decode_receive_fa_proto);
     move |message| {

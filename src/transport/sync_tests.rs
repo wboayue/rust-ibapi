@@ -1153,7 +1153,7 @@ fn shared_subscription_cancel_waits_for_last_subscriber() -> Result<(), Error> {
         bus.dispatch()?;
     }
     let item = second.next_timeout(TICK).expect("survivor received nothing")?;
-    assert!(matches!(item, SubscriptionItem::Data(PositionUpdate::PositionEnd)), "got: {item:?}");
+    assert!(matches!(item, SubscriptionItem::Data(PositionUpdate::End)), "got: {item:?}");
 
     drop(second);
     assert_eq!(cancels_written(), 1, "last drop must write exactly one cancel");
@@ -5604,10 +5604,7 @@ fn positions_unavailable_ends_only_pending_positions() -> Result<(), Error> {
     let live = positions_subscription(&bus)?;
     stream.push_inbound(position_end_frame());
     bus.dispatch()?;
-    assert!(matches!(
-        live.next_timeout(TICK),
-        Some(Ok(SubscriptionItem::Data(PositionUpdate::PositionEnd)))
-    ));
+    assert!(matches!(live.next_timeout(TICK), Some(Ok(SubscriptionItem::Data(PositionUpdate::End)))));
 
     let pending = positions_subscription(&bus)?;
     let one_shot = bus.send_shared_request(OutgoingMessages::RequestIds, &[])?;
@@ -5629,7 +5626,7 @@ fn positions_unavailable_ends_only_pending_positions() -> Result<(), Error> {
     stream.push_inbound(position_end_frame());
     bus.dispatch()?;
     assert!(
-        matches!(live.next_timeout(TICK), Some(Ok(SubscriptionItem::Data(PositionUpdate::PositionEnd)))),
+        matches!(live.next_timeout(TICK), Some(Ok(SubscriptionItem::Data(PositionUpdate::End)))),
         "live subscription did not stay open"
     );
 

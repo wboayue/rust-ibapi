@@ -31,7 +31,7 @@ fn main() {
     };
 
     println!("\nSubscribing to group events for group {group_id}...");
-    let subscription = client.subscribe_to_group_events(group_id).expect("subscription failed");
+    let subscription = client.display_group_events(group_id).expect("subscription failed");
 
     println!("Listening for events. Change the contract in TWS group {group_id} to see updates.");
 

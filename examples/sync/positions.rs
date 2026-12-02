@@ -30,7 +30,7 @@ fn main() {
                     position.position, position.contract.symbol, position.contract.contract_id, position.average_cost
                 )
             }
-            PositionUpdate::PositionEnd => {
+            PositionUpdate::End => {
                 println!("PositionEnd");
                 // all positions received. could continue listening for new additions or cancel.
                 positions.cancel();

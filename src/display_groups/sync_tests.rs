@@ -19,7 +19,7 @@ fn display_group_update_response(contract_info: &str) -> crate::messages::Respon
 fn stubbed_subscription(responses: Vec<crate::messages::ResponseMessage>) -> (Arc<MessageBusStub>, DisplayGroupSubscription) {
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(responses));
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
-    let subscription = client.subscribe_to_group_events(1).expect("failed to subscribe");
+    let subscription = client.display_group_events(1).expect("failed to subscribe");
     (message_bus, subscription)
 }
 

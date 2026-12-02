@@ -195,8 +195,8 @@ async fn end_markers_after_initial_dump() {
         events("account_summary", summary, |v| matches!(v, AccountSummaryResult::End)),
         events("account_updates", updates, |v| matches!(v, AccountUpdate::End)),
         events("account_updates_multi", updates_multi, |v| matches!(v, AccountUpdateMulti::End)),
-        events("positions", positions, |v| matches!(v, PositionUpdate::PositionEnd)),
-        events("positions_multi", positions_multi, |v| matches!(v, PositionUpdateMulti::PositionEnd)),
+        events("positions", positions, |v| matches!(v, PositionUpdate::End)),
+        events("positions_multi", positions_multi, |v| matches!(v, PositionUpdateMulti::End)),
     ]);
 
     let start = Instant::now();

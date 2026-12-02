@@ -207,13 +207,13 @@ fn set_server_log_level_succeeds() {
 /// an error code 321 "Server error when validating an API client request".
 #[test]
 #[ignore]
-fn request_fa_groups() {
+fn fa_config_groups() {
     use ibapi::accounts::FaDataType;
 
     let client_id = ClientId::get();
     let client = connect(&client_id);
 
-    let cfg = client.request_fa(FaDataType::Groups).expect("request_fa failed");
+    let cfg = client.fa_config(FaDataType::Groups).expect("fa_config failed");
     assert_eq!(cfg.fa_data_type, FaDataType::Groups);
 }
 
@@ -227,7 +227,7 @@ fn replace_fa_round_trip() {
     let client_id = ClientId::get();
     let client = connect(&client_id);
 
-    let original = client.request_fa(FaDataType::Groups).expect("request_fa failed");
+    let original = client.fa_config(FaDataType::Groups).expect("fa_config failed");
 
     let result = client.replace_fa(FaDataType::Groups, &original.xml).expect("replace_fa failed");
     assert!(!result.text.is_empty());

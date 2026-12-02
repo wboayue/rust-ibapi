@@ -18,13 +18,6 @@ pub struct DisplayGroupUpdate {
     pub contract_info: String,
 }
 
-impl DisplayGroupUpdate {
-    /// Creates a new DisplayGroupUpdate
-    pub fn new(contract_info: String) -> Self {
-        Self { contract_info }
-    }
-}
-
 impl StreamDecoder<DisplayGroupUpdate> for DisplayGroupUpdate {
     const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages] = &[IncomingMessages::DisplayGroupUpdated];
 

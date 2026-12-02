@@ -93,7 +93,7 @@ impl Client {
     /// for position_response in subscription.iter_data() {
     ///     match position_response? {
     ///         PositionUpdate::Position(position) => println!("{position:?}"),
-    ///         PositionUpdate::PositionEnd => println!("initial set of positions received"),
+    ///         PositionUpdate::End => println!("initial set of positions received"),
     ///     }
     /// }
     /// # Ok::<(), ibapi::Error>(())
@@ -463,10 +463,10 @@ impl Client {
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     ///
-    /// let cfg = client.request_fa(FaDataType::Groups).expect("request failed");
+    /// let cfg = client.fa_config(FaDataType::Groups).expect("request failed");
     /// println!("{}", cfg.xml);
     /// ```
-    pub fn request_fa(&self, fa_data_type: FaDataType) -> Result<FaConfig, Error> {
+    pub fn fa_config(&self, fa_data_type: FaDataType) -> Result<FaConfig, Error> {
         request_helpers::blocking::one_shot_shared_matching(
             self,
             OutgoingMessages::RequestFA,

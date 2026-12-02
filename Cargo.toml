@@ -158,8 +158,8 @@ path = "examples/async/user_info.rs"
 required-features = ["async"]
 
 [[example]]
-name = "async_request_fa"
-path = "examples/async/request_fa.rs"
+name = "async_fa_config"
+path = "examples/async/fa_config.rs"
 required-features = ["async"]
 
 [[example]]
@@ -735,8 +735,8 @@ path = "examples/sync/user_info.rs"
 required-features = ["sync"]
 
 [[example]]
-name = "request_fa"
-path = "examples/sync/request_fa.rs"
+name = "fa_config"
+path = "examples/sync/fa_config.rs"
 required-features = ["sync"]
 
 [[example]]
