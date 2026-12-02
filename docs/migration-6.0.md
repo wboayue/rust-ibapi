@@ -2136,14 +2136,12 @@ The two sets are public as `ORDER_REJECTION_CODES` and `ORDER_CHANGE_REJECTION_C
 order code outside the band, 404 (held for a locate), moves to `Warning`; see §69.
 
 `NoticeCategory` is `#[non_exhaustive]`, so a `match` compiles unchanged, but a
-`NoticeCategory::Error` arm no longer sees these codes. `is_error()` is still
-true for all of them. They end the newest `place_order` subscription on the order id; earlier
-ones yield them as `SubscriptionItem::Notice` (§70). A `cancel_order` subscription ends only on
-10147, 10148 and 161 and yields the others as notices (§68). 10242 reaches neither. TWS sends it
-with request id 0, so it is reported against order id 0, not the modified order:
-`order_update_stream` sees it tagged as order 0, the modified order's `place_order` subscription
-gets no reply, and only a subscription for an order 0 the caller placed
-would receive it. A wildcard arm is where the seven `OrderChangeRejection` codes now land.
+`NoticeCategory::Error` arm no longer sees these codes. `is_error()` is still true for all of
+them; which subscription ends on them is in §68 and §70. TWS sends 10242 with request id 0, so it
+is reported against order id 0, not the modified order: `order_update_stream` sees it tagged as
+order 0, the modified order's `place_order` subscription gets no reply, and only a subscription
+for an order 0 the caller placed would receive it. A wildcard arm is where the seven
+`OrderChangeRejection` codes now land.
 
 Check code that drops an order on `is_order_rejection()`. On a modify of a working order, TWS also
 answers with an `OrderRejection` code (201, 321), and the order goes on working with its earlier
@@ -3280,8 +3278,8 @@ A security type code the crate doesn't model is `SecurityType::Other`, as for
 ### 109. `wait_for_fill` returns a failed order lookup
 
 When `wait_for_fill` (sync and async) has no status for the order, it reads `open_orders` and
-`completed_orders` to learn whether TWS knows it. 5.x ignored any error from those reads and went
-on waiting for the order's status stream. 6.0 returns the error, unless it is `Error::Timeout`,
+`completed_orders` to learn whether TWS knows it. 5.x ignored any error while reading those replies
+and went on waiting for the order's status stream. 6.0 returns the error, unless it is `Error::Timeout`,
 `Error::UnexpectedEndOfStream` or a TWS notice (`Error::Notice`): those still leave the wait to
 its status stream and its timeout. A dropped connection during the lookup now ends the wait with
 `Err(Error::ConnectionReset)` or another connection-lost error, and so does a reply that fails to

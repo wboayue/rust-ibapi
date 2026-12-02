@@ -14,9 +14,9 @@ error: You must enable at least one of the 'sync' or 'async' features to use thi
 **Solution:**
 Default features are off and neither client is enabled. In a dependency, add one back in `Cargo.toml`:
 ```toml
-ibapi = { version = "6.0", default-features = false, features = ["async"] }
+ibapi = { version = "5.8", default-features = false, features = ["async"] }
 # OR
-ibapi = { version = "6.0", default-features = false, features = ["sync"] }
+ibapi = { version = "5.8", default-features = false, features = ["sync"] }
 ```
 When building this repository with `--no-default-features`, add `--features sync` or `--features async` to the command.
 
@@ -93,16 +93,16 @@ Weekend maintenance, all regions: Friday 23:00 ET – Saturday 03:00 ET.
 
 ### Connection Timeout
 
-**Error:**
+**Error** (`Error::Io`, kind `TimedOut`):
 ```
-Error: Connection timeout
+no startup reply from TWS within 30s
 ```
 
 **Solutions:**
 1. Check firewall settings
 2. Verify IB Gateway/TWS is accepting connections
 3. Ensure correct IP address (usually 127.0.0.1 for local)
-4. Connect waits 30 seconds for each startup reply from TWS; the limit is fixed, so a gateway that stays silent longer needs the checks above, not a longer wait
+4. Check for a [maintenance window](#gateway-maintenance-windows). The 30-second wait for each startup reply is fixed; no setting lengthens it
 
 ## Time Zones
 

@@ -261,7 +261,9 @@ impl_wire_enum!(WhatToShow as "RealtimeWhatToShow", caller_input {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub enum MarketDepths {
-    /// Depth update for a single exchange's book (TWS `updateMktDepth`).
+    /// Depth update with no market maker or exchange per row (TWS `updateMktDepth`). Live
+    /// probes of EUR.USD and ES depth received only this form; rows that name the market maker,
+    /// or the exchange for SMART depth, arrive as [`MarketDepthL2`](Self::MarketDepthL2).
     MarketDepth(MarketDepth),
     /// Level-2 (per exchange/MPID) depth update.
     MarketDepthL2(MarketDepthL2),
@@ -440,7 +442,7 @@ pub enum TickTypes {
     OptionComputation(OptionComputation),
     /// Snapshot request completed for this ticker.
     SnapshotEnd,
-    /// The market data request's parameters: minimum tick, BBO exchange and snapshot permissions.
+    /// The market data request's parameters (`tickReqParams`).
     RequestParameters(TickRequestParameters),
     /// Combined price and size tick.
     PriceSize(TickPriceSize),
