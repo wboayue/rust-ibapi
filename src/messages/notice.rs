@@ -442,7 +442,8 @@ pub enum NoticeCategory {
     /// terms and status (live: 201 for an off-tick price and for
     /// margin, 321 for a zero size; `docs/wire-facts/orders.md#refused-modifies-leave-the-order-working`).
     /// TWS does not say which request on the order id it answers. The newest subscription
-    /// on the id ends with it as an error; earlier ones receive it as a notice and keep
+    /// on the id ends with it as an error, unless it is a `cancel_order` subscription;
+    /// earlier ones, and a newer `cancel_order` one, receive it as a notice and keep
     /// going (see `Client::place_order`). Check for a status already seen for the order
     /// before treating it as gone.
     OrderRejection,

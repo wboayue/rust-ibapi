@@ -2246,7 +2246,9 @@ assert!(matches!(client.submit_order(0, &contract, &order), Err(Error::Validatio
 The `cancel_order` and `cancel_order_with` subscriptions (sync and async) used to stay open until
 dropped, so a loop over one had to break on its own. It now ends at the cancel's outcome: after
 the 202 notice that follows a `Cancelled` status, or after a `Filled`, `ApiCancelled` or `Inactive`
-status. 10147, 10148 and 161 still end it as an error.
+status. 10147, 10148 and 161 still end it as an error. Any other TWS error on the order ID, such
+as a refusal of a modify sent just before the cancel, arrives as a `SubscriptionItem::Notice`,
+and the subscription reads on to the cancel's outcome.
 
 A loop that broke only on notices never ended when a fill overtook the cancel: TWS then sends
 `Filled` and, in 3 of 4 paper Gateway trials, no notice (live 2026-11-30). A loop that breaks on
@@ -2312,11 +2314,13 @@ subscription on the ID now stays live and receives each of the order's frames on
 - **After a modify**: the earlier `place_order` subscription keeps yielding the order's events
   beside the new one. Drop the subscription you no longer read.
 - **A refused modify or cancel**: TWS sends its error (105, 104, 10148, ...) on the order ID
-  without identifying the request. The newest subscription on the ID ends with it as an `Err`;
+  without identifying the request. The newest subscription on the ID ends with it as an `Err`,
+  unless it is a `cancel_order` subscription, which ends only on 10147, 10148 and 161;
   every earlier one yields it as `SubscriptionItem::Notice` and keeps going, also after the newer
   subscription is dropped (`let _ = client.cancel_order(id)?;`). Code that read the refusal from
   the `place_order` subscription as an `Err` reads it as a notice there, or from the modify's or
-  cancel's own subscription.
+  cancel's own subscription. A modify followed by a cancel sees its refusal only as a notice: the
+  cancel's subscription is the newest and takes it as one.
 - **Commission reports** reach every subscription that received the matching execution, an
   open `executions()` request included; before, only the subscription that received it last.
 - **A modify sent with `submit_order`** opens no subscription. If the `place_order` subscription

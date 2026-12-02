@@ -329,7 +329,10 @@ pub(crate) fn is_undeclared(ids: &[IncomingMessages], message: &ResponseMessage)
 /// Shared by both drivers for the same reason as [`is_undeclared`].
 pub(crate) fn continuing_error_as_notice<T: StreamDecoder<T>>(item: RoutedItem, context: &DecoderContext) -> RoutedItem {
     match item {
-        RoutedItem::Error(Error::Notice(notice)) if T::error_continues_request(&notice, context) => RoutedItem::Notice(notice),
+        RoutedItem::Error(Error::Notice(notice)) if T::error_continues_request(&notice, context) => {
+            log::debug!("error {} does not end this request; delivered as a notice", notice.code);
+            RoutedItem::Notice(notice)
+        }
         item => item,
     }
 }

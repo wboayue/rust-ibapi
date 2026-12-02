@@ -819,56 +819,51 @@ pub mod cancel_outcomes {
     }
 
     /// A sequence and what the subscription does with it: it yields the first
-    /// `yielded` frames, the last of them `last`, then ends (`ends`) or stays open.
+    /// `yielded` frames, then ends (`ends`) or stays open.
     pub struct CancelOutcomeCase {
         pub label: &'static str,
         pub frames: Vec<CancelFrame>,
         pub yielded: usize,
-        pub last: CancelFrame,
         pub ends: bool,
     }
 
     pub fn cancel_outcome_cases() -> Vec<CancelOutcomeCase> {
         use CancelFrame::{Notice, Status};
         use OrderStatusKind::*;
-        let case = |label, frames, yielded, last, ends| CancelOutcomeCase {
+        let case = |label, frames, yielded, ends| CancelOutcomeCase {
             label,
             frames,
             yielded,
-            last,
             ends,
         };
         vec![
-            case(
-                "cancelled, then 202",
-                vec![Status(Cancelled), Notice(ORDER_CANCELLED_CODE)],
-                2,
-                Notice(ORDER_CANCELLED_CODE),
-                true,
-            ),
+            case("cancelled, then 202", vec![Status(Cancelled), Notice(ORDER_CANCELLED_CODE)], 2, true),
             case(
                 "fill overtakes, no notice",
                 vec![Status(PendingCancel), Status(Filled), Status(Filled)],
                 2,
-                Status(Filled),
                 true,
             ),
             case(
                 "fill overtakes, then 10148",
                 vec![Status(PreSubmitted), Status(Filled), Notice(CANCEL_REFUSED_STATE_CODE)],
                 2,
-                Status(Filled),
                 true,
             ),
-            case("never acknowledged", vec![Status(ApiCancelled)], 1, Status(ApiCancelled), true),
+            case("never acknowledged", vec![Status(ApiCancelled)], 1, true),
             case(
                 "rejected while cancelling",
                 vec![Status(PendingCancel), Status(Inactive), Notice(201)],
                 2,
-                Status(Inactive),
                 true,
             ),
-            case("pending cancel stays open", vec![Status(PendingCancel)], 1, Status(PendingCancel), false),
+            case(
+                "refused modify, then cancelled",
+                vec![Notice(388), Status(Cancelled), Notice(ORDER_CANCELLED_CODE)],
+                3,
+                true,
+            ),
+            case("pending cancel stays open", vec![Status(PendingCancel)], 1, false),
         ]
     }
 

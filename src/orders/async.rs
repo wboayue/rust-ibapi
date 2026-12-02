@@ -377,8 +377,9 @@ impl Client {
     /// with 201, 321, 329 or 434; the table is in
     /// `docs/wire-facts/orders.md#refused-modifies-leave-the-order-working`. TWS sends the refusal
     /// on the order ID without saying which request it answers: the newest subscription on the ID
-    /// ends with it as an error, and the earlier ones, this one included once a modify or cancel
-    /// was sent, receive it as a [`Notice`](crate::Notice) and keep going, also after the newer
+    /// ends with it as an error, unless it is a [`cancel_order`](Self::cancel_order) subscription,
+    /// which ends only on a cancel's own refusals. The earlier ones, this one included once a
+    /// modify or cancel was sent, receive it as a [`Notice`](crate::Notice) and keep going, also after the newer
     /// subscription is dropped. Some refusals (355, 10242) arrive under order ID 0 and reach only
     /// [`order_update_stream`](Self::order_update_stream). A modify sent with
     /// [`submit_order`](Self::submit_order) opens no subscription: if this is the order's only
@@ -488,7 +489,13 @@ impl Client {
     /// - on 10147 or 10148 (refusals) or 161 (inconclusive), as an
     ///   [`Error::Notice`].
     ///
-    /// A cancel TWS leaves in `PendingCancel` with no answer keeps it open.
+    /// Any other TWS error on the order ID is taken to answer another request
+    /// on it, such as a modify refused (201, 388) just before this cancel was
+    /// sent: it arrives as a [`SubscriptionItem::Notice`] and the subscription
+    /// reads on to the cancel's outcome.
+    ///
+    /// A cancel TWS leaves in `PendingCancel` with no answer keeps it open, as
+    /// would an error that answers this cancel but is none of those three.
     ///
     /// The order's [`place_order`](Self::place_order) subscription, if one is
     /// open, keeps receiving the order's events: its statuses, the 202 notice,

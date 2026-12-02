@@ -4744,7 +4744,7 @@ async fn cancel_order_subscription_ends_at_the_outcome() {
         }
         for i in 0..case.yielded {
             match next_item(&mut sub).await {
-                Some(Ok(item)) if i + 1 < case.yielded || is_frame(&item, &case.last) => {}
+                Some(Ok(item)) if is_frame(&item, &case.frames[i]) => {}
                 other => panic!("{label}: item {i}: got {other:?}"),
             }
         }
@@ -4756,5 +4756,42 @@ async fn cancel_order_subscription_ends_at_the_outcome() {
                 "{label}: expected the stream to stay open"
             );
         }
+    }
+}
+
+/// A modify refused (388) after the cancel that follows it was written: the
+/// cancel's route is the newest, so it takes the error, but the error answers
+/// the modify. The `cancel_order` subscription yields it as a notice and reads
+/// on to its outcome; the earlier subscriptions get the same frames (#1422).
+#[tokio::test]
+async fn cancel_order_reads_past_an_earlier_modify_refusal() {
+    use crate::messages::ORDER_CANCELLED_CODE;
+    use crate::orders::CancelOrder;
+
+    let (stream, bus) = make_bus();
+    let order_id = OrderId::from(7);
+    let mut place = bus.send_order_request(order_id, vec![]).await.unwrap();
+    let mut modify = bus.send_order_request(order_id, vec![]).await.unwrap();
+    let internal = bus.send_order_request(order_id, vec![]).await.unwrap();
+    let mut cancel: Subscription<CancelOrder> =
+        Subscription::new_from_internal(internal, bus.clone(), None, Some(order_id.value()), DecoderContext::default());
+
+    stream.push_inbound(error_frame(7, 388, "Order size 50 is smaller than the minimum required size of 100."));
+    stream.push_inbound(order_status_frame(CLIENT_ID, 7, OrderStatusKind::Cancelled));
+    stream.push_inbound(error_frame(7, ORDER_CANCELLED_CODE, "Order Canceled - reason:"));
+    for _ in 0..3 {
+        bus.read_and_route_message().await.unwrap();
+    }
+
+    assert!(matches!(next_item(&mut cancel).await, Some(Ok(SubscriptionItem::Notice(n))) if n.code == 388));
+    assert!(matches!(
+        next_item(&mut cancel).await,
+        Some(Ok(SubscriptionItem::Data(CancelOrder::OrderStatus(s)))) if s.status == OrderStatusKind::Cancelled
+    ));
+    assert!(matches!(next_item(&mut cancel).await, Some(Ok(SubscriptionItem::Notice(n))) if n.code == ORDER_CANCELLED_CODE));
+    assert!(next_item(&mut cancel).await.is_none(), "the 202 ends the cancel");
+
+    for (label, sub) in [("place", &mut place), ("modify", &mut modify)] {
+        assert_eq!(routed_labels(sub), ["notice 388", "OrderStatus", "notice 202"], "{label}");
     }
 }

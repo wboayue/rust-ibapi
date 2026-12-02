@@ -1,4 +1,4 @@
-use crate::messages::{IncomingMessages, Notice, ResponseMessage, ORDER_CANCELLED_CODE};
+use crate::messages::{CancelReply, IncomingMessages, Notice, ResponseMessage, ORDER_CANCELLED_CODE};
 use crate::orders::common::decoders;
 use crate::orders::{CancelOrder, CompletedOrder, Executions, OrderStatus, OrderStatusKind, OrderUpdate, Orders, PlaceOrder};
 use crate::subscriptions::{DecoderContext, StreamDecoder};
@@ -86,6 +86,21 @@ impl StreamDecoder<CancelOrder> for CancelOrder {
     fn notice_ends_request(notice: &Notice) -> bool {
         notice.code == ORDER_CANCELLED_CODE
     }
+
+    /// Only a cancel's own refusals end it: the replies [`Notice::cancel_reply`]
+    /// reads as `NotFound` (10147), `InState` (10148) or `Inconclusive` (161),
+    /// the errors a cancel has drawn live (`docs/wire-facts/orders.md#cancel-refusals`).
+    /// Any other error on the order id is taken to answer another request on
+    /// it, such as a modify refused with 201 or 388 just before the cancel was
+    /// sent, while the cancel goes on to `Cancelled` and 202; it arrives as a
+    /// notice. 10363, a non-ASCII `ext_operator`, also refuses a cancel, but
+    /// the client rejects that value before sending.
+    fn error_continues_request(notice: &Notice, _context: &DecoderContext) -> bool {
+        !matches!(
+            notice.cancel_reply(),
+            Some(CancelReply::NotFound | CancelReply::InState { .. } | CancelReply::Inconclusive)
+        )
+    }
 }
 
 impl StreamDecoder<Orders> for Orders {
@@ -132,3 +147,7 @@ impl StreamDecoder<Executions> for Executions {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "stream_decoders_tests.rs"]
+mod tests;

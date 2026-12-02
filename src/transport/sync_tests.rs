@@ -5680,12 +5680,51 @@ fn cancel_order_subscription_ends_at_the_outcome() -> Result<(), Error> {
         }
         for i in 0..case.yielded {
             match sub.next_timeout(TICK) {
-                Some(Ok(item)) if i + 1 < case.yielded || is_frame(&item, &case.last) => {}
+                Some(Ok(item)) if is_frame(&item, &case.frames[i]) => {}
                 other => panic!("{label}: item {i}: got {other:?}"),
             }
         }
         assert!(sub.next_timeout(TICK).is_none(), "{label}: expected no further item");
         assert_eq!(sub.is_terminated(), case.ends, "{label}: ended");
+    }
+    Ok(())
+}
+
+/// A modify refused (388) after the cancel that follows it was written: the
+/// cancel's route is the newest, so it takes the error, but the error answers
+/// the modify. The `cancel_order` subscription yields it as a notice and reads
+/// on to its outcome; the earlier subscriptions get the same frames (#1422).
+#[test]
+fn cancel_order_reads_past_an_earlier_modify_refusal() -> Result<(), Error> {
+    use crate::messages::ORDER_CANCELLED_CODE;
+    use crate::orders::CancelOrder;
+    use crate::subscriptions::SubscriptionItem;
+
+    let (stream, bus) = make_bus();
+    let order_id = OrderId::from(7);
+    let place = bus.send_order_request(order_id, &[])?;
+    let modify = bus.send_order_request(order_id, &[])?;
+    let internal = bus.send_order_request(order_id, &[])?;
+    let cancel: crate::subscriptions::sync::Subscription<CancelOrder> = wrap_subscription(bus.clone(), internal);
+
+    stream.push_inbound(error_frame(7, 388, "Order size 50 is smaller than the minimum required size of 100."));
+    stream.push_inbound(order_status_frame(CLIENT_ID, 7, OrderStatusKind::Cancelled));
+    stream.push_inbound(error_frame(7, ORDER_CANCELLED_CODE, "Order Canceled - reason:"));
+    for _ in 0..3 {
+        bus.dispatch()?;
+    }
+
+    assert!(matches!(cancel.next_timeout(TICK), Some(Ok(SubscriptionItem::Notice(n))) if n.code == 388));
+    assert!(matches!(
+        cancel.next_timeout(TICK),
+        Some(Ok(SubscriptionItem::Data(CancelOrder::OrderStatus(s)))) if s.status == OrderStatusKind::Cancelled
+    ));
+    assert!(matches!(cancel.next_timeout(TICK), Some(Ok(SubscriptionItem::Notice(n))) if n.code == ORDER_CANCELLED_CODE));
+    assert!(cancel.next_timeout(TICK).is_none());
+    assert!(cancel.is_terminated(), "the 202 ends the cancel");
+
+    for (label, sub) in [("place", &place), ("modify", &modify)] {
+        assert_eq!(routed_labels(sub), ["notice 388", "OrderStatus", "notice 202"], "{label}");
     }
     Ok(())
 }
