@@ -226,13 +226,13 @@ async fn set_server_log_level_succeeds() {
 /// an error code 321 "Server error when validating an API client request".
 #[tokio::test]
 #[ignore]
-async fn request_fa_groups() {
+async fn fa_config_groups() {
     use ibapi::accounts::FaDataType;
 
     let client_id = ClientId::get();
     let client = connect(&client_id).await;
 
-    let cfg = client.request_fa(FaDataType::Groups).await.expect("request_fa failed");
+    let cfg = client.fa_config(FaDataType::Groups).await.expect("fa_config failed");
     assert_eq!(cfg.fa_data_type, FaDataType::Groups);
 }
 
@@ -246,7 +246,7 @@ async fn replace_fa_round_trip() {
     let client_id = ClientId::get();
     let client = connect(&client_id).await;
 
-    let original = client.request_fa(FaDataType::Groups).await.expect("request_fa failed");
+    let original = client.fa_config(FaDataType::Groups).await.expect("fa_config failed");
 
     let result = client.replace_fa(FaDataType::Groups, &original.xml).await.expect("replace_fa failed");
     assert!(!result.text.is_empty());

@@ -64,7 +64,7 @@ reads more than once (historical-data bars, then its window) takes the deadline 
 
 **Concurrent callers.** Every live subscription of a type receives every frame of that type, so a
 shared one-shot whose frames can belong to another caller uses `one_shot_shared_matching`: its
-processor answers `Ok(None)` for a foreign frame and reads on. `request_fa` (one `ReceiveFA` type
+processor answers `Ok(None)` for a foreign frame and reads on. `fa_config` (one `ReceiveFA` type
 for every dataset) and `market_rule` (one `MarketRule` type for every rule id) use it.
 
 Don't use `expect_proto` inside `impl StreamDecoder::decode`; see

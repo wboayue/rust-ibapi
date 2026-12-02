@@ -397,7 +397,7 @@ let positions = client.positions()?;
 for update in positions.iter_data() {
     match update? {
         PositionUpdate::Position(p) => println!("Position: {p:?}"),
-        PositionUpdate::PositionEnd => break,
+        PositionUpdate::End => break,
     }
 }
 ```
@@ -413,7 +413,7 @@ let mut positions = positions.filter_data();   // strips notice items
 while let Some(update) = positions.next().await {
     match update? {
         PositionUpdate::Position(p) => println!("Position: {p:?}"),
-        PositionUpdate::PositionEnd => break,
+        PositionUpdate::End => break,
     }
 }
 ```

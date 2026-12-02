@@ -15,7 +15,7 @@ use super::encoders;
 
 /// A subscription to display group events with the ability to update the displayed contract.
 ///
-/// Created by [`Client::subscribe_to_group_events`](crate::Client::subscribe_to_group_events).
+/// Created by [`Client::display_group_events`](crate::Client::display_group_events).
 /// Derefs to `Subscription<DisplayGroupUpdate>` for `next()`, `cancel()`, etc.
 ///
 /// The canonical pattern-match form works through `Deref` with no extra ceremony:
@@ -65,7 +65,7 @@ impl DisplayGroupSubscription {
     /// #[tokio::main]
     /// async fn main() {
     ///     let client = Client::connect("127.0.0.1:7497", 100).await.expect("connection failed");
-    ///     let subscription = client.subscribe_to_group_events(1).await.expect("subscription failed");
+    ///     let subscription = client.display_group_events(1).await.expect("subscription failed");
     ///
     ///     subscription.update("265598@SMART").await.expect("update failed");
     /// }
@@ -93,7 +93,7 @@ impl Client {
     /// Returns the ids of the display groups visible in TWS, most used first.
     ///
     /// Display Groups are a TWS-only feature (not available in IB Gateway).
-    /// Pass an id to [`subscribe_to_group_events`](Self::subscribe_to_group_events).
+    /// Pass an id to [`display_group_events`](Self::display_group_events).
     ///
     /// # Errors
     /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
@@ -140,7 +140,7 @@ impl Client {
     /// async fn main() {
     ///     let client = Client::connect("127.0.0.1:7497", 100).await.expect("connection failed");
     ///
-    ///     let mut subscription = client.subscribe_to_group_events(1).await.expect("subscription failed");
+    ///     let mut subscription = client.display_group_events(1).await.expect("subscription failed");
     ///
     ///     // Update the displayed contract
     ///     subscription.update("265598@SMART").await.expect("update failed");
@@ -151,7 +151,7 @@ impl Client {
     ///     }
     /// }
     /// ```
-    pub async fn subscribe_to_group_events(&self, group_id: i32) -> Result<DisplayGroupSubscription, Error> {
+    pub async fn display_group_events(&self, group_id: i32) -> Result<DisplayGroupSubscription, Error> {
         let builder = self.request();
         let request_id = builder.request_id();
         let request = encoders::encode_subscribe_to_group_events(request_id, group_id)?;

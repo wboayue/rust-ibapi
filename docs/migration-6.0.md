@@ -1764,7 +1764,7 @@ the 2151 as `SubscriptionItem::Notice` and stays open. `notice_stream` still get
 for update in subscription.iter_data() {
     match update {
         Ok(PositionUpdate::Position(position)) => println!("{position:?}"),
-        Ok(PositionUpdate::PositionEnd) => break,
+        Ok(PositionUpdate::End) => break,
         Err(Error::Notice(n)) if n.code == POSITIONS_UNAVAILABLE_CODE => {
             // TWS will not answer this request. Request positions again after the 1102
             // (expected to be answered; unverified on this client after a 2151).
@@ -2916,3 +2916,60 @@ Err(Error::ParseTime(e)) => log::warn!("bad timestamp: {e}"),
 // 6.0
 Err(Error::Parse { value, reason, .. }) => log::warn!("bad value {value:?}: {reason}"),
 ```
+
+### 93. `request_fa` is `fa_config`; `subscribe_to_group_events` is `display_group_events`
+
+These were the only `request_*` / `subscribe_*` methods on `Client`; the getters around them are
+named for what they return (`display_groups`, `family_codes`, …). Both are renamed (async and
+blocking) with no deprecated alias. Arguments and return types are unchanged.
+`display_group_events` pairs with `display_groups()`.
+
+```rust,ignore
+// 5.x
+let cfg = client.request_fa(FaDataType::Groups)?;
+let group = client.subscribe_to_group_events(1)?;
+
+// 6.0
+let cfg = client.fa_config(FaDataType::Groups)?;
+let group = client.display_group_events(1)?;
+```
+
+The examples are renamed to match: `fa_config` / `async_fa_config`.
+
+### 94. `PositionUpdate::End`, `PositionUpdateMulti::End` and `FamilyCode::account`
+
+`PositionUpdate::PositionEnd` and `PositionUpdateMulti::PositionEnd` are `End`, as in
+`AccountUpdate`, `AccountUpdateMulti`, `AccountSummaryResult` and `HistoricalDataFrame`.
+`FamilyCode::account_id` is `account`, as in `Position`, `PositionMulti` and the other account
+structs.
+
+```rust,ignore
+// 5.x
+PositionUpdate::PositionEnd => break,
+println!("{}", family_code.account_id);
+
+// 6.0
+PositionUpdate::End => break,
+println!("{}", family_code.account);
+```
+
+The compiler finds every use. It doesn't catch the serialized form: `FamilyCode` derives
+`Serialize` / `Deserialize`, and its key is now `account`, so JSON written by 5.x with
+`account_id` no longer deserializes.
+
+### 95. WSH `limit` takes `u16`; `AutoFill::is_specified` and `DisplayGroupUpdate::new` are removed
+
+`WshEventDataBuilder::limit` and `WshEventFilterBuilder::limit` take `u16` instead of `i32`, as
+`HistoricalNewsBuilder::limit` does, so a negative limit no longer compiles; it was sent to TWS
+unchecked. An `i32` variable needs a conversion; a non-negative literal compiles as before.
+
+```rust,ignore
+// 5.x
+client.wsh_event_data_by_filter(filter).limit(n)        // n: i32
+// 6.0
+client.wsh_event_data_by_filter(filter).limit(u16::try_from(n)?)
+```
+
+`AutoFill::is_specified()` is removed; nothing in the crate called it. Test the three fields
+directly: `fill.competitors || fill.portfolio || fill.watchlist`. `DisplayGroupUpdate::new` is
+removed; construct it with the public field, `DisplayGroupUpdate { contract_info }`.

@@ -53,7 +53,7 @@ impl Client {
     ///     while let Some(item) = subscription.next().await {
     ///         match item {
     ///             Ok(SubscriptionItem::Data(PositionUpdate::Position(position))) => println!("{position:?}"),
-    ///             Ok(SubscriptionItem::Data(PositionUpdate::PositionEnd))        => println!("initial set of positions received"),
+    ///             Ok(SubscriptionItem::Data(PositionUpdate::End)) => println!("initial set of positions received"),
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
     ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => eprintln!("Error: {e}"),
@@ -544,11 +544,11 @@ impl Client {
     /// #[tokio::main]
     /// async fn main() {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
-    ///     let cfg = client.request_fa(FaDataType::Groups).await.expect("request failed");
+    ///     let cfg = client.fa_config(FaDataType::Groups).await.expect("request failed");
     ///     println!("{}", cfg.xml);
     /// }
     /// ```
-    pub async fn request_fa(&self, fa_data_type: FaDataType) -> Result<FaConfig, Error> {
+    pub async fn fa_config(&self, fa_data_type: FaDataType) -> Result<FaConfig, Error> {
         request_helpers::one_shot_shared_matching(
             self,
             OutgoingMessages::RequestFA,

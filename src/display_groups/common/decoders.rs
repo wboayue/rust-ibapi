@@ -11,7 +11,9 @@ pub(crate) fn decode_display_group_updated(message: &ResponseMessage) -> Result<
 }
 
 pub(crate) fn decode_display_group_updated_proto(p: crate::proto::DisplayGroupUpdated) -> Result<DisplayGroupUpdate, Error> {
-    Ok(DisplayGroupUpdate::new(p.contract_info.unwrap_or_default()))
+    Ok(DisplayGroupUpdate {
+        contract_info: p.contract_info.unwrap_or_default(),
+    })
 }
 
 /// Decodes a DisplayGroupList message into the visible group ids, most used first.

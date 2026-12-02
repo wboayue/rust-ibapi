@@ -685,7 +685,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     ///
     /// while let Some(batch) = subscription.next_batch(Duration::from_secs(1)) {
     ///     let batch = batch.expect("positions error");
-    ///     let initial = matches!(batch.last(), Some(PositionUpdate::PositionEnd));
+    ///     let initial = matches!(batch.last(), Some(PositionUpdate::End));
     ///     println!("{} updates (initial dump: {initial})", batch.len());
     /// }
     /// ```

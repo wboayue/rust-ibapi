@@ -89,7 +89,7 @@ pub(crate) fn wsh_event_data_by_contract(
     contract_id: i32,
     start_date: Option<Date>,
     end_date: Option<Date>,
-    limit: Option<i32>,
+    limit: Option<u16>,
     auto_fill: Option<AutoFill>,
 ) -> Result<WshEventData, Error> {
     request_helpers::blocking::one_shot_cancelling::<WshEventDataRequest>(client, |request_id| {
@@ -102,7 +102,7 @@ pub(crate) fn wsh_event_data_by_contract(
 pub(crate) fn wsh_event_data_by_filter(
     client: &Client,
     filter: &str,
-    limit: Option<i32>,
+    limit: Option<u16>,
     auto_fill: Option<AutoFill>,
 ) -> Result<Subscription<WshEventData>, Error> {
     let builder = client.request();

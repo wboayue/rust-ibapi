@@ -301,7 +301,7 @@ pub mod sync_impl {
         /// `historical_data(..).fetch()`, `head_timestamp` and
         /// `matching_symbols`, wait for TWS's answer without a time limit.
         /// Requests answered without a request id (`server_time`,
-        /// `managed_accounts`, `request_fa`, ...) still fail after 30 s: a TWS
+        /// `managed_accounts`, `fa_config`, ...) still fail after 30 s: a TWS
         /// error can't end their wait.
         /// Overrides an earlier [`one_shot_timeout`](Self::one_shot_timeout).
         ///
@@ -679,7 +679,7 @@ pub mod async_impl {
         /// `historical_data(..).fetch()`, `head_timestamp` and
         /// `matching_symbols`, wait for TWS's answer without a time limit.
         /// Requests answered without a request id (`server_time`,
-        /// `managed_accounts`, `request_fa`, ...) still fail after 30 s: a TWS
+        /// `managed_accounts`, `fa_config`, ...) still fail after 30 s: a TWS
         /// error can't end their wait.
         /// Overrides an earlier [`one_shot_timeout`](Self::one_shot_timeout).
         ///

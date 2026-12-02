@@ -20,7 +20,7 @@ pub(in crate::wsh) fn encode_request_wsh_event_data(
     filter: Option<&str>,
     start_date: Option<Date>,
     end_date: Option<Date>,
-    limit: Option<i32>,
+    limit: Option<u16>,
     auto_fill: Option<AutoFill>,
 ) -> Result<Vec<u8>, Error> {
     use crate::messages::encode_protobuf_message;
@@ -35,7 +35,7 @@ pub(in crate::wsh) fn encode_request_wsh_event_data(
         fill_competitors: auto_fill.as_ref().map(|af| af.competitors),
         start_date: start_date.and_then(|d| d.format(format).ok()),
         end_date: end_date.and_then(|d| d.format(format).ok()),
-        total_limit: limit,
+        total_limit: limit.map(i32::from),
     };
     Ok(encode_protobuf_message(
         OutgoingMessages::RequestWshEventData as i32,

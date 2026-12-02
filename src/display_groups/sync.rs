@@ -15,7 +15,7 @@ use super::encoders;
 
 /// A subscription to display group events with the ability to update the displayed contract.
 ///
-/// Created by [`Client::subscribe_to_group_events`](crate::client::blocking::Client::subscribe_to_group_events).
+/// Created by [`Client::display_group_events`](crate::client::blocking::Client::display_group_events).
 /// Derefs to `Subscription<DisplayGroupUpdate>` for `next()`, `cancel()`, `iter()`, etc.
 #[must_use = "DisplayGroupSubscription must be polled (deref to Subscription, then .next() or .iter()) to receive updates; dropping it releases the subscription"]
 pub struct DisplayGroupSubscription {
@@ -40,7 +40,7 @@ impl DisplayGroupSubscription {
     /// use ibapi::client::blocking::Client;
     ///
     /// let client = Client::connect("127.0.0.1:7497", 100).expect("connection failed");
-    /// let subscription = client.subscribe_to_group_events(1).expect("subscription failed");
+    /// let subscription = client.display_group_events(1).expect("subscription failed");
     ///
     /// subscription.update("265598@SMART").expect("update failed");
     /// ```
@@ -79,7 +79,7 @@ impl Client {
     /// Returns the ids of the display groups visible in TWS, most used first.
     ///
     /// Display Groups are a TWS-only feature (not available in IB Gateway).
-    /// Pass an id to [`subscribe_to_group_events`](Self::subscribe_to_group_events).
+    /// Pass an id to [`display_group_events`](Self::display_group_events).
     ///
     /// # Errors
     /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
@@ -122,7 +122,7 @@ impl Client {
     ///
     /// let client = Client::connect("127.0.0.1:7497", 100).expect("connection failed");
     ///
-    /// let subscription = client.subscribe_to_group_events(1).expect("subscription failed");
+    /// let subscription = client.display_group_events(1).expect("subscription failed");
     ///
     /// // Update the displayed contract
     /// subscription.update("265598@SMART").expect("update failed");
@@ -134,7 +134,7 @@ impl Client {
     ///     }
     /// }
     /// ```
-    pub fn subscribe_to_group_events(&self, group_id: i32) -> Result<DisplayGroupSubscription, Error> {
+    pub fn display_group_events(&self, group_id: i32) -> Result<DisplayGroupSubscription, Error> {
         let builder = self.request();
         let request_id = builder.request_id();
         let request = encoders::encode_subscribe_to_group_events(request_id, group_id)?;
