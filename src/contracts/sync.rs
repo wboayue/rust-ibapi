@@ -259,7 +259,8 @@ impl Client {
     /// Build a request for an underlying's option chain: one [`OptionChain`] per
     /// exchange the options trade on.
     ///
-    /// Terminal: [`OptionChainBuilder::subscribe`]. Optional narrowing via [`OptionChainBuilder::exchange`].
+    /// Terminals: [`OptionChainBuilder::subscribe`] to read the chain as it arrives,
+    /// [`OptionChainBuilder::fetch`] to collect it. Optional narrowing via [`OptionChainBuilder::exchange`].
     ///
     /// # Arguments
     /// * `symbol` - Symbol of the underlying.
@@ -287,7 +288,7 @@ impl Client {
     /// ```
     pub fn option_chain<'a>(
         &'a self,
-        symbol: &'a str,
+        symbol: impl Into<Symbol>,
         security_type: SecurityType,
         contract_id: impl Into<ContractId>,
     ) -> OptionChainBuilder<'a, Self> {

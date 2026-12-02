@@ -112,3 +112,41 @@ async fn display_group_events_skips_wrong_message_type() {
     };
     assert_eq!(update.contract_info, "correct message");
 }
+
+#[tokio::test]
+async fn update_contract_and_clear_send_contract_info() {
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![]));
+    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let subscription = client.display_group_events(1).await.expect("failed to subscribe");
+    subscription.update_contract(265598, "SMART").await.expect("update failed");
+    subscription.clear().await.expect("clear failed");
+
+    assert_eq!(request_message_count(&message_bus), 3);
+    assert_request(
+        &message_bus,
+        1,
+        &update_display_group_request().request_id(TEST_REQ_ID_FIRST).contract_info("265598@SMART"),
+    );
+    assert_request(
+        &message_bus,
+        2,
+        &update_display_group_request().request_id(TEST_REQ_ID_FIRST).contract_info("none"),
+    );
+}
+
+#[tokio::test]
+async fn update_contract_takes_a_reference_to_the_exchange() {
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![]));
+    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+    let contract = crate::contracts::Contract::stock("AAPL").build();
+
+    let subscription = client.display_group_events(1).await.expect("failed to subscribe");
+    subscription.update_contract(265598, &contract.exchange).await.expect("update failed");
+
+    assert_request(
+        &message_bus,
+        1,
+        &update_display_group_request().request_id(TEST_REQ_ID_FIRST).contract_info("265598@SMART"),
+    );
+}

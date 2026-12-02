@@ -81,7 +81,7 @@ mod sync_tests {
     use std::sync::Arc;
     use time::macros::datetime;
 
-    use std::time::{Duration as StdDuration, Instant};
+    use std::time::Duration as StdDuration;
 
     use super::historical_data_response_pair;
     use crate::builder::ValidationError;
@@ -403,7 +403,7 @@ mod sync_tests {
 
         let subscription = client.historical_data(&contract, BarSize::Hour).duration(1.days()).subscribe().unwrap();
         assert!(matches!(subscription.next(), Some(Err(Error::Notice(notice))) if notice.code == 162));
-        let outcome = subscription.cancel_and_drain(Instant::now() + StdDuration::from_secs(2)).unwrap();
+        let outcome = subscription.cancel_and_drain(StdDuration::from_secs(2)).unwrap();
 
         assert!(matches!(outcome, Drained::Rejected(notice) if notice.code == 162));
         assert_eq!(cancels(&bus), 0, "the rejection ended the request at TWS");
@@ -587,7 +587,6 @@ mod async_tests {
 
     use futures::StreamExt;
     use std::time::Duration as StdDuration;
-    use tokio::time::Instant;
 
     use super::historical_data_response_pair;
     use crate::client::r#async::Client;
@@ -869,7 +868,7 @@ mod async_tests {
             .await
             .unwrap();
         assert!(matches!(subscription.next().await, Some(Err(Error::Notice(notice))) if notice.code == 162));
-        let outcome = subscription.cancel_and_drain(Instant::now() + StdDuration::from_secs(2)).await.unwrap();
+        let outcome = subscription.cancel_and_drain(StdDuration::from_secs(2)).await.unwrap();
 
         assert!(matches!(outcome, Drained::Rejected(notice) if notice.code == 162));
         settle().await;

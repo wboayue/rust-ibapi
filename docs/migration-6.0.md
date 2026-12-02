@@ -426,7 +426,7 @@ These now return `Error::Validation` where they returned `Error::InvalidArgument
 
 - `OrderBuilder::submit` and `analyze`, the bracket and attached-order submits and `ExerciseOptionsBuilder::submit`, with the `ValidationError` that `OrderBuilder::build` already returned: `InvalidQuantity`, `InvalidPrice`, `InvalidCombination`, `InvalidStopPrice`, `InvalidLimitPrice`, `InvalidBracketOrder` or `InvalidPercentage`.
 - `place_order`, `submit_order`, `cancel_order_with` and `global_cancel_with` (sync and async), for an `ext_operator` TWS would reject: `InvalidField { field: "Order::ext_operator" | "OrderCancel::ext_operator", .. }`.
-- Option `build()` and `ContractBuilder::build()` for a bad strike (`InvalidPrice`) or expiry (`InvalidDate`); see §13, §30 and §34. `ContractBuilder::build()` rejected only a negative strike; it now also rejects NaN and infinite ones for an option, and zero (the crate omitted a strike of 0, so it was the query for every strike; see [§85](#85-contractstrike-is-optionf64)).
+- Option `build()` and `ContractBuilder::build()` for a bad strike (`InvalidPrice`) or expiry (`InvalidDate`); see §13, §30 and §34. `ContractBuilder::build()` rejected only a negative strike; it now also rejects NaN and infinite ones for an option, and zero unless a `contract_id` or `local_symbol` identifies the contract (a strike of 0 is unset and not sent; see [§116](#116-contractstrike-is-optionf64)).
 
 `?` on a `ValidationError` in a function returning `Result<_, ibapi::Error>` gives `Error::Validation`.
 
@@ -456,7 +456,7 @@ The compiler does not catch any of this. `Error` is `#[non_exhaustive]`, so ever
 
 `Subscription::cancel_and_drain` (sync and async) logged a failed cancel write and went on draining, so the failure showed up later, if at all, as `Drained::Unconfirmed` or a connection reset. It now returns the write's error. The cancel is also written when the stream had already ended with an error on our side (a decode error, `Error::BufferLimitExceeded`), where 5.x left it to the drop and its log. A `Drained::Unconfirmed` arm that stood for "the write may have failed" now gets those cases as `Err`; treat the request id as possibly live there too.
 
-In async, the deadline now bounds the write as well. A write still pending when it passes gives `Drained::Unconfirmed` and finishes in its own task, where a failure is only logged. `cancel()` still returns `()`.
+In async, the timeout now bounds the write as well. A write still pending when it elapses gives `Drained::Unconfirmed` and finishes in its own task, where a failure is only logged. `cancel()` still returns `()`.
 
 ### 20. `Order::use_price_mgmt_algo` and `route_marketable_to_bbo` are `Option<bool>`
 
@@ -3419,6 +3419,69 @@ TWS doesn't replay exactly `n` ticks. Live, `n` of 1 to 10 drew from 0 to 38 tic
 to 1000 a few more than `n`, always whole seconds of ticks; once no replay came at all
 (`docs/wire-facts/market-data.md#tick-by-tick-history-arrives-as-a-historical-ticks-frame`).
 
+### 114. `Error` display text is lowercase words, not variant names
+
+Eleven `Error` variants displayed their own name, alone or as a prefix, while the rest
+displayed a phrase. They now display a phrase too. Only the text changes: the variants, their
+fields, `Debug` output and `source()` are the same.
+
+| Variant | 5.x `Display` | 6.0 `Display` |
+|---|---|---|
+| `InvalidArgument(msg)` | `InvalidArgument: {msg}` | `invalid argument: {msg}` |
+| `ConnectionFailed` | `ConnectionFailed` | `connection failed` |
+| `ConnectionReset` | `ConnectionReset` | `connection reset` |
+| `Reconnecting` | `Reconnecting` | `reconnecting` |
+| `Cancelled` | `Cancelled` | `canceled` |
+| `Shutdown` | `Shutdown` | `client shut down` |
+| `UnexpectedResponse(msg)` | `UnexpectedResponse: {msg}` | `unexpected response: {msg}` |
+| `UnexpectedWireFormat(msg)` | `UnexpectedWireFormat: {msg}` | `unexpected wire format: {msg}` |
+| `UnexpectedEndOfStream` | `UnexpectedEndOfStream` | `unexpected end of stream` |
+| `InvalidFrame(msg)` | `InvalidFrame: {msg}` | `invalid frame: {msg}` |
+| `AlreadySubscribed` | `AlreadySubscribed` | `already subscribed` |
+
+The compiler flags nothing. Code that compares or searches `to_string()` output for these
+names, and log alerts keyed on them, stop matching. Match the variant instead:
+
+```rust,ignore
+// 5.x
+if err.to_string() == "ConnectionReset" { /* ... */ }
+
+// 6.0
+if matches!(err, Error::ConnectionReset) { /* ... */ }
+```
+
+### 115. `Subscription::cancel_and_drain` takes a `Duration`
+
+`Subscription::cancel_and_drain` took a deadline: a `std::time::Instant` on the blocking client
+and a `tokio::time::Instant` on the async one. It now takes `timeout: std::time::Duration` on
+both, as `collect_until` and `collect_to_end_within` do. The outcomes are unchanged (§19).
+
+```rust,ignore
+use std::time::Duration;
+
+// 5.x
+let outcome = subscription.cancel_and_drain(Instant::now() + Duration::from_secs(10))?; // blocking, std::time::Instant
+let outcome = subscription.cancel_and_drain(Instant::now() + Duration::from_secs(10)).await?; // async, tokio::time::Instant
+
+// 6.0
+let outcome = subscription.cancel_and_drain(Duration::from_secs(10))?; // blocking
+let outcome = subscription.cancel_and_drain(Duration::from_secs(10)).await?; // async
+
+// 6.0, one deadline shared by several calls
+let deadline = Instant::now() + Duration::from_secs(10);
+let outcome = first.cancel_and_drain(deadline.saturating_duration_since(Instant::now()))?;
+let outcome = second.cancel_and_drain(deadline.saturating_duration_since(Instant::now()))?;
+```
+
+Drop `Instant::now() +` from the argument, and the `Instant` import if nothing else uses it. The
+compiler finds every call: an `Instant` argument is a type mismatch. Code that passed one deadline
+to several drains, or to a drain after other waits, passes the time left instead, as in the last
+form (`tokio::time::Instant` has `saturating_duration_since` too); a deadline already past gives
+a zero timeout, with the same outcome as a past deadline in 5.x.
+
+The timeout runs from the call. In async that is the first poll of the returned future, so a
+future built ahead of its `.await` no longer loses time before it is polled.
+
 ### 116. `Contract::strike` is `Option<f64>`
 
 The field was an `f64` with `0.0` for "no strike": the client left a `0.0` out of a request, and
@@ -3445,40 +3508,36 @@ if let Some(strike) = details.contract.strike {
 ```
 
 `Contract::option(..)`, `Contract::call(..).strike(..)`, `Contract::put(..).strike(..)` and
-`ContractBuilder::strike(..)` still take an `f64`.
+`ContractBuilder::strike(..)` still take an `f64`, and a `0.0` there still means unset:
+`Contract::option` and `ContractBuilder::build()` store it as `None`, and the request sends no
+strike. The query for every strike of an expiry is unchanged:
 
-The compiler finds every read or write of the field as an `f64`. It doesn't catch these:
+```rust,ignore
+// 5.x and 6.0
+let calls = client.contract_details(&Contract::option("SPY", expiration, 0.0, OptionRight::Call))?;
+```
 
-- `Some(0.0)` is sent to TWS as `0.0`, where 5.x sent no strike for `0.0`. In 5.x,
-  `Contract::option(.., 0.0, ..)` and `ContractBuilder::option(..).strike(0.0)` passed to
-  `contract_details` listed every strike of the expiry. `Contract::option` now builds
-  `Some(0.0)` and sends it, and the request drew error 200, "No security definition has been
-  found for the request"
-  ([wire facts](wire-facts/contracts.md#an-explicit-strike-00-is-a-literal-strike)).
-  `ContractBuilder::build()` returns `Error::Validation(ValidationError::InvalidPrice(0.0))`
-  for an option with a strike of `0.0`, as it does for a negative one ([§18](#18-errorvalidation-replaces-errorinvalidargument-for-bad-input-values)).
-  Use a contract with `strike: None` for that query, built as a struct literal;
-  `ContractBuilder::build()` requires a strike for an option identified by its symbol.
-- `ContractBuilder::build()` rejects a strike of `0.0` for an option that has a `contract_id`
-  or `local_symbol` as well. An unset strike is now `None`, so leave `.strike(..)` off such a
-  contract: the builder accepts an option without a strike when a `contract_id` or
-  `local_symbol` identifies it, and builds `strike: None`. A `0.0` there would be built as
-  `Some(0.0)` and sent as a present field. `0.0` sent beside a contract id is not probed.
+A struct literal or assignment with `strike: Some(0.0)` is sent the same way, as no strike: an
+explicit strike of `0.0` matches no contract
+([wire facts](wire-facts/contracts.md#an-explicit-strike-00-matches-no-contract)).
 
-  ```rust,ignore
-  let by_id = ContractBuilder::new()
-      .contract_id(896736796)
-      .security_type(SecurityType::FuturesOption)
-      .right(OptionRight::Call)
-      .last_trade_date_or_contract_month("202612");
+The compiler finds every read or write of the field as an `f64`; the wire is unchanged. A
+serialized `Contract` writes `null` for an unset strike where it wrote `0.0`. Deserializing
+reads `0.0`, `null` and a missing key as `None`, so 5.x JSON loads. The `utoipa` schema is a
+nullable number.
 
-  // 5.x
-  let contract = by_id.strike(0.0).build()?;
+### 117. `attach_adjustable_stop` takes the parent's order id
 
-  // 6.0
-  let contract = by_id.build()?;
-  assert_eq!(contract.strike, None);
-  ```
-- A serialized `Contract` writes `null` for an unset strike where it wrote `0.0`. Deserializing
-  reads `0.0`, `null` and a missing key as `None`, so 5.x JSON loads. The `utoipa` schema is a
-  nullable number.
+`order_builder::attach_adjustable_stop` took the stop's `parent_id` from `parent.order_id`.
+`place_order` sends the id passed with the order, not that field, and an order from the fluent
+builder leaves it `0`, so the stop could carry `parent_id` 0, the unset value, instead of its parent's id. The
+parent's id is now the first argument, and `parent.order_id` is not read.
+
+```rust,ignore
+// 5.x
+parent.order_id = parent_id;
+let stop = attach_adjustable_stop(&parent, 29.0, adjustment);
+
+// 6.0
+let stop = attach_adjustable_stop(parent_id, &parent, 29.0, adjustment);
+```

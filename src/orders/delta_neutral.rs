@@ -14,14 +14,19 @@ use crate::orders::{OrderOpenClose, OrderType, ShortSaleSlot};
 /// # Examples
 ///
 /// ```
-/// use ibapi::orders::{order_builder, Action, DeltaNeutralHedge, OrderType, VolatilityType};
+/// use ibapi::orders::{DeltaNeutralHedge, Order, OrderType, VolatilityType};
 ///
-/// let mut order = order_builder::volatility(Action::Buy, 1.0, 20.0, VolatilityType::Annual);
-/// order.delta_neutral = Some(DeltaNeutralHedge {
+/// let hedge = DeltaNeutralHedge {
 ///     contract_id: 265598, // the underlying the hedge trades
 ///     ..DeltaNeutralHedge::new(OrderType::Market)
-/// });
+/// };
+/// let order = Order::builder()
+///     .buy(1)
+///     .volatility_order(20.0, VolatilityType::Annual)
+///     .delta_neutral(hedge)
+///     .build()?;
 /// assert!(order.is_delta_neutral());
+/// # Ok::<(), ibapi::Error>(())
 /// ```
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

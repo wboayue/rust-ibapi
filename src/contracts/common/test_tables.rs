@@ -893,7 +893,7 @@ pub fn contract_details_error_test_cases() -> Vec<ContractDetailsErrorTestCase> 
             contract: Contract::stock("AAPL").build(),
             ordered_responses: vec![text_response("79|9000|0|")],
             should_error: true,
-            error_contains: Some("UnexpectedEndOfStream"),
+            error_contains: Some("unexpected end of stream"),
             expected_count: 0,
         },
         ContractDetailsErrorTestCase {
@@ -901,7 +901,7 @@ pub fn contract_details_error_test_cases() -> Vec<ContractDetailsErrorTestCase> 
             contract: Contract::stock("AAPL").build(),
             ordered_responses: vec![],
             should_error: true,
-            error_contains: Some("UnexpectedEndOfStream"),
+            error_contains: Some("unexpected end of stream"),
             expected_count: 0,
         },
     ]

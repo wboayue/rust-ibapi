@@ -352,6 +352,13 @@ impl_wire_string_serde!(BarSize {
 });
 
 /// Duration specifier used in historical data requests (e.g. `1 D`).
+///
+/// The count must be positive. TWS rejects a zero count in every unit, and a negative count in
+/// the units probed (`D`, `S`), with error 321; a signed count draws 321's duration-format text
+/// (live: 2026-12-02, paper;
+/// `docs/wire-facts/market-data.md#zero-and-negative-durations-schedule-through-a-bar-request`).
+/// So parsing one returns [`ValidationError::InvalidField`], and a request built with one returns
+/// it in [`Error::Validation`] without sending.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Duration {
@@ -435,6 +442,15 @@ impl Duration {
     pub const fn years(years: i32) -> Self {
         Self { value: years, unit: 'Y' }
     }
+
+    /// `self`, or the error for a count TWS rejects: zero or negative.
+    pub(crate) fn check(self) -> Result<Self, ValidationError> {
+        if self.value > 0 {
+            Ok(self)
+        } else {
+            Err(invalid_input("Duration", &self.to_string(), "count must be positive"))
+        }
+    }
 }
 
 impl Display for Duration {
@@ -454,14 +470,23 @@ impl FromStr for Duration {
                 let value = value_part
                     .parse::<i32>()
                     .map_err(|e| invalid_input("Duration", val, format!("count: {e}")))?;
-                match unit_part {
-                    "S" => Ok(Self::seconds(value)),
-                    "D" => Ok(Self::days(value)),
-                    "W" => Ok(Self::weeks(value)),
-                    "M" => Ok(Self::months(value)),
-                    "Y" => Ok(Self::years(value)),
-                    _ => Err(invalid_input("Duration", val, "unit is not S, D, W, M or Y")),
-                }
+                let duration = match unit_part {
+                    "S" => Self::seconds(value),
+                    "D" => Self::days(value),
+                    "W" => Self::weeks(value),
+                    "M" => Self::months(value),
+                    "Y" => Self::years(value),
+                    _ => return Err(invalid_input("Duration", val, "unit is not S, D, W, M or Y")),
+                };
+                // Report the text as given, not the normalized form `check` names.
+                duration.check().map_err(|err| match err {
+                    ValidationError::InvalidField { field, reason, .. } => ValidationError::InvalidField {
+                        field,
+                        value: val.to_owned(),
+                        reason,
+                    },
+                    other => other,
+                })
             }
             None => Err(invalid_input("Duration", val, "needs a space between count and unit")),
         }

@@ -294,6 +294,7 @@ pub(crate) async fn historical_data_updates(
     request_id: RequestId,
     buffer_limit: Option<usize>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
+    common::validate_historical_data(request.end_date, request.what_to_show)?;
     let message = request.encode(request_id.raw(), true)?;
     let context = client.decoder_context().with_keep_up_to_date(true);
     client

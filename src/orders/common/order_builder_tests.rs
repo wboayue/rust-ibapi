@@ -476,9 +476,12 @@ mod adjustable_order_tests {
     use super::*;
 
     fn attach(to: AdjustTo) -> Order {
-        let mut parent = stop(Action::Buy, 100.0, 50.0);
-        parent.order_id = 7;
-        attach_adjustable_stop(&parent, 45.0, Adjustment { trigger_price: 48.0, to })
+        // parent.order_id (3) differs from the argument (7): the stop takes the argument.
+        let parent = Order {
+            order_id: 3,
+            ..stop(Action::Buy, 100.0, 50.0)
+        };
+        attach_adjustable_stop(7, &parent, 45.0, Adjustment { trigger_price: 48.0, to })
     }
 
     fn assert_attached_stop(order: &Order) {

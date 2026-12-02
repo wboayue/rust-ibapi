@@ -205,6 +205,8 @@ impl<'a, C, D> HistoricalDataBuilder<'a, C, D> {
     }
 
     /// Override the data type to retrieve (defaults to [`WhatToShow::Trades`]).
+    /// [`WhatToShow::Schedule`] is answered with a schedule, not bars, so the terminals reject it
+    /// with [`Error::InvalidArgument`]; use `historical_schedule` for one.
     ///
     /// # Examples
     ///
@@ -409,9 +411,12 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// # Errors
     /// - [`Error::Validation`] with [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange)
     ///   for a [`between`](HistoricalDataBuilder::between) range with `end` not after `start`, or,
-    ///   on a continuous future, `start` not before now; nothing is sent.
+    ///   on a continuous future, `start` not before now; with
+    ///   [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
+    ///   [`Duration`] that is not positive. Nothing is sent.
     /// - [`Error::InvalidArgument`] for [`ending`](HistoricalDataBuilder::ending) on a continuous
-    ///   future, or if [`buffer_limit`](Self::buffer_limit) is set; nothing is sent.
+    ///   future, [`WhatToShow::Schedule`] (use `historical_schedule`), or if
+    ///   [`buffer_limit`](Self::buffer_limit) is set; nothing is sent.
     /// - [`Error::Notice`] when TWS rejects the request (e.g. 162, no data).
     /// - [`Error::UnexpectedEndOfStream`] if the response closes before the end
     ///   marker, so a partial download is never returned as complete.
@@ -521,9 +526,11 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// With nothing sent: [`Error::Validation`] with
     /// [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange) for a
     /// [`between`](HistoricalDataBuilder::between) range with `end` not after `start`, or, on a
-    /// continuous future, `start` not before now; [`Error::InvalidArgument`] for
+    /// continuous future, `start` not before now, and with
+    /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
+    /// [`Duration`] that is not positive; [`Error::InvalidArgument`] for
     /// [`ending`](HistoricalDataBuilder::ending) on a continuous future,
-    /// [`WhatToShow::AdjustedLast`] with an end date, or a `buffer_limit`
+    /// [`WhatToShow::AdjustedLast`] with an end date, [`WhatToShow::Schedule`], or a `buffer_limit`
     /// outside `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT).
     ///
     /// # Examples
@@ -569,7 +576,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     ///         None if subscription.is_terminated() => break,
     ///         None => {
     ///             // Timed out: cancel, and wait a little to learn whether TWS is done.
-    ///             let outcome = subscription.cancel_and_drain(Instant::now() + Duration::from_secs(5));
+    ///             let outcome = subscription.cancel_and_drain(Duration::from_secs(5));
     ///             eprintln!("timed out: {outcome:?}");
     ///             break;
     ///         }
@@ -623,7 +630,10 @@ impl HistoricalDataBuilder<'_, crate::client::sync::Client, DurationOnly> {
     /// ```
     ///
     /// # Errors
-    /// [`Error::InvalidArgument`], with nothing sent, for a `buffer_limit` outside
+    /// With nothing sent: [`Error::Validation`] with
+    /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
+    /// [`Duration`] that is not positive; [`Error::InvalidArgument`] for
+    /// [`WhatToShow::Schedule`] or a `buffer_limit` outside
     /// `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT).
     ///
     /// For crypto, stream `TRADES`. TWS answers it with error 10299 and streams the AGGTRADES
@@ -684,9 +694,12 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// # Errors
     /// - [`Error::Validation`] with [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange)
     ///   for a [`between`](HistoricalDataBuilder::between) range with `end` not after `start`, or,
-    ///   on a continuous future, `start` not before now; nothing is sent.
+    ///   on a continuous future, `start` not before now; with
+    ///   [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
+    ///   [`Duration`] that is not positive. Nothing is sent.
     /// - [`Error::InvalidArgument`] for [`ending`](HistoricalDataBuilder::ending) on a continuous
-    ///   future, or if [`buffer_limit`](Self::buffer_limit) is set; nothing is sent.
+    ///   future, [`WhatToShow::Schedule`] (use `historical_schedule`), or if
+    ///   [`buffer_limit`](Self::buffer_limit) is set; nothing is sent.
     /// - [`Error::Notice`] when TWS rejects the request (e.g. 162, no data).
     /// - [`Error::UnexpectedEndOfStream`] if the response closes before the end
     ///   marker, so a partial download is never returned as complete.
@@ -800,9 +813,11 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// With nothing sent: [`Error::Validation`] with
     /// [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange) for a
     /// [`between`](HistoricalDataBuilder::between) range with `end` not after `start`, or, on a
-    /// continuous future, `start` not before now; [`Error::InvalidArgument`] for
+    /// continuous future, `start` not before now, and with
+    /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
+    /// [`Duration`] that is not positive; [`Error::InvalidArgument`] for
     /// [`ending`](HistoricalDataBuilder::ending) on a continuous future,
-    /// [`WhatToShow::AdjustedLast`] with an end date, or a `buffer_limit`
+    /// [`WhatToShow::AdjustedLast`] with an end date, [`WhatToShow::Schedule`], or a `buffer_limit`
     /// outside `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT).
     ///
     /// # Examples
@@ -847,7 +862,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     ///             Ok(None) => break,
     ///             Err(_elapsed) => {
     ///                 // Timed out: cancel, and wait a little to learn whether TWS is done.
-    ///                 let outcome = subscription.cancel_and_drain(Instant::now() + Duration::from_secs(5)).await;
+    ///                 let outcome = subscription.cancel_and_drain(Duration::from_secs(5)).await;
     ///                 eprintln!("timed out: {outcome:?}");
     ///                 break;
     ///             }
@@ -903,7 +918,10 @@ impl HistoricalDataBuilder<'_, crate::client::r#async::Client, DurationOnly> {
     /// ```
     ///
     /// # Errors
-    /// [`Error::InvalidArgument`], with nothing sent, for a `buffer_limit` outside
+    /// With nothing sent: [`Error::Validation`] with
+    /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
+    /// [`Duration`] that is not positive; [`Error::InvalidArgument`] for
+    /// [`WhatToShow::Schedule`] or a `buffer_limit` outside
     /// `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT).
     ///
     /// For crypto, stream `TRADES`. TWS answers it with error 10299 and streams the AGGTRADES
