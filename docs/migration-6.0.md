@@ -456,7 +456,7 @@ The compiler does not catch any of this. `Error` is `#[non_exhaustive]`, so ever
 
 `Subscription::cancel_and_drain` (sync and async) logged a failed cancel write and went on draining, so the failure showed up later, if at all, as `Drained::Unconfirmed` or a connection reset. It now returns the write's error. The cancel is also written when the stream had already ended with an error on our side (a decode error, `Error::BufferLimitExceeded`), where 5.x left it to the drop and its log. A `Drained::Unconfirmed` arm that stood for "the write may have failed" now gets those cases as `Err`; treat the request id as possibly live there too.
 
-In async, the deadline now bounds the write as well. A write still pending when it passes gives `Drained::Unconfirmed` and finishes in its own task, where a failure is only logged. `cancel()` still returns `()`.
+In async, the timeout now bounds the write as well. A write still pending when it elapses gives `Drained::Unconfirmed` and finishes in its own task, where a failure is only logged. `cancel()` still returns `()`.
 
 ### 20. `Order::use_price_mgmt_algo` and `route_marketable_to_bbo` are `Option<bool>`
 
@@ -3449,6 +3449,38 @@ if err.to_string() == "ConnectionReset" { /* ... */ }
 // 6.0
 if matches!(err, Error::ConnectionReset) { /* ... */ }
 ```
+
+### 115. `Subscription::cancel_and_drain` takes a `Duration`
+
+`Subscription::cancel_and_drain` took a deadline: a `std::time::Instant` on the blocking client
+and a `tokio::time::Instant` on the async one. It now takes `timeout: std::time::Duration` on
+both, as `collect_until` and `collect_to_end_within` do. The outcomes are unchanged (§19).
+
+```rust,ignore
+use std::time::Duration;
+
+// 5.x
+let outcome = subscription.cancel_and_drain(Instant::now() + Duration::from_secs(10))?; // blocking, std::time::Instant
+let outcome = subscription.cancel_and_drain(Instant::now() + Duration::from_secs(10)).await?; // async, tokio::time::Instant
+
+// 6.0
+let outcome = subscription.cancel_and_drain(Duration::from_secs(10))?; // blocking
+let outcome = subscription.cancel_and_drain(Duration::from_secs(10)).await?; // async
+
+// 6.0, one deadline shared by several calls
+let deadline = Instant::now() + Duration::from_secs(10);
+let outcome = first.cancel_and_drain(deadline.saturating_duration_since(Instant::now()))?;
+let outcome = second.cancel_and_drain(deadline.saturating_duration_since(Instant::now()))?;
+```
+
+Drop `Instant::now() +` from the argument, and the `Instant` import if nothing else uses it. The
+compiler finds every call: an `Instant` argument is a type mismatch. Code that passed one deadline
+to several drains, or to a drain after other waits, passes the time left instead, as in the last
+form (`tokio::time::Instant` has `saturating_duration_since` too); a deadline already past gives
+a zero timeout, with the same outcome as a past deadline in 5.x.
+
+The timeout runs from the call. In async that is the first poll of the returned future, so a
+future built ahead of its `.await` no longer loses time before it is polled.
 
 ### 117. `attach_adjustable_stop` takes the parent's order id
 

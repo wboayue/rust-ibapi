@@ -576,7 +576,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     ///         None if subscription.is_terminated() => break,
     ///         None => {
     ///             // Timed out: cancel, and wait a little to learn whether TWS is done.
-    ///             let outcome = subscription.cancel_and_drain(Instant::now() + Duration::from_secs(5));
+    ///             let outcome = subscription.cancel_and_drain(Duration::from_secs(5));
     ///             eprintln!("timed out: {outcome:?}");
     ///             break;
     ///         }
@@ -862,7 +862,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     ///             Ok(None) => break,
     ///             Err(_elapsed) => {
     ///                 // Timed out: cancel, and wait a little to learn whether TWS is done.
-    ///                 let outcome = subscription.cancel_and_drain(Instant::now() + Duration::from_secs(5)).await;
+    ///                 let outcome = subscription.cancel_and_drain(Duration::from_secs(5)).await;
     ///                 eprintln!("timed out: {outcome:?}");
     ///                 break;
     ///             }

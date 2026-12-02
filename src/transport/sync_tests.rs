@@ -4563,7 +4563,7 @@ fn drain_route_survives_its_cancel() -> Result<(), Error> {
         })
     };
 
-    let outcome = subscription.cancel_and_drain(Instant::now() + Duration::from_secs(2))?;
+    let outcome = subscription.cancel_and_drain(Duration::from_secs(2))?;
     dispatcher.join().expect("dispatcher panicked")?;
 
     assert_eq!(outcome, Drained::Ended);

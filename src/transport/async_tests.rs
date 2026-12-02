@@ -3731,7 +3731,7 @@ async fn drain_reports_shutdown() {
         DecoderContext::new(server_versions::CANCEL_CONTRACT_DATA),
     );
 
-    let drain = tokio::spawn(subscription.cancel_and_drain(tokio::time::Instant::now() + Duration::from_secs(5)));
+    let drain = tokio::spawn(subscription.cancel_and_drain(Duration::from_secs(5)));
     tokio::time::sleep(Duration::from_millis(20)).await;
     bus.request_shutdown();
 

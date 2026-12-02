@@ -117,8 +117,8 @@ async fn contract_details_stream_cancel_and_drain_ends() {
         subscription.next().await.expect("a row").expect("row");
     }
 
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
-    let outcome = subscription.cancel_and_drain(deadline).await.expect("drain failed");
+    let timeout = std::time::Duration::from_secs(30);
+    let outcome = subscription.cancel_and_drain(timeout).await.expect("drain failed");
     assert_eq!(outcome, Drained::Ended);
 }
 
