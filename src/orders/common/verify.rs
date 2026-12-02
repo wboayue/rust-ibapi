@@ -81,8 +81,10 @@ fn verify_distinct_order_ids(order_ids: impl IntoIterator<Item = i32>) -> Result
 /// Numbers each order from `next_id` and puts it in `oca_group` with `oca_type`, overwriting a
 /// group already set: the orders for `submit_oca_orders` (sync and async). An empty `oca_group`
 /// is [`ValidationError::InvalidField`], returned before any id is taken, since without a group
-/// TWS treats the orders as independent. A group of only whitespace is sent as given: what TWS
-/// does with it is unprobed.
+/// TWS treats the orders as independent. So is an `oca_type` whose wire code is 0
+/// ([`OcaType::None`]): it is left off the wire, and TWS echoes such an order as `ocaType` 3
+/// (`ReduceWithoutBlock`), a type the caller never chose. A group of only
+/// whitespace is sent as given: what TWS does with it is unprobed.
 pub(crate) fn number_oca_orders(
     oca_group: String,
     oca_type: OcaType,
@@ -94,6 +96,13 @@ pub(crate) fn number_oca_orders(
             field: "Order::oca_group",
             value: oca_group,
             reason: "an OCA group needs a name".into(),
+        });
+    }
+    if i32::from(oca_type) == 0 {
+        return Err(ValidationError::InvalidField {
+            field: "Order::oca_type",
+            value: format!("{oca_type:?}"),
+            reason: "an OCA group needs a type: TWS echoes an untyped OCA order as ReduceWithoutBlock".into(),
         });
     }
     for (_, order) in &mut orders {

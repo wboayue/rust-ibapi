@@ -1154,6 +1154,29 @@ async fn submit_oca_orders_rejects_an_empty_group() {
     assert_eq!(client.next_order_id(), 9300, "no id is taken for a rejected group");
 }
 
+#[tokio::test]
+async fn submit_oca_orders_rejects_oca_type_none() {
+    let (client, bus) = create_test_client();
+    client.id_manager().raise_order_id(OrderId::from(9300));
+    let contract = Contract::stock("AAPL").build();
+    let order = client.order(&contract).buy(100).limit(50.0).build_order().expect("order should build");
+
+    let result = client.submit_oca_orders("TestOCA", OcaType::None, vec![(contract, order)]).await;
+
+    assert!(
+        matches!(
+            result,
+            Err(Error::Validation(ValidationError::InvalidField {
+                field: "Order::oca_type",
+                ..
+            }))
+        ),
+        "{result:?}"
+    );
+    assert_eq!(request_message_count(&bus), 0);
+    assert_eq!(client.next_order_id(), 9300, "no id is taken for a rejected type");
+}
+
 /// The second order fails its id check, so neither goes out: the first must not be left live
 /// on its own.
 #[tokio::test]
