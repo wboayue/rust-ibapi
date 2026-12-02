@@ -9,7 +9,7 @@ triggers:
   - adding an id newtype, or a conversion on one
 symbols: [AccountId, ModelCode, ContractId, OrderId, BracketOrderIds, AttachedOrderIds]
 related: [id-partition, param-budget, validation-vs-invalid-argument]
-precedents: ["#1204", "#1337", "#1348"]
+precedents: ["#1204", "#1337", "#1348", "#1449"]
 ---
 
 Id **parameters** take `impl Into<XId>`, never `&XId` or the raw type; an optional id is a
@@ -67,3 +67,7 @@ so callers wrote `ids.parent.0`.
 - #1348 — optional account / model-code filters moved from `Option<&XId>` arguments to builder
   setters (`positions_multi`, `account_updates_multi`, `pnl`, `pnl_single`);
   `ContractBuilder::contract_id` typed; spread leg fields raw. No exception left in the crate.
+- #1449 — counter-example to #1348's "no exception": `Error::AccountUpdatesInUse` still held
+  `AccountId`s and `account_summary` took `&AccountGroup`. Both fixed; the
+  `accounts::{AccountId, ModelCode}` home above was not a real path until `accounts::types` went
+  crate-private with a re-export in the same PR.

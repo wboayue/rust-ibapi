@@ -10,7 +10,7 @@ use std::{
 #[cfg(feature = "sync")]
 use crossbeam::channel;
 
-use crate::accounts::types::AccountId;
+use crate::accounts::AccountId;
 use crate::client::ids::{OrderId, RequestId};
 use crate::messages::{OutgoingMessages, ResponseMessage};
 use crate::transport::common::Lease;

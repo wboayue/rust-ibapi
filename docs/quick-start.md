@@ -96,7 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Request the account summary for every linked account. `AccountSummaryTags::ALL`
     // is a slice of every supported tag. The subscription terminates after IBKR
     // sends `AccountSummaryResult::End`.
-    let summary = client.account_summary(&AccountGroup::from("All"), AccountSummaryTags::ALL)?;
+    let summary = client.account_summary("All", AccountSummaryTags::ALL)?;
     for item in summary.iter_data() {
         match item? {
             AccountSummaryResult::Summary(row) => {
@@ -135,7 +135,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Server time: {server_time}");
 
     // Request the account summary for every linked account.
-    let summary = client.account_summary(&AccountGroup::from("All"), AccountSummaryTags::ALL).await?;
+    let summary = client.account_summary("All", AccountSummaryTags::ALL).await?;
     let mut summary = summary.filter_data();
     while let Some(item) = summary.next().await {
         match item? {

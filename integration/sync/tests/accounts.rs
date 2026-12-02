@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use ibapi::accounts::types::{AccountGroup, AccountId};
+use ibapi::accounts::AccountId;
 use ibapi::accounts::LedgerOnly;
 use ibapi::client::blocking::Client;
 use ibapi::contracts::Contract;
@@ -88,7 +88,7 @@ fn account_summary_all_tags() {
     let (client, _account, _client_id) = connect_and_get_account();
 
     let subscription = client
-        .account_summary(&AccountGroup::from("All"), &["NetLiquidation", "TotalCashValue"])
+        .account_summary("All", &["NetLiquidation", "TotalCashValue"])
         .expect("account_summary failed");
 
     let item = subscription.next_timeout(Duration::from_secs(10));
@@ -100,9 +100,7 @@ fn account_summary_all_tags() {
 fn account_summary_specific_tag() {
     let (client, _account, _client_id) = connect_and_get_account();
 
-    let subscription = client
-        .account_summary(&AccountGroup::from("All"), &["NetLiquidation"])
-        .expect("account_summary failed");
+    let subscription = client.account_summary("All", &["NetLiquidation"]).expect("account_summary failed");
 
     let item = subscription.next_timeout(Duration::from_secs(10));
     assert!(item.is_some(), "expected NetLiquidation value");

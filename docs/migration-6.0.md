@@ -2973,3 +2973,43 @@ client.wsh_event_data_by_filter(filter).limit(u16::try_from(n)?)
 `AutoFill::is_specified()` is removed; nothing in the crate called it. Test the three fields
 directly: `fill.competitors || fill.portfolio || fill.watchlist`. `DisplayGroupUpdate::new` is
 removed; construct it with the public field, `DisplayGroupUpdate { contract_info }`.
+
+### 96. Account newtypes live at `accounts::`; `account_summary` takes `impl Into<AccountGroup>`
+
+`accounts::types` is crate-private. `AccountId`, `ModelCode` and `AccountGroup` are re-exported
+at `ibapi::accounts`, as `ContractId` is at `ibapi::contracts`, and stay in the prelude.
+
+```rust,ignore
+// 5.x
+use ibapi::accounts::types::{AccountGroup, AccountId, ModelCode};
+// 6.0
+use ibapi::accounts::{AccountGroup, AccountId, ModelCode};
+```
+
+`account_summary` and `account_summary_snapshots` (async and blocking) take
+`group: impl Into<AccountGroup>` instead of `&AccountGroup`, like the id parameters (§27).
+`AccountGroup` gains `From<&String>` and `From<&AccountGroup>`, so `&str`, `String`, `&String`,
+`AccountGroup` and `&AccountGroup` all compile. An argument that took its type from the
+parameter (`&name.into()`) no longer does.
+
+```rust,ignore
+// 5.x
+let summary = client.account_summary(&AccountGroup("All".to_string()), AccountSummaryTags::ALL)?;
+// 6.0
+let summary = client.account_summary("All", AccountSummaryTags::ALL)?;
+```
+
+### 97. `Error::AccountUpdatesInUse` holds `String`s
+
+`Error::AccountUpdatesInUse { active, requested }` carries both accounts as `String` instead of
+`AccountId`: ids go in typed and come out raw (`docs/rules/style/id-parameters.md`). The message
+text is unchanged.
+
+```rust,ignore
+// 5.x
+Err(Error::AccountUpdatesInUse { active, .. }) => client.account_updates(active.clone()),
+if requested.0 == "DU1234567" { /* .. */ }
+// 6.0
+Err(Error::AccountUpdatesInUse { active, .. }) => client.account_updates(&active),
+if requested == "DU1234567" { /* .. */ }
+```

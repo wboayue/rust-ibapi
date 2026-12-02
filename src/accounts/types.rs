@@ -131,6 +131,18 @@ impl From<String> for AccountGroup {
     }
 }
 
+impl From<&String> for AccountGroup {
+    fn from(s: &String) -> Self {
+        Self(s.clone())
+    }
+}
+
+impl From<&AccountGroup> for AccountGroup {
+    fn from(group: &AccountGroup) -> Self {
+        group.clone()
+    }
+}
+
 #[cfg(test)]
 #[path = "types_tests.rs"]
 mod tests;

@@ -60,8 +60,8 @@ fn error_display() {
         ),
         (
             Error::AccountUpdatesInUse {
-                active: AccountId("DU1".into()),
-                requested: AccountId("DU2".into()),
+                active: "DU1".into(),
+                requested: "DU2".into(),
             },
             "account updates already streaming DU1; cancel it before requesting DU2",
         ),
@@ -269,8 +269,8 @@ fn clone_preserves_payloaded_variants() {
         tws_error_notice(404, "nope"),
         protobuf_decode_error(),
         Error::AccountUpdatesInUse {
-            active: AccountId("DU1".into()),
-            requested: AccountId("DU2".into()),
+            active: "DU1".into(),
+            requested: "DU2".into(),
         },
         Error::BufferLimitExceeded { limit: 5 },
         Error::OrderIdInRequestRange { order_id: 7 },
@@ -411,8 +411,8 @@ fn is_unsent_only_for_errors_raised_before_a_write() {
         (Error::AlreadySubscribed, true),
         (
             Error::AccountUpdatesInUse {
-                active: AccountId("DU1".into()),
-                requested: AccountId("DU2".into()),
+                active: "DU1".into(),
+                requested: "DU2".into(),
             },
             true,
         ),

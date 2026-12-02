@@ -5,7 +5,6 @@
 
 use thiserror::Error;
 
-use crate::accounts::types::AccountId;
 use crate::builder::ValidationError;
 use crate::market_data::historical::WhatToShow;
 use crate::messages::{Notice, ResponseMessage};
@@ -250,9 +249,9 @@ pub enum Error {
     #[error("account updates already streaming {active}; cancel it before requesting {requested}")]
     AccountUpdatesInUse {
         /// The account currently streaming.
-        active: AccountId,
+        active: String,
         /// The account that was refused.
-        requested: AccountId,
+        requested: String,
     },
 
     /// An order id at or above 1,500,000,000, the range reserved for request

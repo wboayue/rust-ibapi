@@ -8,7 +8,8 @@
 pub(crate) mod common;
 
 // Domain types
-pub mod types;
+pub(crate) mod types;
+pub use types::{AccountGroup, AccountId, ModelCode};
 
 mod builders;
 pub use builders::{AccountUpdatesMultiBuilder, PnLBuilder, PnLSingleBuilder, PositionsMultiBuilder};

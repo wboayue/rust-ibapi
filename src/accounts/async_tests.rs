@@ -1,6 +1,6 @@
 use super::*;
 use crate::accounts::common::test_tables::{OptionalFilters, OptionalModelCode};
-use crate::accounts::types::ModelCode;
+use crate::accounts::ModelCode;
 use crate::common::test_utils::helpers::*;
 use crate::messages::IncomingMessages;
 use crate::stubs::MessageBusStub;
@@ -109,10 +109,9 @@ async fn account_summary_works() {
     ]));
     let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
 
-    let group = AccountGroup("All".to_string());
     let tags = &[AccountSummaryTags::ACCOUNT_TYPE];
 
-    let mut subscription = client.account_summary(&group, tags).await.expect("request account_summary failed");
+    let mut subscription = client.account_summary("All", tags).await.expect("request account_summary failed");
 
     let first_update = subscription.next().await;
     match first_update {

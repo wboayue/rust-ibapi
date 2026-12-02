@@ -1,6 +1,6 @@
 use super::{AccountSummarySnapshot, AccountSummarySnapshots, SnapshotBuilder, Subscription};
 use crate::accounts::common::test_tables::{OptionalFilters, OptionalModelCode};
-use crate::accounts::types::{AccountGroup, AccountId, ModelCode};
+use crate::accounts::{AccountGroup, AccountId, ModelCode};
 use crate::accounts::{AccountSummaryTags, AccountUpdateMulti, LedgerOnly};
 use crate::client::ids::RequestId;
 use crate::common::test_utils::helpers::*;
@@ -155,10 +155,9 @@ fn account_summary_works() {
     ]));
     let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
 
-    let group = AccountGroup("All".to_string());
     let tags = &[AccountSummaryTags::ACCOUNT_TYPE];
 
-    let subscription = client.account_summary(&group, tags).expect("request account_summary failed");
+    let subscription = client.account_summary("All", tags).expect("request account_summary failed");
 
     let first_update = subscription.next_data();
     match first_update {

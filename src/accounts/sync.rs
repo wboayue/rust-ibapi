@@ -188,13 +188,10 @@ impl Client {
     /// ```no_run
     /// use ibapi::client::blocking::Client;
     /// use ibapi::accounts::AccountSummaryTags;
-    /// use ibapi::accounts::types::AccountGroup;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     ///
-    /// let group = AccountGroup("All".to_string());
-    ///
-    /// let subscription = client.account_summary(&group, &[AccountSummaryTags::ACCOUNT_TYPE]).expect("error requesting account summary");
+    /// let subscription = client.account_summary("All", &[AccountSummaryTags::ACCOUNT_TYPE]).expect("error requesting account summary");
     /// for summary in subscription.iter_data() {
     ///     match summary {
     ///         Ok(summary) => println!("{summary:?}"),
@@ -202,9 +199,9 @@ impl Client {
     ///     }
     /// }
     /// ```
-    pub fn account_summary(&self, group: &AccountGroup, tags: &[&str]) -> Result<Subscription<AccountSummaryResult>, Error> {
+    pub fn account_summary(&self, group: impl Into<AccountGroup>, tags: &[&str]) -> Result<Subscription<AccountSummaryResult>, Error> {
         let builder = self.request();
-        let request = encoders::encode_request_account_summary(builder.request_id(), group, tags)?;
+        let request = encoders::encode_request_account_summary(builder.request_id(), &group.into(), tags)?;
         builder.send(request)
     }
 
@@ -236,23 +233,26 @@ impl Client {
     /// ```no_run
     /// use ibapi::client::blocking::Client;
     /// use ibapi::accounts::AccountSummaryTags;
-    /// use ibapi::accounts::types::AccountGroup;
     /// use std::time::Duration;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     ///
-    /// let group = AccountGroup("All".to_string());
     /// let tags = &[AccountSummaryTags::NET_LIQUIDATION];
     ///
     /// let snapshots = client
-    ///     .account_summary_snapshots(&group, tags, Duration::from_secs(1))
+    ///     .account_summary_snapshots("All", tags, Duration::from_secs(1))
     ///     .expect("error requesting account summary");
     /// for snapshot in snapshots {
     ///     let snapshot = snapshot.expect("account summary error");
     ///     println!("{} rows", snapshot.len());
     /// }
     /// ```
-    pub fn account_summary_snapshots(&self, group: &AccountGroup, tags: &[&str], quiet: Duration) -> Result<AccountSummarySnapshots, Error> {
+    pub fn account_summary_snapshots(
+        &self,
+        group: impl Into<AccountGroup>,
+        tags: &[&str],
+        quiet: Duration,
+    ) -> Result<AccountSummarySnapshots, Error> {
         let subscription = self.account_summary(group, tags)?;
 
         Ok(AccountSummarySnapshots {

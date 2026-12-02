@@ -213,6 +213,19 @@ mod account_group {
     }
 
     #[test]
+    fn from_string_ref() {
+        let owned_string = "All".to_string();
+        let group = AccountGroup::from(&owned_string);
+        assert_eq!(group.0, "All");
+    }
+
+    #[test]
+    fn from_account_group_ref() {
+        let group = AccountGroup::from("All");
+        assert_eq!(AccountGroup::from(&group), group);
+    }
+
+    #[test]
     fn empty_group() {
         let group = AccountGroup::from("");
         assert_eq!(group.as_str(), "");
