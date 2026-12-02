@@ -2919,9 +2919,9 @@ Err(Error::Parse { value, reason, .. }) => log::warn!("bad value {value:?}: {rea
 
 ### 93. `request_fa` is `fa_config`; `subscribe_to_group_events` is `display_group_events`
 
-Every other `Client` method is named for what it returns. These two were the only `request_*` and
-`subscribe_*` methods, and are renamed (async and blocking) with no deprecated alias. Arguments
-and return types are unchanged. `display_group_events` pairs with `display_groups()`.
+These were the only `request_*` / `subscribe_*` methods on `Client`; the getters around them are
+named for what they return (`display_groups`, `family_codes`, …). Both are renamed (async and
+blocking) with no deprecated alias. Arguments and return types are unchanged. `display_group_events` pairs with `display_groups()`.
 
 ```rust,ignore
 // 5.x
@@ -2960,7 +2960,7 @@ The compiler finds every use. It doesn't catch the serialized form: `FamilyCode`
 
 `WshEventDataBuilder::limit` and `WshEventFilterBuilder::limit` take `u16` instead of `i32`, as
 `HistoricalNewsBuilder::limit` does, so a negative limit no longer compiles; it was sent to TWS
-unchecked. An `i32` variable needs a conversion; a literal compiles as before.
+unchecked. An `i32` variable needs a conversion; a non-negative literal compiles as before.
 
 ```rust,ignore
 // 5.x

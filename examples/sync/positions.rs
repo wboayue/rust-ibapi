@@ -31,8 +31,8 @@ fn main() {
                 )
             }
             PositionUpdate::End => {
-                println!("PositionEnd");
-                // all positions received. could continue listening for new additions or cancel.
+                println!("All positions received.");
+                // could continue listening for new additions or cancel.
                 positions.cancel();
                 break;
             }

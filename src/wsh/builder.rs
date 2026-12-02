@@ -55,7 +55,7 @@ impl<'a, C> WshEventDataBuilder<'a, C> {
         self
     }
 
-    /// Cap the number of events returned. TWS allows at most 100.
+    /// Cap the number of events returned. Non-negative by type; the client does not check an upper bound.
     pub fn limit(mut self, limit: u16) -> Self {
         self.limit = Some(limit);
         self
@@ -87,7 +87,7 @@ impl<'a, C> WshEventFilterBuilder<'a, C> {
         }
     }
 
-    /// Cap the number of events returned. TWS allows at most 100.
+    /// Cap the number of events returned. Non-negative by type; the client does not check an upper bound.
     pub fn limit(mut self, limit: u16) -> Self {
         self.limit = Some(limit);
         self

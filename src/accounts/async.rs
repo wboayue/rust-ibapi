@@ -53,7 +53,7 @@ impl Client {
     ///     while let Some(item) = subscription.next().await {
     ///         match item {
     ///             Ok(SubscriptionItem::Data(PositionUpdate::Position(position))) => println!("{position:?}"),
-    ///             Ok(SubscriptionItem::Data(PositionUpdate::End))        => println!("initial set of positions received"),
+    ///             Ok(SubscriptionItem::Data(PositionUpdate::End)) => println!("initial set of positions received"),
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
     ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => eprintln!("Error: {e}"),
