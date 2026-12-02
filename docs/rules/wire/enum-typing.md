@@ -128,7 +128,15 @@ exists.
 
 Shipped-outcome ledger: `docs/migration-3.0.md` §5, §9–§12, §23, §29, §30;
 `docs/migration-4.0.md` §2, §9, §13–§15; `docs/migration-5.0.md` §1, §7;
-`docs/migration-6.0.md` §2–§3, §6–§7, §32, §37, §46, §61. Consult it rather than re-deriving which fields were converted.
+`docs/migration-6.0.md`: [`ComboLegOpenClose`](../../migration-6.0.md#combolegopenclose-and-marketdatatype-keep-unrecognized-codes),
+[`ArticleType`](../../migration-6.0.md#articletype-keeps-unrecognized-codes),
+[`TickType::Unknown`](../../migration-6.0.md#ticktypeunknown-carries-the-tick-id),
+[fund enums](../../migration-6.0.md#fund-enums-keep-unknown-values-their-fields-are-option),
+[`OrderType`](../../migration-6.0.md#orders-order-type-fields-are-optionordertype-not-string),
+[`AdjustableTrailingUnit`](../../migration-6.0.md#orderadjustable_trailing_unit-is-an-adjustabletrailingunit),
+[`ShortSaleSlot`](../../migration-6.0.md#combolegshort_sale_slot-and-orderdelta_neutral_short_sale_slot-are-shortsaleslot),
+[`OrderOpenClose`](../../migration-6.0.md#the-hedges-openclose-is-optionorderopenclose). Consult it rather than
+re-deriving which fields were converted.
 
 - #518 — established the pattern (`OrderStatus.status` → `OrderStatusKind`).
 - #556, #558 — the generic `parse_required` / `parse_optional` shape.
