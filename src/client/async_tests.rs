@@ -48,7 +48,7 @@ async fn debug_shows_server_version_and_client_id() {
     let debug = format!("{client:?}");
     assert_eq!(
         debug,
-        format!("Client {{ server_version: {SERVER_VERSION}, server_time: None, client_id: 100 }}")
+        format!("Client {{ server_version: {SERVER_VERSION}, connection_time: None, client_id: 100 }}")
     );
 }
 

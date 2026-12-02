@@ -2036,7 +2036,7 @@ pub enum Orders {
 ///
 /// Sent as TWS's `apiOnly` flag: `Yes` is `true`.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ApiOnly {
     /// Only orders placed through the API.
     Yes,
@@ -2048,7 +2048,7 @@ pub enum ApiOnly {
 ///
 /// Sent as TWS's `autoBind` flag: `Yes` is `true`.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AutoBind {
     /// Newly created orders are assigned an API order ID and implicitly associated with this client.
     Yes,

@@ -500,7 +500,7 @@ pub struct UserInfo {
 ///
 /// Sent as TWS's `ledgerAndNLV` flag: `Yes` is `true`.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LedgerOnly {
     /// Only the per-currency ledger keys.
     Yes,

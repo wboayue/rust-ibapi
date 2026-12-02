@@ -321,3 +321,35 @@ fn model_code_string_operations() {
     assert!(code.ends_with("test"));
     assert_eq!(code.split('_').count(), 2);
 }
+
+fn bare_string_round_trip<T>(value: T) -> (String, T)
+where
+    T: serde::Serialize + serde::de::DeserializeOwned,
+{
+    let json = serde_json::to_string(&value).unwrap();
+    let back = serde_json::from_str(&json).unwrap();
+    (json, back)
+}
+
+#[test]
+fn ids_serialize_as_bare_strings() {
+    let cases: [(&str, String, String); 3] = [
+        ("AccountId", {
+            let (json, back) = bare_string_round_trip(AccountId::from("DU123"));
+            (json, back.0)
+        }),
+        ("ModelCode", {
+            let (json, back) = bare_string_round_trip(ModelCode::from("DU123"));
+            (json, back.0)
+        }),
+        ("AccountGroup", {
+            let (json, back) = bare_string_round_trip(AccountGroup::from("DU123"));
+            (json, back.0)
+        }),
+    ]
+    .map(|(name, (json, back))| (name, json, back));
+    for (name, json, back) in cases {
+        assert_eq!(json, "\"DU123\"", "{name}");
+        assert_eq!(back, "DU123", "{name}");
+    }
+}

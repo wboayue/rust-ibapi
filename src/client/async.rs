@@ -52,7 +52,7 @@ impl std::fmt::Debug for Client {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Client")
             .field("server_version", &self.server_version())
-            .field("server_time", &self.connection_time)
+            .field("connection_time", &self.connection_time)
             .field("client_id", &self.client_id)
             .finish()
     }
