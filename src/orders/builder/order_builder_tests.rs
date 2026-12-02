@@ -2614,3 +2614,45 @@ fn zero_quantity_without_cash_qty_still_fails() {
     let err = Order::builder().buy(0).limit(1.10).build().unwrap_err();
     assert_validation(err, ValidationError::InvalidQuantity(0.0));
 }
+
+#[test]
+fn identification_and_display_setters_reach_the_order() {
+    let hedge = DeltaNeutralHedge {
+        contract_id: 265598,
+        ..DeltaNeutralHedge::new(OrderType::Market)
+    };
+    let order = Order::builder()
+        .buy(1000)
+        .volatility_order(20.0, VolatilityType::Annual)
+        .order_ref("rebalance-42")
+        .model_code("Technology")
+        .display_size(100)
+        .min_qty(200)
+        .ext_operator("TRADER7")
+        .manual_order_indicator(1)
+        .delta_neutral(hedge.clone())
+        .build()
+        .unwrap();
+
+    assert_eq!(order.order_ref, "rebalance-42");
+    assert_eq!(order.model_code, "Technology");
+    assert_eq!(order.display_size, Some(100));
+    assert_eq!(order.min_qty, Some(200));
+    assert_eq!(order.ext_operator, "TRADER7");
+    assert_eq!(order.manual_order_indicator, Some(1));
+    assert_eq!(order.delta_neutral, Some(hedge));
+}
+
+#[test]
+fn identification_and_display_unset_keep_order_defaults() {
+    let order = Order::builder().buy(100).limit(50.0).build().unwrap();
+    let default = Order::default();
+
+    assert_eq!(order.order_ref, default.order_ref);
+    assert_eq!(order.model_code, default.model_code);
+    assert_eq!(order.display_size, default.display_size);
+    assert_eq!(order.min_qty, default.min_qty);
+    assert_eq!(order.ext_operator, default.ext_operator);
+    assert_eq!(order.manual_order_indicator, default.manual_order_indicator);
+    assert_eq!(order.delta_neutral, default.delta_neutral);
+}

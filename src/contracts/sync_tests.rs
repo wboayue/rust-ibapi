@@ -689,3 +689,30 @@ fn option_chain_buffer_limit_reaches_the_bus() {
     );
     assert_eq!(request_message_count(&message_bus), 2, "the rejected request sends nothing");
 }
+
+#[test]
+fn option_chain_fetch_collects_to_end() {
+    for test_case in option_chain_test_cases() {
+        let message_bus = Arc::new(MessageBusStub::with_ordered_responses(test_case.ordered_responses.clone()));
+        let client = Client::stubbed(message_bus.clone(), server_versions::SEC_DEF_OPT_PARAMS_REQ);
+
+        // Owned strings, which `impl Into<Symbol>` / `impl Into<Exchange>` take.
+        let mut builder = client.option_chain(test_case.symbol.to_string(), test_case.security_type.clone(), test_case.contract_id);
+        if let Some(exchange) = test_case.exchange {
+            builder = builder.exchange(exchange.to_string());
+        }
+        let chains = builder.fetch().unwrap_or_else(|e| panic!("Test '{}' failed: {e}", test_case.name));
+
+        assert_eq!(chains.len(), test_case.expected_count, "Test '{}' count mismatch", test_case.name);
+        assert_request(
+            &message_bus,
+            0,
+            &option_chain_request()
+                .request_id(TEST_REQ_ID_FIRST)
+                .symbol(test_case.symbol)
+                .exchange(test_case.exchange)
+                .security_type(test_case.security_type.clone())
+                .contract_id(test_case.contract_id),
+        );
+    }
+}

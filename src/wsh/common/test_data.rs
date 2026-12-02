@@ -15,5 +15,4 @@ pub const REQUEST_ID_METADATA: i32 = 9000;
 pub const REQUEST_ID_FILTER: i32 = 9003;
 
 /// Common test filter
-#[cfg(feature = "sync")]
 pub const TEST_FILTER: &str = "earnings";

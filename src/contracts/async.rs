@@ -321,7 +321,7 @@ impl Client {
     /// ```
     pub fn option_chain<'a>(
         &'a self,
-        symbol: &'a str,
+        symbol: impl Into<Symbol>,
         security_type: SecurityType,
         contract_id: impl Into<ContractId>,
     ) -> OptionChainBuilder<'a, Self> {

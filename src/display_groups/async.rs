@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::client::ClientRequestBuilders;
 use crate::common::request_helpers::{self, expect_proto};
+use crate::contracts::{ContractId, Exchange};
 use crate::subscriptions::Subscription;
 use crate::transport::AsyncMessageBus;
 use crate::{Client, Error};
@@ -73,6 +74,51 @@ impl DisplayGroupSubscription {
     pub async fn update(&self, contract_info: &str) -> Result<(), Error> {
         let request = encoders::encode_update_display_group(self.request_id, contract_info)?;
         self.message_bus.send_message(request).await
+    }
+
+    /// Display one contract in the TWS display group: [`update`](Self::update) with
+    /// `"<contract_id>@<exchange>"`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:7497", 100).await.expect("connection failed");
+    ///     let mut subscription = client.display_group_events(1).await.expect("subscription failed");
+    ///
+    ///     subscription.update_contract(265598, "SMART").await.expect("update failed");
+    ///     while let Some(Ok(SubscriptionItem::Data(update))) = subscription.next().await {
+    ///         println!("group shows {}", update.contract_info);
+    ///     }
+    /// }
+    /// ```
+    pub async fn update_contract(&self, contract_id: impl Into<ContractId>, exchange: impl Into<Exchange>) -> Result<(), Error> {
+        self.update(&encoders::contract_info(contract_id.into().value(), &exchange.into())).await
+    }
+
+    /// Clear the TWS display group's selection: [`update`](Self::update) with `"none"`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:7497", 100).await.expect("connection failed");
+    ///     let mut subscription = client.display_group_events(1).await.expect("subscription failed");
+    ///
+    ///     subscription.clear().await.expect("update failed");
+    ///     while let Some(Ok(SubscriptionItem::Data(update))) = subscription.next().await {
+    ///         println!("group shows {}", update.contract_info);
+    ///     }
+    /// }
+    /// ```
+    pub async fn clear(&self) -> Result<(), Error> {
+        self.update(encoders::NO_SELECTION).await
     }
 }
 
