@@ -55,11 +55,45 @@ impl<'a, C> ExerciseOptionsBuilder<'a, C> {
 
 impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
     /// Exercise `quantity` contracts.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::prelude::*;
+    ///
+    /// let mut events = client
+    ///     .exercise_options(contract)
+    ///     .exercise(1)
+    ///     .submit()
+    ///     .await?
+    ///     .filter_data();
+    /// if let Some(event) = events.next().await {
+    ///     println!("first exercise event: {:?}", event?);
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn exercise(self, quantity: i32) -> ExerciseOptionsBuilder<'a, C, ExerciseAction> {
         self.with_action(ExerciseAction::Exercise, quantity)
     }
 
     /// Let `quantity` contracts lapse.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// let subscription = client
+    ///     .exercise_options(contract)
+    ///     .lapse(1)
+    ///     .submit()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn lapse(self, quantity: i32) -> ExerciseOptionsBuilder<'a, C, ExerciseAction> {
         self.with_action(ExerciseAction::Lapse, quantity)
     }
@@ -76,6 +110,21 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
 
     /// Account holding the options. If unset, no account is sent; on a single-account login TWS
     /// then uses the logged-in account.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// let subscription = client
+    ///     .exercise_options(contract)
+    ///     .exercise(1)
+    ///     .account("DU1234567")
+    ///     .submit()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn account(mut self, account: impl Into<AccountId>) -> Self {
         self.fields.account = Some(account.into());
         self
@@ -83,6 +132,22 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
 
     /// Override the system's natural action. For example, exercise an option that is out of the
     /// money, which by its natural action would not be exercised.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// // Exercise even though the option is out of the money.
+    /// let subscription = client
+    ///     .exercise_options(contract)
+    ///     .exercise(1)
+    ///     .override_natural_action()
+    ///     .submit()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn override_natural_action(mut self) -> Self {
         self.fields.override_natural_action = true;
         self
@@ -91,6 +156,23 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
     /// Time at which the options should be exercised. Defaults to now. Requires TWS API 10.26 or
     /// higher. Sent in UTC as `yyyymmdd hh:mm:ss UTC`, the form TWS accepted for an order's and
     /// a cancel's manual time; not probed on an exercise request.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use time::macros::datetime;
+    ///
+    /// let subscription = client
+    ///     .exercise_options(contract)
+    ///     .exercise(1)
+    ///     .manual_order_time(datetime!(2026-12-18 15:00 UTC))
+    ///     .submit()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn manual_order_time(mut self, time: OffsetDateTime) -> Self {
         self.fields.manual_order_time = Some(time);
         self
@@ -100,6 +182,21 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
     /// `exerciseOptions`. If unset or empty, none is sent. TWS rejects the exercise with error 145
     /// unless the account's configuration allows a customer account, even when the value is the
     /// account itself (live: 2026-11-15, a plain paper account).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// let subscription = client
+    ///     .exercise_options(contract)
+    ///     .exercise(1)
+    ///     .customer_account("CUST001")
+    ///     .submit()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn customer_account(mut self, customer_account: impl Into<String>) -> Self {
         self.fields.customer_account = Some(customer_account.into());
         self
@@ -108,6 +205,21 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
     /// Flag the request as from a professional customer: the `professionalCustomer` parameter of
     /// IBKR's `exerciseOptions`. Off by default. TWS rejects the exercise with error 145 unless the
     /// account's configuration allows the flag (live: 2026-11-15, a plain paper account).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// let subscription = client
+    ///     .exercise_options(contract)
+    ///     .exercise(1)
+    ///     .professional_customer()
+    ///     .submit()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn professional_customer(mut self) -> Self {
         self.fields.professional_customer = true;
         self
