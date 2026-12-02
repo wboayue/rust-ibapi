@@ -714,6 +714,36 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     ///
     /// A shared-channel cancel (`positions`, account updates) keeps running if
     /// the caller stops waiting.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///     let contract = Contract::stock("AAPL").build();
+    ///     let mut subscription = client.realtime_bars(&contract).subscribe().await.expect("request failed");
+    ///
+    ///     let mut received = 0;
+    ///     while let Some(item) = subscription.next().await {
+    ///         match item {
+    ///             Ok(SubscriptionItem::Data(bar)) => {
+    ///                 println!("{bar:?}");
+    ///                 received += 1;
+    ///                 if received == 10 {
+    ///                     subscription.cancel().await;
+    ///                 }
+    ///             }
+    ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
+    ///             // After `cancel`: `Error::Cancelled`, then the end.
+    ///             Err(e) => eprintln!("ended: {e}"),
+    ///         }
+    ///     }
+    /// }
+    /// ```
     pub async fn cancel(&self) {
         // The route itself is released at drop, by liveness.
         let request = &self.request;

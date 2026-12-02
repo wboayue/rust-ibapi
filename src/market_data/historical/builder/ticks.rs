@@ -90,6 +90,23 @@ impl<'a, C> HistoricalTicksBuilder<'a, C> {
     ///     .ending(datetime!(2026-11-13 14:35 UTC));
     /// # }
     /// ```
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // The first 100 ticks at or after the open; `.last()`, `.mid_point()` or
+    /// // `.bid_ask(..)` sends the request.
+    /// let request = client
+    ///     .historical_ticks(&contract)
+    ///     .starting(datetime!(2026-11-13 14:30 UTC))
+    ///     .count(100);
+    /// # }
+    /// ```
     pub fn starting(self, start: OffsetDateTime) -> HistoricalTicksBuilder<'a, C, Starting> {
         self.with_anchor(Starting(start))
     }
@@ -100,6 +117,22 @@ impl<'a, C> HistoricalTicksBuilder<'a, C> {
     /// returns ticks up to 14:29:59. A reply holds whole seconds, so it can carry more ticks
     /// than requested, except that a bid/ask or midpoint reply holds one tick of its earliest
     /// second. To fetch every tick in a range, use [`between`](Self::between).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // The last 100 ticks before the close.
+    /// let request = client
+    ///     .historical_ticks(&contract)
+    ///     .ending(datetime!(2026-11-13 21:00 UTC))
+    ///     .count(100);
+    /// # }
+    /// ```
     pub fn ending(self, end: OffsetDateTime) -> HistoricalTicksBuilder<'a, C, Ending> {
         self.with_anchor(Ending(end))
     }
@@ -265,6 +298,23 @@ async fn main() {
 
 impl<'a, C, A> HistoricalTicksBuilder<'a, C, A> {
     /// Override regular- vs extended-hours (defaults to `TradingHours::Regular`).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::TradingHours;
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // Include ticks from outside regular trading hours.
+    /// let request = client
+    ///     .historical_ticks(&contract)
+    ///     .ending(datetime!(2026-11-13 23:00 UTC))
+    ///     .trading_hours(TradingHours::Extended);
+    /// # }
+    /// ```
     pub fn trading_hours(mut self, trading_hours: TradingHours) -> Self {
         self.trading_hours = trading_hours;
         self
@@ -391,6 +441,22 @@ pub struct HistoricalTicksBetweenBuilder<'a, C> {
 impl<C> HistoricalTicksBetweenBuilder<'_, C> {
     /// Override regular- vs extended-hours (defaults to the value set on
     /// [`HistoricalTicksBuilder`], which defaults to `TradingHours::Regular`).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::TradingHours;
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// let request = client
+    ///     .historical_ticks(&contract)
+    ///     .between(datetime!(2026-11-13 13:00 UTC), datetime!(2026-11-13 14:30 UTC))
+    ///     .trading_hours(TradingHours::Extended);
+    /// # }
+    /// ```
     pub fn trading_hours(mut self, trading_hours: TradingHours) -> Self {
         self.trading_hours = trading_hours;
         self

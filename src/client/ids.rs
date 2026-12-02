@@ -68,6 +68,16 @@ pub struct OrderId(pub i32);
 
 impl OrderId {
     /// Creates a new OrderId
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::OrderId;
+    ///
+    /// let id = OrderId::new(42);
+    /// assert_eq!(id.value(), 42);
+    /// assert_eq!(id, OrderId::from(42));
+    /// ```
     pub fn new(id: i32) -> Self {
         Self(id)
     }

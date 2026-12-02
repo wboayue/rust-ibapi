@@ -21,6 +21,11 @@ use crate::market_data::TradingHours;
 impl Client {
     /// Returns the timestamp of earliest available historical data for a contract and data type.
     ///
+    /// # Arguments
+    /// * `contract` - [Contract] to retrieve the head timestamp for.
+    /// * `what_to_show` - requested bar type: [WhatToShow].
+    /// * `trading_hours` - Use [TradingHours::Regular] for data generated only during regular trading hours, or [TradingHours::Extended] to include data from outside regular trading hours.
+    ///
     /// # Errors
     /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
     ///
@@ -40,7 +45,7 @@ impl Client {
     ///
     /// let result = client.head_timestamp(&contract, what_to_show, trading_hours).expect("head timestamp failed");
     ///
-    /// print!("head_timestamp: {result:?}");
+    /// println!("head_timestamp: {result:?}");
     /// ```
     pub fn head_timestamp(&self, contract: &Contract, what_to_show: WhatToShow, trading_hours: TradingHours) -> Result<OffsetDateTime, Error> {
         request_helpers::blocking::one_shot_cancelling::<HeadTimestampRequest>(self, |request_id| {

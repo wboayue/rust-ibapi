@@ -145,6 +145,10 @@ impl Client {
     /// methods, and [`MarketDepths`] for handling a book reset (317) and halt
     /// (316).
     ///
+    /// # Arguments
+    /// * `contract` - The [Contract] to request the order book for.
+    /// * `number_of_rows` - The number of rows (price levels) on each side of the book.
+    ///
     /// # Examples
     ///
     /// ```no_run

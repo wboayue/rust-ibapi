@@ -55,6 +55,14 @@ pub enum SubscriptionItem<T> {
 
 impl<T> SubscriptionItem<T> {
     /// Returns the inner data value, dropping notices and gaps. Pure conversion — no side effects.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::subscriptions::SubscriptionItem;
+    ///
+    /// assert_eq!(SubscriptionItem::Data(42).into_data(), Some(42));
+    /// ```
     pub fn into_data(self) -> Option<T> {
         match self {
             SubscriptionItem::Data(t) => Some(t),

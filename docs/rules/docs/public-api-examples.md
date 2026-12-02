@@ -9,7 +9,7 @@ triggers:
   - a reviewer calls an example redundant with the builder's
 symbols: [Examples, no_run]
 related: [doc-parity-audit, param-budget, user-docs-sync]
-precedents: ["#657", "#659", "#751"]
+precedents: ["#657", "#659", "#751", "#1459"]
 ---
 
 Every `pub fn`, `pub` constructor, and public builder entry point gets a `# Examples` heading
@@ -37,9 +37,14 @@ with the same method's sync/async counterpart; see [doc parity audit](doc-parity
 
 ## Coverage today
 
-Since #751 every `impl Client` method carries one except the exempt accessors (`client_id`,
-`next_order_id`, `connection_time`, `time_zone`); so does every `orders::order_builder` free
-function. A new method ships with its example. The singular `# Example` heading should not
+Since #751 every `impl Client` method carries one, and since #1459 so do the accessors
+`client_id`, `next_order_id`, `connection_time` and `time_zone`; so does every
+`orders::order_builder` free function. A new method ships with its example.
+
+A setter on a builder generic over the client (`HistoricalDataBuilder<'a, C>`) has one example
+for both clients: take the client as a hidden parameter, `# fn example(client: &ibapi::Client) {`,
+and stop at the setter. `ibapi::Client` is whichever client the build has, so the example
+compiles in every feature leg; the terminal's own examples show what comes back. The singular `# Example` heading should not
 reappear: `grep -rnE '^\s*//[/!] # Example\s*$' src | grep -v _tests.rs` prints nothing.
 
 ## Precedents
@@ -50,3 +55,5 @@ reappear: `grep -rnE '^\s*//[/!] # Example\s*$' src | grep -v _tests.rs` prints 
   of `order_update_stream`'s four variants, a `DisplayGroupSubscription` dropped after
   `.update(..)`.
 - #751 — closed the backfill on the last eight `Client` methods.
+- #1459 — backfilled the non-orders modules: client accessors, market-data and contract
+  builders, subscription readers. Generic builder setters took the hidden-client form above.

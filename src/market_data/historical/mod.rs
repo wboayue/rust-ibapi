@@ -372,26 +372,66 @@ impl Duration {
     pub const YEAR: Self = Self::years(1);
 
     /// Build a duration described in seconds (`S` unit).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::historical::Duration;
+    ///
+    /// assert_eq!(Duration::seconds(3600).to_string(), "3600 S");
+    /// ```
     pub const fn seconds(seconds: i32) -> Self {
         Self { value: seconds, unit: 'S' }
     }
 
     /// Build a duration described in days (`D` unit).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::historical::Duration;
+    ///
+    /// assert_eq!(Duration::days(5).to_string(), "5 D");
+    /// ```
     pub const fn days(days: i32) -> Self {
         Self { value: days, unit: 'D' }
     }
 
     /// Build a duration described in weeks (`W` unit).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::historical::Duration;
+    ///
+    /// assert_eq!(Duration::weeks(2).to_string(), "2 W");
+    /// ```
     pub const fn weeks(weeks: i32) -> Self {
         Self { value: weeks, unit: 'W' }
     }
 
     /// Build a duration described in months (`M` unit).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::historical::Duration;
+    ///
+    /// assert_eq!(Duration::months(6).to_string(), "6 M");
+    /// ```
     pub const fn months(months: i32) -> Self {
         Self { value: months, unit: 'M' }
     }
 
     /// Build a duration described in years (`Y` unit).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::historical::Duration;
+    ///
+    /// assert_eq!(Duration::years(1).to_string(), "1 Y");
+    /// ```
     pub const fn years(years: i32) -> Self {
         Self { value: years, unit: 'Y' }
     }

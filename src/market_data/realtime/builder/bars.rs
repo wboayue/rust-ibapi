@@ -35,18 +35,55 @@ impl<'a, C> RealtimeBarsBuilder<'a, C> {
     }
 
     /// Override the data type to stream (defaults to `WhatToShow::Trades`).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::realtime::WhatToShow;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // 5-second midpoint bars; `.subscribe()` starts the stream.
+    /// let request = client.realtime_bars(&contract).what_to_show(WhatToShow::MidPoint);
+    /// # }
+    /// ```
     pub fn what_to_show(mut self, what_to_show: WhatToShow) -> Self {
         self.what_to_show = what_to_show;
         self
     }
 
     /// Override regular- vs extended-hours (defaults to `TradingHours::Regular`).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::TradingHours;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // Keep bars coming outside regular trading hours.
+    /// let request = client.realtime_bars(&contract).trading_hours(TradingHours::Extended);
+    /// # }
+    /// ```
     pub fn trading_hours(mut self, trading_hours: TradingHours) -> Self {
         self.trading_hours = trading_hours;
         self
     }
 
     /// Reserved real-time-bars options. Rarely populated by TWS users.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// let request = client.realtime_bars(&contract).options(Vec::new());
+    /// # }
+    /// ```
     pub fn options(mut self, options: Vec<TagValue>) -> Self {
         self.options = options;
         self

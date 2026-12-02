@@ -84,6 +84,21 @@ impl<'a, C> MarketDataBuilder<'a, C> {
     /// See [`Self::subscribe`] for a runnable end-to-end example.
     ///
     /// [`GenericTick::SHORTABLE`]: crate::market_data::realtime::GenericTick::SHORTABLE
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::{Contract, SecurityType};
+    /// use ibapi::market_data::realtime::GenericTick;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// let mut request = client.market_data(&contract).add_generic_tick(GenericTick::RT_VOLUME);
+    /// if contract.security_type == Some(SecurityType::Stock) {
+    ///     request = request.add_generic_tick(GenericTick::SHORTABLE);
+    /// }
+    /// # }
+    /// ```
     pub fn add_generic_tick(mut self, tick: impl Into<GenericTick>) -> Self {
         self.generic_ticks.push(tick.into());
         self
@@ -93,6 +108,18 @@ impl<'a, C> MarketDataBuilder<'a, C> {
     ///
     /// When enabled, the subscription will receive current market data once
     /// and then automatically end with a SnapshotEnd tick type.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // One round of ticks, then the subscription ends.
+    /// let request = client.market_data(&contract).snapshot();
+    /// # }
+    /// ```
     pub fn snapshot(mut self) -> Self {
         self.snapshot = true;
         self
@@ -102,6 +129,17 @@ impl<'a, C> MarketDataBuilder<'a, C> {
     ///
     /// For U.S. stocks, a regulatory snapshot request requires the
     /// subscription of Market Data for US Securities and Futures Snapshot Bundle.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// let request = client.market_data(&contract).regulatory_snapshot();
+    /// # }
+    /// ```
     pub fn regulatory_snapshot(mut self) -> Self {
         self.regulatory_snapshot = true;
         self
@@ -111,6 +149,18 @@ impl<'a, C> MarketDataBuilder<'a, C> {
     ///
     /// This is the default behavior - data will stream continuously
     /// until the subscription is cancelled.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    ///
+    /// # fn example(client: &ibapi::Client, want_snapshot: bool) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// let request = client.market_data(&contract);
+    /// let request = if want_snapshot { request.snapshot() } else { request.streaming() };
+    /// # }
+    /// ```
     pub fn streaming(mut self) -> Self {
         self.snapshot = false;
         self

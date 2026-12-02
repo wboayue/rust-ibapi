@@ -594,6 +594,25 @@ impl std::fmt::Debug for AccountSummarySnapshots {
 impl AccountSummarySnapshots {
     /// Cancels the underlying subscription. Iteration then ends, after a final snapshot of any rows
     /// not yet emitted.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::accounts::AccountSummaryTags;
+    /// use std::time::Duration;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// let mut snapshots = client
+    ///     .account_summary_snapshots("All", &[AccountSummaryTags::NET_LIQUIDATION], Duration::from_secs(1))
+    ///     .expect("error requesting account summary");
+    ///
+    /// // Stop after the first snapshot.
+    /// if let Some(snapshot) = snapshots.next() {
+    ///     println!("{:?}", snapshot.expect("account summary error"));
+    ///     snapshots.cancel();
+    /// }
+    /// ```
     pub fn cancel(&self) {
         self.subscription.cancel();
     }

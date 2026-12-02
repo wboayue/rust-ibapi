@@ -96,6 +96,9 @@ impl Client {
     /// A list of market rule ids can be obtained by invoking [Self::contract_details()] for a particular contract.
     /// The returned market rule ID list will provide the market rule ID for the instrument in the correspond valid exchange list in [`crate::contracts::ContractDetails`].
     ///
+    /// # Arguments
+    /// * `market_rule_id` - The market rule ID to query
+    ///
     /// # Errors
     /// [`Error::Timeout`] if TWS sends no answer within 30 seconds, or within [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout) when set.
     ///
@@ -211,13 +214,13 @@ impl Client {
     ///
     /// ```no_run
     /// use ibapi::client::blocking::Client;
-    /// use ibapi::contracts::{Contract, ExpirationDate, OptionRight};
+    /// use ibapi::contracts::Contract;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     ///
-    /// let contract = Contract::option("AAPL", ExpirationDate::new(2025, 12, 19).expect("valid date"), 150.0, OptionRight::Call);
+    /// let contract = Contract::call("AAPL").strike(150.0).expires_on(2026, 12, 18).build().expect("valid option");
     /// let calculation = client.calculate_option_price(&contract, 0.2, 235.0).expect("request failed");
-    /// println!("calculation: {calculation:?}");
+    /// println!("price: {:?}, delta: {:?}", calculation.option_price, calculation.delta);
     /// ```
     pub fn calculate_option_price(&self, contract: &Contract, volatility: f64, underlying_price: f64) -> Result<OptionComputation, Error> {
         request_helpers::blocking::one_shot_cancelling::<OptionPriceRequest>(self, |request_id| {
@@ -239,13 +242,13 @@ impl Client {
     ///
     /// ```no_run
     /// use ibapi::client::blocking::Client;
-    /// use ibapi::contracts::{Contract, ExpirationDate, OptionRight};
+    /// use ibapi::contracts::Contract;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     ///
-    /// let contract = Contract::option("AAPL", ExpirationDate::new(2023, 5, 19).expect("valid date"), 150.0, OptionRight::Call);
+    /// let contract = Contract::call("AAPL").strike(150.0).expires_on(2026, 12, 18).build().expect("valid option");
     /// let calculation = client.calculate_implied_volatility(&contract, 25.0, 235.0).expect("request failed");
-    /// println!("calculation: {calculation:?}");
+    /// println!("implied volatility: {:?}", calculation.implied_volatility);
     /// ```
     pub fn calculate_implied_volatility(&self, contract: &Contract, option_price: f64, underlying_price: f64) -> Result<OptionComputation, Error> {
         request_helpers::blocking::one_shot_cancelling::<ImpliedVolatilityRequest>(self, |request_id| {

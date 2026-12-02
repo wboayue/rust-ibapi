@@ -24,11 +24,29 @@ pub enum TradingHours {
 
 impl TradingHours {
     /// Returns true if only regular trading hours should be used
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::TradingHours;
+    ///
+    /// assert!(TradingHours::Regular.use_rth());
+    /// assert!(!TradingHours::Extended.use_rth());
+    /// ```
     pub fn use_rth(&self) -> bool {
         matches!(self, TradingHours::Regular)
     }
 
     /// Creates TradingHours from a boolean use_rth value
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::TradingHours;
+    ///
+    /// assert_eq!(TradingHours::from_use_rth(true), TradingHours::Regular);
+    /// assert_eq!(TradingHours::from_use_rth(false), TradingHours::Extended);
+    /// ```
     pub fn from_use_rth(use_rth: bool) -> Self {
         if use_rth {
             TradingHours::Regular

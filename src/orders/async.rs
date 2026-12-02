@@ -757,7 +757,8 @@ impl Client {
         ))
     }
 
-    /// Requests all open orders placed by this specific API client.
+    /// Requests all open orders placed by this specific API client (identified by the API client id).
+    /// For client ID 0, this will bind previous manual TWS orders.
     ///
     /// Overlapping requests each read their own reply. A request dropped before its
     /// `OpenOrderEnd` arrives, abandoned mid-reply or after the caller's own timeout, stays

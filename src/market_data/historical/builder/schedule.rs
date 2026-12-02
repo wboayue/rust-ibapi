@@ -34,6 +34,22 @@ impl<'a, C> HistoricalScheduleBuilder<'a, C> {
     /// [`ContinuousFuture`](SecurityType::ContinuousFuture) (error 10339, live: 2026-11-22), so
     /// for one [`fetch`](HistoricalScheduleBuilder::fetch) fails with [`Error::InvalidArgument`]
     /// and nothing is sent.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::ToDuration;
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // The sessions of the week before 2026-11-14.
+    /// let request = client
+    ///     .historical_schedule(&contract, 7.days())
+    ///     .ending(datetime!(2026-11-14 0:00 UTC));
+    /// # }
+    /// ```
     pub fn ending(mut self, end_date: OffsetDateTime) -> Self {
         self.ending = Some(end_date);
         self
@@ -57,6 +73,22 @@ impl<'a, C> HistoricalScheduleBuilder<'a, C> {
     /// session is keyed by its trade date, so the one dated Monday starts
     /// Sunday 17:00 (live: 2026-11-03, see
     /// `docs/wire-facts/market-data.md#historical-schedule-honors-userth`).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::ToDuration;
+    /// use ibapi::market_data::TradingHours;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::futures("ES").front_month().build();
+    /// // The full product session (17:00-16:00 for ES), not just regular hours.
+    /// let request = client
+    ///     .historical_schedule(&contract, 7.days())
+    ///     .trading_hours(TradingHours::Extended);
+    /// # }
+    /// ```
     pub fn trading_hours(mut self, trading_hours: TradingHours) -> Self {
         self.trading_hours = trading_hours;
         self

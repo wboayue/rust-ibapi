@@ -53,6 +53,16 @@ pub struct Symbol(pub String);
 
 impl Symbol {
     /// Create a symbol from any string-like input.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, Symbol};
+    ///
+    /// let symbol = Symbol::new("AAPL");
+    /// assert_eq!(symbol.as_str(), "AAPL");
+    /// assert_eq!(Contract::stock(symbol).build().symbol, "AAPL");
+    /// ```
     pub fn new(s: impl Into<String>) -> Self {
         Symbol(s.into())
     }
@@ -117,6 +127,16 @@ pub struct Exchange(pub String);
 
 impl Exchange {
     /// Create a new exchange
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, Exchange};
+    ///
+    /// let exchange = Exchange::new("NASDAQ");
+    /// assert_eq!(exchange.as_str(), "NASDAQ");
+    /// assert_eq!(Contract::stock("AAPL").on_exchange(exchange).build().exchange, "NASDAQ");
+    /// ```
     pub fn new(s: impl Into<String>) -> Self {
         Exchange(s.into())
     }
@@ -194,6 +214,16 @@ pub struct Currency(pub String);
 
 impl Currency {
     /// Create a new currency
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, Currency};
+    ///
+    /// let currency = Currency::new("EUR");
+    /// assert_eq!(currency.as_str(), "EUR");
+    /// assert_eq!(Contract::stock("SAP").in_currency(currency).build().currency, "EUR");
+    /// ```
     pub fn new(s: impl Into<String>) -> Self {
         Currency(s.into())
     }
@@ -464,6 +494,21 @@ impl ExpirationDate {
     }
 
     /// Get the next Friday from today
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::ExpirationDate;
+    /// use time::{Date, Month, Weekday};
+    ///
+    /// // The date depends on today's date; it is always a Friday.
+    /// let expiry = ExpirationDate::next_friday();
+    /// let month = Month::try_from(expiry.month())?;
+    /// let date = Date::from_calendar_date(i32::from(expiry.year()), month, expiry.day())?;
+    /// assert_eq!(date.weekday(), Weekday::Friday);
+    /// println!("next weekly expiry: {expiry}");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn next_friday() -> Self {
         Self::next_friday_from(OffsetDateTime::now_utc().date())
     }
@@ -477,6 +522,22 @@ impl ExpirationDate {
     }
 
     /// Get the third Friday of the current month (standard monthly options expiration)
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::ExpirationDate;
+    /// use time::{Date, Month, Weekday};
+    ///
+    /// // The date depends on today's date; it is always the month's third Friday.
+    /// let expiry = ExpirationDate::third_friday_of_month();
+    /// let month = Month::try_from(expiry.month())?;
+    /// let date = Date::from_calendar_date(i32::from(expiry.year()), month, expiry.day())?;
+    /// assert_eq!(date.weekday(), Weekday::Friday);
+    /// assert!((15..=21).contains(&expiry.day()));
+    /// println!("monthly expiry: {expiry}");
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn third_friday_of_month() -> Self {
         Self::third_friday_from(OffsetDateTime::now_utc().date())
     }
@@ -574,6 +635,19 @@ impl ContractMonth {
     }
 
     /// Get the front month contract (next expiring)
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth};
+    ///
+    /// // The month depends on today's date.
+    /// let front = ContractMonth::front();
+    /// println!("front month: {front}");
+    ///
+    /// let es = Contract::futures("ES").expires_in(front).build();
+    /// assert_eq!(es.last_trade_date_or_contract_month.unwrap().to_string(), front.to_string());
+    /// ```
     pub fn front() -> Self {
         let now = OffsetDateTime::now_utc();
         Self::front_from(now.year() as u16, now.month() as u8, now.day())
@@ -605,6 +679,17 @@ impl ContractMonth {
     }
 
     /// Get the next quarterly contract month (Mar, Jun, Sep, Dec)
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::ContractMonth;
+    ///
+    /// // The month depends on today's date; it is always a quarterly month.
+    /// let quarter = ContractMonth::next_quarter();
+    /// assert!([3, 6, 9, 12].contains(&quarter.month()));
+    /// println!("next quarterly contract: {quarter}");
+    /// ```
     pub fn next_quarter() -> Self {
         let now = OffsetDateTime::now_utc();
         Self::next_quarter_from(now.year() as u16, now.month() as u8, now.day())
@@ -958,6 +1043,15 @@ pub struct Cusip(pub String);
 
 impl Cusip {
     /// Create a CUSIP identifier from any string-like value.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{BondIdentifier, Contract, Cusip};
+    ///
+    /// let bond = Contract::bond(BondIdentifier::Cusip(Cusip::new("912810RN0")));
+    /// assert_eq!(bond.security_id, "912810RN0");
+    /// ```
     pub fn new(s: impl Into<String>) -> Self {
         Cusip(s.into())
     }
@@ -999,6 +1093,16 @@ pub struct Isin(pub String);
 
 impl Isin {
     /// Create an ISIN identifier from any string-like value.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{BondIdentifier, Contract, Isin};
+    ///
+    /// let bond = Contract::bond(BondIdentifier::Isin(Isin::new("DE0001102309")));
+    /// assert_eq!(bond.security_id, "DE0001102309");
+    /// assert_eq!(bond.currency, "EUR");
+    /// ```
     pub fn new(s: impl Into<String>) -> Self {
         Isin(s.into())
     }

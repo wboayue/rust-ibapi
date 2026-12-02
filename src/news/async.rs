@@ -102,6 +102,11 @@ impl Client {
 
     /// Requests news article body
     ///
+    /// # Arguments
+    ///
+    /// * `provider_code` - Short code indicating news provider, e.g. FLY.
+    /// * `article_id`    - ID of the specific article.
+    ///
     /// An article type this version doesn't model comes back as [`ArticleType::Unknown`], with
     /// `article_text` as TWS sent it.
     ///
@@ -134,6 +139,11 @@ impl Client {
 
     /// Subscribe to news for a specific contract
     ///
+    /// # Arguments
+    ///
+    /// * `contract`       - Contract for which news is being requested.
+    /// * `provider_codes` - Short codes indicating news providers, e.g. DJ-N.
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -159,6 +169,10 @@ impl Client {
     }
 
     /// Subscribe to broad tape news
+    ///
+    /// # Arguments
+    ///
+    /// * `provider_code` - Short codes indicating news provider, e.g. DJ-N.
     ///
     /// # Examples
     ///
