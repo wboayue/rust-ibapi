@@ -443,15 +443,16 @@ let condition = margin().greater_than(50);
 Trigger when a specific contract trades in your account:
 
 ```rust
+use ibapi::contracts::SecurityType;
 use ibapi::orders::builder::execution;
 
 // Trigger when MSFT executes (any fill, any side)
-let condition = execution("MSFT", "STK", "SMART");
+let condition = execution("MSFT", SecurityType::Stock, "SMART");
 ```
 
 **Parameters:**
 - `symbol` - Contract symbol
-- `security_type` - "STK", "OPT", "FUT", etc.
+- `security_type` - a `SecurityType`, e.g. `SecurityType::Stock`
 - `exchange` - Exchange to monitor
 
 **Use case:** Pairs trading - automatically hedge after initial position fills.
@@ -663,13 +664,14 @@ Seeks to fill at the midpoint between bid and ask.
 // Midprice order with price cap at $151.00
 let order_id = client.order(&contract)
     .buy(100)
-    .midprice(Some(151.00))
+    .midprice()
+    .price_cap(151.00)
     .submit()?;
 
 // Midprice order without price cap
 let order_id = client.order(&contract)
     .buy(100)
-    .midprice(None)
+    .midprice()
     .submit()?;
 ```
 
@@ -686,13 +688,14 @@ Seeks more aggressive price than the National Best Bid/Offer (NBBO).
 // Buy with $0.05 more aggressive than best bid, cap at $150.50
 let order_id = client.order(&contract)
     .buy(100)
-    .relative(0.05, Some(150.50))
+    .relative(0.05)
+    .price_cap(150.50)
     .submit()?;
 
 // Without price cap
 let order_id = client.order(&contract)
     .buy(100)
-    .relative(0.05, None)
+    .relative(0.05)
     .submit()?;
 ```
 
@@ -762,15 +765,14 @@ Without `stock_reference_price`, the NBBO midpoint when the order is placed is u
 
 ### Pegged to Benchmark
 
-An order whose price tracks a different contract. The reference contract is required.
+An order whose price tracks a different contract, given by contract id and exchange.
 
 ```rust
 // Start at $50.00; move $0.02 for every $0.01 the reference contract moves,
 // while it trades between $48 and $52
 let order_id = client.order(&contract)
     .buy(100)
-    .pegged_to_benchmark(50.00)
-    .reference_contract(12345, "ISLAND")
+    .pegged_to_benchmark(50.00, 12345, "ISLAND")
     .pegged_change_amount(0.02)
     .reference_change_amount(0.01)
     .stock_reference_price(49.00)
@@ -1552,7 +1554,7 @@ match result {
 }
 ```
 
-`build()`, `submit()` and `analyze()` return a bad value as `Error::Validation(ValidationError)`, as do `place_order`, `submit_order`, `cancel_order_with` and `global_cancel_with` for an `ext_operator` TWS would reject (`ValidationError::InvalidField`). A required input the type can't track is `Error::InvalidArgument`: `.order_type(..)` with a type whose price no earlier setter wrote (`.order_type(OrderType::Limit)` with no limit price), `pegged_to_benchmark` without `reference_contract`, or `time_in_force(TimeInForce::GoodTillDate)` without a date.
+`build()`, `submit()` and `analyze()` return a bad value as `Error::Validation(ValidationError)`, as do `place_order`, `submit_order`, `cancel_order_with` and `global_cancel_with` for an `ext_operator` TWS would reject (`ValidationError::InvalidField`). A required input the type can't track is `Error::InvalidArgument`: `.order_type(..)` with a type whose price no earlier setter wrote (`.order_type(OrderType::Limit)` with no limit price), or `time_in_force(TimeInForce::GoodTillDate)` without a date.
 
 ## Custom Order Construction
 

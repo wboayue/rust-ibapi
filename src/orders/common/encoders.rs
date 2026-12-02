@@ -4,7 +4,7 @@ use crate::contracts::Contract;
 use crate::messages::OutgoingMessages;
 use crate::orders::{ApiOnly, AutoBind, ExecutionFilter, ExerciseAction, HedgeShortSale, Order, OrderCancel, OrderCondition, SoftDollarTier};
 use crate::proto;
-use crate::proto::encoders::{some_bool, some_display, some_f64_ne, some_i32_ne, some_i64_ne, some_str, tag_values_to_map};
+use crate::proto::encoders::{some_bool, some_display, some_f64_ne, some_i32_ne, some_i64_ne, some_security_type, some_str, tag_values_to_map};
 use crate::Error;
 use crate::ToField;
 
@@ -330,7 +330,7 @@ fn encode_condition(condition: &OrderCondition) -> proto::OrderCondition {
         }
         OrderCondition::Execution(c) => {
             proto_cond.symbol = some_str(&c.symbol);
-            proto_cond.sec_type = some_str(&c.security_type);
+            proto_cond.sec_type = some_security_type(c.security_type.as_ref());
             proto_cond.exchange = some_str(&c.exchange);
         }
         OrderCondition::Volume(c) => {
@@ -382,7 +382,7 @@ pub(crate) fn encode_execution_filter(filter: &ExecutionFilter) -> proto::Execut
         acct_code: some_str(&filter.account),
         time: filter.time.as_ref().map(ToField::to_field),
         symbol: some_str(&filter.symbol),
-        sec_type: some_str(&filter.security_type),
+        sec_type: some_security_type(filter.security_type.as_ref()),
         exchange: some_str(&filter.exchange),
         side: some_display(filter.side.as_ref()),
         last_n_days: some_i32_ne(filter.last_n_days, 0),
@@ -418,7 +418,7 @@ pub(crate) fn encode_attached_orders(order: &Order) -> Option<proto::AttachedOrd
 
 fn encode_order_cancel(order_cancel: &OrderCancel) -> proto::OrderCancel {
     proto::OrderCancel {
-        manual_order_cancel_time: some_str(&order_cancel.manual_order_cancel_time),
+        manual_order_cancel_time: order_cancel.manual_order_cancel_time.as_ref().map(ToField::to_field),
         ext_operator: some_str(&order_cancel.ext_operator),
         manual_order_indicator: order_cancel.manual_order_indicator,
     }

@@ -9,7 +9,7 @@ triggers:
   - about to write Error::InvalidArgument(format!(..))
 symbols: [Error::Validation, Error::InvalidArgument, ValidationError, ibapi::builder]
 related: [builder-enum-coverage, param-budget, id-partition]
-precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428", "#1444"]
+precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428", "#1444", "#1467"]
 ---
 
 Classify by what the check rejects, not by where the value probably came from or who is likely
@@ -131,3 +131,6 @@ fields still pays for typestate only in the setters that change the state.
   (strike, `expires_on` date) are `ValidationError`s; it now returns `ValidationError` bare,
   like `SpreadBuilder::build()`. A builder returns `ibapi::Error` only when it also carries an
   `InvalidArgument` (`OrderBuilder`, `ContractBuilder`).
+- #1467 — `pegged_to_benchmark` took the reference contract as arguments, so the #1332 runtime
+  check for it became reachable only through `order_type(..)`, as a `missing_input`
+  `InvalidArgument` like the other inputs that path leaves unset.

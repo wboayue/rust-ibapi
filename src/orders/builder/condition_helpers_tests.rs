@@ -34,11 +34,11 @@ fn volume_helper() {
 
 #[test]
 fn execution_helper() {
-    let condition = execution("AAPL", "STK", "NASDAQ");
+    let condition = execution("AAPL", SecurityType::Stock, "NASDAQ");
     match condition {
         OrderCondition::Execution(exec) => {
             assert_eq!(exec.symbol, "AAPL");
-            assert_eq!(exec.security_type, "STK");
+            assert_eq!(exec.security_type, Some(SecurityType::Stock));
             assert_eq!(exec.exchange, "NASDAQ");
             assert!(exec.is_conjunction);
         }

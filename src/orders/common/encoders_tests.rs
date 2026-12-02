@@ -1,4 +1,5 @@
 use super::*;
+use crate::contracts::SecurityType;
 use crate::orders::common::decoders::decode_order;
 use crate::orders::{self, Action, DeltaNeutralHedge, HedgeShortSale, OrderOpenClose, OrderType, ShortSaleSlot, TimeInForce, WhatIfType};
 use crate::testdata::builders::orders::{auto_open_orders_request, completed_orders_request};
@@ -316,6 +317,35 @@ fn encode_condition_price() {
 }
 
 #[test]
+fn encode_order_cancel_sends_manual_cancel_time_in_utc() {
+    let cancel = OrderCancel {
+        manual_order_cancel_time: Some(time::macros::datetime!(2026-11-10 9:30:15.5 -5)),
+        ..OrderCancel::default()
+    };
+    // The form TWS accepted live; see docs/wire-facts/orders.md.
+    assert_eq!(
+        encode_order_cancel(&cancel).manual_order_cancel_time.as_deref(),
+        Some("20261110 14:30:15 UTC")
+    );
+    assert_eq!(encode_order_cancel(&OrderCancel::default()).manual_order_cancel_time, None);
+}
+
+#[test]
+fn encode_condition_execution_sends_security_type_wire_string() {
+    use crate::orders::conditions::ExecutionCondition;
+    let mut condition = ExecutionCondition::builder("AAPL", SecurityType::Option, "SMART").build();
+
+    let proto = encode_condition(&OrderCondition::Execution(condition.clone()));
+    assert_eq!(proto.r#type, Some(5));
+    assert_eq!(proto.symbol.as_deref(), Some("AAPL"));
+    assert_eq!(proto.sec_type.as_deref(), Some("OPT"));
+    assert_eq!(proto.exchange.as_deref(), Some("SMART"));
+
+    condition.security_type = None;
+    assert_eq!(encode_condition(&OrderCondition::Execution(condition)).sec_type, None);
+}
+
+#[test]
 fn encode_condition_price_default_trigger_method_is_emitted() {
     // TWS rejects ("Invalid value in field # 6127") if trigger_method is omitted.
     use crate::orders::conditions::{PriceCondition, TriggerMethod};
@@ -418,7 +448,7 @@ fn encode_execution_filter_works() {
         account: "DU123".to_string(),
         time: Some(time::macros::datetime!(2024-01-01 9:30:15.75 -5)),
         symbol: "AAPL".to_string(),
-        security_type: "STK".to_string(),
+        security_type: Some(SecurityType::Stock),
         exchange: "SMART".to_string(),
         side: Some(orders::ExecutionFilterSide::Buy),
         last_n_days: 5,
@@ -431,6 +461,7 @@ fn encode_execution_filter_works() {
     // Converted to UTC, sub-seconds dropped, `UTC` suffix: the zone form TWS accepts.
     assert_eq!(proto.time.as_deref(), Some("20240101 14:30:15 UTC"));
     assert_eq!(proto.symbol.as_deref(), Some("AAPL"));
+    assert_eq!(proto.sec_type.as_deref(), Some("STK"));
     assert_eq!(proto.side.as_deref(), Some("BUY"));
     assert_eq!(proto.last_n_days, Some(5));
     assert_eq!(proto.specific_dates, vec![20240101, 20261130]);

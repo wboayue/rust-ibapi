@@ -8,6 +8,7 @@ use crate::orders::common::{encode_execution_filter, encode_order};
 use crate::orders::{ExecutionFilter, ExerciseAction, Order, OrderCancel, OrderStatusKind};
 use crate::proto;
 use crate::proto::encoders::{encode_contract, encode_contract_with_order, some_bool, some_str};
+use crate::ToField;
 
 const TEST_PERM_ID: i64 = 1376327563;
 const TEST_EXEC_ID: &str = "00025b46.63f8f39c.01.01";
@@ -916,7 +917,7 @@ impl RequestEncoder for PlaceOrderRequestBuilder {
 fn order_cancel_proto(order_cancel: &OrderCancel) -> proto::OrderCancel {
     let non_empty = |v: &str| (!v.is_empty()).then(|| v.to_owned());
     proto::OrderCancel {
-        manual_order_cancel_time: non_empty(&order_cancel.manual_order_cancel_time),
+        manual_order_cancel_time: order_cancel.manual_order_cancel_time.as_ref().map(ToField::to_field),
         ext_operator: non_empty(&order_cancel.ext_operator),
         manual_order_indicator: order_cancel.manual_order_indicator,
     }

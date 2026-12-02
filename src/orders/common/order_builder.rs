@@ -52,6 +52,8 @@ use crate::orders::builder::types::Price;
 use crate::orders::builder::validation::validate_bracket_prices;
 use crate::orders::builder::{BracketPrices, TrailBy};
 use crate::orders::{Action, AdjustableTrailingUnit, OcaType, Order, OrderComboLeg, OrderId, OrderType, TagValue, TimeInForce, VolatilityType};
+use crate::ToField;
+use time::OffsetDateTime;
 
 /// An auction order is entered into the electronic trading system during the pre-market opening period for execution at the
 /// Calculated Opening Price (COP). If your order is not filled on the open, the order is re-submitted as a limit order with
@@ -873,15 +875,15 @@ pub fn relative_market_combo(action: Action, quantity: f64) -> Order {
 ///
 /// let orders = order_builder::one_cancels_all(
 ///     "MyOCA",
+///     OcaType::CancelWithBlock,
 ///     vec![
 ///         order_builder::limit_order(Action::Buy, 100.0, 50.0),
 ///         order_builder::limit_order(Action::Buy, 100.0, 49.0),
 ///     ],
-///     OcaType::CancelWithBlock,
 /// );
 /// assert!(orders.iter().all(|order| order.oca_group == "MyOCA"));
 /// ```
-pub fn one_cancels_all(oca_group: &str, mut oca_orders: Vec<Order>, oca_type: OcaType) -> Vec<Order> {
+pub fn one_cancels_all(oca_group: &str, oca_type: OcaType, mut oca_orders: Vec<Order>) -> Vec<Order> {
     for order in &mut oca_orders {
         order.oca_group = oca_group.to_owned();
         order.oca_type = oca_type;
@@ -1164,19 +1166,20 @@ pub fn limit_ibkrats(action: Action, quantity: f64, limit_price: f64) -> Order {
     }
 }
 
-/// Build a limit order while overriding the manual order time field.
+/// Build a limit order with a manual order time, sent in UTC as `yyyymmdd hh:mm:ss UTC`.
 ///
 /// # Examples
 ///
 /// ```
 /// use ibapi::orders::{order_builder, Action};
+/// use time::macros::datetime;
 ///
-/// let order = order_builder::limit_order_with_manual_order_time(Action::Buy, 100.0, 50.0, "20240102 09:30:00 US/Eastern");
-/// assert_eq!(order.manual_order_time, "20240102 09:30:00 US/Eastern");
+/// let order = order_builder::limit_order_with_manual_order_time(Action::Buy, 100.0, 50.0, datetime!(2024-01-02 09:30 -5));
+/// assert_eq!(order.manual_order_time, "20240102 14:30:00 UTC");
 /// ```
-pub fn limit_order_with_manual_order_time(action: Action, quantity: f64, limit_price: f64, manual_order_time: &str) -> Order {
+pub fn limit_order_with_manual_order_time(action: Action, quantity: f64, limit_price: f64, manual_order_time: OffsetDateTime) -> Order {
     let mut order = limit_order(action, quantity, limit_price);
-    manual_order_time.clone_into(&mut order.manual_order_time);
+    order.manual_order_time = manual_order_time.to_field();
 
     order
 }

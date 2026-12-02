@@ -864,7 +864,7 @@ async fn global_cancel() {
 
 fn tagged_cancel() -> crate::orders::OrderCancel {
     crate::orders::OrderCancel {
-        manual_order_cancel_time: "20261110-14:30:00".to_owned(),
+        manual_order_cancel_time: Some(time::macros::datetime!(2026-11-10 9:30 -5)),
         ext_operator: "TRADER7".to_owned(),
         manual_order_indicator: Some(1),
     }

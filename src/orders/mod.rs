@@ -70,6 +70,7 @@ use crate::contracts::Contract;
 
 // Public types - always available regardless of feature flags
 
+use crate::contracts::SecurityType;
 use crate::contracts::TagValue;
 
 pub(crate) const COMPETE_AGAINST_BEST_OFFSET_UP_TO_MID: Option<f64> = Some(f64::INFINITY);
@@ -501,7 +502,13 @@ pub struct Order {
     pub parent_perm_id: Option<i64>,
     /// Accepts a list with parameters obtained from advancedOrderRejectJson.
     pub advanced_error_override: String,
-    /// Used by brokers and advisors when manually entering an order request. Format should be “YYYYMMDD-HH:mm:ss” using UTC as the timezone value.
+    /// Used by brokers and advisors when manually entering an order request: the time it was
+    /// received. [`OrderBuilder::manual_order_time`] and
+    /// [`order_builder::limit_order_with_manual_order_time`] write it in UTC as
+    /// `yyyymmdd hh:mm:ss UTC`, which TWS accepted on a placed order, as it did IB's documented
+    /// `yyyymmdd-hh:mm:ss`; it rejects other text with 10300 and creates no order (live:
+    /// 2026-12-02, paper; `docs/wire-facts/orders.md#manual-order-time-and-manual-cancel-time`).
+    /// Empty sends none. TWS echoes it empty on open orders.
     pub manual_order_time: String,
     /// Defines the minimum trade quantity to fill. For IBKRATS orders.
     pub min_trade_qty: Option<i32>,
@@ -1601,7 +1608,7 @@ impl_wire_enum!(OrderOpenClose, fallback Unknown);
 /// executions get a report, live or in the [`executions`](crate::Client::executions) replay.
 /// Code that joins every execution to a report never finds one for the combo-level
 /// execution. Recognize it by [`ExecutionData::contract`]'s `security_type` being
-/// [`SecurityType::Spread`](crate::contracts::SecurityType::Spread) (wire `BAG`), and don't
+/// [`SecurityType::Spread`] (wire `BAG`), and don't
 /// wait on a report for it. Evidence: `docs/wire-facts/orders.md`, sections "Combo (BAG)
 /// executions and commissions" and "Combo (BAG) executions on an MES calendar spread".
 ///
@@ -1720,7 +1727,7 @@ impl_wire_code!(OptionExerciseType {
 /// [`perm_id`](Execution::perm_id) and the first two dot-separated fields of
 /// [`execution_id`](Execution::execution_id). `Execution` alone can't tell them apart: the
 /// combo-level one has [`ExecutionData::contract`] of security type
-/// [`SecurityType::Spread`](crate::contracts::SecurityType::Spread) (wire `BAG`); see
+/// [`SecurityType::Spread`] (wire `BAG`); see
 /// `docs/wire-facts/orders.md#combo-bag-executions-and-commissions`.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, Default)]
@@ -2136,12 +2143,16 @@ impl_wire_enum!(ExecutionSide { Bought, Sold });
 ///     manual_order_indicator: Some(1),
 ///     ..OrderCancel::default()
 /// };
-/// assert!(cancel.manual_order_cancel_time.is_empty());
+/// assert!(cancel.manual_order_cancel_time.is_none());
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderCancel {
-    /// Manual cancel time. Empty cancels immediately.
-    pub manual_order_cancel_time: String,
+    /// Manual cancel time, e.g. `Some(datetime!(2026-11-10 14:30 UTC))`. Sent in UTC as
+    /// `yyyymmdd hh:mm:ss UTC`, whatever the offset, with sub-seconds dropped; TWS accepted that
+    /// form on a cancel (live: 2026-12-02, paper;
+    /// `docs/wire-facts/orders.md#manual-order-time-and-manual-cancel-time`). `None` cancels
+    /// immediately.
+    pub manual_order_cancel_time: Option<time::OffsetDateTime>,
     /// Operator ID for CFTC Tag 50 rules on US commodity (futures) exchanges, as on
     /// [`Order::ext_operator`]. Empty sends none.
     ///
@@ -2182,8 +2193,8 @@ pub struct ExecutionFilter {
     pub time: Option<time::OffsetDateTime>,
     /// The instrument's symbol
     pub symbol: String,
-    /// The Contract's security's type (i.e. STK, OPT...)
-    pub security_type: String,
+    /// Return only executions of this security type. `None` sends no security-type filter.
+    pub security_type: Option<SecurityType>,
     /// The exchange at which the execution was produced
     pub exchange: String,
     /// Side filter — `None` for no filter, `Some(ExecutionFilterSide::Buy)`

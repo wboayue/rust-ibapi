@@ -1,6 +1,6 @@
 use super::*;
 use crate::builder::ValidationError;
-use crate::contracts::{Contract, Currency, Exchange, Symbol};
+use crate::contracts::{Contract, Currency, Exchange, SecurityType, Symbol};
 use crate::market_data::TradingHours;
 use crate::orders::common::encoders::encode_order;
 use crate::orders::common::test_tables::ALL_ORDER_TYPES;
@@ -136,7 +136,7 @@ fn relative_order() {
     let client = MockClient;
     let contract = create_test_contract();
 
-    let builder = OrderBuilder::new(&client, &contract).buy(100).relative(0.05, Some(100.00));
+    let builder = OrderBuilder::new(&client, &contract).buy(100).relative(0.05).price_cap(100.00);
 
     let order = builder.build().unwrap();
     assert_eq!(order.order_type, Some(OrderType::Relative));
@@ -161,7 +161,7 @@ fn midprice_order() {
     let client = MockClient;
     let contract = create_test_contract();
 
-    let builder = OrderBuilder::new(&client, &contract).buy(100).midprice(Some(50.00));
+    let builder = OrderBuilder::new(&client, &contract).buy(100).midprice().price_cap(50.00);
 
     let order = builder.build().unwrap();
     assert_eq!(order.order_type, Some(OrderType::Midprice));
@@ -173,11 +173,38 @@ fn midprice_order_without_price_cap() {
     let client = MockClient;
     let contract = create_test_contract();
 
-    let builder = OrderBuilder::new(&client, &contract).buy(100).midprice(None);
+    let builder = OrderBuilder::new(&client, &contract).buy(100).midprice();
 
     let order = builder.build().unwrap();
     assert_eq!(order.order_type, Some(OrderType::Midprice));
     assert_eq!(order.limit_price, None);
+}
+
+#[test]
+fn price_cap_is_independent_of_setter_order() {
+    let order = Order::builder().buy(1).midprice().price_cap(50.0).build().unwrap();
+    assert_eq!(order.limit_price, Some(50.0));
+
+    let order = Order::builder().buy(1).price_cap(50.0).relative(0.05).build().unwrap();
+    assert_eq!(order.limit_price, Some(50.0));
+}
+
+#[test]
+fn price_cap_on_a_limit_order_is_invalid_argument() {
+    let err = Order::builder().buy(1).limit(10.0).price_cap(50.0).build().unwrap_err();
+    match err {
+        Error::InvalidArgument(message) => assert!(message.contains("price cap"), "{message:?}"),
+        other => panic!("expected InvalidArgument, got {other:?}"),
+    }
+}
+
+#[test]
+fn midprice_and_relative_drop_an_earlier_limit_price() {
+    let order = Order::builder().buy(1).limit(10.0).midprice().build().unwrap();
+    assert_eq!(order.limit_price, None, "MIDPRICE");
+
+    let order = Order::builder().buy(1).limit(10.0).relative(0.05).build().unwrap();
+    assert_eq!(order.limit_price, None, "REL");
 }
 
 #[test]
@@ -1605,7 +1632,7 @@ fn all_condition_types() {
         .condition(price(265598, "SMART").greater_than(150.0))
         .and_condition(time().greater_than("20251230 14:30:00 US/Eastern"))
         .and_condition(margin().less_than(30))
-        .and_condition(execution("MSFT", "STK", "SMART"))
+        .and_condition(execution("MSFT", SecurityType::Stock, "SMART"))
         .and_condition(volume(76792991, "SMART").greater_than(50_000_000))
         .and_condition(percent_change(756733, "SMART").greater_than(2.0));
 
@@ -1698,7 +1725,7 @@ fn execution_condition_no_threshold() {
     let builder = OrderBuilder::new(&client, &contract)
         .buy(100)
         .market()
-        .condition(execution("TSLA", "STK", "SMART"));
+        .condition(execution("TSLA", SecurityType::Stock, "SMART"));
 
     let order = builder.build().unwrap();
     assert_eq!(order.conditions.len(), 1);
@@ -1706,7 +1733,7 @@ fn execution_condition_no_threshold() {
     match &order.conditions[0] {
         crate::orders::OrderCondition::Execution(c) => {
             assert_eq!(c.symbol, "TSLA");
-            assert_eq!(c.security_type, "STK");
+            assert_eq!(c.security_type, Some(SecurityType::Stock));
             assert_eq!(c.exchange, "SMART");
         }
         _ => panic!("Expected Execution condition"),
@@ -2211,8 +2238,8 @@ fn every_price_field(order_type: OrderType) -> OrderBuilder<Detached, Action, Or
         .stop(99.0)
         .market_if_touched(98.0)
         .volatility(0.3)
+        .pegged_to_benchmark(3.0, 1, "ISLAND")
         .pegged_to_stock(0.5, 2.0)
-        .reference_contract(1, "ISLAND")
         .order_type(order_type)
 }
 
@@ -2424,8 +2451,7 @@ fn pegged_to_stock_requires_starting_price() {
 fn pegged_to_benchmark_sets_every_field() {
     let order = Order::builder()
         .buy(100)
-        .pegged_to_benchmark(50.0)
-        .reference_contract(12345, "ISLAND")
+        .pegged_to_benchmark(50.0, 12345, "ISLAND")
         .pegged_change_amount(0.02)
         .pegged_change_amount_decrease()
         .reference_change_amount(0.01)
@@ -2452,12 +2478,11 @@ fn pegged_to_benchmark_sets_every_field() {
 }
 
 #[test]
-fn reference_contract_accepts_contract_id() {
+fn pegged_to_benchmark_accepts_contract_id() {
     use crate::contracts::ContractId;
     let order = Order::builder()
         .buy(100)
-        .pegged_to_benchmark(50.0)
-        .reference_contract(ContractId(12345), "ISLAND")
+        .pegged_to_benchmark(50.0, ContractId(12345), "ISLAND")
         .build()
         .unwrap();
     assert_eq!(order.reference_contract_id, 12345);
@@ -2465,19 +2490,19 @@ fn reference_contract_accepts_contract_id() {
 }
 
 #[test]
-fn pegged_to_benchmark_requires_reference_contract() {
-    let err = Order::builder().buy(100).pegged_to_benchmark(50.0).build().unwrap_err();
-    assert_missing_input(err, "reference_contract");
+fn pegged_to_benchmark_order_type_requires_reference_contract() {
+    let err = Order::builder()
+        .buy(100)
+        .pegged_to_stock(0.5, 50.0)
+        .order_type(OrderType::PeggedToBenchmark)
+        .build()
+        .unwrap_err();
+    assert_missing_input(err, "reference contract");
 }
 
 #[test]
-fn pegged_to_benchmark_requires_starting_price() {
-    let err = Order::builder()
-        .buy(100)
-        .order_type(OrderType::PeggedToBenchmark)
-        .reference_contract(12345, "ISLAND")
-        .build()
-        .unwrap_err();
+fn pegged_to_benchmark_order_type_requires_starting_price() {
+    let err = Order::builder().buy(100).order_type(OrderType::PeggedToBenchmark).build().unwrap_err();
     assert_missing_input(err, "starting price");
 }
 
@@ -2506,7 +2531,7 @@ fn relative_market_combo_matches_free_fn() {
 
 #[test]
 fn relative_combos_drop_an_earlier_aux_price() {
-    let order = Order::builder().buy(1).relative(0.5, None).relative_limit_combo(2.0).build().unwrap();
+    let order = Order::builder().buy(1).relative(0.5).relative_limit_combo(2.0).build().unwrap();
     assert_eq!(order.aux_price, None, "REL + LMT");
 
     let order = Order::builder().buy(1).market_if_touched(10.0).relative_market_combo().build().unwrap();
@@ -2525,10 +2550,10 @@ fn manual_order_time_sets_field() {
     let order = Order::builder()
         .buy(100)
         .limit(50.0)
-        .manual_order_time("20260103 10:00:00")
+        .manual_order_time(time::macros::datetime!(2026-01-03 10:00:00.5 -5))
         .build()
         .unwrap();
-    assert_eq!(order.manual_order_time, "20260103 10:00:00");
+    assert_eq!(order.manual_order_time, "20260103 15:00:00 UTC");
 }
 
 #[test]

@@ -14,6 +14,8 @@ use crate::orders::{
     VolatilityType, WhatIfType, COMPETE_AGAINST_BEST_OFFSET_UP_TO_MID,
 };
 use crate::orders::{OrderId, OrderType};
+use crate::ToField;
+use time::OffsetDateTime;
 
 #[cfg(test)]
 #[path = "order_builder_tests.rs"]
@@ -73,6 +75,7 @@ pub struct OrderBuilder<T, S = Missing, O = Missing> {
 pub(crate) struct OrderFields {
     quantity: f64,
     limit_price: Option<f64>,
+    price_cap: Option<f64>,
     stop_price: Option<f64>,
     time_in_force: TimeInForce,
     outside_rth: bool,
@@ -138,7 +141,7 @@ pub(crate) struct OrderFields {
     cash_qty: Option<f64>,
 
     // Manual order time
-    manual_order_time: Option<String>,
+    manual_order_time: Option<OffsetDateTime>,
 
     // Starting price
     starting_price: Option<f64>,
@@ -149,6 +152,7 @@ impl Default for OrderFields {
         Self {
             quantity: 0.0,
             limit_price: None,
+            price_cap: None,
             stop_price: None,
             time_in_force: TimeInForce::Day,
             outside_rth: false,
@@ -638,17 +642,62 @@ impl<T, S, O> OrderBuilder<T, S, O> {
         self.order_type(OrderType::Limit)
     }
 
-    /// Midprice order - fills at midpoint between bid/ask or better
-    pub fn midprice(mut self, price_cap: Option<f64>) -> OrderBuilder<T, S, OrderType> {
-        self.fields.limit_price = price_cap;
+    /// Midprice order - fills at midpoint between bid/ask or better, capped by
+    /// [`price_cap`](OrderBuilder::price_cap) if set
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType};
+    ///
+    /// let order = Order::builder().buy(100).midprice().price_cap(151.0).build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::Midprice));
+    /// assert_eq!(order.limit_price, Some(151.0));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn midprice(mut self) -> OrderBuilder<T, S, OrderType> {
+        self.fields.limit_price = None;
         self.order_type(OrderType::Midprice)
     }
 
-    /// Relative/Pegged-to-Primary - seeks more aggressive price than NBBO
-    pub fn relative(mut self, offset: f64, price_cap: Option<f64>) -> OrderBuilder<T, S, OrderType> {
+    /// Relative/Pegged-to-Primary - seeks more aggressive price than NBBO by `offset`, capped by
+    /// [`price_cap`](OrderBuilder::price_cap) if set
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, OrderType};
+    ///
+    /// let order = Order::builder().buy(100).relative(0.05).price_cap(150.5).build()?;
+    /// assert_eq!(order.order_type, Some(OrderType::Relative));
+    /// assert_eq!(order.aux_price, Some(0.05));
+    /// assert_eq!(order.limit_price, Some(150.5));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn relative(mut self, offset: f64) -> OrderBuilder<T, S, OrderType> {
         self.fields.aux_price = Some(offset);
-        self.fields.limit_price = price_cap;
+        self.fields.limit_price = None;
         self.order_type(OrderType::Relative)
+    }
+
+    /// Cap the price of a [`midprice`](OrderBuilder::midprice) or
+    /// [`relative`](OrderBuilder::relative) order, sent as its limit price.
+    ///
+    /// [`build`](OrderBuilder::build) returns [`Error::InvalidArgument`](crate::Error::InvalidArgument)
+    /// for a cap on any other order type.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    ///
+    /// let order = Order::builder().sell(100).midprice().price_cap(149.0).build()?;
+    /// assert_eq!(order.limit_price, Some(149.0));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn price_cap(mut self, cap: impl Into<f64>) -> Self {
+        self.fields.price_cap = Some(cap.into());
+        self
     }
 
     /// Passive Relative - seeks less aggressive price than NBBO
@@ -1539,10 +1588,9 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     }
 
     /// Pegged to Benchmark - an order whose price tracks a different (reference) contract,
-    /// starting from `starting_price`.
+    /// identified by `contract_id` and `exchange`, starting from `starting_price`.
     ///
-    /// [`reference_contract`](Self::reference_contract) is required; `build()` fails without
-    /// it. The order price moves by [`pegged_change_amount`](Self::pegged_change_amount) for
+    /// The order price moves by [`pegged_change_amount`](Self::pegged_change_amount) for
     /// every [`reference_change_amount`](Self::reference_change_amount) the reference contract
     /// moves.
     ///
@@ -1553,8 +1601,7 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     ///
     /// let order = Order::builder()
     ///     .buy(100)
-    ///     .pegged_to_benchmark(50.0)
-    ///     .reference_contract(12345, "ISLAND")
+    ///     .pegged_to_benchmark(50.0, 12345, "ISLAND")
     ///     .pegged_change_amount(0.02)
     ///     .reference_change_amount(0.01)
     ///     .stock_reference_price(49.0)
@@ -1564,16 +1611,16 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// assert_eq!(order.reference_contract_id, 12345);
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn pegged_to_benchmark(mut self, starting_price: impl Into<f64>) -> OrderBuilder<T, S, OrderType> {
+    pub fn pegged_to_benchmark(
+        mut self,
+        starting_price: impl Into<f64>,
+        contract_id: impl Into<ContractId>,
+        exchange: impl Into<String>,
+    ) -> OrderBuilder<T, S, OrderType> {
         self.fields.starting_price = Some(starting_price.into());
-        self.order_type(OrderType::PeggedToBenchmark)
-    }
-
-    /// Set the contract a pegged-to-benchmark order tracks, by contract id and exchange.
-    pub fn reference_contract(mut self, contract_id: impl Into<ContractId>, exchange: impl Into<String>) -> Self {
         self.fields.reference_contract_id = Some(contract_id.into().0);
         self.fields.reference_exchange = Some(exchange.into());
-        self
+        self.order_type(OrderType::PeggedToBenchmark)
     }
 
     /// Set how much a pegged-to-benchmark order's price moves per
@@ -1643,10 +1690,26 @@ impl<T, S, O> OrderBuilder<T, S, O> {
         self
     }
 
-    /// Set the manual order time, the time an order was received from a customer, as
-    /// `yyyymmdd hh:mm:ss`.
-    pub fn manual_order_time(mut self, time: impl Into<String>) -> Self {
-        self.fields.manual_order_time = Some(time.into());
+    /// Set the manual order time, the time an order was received from a customer. Sent in UTC
+    /// as `yyyymmdd hh:mm:ss UTC`, whatever the offset, with sub-seconds dropped; TWS accepted
+    /// that form (live: 2026-12-02, paper; see [`Order::manual_order_time`]).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Order;
+    /// use time::macros::datetime;
+    ///
+    /// let order = Order::builder()
+    ///     .buy(100)
+    ///     .limit(50.0)
+    ///     .manual_order_time(datetime!(2026-01-03 10:00 -5))
+    ///     .build()?;
+    /// assert_eq!(order.manual_order_time, "20260103 15:00:00 UTC");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn manual_order_time(mut self, time: OffsetDateTime) -> Self {
+        self.fields.manual_order_time = Some(time);
         self
     }
 
@@ -1688,10 +1751,9 @@ impl<T> OrderBuilder<T, Action, OrderType> {
     ///
     /// [`Error::InvalidArgument`](crate::Error::InvalidArgument) for a required input the
     /// builder was never given, which the typestate can't see: a type set with
-    /// [`order_type`](OrderBuilder::order_type) whose price no earlier setter wrote,
-    /// [`pegged_to_benchmark`](OrderBuilder::pegged_to_benchmark) without
-    /// [`reference_contract`](OrderBuilder::reference_contract), or
-    /// `time_in_force(TimeInForce::GoodTillDate)` without a date.
+    /// [`order_type`](OrderBuilder::order_type) whose price or parameter no earlier setter
+    /// wrote, a [`price_cap`](OrderBuilder::price_cap) on a type other than midprice or relative,
+    /// or `time_in_force(TimeInForce::GoodTillDate)` without a date.
     pub fn build(self) -> Result<Order, crate::Error> {
         let action = self.side;
         let order_type = self.order_type;
@@ -1715,7 +1777,15 @@ impl<T> OrderBuilder<T, Action, OrderType> {
         // this crate doesn't list (`Unknown`) sends every price the caller set, unchecked: the
         // crate can't know which it takes, and dropping them silently is worse than TWS rejecting.
         let unlisted = matches!(order_type, OrderType::Unknown(_));
-        let limit_price = if order_type.requires_limit_price() {
+        let capped = matches!(order_type, OrderType::Midprice | OrderType::Relative);
+        if self.fields.price_cap.is_some() && !capped && !unlisted {
+            return Err(crate::Error::InvalidArgument(format!(
+                "{order_type:?} order takes no price cap: .price_cap(..) applies to midprice and relative orders"
+            )));
+        }
+        let limit_price = if let (true, Some(cap)) = (capped || unlisted, self.fields.price_cap) {
+            Some(Price::new(cap)?.value())
+        } else if order_type.requires_limit_price() {
             let price_raw = self.fields.limit_price.ok_or_else(|| missing_input(&order_type, "limit price"))?;
             Some(Price::new(price_raw)?.value())
         } else if order_type.uses_limit_price() || unlisted {
@@ -1772,9 +1842,7 @@ impl<T> OrderBuilder<T, Action, OrderType> {
         if order_type == OrderType::PeggedToBenchmark {
             self.fields.starting_price.ok_or_else(|| missing_input(&order_type, "starting price"))?;
             if self.fields.reference_contract_id.is_none() || self.fields.reference_exchange.is_none() {
-                return Err(crate::Error::InvalidArgument(
-                    "a pegged-to-benchmark order needs the contract it tracks: call .reference_contract(contract_id, exchange)".into(),
-                ));
+                return Err(missing_input(&order_type, "reference contract"));
             }
         }
 
@@ -1949,7 +2017,7 @@ impl<T> OrderBuilder<T, Action, OrderType> {
 
         // Set manual order time
         if let Some(time) = self.fields.manual_order_time {
-            order.manual_order_time = time;
+            order.manual_order_time = time.to_field();
         }
 
         // Set starting price

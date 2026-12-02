@@ -1268,6 +1268,33 @@ fn decode_order_preserves_unknown_condition_type() {
 }
 
 #[test]
+fn decode_order_condition_types_execution_security_type() {
+    use crate::contracts::SecurityType;
+    use crate::orders::ExecutionCondition;
+
+    let condition = decode_order_condition(&populated_condition(5)).unwrap();
+    assert_eq!(
+        condition,
+        OrderCondition::Execution(ExecutionCondition {
+            symbol: "AAPL".into(),
+            security_type: Some(SecurityType::Stock),
+            exchange: "SMART".into(),
+            is_conjunction: false,
+        })
+    );
+
+    let unset = decode_order_condition(&proto::OrderCondition {
+        r#type: Some(5),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(
+        matches!(unset, OrderCondition::Execution(ExecutionCondition { security_type: None, .. })),
+        "{unset:?}"
+    );
+}
+
+#[test]
 fn decode_order_condition_missing_type_is_parse_error() {
     let proto_order = proto::Order {
         conditions: vec![proto::OrderCondition::default()],

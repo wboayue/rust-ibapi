@@ -14,7 +14,7 @@
 //! let margin_cond = margin().less_than(30);
 //! ```
 
-use crate::contracts::ContractId;
+use crate::contracts::{ContractId, SecurityType};
 use crate::orders::conditions::*;
 use crate::orders::OrderCondition;
 
@@ -106,20 +106,21 @@ pub fn volume(contract_id: impl Into<ContractId>, exchange: impl Into<String>) -
 /// # Parameters
 ///
 /// - `symbol`: Symbol of the contract
-/// - `security_type`: Security type (e.g., "STK", "OPT")
+/// - `security_type`: Security type (e.g., [`SecurityType::Stock`])
 /// - `exchange`: Exchange where execution is monitored
 ///
 /// # Examples
 ///
 /// ```no_run
+/// use ibapi::contracts::SecurityType;
 /// use ibapi::orders::builder::execution;
 ///
-/// let condition = execution("MSFT", "STK", "SMART");
+/// let condition = execution("MSFT", SecurityType::Stock, "SMART");
 /// ```
-pub fn execution(symbol: impl Into<String>, security_type: impl Into<String>, exchange: impl Into<String>) -> OrderCondition {
+pub fn execution(symbol: impl Into<String>, security_type: SecurityType, exchange: impl Into<String>) -> OrderCondition {
     OrderCondition::Execution(ExecutionCondition {
         symbol: symbol.into(),
-        security_type: security_type.into(),
+        security_type: Some(security_type),
         exchange: exchange.into(),
         is_conjunction: true,
     })

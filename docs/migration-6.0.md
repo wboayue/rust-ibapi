@@ -824,12 +824,13 @@ client.cancel_order(order_id, "20260101-15:30:00")?;
 
 // 6.0
 use ibapi::orders::OrderCancel;
+use time::macros::datetime;
 
 client.cancel_order(order_id)?;
 client.cancel_order_with(
     order_id,
     &OrderCancel {
-        manual_order_cancel_time: "20260101-15:30:00".to_owned(),
+        manual_order_cancel_time: Some(datetime!(2026-01-01 15:30 UTC)),
         ..OrderCancel::default()
     },
 )?;
@@ -1410,9 +1411,9 @@ with a message naming it:
   price for `Stop`, `StopLimit` and `StopWithProtection`; the trail for `TrailingStop` and
   `TrailingStopLimit`; the trigger or offset for `MarketIfTouched`, `LimitIfTouched`, `Relative`,
   `PassiveRelative` and `PeggedToMarket`; the volatility for `Volatility`; the delta and starting
-  price for `PeggedToStock`; the starting price for `PeggedToBenchmark`. The named setters
-  (`.limit(..)`, `.pegged_to_stock(..)`, ...) take these, so only `order_type(..)` reaches it.
-- `pegged_to_benchmark(..)` without `reference_contract(..)`.
+  price for `PeggedToStock`; the starting price and reference contract for `PeggedToBenchmark`.
+  The named setters (`.limit(..)`, `.pegged_to_stock(..)`, ...) take these, so only
+  `order_type(..)` reaches it.
 - `time_in_force(TimeInForce::GoodTillDate)` without `good_till_date(..)`.
 
 ```rust,ignore
@@ -2725,8 +2726,8 @@ return `Error::Validation(ValidationError::InvalidField { field: "Order::oca_typ
 order with a non-empty `oca_group` and a type whose wire code is 0 (`None` or `Unknown(0)`), with
 nothing sent. `submit_oca_orders` already rejected it (§53). An order with no group passes
 whatever its type, so an order taken from `open_orders` and sent back as a modify is unaffected.
-`build()`, `OrderBuilder::oca_group(.., OcaType::None)` and
-`order_builder::one_cancels_all(.., OcaType::None)` still succeed; the error comes when the order
+`build()`, `OrderBuilder::oca_group(.., OcaType::None, ..)` and
+`order_builder::one_cancels_all(.., OcaType::None, ..)` still succeed; the error comes when the order
 is sent.
 
 ```rust,ignore
@@ -3086,3 +3087,108 @@ The compiler finds every use. It does not catch the serialized form: `ContractDe
 `Serialize` / `Deserialize`, so its JSON keys are now `puttable` and `underlying_contract_id`,
 and JSON written by 5.x no longer deserializes. `OptionComputation` has no serde derive. Both
 types' `utoipa` schemas rename the properties (`OptionComputation`'s `field` is `tick_type`).
+
+### 101. Manual order and cancel times are `OffsetDateTime`
+
+`OrderBuilder::manual_order_time` and `order_builder::limit_order_with_manual_order_time` took the
+time as text and sent it as written, and `OrderCancel::manual_order_cancel_time` was a `String`.
+`ExerciseOptionsBuilder::manual_order_time` already took an `OffsetDateTime`. All three now take
+an `OffsetDateTime` and send it in UTC as `yyyymmdd hh:mm:ss UTC`, whatever the offset, with
+sub-seconds dropped, the form `ExerciseOptionsBuilder` sends. TWS accepted this form on a placed
+order and on a cancel, as it did IB's documented `yyyymmdd-hh:mm:ss` (live 2026-12-02, paper;
+`docs/wire-facts/orders.md#manual-order-time-and-manual-cancel-time`); it rejects text in neither
+form with 10300 (order) or 10301 (cancel). `manual_order_cancel_time` is
+`Option<OffsetDateTime>`; `None` cancels immediately, as an empty string did.
+`Order::manual_order_time` stays a `String`: it also holds what TWS sends back.
+
+```rust,ignore
+use time::macros::datetime;
+
+// 5.x / earlier 6.0
+let order = client.order(&contract).buy(100).limit(50.0).manual_order_time("20260103 10:00:00 US/Eastern").build()?;
+let order = order_builder::limit_order_with_manual_order_time(Action::Buy, 100.0, 50.0, "20260103 10:00:00 US/Eastern");
+let cancel = OrderCancel { manual_order_cancel_time: "20260103-15:00:00".to_owned(), ..OrderCancel::default() };
+
+// 6.0
+let order = client.order(&contract).buy(100).limit(50.0).manual_order_time(datetime!(2026-01-03 10:00 -5)).build()?;
+let order = order_builder::limit_order_with_manual_order_time(Action::Buy, 100.0, 50.0, datetime!(2026-01-03 10:00 -5));
+let cancel = OrderCancel { manual_order_cancel_time: Some(datetime!(2026-01-03 15:00 UTC)), ..OrderCancel::default() };
+```
+
+The compiler flags every call and struct literal. A serialized `OrderCancel` holds the time in
+`time`'s serde form, not text.
+
+### 102. Execution filter and condition security types are `SecurityType`
+
+`ExecutionFilter::security_type` and `ExecutionCondition::security_type` were `String`s. Both are
+`Option<SecurityType>`, like `Contract::security_type` (§54): `None` sends no security type, as
+an empty string did. `ExecutionCondition::builder`, `ExecutionConditionBuilder::new` and
+`orders::builder::execution` take a `SecurityType` between the symbol and the exchange, so the
+three arguments can no longer be swapped silently.
+
+```rust,ignore
+use ibapi::contracts::SecurityType;
+
+// 5.x
+let condition = ExecutionCondition::builder("MSFT", "STK", "SMART").build();
+let condition = execution("MSFT", "STK", "SMART");
+let filter = ExecutionFilter { security_type: "STK".to_owned(), ..Default::default() };
+
+// 6.0
+let condition = ExecutionCondition::builder("MSFT", SecurityType::Stock, "SMART").build();
+let condition = execution("MSFT", SecurityType::Stock, "SMART");
+let filter = ExecutionFilter { security_type: Some(SecurityType::Stock), ..Default::default() };
+```
+
+A security type this crate doesn't model is `SecurityType::Other("..".into())`, sent as written.
+A decoded execution condition reads its type into the enum; one TWS sends without a type is
+`None`. Serialized, a set type is its wire string as before (§47) and an unset one is `null`.
+
+### 103. `midprice` and `relative` take no price cap; `price_cap(..)` sets it
+
+`OrderBuilder::midprice(price_cap: Option<f64>)` and `relative(offset, price_cap: Option<f64>)`
+made a caller without a cap pass a bare `None`. They are `midprice()` and `relative(offset)`;
+add `.price_cap(cap)`, before or after them, to cap the price. `build()` returns
+`Error::InvalidArgument` for a price cap on any other order type.
+
+```rust,ignore
+// 5.x
+let order_id = client.order(&contract).buy(100).midprice(Some(151.0)).submit()?;
+let order_id = client.order(&contract).buy(100).midprice(None).submit()?;
+let order_id = client.order(&contract).buy(100).relative(0.05, Some(150.5)).submit()?;
+
+// 6.0
+let order_id = client.order(&contract).buy(100).midprice().price_cap(151.0).submit()?;
+let order_id = client.order(&contract).buy(100).midprice().submit()?;
+let order_id = client.order(&contract).buy(100).relative(0.05).price_cap(150.5).submit()?;
+```
+
+### 104. `pegged_to_benchmark` takes the reference contract; `reference_contract` is removed
+
+`OrderBuilder::pegged_to_benchmark(starting_price)` needed a separate
+`.reference_contract(contract_id, exchange)`, and `build()` returned `Error::InvalidArgument`
+without it. It is now `pegged_to_benchmark(starting_price, contract_id, exchange)`, and
+`reference_contract` is removed. Only `.order_type(OrderType::PeggedToBenchmark)` can still
+build such an order without a reference contract, and it returns `Error::InvalidArgument` as
+for any input `order_type(..)` leaves unset (§51).
+
+```rust,ignore
+// 5.x
+let order = Order::builder().buy(100).pegged_to_benchmark(50.0).reference_contract(12345, "ISLAND").build()?;
+
+// 6.0
+let order = Order::builder().buy(100).pegged_to_benchmark(50.0, 12345, "ISLAND").build()?;
+```
+
+### 105. `one_cancels_all` takes the OCA type before the orders
+
+`order_builder::one_cancels_all(group, orders, oca_type)` now takes `(group, oca_type, orders)`,
+the order `submit_oca_orders(group, oca_type, orders)` uses.
+
+```rust,ignore
+// 5.x
+let orders = order_builder::one_cancels_all("MyOCA", vec![first, second], OcaType::CancelWithBlock);
+
+// 6.0
+let orders = order_builder::one_cancels_all("MyOCA", OcaType::CancelWithBlock, vec![first, second]);
+```

@@ -11,7 +11,7 @@ triggers:
   - formatting an OffsetDateTime for an outbound request
 symbols: [find_timezone, resolve_local, parse_connection_time, parse_historical_data_end_timestamp, parse_schedule_date_time, try_parse_time_as_utc, ToField, OffsetDateTime, formatDate]
 related: [enum-typing, proto-only-decoding]
-precedents: ["#808", "#904", "#1148"]
+precedents: ["#808", "#904", "#1148", "#1467"]
 ---
 
 Don't add code whose result depends on knowing a time zone: no zone-name lookup, no
@@ -20,8 +20,9 @@ host zone. Use a form that's the same everywhere, or hand the text to the caller
 
 - **Outbound:** take an `OffsetDateTime`, convert it to UTC and send the fixed
   `YYYYMMDD HH:MM:SS UTC` rendering (`ToField for OffsetDateTime` in
-  `market_data/historical/common/encoders.rs`, `manual_order_time` in
-  `orders/common/encoders.rs`). A zone the caller names for TWS to apply (an algo's
+  `market_data/historical/common/encoders.rs`, `encode_exercise_options` and
+  `encode_order_cancel` in `orders/common/encoders.rs`, `manual_order_time` in
+  `orders/builder/order_builder.rs`). A zone the caller names for TWS to apply (an algo's
   `active_time_tz`) passes through as their string. The crate doesn't interpret it.
 - **Inbound, prefer a zone-free wire form:** Unix seconds (`formatDate=2`), a bare date
   (`YYYYMMDD` → `Date`), or a rendering that is UTC by definition (`YYYYMMDD-HH:MM:SS`, the
@@ -68,3 +69,10 @@ loudly, and zoned text passed through is still the caller's call.
   `BarTimestamp::from_str` resolve zone names and DST, depending on the gateway's setting,
   without changing what a caller gets. SPX daily closes already decode as
   `BarTimestamp::Date` and intraday bars as exact UTC instants under `formatDate=2`.
+- #1467 — `OrderBuilder::manual_order_time` and `OrderCancel::manual_order_cancel_time` took
+  text sent as written (a doc example sent `US/Eastern`); they moved to `OffsetDateTime` sent
+  through the same UTC formatter as `ExerciseOptionsBuilder::manual_order_time`. IB documents
+  `yyyymmdd-hh:mm:ss` for these fields; a live probe (2026-12-02, server 226) found TWS accepts
+  `yyyymmdd hh:mm:ss UTC` too, on a placed order and a cancel, so the shared form stayed
+  (`docs/wire-facts/orders.md#manual-order-time-and-manual-cancel-time`). Not probed on an
+  exercise request.
