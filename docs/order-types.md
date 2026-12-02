@@ -586,7 +586,7 @@ let condition = price(contract_id, "SMART").greater_than(150.0);
 2. **Get contract IDs before trading** - Cache contract IDs to avoid repeated lookups
 3. **Use time conditions for time-limited opportunities** - Automatically cancel stale orders
 4. **Combine price and margin conditions for risk management** - Don't trade when margin is low
-5. **Monitor extended hours carefully** - Use `conditions_ignore_rth()` only when needed
+5. **Monitor extended hours carefully** - Set `Order::conditions_ignore_rth` only when needed
 6. **Keep conditions simple** - Complex logic can be hard to debug
 7. **Use execution conditions for hedging** - Automatically place offsetting trades
 
@@ -1517,9 +1517,10 @@ let analysis = client.order(&contract)
     .what_if()
     .analyze()?;
 
-println!("Initial margin: {}", analysis.init_margin);
-println!("Maintenance margin: {}", analysis.maint_margin);
-println!("Commission: {}", analysis.commission_and_fees);
+// Each figure is `Option<f64>`: `None` when TWS sent no value.
+println!("Initial margin: {:?}", analysis.initial_margin_after);
+println!("Maintenance margin: {:?}", analysis.maintenance_margin_after);
+println!("Commission: {:?}", analysis.commission_and_fees);
 ```
 
 ## Important Notes

@@ -25,11 +25,10 @@ pub struct Notice {
     pub code: i32,
     /// Human-readable error message text.
     pub message: String,
-    /// Timestamp when the error occurred.
-    /// Only present for server versions >= ERROR_TIME (194).
+    /// When TWS raised the notice. `None` when the frame carries no time.
     pub error_time: Option<OffsetDateTime>,
     /// Advanced order-reject JSON payload, present on hard order-rejection
-    /// notices for server versions >= ADVANCED_ORDER_REJECT. Empty otherwise.
+    /// notices. Empty otherwise.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub advanced_order_reject_json: String,
 }

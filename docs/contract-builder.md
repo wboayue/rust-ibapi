@@ -342,7 +342,7 @@ The API uses strong types instead of strings to prevent errors:
 
 ### Exchanges
 
-IBKR supports 160+ exchanges worldwide. The Exchange type provides constants for common exchanges and supports any exchange code.
+IBKR supports 160+ exchanges worldwide. `Exchange` wraps any exchange code; it has no named constants, so build one from the code.
 
 ```rust
 use ibapi::contracts::Exchange;
@@ -369,7 +369,7 @@ let contract = Contract::stock("AAPL")
 
 ### Currencies
 
-IBKR supports trading in many currencies. The Currency type provides constants for major currencies and supports any currency code.
+IBKR supports trading in many currencies. `Currency` wraps any currency code; it has no named constants, so build one from the code.
 
 `Currency::default()` is `USD`, and so is the currency of a `Contract` struct literal that ends in
 `..Default::default()`, as with the stock, option and futures builders. A contract listed only in

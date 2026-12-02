@@ -94,8 +94,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Server time: {server_time}");
 
     // Request the account summary for every linked account. `AccountSummaryTags::ALL`
-    // is a slice of every supported tag. The subscription terminates after IBKR
-    // sends `AccountSummaryResult::End`.
+    // is a slice of every supported tag. `AccountSummaryResult::End` marks the end of
+    // the first snapshot; the subscription stays open and TWS keeps sending updated
+    // rows after it, so break there to stop.
     let summary = client.account_summary("All", AccountSummaryTags::ALL)?;
     for item in summary.iter_data() {
         match item? {

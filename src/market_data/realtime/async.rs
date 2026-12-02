@@ -13,7 +13,8 @@ use crate::market_data::{SmartDepth, TradingHours};
 use crate::subscriptions::{StreamDecoder, Subscription};
 
 impl Client {
-    /// Switches market data type returned from request_market_data requests to Live, Frozen, Delayed, or FrozenDelayed.
+    /// Switches the [`MarketDataType`](crate::market_data::MarketDataType) that later
+    /// [`market_data`](Self::market_data) requests return.
     ///
     /// TWS does not keep the type across reconnects. The client re-sends the
     /// last type after every automatic reconnect, before the

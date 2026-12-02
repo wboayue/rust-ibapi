@@ -130,8 +130,9 @@ was placed. The symbol is now the argument to `Contract::spread`:
 
 - **`Contract::spread(symbol)` and `SpreadBuilder::new(symbol)`** take it up front.
 - **`SpreadBuilder::symbol(..)` and `impl Default for SpreadBuilder` are removed.**
-- **`build()` returns `Error::InvalidArgument` for an empty symbol**, as it already does for a
-  spread with no legs.
+- **`build()` returns `ValidationError::InvalidField` for an empty symbol.** A spread with no
+  legs has no `build()` (§52). `?` in a function returning `Result<_, Error>` converts the error
+  to `Error::Validation`.
 
 ```rust,ignore
 // 5.x
@@ -643,13 +644,13 @@ let cow: Cow<str> = Cow::Borrowed("DU1234567");
 // 5.x
 let pnl = client.pnl(&AccountId(account.clone()), None)?;
 let single = client.pnl_single(&AccountId(account.clone()), ContractId(contract.contract_id), None)?;
-let chain = client.option_chain("AAPL", SecurityType::Stock, field.parse()?);
+let chain = client.option_chain("AAPL", SecurityType::Stock, field.parse()?).subscribe()?;
 let order = client.order(&contract).buy(100).market().account(cow);
 
 // 6.0 (`pnl` and `pnl_single` are builders; see below)
 let pnl = client.pnl(&account).subscribe()?;
 let single = client.pnl_single(&account, contract.contract_id).subscribe()?;
-let chain = client.option_chain("AAPL", SecurityType::Stock, field.parse::<i32>()?); // was inferred from i32
+let chain = client.option_chain("AAPL", SecurityType::Stock, field.parse::<i32>()?).subscribe()?; // was inferred from i32
 let order = client.order(&contract).buy(100).market().account(cow.into_owned());     // Cow<str> isn't Into<AccountId>
 ```
 
@@ -1980,7 +1981,7 @@ let code = hedge.open_close.as_ref().map(OrderOpenClose::as_str); // where "O" /
 The compiler finds every assignment and comparison. It doesn't catch the serialized form:
 `Order` derives `Serialize` / `Deserialize`, and an unset field now serializes as `null` where
 it was `""`. A set field is the wire code (`"O"`, §47) as in 5.x. The key moved under
-`delta_neutral` (§62); 5.x `Order` JSON as a whole already doesn't load (§46, §47).
+`delta_neutral` (§62); 5.x `Order` JSON as a whole already doesn't load (§47, §82).
 
 ### 62. Delta-neutral hedge fields move into `Order::delta_neutral`
 
@@ -2136,10 +2137,12 @@ order code outside the band, 404 (held for a locate), moves to `Warning`; see §
 
 `NoticeCategory` is `#[non_exhaustive]`, so a `match` compiles unchanged, but a
 `NoticeCategory::Error` arm no longer sees these codes. `is_error()` is still
-true for all of them, and they still end the `place_order` or `cancel_order` subscription that
-receives them, except 10242. TWS sends it with request id 0, so it is reported against order id 0,
-not the modified order: `order_update_stream` sees it tagged as order 0, the modified order's
-`place_order` subscription gets no reply, and only a subscription for an order 0 the caller placed
+true for all of them. They end the newest `place_order` subscription on the order id; earlier
+ones yield them as `SubscriptionItem::Notice` (§70). A `cancel_order` subscription ends only on
+10147, 10148 and 161 and yields the others as notices (§68). 10242 reaches neither. TWS sends it
+with request id 0, so it is reported against order id 0, not the modified order:
+`order_update_stream` sees it tagged as order 0, the modified order's `place_order` subscription
+gets no reply, and only a subscription for an order 0 the caller placed
 would receive it. A wildcard arm is where the seven `OrderChangeRejection` codes now land.
 
 Check code that drops an order on `is_order_rejection()`. On a modify of a working order, TWS also
@@ -2164,8 +2167,9 @@ on an earlier connection, and the rejection may refuse a modify of it: a modify 
 new connection drew 321 with no status while the order went on working (live 2026-11-30). The
 stream yields it as `SubscriptionItem::Notice` and goes on; `wait_for_fill` looks the order up and
 returns `OrderOutcome::Rejected` only when neither `open_orders` nor `completed_orders` lists it
-(a lookup cut short leaves the wait to its timeout). The stream does not end on such a rejection,
-even when TWS never created the order: a reader of the stream alone calls `find_order`.
+(a lookup cut short leaves the wait to its timeout; a read error such as a lost connection
+ends it, §109).
+The stream does not end on such a rejection, even when TWS never created the order: a reader of the stream alone calls `find_order`.
 Code that matched `Err(Error::Notice)` on the stream for such an order matches the notice instead:
 
 ```rust,ignore
@@ -2212,7 +2216,7 @@ The compiler flags every read of the removed field and every `Orders` pattern on
 `completed_orders` row. A function that took `Subscription<Orders>` or `Vec<Orders>` for both
 open and completed replies needs a second signature for `CompletedOrder`. Serialized `OrderData`
 has no `order_id` key; 5.x `OrderData` JSON already doesn't load, because `Order`'s doesn't
-(§46, §47).
+(§47, §82).
 
 Order ids are per API client, so pair `order.order_id` with `order.client_id`: a second client can
 see another client's order under a low id such as `1`. A completed record can carry
@@ -2393,6 +2397,10 @@ for item in client.resubscribing(open) {
     match item {
         Ok(SubscriptionItem::Gap(Gap::LiveUpdatesLost)) => bars.clear(), // the next Bars replace them
         Ok(SubscriptionItem::Data(frame)) => process(frame),
+        _ => {}
+    }
+}
+```
 
 ### 73. Market data streams read on after 10197
 
@@ -2758,7 +2766,7 @@ order.ref_futures_contract_id = Some(495512563);
 ```
 
 `Order` derives `Serialize`/`Deserialize`, so the key is now `ref_futures_contract_id`; 5.x `Order`
-JSON as a whole already doesn't load (§46, §47).
+JSON as a whole already doesn't load (§47, §82).
 
 ### 85. `Orders::OrderData` is `Orders::OpenOrder`
 
@@ -3268,3 +3276,25 @@ for d in client.market_depth_exchanges()? {
 
 A security type code the crate doesn't model is `SecurityType::Other`, as for
 `ContractDetails::under_security_type` (§41). The compiler finds every use.
+
+### 109. `wait_for_fill` returns a failed order lookup
+
+When `wait_for_fill` (sync and async) has no status for the order, it reads `open_orders` and
+`completed_orders` to learn whether TWS knows it. 5.x ignored any error from those reads and went
+on waiting for the order's status stream. 6.0 returns the error, unless it is `Error::Timeout`,
+`Error::UnexpectedEndOfStream` or a TWS notice (`Error::Notice`): those still leave the wait to
+its status stream and its timeout. A dropped connection during the lookup now ends the wait with
+`Err(Error::ConnectionReset)` or another connection-lost error, and so does a reply that fails to
+decode.
+
+```rust,ignore
+// 5.x and 6.0 compile alike. 6.0 adds an `Err` from the lookup.
+match client.wait_for_fill(order_id, Duration::from_secs(30)) {
+    Ok(outcome) => handle(outcome),
+    Err(e) if e.is_connection_lost() => { /* wait_connected(), then look the order up */ }
+    Err(e) => return Err(e),
+}
+```
+
+The compiler catches none of this. An `Err` from `wait_for_fill` says nothing about the order:
+code that treats one as a failed order should look the order up (`find_order`) instead.

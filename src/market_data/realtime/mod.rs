@@ -199,7 +199,7 @@ impl StreamDecoder<TickLast> for TickLast {
 /// Specifies the type of data to show for real-time bars.
 ///
 /// Serde and utoipa use the wire string (`"MIDPOINT"`). `FromStr` matches it exactly and fails
-/// with [`Error::Parse`]; the historical
+/// with [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField); the historical
 /// [`WhatToShow`](crate::market_data::historical::WhatToShow) ignores case.
 #[derive(Clone, Debug, Copy, PartialEq, Eq)]
 pub enum WhatToShow {
@@ -261,7 +261,7 @@ impl_wire_enum!(WhatToShow as "RealtimeWhatToShow", caller_input {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub enum MarketDepths {
-    /// Level-1 depth update.
+    /// Depth update for a single exchange's book (TWS `updateMktDepth`).
     MarketDepth(MarketDepth),
     /// Level-2 (per exchange/MPID) depth update.
     MarketDepthL2(MarketDepthL2),
@@ -440,7 +440,7 @@ pub enum TickTypes {
     OptionComputation(OptionComputation),
     /// Snapshot request completed for this ticker.
     SnapshotEnd,
-    /// Tick-by-tick request parameter information.
+    /// The market data request's parameters: minimum tick, BBO exchange and snapshot permissions.
     RequestParameters(TickRequestParameters),
     /// Combined price and size tick.
     PriceSize(TickPriceSize),

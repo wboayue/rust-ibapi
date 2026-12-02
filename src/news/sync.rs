@@ -52,9 +52,9 @@ impl Client {
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     ///
-    /// let news_bulletins = client.news_bulletins(AllMessages::Yes).expect("request news providers failed");
-    /// for news_bulletin in &news_bulletins {
-    ///   println!("news bulletin {news_bulletin:?}");
+    /// let subscription = client.news_bulletins(AllMessages::Yes).expect("news_bulletins failed");
+    /// for bulletin in subscription.iter_data() {
+    ///     println!("{bulletin:?}");
     /// }
     /// ```
     pub fn news_bulletins(&self, all_messages: AllMessages) -> Result<Subscription<NewsBulletin>, Error> {
