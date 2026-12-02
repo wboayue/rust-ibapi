@@ -569,3 +569,20 @@ fn option_convenience_date_methods() {
     // Next quarter should be set
     assert!(matches!(next_quarter_future.last_trade_date_or_contract_month, Some(Expiry::Month(_))));
 }
+
+#[test]
+fn multiplier_sends_shortest_decimal_text() {
+    let month = ContractMonth::new(2026, 12).unwrap();
+    let expiry = ExpirationDate::new(2026, 12, 24).unwrap();
+    // MBT / MET list 0.1 (docs/wire-facts/contracts.md); f64 Display is the
+    // shortest text that round-trips, so no "0.10000000000000001".
+    for (value, wire) in [(0.1, "0.1"), (0.01, "0.01"), (2.5, "2.5"), (50.0, "50"), (1000.0, "1000")] {
+        assert_eq!(Contract::futures("MBT").multiplier(value).expires_in(month).build().multiplier, wire);
+        assert_eq!(Contract::futures("MBT").multiplier(value).any_month().build().multiplier, wire);
+        assert_eq!(Contract::continuous_futures("MBT").multiplier(value).build().multiplier, wire);
+        let option = Contract::call("MBT").strike(100_000.0).expires(expiry).multiplier(value).build().unwrap();
+        assert_eq!(option.multiplier, wire);
+    }
+    // An integer still works, as with the old u32 parameter.
+    assert_eq!(Contract::continuous_futures("ES").multiplier(50u32).build().multiplier, "50");
+}

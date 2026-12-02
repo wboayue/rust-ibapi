@@ -317,6 +317,7 @@ Use `.and_condition()` to require all conditions to be met:
 
 ```rust
 use ibapi::orders::builder::{price, margin, time};
+use time::macros::datetime;
 
 // Buy only when ALL conditions are true:
 // - Price > $150 AND
@@ -327,7 +328,7 @@ let order_id = client.order(&contract)
     .limit(155.0)
     .condition(price(265598, "SMART").greater_than(150.0))
     .and_condition(margin().greater_than(30))
-    .and_condition(time().greater_than("20251230 14:30:00 US/Eastern"))
+    .and_condition(time().greater_than(datetime!(2025-12-30 14:30 -5)))
     .submit()?;
 ```
 
@@ -355,6 +356,7 @@ Combine AND and OR logic for complex strategies:
 
 ```rust
 use ibapi::orders::builder::{price, margin, time, volume};
+use time::macros::datetime;
 
 // Logic: (price > 10 AND margin < 20) OR time > X OR volume > Y
 let order_id = client.order(&contract)
@@ -362,7 +364,7 @@ let order_id = client.order(&contract)
     .market()
     .condition(price(123445, "SMART").greater_than(10.0))
     .and_condition(margin().less_than(20))
-    .or_condition(time().greater_than("20251010 09:30:00 US/Eastern"))
+    .or_condition(time().greater_than(datetime!(2025-10-10 09:30 -4)))
     .or_condition(volume(123445, "SMART").greater_than(10_000_000))
     .submit()?;
 ```
@@ -406,19 +408,20 @@ Trigger at or after a specific date/time:
 
 ```rust
 use ibapi::orders::builder::time;
+use time::macros::datetime;
 
 // Trigger after 2:30 PM Eastern on Dec 30, 2025
 let condition = time()
-    .greater_than("20251230 14:30:00 US/Eastern");
+    .greater_than(datetime!(2025-12-30 14:30 -5));
 
 // Trigger before market close
 let condition = time()
-    .less_than("20251230 16:00:00 US/Eastern");
+    .less_than(datetime!(2025-12-30 16:00 -5));
 ```
 
-**Time Format:** `"YYYYMMDD HH:MM:SS TZ"`
-- Example: `"20251230 14:30:00 US/Eastern"`
-- Common timezones: `US/Eastern`, `US/Central`, `UTC`
+**Time:** `greater_than` / `less_than` take a `time::OffsetDateTime`, sent in UTC as
+`"YYYYMMDD HH:MM:SS UTC"` (`datetime!(2025-12-30 14:30 -5)` is sent as `"20251230 19:30:00 UTC"`).
+TWS echoes the condition's `time` as zoned text, such as `"20251230 14:30:00 US/Eastern"`.
 
 #### Margin Condition
 
@@ -538,7 +541,7 @@ By default, orders activate when conditions are met. Set `conditions_cancel_orde
 let mut order = client.order(&contract)
     .buy(100)
     .limit(149.0)
-    .condition(time().greater_than("20251230 15:30:00 US/Eastern"))
+    .condition(time().greater_than(datetime!(2025-12-30 15:30 -5)))
     .build()?;
 order.conditions_cancel_order = true;  // Cancel instead of activate
 
@@ -594,6 +597,7 @@ let condition = price(contract_id, "SMART").greater_than(150.0);
 
 ```rust
 use ibapi::orders::builder::{price, margin, time, volume};
+use time::macros::datetime;
 
 // Enter position only when:
 // 1. Price is favorable (> $150)
@@ -605,7 +609,7 @@ let order_id = client.order(&contract)
     .limit(151.0)
     .condition(price(265598, "SMART").greater_than(150.0))
     .and_condition(volume(265598, "SMART").greater_than(80_000_000))
-    .and_condition(time().greater_than("20251230 10:00:00 US/Eastern"))
+    .and_condition(time().greater_than(datetime!(2025-12-30 10:00 -5)))
     .and_condition(margin().greater_than(40))
     .good_till_canceled()
     .submit()?;
@@ -1457,7 +1461,7 @@ let order_id = client.order(&contract)
 let order_id = client.order(&contract)
     .buy(100)
     .limit(150.00)
-    .good_till_date("20241231 23:59:59")
+    .good_till_date(datetime!(2024-12-31 23:59:59 UTC))
     .submit()?;
 
 // Fill or kill - must fill entirely immediately or cancel

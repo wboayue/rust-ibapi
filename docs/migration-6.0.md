@@ -2824,7 +2824,7 @@ Neither type derives `Serialize` / `Deserialize`, so no serde keys move. The `ut
 let order = client.order(&contract).buy(100).limit(50.0).good_till_time("20261231 23:59:59 UTC").build_order()?;
 
 // 6.0
-let order = client.order(&contract).buy(100).limit(50.0).good_till_date("20261231 23:59:59 UTC").build()?;
+let order = client.order(&contract).buy(100).limit(50.0).good_till_date(datetime!(2026-12-31 23:59:59 UTC)).build()?;
 ```
 
 `good_till_time` left an earlier time in force in place; `good_till_date` replaces it with
@@ -3296,3 +3296,95 @@ match client.wait_for_fill(order_id, Duration::from_secs(30)) {
 
 The compiler catches none of this. An `Err` from `wait_for_fill` says nothing about the order:
 code that treats one as a failed order should look the order up (`find_order`) instead.
+
+### 110. Order and time-condition times are `OffsetDateTime`
+
+`OrderBuilder::good_till_date`, `OrderBuilder::good_after_time`, and
+`TimeConditionBuilder::greater_than` / `less_than` (also reached through
+`orders::builder::time()`) took text and sent it as written, so a zone name or a zone-less wall
+clock reached TWS unconverted; TWS reads a zone-less time as US/Eastern for a US stock, not UTC.
+They now take an `OffsetDateTime` and send it in UTC as `yyyymmdd hh:mm:ss UTC`, whatever the
+offset, with sub-seconds dropped, the form `manual_order_time` sends (§101). TWS accepted this
+form for all three fields (live 2026-12-02, paper;
+`docs/wire-facts/orders.md#good_till_date-good_after_time-and-time-condition-formats`).
+
+A GTD order good through a whole day, sent as a bare `yyyymmdd`, uses the new
+`OrderBuilder::good_till_day(time::Date)`. TWS accepts a date alone for GTD only.
+
+`Order::good_till_date`, `Order::good_after_time` and `TimeCondition::time` stay `String`: TWS
+echoes them as zoned text (`20261203 14:00:00 US/Eastern`), which the crate doesn't resolve.
+
+```rust,ignore
+use time::macros::{date, datetime};
+
+// 5.x / earlier 6.0
+let order = client.order(&contract).buy(100).limit(50.0).good_till_date("20261203 14:00:00 US/Eastern").build()?;
+let order = client.order(&contract).buy(100).limit(50.0).good_till_date("20261203").build()?;
+let order = client.order(&contract).buy(100).limit(50.0).good_after_time("20261203 09:45:00 US/Eastern").build()?;
+let condition = time().greater_than("20261203 14:30:00 US/Eastern").build();
+
+// 6.0
+let order = client.order(&contract).buy(100).limit(50.0).good_till_date(datetime!(2026-12-03 14:00 -5)).build()?;
+let order = client.order(&contract).buy(100).limit(50.0).good_till_day(date!(2026 - 12 - 03)).build()?;
+let order = client.order(&contract).buy(100).limit(50.0).good_after_time(datetime!(2026-12-03 09:45 -5)).build()?;
+let condition = time().greater_than(datetime!(2026-12-03 14:30 -5)).build();
+```
+
+The compiler flags every call. A time built by hand on `Order` or `TimeCondition` is still sent
+as written.
+
+### 111. `ContractDetails::contract_month` and `real_expiration_date` are `Option<Expiry>`
+
+Both were `String`, empty for a stock. They are `Option<Expiry>`, the type of
+`Contract::last_trade_date_or_contract_month`: `contract_month` holds `Expiry::Month` (`YYYYMM`)
+and `real_expiration_date` `Expiry::Date` (`YYYYMMDD`) on every derivative row checked live, and
+both are `None` for a stock (`docs/wire-facts/contracts.md#contract-details-date-fields`). Text in
+another form decodes as `Expiry::Unknown` rather than failing the response.
+
+```rust,ignore
+// 5.x
+let month = details.contract_month.clone();                   // "202701"
+let expires: Date = Date::parse(&details.real_expiration_date, format)?;
+
+// 6.0
+let month = details.contract_month.as_ref().and_then(Expiry::month);        // Option<ContractMonth>
+let expires = details.real_expiration_date.as_ref().and_then(Expiry::date); // Option<ExpirationDate>
+let text = details.contract_month.as_ref().map(ToString::to_string).unwrap_or_default(); // the 5.x text
+```
+
+`contract_month` is not always the expiry's month: CL `CLF7` has `contract_month` `202701` and
+`real_expiration_date` `20261221`. The compiler finds every use. `ContractDetails` JSON keeps the
+wire text, and 5.x JSON with `""` loads as `None`.
+
+### 112. Config vocabulary fields are open enums
+
+Six `config()` fields with a fixed vocabulary in the protobuf comments were `Option<String>`:
+
+| Field | 6.0 type | Variants (wire text) |
+|---|---|---|
+| `ApiSettings::logging_level` | `Option<LoggingLevel>` | `System`, `Error`, `Warning`, `Info`, `Detail` (`system`, `error`, ...) |
+| `ApiSettings::encode_api_messages` | `Option<ApiMessageEncoding>` | `OsCodePage` (`osCodePage`), `Ascii7` (`ascii7`) |
+| `ApiSettings::send_instrument_timezone` | `Option<TimeZoneSource>` | `Instrument`, `Operator`, `Utc` (`instrument`, `operator`, `utc`) |
+| `LockAndExit::auto_logoff_type` | `Option<AutoLogoffType>` | `Logoff`, `Restart` (`logoff`, `restart`) |
+| `LockAndExit::auto_logoff_period` | `Option<AutoLogoffPeriod>` | `Am`, `Pm` (`AM`, `PM`) |
+| `MessageSetting::default_action` | `Option<MessageAction>` | `Yes`, `No`, `Hidden` |
+
+All are in `ibapi::config`. Each has an `Unknown(String)` variant: a value the crate doesn't
+model is kept as received and written back unchanged by `update_config`. An empty value reads as
+`None`. `LockAndExit::auto_logoff_time` stays `Option<String>` (`HH:MM`).
+
+```rust,ignore
+// 5.x
+if settings.logging_level.as_deref() == Some("error") { /* ... */ }
+let edit = LockAndExit { auto_logoff_type: Some("restart".into()), ..Default::default() };
+
+// 6.0
+use ibapi::config::{AutoLogoffType, LoggingLevel};
+
+if settings.logging_level == Some(LoggingLevel::Error) { /* ... */ }
+let edit = LockAndExit { auto_logoff_type: Some(AutoLogoffType::Restart), ..Default::default() };
+let text = settings.logging_level.as_ref().map(LoggingLevel::as_str); // the 5.x text
+```
+
+The compiler finds every use. The JSON form is the wire text, as before; a stored `""` no
+longer deserializes (use `null`).

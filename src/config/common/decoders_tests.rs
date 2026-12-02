@@ -66,3 +66,63 @@ fn decode_update_config_proto_populated() {
     assert_eq!(response.warnings[0].message_id, Some(131));
     assert_eq!(response.warnings[0].title.as_deref(), Some("Confirm Mandatory Cap Price"));
 }
+
+/// Values from a live `config()` read (docs/wire-facts/protocol.md), plus unmodeled and empty
+/// text. The config is written back with `update_config`, so re-encoding must give the same text.
+#[test]
+fn decode_config_proto_types_vocabulary_fields_and_reencodes_them() {
+    use crate::config::common::encoders::{to_proto_api, to_proto_lock_and_exit, to_proto_message};
+    use crate::config::{ApiMessageEncoding, AutoLogoffPeriod, AutoLogoffType, LoggingLevel, MessageAction, TimeZoneSource};
+
+    let lock_and_exit = proto::LockAndExitConfig {
+        auto_logoff_time: Some("10:00".into()),
+        auto_logoff_period: Some("PM".into()),
+        auto_logoff_type: Some("restart".into()),
+    };
+    let settings = proto::ApiSettingsConfig {
+        logging_level: Some("error".into()),
+        encode_api_messages: Some("ascii7".into()),
+        send_instrument_timezone: Some("exchange".into()),
+        ..Default::default()
+    };
+    let api = proto::ApiConfig {
+        settings: Some(settings),
+        ..Default::default()
+    };
+    let messages = vec![
+        proto::MessageConfig {
+            id: Some(1),
+            default_action: Some("Hidden".into()),
+            ..Default::default()
+        },
+        proto::MessageConfig {
+            id: Some(2),
+            default_action: Some("".into()),
+            ..Default::default()
+        },
+    ];
+    let config = decode_config_proto(proto::ConfigResponse {
+        lock_and_exit: Some(lock_and_exit.clone()),
+        api: Some(api.clone()),
+        messages: messages.clone(),
+        ..Default::default()
+    })
+    .unwrap();
+
+    let decoded_lock_and_exit = config.lock_and_exit.as_ref().unwrap();
+    assert_eq!(decoded_lock_and_exit.auto_logoff_period, Some(AutoLogoffPeriod::Pm));
+    assert_eq!(decoded_lock_and_exit.auto_logoff_type, Some(AutoLogoffType::Restart));
+    let decoded_settings = config.api.as_ref().unwrap().settings.as_ref().unwrap();
+    assert_eq!(decoded_settings.logging_level, Some(LoggingLevel::Error));
+    assert_eq!(decoded_settings.encode_api_messages, Some(ApiMessageEncoding::Ascii7));
+    assert_eq!(
+        decoded_settings.send_instrument_timezone,
+        Some(TimeZoneSource::Unknown("exchange".into()))
+    );
+    assert_eq!(config.messages[0].default_action, Some(MessageAction::Hidden));
+    assert_eq!(config.messages[1].default_action, None, "empty is unset");
+
+    assert_eq!(to_proto_lock_and_exit(decoded_lock_and_exit), lock_and_exit);
+    assert_eq!(to_proto_api(config.api.as_ref().unwrap()), api);
+    assert_eq!(to_proto_message(&config.messages[0]), messages[0]);
+}

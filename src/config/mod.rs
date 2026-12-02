@@ -47,12 +47,12 @@ pub struct Config {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockAndExit {
-    /// Time of day at which the gateway auto-logs off.
+    /// Time of day at which the gateway auto-logs off, 12-hour `HH:MM`.
     pub auto_logoff_time: Option<String>,
-    /// Auto-logoff period.
-    pub auto_logoff_period: Option<String>,
-    /// Auto-logoff type.
-    pub auto_logoff_type: Option<String>,
+    /// Whether [`auto_logoff_time`](Self::auto_logoff_time) is before or after noon.
+    pub auto_logoff_period: Option<AutoLogoffPeriod>,
+    /// Whether the gateway logs off or restarts at the auto-logoff time.
+    pub auto_logoff_type: Option<AutoLogoffType>,
 }
 
 /// A single configurable API message prompt.
@@ -66,7 +66,7 @@ pub struct MessageSetting {
     /// Message body.
     pub message: Option<String>,
     /// The default action taken for this prompt.
-    pub default_action: Option<String>,
+    pub default_action: Option<MessageAction>,
     /// Whether this prompt is enabled.
     pub enabled: Option<bool>,
 }
@@ -125,7 +125,7 @@ pub struct ApiSettings {
     /// Send status updates for volatility orders.
     pub send_status_updates_for_volatility_orders: Option<bool>,
     /// API message encoding.
-    pub encode_api_messages: Option<String>,
+    pub encode_api_messages: Option<ApiMessageEncoding>,
     /// Socket port the gateway listens on.
     pub socket_port: Option<i32>,
     /// Use negative auto-range.
@@ -145,7 +145,7 @@ pub struct ApiSettings {
     /// Use account groups with allocation methods.
     pub use_account_groups_with_allocation_methods: Option<bool>,
     /// Logging level.
-    pub logging_level: Option<String>,
+    pub logging_level: Option<LoggingLevel>,
     /// Master client id.
     pub master_client_id: Option<i32>,
     /// Bulk data timeout.
@@ -168,8 +168,8 @@ pub struct ApiSettings {
     pub maintain_connection_on_incorrect_fields: Option<bool>,
     /// Compatibility mode for NASDAQ stocks.
     pub compatibility_mode_nasdaq_stocks: Option<bool>,
-    /// Send instrument timezone.
-    pub send_instrument_timezone: Option<String>,
+    /// The time zone historical data is returned in.
+    pub send_instrument_timezone: Option<TimeZoneSource>,
     /// Send forex data in compatibility mode.
     pub send_forex_data_in_compatibility_mode: Option<bool>,
     /// Maintain and resubmit orders on reconnect.
@@ -242,3 +242,235 @@ pub struct ConfigWarning {
     /// Warning body.
     pub message: Option<String>,
 }
+
+// Open: the config is read back and written with `update_config`, so a value the
+// crate doesn't model must survive the round trip unchanged. Vocabularies are the
+// proto comments; live values (docs/wire-facts/protocol.md) were all within them.
+
+/// Level of detail for the API log ([`ApiSettings::logging_level`]).
+///
+/// A value this version doesn't model is kept as [`Unknown`](Self::Unknown) and sent back unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum LoggingLevel {
+    /// System messages only. Wire value `system`.
+    System,
+    /// Errors. Wire value `error`.
+    Error,
+    /// Warnings. Wire value `warning`.
+    Warning,
+    /// Informational messages. Wire value `info`.
+    Info,
+    /// Full detail. Wire value `detail`.
+    Detail,
+    /// Value not modeled by this version of the API, carried as received.
+    Unknown(String),
+}
+
+impl LoggingLevel {
+    /// Return the TWS wire string; for [`Unknown`](Self::Unknown), the raw value as received.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::System => "system",
+            Self::Error => "error",
+            Self::Warning => "warning",
+            Self::Info => "info",
+            Self::Detail => "detail",
+            Self::Unknown(raw) => raw,
+        }
+    }
+
+    fn from_wire(s: &str) -> Option<Self> {
+        match s {
+            "system" => Some(Self::System),
+            "error" => Some(Self::Error),
+            "warning" => Some(Self::Warning),
+            "info" => Some(Self::Info),
+            "detail" => Some(Self::Detail),
+            _ => None,
+        }
+    }
+}
+
+impl_wire_enum!(LoggingLevel, fallback Unknown);
+
+/// Encoding of API messages ([`ApiSettings::encode_api_messages`]).
+///
+/// A value this version doesn't model is kept as [`Unknown`](Self::Unknown) and sent back unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ApiMessageEncoding {
+    /// The operating system's code page (for C++ clients). Wire value `osCodePage`.
+    OsCodePage,
+    /// 7-bit ASCII. Wire value `ascii7`.
+    Ascii7,
+    /// Value not modeled by this version of the API, carried as received.
+    Unknown(String),
+}
+
+impl ApiMessageEncoding {
+    /// Return the TWS wire string; for [`Unknown`](Self::Unknown), the raw value as received.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::OsCodePage => "osCodePage",
+            Self::Ascii7 => "ascii7",
+            Self::Unknown(raw) => raw,
+        }
+    }
+
+    fn from_wire(s: &str) -> Option<Self> {
+        match s {
+            "osCodePage" => Some(Self::OsCodePage),
+            "ascii7" => Some(Self::Ascii7),
+            _ => None,
+        }
+    }
+}
+
+impl_wire_enum!(ApiMessageEncoding, fallback Unknown);
+
+/// Time zone historical data is returned in ([`ApiSettings::send_instrument_timezone`]).
+///
+/// A value this version doesn't model is kept as [`Unknown`](Self::Unknown) and sent back unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum TimeZoneSource {
+    /// The time zone of the instrument's primary listing exchange. Wire value `instrument`.
+    Instrument,
+    /// The local time zone set in TWS or IB Gateway. Wire value `operator`.
+    Operator,
+    /// UTC. Wire value `utc`.
+    Utc,
+    /// Value not modeled by this version of the API, carried as received.
+    Unknown(String),
+}
+
+impl TimeZoneSource {
+    /// Return the TWS wire string; for [`Unknown`](Self::Unknown), the raw value as received.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Instrument => "instrument",
+            Self::Operator => "operator",
+            Self::Utc => "utc",
+            Self::Unknown(raw) => raw,
+        }
+    }
+
+    fn from_wire(s: &str) -> Option<Self> {
+        match s {
+            "instrument" => Some(Self::Instrument),
+            "operator" => Some(Self::Operator),
+            "utc" => Some(Self::Utc),
+            _ => None,
+        }
+    }
+}
+
+impl_wire_enum!(TimeZoneSource, fallback Unknown);
+
+/// What happens at the auto-logoff time ([`LockAndExit::auto_logoff_type`]).
+///
+/// A value this version doesn't model is kept as [`Unknown`](Self::Unknown) and sent back unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum AutoLogoffType {
+    /// Log off. Wire value `logoff`.
+    Logoff,
+    /// Restart. Wire value `restart`.
+    Restart,
+    /// Value not modeled by this version of the API, carried as received.
+    Unknown(String),
+}
+
+impl AutoLogoffType {
+    /// Return the TWS wire string; for [`Unknown`](Self::Unknown), the raw value as received.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Logoff => "logoff",
+            Self::Restart => "restart",
+            Self::Unknown(raw) => raw,
+        }
+    }
+
+    fn from_wire(s: &str) -> Option<Self> {
+        match s {
+            "logoff" => Some(Self::Logoff),
+            "restart" => Some(Self::Restart),
+            _ => None,
+        }
+    }
+}
+
+impl_wire_enum!(AutoLogoffType, fallback Unknown);
+
+/// Half of the day of the 12-hour [`LockAndExit::auto_logoff_time`] ([`LockAndExit::auto_logoff_period`]).
+///
+/// A value this version doesn't model is kept as [`Unknown`](Self::Unknown) and sent back unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum AutoLogoffPeriod {
+    /// Before noon. Wire value `AM`.
+    Am,
+    /// After noon. Wire value `PM`.
+    Pm,
+    /// Value not modeled by this version of the API, carried as received.
+    Unknown(String),
+}
+
+impl AutoLogoffPeriod {
+    /// Return the TWS wire string; for [`Unknown`](Self::Unknown), the raw value as received.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Am => "AM",
+            Self::Pm => "PM",
+            Self::Unknown(raw) => raw,
+        }
+    }
+
+    fn from_wire(s: &str) -> Option<Self> {
+        match s {
+            "AM" => Some(Self::Am),
+            "PM" => Some(Self::Pm),
+            _ => None,
+        }
+    }
+}
+
+impl_wire_enum!(AutoLogoffPeriod, fallback Unknown);
+
+/// Default action for an API message prompt ([`MessageSetting::default_action`]).
+///
+/// A value this version doesn't model is kept as [`Unknown`](Self::Unknown) and sent back unchanged.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum MessageAction {
+    /// Answer yes. Wire value `Yes`.
+    Yes,
+    /// Answer no. Wire value `No`.
+    No,
+    /// Don't show the prompt. Wire value `Hidden`.
+    Hidden,
+    /// Value not modeled by this version of the API, carried as received.
+    Unknown(String),
+}
+
+impl MessageAction {
+    /// Return the TWS wire string; for [`Unknown`](Self::Unknown), the raw value as received.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Yes => "Yes",
+            Self::No => "No",
+            Self::Hidden => "Hidden",
+            Self::Unknown(raw) => raw,
+        }
+    }
+
+    fn from_wire(s: &str) -> Option<Self> {
+        match s {
+            "Yes" => Some(Self::Yes),
+            "No" => Some(Self::No),
+            "Hidden" => Some(Self::Hidden),
+            _ => None,
+        }
+    }
+}
+
+impl_wire_enum!(MessageAction, fallback Unknown);
+
+#[cfg(test)]
+#[path = "mod_tests.rs"]
+mod tests;

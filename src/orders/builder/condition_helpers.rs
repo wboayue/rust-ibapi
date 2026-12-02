@@ -10,7 +10,7 @@
 //!
 //! // Create conditions using helper functions
 //! let price_cond = price(265598, "SMART").greater_than(150.0);
-//! let time_cond = time().greater_than("20251230 14:30:00 US/Eastern");
+//! let time_cond = time().greater_than(time::macros::datetime!(2025-12-30 14:30 -5));
 //! let margin_cond = margin().less_than(30);
 //! ```
 
@@ -54,9 +54,11 @@ pub fn price(contract_id: impl Into<ContractId>, exchange: impl Into<String>) ->
 ///
 /// ```no_run
 /// use ibapi::orders::builder::time;
+/// use time::macros::datetime;
 ///
+/// // Sent in UTC: "20251230 19:30:00 UTC".
 /// let condition = time()
-///     .greater_than("20251230 14:30:00 US/Eastern")
+///     .greater_than(datetime!(2025-12-30 14:30 -5))
 ///     .build();
 /// ```
 pub fn time() -> TimeConditionBuilder {

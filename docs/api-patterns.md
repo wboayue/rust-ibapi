@@ -158,10 +158,11 @@ Helper functions provide a concise way to create condition builders:
 ```rust
 use ibapi::contracts::SecurityType;
 use ibapi::orders::builder::{price, time, margin, volume, execution, percent_change};
+use time::macros::datetime;
 
 // Helper functions return partially-built condition builders.
 let price_cond = price(265598, "SMART").greater_than(150.0);
-let time_cond = time().greater_than("20251230 14:30:00 US/Eastern");
+let time_cond = time().greater_than(datetime!(2025-12-30 14:30 -5));
 let margin_cond = margin().less_than(30);
 let volume_cond = volume(76792991, "SMART").greater_than(50_000_000);
 let pct_change_cond = percent_change(756733, "SMART").greater_than(2.0);
@@ -183,6 +184,7 @@ The `OrderBuilder` provides methods for chaining conditions with AND/OR logic:
 
 ```rust
 use ibapi::orders::builder::{price, time, volume, margin};
+use time::macros::datetime;
 
 // Multiple conditions with AND logic (all must be true).
 let order_id = client.order(&contract)
@@ -190,7 +192,7 @@ let order_id = client.order(&contract)
     .limit(151.0)
     .condition(price(265598, "SMART").greater_than(150.0))
     .and_condition(volume(265598, "SMART").greater_than(80_000_000))
-    .and_condition(time().greater_than("20251230 10:00:00 US/Eastern"))
+    .and_condition(time().greater_than(datetime!(2025-12-30 10:00 -5)))
     .submit()?;
 
 // Multiple conditions with OR logic (any can trigger).
@@ -199,7 +201,7 @@ let order_id = client.order(&contract)
     .market()
     .condition(margin().less_than(25))
     .or_condition(price(265598, "SMART").less_than(140.0))
-    .or_condition(time().greater_than("20251230 15:55:00 US/Eastern"))
+    .or_condition(time().greater_than(datetime!(2025-12-30 15:55 -5)))
     .submit()?;
 
 // Mixed AND/OR logic.
@@ -208,7 +210,7 @@ let order_id = client.order(&contract)
     .limit(452.0)
     .condition(price(265598, "SMART").greater_than(150.0))
     .and_condition(volume(265598, "SMART").greater_than(50_000_000)) // Price AND Volume
-    .or_condition(time().greater_than("20251230 14:00:00 US/Eastern")) // OR Time
+    .or_condition(time().greater_than(datetime!(2025-12-30 14:00 -5))) // OR Time
     .submit()?;
 ```
 
@@ -274,7 +276,7 @@ let order_id = client.order(&contract)
     .buy(100)
     .market()
     .condition(price(265598, "SMART").greater_than(150.0))
-    .and_condition(time().greater_than("20251230 14:30:00 US/Eastern"))
+    .and_condition(time().greater_than(datetime!(2025-12-30 14:30 -5)))
     .submit()?;
 
 // Or build the condition explicitly, then attach.
@@ -283,7 +285,7 @@ let price_cond = PriceCondition::builder(265598, "SMART")
     .build();
 
 let time_cond = TimeCondition::builder()
-    .greater_than("20251230 14:30:00 US/Eastern")
+    .greater_than(datetime!(2025-12-30 14:30 -5))
     .build();
 ```
 
@@ -338,6 +340,7 @@ Create reusable condition components for common trading scenarios:
 
 ```rust
 use ibapi::orders::builder::{price, time, volume, margin};
+use time::macros::datetime;
 use ibapi::orders::OrderCondition;
 
 // Reusable condition builders
@@ -346,7 +349,7 @@ fn liquidity_check(contract_id: i32, min_volume: i32) -> impl Into<OrderConditio
 }
 
 fn trading_hours_only() -> impl Into<OrderCondition> {
-    time().greater_than("20251230 09:30:00 US/Eastern")
+    time().greater_than(datetime!(2025-12-30 09:30 -5))
 }
 
 fn risk_guard() -> impl Into<OrderCondition> {

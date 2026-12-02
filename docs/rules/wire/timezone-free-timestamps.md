@@ -11,7 +11,7 @@ triggers:
   - formatting an OffsetDateTime for an outbound request
 symbols: [find_timezone, resolve_local, parse_connection_time, parse_historical_data_end_timestamp, parse_schedule_date_time, try_parse_time_as_utc, ToField, OffsetDateTime, formatDate]
 related: [enum-typing, proto-only-decoding]
-precedents: ["#808", "#904", "#1148", "#1467"]
+precedents: ["#808", "#904", "#1148", "#1467", "#1453"]
 ---
 
 Don't add code whose result depends on knowing a time zone: no zone-name lookup, no
@@ -76,3 +76,10 @@ loudly, and zoned text passed through is still the caller's call.
   `yyyymmdd hh:mm:ss UTC` too, on a placed order and a cancel, so the shared form stayed
   (`docs/wire-facts/orders.md#manual-order-time-and-manual-cancel-time`). Not probed on an
   exercise request.
+- #1453 — `OrderBuilder::good_till_date` / `good_after_time` and `TimeConditionBuilder::greater_than`
+  / `less_than` moved from text to `OffsetDateTime` through the same UTC formatter, after a live
+  probe (2026-12-02, server 226) found TWS accepts `yyyymmdd hh:mm:ss UTC` for all three and reads
+  a zone-less time as US/Eastern for a US stock. The setter type split from the field type:
+  `Order::good_till_date`, `good_after_time` and `TimeCondition::time` stay `String`, since TWS
+  echoes zoned text (`... US/Eastern`) (`docs/wire-facts/orders.md`). GTD's date-only form, which
+  TWS accepts for that field alone, got its own `good_till_day(Date)` setter.

@@ -20,8 +20,8 @@ pub(in crate::config) fn decode_config_proto(p: crate::proto::ConfigResponse) ->
 fn convert_lock_and_exit(p: proto::LockAndExitConfig) -> LockAndExit {
     LockAndExit {
         auto_logoff_time: p.auto_logoff_time,
-        auto_logoff_period: p.auto_logoff_period,
-        auto_logoff_type: p.auto_logoff_type,
+        auto_logoff_period: open_enum(p.auto_logoff_period),
+        auto_logoff_type: open_enum(p.auto_logoff_type),
     }
 }
 
@@ -30,7 +30,7 @@ fn convert_message(p: proto::MessageConfig) -> MessageSetting {
         id: p.id,
         title: p.title,
         message: p.message,
-        default_action: p.default_action,
+        default_action: open_enum(p.default_action),
         enabled: p.enabled,
     }
 }
@@ -65,7 +65,7 @@ fn convert_settings(p: proto::ApiSettingsConfig) -> ApiSettings {
         include_virtual_fx_positions: p.include_virtual_fx_positions,
         prepare_daily_pnl: p.prepare_daily_pn_l,
         send_status_updates_for_volatility_orders: p.send_status_updates_for_volatility_orders,
-        encode_api_messages: p.encode_api_messages,
+        encode_api_messages: open_enum(p.encode_api_messages),
         socket_port: p.socket_port,
         use_negative_auto_range: p.use_negative_auto_range,
         create_api_message_log_file: p.create_api_message_log_file,
@@ -75,7 +75,7 @@ fn convert_settings(p: proto::ApiSettingsConfig) -> ApiSettings {
         send_zero_positions_for_today_only: p.send_zero_positions_for_today_only,
         let_api_account_requests_switch_subscription: p.let_api_account_requests_switch_subscription,
         use_account_groups_with_allocation_methods: p.use_account_groups_with_allocation_methods,
-        logging_level: p.logging_level,
+        logging_level: open_enum(p.logging_level),
         master_client_id: p.master_client_id,
         bulk_data_timeout: p.bulk_data_timeout,
         component_exch_separator: p.component_exch_separator,
@@ -87,7 +87,7 @@ fn convert_settings(p: proto::ApiSettingsConfig) -> ApiSettings {
         reject_messages_above_max_rate: p.reject_messages_above_max_rate,
         maintain_connection_on_incorrect_fields: p.maintain_connection_on_incorrect_fields,
         compatibility_mode_nasdaq_stocks: p.compatibility_mode_nasdaq_stocks,
-        send_instrument_timezone: p.send_instrument_timezone,
+        send_instrument_timezone: open_enum(p.send_instrument_timezone),
         send_forex_data_in_compatibility_mode: p.send_forex_data_in_compatibility_mode,
         maintain_and_resubmit_orders_on_reconnect: p.maintain_and_resubmit_orders_on_reconnect,
         historical_data_max_size: p.historical_data_max_size,
@@ -134,3 +134,10 @@ fn convert_warning(p: proto::UpdateConfigWarning) -> ConfigWarning {
 #[cfg(test)]
 #[path = "decoders_tests.rs"]
 mod tests;
+
+/// An open config enum from its wire text: absent or empty is `None`, an unmodeled value is
+/// kept as the enum's `Unknown`. Only empty fails `FromStr` on an open enum, and that is
+/// filtered first.
+fn open_enum<T: std::str::FromStr>(raw: Option<String>) -> Option<T> {
+    raw.filter(|raw| !raw.is_empty()).and_then(|raw| raw.parse().ok())
+}

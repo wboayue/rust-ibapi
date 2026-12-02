@@ -313,7 +313,7 @@ fn time_in_force_variants_encode_to_wire() {
     for (tif, wire) in cases {
         let mut builder = OrderBuilder::new(&client, &contract).buy(100).limit(50.0);
         if tif == TimeInForce::GoodTillDate {
-            builder = builder.good_till_date("20240630 23:59:59");
+            builder = builder.good_till_date(time::macros::datetime!(2024-06-30 23:59:59 UTC));
         }
         let order = builder.time_in_force(tif.clone()).build().unwrap();
         assert_eq!(order.tif, tif, "tif for {wire}");
@@ -400,11 +400,43 @@ fn good_till_date() {
     let builder = OrderBuilder::new(&client, &contract)
         .buy(100)
         .limit(50.00)
-        .good_till_date("20240630 23:59:59");
+        .good_till_date(time::macros::datetime!(2024-06-30 19:59:59 -4));
 
     let order = builder.build().unwrap();
     assert_eq!(order.tif, TimeInForce::GoodTillDate);
-    assert_eq!(order.good_till_date, "20240630 23:59:59");
+    // Sent in UTC whatever the offset (docs/wire-facts/orders.md).
+    assert_eq!(order.good_till_date, "20240630 23:59:59 UTC");
+    assert_eq!(encode_order(&order).good_till_date.as_deref(), Some("20240630 23:59:59 UTC"));
+}
+
+#[test]
+fn good_till_day_sends_a_bare_date() {
+    let client = MockClient;
+    let contract = create_test_contract();
+
+    let order = OrderBuilder::new(&client, &contract)
+        .buy(100)
+        .limit(50.00)
+        .good_till_day(time::macros::date!(2024 - 06 - 30))
+        .build()
+        .unwrap();
+    assert_eq!(order.tif, TimeInForce::GoodTillDate);
+    assert_eq!(order.good_till_date, "20240630");
+}
+
+#[test]
+fn good_after_time_sends_utc() {
+    let client = MockClient;
+    let contract = create_test_contract();
+
+    let order = OrderBuilder::new(&client, &contract)
+        .buy(100)
+        .limit(50.00)
+        .good_after_time(time::macros::datetime!(2024-06-30 09:30:00.250 -4))
+        .build()
+        .unwrap();
+    assert_eq!(order.good_after_time, "20240630 13:30:00 UTC");
+    assert_eq!(encode_order(&order).good_after_time.as_deref(), Some("20240630 13:30:00 UTC"));
 }
 
 #[test]
@@ -1522,7 +1554,7 @@ fn multiple_and_conditions() {
         .market()
         .condition(price(265598, "SMART").greater_than(150.0))
         .and_condition(margin().greater_than(30))
-        .and_condition(time().greater_than("20251230 14:30:00 US/Eastern"));
+        .and_condition(time().greater_than(time::macros::datetime!(2025-12-30 14:30 -5)));
 
     let order = builder.build().unwrap();
     assert_eq!(order.conditions.len(), 3);
@@ -1598,7 +1630,7 @@ fn mixed_and_or_conditions() {
         .market()
         .condition(price(123445, "SMART").greater_than(10.0))
         .and_condition(margin().less_than(20))
-        .or_condition(time().greater_than("20251010 09:30:00 US/Eastern"))
+        .or_condition(time().greater_than(time::macros::datetime!(2025-10-10 09:30 -4)))
         .or_condition(volume(123445, "SMART").greater_than(10_000_000));
 
     let order = builder.build().unwrap();
@@ -1630,7 +1662,7 @@ fn all_condition_types() {
         .buy(100)
         .market()
         .condition(price(265598, "SMART").greater_than(150.0))
-        .and_condition(time().greater_than("20251230 14:30:00 US/Eastern"))
+        .and_condition(time().greater_than(time::macros::datetime!(2025-12-30 14:30 -5)))
         .and_condition(margin().less_than(30))
         .and_condition(execution("MSFT", SecurityType::Stock, "SMART"))
         .and_condition(volume(76792991, "SMART").greater_than(50_000_000))
@@ -1697,7 +1729,7 @@ fn less_than_conditions() {
         .and_condition(margin().less_than(25))
         .and_condition(volume(265598, "SMART").less_than(1_000_000))
         .and_condition(percent_change(265598, "SMART").less_than(-2.0))
-        .and_condition(time().less_than("20251230 09:30:00 US/Eastern"));
+        .and_condition(time().less_than(time::macros::datetime!(2025-12-30 09:30 -5)));
 
     let order = builder.build().unwrap();
     assert_eq!(order.conditions.len(), 5);

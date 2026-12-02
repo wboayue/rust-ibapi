@@ -35,7 +35,10 @@ fn setters_before_the_comparison_carry_over() {
         (12345, "NASDAQ", TriggerMethod::Last, false, false)
     );
 
-    let time = TimeCondition::builder().conjunction(false).greater_than("20251230 23:59:59 UTC").build();
+    let time = TimeCondition::builder()
+        .conjunction(false)
+        .greater_than(time::macros::datetime!(2025-12-30 23:59:59 UTC))
+        .build();
     assert_eq!((time.is_more, time.is_conjunction), (true, false));
 
     let margin = MarginCondition::builder().conjunction(false).greater_than(30).build();
@@ -56,7 +59,9 @@ fn setters_before_the_comparison_carry_over() {
 
 #[test]
 fn time_condition_builder() {
-    let condition = TimeCondition::builder().less_than("20251230 23:59:59 UTC").build();
+    let condition = TimeCondition::builder()
+        .less_than(time::macros::datetime!(2025-12-30 18:59:59 -5))
+        .build();
 
     assert_eq!(condition.time, "20251230 23:59:59 UTC");
     assert!(!condition.is_more);

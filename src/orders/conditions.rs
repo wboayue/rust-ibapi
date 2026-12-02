@@ -5,7 +5,9 @@
 
 use crate::builder::Missing;
 use crate::contracts::{ContractId, SecurityType};
+use crate::ToField;
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 /// Price evaluation method for price conditions.
 ///
@@ -110,7 +112,8 @@ impl Default for PriceCondition {
 ///
 /// # TWS Behavior
 ///
-/// - Time is evaluated based on the timezone specified in the time string
+/// - Time is evaluated based on the timezone specified in the time string; the builder
+///   always sends UTC
 /// - The condition checks continuously and triggers once the time threshold is crossed
 /// - Common use case: activate orders at market open, before close, or at specific times
 /// - Unlike `good_after_time`/`good_till_date` on the order itself, this can be combined
@@ -118,32 +121,34 @@ impl Default for PriceCondition {
 ///
 /// # Time Format
 ///
-/// Format: "YYYYMMDD HH:MM:SS TZ", or "YYYYMMDD-HH:MM:SS" in UTC
-/// - YYYYMMDD: Year, month, day (e.g., 20251230)
-/// - HH:MM:SS: Hour, minute, second in 24-hour format
-/// - TZ: `UTC` or a TWS zone name such as `US/Eastern`; TWS rejects `GMT`, `Etc/UTC` and `yyyymmdd-hh:mm:ss UTC`
-///   (error 10314, no order). Without a zone TWS reads the time as US/Eastern for a US stock,
-///   not UTC. A date alone is rejected. *Live 2026-12-02, paper Gateway, server 226.*
+/// [`TimeConditionBuilder::greater_than`] and [`less_than`](TimeConditionBuilder::less_than)
+/// take an [`OffsetDateTime`] and write it in UTC as `YYYYMMDD HH:MM:SS UTC`. TWS also accepts
+/// `YYYYMMDD-HH:MM:SS` (UTC) and `YYYYMMDD HH:MM:SS <zone>` with a TWS zone name such as
+/// `US/Eastern`; it rejects `GMT`, `Etc/UTC`, `yyyymmdd-hh:mm:ss UTC` and a date alone
+/// (error 10314, no order). Without a zone TWS reads the time as US/Eastern for a US stock,
+/// not UTC. *Live 2026-12-02, paper Gateway, server 226.*
 ///
 /// # Examples
 ///
 /// ```no_run
 /// use ibapi::orders::conditions::TimeCondition;
 /// use ibapi::orders::OrderCondition;
+/// use time::macros::datetime;
 ///
-/// // Trigger after 2:30 PM Eastern Time on December 30, 2025
+/// // Trigger after 2:30 PM Eastern Time on December 30, 2025 (sent as 19:30 UTC)
 /// let condition = TimeCondition::builder()
-///     .greater_than("20251230 14:30:00 US/Eastern")
+///     .greater_than(datetime!(2025-12-30 14:30 -5))
 ///     .build();
+/// assert_eq!(condition.time, "20251230 19:30:00 UTC");
 ///
 /// let order_condition = OrderCondition::Time(condition);
 /// ```
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TimeCondition {
-    /// Time in format "YYYYMMDD HH:MM:SS TZ".
-    /// Example: "20251230 14:30:00 US/Eastern". TWS echoes it back as zoned text, e.g.
-    /// for a US stock `20251230 19:30:00 UTC` returns as `20251230 14:30:00 US/Eastern`.
+    /// Time in format "YYYYMMDD HH:MM:SS TZ"; the builder writes `UTC`. TWS echoes it back as
+    /// zoned text, e.g. for a US stock `20251230 19:30:00 UTC` returns as
+    /// `20251230 14:30:00 US/Eastern`, so it stays a `String`.
     pub time: String,
     /// True to trigger after the time, false for before.
     pub is_more: bool,
@@ -495,10 +500,12 @@ impl PriceConditionBuilder<f64> {
 ///
 /// ```no_run
 /// use ibapi::orders::conditions::TimeCondition;
+/// use time::macros::datetime;
 ///
 /// let condition = TimeCondition::builder()
-///     .greater_than("20251230 23:59:59 UTC")
+///     .greater_than(datetime!(2025-12-30 23:59:59 UTC))
 ///     .build();
+/// assert_eq!(condition.time, "20251230 23:59:59 UTC");
 /// ```
 #[derive(Debug, Clone)]
 #[must_use = "TimeConditionBuilder does nothing until you call .build()"]
@@ -525,22 +532,40 @@ impl TimeConditionBuilder<Missing> {
         }
     }
 
-    /// Set trigger when time is greater than (after) the specified time.
+    /// Set trigger when time is greater than (after) the specified time. Sent in UTC as
+    /// `YYYYMMDD HH:MM:SS UTC`, whatever the offset, with sub-seconds dropped; see
+    /// [`TimeCondition`] for what TWS accepts and echoes.
     ///
-    /// # Parameters
+    /// # Examples
     ///
-    /// - `time`: Time in format "YYYYMMDD HH:MM:SS TZ"; accepted zones are listed on [`TimeCondition`]
-    pub fn greater_than(self, time: impl Into<String>) -> TimeConditionBuilder<String> {
-        self.threshold(time.into(), true)
+    /// ```
+    /// use ibapi::orders::conditions::TimeCondition;
+    /// use time::macros::datetime;
+    ///
+    /// let condition = TimeCondition::builder().greater_than(datetime!(2025-12-30 09:30 -5)).build();
+    /// assert_eq!(condition.time, "20251230 14:30:00 UTC");
+    /// assert!(condition.is_more);
+    /// ```
+    pub fn greater_than(self, time: OffsetDateTime) -> TimeConditionBuilder<String> {
+        self.threshold(time.to_field(), true)
     }
 
-    /// Set trigger when time is less than (before) the specified time.
+    /// Set trigger when time is less than (before) the specified time. Sent in UTC as
+    /// `YYYYMMDD HH:MM:SS UTC`, whatever the offset, with sub-seconds dropped; see
+    /// [`TimeCondition`] for what TWS accepts and echoes.
     ///
-    /// # Parameters
+    /// # Examples
     ///
-    /// - `time`: Time in format "YYYYMMDD HH:MM:SS TZ"; accepted zones are listed on [`TimeCondition`]
-    pub fn less_than(self, time: impl Into<String>) -> TimeConditionBuilder<String> {
-        self.threshold(time.into(), false)
+    /// ```
+    /// use ibapi::orders::conditions::TimeCondition;
+    /// use time::macros::datetime;
+    ///
+    /// let condition = TimeCondition::builder().less_than(datetime!(2025-12-30 16:00 -5)).build();
+    /// assert_eq!(condition.time, "20251230 21:00:00 UTC");
+    /// assert!(!condition.is_more);
+    /// ```
+    pub fn less_than(self, time: OffsetDateTime) -> TimeConditionBuilder<String> {
+        self.threshold(time.to_field(), false)
     }
 
     /// Move to the complete state with the comparison set.
