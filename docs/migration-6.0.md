@@ -3449,3 +3449,19 @@ if err.to_string() == "ConnectionReset" { /* ... */ }
 // 6.0
 if matches!(err, Error::ConnectionReset) { /* ... */ }
 ```
+
+### 115. `attach_adjustable_stop` takes the parent's order id
+
+`order_builder::attach_adjustable_stop` took the stop's `parent_id` from `parent.order_id`.
+`place_order` sends the id passed with the order, not that field, and an order from the fluent
+builder leaves it `0`, so the stop could carry `parent_id` 0, the unset value, instead of its parent's id. The
+parent's id is now the first argument, and `parent.order_id` is not read.
+
+```rust,ignore
+// 5.x
+parent.order_id = parent_id;
+let stop = attach_adjustable_stop(&parent, 29.0, adjustment);
+
+// 6.0
+let stop = attach_adjustable_stop(parent_id, &parent, 29.0, adjustment);
+```

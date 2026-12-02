@@ -45,7 +45,7 @@
 //! trailing stop limit, pegged to stock or benchmark) are only on the builder. The 4-argument
 //! functions left here take two prices in the fluent builder's order (`discretionary`,
 //! `trailing_stop`, `pegged_to_midpoint`) or arguments of distinct types (`volatility`,
-//! `limit_order_with_manual_order_time`).
+//! `limit_order_with_manual_order_time`, `attach_adjustable_stop`).
 
 use crate::builder::ValidationError;
 use crate::orders::builder::types::Price;
@@ -517,7 +517,12 @@ pub fn pegged_to_midpoint(action: Action, quantity: f64, offset: f64, limit_pric
 /// Products: CFD, BAG, FOP, CASH, FUT, OPT, STK, WAR
 ///
 /// Returns the parent (LMT at `prices.entry`), take-profit (LMT) and stop-loss (STP) orders, with
-/// ids `parent_order_id`, `+1` and `+2`. Fails with [`ValidationError::InvalidPrice`] for a
+/// [`Order::order_id`] `parent_order_id`, `+1` and `+2`, and the children's `parent_id`
+/// `parent_order_id`. `place_order` sends the id passed with the order, not its `order_id`, so
+/// place each under its own, as in the example: placed under other ids, the children name a
+/// different order as their parent. The client's bracket builder,
+/// [`BracketOrderBuilder::submit_all`](crate::orders::BracketOrderBuilder), takes the ids from
+/// the client and numbers the orders itself. Fails with [`ValidationError::InvalidPrice`] for a
 /// non-finite price, and [`ValidationError::InvalidBracketOrder`] when the take profit and stop
 /// loss are on the wrong side of the entry.
 ///
@@ -532,6 +537,9 @@ pub fn pegged_to_midpoint(action: Action, quantity: f64, offset: f64, limit_pric
 /// let orders = bracket_order(100, Action::Buy, 10.0, prices)?;
 /// assert_eq!(orders.len(), 3);
 /// assert_eq!(orders[2].aux_price, Some(45.0));
+///
+/// // Place each under its own id:
+/// // client.submit_orders(orders.iter().map(|order| (order.order_id, &contract, order)))?;
 /// # Ok::<(), ibapi::builder::ValidationError>(())
 /// ```
 pub fn bracket_order(
@@ -977,6 +985,10 @@ pub struct Adjustment {
 /// A STP order attached to `parent`, on the opposite side, that becomes another STP, a STP LMT
 /// or a TRAIL order once the market reaches the adjustment's trigger price.
 ///
+/// `parent_order_id` is the id `parent` is placed under, and becomes the stop's `parent_id`.
+/// `parent.order_id` is not read: `place_order` doesn't send it, and an order from the fluent
+/// builder leaves it `0`, the unset `parent_id`.
+///
 /// # Examples
 ///
 /// ```
@@ -984,9 +996,9 @@ pub struct Adjustment {
 /// use ibapi::orders::order_builder::{attach_adjustable_stop, limit_order, AdjustTo, Adjustment};
 /// use ibapi::orders::{Action, OrderType, AdjustableTrailingUnit};
 ///
-/// let mut parent = limit_order(Action::Buy, 100.0, 30.0);
-/// parent.order_id = 1;
+/// let parent = limit_order(Action::Buy, 100.0, 30.0);
 /// let stop = attach_adjustable_stop(
+///     1,
 ///     &parent,
 ///     29.0,
 ///     Adjustment {
@@ -998,9 +1010,9 @@ pub struct Adjustment {
 /// assert_eq!(stop.adjusted_order_type, Some(OrderType::TrailingStop));
 /// assert_eq!(stop.adjustable_trailing_unit, AdjustableTrailingUnit::Percent);
 /// ```
-pub fn attach_adjustable_stop(parent: &Order, stop_price: f64, adjustment: Adjustment) -> Order {
+pub fn attach_adjustable_stop(parent_order_id: impl Into<OrderId>, parent: &Order, stop_price: f64, adjustment: Adjustment) -> Order {
     let mut order = stop(parent.action.reverse(), parent.total_quantity, stop_price);
-    order.parent_id = parent.order_id;
+    order.parent_id = parent_order_id.into().value();
     order.trigger_price = Some(adjustment.trigger_price);
 
     match adjustment.to {
