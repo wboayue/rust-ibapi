@@ -13,11 +13,7 @@
 //!   form.
 //!
 //! The `subscriptions::sync` and `subscriptions::r#async` submodules where
-//! the impls live are `#[doc(hidden)]`: still reachable as paths for
-//! crate-internal use, but intentionally absent from the docs.rs navigation.
-//! Prefer the canonical spellings above. Raw-identifier syntax
-//! (`subscriptions::r#async::Subscription`) is the giveaway that the spelling
-//! is non-canonical.
+//! the impls live are crate-private.
 
 use log::{debug, warn};
 
@@ -41,13 +37,11 @@ pub(crate) use common::{DecoderContext, StreamDecoder};
 pub use common::{Drained, Gap, SubscriptionItem};
 pub use notice_stream::{DroppedFrame, NoticeEvent};
 
-#[doc(hidden)]
 #[cfg(feature = "sync")]
-pub mod sync;
+pub(crate) mod sync;
 
-#[doc(hidden)]
 #[cfg(feature = "async")]
-pub mod r#async;
+pub(crate) mod r#async;
 
 pub(crate) mod notice_stream;
 

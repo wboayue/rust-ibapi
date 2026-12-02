@@ -28,7 +28,12 @@ pub(crate) const PROTOBUF_MSG_ID: i32 = 200;
 pub(crate) const MESSAGE_ID_LEN: usize = 4;
 
 /// Messages emitted by TWS/Gateway over the market data socket.
+///
+/// `#[non_exhaustive]`: an id the client does not know already decodes as
+/// [`NotValid`](Self::NotValid), but supporting a new TWS message adds a
+/// variant, so the set grows across releases.
 #[derive(Debug, Default, PartialEq, Eq, Hash, Copy, Clone)]
+#[non_exhaustive]
 pub enum IncomingMessages {
     /// Gateway initiated shutdown.
     Shutdown = -2,
@@ -409,7 +414,7 @@ pub(crate) fn text_request_id_field(kind: IncomingMessages) -> Option<usize> {
 /// Outgoing message opcodes understood by TWS/Gateway.
 #[allow(dead_code)]
 #[derive(Debug, Copy, Clone, Eq, Hash, PartialEq)]
-pub enum OutgoingMessages {
+pub(crate) enum OutgoingMessages {
     /// Request streaming market data.
     RequestMarketData = 1,
     /// Cancel streaming market data.

@@ -29,8 +29,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             NoticeEvent::Notice(notice) => eprintln!("[error]        {notice}"),
             NoticeEvent::Gap(gap @ Gap::Lagged { .. }) => eprintln!("[lagged]       {gap}; connection state unknown"),
             NoticeEvent::Gap(gap @ Gap::Reconnected) => println!("[reconnected]  {gap}"),
-            // Only `Client::resubscribing` yields it, never a notice stream.
-            NoticeEvent::Gap(gap @ Gap::LiveUpdatesLost) => println!("[gap]          {gap}"),
+            // `Gap` is non-exhaustive. `LiveUpdatesLost` comes only from `Client::resubscribing`.
+            NoticeEvent::Gap(gap) => println!("[gap]          {gap}"),
             NoticeEvent::DroppedFrame(frame @ DroppedFrame::UnknownType { .. }) => eprintln!("[desync?]      {frame}"),
             NoticeEvent::DroppedFrame(frame) => eprintln!("[dropped]      {frame}"),
         }

@@ -7,12 +7,6 @@ use crate::proto::decoders::DecodeProto;
 use crate::transport::routing::DecodedError;
 use std::error::Error as StdError;
 use std::io;
-use time::macros::format_description;
-use time::Time;
-
-fn parse_time_error() -> time::error::Parse {
-    Time::parse("2021-13-01", format_description!("[year]-[month]-[day]")).unwrap_err()
-}
 
 fn protobuf_decode_error() -> Error {
     crate::proto::TickPrice::decode_proto(&[0xff, 0xff]).unwrap_err()
@@ -28,7 +22,6 @@ fn error_debug() {
 fn error_display() {
     let cases = vec![
         (Error::Io(io::Error::new(io::ErrorKind::NotFound, "file not found")), "file not found"),
-        (Error::ParseTime(parse_time_error()), "the 'month' component could not be parsed"),
         (
             Error::ServerVersion {
                 required: 2,
@@ -123,12 +116,6 @@ fn error_source_returns_none_for_invalid_argument() {
 fn from_io_error() {
     let error: Error = io::Error::other("io error").into();
     assert!(matches!(error, Error::Io(_)));
-}
-
-#[test]
-fn from_parse_time_error() {
-    let error: Error = parse_time_error().into();
-    assert!(matches!(error, Error::ParseTime(_)));
 }
 
 #[test]
@@ -281,7 +268,6 @@ fn clone_preserves_payloaded_variants() {
         Error::InvalidFrame("frame length 0 is shorter than the 4-byte message id".into()),
         tws_error_notice(404, "nope"),
         protobuf_decode_error(),
-        Error::ParseTime(parse_time_error()),
         Error::AccountUpdatesInUse {
             active: AccountId("DU1".into()),
             requested: AccountId("DU2".into()),
@@ -299,12 +285,6 @@ fn clone_preserves_payloaded_variants() {
         let cloned = original.clone();
         assert_eq!(original.to_string(), cloned.to_string());
     }
-}
-
-#[test]
-fn clone_preserves_parse_time() {
-    let original = Error::ParseTime(parse_time_error());
-    assert!(matches!(original.clone(), Error::ParseTime(e) if e == parse_time_error()));
 }
 
 fn partially_sent(source: Error) -> Error {
@@ -437,7 +417,6 @@ fn is_unsent_only_for_errors_raised_before_a_write() {
             true,
         ),
         (Error::Io(io::Error::new(io::ErrorKind::BrokenPipe, "write failed")), false),
-        (Error::ParseTime(parse_time_error()), false),
         (
             Error::Parse {
                 field: Some("action"),

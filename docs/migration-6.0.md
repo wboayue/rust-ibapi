@@ -1939,8 +1939,9 @@ for event in notices.iter() {
         NoticeEvent::Gap(Gap::Reconnected) => resubscribe(),
         // 5.x sent this to the `c < 0` arm; resyncing is the safe handling (async only).
         NoticeEvent::Gap(Gap::Lagged { .. }) => resync(),
-        // Only `Client::resubscribing` yields it (§72), never a notice stream.
-        NoticeEvent::Gap(Gap::LiveUpdatesLost) => {}
+        // `Gap` is `#[non_exhaustive]` (§89). `LiveUpdatesLost` comes only from
+        // `Client::resubscribing` (§72), never a notice stream.
+        NoticeEvent::Gap(_) => resync(),
         NoticeEvent::DroppedFrame(frame) => log::warn!("client event: {frame}"),
         NoticeEvent::Notice(n) if matches!(n.code, 1101 | 1102) => resync(),
         NoticeEvent::Notice(_) => {}
@@ -2820,3 +2821,98 @@ let order = client.order(&contract).buy(100).limit(50.0).good_till_date("2026123
 `good_till_time` left an earlier time in force in place; `good_till_date` replaces it with
 `GoodTillDate`. To keep another time in force alongside the date, call `.time_in_force(..)` after
 `.good_till_date(..)`.
+### 88. `OutgoingMessages` is crate-private; `IncomingMessages` is `#[non_exhaustive]`
+
+`ibapi::OutgoingMessages`, the opcodes the client sends, is no longer public. No public method
+takes one; requests are made through `Client` methods.
+
+`ibapi::IncomingMessages` stays public, since `StartupMessage::message_type` returns it, but is
+now `#[non_exhaustive]`. An id the client does not know already decodes as `NotValid`, but
+supporting a new TWS message adds a variant, so the set grows across releases; with the attribute
+that is no longer a breaking change. An exhaustive `match` on it outside the crate now needs a `_`
+arm.
+
+```rust,ignore
+use ibapi::IncomingMessages;
+
+// 6.0: a `_` arm is now required; 5.x compiled only while every variant was named
+match message_type {
+    IncomingMessages::NextValidId => on_next_valid_id(),
+    IncomingMessages::ManagedAccounts => on_managed_accounts(),
+    _ => {}
+}
+```
+
+### 89. `Gap` is `#[non_exhaustive]`
+
+`subscriptions::Gap` is now `#[non_exhaustive]`. `Gap::LiveUpdatesLost` (§72) broke every
+exhaustive `match` on `Gap`; the attribute lets a later cause be added without that break. Every
+gap calls for the same handling, a resync, so handle the causes you report on and resync in a `_`
+arm:
+
+```rust,ignore
+use ibapi::subscriptions::{Gap, SubscriptionItem};
+
+// 5.x
+match item? {
+    SubscriptionItem::Gap(Gap::Reconnected) => reconcile()?,
+    SubscriptionItem::Gap(Gap::Lagged { .. }) => resync_all()?,
+    // ...
+}
+
+// 6.0
+match item? {
+    SubscriptionItem::Gap(Gap::Reconnected) => reconcile()?,
+    SubscriptionItem::Gap(_) => resync_all()?, // Lagged, LiveUpdatesLost, and any later cause
+    // ...
+}
+```
+
+The same applies to `NoticeEvent::Gap` and `Error::Gap`.
+
+### 90. The hidden `sync` / `r#async` modules are crate-private
+
+`client::sync`, `client::r#async`, `subscriptions::sync`, `subscriptions::r#async`, and the
+empty `market_data::realtime::{sync, r#async}` and `market_data::historical::{sync, r#async}`
+were `#[doc(hidden)]` but public, a second path to public types. They are crate-private. Use the
+canonical paths:
+
+```rust,ignore
+// 5.x
+use ibapi::client::sync::Client;
+use ibapi::subscriptions::sync::Subscription;
+use ibapi::client::r#async::Client as AsyncClient;
+
+// 6.0
+use ibapi::client::blocking::{Client, Subscription};
+use ibapi::Client as AsyncClient; // with the default `async` feature
+```
+
+### 91. `contracts::MAX_BUFFER_LIMIT` is removed
+
+Deprecated since 5.1.0. Use `subscriptions::MAX_BUFFER_LIMIT`, the same value, which applies to
+every builder with `buffer_limit`:
+
+```rust,ignore
+// 5.x
+use ibapi::contracts::MAX_BUFFER_LIMIT;
+
+// 6.0
+use ibapi::subscriptions::MAX_BUFFER_LIMIT;
+```
+
+### 92. `Error::ParseTime` is removed
+
+A date or time from TWS that fails to parse is `Error::Parse`, like every other unparseable value,
+with the text in `value` and the `time` crate's message in `reason`. The crate returned
+`ParseTime` only from the historical decoders (`historical_schedules` session times and the
+`HistoricalDataEnd` range). `Error` no longer implements `From<time::error::Parse>`, so a `?` on
+a `time` parse in code returning `ibapi::Error` needs a `map_err`.
+
+```rust,ignore
+// 5.x
+Err(Error::ParseTime(e)) => log::warn!("bad timestamp: {e}"),
+
+// 6.0
+Err(Error::Parse { value, reason, .. }) => log::warn!("bad value {value:?}: {reason}"),
+```

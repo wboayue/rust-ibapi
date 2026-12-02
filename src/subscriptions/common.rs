@@ -30,6 +30,8 @@ use crate::messages::{IncomingMessages, Notice, OutgoingMessages, ResponseMessag
 ///         SubscriptionItem::Gap(Gap::Reconnected) => println!("reconnected: resync"),
 ///         SubscriptionItem::Gap(Gap::Lagged { skipped }) => println!("{skipped} frames lost: resync"),
 ///         SubscriptionItem::Gap(Gap::LiveUpdatesLost) => println!("request reopened: replace its bars"),
+///         // `Gap` is non-exhaustive: any later cause also calls for a resync.
+///         SubscriptionItem::Gap(_) => println!("items missing: resync"),
 ///     }
 /// }
 /// # handle(SubscriptionItem::Gap(Gap::Reconnected));
@@ -68,6 +70,9 @@ impl<T> SubscriptionItem<T> {
 /// them) fail with [`Error::Gap`] instead, since the rows would be incomplete.
 /// Either way, treat state built from earlier items as stale and resync it.
 ///
+/// `#[non_exhaustive]`: every gap calls for the same resync, so a `match`
+/// handles the causes it reports on and resyncs in a `_` arm.
+///
 /// # Examples
 ///
 /// ```
@@ -75,8 +80,16 @@ impl<T> SubscriptionItem<T> {
 ///
 /// let gap = Gap::Lagged { skipped: 3 };
 /// assert_eq!(gap.to_string(), "fell behind; 3 frames dropped");
+///
+/// let resync_reason = match gap {
+///     Gap::Lagged { skipped } => format!("{skipped} frames dropped"),
+///     Gap::Reconnected => "reconnected".to_string(),
+///     _ => "gap".to_string(),
+/// };
+/// assert_eq!(resync_reason, "3 frames dropped");
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum Gap {
     /// The consumer fell behind its channel, which evicted `skipped` frames.
     /// Async only: the sync transport's queues are unbounded.
