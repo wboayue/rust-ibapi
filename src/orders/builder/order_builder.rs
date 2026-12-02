@@ -1322,8 +1322,8 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// `oca_type` tells TWS what to do with the rest of the group when one order fills;
     /// see [`OcaType`]. [`OcaType::None`] is left off the wire, and TWS echoes a group sent with
     /// no type as [`ReduceWithoutBlock`](OcaType::ReduceWithoutBlock), so
-    /// [`build`](OrderBuilder::build), and with it `submit` and `analyze`, returns
-    /// [`Error::Validation`](crate::Error::Validation) for it, with nothing sent.
+    /// [`build`](OrderBuilder::build) returns [`Error::Validation`](crate::Error::Validation) for
+    /// it, and so `submit` and `analyze` fail with nothing sent.
     ///
     /// # Examples
     ///

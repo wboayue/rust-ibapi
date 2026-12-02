@@ -2429,7 +2429,7 @@ order with a non-empty `oca_group` and a type whose wire code is 0 (`None` or `U
 nothing sent. `submit_oca_orders` already rejected it ([OCA and bracket submits](#submit_oca_orders-takes-the-group-oca-and-bracket-submits-check-every-order-first-and-return-errororderspartiallysent-if-a-send-fails-partway)). An order with no group passes
 whatever its type, so an order taken from `open_orders` and sent back as a modify is unaffected.
 `OrderBuilder::build()` returns the same error for `.oca_group(.., OcaType::None)`, so the builder's
-`submit` and `analyze` fail before taking the order to TWS; `order_builder::one_cancels_all(..,
+`submit` and `analyze`, which already failed before sending, now fail at `build()`; `order_builder::one_cancels_all(..,
 OcaType::None, ..)` still returns such orders, and the error comes when they are sent.
 
 ```rust,ignore
