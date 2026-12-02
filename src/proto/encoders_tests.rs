@@ -25,7 +25,7 @@ fn encode_contract_sends_expiry_as_wire_text() {
 
 #[test]
 fn encode_contract_omits_unset_or_empty_sec_type() {
-    for security_type in [None, Some(SecurityType::Other(String::new()))] {
+    for security_type in [None, Some(SecurityType::Unknown(String::new()))] {
         let contract = Contract {
             security_type,
             ..Default::default()

@@ -692,7 +692,7 @@ async fn order_update_stream_survives_unknown_condition() {
 #[tokio::test]
 async fn order_update_stream_survives_unknown_sec_type() {
     // SecurityType is open: an OpenOrder frame whose contract carries a
-    // sec_type this crate does not model arrives as SecurityType::Other and
+    // sec_type this crate does not model arrives as SecurityType::Unknown and
     // the frame queued behind it still arrives.
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
         proto_response(
@@ -706,9 +706,9 @@ async fn order_update_stream_survives_unknown_sec_type() {
 
     match stream.next().await {
         Some(Ok(SubscriptionItem::Data(OrderUpdate::OpenOrder(o)))) => {
-            assert_eq!(o.contract.security_type, Some(SecurityType::Other("NOTASECTYPE".into())));
+            assert_eq!(o.contract.security_type, Some(SecurityType::Unknown("NOTASECTYPE".into())));
         }
-        other => panic!("expected OpenOrder with Other sec_type, got {other:?}"),
+        other => panic!("expected OpenOrder with Unknown sec_type, got {other:?}"),
     }
     match stream.next().await {
         Some(Ok(SubscriptionItem::Data(OrderUpdate::OpenOrder(o)))) => {

@@ -92,7 +92,7 @@ rows and notes.
 | [`OptionChain::expirations` is `Vec<Expiry>`](#optionchainexpirations-is-vecexpiry) | compile |  |
 | [`ContractDetails::under_security_type` is `Option<SecurityType>`](#contractdetailsunder_security_type-is-optionsecuritytype) | compile + serde | serde: unset is `null` |
 | [`ContractDescription::derivative_security_types` is `Vec<SecurityType>`](#contractdescriptionderivative_security_types-is-vecsecuritytype) | compile |  |
-| [`SecurityType` gains `StructuredProduct` and `EventContract`](#securitytype-gains-structuredproduct-and-eventcontract) | mixed | `Other("IOPT")` / `Other("EC")` no longer match |
+| [`SecurityType` gains `StructuredProduct` and `EventContract`](#securitytype-gains-structuredproduct-and-eventcontract) | mixed | `Unknown("IOPT")` / `Unknown("EC")` never match |
 | [`Contract::security_type` is `Option<SecurityType>`; `SecurityType` has no `Default`](#contractsecurity_type-is-optionsecuritytype-securitytype-has-no-default) | mixed | an unset type no longer means `STK`; serde `null` |
 | [`Contract::index` returns an `IndexBuilder` that requires the exchange; `index` and `option` take `impl Into<Symbol>`](#contractindex-returns-an-indexbuilder-that-requires-the-exchange-index-and-option-take-impl-intosymbol) | mixed | no exchange table; currency unset |
 | [`contracts::MAX_BUFFER_LIMIT` is removed](#contractsmax_buffer_limit-is-removed) | compile |  |
@@ -103,6 +103,7 @@ rows and notes.
 | [`Contract::strike` is `Option<f64>`](#contractstrike-is-optionf64) | compile + serde | serde: an unset strike is `null`, was `0.0` |
 | [`ContractBuilder::stock` and its siblings are removed; `symbol`, `exchange` and `currency` take newtypes](#contractbuilderstock-and-its-siblings-are-removed-symbol-exchange-and-currency-take-newtypes) | compile |  |
 | [`contract_details` returns a builder; `contract_details_stream` is removed](#contract_details-returns-a-builder-contract_details_stream-is-removed) | compile |  |
+| [`SecurityType::Other` is `SecurityType::Unknown`](#securitytypeother-is-securitytypeunknown) | compile |  |
 
 **[Orders and executions](#orders-and-executions)**
 
@@ -437,7 +438,7 @@ historical `WhatToShow`, `FaDataType`, `ServerLogLevel`) rejects a variant name,
 enum rejects a name or a tagged object. An open string enum (`SecurityType`, `SecurityIdType`,
 `Rule80A`, `OrderOpenClose`, the fund enums) does *not* reject one: it keeps the name as an
 unrecognized code. A `Contract` stored by 5.x with `"security_type":"Stock"` loads as
-`SecurityType::Other("Stock")`, and a request built from it sends `Stock` to TWS. Convert stored JSON before loading it, by mapping each variant name to
+`SecurityType::Unknown("Stock")`, and a request built from it sends `Stock` to TWS. Convert stored JSON before loading it, by mapping each variant name to
 its code (`as_str()` lists the codes for the string enums, `i32::from` for the integer ones).
 
 ### `OutgoingMessages` is crate-private; `IncomingMessages` is `#[non_exhaustive]`
@@ -1304,7 +1305,7 @@ TWS sends the underlying's security type as one of its codes, for example `STK` 
 option, `FUT` for a futures option and `IND` for a future on an index. It sends nothing when
 the contract has no underlying (a stock or an index). The field was a `String`, empty when TWS
 sent nothing. It is now `Option<SecurityType>`, `None` when TWS sends nothing; a code the crate
-doesn't model is `SecurityType::Other`.
+doesn't model is `SecurityType::Unknown`.
 
 ```rust,ignore
 // 5.x
@@ -1324,7 +1325,7 @@ a code still deserializes; one with `""` doesn't.
 
 `matching_symbols` lists the security types of the derivatives on each contract it finds. TWS
 sends them as codes (`OPT`, `WAR`, `FUT`, `CFD`, ...), and the field was a `Vec<String>` of that
-text. It is now `Vec<SecurityType>`. A code the crate doesn't model is `SecurityType::Other`, and
+text. It is now `Vec<SecurityType>`. A code the crate doesn't model is `SecurityType::Unknown`, and
 an empty entry is dropped.
 
 ```rust,ignore
@@ -1348,9 +1349,10 @@ appear among the derivative types `matching_symbols` reports ([`derivative_secur
 `SecurityType::Other("IOPT")` and `Other("EC")`. They are now `SecurityType::StructuredProduct`
 and `SecurityType::EventContract`, and they encode back to the same codes.
 
-The compiler finds an exhaustive `match` on `SecurityType` that lacks the new arms. It doesn't
-catch a comparison or match against `Other("IOPT")` or `Other("EC")`: that code still compiles
-and no longer matches. Serialized, `SecurityType` is the wire code ([wire enums](#wire-enums-serialize-in-their-wire-form)), so a `Contract` with
+The compiler finds an exhaustive `match` on `SecurityType` that lacks the new arms. A
+comparison or match against `Other("IOPT")` or `Other("EC")` stops compiling, since the catch-all
+is now `Unknown` ([`SecurityType::Unknown`](#securitytypeother-is-securitytypeunknown)); renamed to
+`Unknown("IOPT")` or `Unknown("EC")`, it compiles and never matches. Serialized, `SecurityType` is the wire code ([wire enums](#wire-enums-serialize-in-their-wire-form)), so a `Contract` with
 one of these types writes `"IOPT"` or `"EC"` and reads back as the new variant.
 
 ### `Contract::security_type` is `Option<SecurityType>`; `SecurityType` has no `Default`
@@ -1690,6 +1692,28 @@ let subscription = client.contract_details(&contract).subscribe()?;
 On the async client, add `.fetch().await` where `.await` was. The compiler finds every site: a
 `Vec` method or `?` on the builder does not compile, and an unused builder warns through
 `#[must_use]`.
+### `SecurityType::Other` is `SecurityType::Unknown`
+
+`SecurityType` keeps a security type code the crate doesn't model in its catch-all variant. That
+variant was `Other(String)`; it is now `Unknown(String)`, the name every other open wire enum
+uses for it (`OrderType::Unknown`, `SecurityIdType::Unknown`, ...). It holds the same raw code
+and is sent back to TWS unchanged.
+
+```rust,ignore
+// 5.x
+if let SecurityType::Other(code) = &security_type { println!("unmodeled: {code}"); }
+let security_type = SecurityType::Other("XYZ".into());
+
+// 6.0
+if let SecurityType::Unknown(code) = &security_type { println!("unmodeled: {code}"); }
+let security_type = SecurityType::Unknown("XYZ".into());
+```
+
+The compiler finds every `SecurityType::Other`. A `match` with a wildcard arm and no `Other` arm
+compiles unchanged and behaves as before. Serialized, the rename changes nothing: `SecurityType` is its
+wire string ([wire enums](#wire-enums-serialize-in-their-wire-form)), so `Unknown("XYZ")` writes
+`"XYZ"` (5.x wrote `{"Other":"XYZ"}`, covered there), and the `utoipa` schema is a string. `Display` and `as_str()`
+are unchanged; only `Debug` output reads `Unknown("XYZ")` where it read `Other("XYZ")`.
 
 ## Orders and executions
 
@@ -2732,7 +2756,7 @@ let condition = execution("MSFT", SecurityType::Stock, "SMART");
 let filter = ExecutionFilter { security_type: Some(SecurityType::Stock), ..Default::default() };
 ```
 
-A security type this crate doesn't model is `SecurityType::Other("..".into())`, sent as written.
+A security type this crate doesn't model is `SecurityType::Unknown("..".into())`, sent as written.
 A decoded execution condition reads its type into the enum; one TWS sends without a type is
 `None`. Serialized, a set type is its wire string as before ([wire enums](#wire-enums-serialize-in-their-wire-form)) and an unset one is `null`.
 
@@ -3183,7 +3207,7 @@ for d in client.market_depth_exchanges()? {
 }
 ```
 
-A security type code the crate doesn't model is `SecurityType::Other`, as for
+A security type code the crate doesn't model is `SecurityType::Unknown`, as for
 `ContractDetails::under_security_type` ([`under_security_type`](#contractdetailsunder_security_type-is-optionsecuritytype)). The compiler finds every use. It doesn't catch the
 `utoipa` schema: its `exchange_name` property is now `exchange`, `security_type` is nullable,
 and `aggregated_group` is an integer. `DepthMarketDataDescription` had no serde derive in 5.x.

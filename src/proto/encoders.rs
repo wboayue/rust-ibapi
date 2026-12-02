@@ -74,7 +74,7 @@ pub(crate) fn some_display<T: std::fmt::Display>(opt: Option<&T>) -> Option<Stri
     opt.map(|v| v.to_string())
 }
 
-/// A security type's wire string; `None` when unset (or an empty `Other`).
+/// A security type's wire string; `None` when unset (or an empty `Unknown`).
 pub(crate) fn some_security_type(security_type: Option<&contracts::SecurityType>) -> Option<String> {
     security_type.and_then(|t| some_str(t.as_str()))
 }

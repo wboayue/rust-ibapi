@@ -95,7 +95,7 @@ fn security_type_round_trip() {
     check_wire_enum_round_trip(&ALL_SECURITY_TYPES);
     // Unrecognized values are preserved verbatim; case-sensitive, so
     // lowercase lands here rather than on the typed variant.
-    check_wire_enum_round_trip(&[(SecurityType::Other("XYZ".into()), "XYZ"), (SecurityType::Other("stk".into()), "stk")]);
+    check_wire_enum_round_trip(&[(SecurityType::Unknown("XYZ".into()), "XYZ"), (SecurityType::Unknown("stk".into()), "stk")]);
 }
 
 #[test]
@@ -131,9 +131,9 @@ fn all_security_types_covers_every_variant() {
             SecurityType::CFD => Some(14),
             SecurityType::StructuredProduct => Some(15),
             SecurityType::EventContract => Some(16),
-            // Other carries a raw string, so it has no place in a table of
+            // Unknown carries a raw string, so it has no place in a table of
             // modeled wire values; `security_type_round_trip` covers it.
-            SecurityType::Other(_) => None,
+            SecurityType::Unknown(_) => None,
         }
     }
 
@@ -166,7 +166,7 @@ fn security_type_display_all_variants() {
         (SecurityType::CFD, "CFD"),
         (SecurityType::StructuredProduct, "IOPT"),
         (SecurityType::EventContract, "EC"),
-        (SecurityType::Other("XYZ".to_string()), "XYZ"),
+        (SecurityType::Unknown("XYZ".to_string()), "XYZ"),
     ];
     for (variant, expected) in &cases {
         assert_eq!(format!("{variant}"), *expected, "Display mismatch for {variant:?}");

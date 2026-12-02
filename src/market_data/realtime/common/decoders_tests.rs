@@ -404,13 +404,13 @@ mod market_depth_tests {
     }
 
     #[test]
-    fn decode_market_depth_exchanges_proto_unmodeled_sec_type_is_other() {
+    fn decode_market_depth_exchanges_proto_unmodeled_sec_type_is_unknown() {
         let p = mkt_depth_exchanges_response()
             .description(depth_market_data_description().exchange("ISLAND").sec_type("XYZ"))
             .to_proto();
 
         let exchanges = decode_market_depth_exchanges_proto(p).expect("decode failed");
-        assert_eq!(exchanges[0].security_type, Some(SecurityType::Other("XYZ".to_owned())));
+        assert_eq!(exchanges[0].security_type, Some(SecurityType::Unknown("XYZ".to_owned())));
     }
 
     #[test]

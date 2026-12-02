@@ -302,7 +302,10 @@ fn decode_contract_preserves_unknown_sec_type() {
         ..Default::default()
     };
     let contract = decode_contract(&proto_contract).unwrap();
-    assert_eq!(contract.security_type, Some(crate::contracts::SecurityType::Other("NOTASECTYPE".into())));
+    assert_eq!(
+        contract.security_type,
+        Some(crate::contracts::SecurityType::Unknown("NOTASECTYPE".into()))
+    );
 }
 
 #[test]
