@@ -1578,6 +1578,12 @@ price and set quantity 50.*
   modify, `Cancelled` 383.1 and 384.0 ms after it, and the 202 0.1 to 0.2 ms after `Cancelled`.
   No echo or status came between. The cancel was not affected: the order cancelled with quantity
   100.
+  On the build tested, the 388 ended the `cancel_order` subscription before `Cancelled`, as did the
+  201 in the 12 runs below. Since #1422 that subscription takes such an error as a notice and
+  reads on to the 202: paper IB Gateway 226, 2026-12-02 00:27 ET, AAPL BUY 1 LMT 1.00
+  (`PreSubmitted`) modified to 1.001 with the cancel 1 ms later, 3 runs on each client. The
+  cancel subscription yielded 201 "Invalid Price" 150 to 210 ms after the modify, then
+  `Cancelled` and 202, and ended.
 - **Cancel 0 to 1 ms before the modify** (TSEJ, 2 runs): the modify drew 104 "Cannot modify a
   filled order." under the order id, 100.6 and 101.0 ms after the cancel, then `Cancelled` at
   282.7 and 282.6 ms and the 202. No 388 came and no status or echo went with the 104.

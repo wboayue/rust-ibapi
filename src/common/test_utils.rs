@@ -868,6 +868,13 @@ pub mod cancel_outcomes {
                 Status(Inactive),
                 true,
             ),
+            case(
+                "refused modify, then cancelled",
+                vec![Notice(388), Status(Cancelled), Notice(ORDER_CANCELLED_CODE)],
+                3,
+                Notice(ORDER_CANCELLED_CODE),
+                true,
+            ),
             case("pending cancel stays open", vec![Status(PendingCancel)], 1, Status(PendingCancel), false),
         ]
     }
