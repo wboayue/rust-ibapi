@@ -537,7 +537,9 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// [`TickTypes::SnapshotEnd`](crate::market_data::realtime::TickTypes::SnapshotEnd)),
     /// or a terminal error occurs (a [`Gap`](crate::subscriptions::Gap) counts
     /// as one). Notices are filtered (logged at `warn!`); the
-    /// snapshot-end sentinel is not included in the returned `Vec`. On a terminal
+    /// snapshot-end sentinel is not included in the returned `Vec`, but an end
+    /// that carries data is, such as
+    /// [`HistoricalDataFrame::End`](crate::market_data::historical::HistoricalDataFrame::End). On a terminal
     /// error the items collected so far are returned (the error is logged at
     /// `warn!`).
     ///

@@ -361,6 +361,21 @@ mod sync_tests {
         assert_eq!(cancels(&bus), 0, "no cancel after End");
     }
 
+    /// `End` carries the served window `trim_to` needs, so collecting keeps it (#1329).
+    #[test]
+    fn subscribe_collect_to_end_within_keeps_end() {
+        let (client, _bus) = client_with_data_pair();
+        let contract = Contract::stock("AAPL").build();
+
+        let subscription = client.historical_data(&contract, BarSize::Hour).duration(1.days()).subscribe().unwrap();
+        let frames = subscription.collect_to_end_within(StdDuration::from_secs(2)).unwrap();
+
+        assert!(
+            matches!(frames.as_slice(), [HistoricalDataFrame::Bars(bars), HistoricalDataFrame::End { start, end }] if bars.len() == 1 && end > start),
+            "got {frames:?}"
+        );
+    }
+
     #[test]
     fn subscribe_dropped_before_end_cancels() {
         let (client, bus) = bars_only_client();
@@ -794,6 +809,26 @@ mod async_tests {
         drop(subscription);
         settle().await;
         assert_eq!(cancels(&bus), 0, "no cancel after End");
+    }
+
+    /// `End` carries the served window `trim_to` needs, so collecting keeps it (#1329).
+    #[tokio::test]
+    async fn subscribe_collect_to_end_within_keeps_end() {
+        let (client, _bus) = client_with_data_pair();
+        let contract = Contract::stock("AAPL").build();
+
+        let mut subscription = client
+            .historical_data(&contract, BarSize::Hour)
+            .duration(1.days())
+            .subscribe()
+            .await
+            .unwrap();
+        let frames = subscription.collect_to_end_within(StdDuration::from_secs(2)).await.unwrap();
+
+        assert!(
+            matches!(frames.as_slice(), [HistoricalDataFrame::Bars(bars), HistoricalDataFrame::End { start, end }] if bars.len() == 1 && end > start),
+            "got {frames:?}"
+        );
     }
 
     #[tokio::test]
