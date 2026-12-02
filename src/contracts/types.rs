@@ -992,11 +992,18 @@ pub(crate) fn deserialize_optional_expiry<'de, D: serde::Deserializer<'de>>(dese
     Ok(Option::<String>::deserialize(deserializer)?.as_deref().and_then(Expiry::from_wire))
 }
 
+/// A strike of `0.0` is the unset strike: TWS sends it on a contract with no strike, and the
+/// crate never sends it. The decoder, the serde deserializer, the encoder and the
+/// constructors all read `Contract::strike` through this.
+pub(crate) fn nonzero_strike(strike: Option<f64>) -> Option<f64> {
+    strike.filter(|strike| *strike != 0.0)
+}
+
 /// `Contract::strike` deserializer: `null` and `0.0` are `None`. 5.x serialized an
 /// unset strike as `0.0`, so its JSON still loads.
 pub(crate) fn deserialize_optional_strike<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<f64>, D::Error> {
     use serde::Deserialize;
-    Ok(Option::<f64>::deserialize(deserializer)?.filter(|strike| *strike != 0.0))
+    Ok(nonzero_strike(Option::<f64>::deserialize(deserializer)?))
 }
 
 /// One trading session from [`ContractDetails::trading_sessions`](crate::contracts::ContractDetails::trading_sessions)

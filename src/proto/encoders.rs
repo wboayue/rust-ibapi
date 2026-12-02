@@ -94,7 +94,7 @@ pub fn encode_contract_with_order(contract: &Contract, order: Option<&Order>) ->
             .last_trade_date_or_contract_month
             .as_ref()
             .and_then(|expiry| some_str(&expiry.to_string())),
-        strike: contract.strike,
+        strike: crate::contracts::nonzero_strike(contract.strike),
         right: some_display(contract.right.as_ref()),
         multiplier: contract.multiplier.parse::<f64>().ok(),
         exchange: some_str(&contract.exchange.to_string()),

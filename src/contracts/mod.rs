@@ -185,10 +185,9 @@ pub struct Contract {
     /// contract details in the currency unit (`4.5`).
     ///
     /// TWS sends `0.0` on a contract with no strike (live: 2026-11-15 and 2026-11-16, paper),
-    /// so `0.0` decodes to `None`, as a missing strike does. In a request, `None` sends no
-    /// strike and `Some(0.0)` sends `0.0`: `contract_details` with `Some(0.0)` drew error 200
-    /// (live: 2026-11-15, paper). [`ContractBuilder::build`] rejects a strike of `0.0` for an
-    /// option.
+    /// so `0.0` decodes to `None`, as a missing strike does. A request sends no strike for
+    /// `None` or `Some(0.0)`: an explicit strike of `0.0` matches no contract (live: 2026-11-15,
+    /// paper).
     #[serde(default, deserialize_with = "types::deserialize_optional_strike")]
     pub strike: Option<f64>,
     /// Option type (only meaningful when `security_type == Some(SecurityType::Option)`).
@@ -513,9 +512,8 @@ impl Contract {
     /// # Arguments
     /// * `symbol` - Symbol of the underlying asset
     /// * `expiration_date` - Expiration date of option contract (YYYYMMDD)
-    /// * `strike` - Strike price of the option contract. Stored as given, unchecked: `0.0` becomes
-    ///   `Some(0.0)` and is sent, and `contract_details` with it drew error 200 (live: 2026-11-15,
-    ///   paper). For every strike of an expiry, use a [`Contract`] with `strike: None`.
+    /// * `strike` - Strike price of the option contract. `0.0` is stored as `None`, so
+    ///   `contract_details` lists every strike of the expiry
     /// * `right` - `OptionRight::Call` or `OptionRight::Put`
     ///
     /// # Examples
@@ -537,7 +535,7 @@ impl Contract {
             exchange: "SMART".into(),
             currency: "USD".into(),
             last_trade_date_or_contract_month: Some(expiration_date.into()),
-            strike: Some(strike),
+            strike: types::nonzero_strike(Some(strike)),
             right: Some(right),
             ..Default::default()
         }

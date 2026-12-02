@@ -246,11 +246,10 @@ fn contract_builder_build_futures_option_missing_contract_month() {
     );
 }
 
-/// Same check as `OptionBuilder::build`: zero, negative, NaN and infinite strikes are rejected.
+/// Same check as `OptionBuilder::build`: zero, negative, NaN and infinite strikes are rejected
+/// when only the symbol identifies the contract.
 #[test]
 fn contract_builder_build_rejects_invalid_strike() {
-    // 5.x did not send a strike of 0, so it listed every strike; sent, TWS answers error 200
-    // (docs/wire-facts/contracts.md#an-explicit-strike-00-is-a-literal-strike).
     for strike in [-10.0, -0.01, -0.0, 0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let err = ContractBuilder::option("AAPL", "SMART", "USD")
             .strike(strike)
@@ -517,8 +516,8 @@ fn setter_parity_with_contract_fields() {
     assert_eq!(description, "description");
 }
 
-/// With a contract id or local symbol the strike may stay unset and is built as `None`. A
-/// strike that is set goes through the same check as without one: `Some(0.0)` would be sent.
+/// With a contract id or local symbol the strike may stay unset, or be `0.0`, TWS's "unset":
+/// both build `None` and send no strike. A negative or NaN strike is still rejected.
 #[test]
 fn contract_builder_build_unset_strike_with_identifier() {
     let by_id = ContractBuilder::new()
@@ -534,7 +533,13 @@ fn contract_builder_build_unset_strike_with_identifier() {
         .last_trade_date_or_contract_month("20261218");
     assert_eq!(by_local_symbol.clone().build().unwrap().strike, None);
 
-    for strike in [0.0, -1.0, f64::NAN] {
+    for builder in [by_id.clone(), by_local_symbol.clone()] {
+        let contract = builder.strike(0.0).build().expect("zero strike beside an identifier");
+        assert_eq!(contract.strike, None);
+        assert_eq!(crate::proto::encoders::encode_contract(&contract).strike, None);
+    }
+
+    for strike in [-1.0, f64::NAN] {
         for builder in [by_id.clone(), by_local_symbol.clone()] {
             match builder.strike(strike).build().unwrap_err() {
                 Error::Validation(ValidationError::InvalidPrice(price)) => {

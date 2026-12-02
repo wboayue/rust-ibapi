@@ -160,7 +160,7 @@ STK LSE, VOD OPT ICEEU Dec 2026 100 C, Z FUT 202612):
   $22,450. Z on ICEEU quotes index points (`10524`) with magnifier `100` and multiplier `1000`,
   so its sub-unit is not a currency unit.
 - The contract details return for the ZC option (conid 896736796, strike `4.5`) drew 200 from
-  `historical_data`. The same contract with strike `450`, strike `0` (which the crate omitted)
+  `historical_data`. The same contract with strike `450`, strike `0` (which the crate omits)
   or the contract id alone returned bars. A delayed market-data request accepted it with
   strike `4.5`.
 - IB's documentation says the magnifier is not used for futures-option strikes from TWS 972.
@@ -750,7 +750,7 @@ capture files; #1486.*
 - **Not probed:** whether TWS ever sends strike 0 as a real value (a zero-strike warrant or
   structured product; the 19 WAR and 6 IOPT objects captured had no `strike` key).
 
-### An explicit `strike` 0.0 is a literal strike
+### An explicit `strike` 0.0 matches no contract
 
 *Live 2026-11-15 weekend (Sunday 11:11 ET), paper Gateway, server 226; a scratch build of the
 crate that sends `Contract::strike` when it is 0.0; #1486.*
@@ -761,5 +761,6 @@ crate that sends `Contract::strike` when it is 0.0; #1486.*
   security definition has been found for the request".
 - TWS most likely reads 0.0 as a strike of zero, not as "any strike": the query that listed
   every strike of the expiry is the one with no `strike` field.
+- The crate never sends it: the encoder omits a strike of `0.0` as it omits `None`.
 - **Not probed:** other security types (FOP, WAR, IOPT), other requests than
   `contract_details`, and `strike` 0.0 sent beside a contract id.

@@ -61,9 +61,10 @@ fn v2_builders() {
     assert_eq!(option.symbol, Symbol::from("AAPL"));
 
     assert_eq!(Contract::default().strike, None);
-    // The strike is written as given: a zero is not turned into "unset".
+    // A zero strike is unset: the query for every strike of the expiry.
     let zero = Contract::option("AAPL", ExpirationDate::new(2023, 12, 15).unwrap(), 0.0, OptionRight::Call);
-    assert_eq!(zero.strike, Some(0.0));
+    assert_eq!(zero.strike, None);
+    assert_eq!(crate::proto::encoders::encode_contract(&zero).strike, None);
 }
 
 /// Every modeled `SecurityType` with its wire string. A new variant stops
