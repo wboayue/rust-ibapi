@@ -37,7 +37,10 @@ pub struct AccountSummary {
 
 /// Constants for account summary tags used in account summary requests.
 /// These tags define which account information fields to retrieve.
-pub struct AccountSummaryTags {}
+///
+/// A namespace for the constants; it has no values. A misspelled tag (`ReqTEquity` for
+/// `RegTEquity`) draws no row and no error (live: 2026-11-15, paper).
+pub enum AccountSummaryTags {}
 
 impl AccountSummaryTags {
     /// Identifies the account type (e.g. cash, margin, IRA).
@@ -59,9 +62,9 @@ impl AccountSummaryTags {
     /// Gross market value of all positions.
     pub const GROSS_POSITION_VALUE: &'static str = "GrossPositionValue";
     /// Regulation-T equity available in the account.
-    pub const REQ_T_EQUITY: &'static str = "RegTEquity";
+    pub const REG_T_EQUITY: &'static str = "RegTEquity";
     /// Regulation-T margin requirement.
-    pub const REQ_T_MARGIN: &'static str = "RegTMargin";
+    pub const REG_T_MARGIN: &'static str = "RegTMargin";
     /// Special Memorandum Account value as defined by Regulation-T.
     pub const SMA: &'static str = "SMA";
     /// Initial margin requirement for current positions.
@@ -109,7 +112,8 @@ impl AccountSummaryTags {
     /// Available since TWS Build 956 / IB Gateway 956.
     pub const LEDGER_ALL: &'static str = "$LEDGER:ALL";
 
-    /// Convenience slice containing every supported account summary tag.
+    /// Every tag constant above except [`LEDGER`](Self::LEDGER) (base currency only): it
+    /// holds [`LEDGER_ALL`](Self::LEDGER_ALL) instead.
     pub const ALL: &'static [&'static str] = &[
         Self::ACCOUNT_TYPE,
         Self::NET_LIQUIDATION,
@@ -120,8 +124,8 @@ impl AccountSummaryTags {
         Self::EQUITY_WITH_LOAN_VALUE,
         Self::PREVIOUS_EQUITY_WITH_LOAN_VALUE,
         Self::GROSS_POSITION_VALUE,
-        Self::REQ_T_EQUITY,
-        Self::REQ_T_MARGIN,
+        Self::REG_T_EQUITY,
+        Self::REG_T_MARGIN,
         Self::SMA,
         Self::INIT_MARGIN_REQ,
         Self::MAINT_MARGIN_REQ,

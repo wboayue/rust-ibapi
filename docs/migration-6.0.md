@@ -189,6 +189,7 @@ rows and notes.
 | [`request_fa` is `fa_config`; `subscribe_to_group_events` is `display_group_events`](#request_fa-is-fa_config-subscribe_to_group_events-is-display_group_events) | compile |  |
 | [`PositionUpdate::End`, `PositionUpdateMulti::End` and `FamilyCode::account`](#positionupdateend-positionupdatemultiend-and-familycodeaccount) | compile + serde | serde key `account` |
 | [Account newtypes live at `accounts::`; `account_summary` takes `impl Into<AccountGroup>`](#account-newtypes-live-at-accounts-account_summary-takes-impl-intoaccountgroup) | compile |  |
+| [`AccountSummaryTags::REQ_T_EQUITY` and `REQ_T_MARGIN` are `REG_T_EQUITY` and `REG_T_MARGIN`](#accountsummarytagsreq_t_equity-and-req_t_margin-are-reg_t_equity-and-reg_t_margin) | compile |  |
 
 **[News, scanner and WSH](#news-scanner-and-wsh)**
 
@@ -3698,6 +3699,24 @@ let summary = client.account_summary(&AccountGroup("All".to_string()), AccountSu
 // 6.0
 let summary = client.account_summary("All", AccountSummaryTags::ALL)?;
 ```
+
+### `AccountSummaryTags::REQ_T_EQUITY` and `REQ_T_MARGIN` are `REG_T_EQUITY` and `REG_T_MARGIN`
+
+The two constants send `"RegTEquity"` and `"RegTMargin"` (Regulation T), which their names
+misspelled as `REQ_T`. They are renamed with no alias; the values are unchanged.
+`AccountSummaryTags` is an empty enum instead of an empty struct, so the other constants keep
+their paths but `AccountSummaryTags {}` no longer constructs a value.
+
+```rust,ignore
+// 5.x
+let tags = &[AccountSummaryTags::REQ_T_EQUITY, AccountSummaryTags::REQ_T_MARGIN];
+// 6.0
+let tags = &[AccountSummaryTags::REG_T_EQUITY, AccountSummaryTags::REG_T_MARGIN];
+let summary = client.account_summary("All", tags)?;
+```
+
+The compiler finds every use. Nothing changes on the wire, and `AccountSummaryTags::ALL` holds
+the same 30 tags: every constant except `LEDGER`, with `LEDGER_ALL` in its place.
 
 ## News, scanner and WSH
 
