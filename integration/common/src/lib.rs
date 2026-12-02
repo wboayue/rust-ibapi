@@ -12,8 +12,8 @@ pub const AAPL_CON_ID: i32 = 265598;
 pub const TSLA_CON_ID: i32 = 76792991;
 pub const SPY_CON_ID: i32 = 756733;
 
-/// Today (UTC) at the given hour and minute, UTC: a time-condition threshold.
-/// The builder sends it as `YYYYMMDD HH:MM:SS UTC`, which TWS accepts.
+/// A time-condition threshold: today's UTC date at `hour:minute` UTC (`19:30` is
+/// 14:30 US/Eastern in winter). The builder sends it as `YYYYMMDD HH:MM:SS UTC`.
 pub fn condition_time_today(hour: u8, minute: u8) -> time::OffsetDateTime {
     let time = time::Time::from_hms(hour, minute, 0).expect("valid hour and minute");
     time::OffsetDateTime::now_utc().replace_time(time)

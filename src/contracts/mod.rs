@@ -662,7 +662,8 @@ pub struct ContractDetails {
     pub underlying_contract_id: i32,
     /// Descriptive name of the product.
     pub long_name: String,
-    /// The contract month, [`Expiry::Month`] (`YYYYMM`), for a derivative; `None` for a stock.
+    /// The contract month, [`Expiry::Month`] (`YYYYMM`), when TWS sends it (derivatives and
+    /// bonds); `None` for a stock.
     /// Not always the month of [`real_expiration_date`](Self::real_expiration_date): CL `CLF7`
     /// sends `202701` and expires `20261221`. Text in another form is kept as
     /// [`Expiry::Unknown`] rather than failing the response. *Live 2026-12-02, paper Gateway,

@@ -854,6 +854,7 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// Good till a day: sets [`TimeInForce::GoodTillDate`] with the bare date, sent as
     /// `yyyymmdd`. TWS accepts a date alone for GTD only and echoes it unchanged
     /// (live: 2026-12-02, paper; see [`Order::good_till_date`](crate::orders::Order::good_till_date)).
+    /// TWS chooses the day's end and its zone; not probed.
     ///
     /// # Examples
     ///

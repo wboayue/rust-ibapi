@@ -19,10 +19,10 @@ resolving a local wall clock to an instant, no DST handling, no assumed gateway,
 host zone. Use a form that's the same everywhere, or hand the text to the caller unchanged.
 
 - **Outbound:** take an `OffsetDateTime`, convert it to UTC and send the fixed
-  `YYYYMMDD HH:MM:SS UTC` rendering (`ToField for OffsetDateTime` in
-  `market_data/historical/common/encoders.rs`, `encode_exercise_options` and
-  `encode_order_cancel` in `orders/common/encoders.rs`, `manual_order_time` in
-  `orders/builder/order_builder.rs`). A zone the caller names for TWS to apply (an algo's
+  `YYYYMMDD HH:MM:SS UTC` rendering through `ToField for OffsetDateTime` in
+  `messages/to_field.rs` (callers: historical end dates, `encode_exercise_options` and
+  `encode_order_cancel` in `orders/common/encoders.rs`, `manual_order_time`, `good_till_date`
+  and `good_after_time` in `orders/builder/order_builder.rs`, the time-condition builder). A zone the caller names for TWS to apply (an algo's
   `active_time_tz`) passes through as their string. The crate doesn't interpret it.
 - **Inbound, prefer a zone-free wire form:** Unix seconds (`formatDate=2`), a bare date
   (`YYYYMMDD` → `Date`), or a rendering that is UTC by definition (`YYYYMMDD-HH:MM:SS`, the

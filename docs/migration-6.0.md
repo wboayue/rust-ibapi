@@ -3309,7 +3309,8 @@ form for all three fields (live 2026-12-02, paper;
 `docs/wire-facts/orders.md#good_till_date-good_after_time-and-time-condition-formats`).
 
 A GTD order good through a whole day, sent as a bare `yyyymmdd`, uses the new
-`OrderBuilder::good_till_day(time::Date)`. TWS accepts a date alone for GTD only.
+`OrderBuilder::good_till_day(time::Date)`. TWS accepts a date alone for GTD only; TWS chooses
+the day's end and its zone (not probed).
 
 `Order::good_till_date`, `Order::good_after_time` and `TimeCondition::time` stay `String`: TWS
 echoes them as zoned text (`20261203 14:00:00 US/Eastern`), which the crate doesn't resolve.
@@ -3371,7 +3372,8 @@ Six `config()` fields with a fixed vocabulary in the protobuf comments were `Opt
 
 All are in `ibapi::config`. Each has an `Unknown(String)` variant: a value the crate doesn't
 model is kept as received and written back unchanged by `update_config`. An empty value reads as
-`None`. `LockAndExit::auto_logoff_time` stays `Option<String>` (`HH:MM`).
+`None`, so it isn't written back; whether TWS treats an absent value and an empty one the same on
+`update_config` was not probed. `LockAndExit::auto_logoff_time` stays `Option<String>` (`HH:MM`).
 
 ```rust,ignore
 // 5.x
@@ -3386,5 +3388,5 @@ let edit = LockAndExit { auto_logoff_type: Some(AutoLogoffType::Restart), ..Defa
 let text = settings.logging_level.as_ref().map(LoggingLevel::as_str); // the 5.x text
 ```
 
-The compiler finds every use. The JSON form is the wire text, as before; a stored `""` no
-longer deserializes (use `null`).
+The compiler finds every use. The JSON form is the wire text, as before; a stored `""` (5.x JSON
+of an empty value) loads as `None`.

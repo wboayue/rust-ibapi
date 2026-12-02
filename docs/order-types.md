@@ -1461,7 +1461,7 @@ let order_id = client.order(&contract)
 let order_id = client.order(&contract)
     .buy(100)
     .limit(150.00)
-    .good_till_date(datetime!(2024-12-31 23:59:59 UTC))
+    .good_till_date(datetime!(2024-12-31 23:59:59 -5))
     .submit()?;
 
 // Fill or kill - must fill entirely immediately or cancel

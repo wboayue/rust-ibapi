@@ -178,3 +178,26 @@ fn message_actions_covers_every_variant() {
     }
     assert!(seen.iter().all(|&s| s), "MESSAGE_ACTIONS is missing a variant");
 }
+
+#[test]
+fn config_enum_fields_load_empty_and_absent_as_none() {
+    let settings: ApiSettings = serde_json::from_value(serde_json::json!({
+        "logging_level": "",
+        "encode_api_messages": "ascii7",
+        "send_instrument_timezone": null,
+        "trusted_ips": [],
+    }))
+    .unwrap();
+    assert_eq!(settings.logging_level, None);
+    assert_eq!(settings.encode_api_messages, Some(ApiMessageEncoding::Ascii7));
+    assert_eq!(settings.send_instrument_timezone, None);
+
+    let lock_and_exit: LockAndExit = serde_json::from_value(serde_json::json!({ "auto_logoff_type": "", "auto_logoff_period": "PM" })).unwrap();
+    assert_eq!(lock_and_exit.auto_logoff_type, None);
+    assert_eq!(lock_and_exit.auto_logoff_period, Some(AutoLogoffPeriod::Pm));
+
+    let message: MessageSetting = serde_json::from_value(serde_json::json!({ "default_action": "Ask" })).unwrap();
+    assert_eq!(message.default_action, Some(MessageAction::Unknown("Ask".into())));
+    let message: MessageSetting = serde_json::from_value(serde_json::json!({ "default_action": "" })).unwrap();
+    assert_eq!(message.default_action, None);
+}

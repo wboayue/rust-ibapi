@@ -586,3 +586,26 @@ fn multiplier_sends_shortest_decimal_text() {
     // An integer still works, as with the old u32 parameter.
     assert_eq!(Contract::continuous_futures("ES").multiplier(50u32).build().multiplier, "50");
 }
+
+#[test]
+fn option_build_rejects_non_positive_or_non_finite_multiplier() {
+    let expiry = ExpirationDate::new(2026, 12, 24).unwrap();
+    for multiplier in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        let err = Contract::call("MBT")
+            .strike(100_000.0)
+            .expires(expiry)
+            .multiplier(multiplier)
+            .build()
+            .unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                ValidationError::InvalidField {
+                    field: "Contract::multiplier",
+                    ..
+                }
+            ),
+            "multiplier {multiplier}: {err:?}"
+        );
+    }
+}

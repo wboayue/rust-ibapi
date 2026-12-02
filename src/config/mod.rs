@@ -50,8 +50,10 @@ pub struct LockAndExit {
     /// Time of day at which the gateway auto-logs off, 12-hour `HH:MM`.
     pub auto_logoff_time: Option<String>,
     /// Whether [`auto_logoff_time`](Self::auto_logoff_time) is before or after noon.
+    #[serde(default, deserialize_with = "deserialize_optional_wire")]
     pub auto_logoff_period: Option<AutoLogoffPeriod>,
     /// Whether the gateway logs off or restarts at the auto-logoff time.
+    #[serde(default, deserialize_with = "deserialize_optional_wire")]
     pub auto_logoff_type: Option<AutoLogoffType>,
 }
 
@@ -66,6 +68,7 @@ pub struct MessageSetting {
     /// Message body.
     pub message: Option<String>,
     /// The default action taken for this prompt.
+    #[serde(default, deserialize_with = "deserialize_optional_wire")]
     pub default_action: Option<MessageAction>,
     /// Whether this prompt is enabled.
     pub enabled: Option<bool>,
@@ -125,6 +128,7 @@ pub struct ApiSettings {
     /// Send status updates for volatility orders.
     pub send_status_updates_for_volatility_orders: Option<bool>,
     /// API message encoding.
+    #[serde(default, deserialize_with = "deserialize_optional_wire")]
     pub encode_api_messages: Option<ApiMessageEncoding>,
     /// Socket port the gateway listens on.
     pub socket_port: Option<i32>,
@@ -145,6 +149,7 @@ pub struct ApiSettings {
     /// Use account groups with allocation methods.
     pub use_account_groups_with_allocation_methods: Option<bool>,
     /// Logging level.
+    #[serde(default, deserialize_with = "deserialize_optional_wire")]
     pub logging_level: Option<LoggingLevel>,
     /// Master client id.
     pub master_client_id: Option<i32>,
@@ -169,6 +174,7 @@ pub struct ApiSettings {
     /// Compatibility mode for NASDAQ stocks.
     pub compatibility_mode_nasdaq_stocks: Option<bool>,
     /// The time zone historical data is returned in.
+    #[serde(default, deserialize_with = "deserialize_optional_wire")]
     pub send_instrument_timezone: Option<TimeZoneSource>,
     /// Send forex data in compatibility mode.
     pub send_forex_data_in_compatibility_mode: Option<bool>,
@@ -241,6 +247,20 @@ pub struct ConfigWarning {
     pub title: Option<String>,
     /// Warning body.
     pub message: Option<String>,
+}
+
+/// A config enum field's deserializer: `null`, absent and `""` are `None`, so 5.x JSON that
+/// stored an empty value still loads, as `ContractDetails` does for its dates.
+fn deserialize_optional_wire<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: std::str::FromStr,
+    T::Err: std::fmt::Display,
+{
+    Option::<String>::deserialize(deserializer)?
+        .filter(|raw| !raw.is_empty())
+        .map(|raw| raw.parse().map_err(serde::de::Error::custom))
+        .transpose()
 }
 
 // Open: the config is read back and written with `update_config`, so a value the
