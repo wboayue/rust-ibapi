@@ -141,10 +141,10 @@ fn tick_by_tick_all_last() {
         last_trade_date_or_contract_month: Some("202303".parse().unwrap()),
         ..Contract::default()
     };
-    let number_of_ticks = 2;
+    let history: u16 = 2;
 
     // Test subscription creation
-    let trades = client.tick_by_tick(&contract, number_of_ticks).all_last();
+    let trades = client.tick_by_tick(&contract).history(history).all_last();
     let trades = trades.expect("Failed to create tick-by-tick subscription");
 
     // Test receiving data
@@ -172,7 +172,7 @@ fn tick_by_tick_all_last() {
             .request_id(TEST_REQ_ID_FIRST)
             .contract(&contract)
             .tick_type("AllLast")
-            .number_of_ticks(number_of_ticks)
+            .number_of_ticks(history.into())
             .ignore_size(false),
     );
 }
@@ -288,18 +288,18 @@ fn market_depth_exchanges() {
     assert_eq!(exchanges.len(), 2, "Should receive 2 exchange descriptions");
 
     let first = &exchanges[0];
-    assert_eq!(first.exchange_name, "ISLAND", "Wrong exchange name");
-    assert_eq!(first.security_type, "STK", "Wrong security type");
+    assert_eq!(first.exchange, "ISLAND", "Wrong exchange name");
+    assert_eq!(first.security_type, Some(SecurityType::Stock), "Wrong security type");
     assert_eq!(first.listing_exchange, "NASDAQ", "Wrong listing exchange");
     assert_eq!(first.service_data_type, "DEEP2", "Wrong service data type");
-    assert_eq!(first.aggregated_group, Some("1".to_string()), "Wrong aggregated group");
+    assert_eq!(first.aggregated_group, Some(1), "Wrong aggregated group");
 
     let second = &exchanges[1];
-    assert_eq!(second.exchange_name, "NYSE", "Wrong exchange name");
-    assert_eq!(second.security_type, "STK", "Wrong security type");
+    assert_eq!(second.exchange, "NYSE", "Wrong exchange name");
+    assert_eq!(second.security_type, Some(SecurityType::Stock), "Wrong security type");
     assert_eq!(second.listing_exchange, "NYSE", "Wrong listing exchange");
     assert_eq!(second.service_data_type, "DEEP", "Wrong service data type");
-    assert_eq!(second.aggregated_group, Some("1".to_string()), "Wrong aggregated group");
+    assert_eq!(second.aggregated_group, Some(1), "Wrong aggregated group");
 
     assert_eq!(request_message_count(&message_bus), 1);
     assert_request(&message_bus, 0, &market_depth_exchanges_request());
@@ -326,10 +326,10 @@ fn tick_by_tick_bid_ask() {
         last_trade_date_or_contract_month: Some("202303".parse().unwrap()),
         ..Contract::default()
     };
-    let number_of_ticks = 1;
+    let history: u16 = 1;
 
     // Test subscription creation
-    let result = client.tick_by_tick(&contract, number_of_ticks).bid_ask(IgnoreSize::No);
+    let result = client.tick_by_tick(&contract).history(history).bid_ask(IgnoreSize::No);
 
     // Test receiving data
     let subscription = result.expect("Failed to create bid/ask subscription");
@@ -351,7 +351,7 @@ fn tick_by_tick_bid_ask() {
             .request_id(TEST_REQ_ID_FIRST)
             .contract(&contract)
             .tick_type("BidAsk")
-            .number_of_ticks(number_of_ticks)
+            .number_of_ticks(history.into())
             .ignore_size(false),
     );
 }
@@ -378,10 +378,10 @@ fn tick_by_tick_midpoint() {
         last_trade_date_or_contract_month: Some("202303".parse().unwrap()),
         ..Contract::default()
     };
-    let number_of_ticks = 0;
+    let history: u16 = 0;
 
     // Test subscription creation
-    let midpoints = client.tick_by_tick(&contract, number_of_ticks).mid_point();
+    let midpoints = client.tick_by_tick(&contract).history(history).mid_point();
     let midpoints = midpoints.expect("Failed to create tick-by-tick midpoint subscription");
 
     // Test receiving data
@@ -415,7 +415,7 @@ fn tick_by_tick_midpoint() {
             .request_id(TEST_REQ_ID_FIRST)
             .contract(&contract)
             .tick_type("MidPoint")
-            .number_of_ticks(number_of_ticks)
+            .number_of_ticks(history.into())
             .ignore_size(false),
     );
 }
@@ -606,10 +606,10 @@ fn tick_by_tick_last() {
         last_trade_date_or_contract_month: Some("202303".parse().unwrap()),
         ..Contract::default()
     };
-    let number_of_ticks = 1;
+    let history: u16 = 1;
 
     // Test subscription creation
-    let result = client.tick_by_tick(&contract, number_of_ticks).last();
+    let result = client.tick_by_tick(&contract).history(history).last();
 
     // Test receiving data
     let trades = result.expect("Failed to receive tick-by-tick last data");
@@ -631,7 +631,7 @@ fn tick_by_tick_last() {
             .request_id(TEST_REQ_ID_FIRST)
             .contract(&contract)
             .tick_type("Last")
-            .number_of_ticks(number_of_ticks)
+            .number_of_ticks(history.into())
             .ignore_size(false),
     );
 }
@@ -760,7 +760,7 @@ fn market_data_rejected_with_10168_skips_cancel() {
 fn tick_by_tick_rejected_with_10189_skips_cancel() {
     let (message_bus, client) = rejecting_client(10189);
     let contract = Contract::stock("AAPL").build();
-    let subscription = client.tick_by_tick(&contract, 0).bid_ask(IgnoreSize::No).expect("subscribe failed");
+    let subscription = client.tick_by_tick(&contract).bid_ask(IgnoreSize::No).expect("subscribe failed");
     assert_rejection_ends_without_cancel(&message_bus, subscription, 10189);
 }
 
@@ -873,7 +873,7 @@ fn tick_by_tick_rejected_with_10089_skips_cancel() {
         "Requested market data requires additional subscription for API. Delayed market data is available.",
     );
     let contract = Contract::stock("AAPL").build();
-    let subscription = client.tick_by_tick(&contract, 0).mid_point().expect("subscribe failed");
+    let subscription = client.tick_by_tick(&contract).mid_point().expect("subscribe failed");
     assert_rejection_ends_without_cancel(&message_bus, subscription, 10089);
 }
 

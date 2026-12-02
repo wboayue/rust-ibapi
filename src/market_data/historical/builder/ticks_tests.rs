@@ -136,7 +136,7 @@ mod sync_tests {
     /// sends nothing.
     #[test]
     fn count_outside_one_to_a_thousand_is_rejected_before_sending() {
-        for count in [0, -1, 1001] {
+        for count in [0, 1001, usize::MAX] {
             let (client, bus) = create_blocking_test_client_with_version(server_versions::HISTORICAL_TICKS);
             let contract = Contract::stock("AAPL").build();
 
@@ -278,7 +278,7 @@ mod async_tests {
     /// sends nothing.
     #[tokio::test]
     async fn count_outside_one_to_a_thousand_is_rejected_before_sending() {
-        for count in [0, -1, 1001] {
+        for count in [0, 1001, usize::MAX] {
             let (client, bus) = create_test_client_with_version(server_versions::HISTORICAL_TICKS);
             let contract = Contract::stock("AAPL").build();
 

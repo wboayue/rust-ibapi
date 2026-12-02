@@ -141,10 +141,10 @@ async fn historical_schedule() {
 
     let contract = Contract::stock("AAPL").build();
     let schedule = client
-        .historical_schedules(&contract, Duration::months(1))
+        .historical_schedule(&contract, Duration::months(1))
         .fetch()
         .await
-        .expect("historical_schedules failed");
+        .expect("historical_schedule failed");
 
     assert!(!schedule.sessions.is_empty(), "expected at least one session");
 }

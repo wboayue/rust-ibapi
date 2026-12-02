@@ -10,7 +10,7 @@ mod sync_tests {
         let (client, bus) = create_blocking_test_client();
         let contract = Contract::stock("AAPL").build();
 
-        let _sub = client.tick_by_tick(&contract, 5).last().expect("subscribe failed");
+        let _sub = client.tick_by_tick(&contract).history(5).last().expect("subscribe failed");
 
         assert_eq!(request_message_count(&bus), 1);
         assert_request(
@@ -30,7 +30,7 @@ mod sync_tests {
         let (client, bus) = create_blocking_test_client();
         let contract = Contract::stock("AAPL").build();
 
-        let _sub = client.tick_by_tick(&contract, 7).all_last().expect("subscribe failed");
+        let _sub = client.tick_by_tick(&contract).history(7).all_last().expect("subscribe failed");
 
         assert_request(
             &bus,
@@ -49,7 +49,11 @@ mod sync_tests {
         let (client, bus) = create_blocking_test_client();
         let contract = Contract::stock("AAPL").build();
 
-        let _sub = client.tick_by_tick(&contract, 3).bid_ask(IgnoreSize::Yes).expect("subscribe failed");
+        let _sub = client
+            .tick_by_tick(&contract)
+            .history(3)
+            .bid_ask(IgnoreSize::Yes)
+            .expect("subscribe failed");
 
         assert_request(
             &bus,
@@ -68,7 +72,11 @@ mod sync_tests {
         let (client, bus) = create_blocking_test_client();
         let contract = Contract::stock("AAPL").build();
 
-        let _sub = client.tick_by_tick(&contract, 3).bid_ask(IgnoreSize::No).expect("subscribe failed");
+        let _sub = client
+            .tick_by_tick(&contract)
+            .history(3)
+            .bid_ask(IgnoreSize::No)
+            .expect("subscribe failed");
 
         assert_request(
             &bus,
@@ -87,7 +95,7 @@ mod sync_tests {
         let (client, bus) = create_blocking_test_client();
         let contract = Contract::stock("AAPL").build();
 
-        let _sub = client.tick_by_tick(&contract, 2).mid_point().expect("subscribe failed");
+        let _sub = client.tick_by_tick(&contract).history(2).mid_point().expect("subscribe failed");
 
         assert_request(
             &bus,
@@ -97,6 +105,25 @@ mod sync_tests {
                 .contract(&contract)
                 .tick_type("MidPoint")
                 .number_of_ticks(2)
+                .ignore_size(false),
+        );
+    }
+
+    #[test]
+    fn history_defaults_to_zero() {
+        let (client, bus) = create_blocking_test_client();
+        let contract = Contract::stock("AAPL").build();
+
+        let _sub = client.tick_by_tick(&contract).last().expect("subscribe failed");
+
+        assert_request(
+            &bus,
+            0,
+            &tick_by_tick_request()
+                .request_id(TEST_REQ_ID_FIRST)
+                .contract(&contract)
+                .tick_type("Last")
+                .number_of_ticks(0)
                 .ignore_size(false),
         );
     }
@@ -114,7 +141,7 @@ mod async_tests {
         let (client, bus) = create_test_client();
         let contract = Contract::stock("AAPL").build();
 
-        let _sub = client.tick_by_tick(&contract, 5).last().await.expect("subscribe failed");
+        let _sub = client.tick_by_tick(&contract).history(5).last().await.expect("subscribe failed");
 
         assert_eq!(request_message_count(&bus), 1);
         assert_request(
@@ -134,7 +161,7 @@ mod async_tests {
         let (client, bus) = create_test_client();
         let contract = Contract::stock("AAPL").build();
 
-        let _sub = client.tick_by_tick(&contract, 7).all_last().await.expect("subscribe failed");
+        let _sub = client.tick_by_tick(&contract).history(7).all_last().await.expect("subscribe failed");
 
         assert_request(
             &bus,
@@ -154,7 +181,8 @@ mod async_tests {
         let contract = Contract::stock("AAPL").build();
 
         let _sub = client
-            .tick_by_tick(&contract, 3)
+            .tick_by_tick(&contract)
+            .history(3)
             .bid_ask(IgnoreSize::Yes)
             .await
             .expect("subscribe failed");
@@ -176,7 +204,7 @@ mod async_tests {
         let (client, bus) = create_test_client();
         let contract = Contract::stock("AAPL").build();
 
-        let _sub = client.tick_by_tick(&contract, 2).mid_point().await.expect("subscribe failed");
+        let _sub = client.tick_by_tick(&contract).history(2).mid_point().await.expect("subscribe failed");
 
         assert_request(
             &bus,
@@ -186,6 +214,25 @@ mod async_tests {
                 .contract(&contract)
                 .tick_type("MidPoint")
                 .number_of_ticks(2)
+                .ignore_size(false),
+        );
+    }
+
+    #[tokio::test]
+    async fn history_defaults_to_zero_async() {
+        let (client, bus) = create_test_client();
+        let contract = Contract::stock("AAPL").build();
+
+        let _sub = client.tick_by_tick(&contract).last().await.expect("subscribe failed");
+
+        assert_request(
+            &bus,
+            0,
+            &tick_by_tick_request()
+                .request_id(TEST_REQ_ID_FIRST)
+                .contract(&contract)
+                .tick_type("Last")
+                .number_of_ticks(0)
                 .ignore_size(false),
         );
     }

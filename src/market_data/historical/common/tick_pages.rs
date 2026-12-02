@@ -22,6 +22,9 @@ use crate::Error;
 /// (paper, 2026-11), and smaller pages return the same ticks in more requests.
 pub(crate) const MAX_TICKS_PER_REQUEST: i32 = 1000;
 
+/// [`MAX_TICKS_PER_REQUEST`] as a `usize`, the type of `HistoricalTicksBuilder::count`.
+pub(crate) const MAX_TICKS_PER_REQUEST_COUNT: usize = 1000;
+
 /// A historical tick type, as [`TickPages`] pages it.
 pub(crate) trait PagedTick {
     /// Whether a page holds every tick of its earliest second.

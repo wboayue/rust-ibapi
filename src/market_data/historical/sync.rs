@@ -119,14 +119,14 @@ impl Client {
     ///
     /// // Anchored to a specific end date:
     /// let schedule = client
-    ///     .historical_schedules(&contract, 30.days())
+    ///     .historical_schedule(&contract, 30.days())
     ///     .ending(datetime!(2023-04-15 0:00 UTC))
     ///     .fetch()
     ///     .expect("historical schedule request failed");
     ///
     /// // Extended-hours sessions, ending now:
     /// let schedule = client
-    ///     .historical_schedules(&contract, 30.days())
+    ///     .historical_schedule(&contract, 30.days())
     ///     .trading_hours(TradingHours::Extended)
     ///     .fetch()
     ///     .expect("historical schedule request failed");
@@ -135,7 +135,7 @@ impl Client {
     ///     println!("{session:?}");
     /// }
     /// ```
-    pub fn historical_schedules<'a>(&'a self, contract: &'a Contract, duration: Duration) -> super::HistoricalScheduleBuilder<'a, Self> {
+    pub fn historical_schedule<'a>(&'a self, contract: &'a Contract, duration: Duration) -> super::HistoricalScheduleBuilder<'a, Self> {
         super::HistoricalScheduleBuilder::new(self, contract, duration)
     }
 

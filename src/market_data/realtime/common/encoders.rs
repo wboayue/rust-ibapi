@@ -32,13 +32,7 @@ pub(crate) fn encode_cancel_realtime_bars(request_id: i32) -> Result<Vec<u8>, Er
     crate::proto::encoders::encode_cancel_by_id!(request_id, CancelRealTimeBars, OutgoingMessages::CancelRealTimeBars)
 }
 
-pub(crate) fn encode_tick_by_tick(
-    request_id: i32,
-    contract: &Contract,
-    tick_type: &str,
-    number_of_ticks: i32,
-    ignore_size: bool,
-) -> Result<Vec<u8>, Error> {
+pub(crate) fn encode_tick_by_tick(request_id: i32, contract: &Contract, tick_type: &str, history: u16, ignore_size: bool) -> Result<Vec<u8>, Error> {
     use crate::messages::encode_protobuf_message;
     use crate::proto::encoders::{some_bool, some_str};
     use prost::Message;
@@ -46,7 +40,7 @@ pub(crate) fn encode_tick_by_tick(
         req_id: Some(request_id),
         contract: Some(crate::proto::encoders::encode_contract(contract)),
         tick_type: some_str(tick_type),
-        number_of_ticks: Some(number_of_ticks),
+        number_of_ticks: Some(i32::from(history)),
         ignore_size: some_bool(ignore_size),
     };
     Ok(encode_protobuf_message(

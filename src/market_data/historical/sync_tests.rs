@@ -249,7 +249,7 @@ fn historical_data() {
 }
 
 #[test]
-fn historical_schedules() {
+fn historical_schedule() {
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![proto_response(
         IncomingMessages::HistoricalSchedule,
         historical_schedule_response().encode_proto(),
@@ -262,7 +262,7 @@ fn historical_schedules() {
     let duration = 7.days();
 
     let schedule = client
-        .historical_schedules(&contract, duration)
+        .historical_schedule(&contract, duration)
         .ending(end_date)
         .fetch()
         .expect("historical schedule request failed");
@@ -853,7 +853,7 @@ fn historical_data_error_message_response() {
 }
 
 #[test]
-fn historical_schedules_ending_now() {
+fn historical_schedule_ending_now() {
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![proto_response(
         IncomingMessages::HistoricalSchedule,
         historical_schedule_response().encode_proto(),
@@ -864,7 +864,7 @@ fn historical_schedules_ending_now() {
     let duration = 7.days();
 
     let schedule = client
-        .historical_schedules(&contract, duration)
+        .historical_schedule(&contract, duration)
         .fetch()
         .expect("historical schedules ending now should succeed");
 
@@ -889,7 +889,7 @@ fn historical_schedule_skips_undeclared_message() {
         server_versions::HISTORICAL_SCHEDULE,
         proto_response(IncomingMessages::HistoricalData, Vec::new()),
         OutgoingMessages::CancelHistoricalData,
-        |c| c.historical_schedules(&Contract::stock("MSFT").build(), Duration::days(1)).fetch(),
+        |c| c.historical_schedule(&Contract::stock("MSFT").build(), Duration::days(1)).fetch(),
     );
 }
 
@@ -897,7 +897,7 @@ fn historical_schedule_skips_undeclared_message() {
 fn historical_schedule_end_of_stream() {
     let message_bus = Arc::new(MessageBusStub::default());
     let client = Client::stubbed(message_bus, server_versions::HISTORICAL_SCHEDULE);
-    let result = client.historical_schedules(&Contract::stock("MSFT").build(), Duration::days(1)).fetch();
+    let result = client.historical_schedule(&Contract::stock("MSFT").build(), Duration::days(1)).fetch();
     assert!(
         matches!(result, Err(Error::UnexpectedEndOfStream)),
         "expected UnexpectedEndOfStream, got {result:?}"

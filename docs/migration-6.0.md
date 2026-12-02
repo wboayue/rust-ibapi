@@ -1046,13 +1046,13 @@ let history = client.historical_ticks(&contract, 100).ending(end).trade()?;
 
 // 6.0
 let mut volume = 0.0;
-let trades = client.tick_by_tick(&contract, 0).last()?;
+let trades = client.tick_by_tick(&contract).last()?;
 for trade in trades.iter_data() {
     let trade = trade?;
     volume += trade.size;
     let unreported = trade.attributes.unreported;
 }
-let quotes = client.tick_by_tick(&contract, 0).bid_ask(IgnoreSize::No)?;
+let quotes = client.tick_by_tick(&contract).bid_ask(IgnoreSize::No)?; // §106
 // quote.price_bid, quote.size_ask, quote.attributes
 let history = client.historical_ticks(&contract).ending(end).count(100).last()?; // §59
 // tick.time, tick.attributes, tick.size
@@ -1851,7 +1851,7 @@ iterate.
 | `HistoricalTicksBuilder::bid_ask(..)` | `TickSubscription<TickBidAsk>` | `Vec<TickBidAsk>` |
 | `TickSubscription`, `TickSubscriptionIter`, `TickSubscriptionOwnedIter`, `TickSubscriptionTryIter`, `TickSubscriptionTimeoutIter`, `TickDecoder` | public | removed |
 | `Client::cancel_historical_ticks(request_id)` | public | removed |
-| `Client::historical_ticks(contract, number_of_ticks)` | count required | `historical_ticks(contract)`; `.count(n)` after the anchor, default 1000 |
+| `Client::historical_ticks(contract, number_of_ticks)` | count required, `i32` | `historical_ticks(contract)`; `.count(n)` after the anchor, `usize`, default 1000 |
 | `HistoricalTicksBuilder::starting` / `ending` | either, both or neither | exactly one, before any terminal |
 
 ```rust,ignore
@@ -1883,7 +1883,7 @@ subscription. What it does not show:
   skipped, as `fetch()` skips them; they were `SubscriptionItem::Notice` items before.
 - **The request is resent after a connection reset**, as the crate's other one-shots are.
 - **The count follows the anchor.** `historical_ticks` takes only the contract. `.count(n)`
-  comes after `starting` or `ending`, and defaults to 1000, the most TWS serves. A count outside
+  comes after `starting` or `ending`, takes a `usize` like `latest(limit, end)`, and defaults to 1000, the most TWS serves. A count outside
   1 to 1000 now fails the terminal with `Error::Validation` and nothing is sent, where TWS
   rejected it before (321 for 0, 10187 above 1000). The new paging
   entry points, `between(start, end)` and `latest(limit, end)`, take no count: they page in
@@ -2484,7 +2484,7 @@ TWS neither answered nor rejected never returned, and on the blocking client hel
 The default bound depends on what the request asks for, on both clients:
 
 - **30 minutes**, historical downloads, which can take minutes: `historical_data(..).fetch()`, the `historical_ticks(..)` terminals (each page of
-  `between` / `latest`), `head_timestamp`, `histogram_data`, `historical_schedules(..).fetch()`
+  `between` / `latest`), `head_timestamp`, `histogram_data`, `historical_schedule(..).fetch()`
   and `historical_news(..).page()`.
 - **30 seconds**, lookups: `calculate_option_price`, `calculate_implied_volatility`,
   `matching_symbols`, `smart_components`, `soft_dollar_tiers`, `user_info`, `replace_fa`,
@@ -2908,7 +2908,7 @@ use ibapi::subscriptions::MAX_BUFFER_LIMIT;
 
 A date or time from TWS that fails to parse is `Error::Parse`, like every other unparseable value,
 with the text in `value` and the `time` crate's message in `reason`. The crate returned
-`ParseTime` only from the historical decoders (`historical_schedules` session times and the
+`ParseTime` only from the historical decoders (`historical_schedule` session times and the
 `HistoricalDataEnd` range). `Error` no longer implements `From<time::error::Parse>`, so a `?` on
 a `time` parse in code returning `ibapi::Error` needs a `map_err`.
 
@@ -3192,3 +3192,79 @@ let orders = order_builder::one_cancels_all("MyOCA", vec![first, second], OcaTyp
 // 6.0
 let orders = order_builder::one_cancels_all("MyOCA", OcaType::CancelWithBlock, vec![first, second]);
 ```
+
+### 106. `tick_by_tick` takes only the contract; `.history(n)` sets the tick count
+
+`tick_by_tick(&contract, number_of_ticks)` took `numberOfTicks`, the count of recent ticks TWS
+sends before the live stream, as an unchecked `i32` in second position, though most callers pass
+0. It now takes only the contract. `TickByTickBuilder::history(n: u16)` sets the count, and it
+defaults to 0, the C# client's default.
+
+The count is a `u16`, not a `usize` like `HistoricalTicksBuilder::count`: neither the C# client
+nor a probe gives it an upper bound to validate against, and a `u16` converts losslessly to the
+`i32` wire field, so no value can fail.
+
+TWS sends those ticks in one historical-ticks frame before the first live tick, and the
+subscription does not yet yield it, in 6.0 as in 5.x: it yields the live ticks only (#1470)
+(`docs/wire-facts/market-data.md#tick-by-tick-history-arrives-as-a-historical-ticks-frame`).
+
+```rust,ignore
+// 5.x
+let trades = client.tick_by_tick(&contract, 0).last()?;
+let quotes = client.tick_by_tick(&contract, 10).bid_ask(IgnoreSize::No)?;
+
+// 6.0
+let trades = client.tick_by_tick(&contract).last()?;
+let quotes = client.tick_by_tick(&contract).history(10).bid_ask(IgnoreSize::No)?;
+```
+
+The compiler finds every call. A count held in an `i32` needs a conversion
+(`u16::try_from(n)?`); a negative count, which TWS had to interpret, can no longer be sent.
+
+### 107. `historical_schedules` is `historical_schedule`
+
+The method returns one `Schedule`, so its name is singular now. Only the name changed; the
+builder, its `ending(..)` and its `fetch()` are as before. The examples are renamed to match:
+`historical_schedule`, `historical_schedule_ending_now` and `async_historical_schedule`.
+
+```rust,ignore
+// 5.x
+let schedule = client.historical_schedules(&contract, 30.days()).fetch()?;
+
+// 6.0
+let schedule = client.historical_schedule(&contract, 30.days()).fetch()?;
+```
+
+The compiler finds every call.
+
+### 108. `DepthMarketDataDescription` fields are typed
+
+`market_depth_exchanges` returns `DepthMarketDataDescription`s. Three of their fields change:
+
+| 5.x | 6.0 |
+|---|---|
+| `exchange_name: String` | `exchange: String`, as on `Reroute` and `TickLast` |
+| `security_type: String`, empty when TWS sent none | `security_type: Option<SecurityType>`, `None` when TWS sends none |
+| `aggregated_group: Option<String>`, the number TWS sends as text | `aggregated_group: Option<i32>` |
+
+```rust,ignore
+// 5.x
+for d in client.market_depth_exchanges()? {
+    if d.security_type == "STK" && d.aggregated_group.as_deref() == Some("1") {
+        println!("{}", d.exchange_name);
+    }
+}
+
+// 6.0
+use ibapi::contracts::SecurityType;
+
+for d in client.market_depth_exchanges()? {
+    if d.security_type == Some(SecurityType::Stock) && d.aggregated_group == Some(1) {
+        println!("{}", d.exchange);
+    }
+    let code = d.security_type.as_ref().map_or("", SecurityType::as_str); // the 5.x text
+}
+```
+
+A security type code the crate doesn't model is `SecurityType::Other`, as for
+`ContractDetails::under_security_type` (§41). The compiler finds every use.

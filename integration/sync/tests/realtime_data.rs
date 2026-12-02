@@ -88,7 +88,7 @@ fn tick_by_tick_all_last() {
     let client = connect(&client_id);
 
     let contract = Contract::stock("AAPL").build();
-    let subscription = client.tick_by_tick(&contract, 0).all_last().expect("tick_by_tick_all_last failed");
+    let subscription = client.tick_by_tick(&contract).all_last().expect("tick_by_tick_all_last failed");
 
     if let Some(Ok(SubscriptionItem::Data(trade))) = subscription.next_timeout(Duration::from_secs(15)) {
         assert!(trade.price > 0.0, "trade price should be positive");
@@ -102,7 +102,7 @@ fn tick_by_tick_bid_ask() {
 
     let contract = Contract::stock("AAPL").build();
     let subscription = client
-        .tick_by_tick(&contract, 0)
+        .tick_by_tick(&contract)
         .bid_ask(IgnoreSize::No)
         .expect("tick_by_tick_bid_ask failed");
 
@@ -118,7 +118,7 @@ fn tick_by_tick_midpoint() {
     let client = connect(&client_id);
 
     let contract = Contract::stock("AAPL").build();
-    let subscription = client.tick_by_tick(&contract, 0).mid_point().expect("tick_by_tick_midpoint failed");
+    let subscription = client.tick_by_tick(&contract).mid_point().expect("tick_by_tick_midpoint failed");
 
     if let Some(Ok(SubscriptionItem::Data(mp))) = subscription.next_timeout(Duration::from_secs(15)) {
         assert!(mp.price > 0.0, "midpoint should be positive");

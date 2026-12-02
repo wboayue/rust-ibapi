@@ -390,7 +390,7 @@ async fn historical_data_unexpected_response() {
 }
 
 #[tokio::test]
-async fn historical_schedules() {
+async fn historical_schedule() {
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![proto_response(
         IncomingMessages::HistoricalSchedule,
         historical_schedule_response()
@@ -410,8 +410,8 @@ async fn historical_schedules() {
     let end_date = datetime!(2023-03-15 16:00:00 UTC);
     let duration = Duration::days(3);
 
-    let result = client.historical_schedules(&contract, duration).ending(end_date).fetch().await;
-    assert!(result.is_ok(), "historical_schedules should succeed");
+    let result = client.historical_schedule(&contract, duration).ending(end_date).fetch().await;
+    assert!(result.is_ok(), "historical_schedule should succeed");
 
     let schedule = result.unwrap();
     assert_eq!(schedule.time_zone, "UTC", "Wrong time zone");
@@ -934,13 +934,13 @@ async fn historical_data_retries_a_connection_reset() {
 }
 
 #[tokio::test]
-async fn historical_schedules_skips_undeclared_message() {
+async fn historical_schedule_skips_undeclared_message() {
     // 17 = HistoricalData — wrong type for the schedule decoder (expects 106).
     assert_skips_undeclared(
         server_versions::BOND_ISSUERID,
         proto_response(IncomingMessages::HistoricalData, Vec::new()),
         OutgoingMessages::CancelHistoricalData,
-        |c| async move { c.historical_schedules(&test_contract(), Duration::days(3)).fetch().await },
+        |c| async move { c.historical_schedule(&test_contract(), Duration::days(3)).fetch().await },
     )
     .await;
 }

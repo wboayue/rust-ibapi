@@ -8,7 +8,7 @@ Contract details and option chains. Format: [README](README.md).
 
 - `Contract::futures("ES").front_month().on_exchange("CME")` asks for the current month
   (`ContractMonth::front` picks the current month through the 15th, then the next): November
-  on 2026-11-03. ES lists only quarterly contracts, so `historical_schedules` drew error 200 "No
+  on 2026-11-03. ES lists only quarterly contracts, so `historical_schedule` (then `historical_schedules`) drew error 200 "No
   security definition has been found for the request". `next_quarter()` (December) resolved.
 - `Contract::futures("GC").front_month().on_exchange("COMEX")` resolved: GC lists nearby
   monthly contracts.

@@ -268,8 +268,8 @@ path = "examples/async/head_timestamp.rs"
 required-features = ["async"]
 
 [[example]]
-name = "async_historical_schedules"
-path = "examples/async/historical_schedules.rs"
+name = "async_historical_schedule"
+path = "examples/async/historical_schedule.rs"
 required-features = ["async"]
 
 [[example]]
@@ -565,13 +565,13 @@ path = "examples/sync/historical_data_options.rs"
 required-features = ["sync"]
 
 [[example]]
-name = "historical_schedules"
-path = "examples/sync/historical_schedules.rs"
+name = "historical_schedule"
+path = "examples/sync/historical_schedule.rs"
 required-features = ["sync"]
 
 [[example]]
-name = "historical_schedules_ending_now"
-path = "examples/sync/historical_schedules_ending_now.rs"
+name = "historical_schedule_ending_now"
+path = "examples/sync/historical_schedule_ending_now.rs"
 required-features = ["sync"]
 
 [[example]]
