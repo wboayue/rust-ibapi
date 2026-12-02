@@ -1393,3 +1393,57 @@ fn historical_ticks_one_shot_timeout_cancels_between_frames() {
     assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
     assert_eq!(tick_requests_and_cancels(&bus), (1, 1));
 }
+
+#[test]
+fn historical_data_rejects_schedule_before_sending() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
+    let contract = Contract::stock("MSFT").build();
+
+    let fetched = client
+        .historical_data(&contract, BarSize::Day)
+        .what_to_show(WhatToShow::Schedule)
+        .duration(5.days())
+        .fetch();
+    assert!(matches!(fetched, Err(Error::InvalidArgument(_))), "fetch: {fetched:?}");
+
+    let subscribed = client
+        .historical_data(&contract, BarSize::Day)
+        .what_to_show(WhatToShow::Schedule)
+        .duration(5.days())
+        .subscribe();
+    assert!(matches!(subscribed, Err(Error::InvalidArgument(_))), "subscribe");
+
+    let updates = client
+        .historical_data(&contract, BarSize::Day)
+        .what_to_show(WhatToShow::Schedule)
+        .duration(5.days())
+        .subscribe_with_updates();
+    assert!(matches!(updates, Err(Error::InvalidArgument(_))), "subscribe_with_updates");
+
+    assert_eq!(request_message_count(&message_bus), 0);
+}
+
+#[test]
+fn non_positive_duration_rejected_before_sending() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
+    let contract = Contract::stock("MSFT").build();
+    let is_duration_error = |e: &Error| {
+        matches!(
+            e,
+            Error::Validation(crate::builder::ValidationError::InvalidField { field: "Duration", .. })
+        )
+    };
+
+    let fetched = client.historical_data(&contract, BarSize::Hour).duration(0.days()).fetch();
+    assert!(fetched.as_ref().is_err_and(is_duration_error), "fetch: {fetched:?}");
+
+    let subscribed = client.historical_data(&contract, BarSize::Hour).duration((-1).days()).subscribe();
+    assert!(subscribed.as_ref().err().is_some_and(is_duration_error), "subscribe");
+
+    let schedule = client.historical_schedule(&contract, 0.days()).fetch();
+    assert!(schedule.as_ref().is_err_and(is_duration_error), "schedule: {schedule:?}");
+
+    assert_eq!(request_message_count(&message_bus), 0);
+}

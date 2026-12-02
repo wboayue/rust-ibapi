@@ -3418,3 +3418,34 @@ let trades = client.tick_by_tick(&contract).last()?;
 TWS doesn't replay exactly `n` ticks. Live, `n` of 1 to 10 drew from 0 to 38 ticks, `n` of 50
 to 1000 a few more than `n`, always whole seconds of ticks; once no replay came at all
 (`docs/wire-facts/market-data.md#tick-by-tick-history-arrives-as-a-historical-ticks-frame`).
+
+### 114. `Error` display text is lowercase words, not variant names
+
+Eleven `Error` variants displayed their own name, alone or as a prefix, while the rest
+displayed a phrase. They now display a phrase too. Only the text changes: the variants, their
+fields, `Debug` output and `source()` are the same.
+
+| Variant | 5.x `Display` | 6.0 `Display` |
+|---|---|---|
+| `InvalidArgument(msg)` | `InvalidArgument: {msg}` | `invalid argument: {msg}` |
+| `ConnectionFailed` | `ConnectionFailed` | `connection failed` |
+| `ConnectionReset` | `ConnectionReset` | `connection reset` |
+| `Reconnecting` | `Reconnecting` | `reconnecting` |
+| `Cancelled` | `Cancelled` | `canceled` |
+| `Shutdown` | `Shutdown` | `client shut down` |
+| `UnexpectedResponse(msg)` | `UnexpectedResponse: {msg}` | `unexpected response: {msg}` |
+| `UnexpectedWireFormat(msg)` | `UnexpectedWireFormat: {msg}` | `unexpected wire format: {msg}` |
+| `UnexpectedEndOfStream` | `UnexpectedEndOfStream` | `unexpected end of stream` |
+| `InvalidFrame(msg)` | `InvalidFrame: {msg}` | `invalid frame: {msg}` |
+| `AlreadySubscribed` | `AlreadySubscribed` | `already subscribed` |
+
+The compiler flags nothing. Code that compares or searches `to_string()` output for these
+names, and log alerts keyed on them, stop matching. Match the variant instead:
+
+```rust,ignore
+// 5.x
+if err.to_string() == "ConnectionReset" { /* ... */ }
+
+// 6.0
+if matches!(err, Error::ConnectionReset) { /* ... */ }
+```

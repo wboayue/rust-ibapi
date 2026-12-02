@@ -100,7 +100,10 @@ impl<'a> HistoricalScheduleBuilder<'a, crate::client::sync::Client> {
     /// Submit the request and return the [`Schedule`].
     ///
     /// # Errors
-    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
+    /// - [`Error::Validation`] with [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField)
+    ///   for a [`Duration`] that is not positive, and [`Error::InvalidArgument`] for
+    ///   [`ending`](HistoricalScheduleBuilder::ending) on a continuous future; nothing is sent.
+    /// - [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
     ///
     /// # Examples
     ///
@@ -143,7 +146,10 @@ impl<'a> HistoricalScheduleBuilder<'a, crate::client::r#async::Client> {
     /// Submit the request and return the [`Schedule`].
     ///
     /// # Errors
-    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
+    /// - [`Error::Validation`] with [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField)
+    ///   for a [`Duration`] that is not positive, and [`Error::InvalidArgument`] for
+    ///   [`ending`](HistoricalScheduleBuilder::ending) on a continuous future; nothing is sent.
+    /// - [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
     ///
     /// # Examples
     ///

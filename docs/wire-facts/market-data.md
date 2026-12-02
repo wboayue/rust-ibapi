@@ -162,6 +162,20 @@ for 30 s on AAPL Dec 2026 350 call and put, Nov 27 350 call and Dec 500 call, an
 - **Not probed:** holidays / early closes, non-US exchanges, `TradingHours` on other
   security types (options, FX, crypto).
 
+### Zero and negative durations; `SCHEDULE` through a bar request
+
+*Live 2026-12-02 RTH, paper, server 226; #1458.*
+
+- `reqHistoricalData`, AAPL, no end date: `0 D`, `0 S`, `0 W`, `0 M`, `0 Y` → 321 "Historical
+  data requested duration is invalid"; `-1 D` and `-60 S` → 321 "When specifying a unit,
+  historical data request duration format is integer{SPACE}unit (S|D|W|M|Y)". A `1 D` control
+  returned bars. `historical_schedule` with `0 D` → the same 321. The client now rejects a
+  count that isn't positive before sending.
+- `whatToShow=SCHEDULE` with 1-day bars over `5 D` is answered with a `HistoricalSchedule`
+  frame, not bars. The bar subscription skipped it as undeclared and the request ran into its
+  20 s one-shot timeout. The client now rejects `WhatToShow::Schedule` on `historical_data`.
+- **Not probed:** other security types, other bar sizes with a zero duration.
+
 ### CFD reroute ends the request on the TWS side
 
 *Live 2026-11-10 RTH, paper Gateway, server 226, SMART CFDs AAPL/BMW/IBUS500/IBDE40; #1197.*

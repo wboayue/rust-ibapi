@@ -168,9 +168,9 @@ fn read_and_write_lock_recover_from_a_poisoned_rwlock() {
 fn session_state_verdicts() {
     let cases = [
         (SessionState::Connected, None, None),
-        (SessionState::Disconnected, Some("Reconnecting"), None),
-        (SessionState::ShutDown, Some("Shutdown"), Some("Shutdown")),
-        (SessionState::Failed, Some("ConnectionFailed"), Some("ConnectionFailed")),
+        (SessionState::Disconnected, Some("reconnecting"), None),
+        (SessionState::ShutDown, Some("client shut down"), Some("client shut down")),
+        (SessionState::Failed, Some("connection failed"), Some("connection failed")),
     ];
     for (state, check, check_ended) in cases {
         assert_eq!(state.check().err().map(|e| e.to_string()).as_deref(), check, "{state:?} check");

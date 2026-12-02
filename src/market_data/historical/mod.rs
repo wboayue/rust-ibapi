@@ -351,7 +351,17 @@ impl_wire_string_serde!(BarSize {
     Month
 });
 
+/// Why a [`Duration`] with a zero or negative count is rejected.
+const DURATION_NOT_POSITIVE: &str = "count must be positive";
+
 /// Duration specifier used in historical data requests (e.g. `1 D`).
+///
+/// The count must be positive. TWS rejects a zero or negative duration in every unit with
+/// error 321 (live: 2026-12-02, paper;
+/// `docs/wire-facts/market-data.md#zero-and-negative-durations-schedule-through-a-bar-request`),
+/// so parsing one returns
+/// [`ValidationError::InvalidField`], and a request built with one returns it in
+/// [`Error::Validation`] without sending.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Duration {
@@ -435,6 +445,15 @@ impl Duration {
     pub const fn years(years: i32) -> Self {
         Self { value: years, unit: 'Y' }
     }
+
+    /// `self`, or the error for a count TWS rejects: zero or negative.
+    pub(crate) fn check(self) -> Result<Self, ValidationError> {
+        if self.value > 0 {
+            Ok(self)
+        } else {
+            Err(invalid_input("Duration", &self.to_string(), DURATION_NOT_POSITIVE))
+        }
+    }
 }
 
 impl Display for Duration {
@@ -454,6 +473,9 @@ impl FromStr for Duration {
                 let value = value_part
                     .parse::<i32>()
                     .map_err(|e| invalid_input("Duration", val, format!("count: {e}")))?;
+                if value <= 0 {
+                    return Err(invalid_input("Duration", val, DURATION_NOT_POSITIVE));
+                }
                 match unit_part {
                     "S" => Ok(Self::seconds(value)),
                     "D" => Ok(Self::days(value)),
