@@ -77,7 +77,7 @@ use ibapi::contracts::SecurityType;
 let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
 
 // Options on the ES future, listed on CME. The id is the underlying future's contract id.
-let es_contract_id = 495512563;
+let es_contract_id = 495512563; // replace with a current ES contract id from `contract_details`
 let subscription = client
     .option_chain("ES", SecurityType::Future, es_contract_id)
     .exchange("CME")
@@ -101,7 +101,7 @@ async fn main() {
     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
 
     // Options on the ES future, listed on CME. The id is the underlying future's contract id.
-    let es_contract_id = 495512563;
+    let es_contract_id = 495512563; // replace with a current ES contract id from `contract_details`
     let subscription = client
         .option_chain("ES", SecurityType::Future, es_contract_id)
         .exchange("CME")

@@ -229,7 +229,7 @@ impl<E> OptionBuilder<Symbol, Missing, E> {
 }
 
 // Can only set expiry when symbol is present
-impl<S> OptionBuilder<Symbol, S, Missing> {
+impl<K> OptionBuilder<Symbol, K, Missing> {
     /// Provide an explicit expiration date.
     ///
     /// # Examples
@@ -244,7 +244,7 @@ impl<S> OptionBuilder<Symbol, S, Missing> {
     /// assert_eq!(call.last_trade_date_or_contract_month.unwrap().to_string(), "20261218");
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn expires(self, date: ExpirationDate) -> OptionBuilder<Symbol, S, ExpirationDate> {
+    pub fn expires(self, date: ExpirationDate) -> OptionBuilder<Symbol, K, ExpirationDate> {
         OptionBuilder {
             symbol: self.symbol,
             right: self.right,
@@ -270,7 +270,7 @@ impl<S> OptionBuilder<Symbol, S, Missing> {
     /// assert_eq!(call.last_trade_date_or_contract_month.unwrap().to_string(), "20261218");
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn expires_on(self, year: u16, month: u8, day: u8) -> OptionBuilder<Symbol, S, ExpirationDate> {
+    pub fn expires_on(self, year: u16, month: u8, day: u8) -> OptionBuilder<Symbol, K, ExpirationDate> {
         self.expires(ExpirationDate::unchecked(year, month, day))
     }
 
@@ -286,7 +286,7 @@ impl<S> OptionBuilder<Symbol, S, Missing> {
     /// println!("expires {}", weekly.last_trade_date_or_contract_month.unwrap());
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn expires_weekly(self) -> OptionBuilder<Symbol, S, ExpirationDate> {
+    pub fn expires_weekly(self) -> OptionBuilder<Symbol, K, ExpirationDate> {
         self.expires(ExpirationDate::next_friday())
     }
 
@@ -302,13 +302,13 @@ impl<S> OptionBuilder<Symbol, S, Missing> {
     /// println!("expires {}", monthly.last_trade_date_or_contract_month.unwrap());
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn expires_monthly(self) -> OptionBuilder<Symbol, S, ExpirationDate> {
+    pub fn expires_monthly(self) -> OptionBuilder<Symbol, K, ExpirationDate> {
         self.expires(ExpirationDate::third_friday_of_month())
     }
 }
 
 // Optional setters available at any stage when symbol is present
-impl<S, E> OptionBuilder<Symbol, S, E> {
+impl<K, E> OptionBuilder<Symbol, K, E> {
     /// Route the option to a specific exchange.
     ///
     /// # Examples

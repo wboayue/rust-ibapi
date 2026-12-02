@@ -43,9 +43,11 @@ Since #751 every `impl Client` method carries one, and since #1480 so do the acc
 
 A setter on a builder generic over the client (`HistoricalDataBuilder<'a, C>`) has one example
 for both clients: take the client as a hidden parameter, `# fn example(client: &ibapi::Client) {`,
-and stop at the setter. `ibapi::Client` is whichever client the build has, so the example
-compiles in every feature leg; the terminal's own examples show what comes back. The singular `# Example` heading should not
-reappear: `grep -rnE '^\s*//[/!] # Example\s*$' src | grep -v _tests.rs` prints nothing.
+and stop at the setter. `ibapi::Client` resolves in every feature leg (async whenever `async`
+is on), so the example compiles in each; the terminal's own examples show what comes back.
+
+The singular `# Example` heading should not reappear:
+`grep -rnE '^\s*//[/!] # Example\s*$' src | grep -v _tests.rs` prints nothing.
 
 ## Precedents
 

@@ -528,10 +528,10 @@ impl Client {
         self.client_id
     }
 
-    /// Returns and increments the order ID.
+    /// Returns the next order ID and advances the sequence.
     ///
-    /// The client maintains a sequence of order IDs. Each call consumes one: the
-    /// next call returns the following ID.
+    /// The client maintains a sequence of order IDs. Each call consumes one; a later
+    /// call returns a higher ID.
     ///
     /// # Examples
     ///

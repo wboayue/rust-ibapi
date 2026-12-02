@@ -493,7 +493,8 @@ impl ExpirationDate {
         }
     }
 
-    /// Get the next Friday from today
+    /// Get the next Friday after today (UTC). On a Friday it returns the following week's
+    /// Friday, not today.
     ///
     /// # Examples
     ///
@@ -521,7 +522,8 @@ impl ExpirationDate {
         Self::from_date(today + Duration::days(days_to_add))
     }
 
-    /// Get the third Friday of the current month (standard monthly options expiration)
+    /// This month's third Friday (the standard monthly options expiration), or next month's once
+    /// it has passed. Dates are UTC.
     ///
     /// # Examples
     ///

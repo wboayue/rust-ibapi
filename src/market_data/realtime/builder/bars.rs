@@ -73,17 +73,6 @@ impl<'a, C> RealtimeBarsBuilder<'a, C> {
     }
 
     /// Reserved real-time-bars options. Rarely populated by TWS users.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::contracts::Contract;
-    ///
-    /// # fn example(client: &ibapi::Client) {
-    /// let contract = Contract::stock("AAPL").build();
-    /// let request = client.realtime_bars(&contract).options(Vec::new());
-    /// # }
-    /// ```
     pub fn options(mut self, options: Vec<TagValue>) -> Self {
         self.options = options;
         self
