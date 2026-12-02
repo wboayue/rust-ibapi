@@ -30,6 +30,13 @@ Update the migration guide when the PR:
 - adds or removes a public builder method, callback hook, or feature flag an upgrading user
   would search for.
 
+A new section also adds its row to the guide's **Contents** table, with its class: `compile`
+(the compiler finds every affected site), `runtime` (code compiles unchanged and behaves
+differently: an error variant, an end-of-stream rule, `Display` text, the serialized form), or
+`mixed`, whose Audit note names the part the compiler misses. Read the section you wrote, not its
+title: a type change with a serde derive is `mixed`. Upgraders use the table to find what needs a
+manual audit, so a missing or wrong row hides a runtime break.
+
 Update `README.md` when the PR touches code in a README example, removes a variant its `match`
 blocks handle, or establishes a new happy-path idiom (`is_terminal()` over magic-string
 compares). Cross-link both ways: a new migration section is reachable from README prose near
