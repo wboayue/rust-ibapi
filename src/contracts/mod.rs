@@ -187,7 +187,8 @@ pub struct Contract {
     /// TWS sends `0.0` on a contract with no strike (live: 2026-11-15 and 2026-11-16, paper),
     /// so `0.0` decodes to `None`, as a missing strike does. A request sends no strike for
     /// `None` or `Some(0.0)`: an explicit strike of `0.0` matches no contract (live: 2026-11-15,
-    /// paper).
+    /// paper). A `Some(0.0)` set directly is stored as given and is not equal to a decoded
+    /// contract's `None`; the constructors store the normalized form.
     #[serde(default, deserialize_with = "types::deserialize_optional_strike")]
     pub strike: Option<f64>,
     /// Option type (only meaningful when `security_type == Some(SecurityType::Option)`).
@@ -535,7 +536,7 @@ impl Contract {
             exchange: "SMART".into(),
             currency: "USD".into(),
             last_trade_date_or_contract_month: Some(expiration_date.into()),
-            strike: types::nonzero_strike(Some(strike)),
+            strike: crate::contracts::nonzero_strike(Some(strike)),
             right: Some(right),
             ..Default::default()
         }

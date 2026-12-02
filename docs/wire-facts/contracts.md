@@ -744,7 +744,8 @@ capture files; #1486.*
 - Every object without a `strike` was in `SymbolSamples` or `MktDepthExchanges`. In
   `ContractData`, `BondContractData`, `OpenOrder`, `CompletedOrder`, `ExecutionData`,
   `Position`, `PositionMulti`, `PortfolioValue` and `ScannerData`, `strike` was always present:
-  `0.0` on STK, FUT, BOND, IND, CRYPTO and BAG, non-zero on OPT and FOP.
+  `0.0` on STK, FUT, BOND, IND, CRYPTO and BAG, non-zero on OPT and FOP. IND, CRYPTO, BAG and
+  FOP were seen in that pass but not counted.
 - Settles decoding both an absent strike and `0.0` as `Contract::strike` `None`: TWS sends `0.0`
   where a contract has no strike, so the value does not distinguish between the two.
 - **Not probed:** whether TWS ever sends strike 0 as a real value (a zero-strike warrant or

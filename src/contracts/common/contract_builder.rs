@@ -813,8 +813,8 @@ impl ContractBuilder {
             match self.strike {
                 None if identified => {}
                 None => return Err(Error::InvalidArgument("Strike price is required for options".into())),
-                // Strike 0 is TWS's "unset" (docs/wire-facts/contracts.md, ZC futures option).
-                Some(strike) if strike == 0.0 && identified => {}
+                // Strike 0 is unset and not sent (docs/wire-facts/contracts.md#price-magnifier-units).
+                Some(strike) if crate::contracts::nonzero_strike(Some(strike)).is_none() && identified => {}
                 Some(strike) => {
                     Strike::new(strike)?;
                 }
