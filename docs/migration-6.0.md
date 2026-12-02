@@ -2191,7 +2191,7 @@ It has the same `contract`, `order` and `order_state` fields. `Orders`, which `o
 // 5.x
 let id = data.order_id;          // -1 on a completed record
 for row in client.completed_orders(ApiOnly::No)?.iter_data() {
-    if let Orders::OpenOrder(data) = row? {
+    if let Orders::OrderData(data) = row? {
         println!("{} {}", data.order.perm_id, data.order_state.status);
     }
 }
@@ -2753,10 +2753,8 @@ order.ref_futures_con_id = Some(495512563);
 order.ref_futures_contract_id = Some(495512563);
 ```
 
-`Order` derives `Serialize` / `Deserialize`, so the serde key changes from `ref_futures_con_id` to
-`ref_futures_contract_id`. The compiler doesn't catch this: `Order` JSON written with the old key
-still deserializes, but serde ignores the unknown `ref_futures_con_id` key and reads the missing
-`Option` as `None`, so the value is silently dropped. Rename the key in stored JSON.
+`Order` derives `Serialize`/`Deserialize`, so the key is now `ref_futures_contract_id`; 5.x `Order`
+JSON as a whole already doesn't load (§46, §47).
 
 ### 85. `Orders::OrderData` is `Orders::OpenOrder`
 
@@ -2799,6 +2797,5 @@ let filter = ExecutionFilter { account: "DU1234567".into(), ..Default::default()
 println!("{} {}", execution.account, execution.order_ref);
 ```
 
-Neither type derives `Serialize` / `Deserialize`, so no serde keys move; a caller that serializes
-them through its own mirror type keeps its own keys. The `utoipa` schema field names change to
+Neither type derives `Serialize` / `Deserialize`, so no serde keys move. The `utoipa` schema field names change to
 `account` and `order_ref`.

@@ -191,6 +191,7 @@ fn decode_execution_data_proto_works() {
             price: Some(152.5),
             perm_id: Some(99999),
             is_price_revision_pending: Some(true),
+            order_ref: Some("ref1".into()),
             ..Default::default()
         }),
     };
@@ -199,6 +200,8 @@ fn decode_execution_data_proto_works() {
     assert_eq!(result.request_id, 42);
     assert_eq!(result.contract.contract_id, 265598);
     assert_eq!(result.execution.execution_id, "exec001");
+    assert_eq!(result.execution.account, "DU1234");
+    assert_eq!(result.execution.order_ref, "ref1");
     assert_eq!(result.execution.shares, 50.0);
     assert_eq!(result.execution.price, 152.5);
     assert_eq!(result.execution.perm_id, 99999);

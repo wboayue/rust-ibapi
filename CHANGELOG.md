@@ -41,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `Order::ref_futures_con_id` is renamed `ref_futures_contract_id`, matching every other contract id in the crate; the serde key changes with it, and `Order` JSON with the old key loads with the field `None`. `DeltaNeutralHedge::con_id` (new in 6.0) is `contract_id`. See `docs/migration-6.0.md` §84 (#1446).
+- `Order::ref_futures_con_id` is renamed `ref_futures_contract_id`, matching every other contract id in the crate; the serde key changes with it. `DeltaNeutralHedge::con_id` (new in 6.0) is `contract_id`. See `docs/migration-6.0.md` §84 (#1446).
 - `Orders::OrderData` is renamed `Orders::OpenOrder`, matching `PlaceOrder::OpenOrder` and `OrderUpdate::OpenOrder`; it still carries an `OrderData`. See `docs/migration-6.0.md` §85 (#1446).
 - `Execution::account_number` and `ExecutionFilter::account_code` are renamed `account`, and `Execution::order_reference` is `order_ref`, the names `Order` uses. Neither type is serialized, so no serde keys move. See `docs/migration-6.0.md` §86 (#1446).
 - An order with an `oca_group` and `OcaType::None` (or `OcaType::Unknown(0)`) is `Error::Validation` from `place_order`, `submit_order`, `submit_orders` and `OrderBuilder::submit` (sync and async), with nothing sent; `OrderBuilder::oca_group(.., OcaType::None)` and `order_builder::one_cancels_all(.., OcaType::None)` build such orders. `OcaType::None` is left off the wire, and TWS echoes a named group sent with no type as `ReduceWithoutBlock`, `ocaType` 3 (live 2026-12-02); before, such an order went out as type 3 without an error. An order with no group passes whatever its type. See `docs/migration-6.0.md` §83 (#1361).
