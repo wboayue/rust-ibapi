@@ -182,6 +182,10 @@ pub(crate) mod common;
 
 pub use common::timezone::register_timezone_alias;
 
+/// Time zone returned by `Client::time_zone()`, re-exported from `time_tz` so
+/// callers can name it without depending on that crate.
+pub use time_tz::Tz;
+
 /// Display groups subscription support
 pub mod display_groups;
 
