@@ -436,7 +436,7 @@ impl Client {
         Ok(next_order_id.value())
     }
 
-    /// Requests all open orders places by this specific API client (identified by the API client id).
+    /// Requests all open orders placed by this specific API client (identified by the API client id).
     /// For client ID 0, this will bind previous manual TWS orders.
     ///
     /// Overlapping requests each read their own reply. A request dropped before its

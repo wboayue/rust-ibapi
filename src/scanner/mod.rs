@@ -123,6 +123,18 @@ fn deserialize_row_count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<O
 impl ScannerSubscription {
     /// A scan of `instrument` (`"STK"`) by `scan_code` (`"TOP_PERC_GAIN"`), the two fields TWS
     /// requires, with no location, no filters and no row count (TWS's maximum: 50 rows on paper).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::scanner::ScannerSubscription;
+    ///
+    /// let mut scan = ScannerSubscription::new("STK", "TOP_PERC_GAIN");
+    /// scan.location_code = Some("STK.US.MAJOR".to_owned());
+    /// scan.number_of_rows = Some(10);
+    /// assert_eq!(scan.instrument, "STK");
+    /// assert_eq!(scan.above_price, None);
+    /// ```
     pub fn new(instrument: impl Into<String>, scan_code: impl Into<String>) -> Self {
         ScannerSubscription {
             number_of_rows: None,

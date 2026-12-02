@@ -196,6 +196,21 @@ impl Client {
     /// or the reading is malformed.
     ///
     /// From the initial connection; a reconnect doesn't update it.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::Client;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///     match client.connection_time() {
+    ///         Some(time) => println!("gateway clock at connect: {time}"),
+    ///         None => println!("gateway clock unavailable"),
+    ///     }
+    /// }
+    /// ```
     pub fn connection_time(&self) -> Option<OffsetDateTime> {
         self.connection_time
     }
@@ -209,6 +224,21 @@ impl Client {
     /// [Gateway Time Zone](https://github.com/wboayue/rust-ibapi/blob/main/docs/troubleshooting.md#gateway-time-zone).
     ///
     /// From the initial connection; a reconnect doesn't update it.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::Client;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///     match client.time_zone() {
+    ///         Some(tz) => println!("gateway time zone: {tz:?}"),
+    ///         None => println!("gateway time zone not recognized"),
+    ///     }
+    /// }
+    /// ```
     pub fn time_zone(&self) -> Option<&'static Tz> {
         self.time_zone
     }
@@ -482,11 +512,40 @@ impl Client {
     }
 
     /// Returns the ID assigned to the [Client].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::Client;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///     println!("client id: {}", client.client_id());
+    /// }
+    /// ```
     pub fn client_id(&self) -> i32 {
         self.client_id
     }
 
-    /// Returns the next order ID
+    /// Returns the next order ID and advances the sequence.
+    ///
+    /// The client maintains a sequence of order IDs. Each call consumes one; a later
+    /// call returns a higher ID.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::Client;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///     let first = client.next_order_id();
+    ///     let second = client.next_order_id();
+    ///     assert!(second > first, "each call consumes an id");
+    /// }
+    /// ```
     pub fn next_order_id(&self) -> i32 {
         self.id_manager.next_order_id().value()
     }

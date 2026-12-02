@@ -44,24 +44,71 @@ impl<'a, C> WshEventDataBuilder<'a, C> {
     }
 
     /// Return events on or after `start_date`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use time::macros::date;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// // AAPL events from 2026-01-01 on; `.fetch()` sends the request.
+    /// let request = client.wsh_event_data_by_contract(265598).starting(date!(2026 - 01 - 01));
+    /// # }
+    /// ```
     pub fn starting(mut self, start_date: Date) -> Self {
         self.start_date = Some(start_date);
         self
     }
 
     /// Return events on or before `end_date`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use time::macros::date;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// // AAPL events in the first quarter of 2026.
+    /// let request = client
+    ///     .wsh_event_data_by_contract(265598)
+    ///     .starting(date!(2026 - 01 - 01))
+    ///     .ending(date!(2026 - 03 - 31));
+    /// # }
+    /// ```
     pub fn ending(mut self, end_date: Date) -> Self {
         self.end_date = Some(end_date);
         self
     }
 
     /// Cap the number of events returned. Non-negative by type; the client does not check an upper bound.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(client: &ibapi::Client) {
+    /// let request = client.wsh_event_data_by_contract(265598).limit(10);
+    /// # }
+    /// ```
     pub fn limit(mut self, limit: u16) -> Self {
         self.limit = Some(limit);
         self
     }
 
     /// Ask TWS to fill event data for related contracts. See [`AutoFill`].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::wsh::AutoFill;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let auto_fill = AutoFill {
+    ///     watchlist: true,
+    ///     ..Default::default()
+    /// };
+    /// let request = client.wsh_event_data_by_contract(265598).auto_fill(auto_fill);
+    /// # }
+    /// ```
     pub fn auto_fill(mut self, auto_fill: AutoFill) -> Self {
         self.auto_fill = Some(auto_fill);
         self
@@ -88,12 +135,37 @@ impl<'a, C> WshEventFilterBuilder<'a, C> {
     }
 
     /// Cap the number of events returned. Non-negative by type; the client does not check an upper bound.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(client: &ibapi::Client) {
+    /// let filter = r#"{"watchlist": ["8314"]}"#;
+    /// // `.subscribe()` sends the request.
+    /// let request = client.wsh_event_data_by_filter(filter).limit(10);
+    /// # }
+    /// ```
     pub fn limit(mut self, limit: u16) -> Self {
         self.limit = Some(limit);
         self
     }
 
     /// Ask TWS to fill event data for related contracts. See [`AutoFill`].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::wsh::AutoFill;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let filter = r#"{"watchlist": ["8314"]}"#;
+    /// let auto_fill = AutoFill {
+    ///     portfolio: true,
+    ///     ..Default::default()
+    /// };
+    /// let request = client.wsh_event_data_by_filter(filter).auto_fill(auto_fill);
+    /// # }
+    /// ```
     pub fn auto_fill(mut self, auto_fill: AutoFill) -> Self {
         self.auto_fill = Some(auto_fill);
         self

@@ -70,6 +70,15 @@ pub enum StartupMessage {
 impl StartupMessage {
     /// The TWS message type that produced this startup message. Useful for
     /// telemetry / logging without unpacking the typed payload.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::{IncomingMessages, StartupMessage};
+    ///
+    /// let message = StartupMessage::OpenOrderEnd;
+    /// assert_eq!(message.message_type(), IncomingMessages::OpenOrderEnd);
+    /// ```
     pub fn message_type(&self) -> IncomingMessages {
         match self {
             StartupMessage::OpenOrder(_) => IncomingMessages::OpenOrder,

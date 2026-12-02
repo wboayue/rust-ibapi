@@ -65,6 +65,58 @@ impl<'a, C> OptionChainBuilder<'a, C> {
     /// options**. For a stock underlying leave it unset — TWS then returns one
     /// [`OptionChain`] per listing exchange (twenty for AAPL), whereas naming any
     /// of them, `SMART` included, returns an empty chain.
+    ///
+    /// # Examples
+    #[cfg_attr(
+        feature = "sync",
+        doc = r#"
+```no_run
+use ibapi::client::blocking::Client;
+use ibapi::contracts::SecurityType;
+
+let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+
+// Options on the ES future, listed on CME. The id is the underlying future's contract id.
+let es_contract_id = 495512563; // replace with a current ES contract id from `contract_details`
+let subscription = client
+    .option_chain("ES", SecurityType::Future, es_contract_id)
+    .exchange("CME")
+    .subscribe()
+    .expect("request option chain failed");
+for chain in subscription.iter_data() {
+    let chain = chain.expect("option chain error");
+    println!("{} {}: {} expirations", chain.exchange, chain.trading_class, chain.expirations.len());
+}
+```
+"#
+    )]
+    #[cfg_attr(
+        feature = "async",
+        doc = r#"
+```no_run
+use ibapi::prelude::*;
+
+#[tokio::main]
+async fn main() {
+    let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+
+    // Options on the ES future, listed on CME. The id is the underlying future's contract id.
+    let es_contract_id = 495512563; // replace with a current ES contract id from `contract_details`
+    let subscription = client
+        .option_chain("ES", SecurityType::Future, es_contract_id)
+        .exchange("CME")
+        .subscribe()
+        .await
+        .expect("request option chain failed");
+    let mut chains = subscription.filter_data();
+    while let Some(chain) = chains.next().await {
+        let chain = chain.expect("option chain error");
+        println!("{} {}: {} expirations", chain.exchange, chain.trading_class, chain.expirations.len());
+    }
+}
+```
+"#
+    )]
     pub fn exchange(mut self, exchange: &'a str) -> Self {
         self.exchange = Some(exchange);
         self

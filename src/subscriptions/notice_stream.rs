@@ -231,6 +231,24 @@ pub mod sync_impl {
         }
 
         /// Block until the next event arrives, returning `None` when the bus shuts down.
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// use ibapi::client::blocking::Client;
+        /// use ibapi::subscriptions::NoticeEvent;
+        ///
+        /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+        /// let stream = client.notice_stream();
+        /// while let Some(event) = stream.next() {
+        ///     match event {
+        ///         NoticeEvent::Notice(notice) => println!("notice: {notice}"),
+        ///         NoticeEvent::Gap(gap) => println!("gap: {gap}"),
+        ///         NoticeEvent::DroppedFrame(frame) => eprintln!("dropped: {frame}"),
+        ///     }
+        /// }
+        /// println!("connection shut down");
+        /// ```
         pub fn next(&self) -> Option<NoticeEvent> {
             let notice = self.receiver.recv().ok();
             if notice.is_none() {
@@ -243,6 +261,25 @@ pub mod sync_impl {
         /// either that nothing is queued or that the bus has shut down;
         /// [`is_terminated`](Self::is_terminated) distinguishes between the
         /// two.
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// use ibapi::client::blocking::Client;
+        /// use ibapi::subscriptions::NoticeEvent;
+        ///
+        /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+        /// let stream = client.notice_stream();
+        /// loop {
+        ///     match stream.try_next() {
+        ///         Some(NoticeEvent::Notice(notice)) => println!("notice: {notice}"),
+        ///         Some(NoticeEvent::Gap(gap)) => println!("gap: {gap}"),
+        ///         Some(NoticeEvent::DroppedFrame(frame)) => eprintln!("dropped: {frame}"),
+        ///         None if stream.is_terminated() => break,
+        ///         None => std::thread::sleep(std::time::Duration::from_millis(100)), // other work
+        ///     }
+        /// }
+        /// ```
         pub fn try_next(&self) -> Option<NoticeEvent> {
             match self.receiver.try_recv() {
                 Ok(notice) => Some(notice),
@@ -258,6 +295,26 @@ pub mod sync_impl {
         /// `timeout` passed or that the bus has shut down;
         /// [`is_terminated`](Self::is_terminated) distinguishes between the
         /// two.
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// use ibapi::client::blocking::Client;
+        /// use ibapi::subscriptions::NoticeEvent;
+        /// use std::time::Duration;
+        ///
+        /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+        /// let stream = client.notice_stream();
+        /// loop {
+        ///     match stream.next_timeout(Duration::from_secs(5)) {
+        ///         Some(NoticeEvent::Notice(notice)) => println!("notice: {notice}"),
+        ///         Some(NoticeEvent::Gap(gap)) => println!("gap: {gap}"),
+        ///         Some(NoticeEvent::DroppedFrame(frame)) => eprintln!("dropped: {frame}"),
+        ///         None if stream.is_terminated() => break,
+        ///         None => println!("quiet for 5s"),
+        ///     }
+        /// }
+        /// ```
         pub fn next_timeout(&self, timeout: Duration) -> Option<NoticeEvent> {
             match self.receiver.recv_timeout(timeout) {
                 Ok(notice) => Some(notice),
@@ -270,6 +327,23 @@ pub mod sync_impl {
         }
 
         /// Blocking iterator over events. Ends when the bus shuts down.
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// use ibapi::client::blocking::Client;
+        /// use ibapi::subscriptions::NoticeEvent;
+        ///
+        /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+        /// let stream = client.notice_stream();
+        /// for event in stream.iter() {
+        ///     match event {
+        ///         NoticeEvent::Notice(notice) => println!("notice: {notice}"),
+        ///         NoticeEvent::Gap(gap) => println!("gap: {gap}"),
+        ///         NoticeEvent::DroppedFrame(frame) => eprintln!("dropped: {frame}"),
+        ///     }
+        /// }
+        /// ```
         pub fn iter(&self) -> NoticeStreamIter<'_> {
             NoticeStreamIter { stream: self }
         }
@@ -318,6 +392,27 @@ pub mod async_impl {
         }
 
         /// Wait for the next event. Returns `None` when the bus shuts down.
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// use ibapi::Client;
+        /// use ibapi::subscriptions::NoticeEvent;
+        ///
+        /// #[tokio::main]
+        /// async fn main() {
+        ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+        ///     let mut stream = client.notice_stream();
+        ///     while let Some(event) = stream.next().await {
+        ///         match event {
+        ///             NoticeEvent::Notice(notice) => println!("notice: {notice}"),
+        ///             NoticeEvent::Gap(gap) => println!("gap: {gap}"),
+        ///             NoticeEvent::DroppedFrame(frame) => eprintln!("dropped: {frame}"),
+        ///         }
+        ///     }
+        ///     println!("connection shut down");
+        /// }
+        /// ```
         pub async fn next(&mut self) -> Option<NoticeEvent> {
             match self.receiver.recv().await {
                 Ok(event) => Some(event),
@@ -340,6 +435,33 @@ pub mod async_impl {
         }
 
         /// `Stream` adapter for combinator-style consumption (`.take`, `.filter`, ...).
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// use futures::StreamExt;
+        /// use ibapi::Client;
+        /// use ibapi::subscriptions::NoticeEvent;
+        ///
+        /// #[tokio::main]
+        /// async fn main() {
+        ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+        ///     let mut notices = client.notice_stream();
+        ///     // The first five TWS notices, skipping gaps and dropped frames.
+        ///     let mut first = notices
+        ///         .stream()
+        ///         .filter_map(|event| {
+        ///             std::future::ready(match event {
+        ///                 NoticeEvent::Notice(notice) => Some(notice),
+        ///                 NoticeEvent::Gap(_) | NoticeEvent::DroppedFrame(_) => None,
+        ///             })
+        ///         })
+        ///         .take(5);
+        ///     while let Some(notice) = first.next().await {
+        ///         println!("{notice}");
+        ///     }
+        /// }
+        /// ```
         pub fn stream(&mut self) -> impl Stream<Item = NoticeEvent> + Unpin + '_ {
             Box::pin(unfold(self, |s| async move { s.next().await.map(|n| (n, s)) }))
         }

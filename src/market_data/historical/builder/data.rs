@@ -53,6 +53,19 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
 
     /// Amount of data going back from the end date: now, unless [`ending`](Self::ending)
     /// follows.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::{BarSize, ToDuration};
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // The 30 days of daily bars up to now; `.fetch()` sends the request.
+    /// let request = client.historical_data(&contract, BarSize::Day).duration(30.days());
+    /// # }
+    /// ```
     pub fn duration(self, duration: Duration) -> HistoricalDataBuilder<'a, C, DurationOnly> {
         self.with_dates(DurationOnly(duration))
     }
@@ -62,6 +75,23 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
     /// [`ContinuousFuture`](crate::contracts::SecurityType::ContinuousFuture) (error 10339), so
     /// for one the request fails with [`Error::InvalidArgument`] and nothing is sent; use
     /// `duration` alone or [`between`](Self::between) instead.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::{BarSize, ToDuration};
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // The 5 days of hourly bars before 2026-11-13 21:00 UTC.
+    /// let request = client
+    ///     .historical_data(&contract, BarSize::Hour)
+    ///     .ending(datetime!(2026-11-13 21:00 UTC))
+    ///     .duration(5.days());
+    /// # }
+    /// ```
     pub fn ending(self, end_date: OffsetDateTime) -> HistoricalDataBuilder<'a, C, EndingOnly> {
         self.with_dates(EndingOnly(end_date))
     }
@@ -93,6 +123,22 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
     ///     .duration(7.days());
     /// # }
     /// ```
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::BarSize;
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // Hourly bars for the week of 2026-04-08; `.fetch()` trims the reply to the range.
+    /// let request = client
+    ///     .historical_data(&contract, BarSize::Hour)
+    ///     .between(datetime!(2026-04-08 0:00 UTC), datetime!(2026-04-15 0:00 UTC));
+    /// # }
+    /// ```
     pub fn between(self, start: OffsetDateTime, end: OffsetDateTime) -> HistoricalDataBuilder<'a, C, Between> {
         self.with_dates(Between { start, end })
     }
@@ -101,6 +147,22 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
 impl<'a, C> HistoricalDataBuilder<'a, C, EndingOnly> {
     /// Amount of data going back from the end date set by
     /// [`ending`](HistoricalDataBuilder::ending).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::{BarSize, ToDuration};
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// let request = client
+    ///     .historical_data(&contract, BarSize::Hour)
+    ///     .ending(datetime!(2026-11-13 21:00 UTC))
+    ///     .duration(5.days());
+    /// # }
+    /// ```
     pub fn duration(self, duration: Duration) -> HistoricalDataBuilder<'a, C, DurationEnding> {
         let ending = self.dates.0;
         self.with_dates(DurationEnding { duration, ending })
@@ -111,6 +173,22 @@ impl<'a, C> HistoricalDataBuilder<'a, C, DurationOnly> {
     /// Anchor the query at a specific end date instead of now, with the same
     /// continuous-future restriction as [`ending`](HistoricalDataBuilder::ending)
     /// before `duration`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::{BarSize, ToDuration};
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// let request = client
+    ///     .historical_data(&contract, BarSize::Hour)
+    ///     .duration(5.days())
+    ///     .ending(datetime!(2026-11-13 21:00 UTC));
+    /// # }
+    /// ```
     pub fn ending(self, end_date: OffsetDateTime) -> HistoricalDataBuilder<'a, C, DurationEnding> {
         let duration = self.dates.0;
         self.with_dates(DurationEnding { duration, ending: end_date })
@@ -127,12 +205,45 @@ impl<'a, C, D> HistoricalDataBuilder<'a, C, D> {
     }
 
     /// Override the data type to retrieve (defaults to [`WhatToShow::Trades`]).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::{BarSize, ToDuration, WhatToShow};
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // Midpoint bars instead of trades.
+    /// let request = client
+    ///     .historical_data(&contract, BarSize::Day)
+    ///     .duration(30.days())
+    ///     .what_to_show(WhatToShow::MidPoint);
+    /// # }
+    /// ```
     pub fn what_to_show(mut self, what_to_show: WhatToShow) -> Self {
         self.what_to_show = what_to_show;
         self
     }
 
     /// Override regular- vs extended-hours (defaults to [`TradingHours::Regular`]).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::{BarSize, ToDuration};
+    /// use ibapi::market_data::TradingHours;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // Include pre-market and after-hours bars.
+    /// let request = client
+    ///     .historical_data(&contract, BarSize::Min5)
+    ///     .duration(1.days())
+    ///     .trading_hours(TradingHours::Extended);
+    /// # }
+    /// ```
     pub fn trading_hours(mut self, trading_hours: TradingHours) -> Self {
         self.trading_hours = trading_hours;
         self

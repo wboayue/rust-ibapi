@@ -120,6 +120,28 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     ///
     /// The async `Subscription::cancel` differs: its next poll yields
     /// `Err(Error::Cancelled)` at once and skips the rest of such a frame.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// let contract = Contract::stock("AAPL").build();
+    /// let subscription = client.realtime_bars(&contract).subscribe().expect("request failed");
+    ///
+    /// for (i, bar) in subscription.iter_data().enumerate() {
+    ///     match bar {
+    ///         Ok(bar) => println!("{bar:?}"),
+    ///         // After `cancel`, any queued bars, then `Error::Cancelled`, then the end.
+    ///         Err(e) => eprintln!("ended: {e}"),
+    ///     }
+    ///     if i == 9 {
+    ///         subscription.cancel();
+    ///     }
+    /// }
+    /// ```
     pub fn cancel(&self) {
         // One atomic swap, not a load then a store: two threads cancelling the
         // same handle would otherwise both reach the bus, and on a shared
@@ -469,6 +491,29 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// `None` means either that no item is queued *right now* or that the
     /// stream ended; [`is_terminated`](Self::is_terminated) distinguishes
     /// between the two.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::subscriptions::SubscriptionItem;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// let contract = Contract::stock("AAPL").build();
+    /// let subscription = client.realtime_bars(&contract).subscribe().expect("request failed");
+    ///
+    /// loop {
+    ///     match subscription.try_next() {
+    ///         Some(Ok(SubscriptionItem::Data(bar))) => println!("{bar:?}"),
+    ///         Some(Ok(SubscriptionItem::Notice(n))) => eprintln!("notice: {n}"),
+    ///         Some(Ok(SubscriptionItem::Gap(gap))) => eprintln!("gap: {gap}"),
+    ///         Some(Err(e)) => { eprintln!("error: {e}"); break; }
+    ///         None if subscription.is_terminated() => break,
+    ///         None => std::thread::sleep(std::time::Duration::from_millis(100)), // other work
+    ///     }
+    /// }
+    /// ```
     pub fn try_next(&self) -> Option<Result<SubscriptionItem<T>, Error>> {
         if self.stream_ended.load(Ordering::Relaxed) {
             return None;
@@ -495,6 +540,30 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// Terminal errors, a TWS rejection included, come as `Some(Err(_))`. To
     /// collect a whole result within a time bound, use
     /// [`collect_to_end_within`](Self::collect_to_end_within).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::subscriptions::SubscriptionItem;
+    /// use std::time::Duration;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// let contract = Contract::stock("AAPL").build();
+    /// let subscription = client.realtime_bars(&contract).subscribe().expect("request failed");
+    ///
+    /// loop {
+    ///     match subscription.next_timeout(Duration::from_secs(10)) {
+    ///         Some(Ok(SubscriptionItem::Data(bar))) => println!("{bar:?}"),
+    ///         Some(Ok(SubscriptionItem::Notice(n))) => eprintln!("notice: {n}"),
+    ///         Some(Ok(SubscriptionItem::Gap(gap))) => eprintln!("gap: {gap}"),
+    ///         Some(Err(e)) => { eprintln!("error: {e}"); break; }
+    ///         None if subscription.is_terminated() => break,
+    ///         None => eprintln!("no bar in 10s"),
+    ///     }
+    /// }
+    /// ```
     pub fn next_timeout(&self, timeout: Duration) -> Option<Result<SubscriptionItem<T>, Error>> {
         if self.stream_ended.load(Ordering::Relaxed) {
             return None;
@@ -518,6 +587,23 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// Convenience: blocking `next` that filters out notices and yields just data.
     /// Equivalent to `iter_data().next()`. Filtered notices are logged at `warn!`.
     /// Use [`next`](Self::next) instead if you want to observe `Notice` items.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// let contract = Contract::stock("AAPL").build();
+    /// let subscription = client.realtime_bars(&contract).subscribe().expect("request failed");
+    ///
+    /// match subscription.next_data() {
+    ///     Some(Ok(bar)) => println!("first bar: {bar:?}"),
+    ///     Some(Err(e)) => eprintln!("error: {e}"),
+    ///     None => eprintln!("stream ended before a bar"),
+    /// }
+    /// ```
     pub fn next_data(&self) -> Option<Result<T, Error>> {
         self.iter_data().next()
     }
@@ -525,6 +611,27 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// Blocking iterator yielding `Result<SubscriptionItem<T>, Error>` — both
     /// `Data` and `Notice` arms surface to the caller. Use
     /// [`iter_data`](Subscription::iter_data) when you only want data.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::subscriptions::SubscriptionItem;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// let contract = Contract::stock("AAPL").build();
+    /// let subscription = client.realtime_bars(&contract).subscribe().expect("request failed");
+    ///
+    /// for item in subscription.iter() {
+    ///     match item {
+    ///         Ok(SubscriptionItem::Data(bar)) => println!("{bar:?}"),
+    ///         Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///         Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
+    ///         Err(e) => { eprintln!("error: {e}"); break; }
+    ///     }
+    /// }
+    /// ```
     pub fn iter(&self) -> SubscriptionIter<'_, T> {
         SubscriptionIter { subscription: self }
     }
@@ -534,6 +641,31 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// Returns `None` immediately when nothing is queued, and once the stream
     /// has ended; [`is_terminated`](Self::is_terminated) distinguishes between
     /// the two.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::subscriptions::SubscriptionItem;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// let contract = Contract::stock("AAPL").build();
+    /// let subscription = client.realtime_bars(&contract).subscribe().expect("request failed");
+    ///
+    /// while !subscription.is_terminated() {
+    ///     // Drain what has arrived, then do other work.
+    ///     for item in subscription.try_iter() {
+    ///         match item {
+    ///             Ok(SubscriptionItem::Data(bar)) => println!("{bar:?}"),
+    ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
+    ///             Err(e) => eprintln!("error: {e}"),
+    ///         }
+    ///     }
+    ///     std::thread::sleep(std::time::Duration::from_secs(1));
+    /// }
+    /// ```
     pub fn try_iter(&self) -> SubscriptionTryIter<'_, T> {
         SubscriptionTryIter { subscription: self }
     }
@@ -543,12 +675,53 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// [`timeout_iter_data`](Self::timeout_iter_data) for the data-only variant.
     /// Returns `None` when `timeout` passes, and once the stream has ended;
     /// [`is_terminated`](Self::is_terminated) distinguishes between the two.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::subscriptions::SubscriptionItem;
+    /// use std::time::Duration;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// let contract = Contract::stock("AAPL").build();
+    /// let subscription = client.realtime_bars(&contract).subscribe().expect("request failed");
+    ///
+    /// // Stops at the first 10-second silence.
+    /// for item in subscription.timeout_iter(Duration::from_secs(10)) {
+    ///     match item {
+    ///         Ok(SubscriptionItem::Data(bar)) => println!("{bar:?}"),
+    ///         Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///         Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
+    ///         Err(e) => { eprintln!("error: {e}"); break; }
+    ///     }
+    /// }
+    /// ```
     pub fn timeout_iter(&self, timeout: Duration) -> SubscriptionTimeoutIter<'_, T> {
         SubscriptionTimeoutIter { subscription: self, timeout }
     }
 
     /// Blocking iterator that filters notices and yields `Result<T, Error>`.
     /// Notices are logged at `warn!` level.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// let contract = Contract::stock("AAPL").build();
+    /// let subscription = client.realtime_bars(&contract).subscribe().expect("request failed");
+    ///
+    /// for bar in subscription.iter_data() {
+    ///     match bar {
+    ///         Ok(bar) => println!("{bar:?}"),
+    ///         Err(e) => { eprintln!("error: {e}"); break; }
+    ///     }
+    /// }
+    /// ```
     pub fn iter_data(&self) -> FilterData<SubscriptionIter<'_, T>> {
         self.iter().filter_data()
     }
@@ -556,6 +729,27 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// Non-blocking data iterator (notices filtered). Returns `None` immediately
     /// when nothing is queued, and once the stream has ended;
     /// [`is_terminated`](Self::is_terminated) distinguishes between the two.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// let contract = Contract::stock("AAPL").build();
+    /// let subscription = client.realtime_bars(&contract).subscribe().expect("request failed");
+    ///
+    /// while !subscription.is_terminated() {
+    ///     for bar in subscription.try_iter_data() {
+    ///         match bar {
+    ///             Ok(bar) => println!("{bar:?}"),
+    ///             Err(e) => eprintln!("error: {e}"),
+    ///         }
+    ///     }
+    ///     std::thread::sleep(std::time::Duration::from_secs(1));
+    /// }
+    /// ```
     pub fn try_iter_data(&self) -> FilterData<SubscriptionTryIter<'_, T>> {
         self.try_iter().filter_data()
     }
@@ -563,6 +757,25 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// Timeout-bounded data iterator (notices filtered). Returns `None` when
     /// `timeout` passes, and once the stream has ended;
     /// [`is_terminated`](Self::is_terminated) distinguishes between the two.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    /// use std::time::Duration;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// let contract = Contract::stock("AAPL").build();
+    /// let subscription = client.realtime_bars(&contract).subscribe().expect("request failed");
+    ///
+    /// for bar in subscription.timeout_iter_data(Duration::from_secs(10)) {
+    ///     match bar {
+    ///         Ok(bar) => println!("{bar:?}"),
+    ///         Err(e) => { eprintln!("error: {e}"); break; }
+    ///     }
+    /// }
+    /// ```
     pub fn timeout_iter_data(&self, timeout: Duration) -> FilterData<SubscriptionTimeoutIter<'_, T>> {
         self.timeout_iter(timeout).filter_data()
     }

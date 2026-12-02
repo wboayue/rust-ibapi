@@ -33,6 +33,19 @@ impl<'a, C> MarketDepthBuilder<'a, C> {
     }
 
     /// Override single-exchange vs aggregated depth (defaults to `SmartDepth::No`).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::SmartDepth;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // Depth aggregated across exchanges; `.subscribe()` starts the stream.
+    /// let request = client.market_depth(&contract, 5).smart_depth(SmartDepth::Yes);
+    /// # }
+    /// ```
     pub fn smart_depth(mut self, smart_depth: SmartDepth) -> Self {
         self.smart_depth = smart_depth;
         self

@@ -57,6 +57,19 @@ impl<'a, C> HistoricalNewsBuilder<'a, C> {
     /// To read the next page, pass the oldest headline's `time`. The bound is exclusive, so that
     /// headline is not repeated, but others with the same timestamp are skipped too: TWS
     /// timestamps are often whole minutes.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// // AAPL headlines published before November; `.page()` or `.subscribe()` sends the request.
+    /// let request = client
+    ///     .historical_news(265598, &["DJ-N", "BRFG"])
+    ///     .before(datetime!(2026-11-01 0:00 UTC));
+    /// # }
+    /// ```
     pub fn before(mut self, time: OffsetDateTime) -> Self {
         self.bound = Some(NewsBound::Before(time));
         self
@@ -66,6 +79,19 @@ impl<'a, C> HistoricalNewsBuilder<'a, C> {
     ///
     /// When more than [`limit`](Self::limit) match, TWS returns the newest of them and sets
     /// [`HistoricalNewsPage::has_more`].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// // AAPL headlines published since November 1.
+    /// let request = client
+    ///     .historical_news(265598, &["DJ-N", "BRFG"])
+    ///     .since(datetime!(2026-11-01 0:00 UTC));
+    /// # }
+    /// ```
     pub fn since(mut self, time: OffsetDateTime) -> Self {
         self.bound = Some(NewsBound::Since(time));
         self
@@ -73,6 +99,15 @@ impl<'a, C> HistoricalNewsBuilder<'a, C> {
 
     /// The most headlines to return, 1 – 300 (default 300). TWS returns at most 300 for a
     /// larger value, without a notice, and rejects 0 with error 321 (live: 2026-11-05).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(client: &ibapi::Client) {
+    /// // The 20 newest AAPL headlines.
+    /// let request = client.historical_news(265598, &["DJ-N", "BRFG"]).limit(20);
+    /// # }
+    /// ```
     pub fn limit(mut self, limit: u16) -> Self {
         self.limit = limit;
         self

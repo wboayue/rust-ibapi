@@ -233,12 +233,12 @@ impl Client {
     /// #[tokio::main]
     /// async fn main() {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
-    ///     let contract = Contract::option("AAPL", ExpirationDate::new(2025, 12, 19).expect("valid date"), 150.0, OptionRight::Call);
+    ///     let contract = Contract::call("AAPL").strike(150.0).expires_on(2026, 12, 18).build().expect("valid option");
     ///     let calculation = client
     ///         .calculate_option_price(&contract, 0.2, 235.0)
     ///         .await
     ///         .expect("request failed");
-    ///     println!("calculation: {calculation:?}");
+    ///     println!("price: {:?}, delta: {:?}", calculation.option_price, calculation.delta);
     /// }
     /// ```
     pub async fn calculate_option_price(&self, contract: &Contract, volatility: f64, underlying_price: f64) -> Result<OptionComputation, Error> {
@@ -266,12 +266,12 @@ impl Client {
     /// #[tokio::main]
     /// async fn main() {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
-    ///     let contract = Contract::option("AAPL", ExpirationDate::new(2023, 5, 19).expect("valid date"), 150.0, OptionRight::Call);
+    ///     let contract = Contract::call("AAPL").strike(150.0).expires_on(2026, 12, 18).build().expect("valid option");
     ///     let calculation = client
     ///         .calculate_implied_volatility(&contract, 25.0, 235.0)
     ///         .await
     ///         .expect("request failed");
-    ///     println!("calculation: {calculation:?}");
+    ///     println!("implied volatility: {:?}", calculation.implied_volatility);
     /// }
     /// ```
     pub async fn calculate_implied_volatility(

@@ -209,6 +209,15 @@ impl GenericTick {
     pub const ODD_LOT: Self = Self(787);
 
     /// The id as a number, as it is sent to TWS.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::realtime::GenericTick;
+    ///
+    /// assert_eq!(GenericTick::RT_VOLUME.id(), 233);
+    /// assert_eq!(GenericTick::from(236).id(), 236);
+    /// ```
     pub const fn id(self) -> u16 {
         self.0
     }
