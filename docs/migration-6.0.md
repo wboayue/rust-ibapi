@@ -2722,13 +2722,19 @@ return `Error::Validation(ValidationError::InvalidField { field: "Order::oca_typ
 order with a non-empty `oca_group` and a type whose wire code is 0 (`None` or `Unknown(0)`), with
 nothing sent. `submit_oca_orders` already rejected it (§53). An order with no group passes
 whatever its type, so an order taken from `open_orders` and sent back as a modify is unaffected.
+`build_order()`, `OrderBuilder::oca_group(.., OcaType::None)` and
+`order_builder::one_cancels_all(.., OcaType::None)` still succeed; the error comes when the order
+is sent.
 
 ```rust,ignore
 use ibapi::orders::OcaType;
 
 // 5.x: sent; TWS echoes the group as ReduceWithoutBlock
+// 6.0: Err(Error::Validation(InvalidField { field: "Order::oca_type", .. })) from place_order
 let order = client.order(&contract).buy(100).limit(50.0).oca_group("MyOCA", OcaType::None).build_order()?;
+client.place_order(order_id, &contract, &order)?;
 
 // 6.0: name the type you want
 let order = client.order(&contract).buy(100).limit(50.0).oca_group("MyOCA", OcaType::ReduceWithoutBlock).build_order()?;
+client.place_order(order_id, &contract, &order)?;
 ```

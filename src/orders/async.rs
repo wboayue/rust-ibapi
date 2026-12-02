@@ -235,8 +235,8 @@ impl Client {
     /// - [`Error::Validation`] for an id repeated within the batch, preset attached-order ids
     ///   included (TWS would silently apply the later order as a modify of the earlier one), order id 0 (TWS rejects it with 10149), `-1` (its replies can't route back), or
     ///   an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject, or an
-    ///   [`oca_group`](crate::orders::Order::oca_group) with
-    ///   [`OcaType::None`].
+    ///   [`oca_group`](crate::orders::Order::oca_group) with [`OcaType::None`] (TWS echoes a group
+    ///   sent with no type as `ReduceWithoutBlock`).
     /// - [`Error::OrderIdInRequestRange`] if an id, or a `parent_id` or preset attached-order id
     ///   on an order, is at or above 1,500,000,000 (reserved for request ids).
     /// - [`Error::ServerVersion`] if an order sets a field the connected server doesn't support.
