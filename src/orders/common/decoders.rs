@@ -314,6 +314,7 @@ pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     {
         order.conditions_include_overnight = proto.conditions_include_overnight.unwrap_or_default();
     }
+    order.conditions_include_early = proto.conditions_include_early.unwrap_or_default();
 
     // models
     order.model_code = s(&proto.model_code);
@@ -360,6 +361,7 @@ pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     {
         order.include_overnight = proto.include_overnight.unwrap_or_default();
     }
+    order.include_early = proto.include_early.unwrap_or_default();
     order.manual_order_indicator = proto.manual_order_indicator;
     order.submitter = s(&proto.submitter);
 

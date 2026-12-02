@@ -156,6 +156,8 @@ const WHAT_IF_TYPE: ProtocolFeature = ProtocolFeature::new("what-if type", serve
 const ATTACHED_ORDERS: ProtocolFeature = ProtocolFeature::new("attached orders", server_versions::ATTACHED_ORDERS);
 const CONDITIONS_INCLUDE_OVERNIGHT: ProtocolFeature =
     ProtocolFeature::new("conditions include overnight", server_versions::CONDITIONS_INCLUDE_OVERNIGHT);
+const INCLUDE_EARLY: ProtocolFeature = ProtocolFeature::new("include early", server_versions::EARLY_SESSION);
+const CONDITIONS_INCLUDE_EARLY: ProtocolFeature = ProtocolFeature::new("conditions include early", server_versions::EARLY_SESSION);
 
 /// Rejects `order` when it uses a field `server_version` does not support.
 fn verify_order(server_version: i32, order: &Order) -> Result<(), Error> {
@@ -199,6 +201,14 @@ fn verify_order(server_version: i32, order: &Order) -> Result<(), Error> {
 
     if order.conditions_include_overnight {
         check_version(server_version, CONDITIONS_INCLUDE_OVERNIGHT)?;
+    }
+
+    if order.include_early {
+        check_version(server_version, INCLUDE_EARLY)?;
+    }
+
+    if order.conditions_include_early {
+        check_version(server_version, CONDITIONS_INCLUDE_EARLY)?;
     }
 
     Ok(())

@@ -218,6 +218,20 @@ fn encode_order_conditions_include_overnight() {
 }
 
 #[test]
+fn encode_order_include_early() {
+    let order = Order {
+        include_early: true,
+        conditions_include_early: true,
+        ..Default::default()
+    };
+
+    let proto = encode_order(&order);
+
+    assert_eq!(proto.include_early, Some(true));
+    assert_eq!(proto.conditions_include_early, Some(true));
+}
+
+#[test]
 #[allow(deprecated)] // upstream deprecated the overnight proto fields
 fn encode_order_default_fields_omitted() {
     let order = Order::default();
@@ -234,6 +248,8 @@ fn encode_order_default_fields_omitted() {
     // `verify_order` gates these on the field: absent when unset, as C# checks presence.
     assert!(proto.route_marketable_to_bbo.is_none());
     assert!(proto.conditions_include_overnight.is_none());
+    assert!(proto.include_early.is_none());
+    assert!(proto.conditions_include_early.is_none());
     assert!(proto.post_only.is_none());
     assert!(proto.allow_pre_open.is_none());
     assert!(proto.ignore_open_auction.is_none());

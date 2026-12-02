@@ -94,6 +94,18 @@ pub(crate) const ORDER_PARAM_GATES: &[ParamGate] = &[
         feature: "conditions include overnight",
         set: |order| order.conditions_include_overnight = true,
     },
+    ParamGate {
+        name: "include_early",
+        version: server_versions::EARLY_SESSION,
+        feature: "include early",
+        set: |order| order.include_early = true,
+    },
+    ParamGate {
+        name: "conditions_include_early",
+        version: server_versions::EARLY_SESSION,
+        feature: "conditions include early",
+        set: |order| order.conditions_include_early = true,
+    },
 ];
 
 const EXERCISE_PERM_ID: i64 = 1995911677;

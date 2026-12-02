@@ -521,6 +521,13 @@ order.include_overnight = true;
 order.conditions_include_overnight = true;
 ```
 
+IBKR now deprecates those two in favor of the EARLY session flags. To trade the EARLY pre-session as well as extended hours, route the order to `SMART` and set `include_early`. Add `conditions_include_early` to evaluate its conditions there too. Both require server version 228:
+
+```rust
+order.include_early = true;
+order.conditions_include_early = true;
+```
+
 #### Cancel vs Activate on Condition
 
 By default, orders activate when conditions are met. Set `conditions_cancel_order = true` to reverse this so the condition cancels an unfilled order:

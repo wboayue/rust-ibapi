@@ -815,6 +815,27 @@ fn decode_order_conditions_include_overnight_absent_is_false() {
     assert!(!order.conditions_include_overnight);
 }
 
+// === decode_order include_early ===
+
+#[test]
+fn decode_order_maps_include_early() {
+    let proto_order = proto::Order {
+        include_early: Some(true),
+        conditions_include_early: Some(true),
+        ..proto_order()
+    };
+    let order = decode_order(&proto_order).unwrap();
+    assert!(order.include_early);
+    assert!(order.conditions_include_early);
+}
+
+#[test]
+fn decode_order_include_early_absent_is_false() {
+    let order = decode_order(&proto_order()).unwrap();
+    assert!(!order.include_early);
+    assert!(!order.conditions_include_early);
+}
+
 // === decode_order order_type ===
 
 #[test]

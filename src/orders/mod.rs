@@ -560,7 +560,13 @@ pub struct Order {
     /// Takes effect with [`include_overnight`](Self::include_overnight). Requires server version 226.
     /// A paper account drew 10371 for it on a US stock, with or without `include_overnight`
     /// (live: 2026-12-01, server 226; `docs/wire-facts/orders.md`).
+    /// IBKR deprecates it upstream in favor of
+    /// [`conditions_include_early`](Self::conditions_include_early).
     pub conditions_include_overnight: bool,
+    /// Indicates whether or not conditions will also be valid during the EARLY trading session.
+    /// Takes effect with [`include_early`](Self::include_early). Requires server version 228;
+    /// older servers reject the order with [`Error::ServerVersion`](crate::Error::ServerVersion).
+    pub conditions_include_early: bool,
     /// Define the Soft Dollar Tier used for the order. Only provided for registered professional advisors and hedge and mutual funds.
     pub soft_dollar_tier: SoftDollarTier,
     /// Set to true to create tickets from API orders when TWS is used as an OMS.
@@ -582,8 +588,13 @@ pub struct Order {
     pub professional_customer: bool,
     /// Accrued interest for bond orders.
     pub bond_accrued_interest: String,
-    /// Include overnight trading.
+    /// Include overnight trading. IBKR deprecates it upstream in favor of
+    /// [`include_early`](Self::include_early).
     pub include_overnight: bool,
+    /// Lets the order fill during extended trading hours and the EARLY pre-session. IBKR routes
+    /// it there only for orders sent to `SMART`. Requires server version 228; older servers
+    /// reject the order with [`Error::ServerVersion`](crate::Error::ServerVersion).
+    pub include_early: bool,
     /// Manual order indicator.
     pub manual_order_indicator: Option<i32>,
     /// Identifies the submitter of the order.
@@ -720,6 +731,7 @@ impl Default for Order {
             conditions_ignore_rth: false,
             conditions_cancel_order: false,
             conditions_include_overnight: false,
+            conditions_include_early: false,
             soft_dollar_tier: SoftDollarTier::default(),
             is_oms_container: false,
             discretionary_up_to_limit_price: false,
@@ -730,6 +742,7 @@ impl Default for Order {
             professional_customer: false,
             bond_accrued_interest: String::new(),
             include_overnight: false,
+            include_early: false,
             manual_order_indicator: None,
             submitter: String::new(),
         }

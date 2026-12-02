@@ -269,8 +269,8 @@ pub(crate) fn encode_order(order: &Order) -> proto::Order {
         bond_accrued_interest: some_str(&order.bond_accrued_interest),
         #[allow(deprecated)] // upstream: use include_early
         include_overnight: some_bool(order.include_overnight),
-        include_early: None,
-        conditions_include_early: None,
+        include_early: some_bool(order.include_early),
+        conditions_include_early: some_bool(order.conditions_include_early),
         manual_order_indicator: order.manual_order_indicator,
         submitter: some_str(&order.submitter),
         auto_cancel_parent: some_bool(order.auto_cancel_parent),
