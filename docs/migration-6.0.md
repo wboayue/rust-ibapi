@@ -2319,7 +2319,8 @@ subscription on the ID now stays live and receives each of the order's frames on
   every earlier one yields it as `SubscriptionItem::Notice` and keeps going, also after the newer
   subscription is dropped (`let _ = client.cancel_order(id)?;`). Code that read the refusal from
   the `place_order` subscription as an `Err` reads it as a notice there, or from the modify's or
-  cancel's own subscription.
+  cancel's own subscription. A modify followed by a cancel sees its refusal only as a notice: the
+  cancel's subscription is the newest and takes it as one.
 - **Commission reports** reach every subscription that received the matching execution, an
   open `executions()` request included; before, only the subscription that received it last.
 - **A modify sent with `submit_order`** opens no subscription. If the `place_order` subscription

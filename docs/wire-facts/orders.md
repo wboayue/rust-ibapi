@@ -1579,7 +1579,7 @@ price and set quantity 50.*
   No echo or status came between. The cancel was not affected: the order cancelled with quantity
   100.
   On the build tested, the 388 ended the `cancel_order` subscription before `Cancelled`, as did the
-  201 in the 12 runs below. Since #1422 that subscription takes such an error as a notice and
+  201 in the 12 runs below. Since #1438 that subscription takes such an error as a notice and
   reads on to the 202: paper IB Gateway 226, 2026-12-02 00:27 ET, AAPL BUY 1 LMT 1.00
   (`PreSubmitted`) modified to 1.001 with the cancel 1 ms later, 3 runs on each client. The
   cancel subscription yielded 201 "Invalid Price" 150 to 210 ms after the modify, then

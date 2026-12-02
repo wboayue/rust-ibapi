@@ -5680,7 +5680,7 @@ fn cancel_order_subscription_ends_at_the_outcome() -> Result<(), Error> {
         }
         for i in 0..case.yielded {
             match sub.next_timeout(TICK) {
-                Some(Ok(item)) if i + 1 < case.yielded || is_frame(&item, &case.last) => {}
+                Some(Ok(item)) if is_frame(&item, &case.frames[i]) => {}
                 other => panic!("{label}: item {i}: got {other:?}"),
             }
         }
