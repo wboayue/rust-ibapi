@@ -861,6 +861,9 @@ pub fn relative_market_combo(action: Action, quantity: f64) -> Order {
 /// of taking on a single position.
 /// Products: BOND, CASH, FUT, FOP, STK, OPT, WAR
 ///
+/// Pass an explicit `oca_type`: [`OcaType::None`] is left off the wire, and TWS echoes the
+/// orders as `ReduceWithoutBlock`.
+///
 /// # Examples
 ///
 /// ```

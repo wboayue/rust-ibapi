@@ -1558,8 +1558,8 @@ order:
 In 5.x the method only numbered the orders. One built without `.oca_group(..)` went out as an
 independent order, with no error. Now a group already on an order is overwritten, and an empty
 group or `OcaType::None` is `Error::Validation`, returned before any order id is allocated.
-`OcaType::None` is left off the wire, and TWS treats an order sent with no type as
-`ReduceWithoutBlock`, so pass the type you want.
+`OcaType::None` is left off the wire, and TWS echoes an order sent with no type as
+`ReduceWithoutBlock` (`ocaType` 3), so pass the type you want.
 
 ```rust,ignore
 // 5.x

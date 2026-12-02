@@ -2397,7 +2397,7 @@ market, EUR.USD market orders.*
   226; two AAPL BUY 1 LMT at $1 per group, `PreSubmitted`). So `submit_oca_orders` rejects
   `OcaType::None` (#1361).
 - Cancelling one member cancelled the other for `ocaType` 2 and 3 as for 1, and for a group sent
-  with no type: the other member went `PendingCancel`, then `Cancelled` with 202; a cancel of it
+  with no type (same 2026-12-02 run): the other member went `PendingCancel`, then `Cancelled` with 202; a cancel of it
   then drew 10148 "state: Cancelled". The echoed type doesn't change on a cancel.
 - **Not probed:** a fill under `ocaType` 2 or 3, or with no type (whether TWS cancels or reduces
   the others). The only fill seen so far is the `ocaType` 1 case above.

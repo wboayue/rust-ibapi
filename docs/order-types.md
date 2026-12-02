@@ -964,8 +964,8 @@ let order_ids = client.submit_oca_orders("MyOCA", OcaType::CancelWithBlock, vec!
 ])?;
 ```
 
-All orders are checked before any is sent: if one fails (an empty group, an id in the request
-range), none goes out.
+All orders are checked before any is sent: if one fails (an empty group, `OcaType::None`, an id in
+the request range), none goes out.
 
 **When to use:** When you want multiple entry strategies but only one execution.
 
