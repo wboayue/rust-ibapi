@@ -11,4 +11,5 @@ fn id_newtypes_convert_both_ways() {
     integer_id::<ContractId>();
     string_id::<AccountId>();
     string_id::<ModelCode>();
+    string_id::<AccountGroup>();
 }

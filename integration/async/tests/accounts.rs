@@ -1,5 +1,5 @@
 use futures::StreamExt;
-use ibapi::accounts::types::{AccountGroup, AccountId};
+use ibapi::accounts::AccountId;
 use ibapi::accounts::LedgerOnly;
 use ibapi::contracts::Contract;
 use ibapi::orders::{Action, Order, OrderStatusKind, OrderType, PlaceOrder};
@@ -93,7 +93,7 @@ async fn account_summary_all_tags() {
     let (client, _account, _client_id) = connect_and_get_account().await;
 
     let mut subscription = client
-        .account_summary(&AccountGroup::from("All"), &["NetLiquidation", "TotalCashValue"])
+        .account_summary("All", &["NetLiquidation", "TotalCashValue"])
         .await
         .expect("account_summary failed");
 
@@ -107,10 +107,7 @@ async fn account_summary_all_tags() {
 async fn account_summary_specific_tag() {
     let (client, _account, _client_id) = connect_and_get_account().await;
 
-    let mut subscription = client
-        .account_summary(&AccountGroup::from("All"), &["NetLiquidation"])
-        .await
-        .expect("account_summary failed");
+    let mut subscription = client.account_summary("All", &["NetLiquidation"]).await.expect("account_summary failed");
 
     let item = tokio::time::timeout(tokio::time::Duration::from_secs(10), subscription.next()).await;
     assert!(item.is_ok(), "account_summary timed out");

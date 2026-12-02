@@ -18,7 +18,7 @@ use crate::errors::Error;
 use crate::messages::ResponseMessage;
 
 #[cfg(any(feature = "sync", feature = "async"))]
-use crate::accounts::types::AccountId;
+use crate::accounts::AccountId;
 #[cfg(any(feature = "sync", feature = "async"))]
 use crate::messages::OutgoingMessages;
 
@@ -223,8 +223,8 @@ impl SharedCounts {
     pub(crate) fn check_account_updates(&self, account: Option<&AccountId>) -> Result<(), Error> {
         match (&self.account_updates, account) {
             (Some(active), Some(account)) if active != account => Err(Error::AccountUpdatesInUse {
-                active: active.clone(),
-                requested: account.clone(),
+                active: active.to_string(),
+                requested: account.to_string(),
             }),
             _ => Ok(()),
         }

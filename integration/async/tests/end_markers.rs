@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use futures::stream::{select_all, Stream};
 use futures::StreamExt;
-use ibapi::accounts::types::{AccountGroup, AccountId};
+use ibapi::accounts::AccountId;
 use ibapi::accounts::{AccountSummaryResult, AccountSummaryTags, AccountUpdate, AccountUpdateMulti, LedgerOnly, PositionUpdate, PositionUpdateMulti};
 use ibapi::contracts::Contract;
 use ibapi::orders::{Action, Order, OrderStatusKind, OrderType, PlaceOrder};
@@ -171,9 +171,8 @@ async fn end_markers_after_initial_dump() {
     let account = AccountId::from(accounts[0].as_str());
     eprintln!("account {account}, observing {}s, fill={fill}", observe.as_secs());
 
-    let group = AccountGroup("All".to_string());
     let summary = client
-        .account_summary(&group, AccountSummaryTags::ALL)
+        .account_summary("All", AccountSummaryTags::ALL)
         .await
         .expect("account_summary failed");
     let updates = client.account_updates(&account).await.expect("account_updates failed");
@@ -258,8 +257,6 @@ async fn end_markers_after_initial_dump() {
 #[serial(account)]
 #[ignore = "diagnostic: see module docs"]
 async fn account_summary_end_markers_by_tag_set() {
-    let group = AccountGroup("All".to_string());
-
     let regular: Vec<&str> = AccountSummaryTags::ALL
         .iter()
         .copied()
@@ -276,7 +273,7 @@ async fn account_summary_end_markers_by_tag_set() {
         // connection, so a third request on one client got 322.
         let client_id = ClientId::get();
         let client = connect(&client_id).await;
-        let mut sub = client.account_summary(&group, tags).await.expect("account_summary failed");
+        let mut sub = client.account_summary("All", tags).await.expect("account_summary failed");
         // One line per run of rows from the same account, and one per end marker.
         let mut runs: Vec<String> = Vec::new();
         let mut current: Option<(String, usize)> = None;

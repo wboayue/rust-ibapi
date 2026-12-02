@@ -1,6 +1,6 @@
 use super::*;
 use crate::accounts::common::test_tables::{OptionalFilters, OptionalModelCode};
-use crate::accounts::types::ModelCode;
+use crate::accounts::ModelCode;
 use crate::common::test_utils::helpers::*;
 use crate::messages::IncomingMessages;
 use crate::stubs::MessageBusStub;
@@ -109,10 +109,9 @@ async fn account_summary_works() {
     ]));
     let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
 
-    let group = AccountGroup("All".to_string());
     let tags = &[AccountSummaryTags::ACCOUNT_TYPE];
 
-    let mut subscription = client.account_summary(&group, tags).await.expect("request account_summary failed");
+    let mut subscription = client.account_summary("All", tags).await.expect("request account_summary failed");
 
     let first_update = subscription.next().await;
     match first_update {
@@ -448,8 +447,6 @@ async fn account_summary_multiple_tags() {
     let test_cases = account_summary_tag_test_cases();
 
     for test_case in test_cases {
-        let group = AccountGroup(test_case.group.clone());
-
         if test_case.expect_responses {
             let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
                 proto_response(IncomingMessages::AccountSummary, account_summary().encode_proto()),
@@ -458,7 +455,7 @@ async fn account_summary_multiple_tags() {
             let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
 
             let mut subscription = client
-                .account_summary(&group, &test_case.tags)
+                .account_summary(test_case.group.clone(), &test_case.tags)
                 .await
                 .unwrap_or_else(|_| panic!("account_summary failed for {}", test_case.description));
 
@@ -496,6 +493,7 @@ async fn account_summary_multiple_tags() {
             }
         } else {
             let (client, _) = create_test_client();
+            let group = AccountGroup(test_case.group.clone());
 
             let result = client.account_summary(&group, &test_case.tags).await;
             assert!(result.is_ok(), "account_summary should succeed for {}", test_case.description);

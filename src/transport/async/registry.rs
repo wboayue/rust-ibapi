@@ -15,7 +15,7 @@ use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use log::trace;
 use tokio::sync::{broadcast, Mutex};
 
-use crate::accounts::types::AccountId;
+use crate::accounts::AccountId;
 use crate::messages::{shared_channel_configuration, IncomingMessages, OutgoingMessages, ResponseMessage};
 use crate::transport::account_snapshot::AccountSnapshot;
 use crate::transport::common::{lock, read_lock, write_lock, LeaseRef};

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use crossbeam::channel::{self, Receiver, Sender};
 use log::{debug, error, info, trace, warn};
 
-use crate::accounts::types::AccountId;
+use crate::accounts::AccountId;
 use crate::client::handshake_state::HandshakeState;
 use crate::client::ids::{OrderId, RequestId, WireId};
 use crate::connection::common::STARTUP_STALL;

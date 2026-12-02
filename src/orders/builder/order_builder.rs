@@ -1,7 +1,7 @@
 use super::algo_builders::AlgoParams;
 use super::types::*;
 use super::validation;
-use crate::accounts::types::AccountId;
+use crate::accounts::AccountId;
 use crate::builder::Missing;
 use crate::contracts::Contract;
 use crate::contracts::ContractId;

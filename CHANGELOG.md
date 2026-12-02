@@ -140,6 +140,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Client::request_fa` is `fa_config` and `Client::subscribe_to_group_events` is `display_group_events` (async and blocking), with no deprecated alias. These were the only `request_*` / `subscribe_*` methods on `Client`; the getters around them are named for what they return (`display_groups`, `family_codes`, …). The `request_fa` examples are `fa_config` / `async_fa_config`. See `docs/migration-6.0.md` §93 (#1448).
 - `PositionUpdate::PositionEnd` and `PositionUpdateMulti::PositionEnd` are `End`, and `FamilyCode::account_id` is `account`, matching the sibling account types; `FamilyCode`'s serialized key is now `account`. See `docs/migration-6.0.md` §94 (#1448).
 - `WshEventDataBuilder::limit` and `WshEventFilterBuilder::limit` take `u16` instead of `i32`; a negative limit was sent to TWS unchecked. See `docs/migration-6.0.md` §95 (#1448).
+- `AccountId`, `ModelCode` and `AccountGroup` are re-exported at `ibapi::accounts`, and `accounts::types` is crate-private; `use ibapi::accounts::types::X` becomes `use ibapi::accounts::X`. The prelude is unchanged. See `docs/migration-6.0.md` §96 (#1449).
+- `Client::account_summary` and `account_summary_snapshots` (async and blocking) take `group: impl Into<AccountGroup>` instead of `&AccountGroup`, so `client.account_summary("All", tags)` compiles; `&AccountGroup` and `&String` still do. See `docs/migration-6.0.md` §96 (#1449).
+- `Error::AccountUpdatesInUse { active, requested }` holds `String`s instead of `AccountId`s. See `docs/migration-6.0.md` §97 (#1449).
 
 ### Removed
 

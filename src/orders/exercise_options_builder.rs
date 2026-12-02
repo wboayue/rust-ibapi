@@ -11,7 +11,7 @@ use time::OffsetDateTime;
 
 use super::common::encoders;
 use super::{ExerciseAction, PlaceOrder};
-use crate::accounts::types::AccountId;
+use crate::accounts::AccountId;
 use crate::builder::{Missing, ValidationError};
 use crate::contracts::Contract;
 use crate::orders::OrderId;

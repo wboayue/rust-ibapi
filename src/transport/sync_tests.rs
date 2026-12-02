@@ -1240,8 +1240,8 @@ fn stale_shared_handle_neither_cancels_nor_decrements() -> Result<(), Error> {
 
 type AccountUpdatesSubscription = crate::subscriptions::sync::Subscription<crate::accounts::AccountUpdate>;
 
-fn account(name: &str) -> crate::accounts::types::AccountId {
-    crate::accounts::types::AccountId(name.to_string())
+fn account(name: &str) -> crate::accounts::AccountId {
+    crate::accounts::AccountId(name.to_string())
 }
 
 // The request bytes name the account so each account's writes can be counted.
@@ -1261,7 +1261,7 @@ fn account_updates_cancel() -> Vec<u8> {
         .expect("type has a cancel")
 }
 
-fn account_updates_slot(bus: &TcpMessageBus<MemoryStream>) -> Option<crate::accounts::types::AccountId> {
+fn account_updates_slot(bus: &TcpMessageBus<MemoryStream>) -> Option<crate::accounts::AccountId> {
     bus.shared_channels.counts.lock().unwrap().account_updates().cloned()
 }
 
@@ -1398,7 +1398,7 @@ fn account_updates_other_account_refused() -> Result<(), Error> {
 
     let refused = account_updates_subscription(&bus, "DU2").map(|_| ());
     assert!(
-        matches!(&refused, Err(Error::AccountUpdatesInUse { active, requested }) if *active == account("DU1") && *requested == account("DU2")),
+        matches!(&refused, Err(Error::AccountUpdatesInUse { active, requested }) if active == "DU1" && requested == "DU2"),
         "got: {refused:?}"
     );
     assert_eq!(
