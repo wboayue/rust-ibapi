@@ -14,6 +14,12 @@
 //! - The code constants and ranges below are the codes the classification
 //!   reads.
 //!
+//! This module is a facade: it re-exports types implemented in
+//! `messages::notice` (`src/messages/notice.rs`: [`Notice`], classification,
+//! codes) and `subscriptions::notice_stream`
+//! (`src/subscriptions/notice_stream.rs`: [`NoticeStream`], [`NoticeEvent`],
+//! [`DroppedFrame`]). Edit them there.
+//!
 //! `NoticeStream` is the async stream when the `async` feature is on (the
 //! default), the blocking one otherwise. The blocking stream is also at
 //! `client::blocking::NoticeStream`.

@@ -28,9 +28,19 @@ pub struct Notice {
     /// When TWS raised the notice. `None` when the frame carries no time.
     pub error_time: Option<OffsetDateTime>,
     /// Advanced order-reject JSON payload, present on hard order-rejection
-    /// notices. `None` when TWS sends it absent or empty.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// notices. `None` when TWS sends it absent or empty; serde loads a stored
+    /// `""` as `None` too.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_empty")]
     pub advanced_order_reject_json: Option<String>,
+}
+
+/// `null`, a missing key and `""` all load as `None`, so stored JSON keeps the
+/// decode path's "absent or empty is `None`" invariant.
+fn deserialize_non_empty<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.filter(|value| !value.is_empty()))
 }
 
 /// Error code indicating an order was cancelled (confirmation, not an error).

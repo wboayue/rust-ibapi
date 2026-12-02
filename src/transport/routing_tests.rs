@@ -132,7 +132,7 @@ fn determine_routing_error_protobuf() {
 }
 
 #[test]
-fn determine_routing_error_protobuf_empty_reject_json_is_none() {
+fn empty_reject_json_is_none_in_routing_and_notice_from_response() {
     // TWS may send the field present but empty; it decodes the same as absent.
     let mut envelope = error_envelope(Some(42), Some(201), "Order rejected");
     envelope.advanced_order_reject_json = Some(String::new());

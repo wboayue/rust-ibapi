@@ -809,3 +809,41 @@ fn order_code_sets_match_their_category() {
         assert_eq!(classify(code, ""), NoticeCategory::OrderChangeRejection, "{code}");
     }
 }
+
+#[test]
+fn advanced_order_reject_json_serde() {
+    let base = Notice::synthesized(201, "Order rejected".into());
+    // (case, field value, serialized JSON); loading the JSON gives the notice back
+    let rows: [(&str, Option<&str>, &str); 2] = [
+        ("none omits the key", None, r#"{"code":201,"message":"Order rejected","error_time":null}"#),
+        (
+            "some is a string",
+            Some(r#"{"reason":"x"}"#),
+            r#"{"code":201,"message":"Order rejected","error_time":null,"advanced_order_reject_json":"{\"reason\":\"x\"}"}"#,
+        ),
+    ];
+    for (case, value, json) in rows {
+        let notice = Notice {
+            advanced_order_reject_json: value.map(String::from),
+            ..base.clone()
+        };
+        assert_eq!(serde_json::to_string(&notice).unwrap(), json, "{case}");
+        assert_eq!(serde_json::from_str::<Notice>(json).unwrap(), notice, "{case}");
+    }
+
+    let loads: [(&str, &str); 3] = [
+        ("missing key", r#"{"code":201,"message":"m","error_time":null}"#),
+        (
+            "null",
+            r#"{"code":201,"message":"m","error_time":null,"advanced_order_reject_json":null}"#,
+        ),
+        (
+            "empty string",
+            r#"{"code":201,"message":"m","error_time":null,"advanced_order_reject_json":""}"#,
+        ),
+    ];
+    for (case, json) in loads {
+        let notice: Notice = serde_json::from_str(json).unwrap();
+        assert_eq!(notice.advanced_order_reject_json, None, "{case}");
+    }
+}

@@ -733,8 +733,9 @@ if let Some(json) = &notice.advanced_order_reject_json {
 let notice = Notice { advanced_order_reject_json: None, /* .. */ };
 ```
 
-The serialized JSON is the same: the key is left out when there is no payload, as before. In
-the `utoipa` schema the field is nullable.
+The serialized JSON is the same: the key is left out when there is no payload, as before.
+Loading JSON, a missing key, `null` and `""` all give `None`. In the `utoipa` schema the field
+is nullable.
 
 ## Client, connection and subscriptions
 
