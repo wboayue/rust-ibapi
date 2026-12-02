@@ -28,7 +28,7 @@
 //!   build the [`Order`](crate::orders::Order) here and submit via the lower-level
 //!   `place_order` / `submit_order` methods on [`Client`](crate::Client). For BYO-id
 //!   with the fluent builder,
-//!   [`OrderBuilder::build_order`](crate::orders::OrderBuilder::build_order)
+//!   [`OrderBuilder::build`](crate::orders::OrderBuilder::build)
 //!   returns the bare [`Order`](crate::orders::Order) without submitting.
 //! - **Offline construction**: tests, fixtures, or examples that illustrate order shapes
 //!   without a live connection.
@@ -48,8 +48,9 @@
 //! `limit_order_with_manual_order_time`).
 
 use crate::builder::ValidationError;
+use crate::orders::builder::types::Price;
 use crate::orders::builder::validation::validate_bracket_prices;
-use crate::orders::builder::{BracketPrices, Price, TrailBy};
+use crate::orders::builder::{BracketPrices, TrailBy};
 use crate::orders::{Action, AdjustableTrailingUnit, OcaType, Order, OrderComboLeg, OrderId, OrderType, TagValue, TimeInForce, VolatilityType};
 
 /// An auction order is entered into the electronic trading system during the pre-market opening period for execution at the

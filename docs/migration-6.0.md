@@ -421,7 +421,7 @@ It gains two variants: `InvalidField { field, value, reason }` and `InvalidDate 
 
 These now return `Error::Validation` where they returned `Error::InvalidArgument` with the message text:
 
-- `OrderBuilder::submit`, `analyze` and `build_order`, the bracket and attached-order submits and `ExerciseOptionsBuilder::submit`, with the `ValidationError` that `OrderBuilder::build` already returned: `InvalidQuantity`, `InvalidPrice`, `InvalidCombination`, `InvalidStopPrice`, `InvalidLimitPrice`, `InvalidBracketOrder` or `InvalidPercentage`.
+- `OrderBuilder::submit` and `analyze`, the bracket and attached-order submits and `ExerciseOptionsBuilder::submit`, with the `ValidationError` that `OrderBuilder::build` already returned: `InvalidQuantity`, `InvalidPrice`, `InvalidCombination`, `InvalidStopPrice`, `InvalidLimitPrice`, `InvalidBracketOrder` or `InvalidPercentage`.
 - `place_order`, `submit_order`, `cancel_order_with` and `global_cancel_with` (sync and async), for an `ext_operator` TWS would reject: `InvalidField { field: "Order::ext_operator" | "OrderCancel::ext_operator", .. }`.
 - Option `build()` and `ContractBuilder::build()` for a bad strike (`InvalidPrice`) or expiry (`InvalidDate`); see §13, §30 and §34. `ContractBuilder::build()` rejected only a negative strike; it now also rejects NaN and infinite ones for an option, and zero unless a `contract_id` or `local_symbol` identifies the contract (TWS reads strike 0 as unset).
 
@@ -1384,7 +1384,7 @@ exercise action. They are now typestate builders, and `MissingRequiredField` is 
 
 | Builder | Required, tracked in the type | Terminals that need it |
 |---|---|---|
-| `OrderBuilder<T, S, O>` | side `S`: `buy` / `sell` / `sell_short` / `sell_long` make it `Action`; order type `O`: `market`, `limit`, ..., `order_type(..)` make it `OrderType` | `build`, `build_order`, `submit`, `analyze`, `preset_stop_loss`, `preset_profit_taker` need both; `bracket` needs the side and no order type |
+| `OrderBuilder<T, S, O>` | side `S`: `buy` / `sell` / `sell_short` / `sell_long` make it `Action`; order type `O`: `market`, `limit`, ..., `order_type(..)` make it `OrderType` | `build`, `submit`, `analyze`, `preset_stop_loss`, `preset_profit_taker` need both; `bracket` needs the side and no order type |
 | `BracketOrderBuilder<'a, C, E, P, L>` | entry `E` (`entry_limit` / `entry_market`), `take_profit` `P`, `stop_loss` `L` | `submit_all` |
 | `ExerciseOptionsBuilder<'a, C, A>` | `exercise` / `lapse` make `A` an `ExerciseAction` | `submit` |
 
@@ -1411,7 +1411,7 @@ with a message naming it:
   price for `PeggedToStock`; the starting price for `PeggedToBenchmark`. The named setters
   (`.limit(..)`, `.pegged_to_stock(..)`, ...) take these, so only `order_type(..)` reaches it.
 - `pegged_to_benchmark(..)` without `reference_contract(..)`.
-- `time_in_force(TimeInForce::GoodTillDate)` without `good_till_date(..)` or `good_till_time(..)`.
+- `time_in_force(TimeInForce::GoodTillDate)` without `good_till_date(..)`.
 
 ```rust,ignore
 // 5.x
@@ -1563,13 +1563,13 @@ group or `OcaType::None` is `Error::Validation`, returned before any order id is
 
 ```rust,ignore
 // 5.x
-let order1 = client.order(&aapl).buy(100).limit(50.0).oca_group("MyOCA", OcaType::CancelWithBlock).build_order()?;
-let order2 = client.order(&msft).buy(100).limit(45.0).oca_group("MyOCA", OcaType::CancelWithBlock).build_order()?;
+let order1 = client.order(&aapl).buy(100).limit(50.0).oca_group("MyOCA", OcaType::CancelWithBlock).build()?;
+let order2 = client.order(&msft).buy(100).limit(45.0).oca_group("MyOCA", OcaType::CancelWithBlock).build()?;
 let ids = client.submit_oca_orders(vec![(aapl, order1), (msft, order2)])?;
 
 // 6.0
-let order1 = client.order(&aapl).buy(100).limit(50.0).build_order()?;
-let order2 = client.order(&msft).buy(100).limit(45.0).build_order()?;
+let order1 = client.order(&aapl).buy(100).limit(50.0).build()?;
+let order2 = client.order(&msft).buy(100).limit(45.0).build()?;
 let ids = client.submit_oca_orders("MyOCA", OcaType::CancelWithBlock, vec![(aapl, order1), (msft, order2)])?;
 ```
 
@@ -2722,7 +2722,7 @@ return `Error::Validation(ValidationError::InvalidField { field: "Order::oca_typ
 order with a non-empty `oca_group` and a type whose wire code is 0 (`None` or `Unknown(0)`), with
 nothing sent. `submit_oca_orders` already rejected it (§53). An order with no group passes
 whatever its type, so an order taken from `open_orders` and sent back as a modify is unaffected.
-`build_order()`, `OrderBuilder::oca_group(.., OcaType::None)` and
+`build()`, `OrderBuilder::oca_group(.., OcaType::None)` and
 `order_builder::one_cancels_all(.., OcaType::None)` still succeed; the error comes when the order
 is sent.
 
@@ -2731,11 +2731,11 @@ use ibapi::orders::OcaType;
 
 // 5.x: sent; TWS echoes the group as ReduceWithoutBlock
 // 6.0: Err(Error::Validation(InvalidField { field: "Order::oca_type", .. })) from place_order
-let order = client.order(&contract).buy(100).limit(50.0).oca_group("MyOCA", OcaType::None).build_order()?;
+let order = client.order(&contract).buy(100).limit(50.0).oca_group("MyOCA", OcaType::None).build()?;
 client.place_order(order_id, &contract, &order)?;
 
 // 6.0: name the type you want
-let order = client.order(&contract).buy(100).limit(50.0).oca_group("MyOCA", OcaType::ReduceWithoutBlock).build_order()?;
+let order = client.order(&contract).buy(100).limit(50.0).oca_group("MyOCA", OcaType::ReduceWithoutBlock).build()?;
 client.place_order(order_id, &contract, &order)?;
 ```
 
@@ -2799,3 +2799,24 @@ println!("{} {}", execution.account, execution.order_ref);
 
 Neither type derives `Serialize` / `Deserialize`, so no serde keys move. The `utoipa` schema field names change to
 `account` and `order_ref`.
+
+### 87. `OrderBuilder` drops `build_order`, `good_till_time` and its public `new`; `Quantity` and `Price` are crate-private
+
+| 5.x / earlier 6.0 | 6.0 |
+|---|---|
+| `client.order(&contract)...build_order()` | `client.order(&contract)...build()`; `build_order` was an alias |
+| `.good_till_time(time)` | `.good_till_date(time)`. `good_till_time` wrote the same field but left the time in force unchanged; `good_till_date` also sets `TimeInForce::GoodTillDate` |
+| `OrderBuilder::new(&client, &contract)` | `client.order(&contract)`, or `Order::builder()` for an order with no client |
+| `orders::builder::Quantity`, `orders::builder::Price` | removed from the public API; no public function took or returned them. Validate the `f64` yourself (`is_finite()`, `> 0.0` for a quantity); the builder's `build()` reports the same `ValidationError` |
+
+```rust,ignore
+// 5.x
+let order = client.order(&contract).buy(100).limit(50.0).good_till_time("20261231 23:59:59 UTC").build_order()?;
+
+// 6.0
+let order = client.order(&contract).buy(100).limit(50.0).good_till_date("20261231 23:59:59 UTC").build()?;
+```
+
+`good_till_time` left an earlier time in force in place; `good_till_date` replaces it with
+`GoodTillDate`. To keep another time in force alongside the date, call `.time_in_force(..)` after
+`.good_till_date(..)`.

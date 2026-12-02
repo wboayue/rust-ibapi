@@ -23,7 +23,7 @@ pub struct Missing;
 
 /// A runtime input the client rejected before sending anything.
 ///
-/// Returned on its own by input constructors (`Quantity::new`, `ExpirationDate::new`,
+/// Returned on its own by input constructors (`ExpirationDate::new`,
 /// `"20261218".parse::<ExpirationDate>()`) and inside
 /// [`Error::Validation`](crate::Error::Validation) by builders' `build()` and client
 /// methods. `?` converts
