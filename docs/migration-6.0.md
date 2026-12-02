@@ -144,6 +144,9 @@ then the serde rows and notes.
 | [112](#112-config-vocabulary-fields-are-open-enums) | Config vocabulary fields are open enums | mixed | an empty value is no longer written back by `update_config`; serde: stored `""` loads as `None` |
 | [113](#113-tick_by_tick-yields-the-ticks-historyn-replays) | `tick_by_tick` yields the ticks `history(n)` replays | runtime | replayed ticks arrive before live ones |
 | [114](#114-error-display-text-is-lowercase-words-not-variant-names) | `Error` display text is lowercase words, not variant names | runtime | `Error` `Display` text |
+| [115](#115-subscriptioncancel_and_drain-takes-a-duration) | `Subscription::cancel_and_drain` takes a `Duration` | compile |  |
+| [116](#116-contractstrike-is-optionf64) | `Contract::strike` is `Option<f64>` | compile + serde | serde: an unset strike is `null`, was `0.0` |
+| [117](#117-attach_adjustable_stop-takes-the-parents-order-id) | `attach_adjustable_stop` takes the parent's order id | compile |  |
 
 ## Breaking changes
 
