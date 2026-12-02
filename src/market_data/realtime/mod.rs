@@ -9,9 +9,8 @@
 //! `TickByTickBuilder`, `MarketDepthBuilder`, etc.) live at
 //! `ibapi::market_data::realtime::*` and via `ibapi::prelude::*`.
 //!
-//! The `realtime::sync` and `realtime::r#async` submodules are where the
-//! impls live; they carry no public items of their own. Prefer the canonical
-//! `Client` method calls and the `market_data::realtime::*` type spellings.
+//! The `realtime::sync` and `realtime::r#async` submodules where the impls
+//! live are crate-private.
 
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -41,13 +40,11 @@ pub use quote::Quote;
 pub use super::{TickAttributeBidAsk, TickAttributeLast, TickBidAsk, TickLast, TickMidpoint};
 
 // Feature-specific implementations
-#[doc(hidden)]
 #[cfg(feature = "sync")]
-pub mod sync;
+pub(crate) mod sync;
 
-#[doc(hidden)]
 #[cfg(feature = "async")]
-pub mod r#async;
+pub(crate) mod r#async;
 
 use crate::contracts::tick_types::TickType;
 

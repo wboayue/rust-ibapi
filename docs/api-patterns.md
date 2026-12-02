@@ -565,8 +565,9 @@ for item in updates.iter() {
             reconcile_completed(client.completed_orders(ApiOnly::No)?)?;
             reconcile_fills(client.executions(ExecutionFilter::default())?)?;
         }
-        // Async only: the consumer fell behind and updates were dropped.
-        SubscriptionItem::Gap(Gap::Lagged { .. }) => resync_all()?,
+        // `Lagged` (async only: the consumer fell behind and updates were
+        // dropped), or any other gap. `Gap` is `#[non_exhaustive]`.
+        SubscriptionItem::Gap(_) => resync_all()?,
         SubscriptionItem::Notice(n) => log::warn!("{n}"),
     }
 }

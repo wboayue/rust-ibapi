@@ -233,7 +233,7 @@ pub use transport::rate_limiter::RateLimiter;
 pub(crate) use messages::ToField;
 
 #[doc(inline)]
-pub use messages::{CancelReply, ConnectivityStatus, DataFarm, DataFarmKind, IncomingMessages, Notice, NoticeCategory, OutgoingMessages};
+pub use messages::{CancelReply, ConnectivityStatus, DataFarm, DataFarmKind, IncomingMessages, Notice, NoticeCategory};
 
 #[doc(inline)]
 pub use messages::{

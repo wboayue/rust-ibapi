@@ -9,11 +9,7 @@
 //! `ibapi::market_data::historical::*` and via `ibapi::prelude::*`.
 //!
 //! The `historical::sync` and `historical::r#async` submodules where the impls
-//! live are `#[doc(hidden)]`: still reachable as paths for crate-internal use,
-//! but intentionally absent from the docs.rs navigation. Prefer the canonical
-//! `Client` method calls and the `market_data::historical::*` type spellings.
-//! Raw-identifier syntax (`market_data::historical::r#async::...`) is the
-//! giveaway that the spelling is non-canonical.
+//! live are crate-private.
 
 use std::fmt::{self, Debug, Display};
 use std::str::FromStr;
@@ -42,13 +38,11 @@ pub use builder::{
 
 pub use super::{QuoteSide, TickAttributeBidAsk, TickAttributeLast, TickBidAsk, TickLast, TickMidpoint};
 
-#[doc(hidden)]
 #[cfg(feature = "sync")]
-pub mod sync;
+pub(crate) mod sync;
 
-#[doc(hidden)]
 #[cfg(feature = "async")]
-pub mod r#async;
+pub(crate) mod r#async;
 
 /// Timestamp of a historical bar.
 ///

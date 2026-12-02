@@ -259,11 +259,11 @@ fn decode_historical_data_end_rejected_renderings() {
     ];
     for rendering in parse_errors {
         let err = super::parse_historical_data_end_timestamp(rendering).unwrap_err();
-        assert!(
-            matches!(err, Error::Parse { .. } | Error::ParseTime(_)),
-            "rendering: {rendering:?} -> {err:?}"
-        );
+        assert!(matches!(err, Error::Parse { .. }), "rendering: {rendering:?} -> {err:?}");
     }
+
+    let err = super::parse_historical_data_end_timestamp("20260101 09:30 US/Eastern").unwrap_err();
+    assert!(matches!(err, Error::Parse { ref value, .. } if value == "09:30"), "{err:?}");
 
     let err = super::parse_historical_data_end_timestamp("20260101 09:30:00 Bogus Standard Time").unwrap_err();
     assert!(

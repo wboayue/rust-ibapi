@@ -23,10 +23,6 @@ pub enum Error {
     #[error(transparent)]
     Io(#[from] std::io::Error),
 
-    /// Failed to parse time/date string.
-    #[error(transparent)]
-    ParseTime(#[from] time::error::Parse),
-
     // IBAPI-specific errors
     /// A value from TWS, or a string passed to a `FromStr`, could not be parsed.
     #[error("parse error: {}", parse_context(*field, value, reason))]
@@ -572,7 +568,6 @@ impl Error {
             | Error::AccountUpdatesInUse { .. }
             | Error::Reconnecting => true,
             Error::Io(_)
-            | Error::ParseTime(_)
             | Error::Parse { .. }
             | Error::ConnectionFailed
             | Error::ConnectionRejected(_)
@@ -622,7 +617,6 @@ impl Clone for Error {
     fn clone(&self) -> Self {
         match self {
             Error::Io(e) => Error::Io(std::io::Error::new(e.kind(), e.to_string())),
-            Error::ParseTime(e) => Error::ParseTime(*e),
             Error::Parse { field, value, reason } => Error::Parse {
                 field: *field,
                 value: value.clone(),
