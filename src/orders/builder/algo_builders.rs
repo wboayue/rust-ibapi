@@ -131,13 +131,13 @@ pub struct VwapBuilder {
 
 impl VwapBuilder {
     /// Create a new VWAP builder.
+    /// Same as [`vwap()`](crate::orders::builder::vwap).
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::VwapBuilder;
     ///
-    /// // Same as `vwap()`.
     /// let algo = VwapBuilder::new().build()?;
     /// assert_eq!(algo.strategy, "Vwap");
     /// assert!(algo.params.is_empty());
@@ -265,6 +265,19 @@ impl VwapBuilder {
     /// assert!(vwap().max_pct_vol(0.9).build().is_err());
     /// # Ok::<(), ibapi::builder::ValidationError>(())
     /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::vwap;
+    ///
+    /// let algo = vwap().max_pct_vol(0.2).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
 
@@ -334,13 +347,13 @@ pub struct TwapBuilder {
 
 impl TwapBuilder {
     /// Create a new TWAP builder.
+    /// Same as [`twap()`](crate::orders::builder::twap).
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::TwapBuilder;
     ///
-    /// // Same as `twap()`.
     /// let algo = TwapBuilder::new().build()?;
     /// assert_eq!(algo.strategy, "Twap");
     /// assert!(algo.params.is_empty());
@@ -420,15 +433,35 @@ impl TwapBuilder {
 
     /// Build the algo parameters.
     ///
+    /// Never fails; returns `Result` for uniformity with the validating builders.
+    ///
     /// # Examples
     ///
     /// ```
-    /// use ibapi::orders::builder::twap;
+    /// use ibapi::orders::builder::{twap, TwapStrategyType};
     ///
-    /// let algo = twap().build()?;
+    /// let algo = twap()
+    ///     .strategy_type(TwapStrategyType::MatchingMidpoint)
+    ///     .start_time("09:30:00 US/Eastern")
+    ///     .end_time("16:00:00 US/Eastern")
+    ///     .allow_past_end_time(true)
+    ///     .build()?;
     /// assert_eq!(algo.strategy, "Twap");
-    /// assert!(algo.params.is_empty());
+    /// assert_eq!(algo.params.len(), 4);
     /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::{twap, TwapStrategyType};
+    ///
+    /// let algo = twap().strategy_type(TwapStrategyType::MatchingMidpoint).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
@@ -473,13 +506,13 @@ pub struct PctVolBuilder {
 
 impl PctVolBuilder {
     /// Create a new PctVol builder.
+    /// Same as [`pct_vol()`](crate::orders::builder::pct_vol).
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::PctVolBuilder;
     ///
-    /// // Same as `pct_vol()`.
     /// let algo = PctVolBuilder::new().build()?;
     /// assert_eq!(algo.strategy, "PctVol");
     /// assert!(algo.params.is_empty());
@@ -573,6 +606,19 @@ impl PctVolBuilder {
     /// assert!(pct_vol().pct_vol(0.9).build().is_err());
     /// # Ok::<(), ibapi::builder::ValidationError>(())
     /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::pct_vol;
+    ///
+    /// let algo = pct_vol().pct_vol(0.2).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
 
@@ -644,13 +690,13 @@ pub struct ArrivalPriceBuilder {
 
 impl ArrivalPriceBuilder {
     /// Create a new Arrival Price builder.
+    /// Same as [`arrival_price()`](crate::orders::builder::arrival_price).
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::ArrivalPriceBuilder;
     ///
-    /// // Same as `arrival_price()`.
     /// let algo = ArrivalPriceBuilder::new().build()?;
     /// assert_eq!(algo.strategy, "ArrivalPx");
     /// assert!(algo.params.is_empty());
@@ -778,6 +824,19 @@ impl ArrivalPriceBuilder {
     /// assert!(arrival_price().max_pct_vol(0.9).build().is_err());
     /// # Ok::<(), ibapi::builder::ValidationError>(())
     /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::arrival_price;
+    ///
+    /// let algo = arrival_price().max_pct_vol(0.2).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
 
@@ -841,13 +900,13 @@ pub struct AdaptiveBuilder {
 
 impl AdaptiveBuilder {
     /// Create a new Adaptive builder.
+    /// Same as [`adaptive()`](crate::orders::builder::adaptive).
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::AdaptiveBuilder;
     ///
-    /// // Same as `adaptive()`.
     /// let algo = AdaptiveBuilder::new().build()?;
     /// assert_eq!(algo.strategy, "Adaptive");
     /// assert!(algo.params.is_empty());
@@ -876,15 +935,30 @@ impl AdaptiveBuilder {
 
     /// Build the algo parameters.
     ///
+    /// Never fails; returns `Result` for uniformity with the validating builders.
+    ///
     /// # Examples
     ///
     /// ```
-    /// use ibapi::orders::builder::adaptive;
+    /// use ibapi::orders::builder::{adaptive, AdaptivePriority};
     ///
-    /// let algo = adaptive().build()?;
+    /// let algo = adaptive().priority(AdaptivePriority::Patient).build()?;
     /// assert_eq!(algo.strategy, "Adaptive");
-    /// assert!(algo.params.is_empty());
+    /// assert_eq!(algo.params.len(), 1);
     /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::{adaptive, AdaptivePriority};
+    ///
+    /// let algo = adaptive().priority(AdaptivePriority::Patient).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
@@ -927,13 +1001,13 @@ pub struct ClosePriceBuilder {
 
 impl ClosePriceBuilder {
     /// Create a new Close Price builder.
+    /// Same as [`close_price()`](crate::orders::builder::close_price).
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::ClosePriceBuilder;
     ///
-    /// // Same as `close_price()`.
     /// let algo = ClosePriceBuilder::new().build()?;
     /// assert_eq!(algo.strategy, "ClosePx");
     /// assert!(algo.params.is_empty());
@@ -1027,6 +1101,19 @@ impl ClosePriceBuilder {
     /// assert!(close_price().max_pct_vol(0.9).build().is_err());
     /// # Ok::<(), ibapi::builder::ValidationError>(())
     /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::close_price;
+    ///
+    /// let algo = close_price().max_pct_vol(0.2).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
 
@@ -1071,13 +1158,13 @@ pub struct DarkIceBuilder {
 
 impl DarkIceBuilder {
     /// Create a new Dark Ice builder.
+    /// Same as [`dark_ice()`](crate::orders::builder::dark_ice).
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::DarkIceBuilder;
     ///
-    /// // Same as `dark_ice()`.
     /// let algo = DarkIceBuilder::new().build()?;
     /// assert_eq!(algo.strategy, "DarkIce");
     /// assert!(algo.params.is_empty());
@@ -1157,15 +1244,34 @@ impl DarkIceBuilder {
 
     /// Build the algo parameters.
     ///
+    /// Never fails; returns `Result` for uniformity with the validating builders.
+    ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::dark_ice;
     ///
-    /// let algo = dark_ice().build()?;
+    /// let algo = dark_ice()
+    ///     .display_size(100)
+    ///     .start_time("09:30:00 US/Eastern")
+    ///     .end_time("16:00:00 US/Eastern")
+    ///     .build()?;
     /// assert_eq!(algo.strategy, "DarkIce");
-    /// assert!(algo.params.is_empty());
+    /// assert_eq!(algo.params.len(), 3);
     /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::dark_ice;
+    ///
+    /// let algo = dark_ice().display_size(100).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
@@ -1217,13 +1323,13 @@ pub struct AccumulateDistributeBuilder {
 
 impl AccumulateDistributeBuilder {
     /// Create a new Accumulate/Distribute builder.
+    /// Same as [`accumulate_distribute()`](crate::orders::builder::accumulate_distribute).
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::AccumulateDistributeBuilder;
     ///
-    /// // Same as `accumulate_distribute()`.
     /// let algo = AccumulateDistributeBuilder::new().build()?;
     /// assert_eq!(algo.strategy, "AD");
     /// assert!(algo.params.is_empty());
@@ -1352,16 +1458,18 @@ impl AccumulateDistributeBuilder {
         self
     }
 
-    /// Set the active period start time (format: "YYYYMMDD-HH:MM:SS TZ").
+    /// Set the active period start time, e.g. "12:00:00" as in IB's sample.
+    ///
+    /// IB's sample notes the zone in these times is ignored and taken as GMT (not live-verified).
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::accumulate_distribute;
     ///
-    /// let algo = accumulate_distribute().active_time_start("20250102-09:30:00 US/Eastern").build()?;
+    /// let algo = accumulate_distribute().active_time_start("12:00:00").build()?;
     /// assert_eq!(algo.params[0].tag, "activeTimeStart");
-    /// assert_eq!(algo.params[0].value, "20250102-09:30:00 US/Eastern");
+    /// assert_eq!(algo.params[0].value, "12:00:00");
     /// # Ok::<(), ibapi::builder::ValidationError>(())
     /// ```
     pub fn active_time_start(mut self, time: impl Into<String>) -> Self {
@@ -1369,16 +1477,18 @@ impl AccumulateDistributeBuilder {
         self
     }
 
-    /// Set the active period end time (format: "YYYYMMDD-HH:MM:SS TZ").
+    /// Set the active period end time, e.g. "16:00:00" as in IB's sample.
+    ///
+    /// IB's sample notes the zone in these times is ignored and taken as GMT (not live-verified).
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::accumulate_distribute;
     ///
-    /// let algo = accumulate_distribute().active_time_end("20250102-09:30:00 US/Eastern").build()?;
+    /// let algo = accumulate_distribute().active_time_end("16:00:00").build()?;
     /// assert_eq!(algo.params[0].tag, "activeTimeEnd");
-    /// assert_eq!(algo.params[0].value, "20250102-09:30:00 US/Eastern");
+    /// assert_eq!(algo.params[0].value, "16:00:00");
     /// # Ok::<(), ibapi::builder::ValidationError>(())
     /// ```
     pub fn active_time_end(mut self, time: impl Into<String>) -> Self {
@@ -1388,15 +1498,36 @@ impl AccumulateDistributeBuilder {
 
     /// Build the algo parameters.
     ///
+    /// Never fails; returns `Result` for uniformity with the validating builders.
+    ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::accumulate_distribute;
     ///
-    /// let algo = accumulate_distribute().build()?;
+    /// let algo = accumulate_distribute()
+    ///     .component_size(100)
+    ///     .time_between_orders(60)
+    ///     .randomize_time_20(true)
+    ///     .active_time_start("12:00:00")
+    ///     .active_time_end("16:00:00")
+    ///     .build()?;
     /// assert_eq!(algo.strategy, "AD");
-    /// assert!(algo.params.is_empty());
+    /// assert_eq!(algo.params.len(), 5);
     /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::accumulate_distribute;
+    ///
+    /// let algo = accumulate_distribute().component_size(100).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
@@ -1445,13 +1576,13 @@ pub struct BalanceImpactRiskBuilder {
 
 impl BalanceImpactRiskBuilder {
     /// Create a new Balance Impact Risk builder.
+    /// Same as [`balance_impact_risk()`](crate::orders::builder::balance_impact_risk).
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::BalanceImpactRiskBuilder;
     ///
-    /// // Same as `balance_impact_risk()`.
     /// let algo = BalanceImpactRiskBuilder::new().build()?;
     /// assert_eq!(algo.strategy, "BalanceImpactRisk");
     /// assert!(algo.params.is_empty());
@@ -1528,6 +1659,19 @@ impl BalanceImpactRiskBuilder {
     /// assert!(balance_impact_risk().max_pct_vol(0.9).build().is_err());
     /// # Ok::<(), ibapi::builder::ValidationError>(())
     /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::balance_impact_risk;
+    ///
+    /// let algo = balance_impact_risk().max_pct_vol(0.2).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
 
@@ -1565,13 +1709,13 @@ pub struct MinimiseImpactBuilder {
 
 impl MinimiseImpactBuilder {
     /// Create a new Minimise Impact builder.
+    /// Same as [`minimise_impact()`](crate::orders::builder::minimise_impact).
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::MinimiseImpactBuilder;
     ///
-    /// // Same as `minimise_impact()`.
     /// let algo = MinimiseImpactBuilder::new().build()?;
     /// assert_eq!(algo.strategy, "MinImpact");
     /// assert!(algo.params.is_empty());
@@ -1613,6 +1757,19 @@ impl MinimiseImpactBuilder {
     /// // Participation rates outside 10-50% are rejected.
     /// assert!(minimise_impact().max_pct_vol(0.9).build().is_err());
     /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::minimise_impact;
+    ///
+    /// let algo = minimise_impact().max_pct_vol(0.2).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
@@ -1663,13 +1820,13 @@ pub struct PctVolPriceBuilder {
 
 impl PctVolPriceBuilder {
     /// Create a new PctVolPx builder.
+    /// Same as [`pct_vol_price()`](crate::orders::builder::pct_vol_price).
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::PctVolPriceBuilder;
     ///
-    /// // Same as `pct_vol_price()`.
     /// let algo = PctVolPriceBuilder::new().build()?;
     /// assert_eq!(algo.strategy, "PctVolPx");
     /// assert!(algo.params.is_empty());
@@ -1816,6 +1973,19 @@ impl PctVolPriceBuilder {
     /// assert!(pct_vol_price().pct_vol(0.9).build().is_err());
     /// # Ok::<(), ibapi::builder::ValidationError>(())
     /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::pct_vol_price;
+    ///
+    /// let algo = pct_vol_price().pct_vol(0.2).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
 
@@ -1865,13 +2035,13 @@ pub struct PctVolSizeBuilder {
 
 impl PctVolSizeBuilder {
     /// Create a new PctVolSz builder.
+    /// Same as [`pct_vol_size()`](crate::orders::builder::pct_vol_size).
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::PctVolSizeBuilder;
     ///
-    /// // Same as `pct_vol_size()`.
     /// let algo = PctVolSizeBuilder::new().build()?;
     /// assert_eq!(algo.strategy, "PctVolSz");
     /// assert!(algo.params.is_empty());
@@ -1983,6 +2153,19 @@ impl PctVolSizeBuilder {
     /// assert!(pct_vol_size().start_pct_vol(0.9).build().is_err());
     /// # Ok::<(), ibapi::builder::ValidationError>(())
     /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::pct_vol_size;
+    ///
+    /// let algo = pct_vol_size().start_pct_vol(0.2).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         build_windowed_pct_vol(
             "PctVolSz",
@@ -2027,13 +2210,13 @@ pub struct PctVolTimeBuilder {
 
 impl PctVolTimeBuilder {
     /// Create a new PctVolTm builder.
+    /// Same as [`pct_vol_time()`](crate::orders::builder::pct_vol_time).
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::PctVolTimeBuilder;
     ///
-    /// // Same as `pct_vol_time()`.
     /// let algo = PctVolTimeBuilder::new().build()?;
     /// assert_eq!(algo.strategy, "PctVolTm");
     /// assert!(algo.params.is_empty());
@@ -2145,6 +2328,19 @@ impl PctVolTimeBuilder {
     /// assert!(pct_vol_time().start_pct_vol(0.9).build().is_err());
     /// # Ok::<(), ibapi::builder::ValidationError>(())
     /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::pct_vol_time;
+    ///
+    /// let algo = pct_vol_time().start_pct_vol(0.2).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         build_windowed_pct_vol(
             "PctVolTm",
@@ -2181,8 +2377,8 @@ impl PctVolTimeBuilder {
 ///     .time_between_orders(60)
 ///     .route_order_type(OrderType::Limit)
 ///     .component_size(100)
-///     .active_time_start("20260101-09:30:00")
-///     .active_time_end("20260101-16:00:00")
+///     .active_time_start("10:00:00")
+///     .active_time_end("11:00:00")
 ///     .active_time_tz("US/Eastern")
 ///     .build()?;
 /// # Ok::<(), ibapi::builder::ValidationError>(())
@@ -2200,13 +2396,13 @@ pub struct AccuDistrBuilder {
 
 impl AccuDistrBuilder {
     /// Create a new AccuDistr builder.
+    /// Same as [`accu_distr()`](crate::orders::builder::accu_distr).
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::AccuDistrBuilder;
     ///
-    /// // Same as `accu_distr()`.
     /// let algo = AccuDistrBuilder::new().build()?;
     /// assert_eq!(algo.strategy, "AccuDistr");
     /// assert!(algo.params.is_empty());
@@ -2268,16 +2464,17 @@ impl AccuDistrBuilder {
         self
     }
 
-    /// Set the active period start time (format: "YYYYMMDD-HH:MM:SS").
+    /// Set the active period start time as "HH:MM:SS", with the zone set by
+    /// [`active_time_tz`](Self::active_time_tz), as the IB sample does.
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::accu_distr;
     ///
-    /// let algo = accu_distr().active_time_start("09:30:00").build()?;
+    /// let algo = accu_distr().active_time_start("10:00:00").build()?;
     /// assert_eq!(algo.params[0].tag, "activeTimeStart");
-    /// assert_eq!(algo.params[0].value, "09:30:00");
+    /// assert_eq!(algo.params[0].value, "10:00:00");
     /// # Ok::<(), ibapi::builder::ValidationError>(())
     /// ```
     pub fn active_time_start(mut self, time: impl Into<String>) -> Self {
@@ -2285,16 +2482,17 @@ impl AccuDistrBuilder {
         self
     }
 
-    /// Set the active period end time (format: "YYYYMMDD-HH:MM:SS").
+    /// Set the active period end time as "HH:MM:SS", with the zone set by
+    /// [`active_time_tz`](Self::active_time_tz), as the IB sample does.
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::accu_distr;
     ///
-    /// let algo = accu_distr().active_time_end("09:30:00").build()?;
+    /// let algo = accu_distr().active_time_end("11:00:00").build()?;
     /// assert_eq!(algo.params[0].tag, "activeTimeEnd");
-    /// assert_eq!(algo.params[0].value, "09:30:00");
+    /// assert_eq!(algo.params[0].value, "11:00:00");
     /// # Ok::<(), ibapi::builder::ValidationError>(())
     /// ```
     pub fn active_time_end(mut self, time: impl Into<String>) -> Self {
@@ -2322,15 +2520,38 @@ impl AccuDistrBuilder {
 
     /// Build the algo parameters.
     ///
+    /// Never fails; returns `Result` for uniformity with the validating builders.
+    ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::accu_distr;
+    /// use ibapi::orders::OrderType;
     ///
-    /// let algo = accu_distr().build()?;
+    /// let algo = accu_distr()
+    ///     .time_between_orders(5)
+    ///     .route_order_type(OrderType::Market)
+    ///     .component_size(100)
+    ///     .active_time_start("10:00:00")
+    ///     .active_time_end("11:00:00")
+    ///     .active_time_tz("US/Eastern")
+    ///     .build()?;
     /// assert_eq!(algo.strategy, "AccuDistr");
-    /// assert!(algo.params.is_empty());
+    /// assert_eq!(algo.params.len(), 6);
     /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::accu_distr;
+    ///
+    /// let algo = accu_distr().time_between_orders(5).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
