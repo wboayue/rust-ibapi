@@ -311,7 +311,7 @@ fn histogram_data_weekly() {
 
     let contract = Contract::stock("AAPL").build();
     let data = client
-        .histogram_data(&contract, TradingHours::Regular, BarSize::Week)
+        .histogram_data(&contract, Duration::WEEK, TradingHours::Regular)
         .expect("histogram_data failed");
 
     assert!(!data.is_empty(), "expected non-empty histogram data");

@@ -113,14 +113,14 @@ pub(crate) fn encode_cancel_historical_ticks(request_id: i32) -> Result<Vec<u8>,
     )
 }
 
-pub(crate) fn encode_request_histogram_data(request_id: i32, contract: &Contract, use_rth: bool, period: BarSize) -> Result<Vec<u8>, Error> {
+pub(crate) fn encode_request_histogram_data(request_id: i32, contract: &Contract, period: Duration, use_rth: bool) -> Result<Vec<u8>, Error> {
     use crate::messages::encode_protobuf_message;
     use prost::Message;
     let request = crate::proto::HistogramDataRequest {
         req_id: Some(request_id),
         contract: Some(crate::proto::encoders::encode_contract(contract)),
         use_rth: Some(use_rth),
-        time_period: Some(period.to_field()),
+        time_period: Some(period.histogram_period()),
     };
     Ok(encode_protobuf_message(
         crate::messages::OutgoingMessages::RequestHistogramData as i32,

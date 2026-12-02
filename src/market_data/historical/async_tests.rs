@@ -141,7 +141,7 @@ async fn histogram_data_malformed_size_fails_the_request() {
 
     let client = Client::stubbed(message_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
 
-    let result = client.histogram_data(&test_contract(), TradingHours::Regular, BarSize::Day).await;
+    let result = client.histogram_data(&test_contract(), Duration::DAY, TradingHours::Regular).await;
     assert_decimal_parse_error(result, "abc");
 }
 
@@ -159,9 +159,9 @@ async fn histogram_data() {
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
     let contract = test_contract();
     let trading_hours = TradingHours::Regular;
-    let period = BarSize::Day;
+    let period = Duration::days(3);
 
-    let result = client.histogram_data(&contract, trading_hours, period).await;
+    let result = client.histogram_data(&contract, period, trading_hours).await;
     assert!(result.is_ok(), "histogram_data should succeed");
 
     let entries = result.unwrap();
@@ -187,7 +187,7 @@ async fn histogram_data() {
             .request_id(TEST_REQ_ID_FIRST)
             .contract(&contract)
             .use_rth(trading_hours.use_rth())
-            .period(period),
+            .period("3 days"),
     );
 }
 
@@ -1530,4 +1530,24 @@ async fn non_positive_duration_rejected_before_sending() {
     assert!(schedule.as_ref().is_err_and(is_duration_error), "schedule: {schedule:?}");
 
     assert_eq!(request_message_count(&message_bus), 0);
+}
+
+/// A zero or negative period is refused before sending: TWS answers it with 321.
+#[tokio::test]
+async fn histogram_data_rejects_a_non_positive_period() {
+    for period in [Duration::days(0), Duration::weeks(-1)] {
+        let message_bus = Arc::new(MessageBusStub::default());
+        let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+        let result = client.histogram_data(&test_contract(), period, TradingHours::Regular).await;
+
+        assert!(
+            matches!(
+                result,
+                Err(Error::Validation(crate::builder::ValidationError::InvalidField { field: "Duration", .. }))
+            ),
+            "{period}: got {result:?}"
+        );
+        assert_eq!(request_message_count(&message_bus), 0, "{period}: nothing sent");
+    }
 }

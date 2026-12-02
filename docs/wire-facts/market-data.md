@@ -390,6 +390,26 @@ server 226. TRADES, no end date, one request at a time with 15 s gaps, client
   2000 s before now, however short the range.
 - **Not probed:** ranges starting between 2000 and 2500 s back; other bar sizes.
 
+### Histogram periods spell the unit out
+
+*Live 2026-12-02 17:18-17:40 ET (US after-hours), paper IB Gateway, server 226; AAPL,
+regular hours; #1451.*
+
+`reqHistogramData`'s `timePeriod`, sent raw:
+
+- Accepted: `"<count> <unit>"` with the unit as a lowercase word, singular or plural, or
+  abbreviated: `seconds`, `sec`, `secs`, `min`, `mins`, `minutes`, `hour(s)`, `day(s)`,
+  `week(s)`, `month(s)`, `year(s)`. `"1 days"`, `"2 day"` and `"3days"` (no space) were accepted too.
+- Rejected with 321 "Invalid time period": the bar request's one-letter units (`"3 D"`, `"1 W"`,
+  `"1 M"`, `"1 Y"`), uppercase (`"3 DAYS"`), a zero, negative or fractional count (`"0 days"`,
+  `"-1 days"`, `"1.5 days"`), and unknown units (`"1 fortnight"`).
+- Second counts stand in for longer units: `"3600 seconds"` and `"1 hour"` both returned 200
+  entries, `"86400 seconds"` and `"1 week"` 1106.
+- Answer times grow with the period: `"1 day"` 0.3 s, `"2 weeks"` 3.8 s, `"1 month"` 8.8 s,
+  `"13 weeks"` 43 s, `"2 years"` 166 s (19163 entries). `"1 year"` was cut off at 60 s; it took
+  95 s in the run below.
+- **Not probed:** RTH; non-stock contracts; extended hours.
+
 ### Historical bar and histogram answer times
 
 *Live 2026-11-16 Mon, after the US close (bars 18:05-18:10 ET; histograms 19:52-23:23 ET), paper

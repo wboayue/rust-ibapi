@@ -475,3 +475,22 @@ fn duration_check_rejects_zero_and_negative() {
     }
     assert_eq!(Duration::DAY.check(), Ok(Duration::DAY));
 }
+
+/// `reqHistogramData` takes the unit spelled out; the bar request's `"3 D"` draws 321.
+#[test]
+fn duration_histogram_period_spells_the_unit_out() {
+    let cases = [
+        (Duration::seconds(3600), "3600 seconds"),
+        (Duration::SECOND, "1 second"),
+        (Duration::days(3), "3 days"),
+        (Duration::DAY, "1 day"),
+        (Duration::weeks(2), "2 weeks"),
+        (Duration::WEEK, "1 week"),
+        (Duration::months(3), "3 months"),
+        (Duration::years(2), "2 years"),
+        (Duration::YEAR, "1 year"),
+    ];
+    for (duration, expected) in cases {
+        assert_eq!(duration.histogram_period(), expected, "{duration}");
+    }
+}

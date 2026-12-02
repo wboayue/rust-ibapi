@@ -197,24 +197,26 @@ impl Client {
         super::HistoricalTicksBuilder::new(self, contract)
     }
 
-    /// Requests data histogram of specified contract.
+    /// Requests a histogram of the contract's traded volume by price over a period.
     ///
     /// # Arguments
-    /// * `contract`  - [Contract] to retrieve [Histogram Entries](HistogramEntry) for.
+    /// * `contract`      - [Contract] to retrieve [Histogram Entries](HistogramEntry) for.
+    /// * `period`        - How far back the histogram reaches, ending now: any [`Duration`],
+    ///   such as `3.days()`, `2.weeks()` or `Duration::seconds(3600)`. TWS answered seconds through
+    ///   years (live: 2026-12-02, paper); "1 year" took 95 s, "2 years" 166 s.
     /// * `trading_hours` - Regular trading hours only, or include extended hours.
-    /// * `period`    - The time period of each histogram bar (e.g., `BarSize::Day`, `BarSize::Week`, `BarSize::Month`).
     ///
     /// # Errors
-    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
+    /// - [`Error::Validation`], with nothing sent, for a `period` whose count is zero or
+    ///   negative: TWS rejects it with 321.
+    /// - [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
     ///
     /// # Examples
     ///
     /// ```no_run
-    /// use time::macros::datetime;
-    ///
     /// use ibapi::contracts::Contract;
     /// use ibapi::client::blocking::Client;
-    /// use ibapi::market_data::historical::BarSize;
+    /// use ibapi::market_data::historical::ToDuration;
     /// use ibapi::market_data::TradingHours;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
@@ -222,16 +224,17 @@ impl Client {
     /// let contract = Contract::stock("GM").build();
     ///
     /// let histogram = client
-    ///     .histogram_data(&contract, TradingHours::Regular, BarSize::Week)
+    ///     .histogram_data(&contract, 3.days(), TradingHours::Regular)
     ///     .expect("histogram request failed");
     ///
     /// for item in &histogram {
     ///     println!("{item:?}");
     /// }
     /// ```
-    pub fn histogram_data(&self, contract: &Contract, trading_hours: TradingHours, period: BarSize) -> Result<Vec<HistogramEntry>, Error> {
+    pub fn histogram_data(&self, contract: &Contract, period: Duration, trading_hours: TradingHours) -> Result<Vec<HistogramEntry>, Error> {
+        let period = period.check()?;
         request_helpers::blocking::one_shot_cancelling::<HistogramRequest>(self, |request_id| {
-            encoders::encode_request_histogram_data(request_id, contract, trading_hours.use_rth(), period)
+            encoders::encode_request_histogram_data(request_id, contract, period, trading_hours.use_rth())
         })
         .or_else(empty_on_end_of_stream)
     }

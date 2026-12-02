@@ -443,6 +443,22 @@ impl Duration {
         Self { value: years, unit: 'Y' }
     }
 
+    /// The period text `reqHistogramData` takes: the unit spelled out (`"3 days"`, `"1 week"`).
+    /// TWS rejects the bar request's one-letter form there (`"3 D"`) with 321 "Invalid time
+    /// period" (live: 2026-12-02, paper;
+    /// `docs/wire-facts/market-data.md#histogram-periods-spell-the-unit-out`).
+    pub(crate) fn histogram_period(&self) -> String {
+        let unit = match self.unit {
+            'S' => "second",
+            'D' => "day",
+            'W' => "week",
+            'M' => "month",
+            _ => "year",
+        };
+        let plural = if self.value == 1 { "" } else { "s" };
+        format!("{} {unit}{plural}", self.value)
+    }
+
     /// `self`, or the error for a count TWS rejects: zero or negative.
     pub(crate) fn check(self) -> Result<Self, ValidationError> {
         if self.value > 0 {

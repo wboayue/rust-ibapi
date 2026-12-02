@@ -113,7 +113,7 @@ fn histogram_data_malformed_size_fails_the_request() {
     let client = Client::stubbed(message_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
     let contract = Contract::stock("MSFT").build();
 
-    assert_decimal_parse_error(client.histogram_data(&contract, TradingHours::Regular, BarSize::Day), "abc");
+    assert_decimal_parse_error(client.histogram_data(&contract, Duration::DAY, TradingHours::Regular), "abc");
 }
 
 #[test]
@@ -131,10 +131,10 @@ fn histogram_data() {
 
     let contract = Contract::stock("MSFT").build();
     let trading_hours = TradingHours::Regular;
-    let period = BarSize::Day;
+    let period = Duration::days(3);
 
     let histogram_data = client
-        .histogram_data(&contract, trading_hours, period)
+        .histogram_data(&contract, period, trading_hours)
         .expect("histogram data request failed");
 
     // Assert Response
@@ -158,7 +158,7 @@ fn histogram_data() {
             .request_id(TEST_REQ_ID_FIRST)
             .contract(&contract)
             .use_rth(trading_hours.use_rth())
-            .period(period),
+            .period("3 days"),
     );
 }
 
@@ -911,7 +911,7 @@ fn histogram_data_empty_response_returns_empty_vec() {
     let client = Client::stubbed(message_bus, server_versions::SIZE_RULES);
 
     let histogram = client
-        .histogram_data(&Contract::stock("MSFT").build(), TradingHours::Regular, BarSize::Day)
+        .histogram_data(&Contract::stock("MSFT").build(), Duration::DAY, TradingHours::Regular)
         .expect("histogram_data should succeed with empty result");
 
     assert!(histogram.is_empty(), "expected empty histogram, got {histogram:?}");
@@ -1449,4 +1449,24 @@ fn non_positive_duration_rejected_before_sending() {
     assert!(schedule.as_ref().is_err_and(is_duration_error), "schedule: {schedule:?}");
 
     assert_eq!(request_message_count(&message_bus), 0);
+}
+
+/// A zero or negative period is refused before sending: TWS answers it with 321.
+#[test]
+fn histogram_data_rejects_a_non_positive_period() {
+    for period in [Duration::days(0), Duration::weeks(-1)] {
+        let message_bus = Arc::new(MessageBusStub::default());
+        let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+        let result = client.histogram_data(&Contract::stock("MSFT").build(), period, TradingHours::Regular);
+
+        assert!(
+            matches!(
+                result,
+                Err(Error::Validation(crate::builder::ValidationError::InvalidField { field: "Duration", .. }))
+            ),
+            "{period}: got {result:?}"
+        );
+        assert_eq!(request_message_count(&message_bus), 0, "{period}: nothing sent");
+    }
 }
