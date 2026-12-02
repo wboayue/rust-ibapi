@@ -2647,3 +2647,22 @@ For `historical_ticks`, the error is the `error` field of the `TicksBetweenError
 The compiler does not catch this: an arm matching `Error::InvalidArgument` for these checks still
 compiles and no longer matches. Search for `InvalidArgument` near `between` calls. `.ending()` on
 a continuous future and `buffer_limit` with `fetch` still return `Error::InvalidArgument`.
+
+### 81. Error 10089 ends the subscription
+
+5.x treated 10089 ("Requested market data requires additional subscription for API ... Delayed
+market data is available") as a data advisory (#677): a `market_data`, `realtime_bars` or
+`tick_by_tick` stream yielded it as `SubscriptionItem::Notice` and stayed open. In the probes
+(paper account, off-hours) TWS sent nothing after it, whatever the market data type, so the
+stream waited forever, and its drop sent a cancel TWS answered with 300 (`docs/wire-facts/market-data.md#market-data-type-and-permission-notices`).
+
+It is now the stream's terminal error, `Err(Error::Notice)` with code 10089, and no cancel is
+sent. `Notice::category()` returns `NoticeCategory::Error` for it, `is_informational()` is
+`false`, and `DATA_ADVISORY_CODES` no longer lists it. Code that waited for delayed data after
+10089 should instead set a delayed market data type (`switch_market_data_type`). For a contract
+TWS has delayed data for (MSFT and IBM in the probe), it then sends 10167, which stays an
+advisory, before the delayed ticks; for one it has none for (AAPL on the probing account), it
+still sends 10089 and the stream ends.
+
+`market_depth` ends on 10089 the same way; it used to stay open after the notice with no rows,
+and its drop sent a cancel TWS answered with 310.

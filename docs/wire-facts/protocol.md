@@ -36,10 +36,10 @@ the cancel; types whose code is verified here now skip it, so the reply no longe
 
 | Request | Terminal error | Cancel reply |
 | --- | --- | --- |
-| market_data (stream and snapshot) | 200, 354, 10168 | 300 |
-| realtime_bars | 200, 354, 420 | 300 |
-| tick_by_tick | 200, 10189 | 300 |
-| market_depth | 200, 354 | 310 |
+| market_data (stream and snapshot) | 200, 354, 10089, 10168 | 300 |
+| realtime_bars | 200, 354, 420, 10089 | 300 |
+| tick_by_tick | 200, 10089, 10189 | 300 |
+| market_depth | 200, 354, 10089 | 310 |
 | market_depth | 10092 (no depth for the security type and exchange) | none |
 | historical_data (subscribe / fetch) | 200, 162, 10314 | 366 "No historical data query found" |
 | historical_data (subscribe_with_updates) | 200, 162, 321 | 366 ([65 s capture](#cancel-after-a-rejected-keepuptodate-historical-request)) |
@@ -145,17 +145,12 @@ requests; first run 2026-11-25 09:57-10:01 UTC off-hours, same server.*
 
 ### 10089 ends the request without an end marker
 
-*Live 2026-11-24 off-hours, paper TWS, server 223, market data type real-time.*
+*Live 2026-11-24, paper TWS, server 223.*
 
-- AAPL snapshot, AAPL streaming market data and AAPL realtime bars each drew 10089 "Requested
-  market data requires additional subscription for API ... Delayed market data is available",
-  then nothing for 12-15 s: no ticks, no TickSnapshotEnd. A cancel afterwards drew 300 every
-  time, so TWS had already ended the request.
-- The client classifies 10089 as a data advisory (`DATA_ADVISORY_CODES`), so the stream stays
-  open and its drop still sends the cancel. #1297 ends the subscription on it.
-- With market data type delayed (3) or delayed-frozen (4), the same requests drew 10167 and
-  delayed ticks; frozen (2) drew 10168.
-- **Not probed:** RTH, and an account with delayed data enabled for the API.
+10089 ends a market data, snapshot, realtime bars, tick-by-tick or depth request: nothing
+follows it under any market data type, and a later cancel draws 300 (310 for depth). The
+client ends the subscription on it and skips the cancel. Runs, the per-type matrix and what
+was not probed: [market data type and permission notices](market-data.md#market-data-type-and-permission-notices).
 
 ### Cancel of a running historical bar request (162)
 

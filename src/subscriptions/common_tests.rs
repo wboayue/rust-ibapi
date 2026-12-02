@@ -283,12 +283,12 @@ fn rejection_ends_request_only_for_verified_codes() {
     // independently of the names. `other` is the code a leak would come from
     // where one is known (10197 on a market data snapshot).
     let cases = [
-        case("TickTypes", rejection_ends::<TickTypes>, &[200, 354, 10168], 10197),
-        case("Bar", rejection_ends::<Bar>, &[200, 354], 10197),
-        case("TickLast", rejection_ends::<TickLast>, &[200, 10189], 10197),
-        case("TickBidAsk", rejection_ends::<TickBidAsk>, &[200, 10189], 10197),
-        case("TickMidpoint", rejection_ends::<TickMidpoint>, &[200, 10189], 10197),
-        case("MarketDepths", rejection_ends::<MarketDepths>, &[200, 354], 10197),
+        case("TickTypes", rejection_ends::<TickTypes>, &[200, 354, 10089, 10168], 10197),
+        case("Bar", rejection_ends::<Bar>, &[200, 354, 10089], 10197),
+        case("TickLast", rejection_ends::<TickLast>, &[200, 10089, 10189], 10197),
+        case("TickBidAsk", rejection_ends::<TickBidAsk>, &[200, 10089, 10189], 10197),
+        case("TickMidpoint", rejection_ends::<TickMidpoint>, &[200, 10089, 10189], 10197),
+        case("MarketDepths", rejection_ends::<MarketDepths>, &[200, 354, 10089], 10197),
         case(
             "HistoricalDataFrame, keep_up_to_date",
             |code| rejection_ends_with::<HistoricalDataFrame>(code, &DecoderContext::default().with_keep_up_to_date(true)),
