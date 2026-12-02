@@ -55,6 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `contract_details(&contract)` (sync and async) returns the `ContractDetailsBuilder`: `fetch()` collects every row as `contract_details` did, and `subscribe()` streams them. `contract_details_stream` is removed; call `contract_details(&contract).subscribe()`. See [`docs/migration-6.0.md`](docs/migration-6.0.md#contract_details-returns-a-builder-contract_details_stream-is-removed) (#1454).
 - `option_chain` takes `impl Into<Symbol>` and `OptionChainBuilder::exchange` `impl Into<Exchange>`, so a `String`, `&Symbol` or `&Exchange` passes without `.as_str()`; `&str` callers are unchanged. `Symbol` and `Exchange` convert from a reference to themselves (#1458).
 - `historical_data(..).what_to_show(WhatToShow::Schedule)` returns `Error::InvalidArgument` from `fetch`, `subscribe` and `subscribe_with_updates`, with nothing sent. TWS answers it with a schedule frame the bar decoder doesn't read, so the request used to wait out its timeout (live 2026-12-02). Use `historical_schedule` (#1458).
 - A zero or negative `Duration` fails before sending: parsing one returns `ValidationError::InvalidField`, and `historical_data` and `historical_schedule` return it in `Error::Validation`. TWS rejects a zero count in every unit, and a negative count in the units probed (`D`, `S`), with error 321 (live 2026-12-02), which used to arrive as `Error::Notice` (#1458).

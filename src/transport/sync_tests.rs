@@ -749,7 +749,7 @@ fn contract_details_disconnect_raises_error() -> Result<(), Error> {
     bus.process_messages()?;
     let client = Client::stubbed(bus.clone(), server_version);
 
-    match client.contract_details(contract) {
+    match client.contract_details(contract).fetch() {
         Err(Error::ConnectionReset) => {}
         _ => panic!(),
     }

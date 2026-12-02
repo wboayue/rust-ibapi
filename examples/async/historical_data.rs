@@ -78,7 +78,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             // via contract_details for the canonical local_symbol.
             println!("Resolving front-month contract for ES...");
             let query = Contract::futures("ES").front_month().build();
-            let details = client.contract_details(&query).await?;
+            let details = client.contract_details(&query).fetch().await?;
             let front = details.into_iter().next().ok_or("No front-month contract found for ES")?;
             println!(
                 "  Found front-month: local_symbol='{}', contract_month='{}'",
