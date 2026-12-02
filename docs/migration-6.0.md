@@ -161,6 +161,7 @@ rows and notes.
 | [`DepthMarketDataDescription` fields are typed](#depthmarketdatadescription-fields-are-typed) | compile + serde | `utoipa` schema field name and types |
 | [`tick_by_tick` yields the ticks `history(n)` replays](#tick_by_tick-yields-the-ticks-historyn-replays) | runtime | replayed ticks arrive before live ones |
 | [`snapshot_once` is `fetch_snapshot`, which returns a rejection as an error](#snapshot_once-is-fetch_snapshot-which-returns-a-rejection-as-an-error) | compile |  |
+| [`market_depth` takes its row count as `u16`](#market_depth-takes-its-row-count-as-u16) | mixed | `market_depth(&contract, 0)` fails locally with `Error::Validation`, not TWS error 321 |
 
 **[Historical data](#historical-data)**
 
@@ -3095,6 +3096,33 @@ the request at the latest, with the ticks it has. Live, stocks, ES and EUR.USD e
 5 s timeout that returned that option's partial ticks before now returns `Err(Error::Timeout)`.
 Use more than 11 s. To keep partial ticks, subscribe with `.snapshot().subscribe()`
 and call `collect_for(timeout)` on the subscription, as `snapshot_once` did.
+
+### `market_depth` takes its row count as `u16`
+
+`market_depth(&contract, number_of_rows)` took the row count as an `i32` and sent it unchecked,
+so a negative count compiled and went to TWS. It now takes a `u16`, as
+[`TickByTickBuilder::history`](#tick_by_tick-takes-only-the-contract-historyn-sets-the-tick-count)
+and the [WSH `limit` setters](#wsh-limit-takes-u16-autofillis_specified-and-displaygroupupdatenew-are-removed)
+do. A count of 0, which TWS rejects with error 321, makes `subscribe()` return
+`Error::Validation` without sending.
+
+```rust,ignore
+// 5.x
+let depth = client.market_depth(&contract, rows).subscribe()?; // rows: i32
+
+// 6.0
+let depth = client.market_depth(&contract, u16::try_from(rows)?).subscribe()?;
+```
+
+At compile time: a non-negative integer literal compiles unchanged and sends the same value; an
+`i32` variable needs a conversion, and a negative literal no longer compiles.
+
+At runtime, which the compiler will not catch: in 5.x `market_depth(&contract, 0).subscribe()`
+returned `Ok`, and the subscription's first item was `Err(Error::Notice)` with TWS error 321. It
+now returns `Error::Validation` with `ValidationError::InvalidField` from `subscribe()`, and
+nothing is sent. No upper bound is
+checked. TWS may send fewer rows than requested
+([wire facts](wire-facts/market-data.md#market-depth-rows)).
 
 ## Historical data
 
