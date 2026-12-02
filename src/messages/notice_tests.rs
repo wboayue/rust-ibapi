@@ -56,7 +56,7 @@ fn notice_is_cancellation() {
         code: 202,
         message: "Order Cancelled - reason:".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     assert!(cancellation.is_cancellation());
     assert!(cancellation.is_informational());
@@ -68,7 +68,7 @@ fn notice_is_cancellation() {
         code: 200,
         message: "No security definition found".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     assert!(!error.is_cancellation());
 }
@@ -94,7 +94,7 @@ fn notice_is_warning() {
             code: 0,
             message: msg.to_string(),
             error_time: None,
-            advanced_order_reject_json: String::new(),
+            advanced_order_reject_json: None,
         };
         assert!(notice.is_warning(), "code 0 with message {msg:?} should be a warning");
         assert!(notice.is_informational());
@@ -118,7 +118,7 @@ fn notice_classifies_order_message_warning_from_text() {
         message: "Order Message:\nSELL 1 ES DEC'26\nWarning: Your order will not be placed at the exchange until 2026-08-17 08:30:00 US/Central."
             .to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     let rejection = Notice {
         message: "Order Message:\nOrder cannot be transmitted".to_string(),
@@ -166,7 +166,7 @@ fn notice_is_system_message() {
             code,
             message: msg.to_string(),
             error_time: None,
-            advanced_order_reject_json: String::new(),
+            advanced_order_reject_json: None,
         };
         assert!(notice.is_system_message(), "Code {} should be a system message", code);
         assert!(notice.is_informational());
@@ -181,7 +181,7 @@ fn notice_is_system_message() {
             code,
             message: format!("Non-system message with code {}", code),
             error_time: None,
-            advanced_order_reject_json: String::new(),
+            advanced_order_reject_json: None,
         };
         assert!(!notice.is_system_message(), "Code {} should not be a system message", code);
     }
@@ -214,7 +214,7 @@ fn notice_is_error() {
         code: 200,
         message: "No security definition found".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     assert!(error.is_error());
     assert!(!error.is_informational());
@@ -225,7 +225,7 @@ fn notice_is_error() {
         code: 202,
         message: "Order Cancelled".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     assert!(!cancellation.is_error());
     assert!(cancellation.is_informational());
@@ -236,7 +236,7 @@ fn notice_is_error() {
         code: 1100,
         message: "Connectivity lost".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     assert!(!system_msg.is_error());
     assert!(system_msg.is_informational());
@@ -247,7 +247,7 @@ fn notice_is_error() {
         code: 2107,
         message: "HMDS data farm connection is inactive.".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     assert!(!warning.is_error());
     assert!(warning.is_informational());

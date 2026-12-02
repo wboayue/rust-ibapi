@@ -356,7 +356,7 @@ fn for_earlier_subscription_turns_only_a_tws_error_into_a_notice() {
         code: 105,
         message: "Order being modified does not match original order.".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
 
     let from_error = RoutedItem::Error(Error::Notice(notice.clone())).for_earlier_subscription();

@@ -423,8 +423,8 @@ pub mod async_impl {
     use crate::client::r#async::Client;
     use crate::connection::common::StartupMessage;
     use crate::errors::Error;
+    use crate::notices::NoticeEvent;
     use crate::subscriptions::notice_stream::async_impl::NoticeStream;
-    use crate::subscriptions::NoticeEvent;
     use crate::transport::r#async::{Connector, BROADCAST_CHANNEL_CAPACITY};
     use crate::transport::rate_limiter::RateLimiter;
 

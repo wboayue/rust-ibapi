@@ -46,6 +46,7 @@ rows and notes.
 | [Wire enums serialize in their wire form](#wire-enums-serialize-in-their-wire-form) | serde | JSON and `utoipa` form of every wire enum; convert stored JSON |
 | [`OutgoingMessages` is crate-private; `IncomingMessages` is `#[non_exhaustive]`](#outgoingmessages-is-crate-private-incomingmessages-is-non_exhaustive) | compile |  |
 | [The hidden `sync` / `r#async` modules are crate-private](#the-hidden-sync--rasync-modules-are-crate-private) | compile |  |
+| [Notice types move to `ibapi::notices`](#notice-types-move-to-ibapinotices) | compile |  |
 
 **[Errors](#errors)**
 
@@ -58,6 +59,7 @@ rows and notes.
 | [`Error::ParseTime` is removed](#errorparsetime-is-removed) | compile |  |
 | [`Error::AccountUpdatesInUse` holds `String`s](#erroraccountupdatesinuse-holds-strings) | compile |  |
 | [`Error` display text is lowercase words, not variant names](#error-display-text-is-lowercase-words-not-variant-names) | runtime | `Error` `Display` text |
+| [`Notice::advanced_order_reject_json` is `Option<String>`](#noticeadvanced_order_reject_json-is-optionstring) | compile + serde | `utoipa` schema: the field is nullable; JSON unchanged |
 
 **[Client, connection and subscriptions](#client-connection-and-subscriptions)**
 
@@ -475,6 +477,35 @@ use ibapi::client::blocking::{Client, Subscription};
 use ibapi::Client as AsyncClient; // with the default `async` feature
 ```
 
+### Notice types move to `ibapi::notices`
+
+The notice family was split between the crate root and `ibapi::subscriptions`. It is now one
+module, `ibapi::notices`, and the old paths are removed:
+
+- from the crate root: `Notice`, `NoticeCategory`, `CancelReply`, `ConnectivityStatus`,
+  `DataFarm`, `DataFarmKind`, and the code constants `DATA_ADVISORY_CODES`,
+  `LIVE_UPDATES_DISCONNECTED_CODE`, `ORDER_CANCELLED_CODE`, `ORDER_CHANGE_REJECTION_CODES`,
+  `ORDER_CREATION_PENDING_CODE`, `ORDER_MESSAGE_CODE`, `ORDER_REJECTION_CODES`,
+  `ORDER_REJECTION_CODE_RANGE`, `POSITIONS_UNAVAILABLE_CODE`, `REQUEST_ERROR_CODES`,
+  `SYSTEM_MESSAGE_CODES` and `WARNING_CODE_RANGE`
+- from `ibapi::subscriptions`: `NoticeEvent`, `DroppedFrame`, `NoticeStream` and
+  `NoticeStreamIter`
+
+```rust,ignore
+// 5.x
+use ibapi::{ConnectivityStatus, Notice, NoticeCategory, ORDER_CANCELLED_CODE};
+use ibapi::subscriptions::{Gap, NoticeEvent, NoticeStream};
+
+// 6.0
+use ibapi::notices::{ConnectivityStatus, Notice, NoticeCategory, NoticeEvent, NoticeStream, ORDER_CANCELLED_CODE};
+use ibapi::subscriptions::Gap;
+```
+
+`Gap` stays in `ibapi::subscriptions`. `ibapi::prelude` still exports `Notice`,
+`NoticeCategory`, `CancelReply`, `ConnectivityStatus`, `DataFarm`, `DataFarmKind`,
+`NoticeEvent`, `DroppedFrame` and `NoticeStream`, so `use ibapi::prelude::*;` code is
+unchanged. The blocking stream is still at `ibapi::client::blocking::NoticeStream`.
+
 ## Errors
 
 ### `Error::Validation` replaces `Error::InvalidArgument` for bad input values
@@ -682,6 +713,28 @@ if err.to_string() == "ConnectionReset" { /* ... */ }
 if matches!(err, Error::ConnectionReset) { /* ... */ }
 ```
 
+### `Notice::advanced_order_reject_json` is `Option<String>`
+
+`Notice::advanced_order_reject_json` was a `String`, empty when the notice carried no JSON. It is
+now `Option<String>`, `None` when TWS sends the field absent or empty, matching `error_time`.
+
+```rust,ignore
+// 5.x
+if !notice.advanced_order_reject_json.is_empty() {
+    log_reject(&notice.advanced_order_reject_json);
+}
+let notice = Notice { advanced_order_reject_json: String::new(), /* .. */ };
+
+// 6.0
+if let Some(json) = &notice.advanced_order_reject_json {
+    log_reject(json);
+}
+let notice = Notice { advanced_order_reject_json: None, /* .. */ };
+```
+
+The serialized JSON is the same: the key is left out when there is no payload, as before. In
+the `utoipa` schema the field is nullable.
+
 ## Client, connection and subscriptions
 
 ### `cancel_and_drain` returns a failed cancel write as `Err`
@@ -836,7 +889,8 @@ for notice in notices.iter() {
 }
 
 // 6.0
-use ibapi::subscriptions::{Gap, NoticeEvent};
+use ibapi::subscriptions::Gap;
+use ibapi::notices::NoticeEvent;
 
 for event in notices.iter() {
     match event {

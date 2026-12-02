@@ -426,7 +426,7 @@ fn pending_notice(order_id: i32) -> Notice {
         code: crate::messages::ORDER_CREATION_PENDING_CODE,
         message: format!("Pending to create 1 orders: {order_id}"),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     }
 }
 

@@ -16,7 +16,7 @@ fn decoded_error_default() {
     assert_eq!(d.error_code, 0);
     assert_eq!(d.error_message, "");
     assert_eq!(d.error_time, None);
-    assert_eq!(d.advanced_order_reject_json, "");
+    assert_eq!(d.advanced_order_reject_json, None);
 }
 
 #[test]
@@ -29,13 +29,13 @@ fn notice_from_decoded_preserves_rich_payload() {
         error_code: 2104,
         error_message: "Market data farm OK".into(),
         error_time: Some(1_700_000_000_000),
-        advanced_order_reject_json: "{\"reject\":1}".into(),
+        advanced_order_reject_json: Some("{\"reject\":1}".into()),
     };
     let notice = Notice::from(payload);
 
     assert_eq!(notice.code, 2104);
     assert_eq!(notice.message, "Market data farm OK");
-    assert_eq!(notice.advanced_order_reject_json, "{\"reject\":1}");
+    assert_eq!(notice.advanced_order_reject_json.as_deref(), Some("{\"reject\":1}"));
     let expected = OffsetDateTime::from_unix_timestamp_nanos(1_700_000_000_000_i128 * 1_000_000).unwrap();
     assert_eq!(notice.error_time, Some(expected));
 }
@@ -44,19 +44,19 @@ fn notice_from_decoded_preserves_rich_payload() {
 fn notice_from_decoded_missing_optionals() {
     use crate::messages::Notice;
 
-    // Old format: error_time absent, JSON empty. Conversion preserves both.
+    // error_time and reject JSON absent. Conversion preserves both.
     let payload = DecodedError {
         request_id: -1,
         error_code: 200,
         error_message: "no security".into(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     let notice = Notice::from(payload);
 
     assert_eq!(notice.code, 200);
     assert_eq!(notice.error_time, None);
-    assert_eq!(notice.advanced_order_reject_json, "");
+    assert_eq!(notice.advanced_order_reject_json, None);
 }
 
 #[test]
@@ -68,7 +68,7 @@ fn error_from_decoded_projects_to_notice() {
         error_code: 200,
         error_message: "no security".into(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     let err = crate::Error::from(payload);
 
@@ -125,10 +125,34 @@ fn determine_routing_error_protobuf() {
             assert_eq!(payload.error_code, 2100);
             assert_eq!(payload.error_message, "Market data farm connection is OK");
             assert_eq!(payload.error_time, Some(1700000000000));
-            assert_eq!(payload.advanced_order_reject_json, "{\"hint\":\"check filters\"}");
+            assert_eq!(payload.advanced_order_reject_json.as_deref(), Some("{\"hint\":\"check filters\"}"));
         }
         routing => panic!("Expected Error routing, got {routing:?}"),
     }
+}
+
+#[test]
+fn determine_routing_error_protobuf_empty_reject_json_is_none() {
+    // TWS may send the field present but empty; it decodes the same as absent.
+    let mut envelope = error_envelope(Some(42), Some(201), "Order rejected");
+    envelope.advanced_order_reject_json = Some(String::new());
+    let message = proto_response(IncomingMessages::Error, envelope.encode_to_vec());
+
+    match determine_routing(&message) {
+        RoutingDecision::Error(payload) => assert_eq!(payload.advanced_order_reject_json, None),
+        routing => panic!("Expected Error routing, got {routing:?}"),
+    }
+    assert_eq!(crate::messages::Notice::from(&message).advanced_order_reject_json, None);
+}
+
+#[test]
+fn notice_from_response_message_carries_reject_json() {
+    let mut envelope = error_envelope(Some(42), Some(201), "Order rejected");
+    envelope.advanced_order_reject_json = Some("{\"reason\":\"x\"}".to_string());
+    let message = proto_response(IncomingMessages::Error, envelope.encode_to_vec());
+
+    let notice = crate::messages::Notice::from(&message);
+    assert_eq!(notice.advanced_order_reject_json.as_deref(), Some("{\"reason\":\"x\"}"));
 }
 
 #[test]
@@ -143,7 +167,7 @@ fn determine_routing_error_protobuf_unspecified_id() {
             assert_eq!(payload.error_code, 2104);
             assert_eq!(payload.error_message, "Market data farm connection is OK");
             assert_eq!(payload.error_time, None);
-            assert_eq!(payload.advanced_order_reject_json, "");
+            assert_eq!(payload.advanced_order_reject_json, None);
         }
         routing => panic!("Expected Error routing, got {routing:?}"),
     }
@@ -316,7 +340,7 @@ fn order_update_notice_gating() {
         error_code: 201,
         error_message: "Order rejected".into(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
 
     let notice = order_update_notice(&payload).expect("order-bound error should produce a notice");

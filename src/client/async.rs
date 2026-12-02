@@ -14,7 +14,7 @@ use crate::client::builders::client_builder::ClientConfig;
 use crate::common::request_helpers::{OneShotKind, OneShotTimeout};
 use crate::connection::{r#async::AsyncConnection, ConnectionMetadata};
 use crate::messages::OutgoingMessages;
-use crate::subscriptions::NoticeEvent;
+use crate::notices::NoticeEvent;
 use crate::transport::{
     r#async::{AsyncInternalSubscription, AsyncTcpMessageBus},
     AsyncMessageBus,
@@ -355,7 +355,7 @@ impl Client {
     /// Historical bars with live updates (`subscribe_with_updates`) also come back after an
     /// outage that ends the request without dropping the connection. When the request's HMDS
     /// farm breaks, TWS sends error 10182
-    /// ([`LIVE_UPDATES_DISCONNECTED_CODE`](crate::LIVE_UPDATES_DISCONNECTED_CODE)) and never
+    /// ([`LIVE_UPDATES_DISCONNECTED_CODE`](crate::notices::LIVE_UPDATES_DISCONNECTED_CODE)) and never
     /// serves that request again. The wrapper logs the 10182 at `warn`, waits until TWS reports
     /// a recovery, calls `open` again, and yields
     /// [`Gap::LiveUpdatesLost`](crate::subscriptions::Gap::LiveUpdatesLost) before the new
@@ -464,7 +464,7 @@ impl Client {
     /// connectivity codes 1100/1101/1102, farm-status 2104/2105/2106/2107/2108,
     /// and any other unrouted error/warning).
     ///
-    /// Each call returns a fresh, independent [`NoticeStream`](crate::subscriptions::NoticeStream);
+    /// Each call returns a fresh, independent [`NoticeStream`](crate::notices::NoticeStream);
     /// late subscribers do not see prior notices. The stream ends when the client shuts
     /// down; one created after shutdown is already ended.
     ///
@@ -489,7 +489,7 @@ impl Client {
     /// # Examples
     ///
     /// ```no_run
-    /// use ibapi::subscriptions::NoticeEvent;
+    /// use ibapi::notices::NoticeEvent;
     /// use ibapi::Client;
     ///
     /// #[tokio::main]

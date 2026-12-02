@@ -16,9 +16,9 @@ use crate::messages::{
     encode_length, encode_protobuf_message, split_message_id, IncomingMessages, Notice, OutgoingMessages, ResponseMessage, CLIENT_ID_IN_USE_CODE,
     PROTOBUF_MSG_ID,
 };
+use crate::notices::DroppedFrame;
 use crate::orders::{CommissionAndFeesReport, CompletedOrder, ExecutionData, OrderData, OrderStatus};
 use crate::server_versions;
-use crate::subscriptions::DroppedFrame;
 use crate::transport::common::NoticeSink;
 
 /// Domain-typed messages delivered to the startup callback during the
@@ -30,10 +30,10 @@ use crate::transport::common::NoticeSink;
 /// state worth resending. Frame kinds with no typed variant — and frames whose
 /// typed decoder fails — are routed to the notice stream
 /// ([`Client::notice_stream`](crate::Client::notice_stream)) instead, as
-/// [`DroppedFrame::UnexpectedInHandshake`](crate::subscriptions::DroppedFrame::UnexpectedInHandshake)
-/// and [`DroppedFrame::DecodeFailed`](crate::subscriptions::DroppedFrame::DecodeFailed).
+/// [`DroppedFrame::UnexpectedInHandshake`](crate::notices::DroppedFrame::UnexpectedInHandshake)
+/// and [`DroppedFrame::DecodeFailed`](crate::notices::DroppedFrame::DecodeFailed).
 /// A frame whose message id maps to no kind raises
-/// [`DroppedFrame::UnknownType`](crate::subscriptions::DroppedFrame::UnknownType).
+/// [`DroppedFrame::UnknownType`](crate::notices::DroppedFrame::UnknownType).
 #[derive(Debug)]
 #[non_exhaustive]
 #[allow(clippy::large_enum_variant)]
