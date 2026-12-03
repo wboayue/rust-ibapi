@@ -32,7 +32,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     println!("\nSubscribing to group events for group {}...", group_id);
-    let mut subscription = client.subscribe_to_group_events(group_id).await?;
+    let mut subscription = client.display_group_events(group_id).await?;
 
     println!("Listening for events. Change the contract in TWS group {} to see updates.", group_id);
 

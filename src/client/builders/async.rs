@@ -104,16 +104,11 @@ impl<'a> RequestBuilder<'a> {
         let request_id = self.request_id;
         let message_bus = self.client.message_bus.clone();
         async move {
-            let bound = BufferBound::for_stream::<T>(buffer_limit)?;
+            let bound = BufferBound::for_stream::<T>(buffer_limit, context)?;
             SubscriptionBuilder::<T>::new_with_components(context, message_bus)
                 .send_with_request_id_capped(request_id, message, bound, admission)
                 .await
         }
-    }
-
-    /// Send the request without creating a subscription
-    pub async fn send_raw(self, message: Vec<u8>) -> Result<AsyncInternalSubscription, Error> {
-        self.client.send_request(self.request_id, message).await
     }
 }
 

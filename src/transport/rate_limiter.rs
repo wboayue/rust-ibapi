@@ -82,6 +82,25 @@ pub struct RateLimiter {
 impl RateLimiter {
     /// At most `n` messages in any one-second window. `0` is rejected when
     /// the client connects.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::RateLimiter;
+    ///
+    /// // Stay under a limit tighter than the default 50 messages per second.
+    /// let limiter = RateLimiter::per_second(20);
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(limiter: RateLimiter) -> Result<(), ibapi::Error> {
+    /// let client = ibapi::Client::builder()
+    ///     .address("127.0.0.1:4002")
+    ///     .client_id(100)
+    ///     .rate_limiter(limiter)
+    ///     .connect()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn per_second(n: u32) -> Self {
         Self {
             inner: Arc::new(Mutex::new(Gcra::per_second(n))),

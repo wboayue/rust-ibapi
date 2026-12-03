@@ -19,7 +19,7 @@ fn display_group_update_response(contract_info: &str) -> crate::messages::Respon
 fn stubbed_subscription(responses: Vec<crate::messages::ResponseMessage>) -> (Arc<MessageBusStub>, DisplayGroupSubscription) {
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(responses));
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
-    let subscription = client.subscribe_to_group_events(1).expect("failed to subscribe");
+    let subscription = client.display_group_events(1).expect("failed to subscribe");
     (message_bus, subscription)
 }
 
@@ -78,4 +78,36 @@ fn borrowed_into_iter_yields_subscription_items() {
 fn owned_into_iter_consumes_subscription() {
     let (_bus, subscription) = stubbed_subscription(vec![display_group_update_response("265598@SMART")]);
     assert_first_data_eq(subscription.into_iter().next(), "265598@SMART");
+}
+
+#[test]
+fn update_contract_and_clear_send_contract_info() {
+    let (message_bus, subscription) = stubbed_subscription(vec![]);
+    subscription.update_contract(265598, "SMART").expect("update failed");
+    subscription.clear().expect("clear failed");
+
+    assert_eq!(request_message_count(&message_bus), 3);
+    assert_request(
+        &message_bus,
+        1,
+        &update_display_group_request().request_id(TEST_REQ_ID_FIRST).contract_info("265598@SMART"),
+    );
+    assert_request(
+        &message_bus,
+        2,
+        &update_display_group_request().request_id(TEST_REQ_ID_FIRST).contract_info("none"),
+    );
+}
+
+#[test]
+fn update_contract_takes_a_reference_to_the_exchange() {
+    let (message_bus, subscription) = stubbed_subscription(vec![]);
+    let contract = crate::contracts::Contract::stock("AAPL").build();
+    subscription.update_contract(265598, &contract.exchange).expect("update failed");
+
+    assert_request(
+        &message_bus,
+        1,
+        &update_display_group_request().request_id(TEST_REQ_ID_FIRST).contract_info("265598@SMART"),
+    );
 }

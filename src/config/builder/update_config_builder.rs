@@ -34,24 +34,86 @@ impl<'a, C> UpdateConfigBuilder<'a, C> {
     }
 
     /// Edit the API-level configuration (precautions and/or settings).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::config::{ApiConfig, ApiSettings};
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// // `.submit()` sends the edit.
+    /// let request = client.update_config().api(ApiConfig {
+    ///     settings: Some(ApiSettings {
+    ///         read_only_api: Some(true),
+    ///         ..Default::default()
+    ///     }),
+    ///     ..Default::default()
+    /// });
+    /// # }
+    /// ```
     pub fn api(mut self, api: ApiConfig) -> Self {
         self.api = Some(api);
         self
     }
 
     /// Edit the order-handling configuration.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::config::{OrdersConfig, OrdersSmartRouting};
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let request = client.update_config().orders(OrdersConfig {
+    ///     smart_routing: Some(OrdersSmartRouting {
+    ///         seek_price_improvement: Some(true),
+    ///         ..Default::default()
+    ///     }),
+    /// });
+    /// # }
+    /// ```
     pub fn orders(mut self, orders: OrdersConfig) -> Self {
         self.orders = Some(orders);
         self
     }
 
     /// Edit the lock-and-exit (auto-logoff) settings.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::config::{AutoLogoffPeriod, AutoLogoffType, LockAndExit};
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// // Restart the gateway at 11:45 PM instead of logging off.
+    /// let request = client.update_config().lock_and_exit(LockAndExit {
+    ///     auto_logoff_time: Some("11:45".to_owned()),
+    ///     auto_logoff_period: Some(AutoLogoffPeriod::Pm),
+    ///     auto_logoff_type: Some(AutoLogoffType::Restart),
+    /// });
+    /// # }
+    /// ```
     pub fn lock_and_exit(mut self, lock_and_exit: LockAndExit) -> Self {
         self.lock_and_exit = Some(lock_and_exit);
         self
     }
 
     /// Add a message-prompt edit. Call repeatedly to edit multiple prompts.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::config::{MessageAction, MessageSetting};
+    ///
+    /// # fn example(client: &ibapi::Client, id: i32) {
+    /// // Answer the prompt with this `id` "yes" without showing it.
+    /// let request = client.update_config().message(MessageSetting {
+    ///     id: Some(id),
+    ///     default_action: Some(MessageAction::Yes),
+    ///     ..Default::default()
+    /// });
+    /// # }
+    /// ```
     pub fn message(mut self, message: MessageSetting) -> Self {
         self.messages.push(message);
         self
@@ -59,6 +121,17 @@ impl<'a, C> UpdateConfigBuilder<'a, C> {
 
     /// Add several message-prompt edits at once (appends). Convenient for
     /// replaying a [`Config::messages`](crate::config::Config::messages) snapshot.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::config::Config;
+    ///
+    /// # fn example(client: &ibapi::Client, saved: Config) {
+    /// // Restore the prompts from a saved `client.config()` snapshot.
+    /// let request = client.update_config().messages(saved.messages);
+    /// # }
+    /// ```
     pub fn messages(mut self, messages: impl IntoIterator<Item = MessageSetting>) -> Self {
         self.messages.extend(messages);
         self
@@ -66,6 +139,21 @@ impl<'a, C> UpdateConfigBuilder<'a, C> {
 
     /// Acknowledge a warning from a prior [`UpdateConfigResponse`](crate::config::UpdateConfigResponse)
     /// so the gateway applies the edit on re-submission. Call once per warning.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::config::{OrdersConfig, UpdateConfigResponse};
+    ///
+    /// # fn example(client: &ibapi::Client, orders: OrdersConfig, response: UpdateConfigResponse) {
+    /// // `response` came back from a first `.submit()` of `orders` with a warning.
+    /// let mut request = client.update_config().orders(orders);
+    /// for warning in response.warnings {
+    ///     println!("accepting: {:?}", warning.title);
+    ///     request = request.accept_warning(warning);
+    /// }
+    /// # }
+    /// ```
     pub fn accept_warning(mut self, warning: ConfigWarning) -> Self {
         self.accepted_warnings.push(warning);
         self
@@ -74,12 +162,32 @@ impl<'a, C> UpdateConfigBuilder<'a, C> {
     /// Acknowledge several warnings at once (appends). Convenient for echoing a
     /// prior [`UpdateConfigResponse::warnings`](crate::config::UpdateConfigResponse)
     /// in one call before re-submitting.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::config::{OrdersConfig, UpdateConfigResponse};
+    ///
+    /// # fn example(client: &ibapi::Client, orders: OrdersConfig, response: UpdateConfigResponse) {
+    /// // Re-submit `orders`, accepting every warning the first `.submit()` returned.
+    /// let request = client.update_config().orders(orders).accept_warnings(response.warnings);
+    /// # }
+    /// ```
     pub fn accept_warnings(mut self, warnings: impl IntoIterator<Item = ConfigWarning>) -> Self {
         self.accepted_warnings.extend(warnings);
         self
     }
 
     /// Request that the gateway reset the API order-id sequence.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(client: &ibapi::Client) {
+    /// // `.submit()` sends the reset.
+    /// let request = client.update_config().reset_api_order_sequence();
+    /// # }
+    /// ```
     pub fn reset_api_order_sequence(mut self) -> Self {
         self.reset_api_order_sequence = true;
         self

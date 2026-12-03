@@ -110,6 +110,22 @@ fn connect_handshakes_against_real_socket() {
     assert_eq!(client.next_order_id(), 9000);
 }
 
+/// The builder's `connector` reaches the handshake over the caller's stream,
+/// with no `address`. Twin of the async test of the same name.
+#[test]
+fn connector_handshakes_over_caller_stream() {
+    let (addr, _h) = spawn_handshake_listener(default_handshake_frames());
+
+    let client = Client::builder()
+        .connector(move || std::net::TcpStream::connect(addr))
+        .client_id(100)
+        .connect()
+        .expect("connect over connector");
+
+    assert_eq!(client.server_version(), SERVER_VERSION);
+    assert_eq!(client.handshake_managed_accounts(), [TEST_ACCOUNT]);
+}
+
 /// `IBAPI_RAW_CAPTURE_DIR` has to reach the production socket, not just the
 /// frame-reading free function, and what it writes has to be the wire bytes
 /// with their length prefixes intact. That prefix is the field
@@ -213,7 +229,8 @@ fn builder_connect_with_notice_stream_captures_handshake_notice() {
 
     let n = notices
         .next_timeout(std::time::Duration::from_secs(2))
-        .expect("timed out waiting for handshake notice");
+        .expect("timed out waiting for handshake notice")
+        .expect_notice();
     assert_eq!(n.code, 2104);
 }
 

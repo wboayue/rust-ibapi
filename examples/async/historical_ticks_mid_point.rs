@@ -38,18 +38,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The first ticks after a start three days back: IBKR keeps limited tick
     // history, and three days back always reaches an open forex session.
     let start = OffsetDateTime::now_utc() - Duration::days(3);
-    let number_of_ticks = 1000; // Max 1000 ticks per request
     let trading_hours = TradingHours::Extended; // Include all hours for forex
 
-    // `filter_data()` drops notices and yields `Result<_, Error>`; `?` propagates
-    // a mid-stream error instead of letting it masquerade as end-of-data.
-    let mut tick_subscription = client
-        .historical_ticks(&contract, number_of_ticks)
+    let ticks = client
+        .historical_ticks(&contract)
         .starting(start)
         .trading_hours(trading_hours)
         .mid_point()
-        .await?
-        .filter_data();
+        .await?;
 
     println!("Starting at: {}", start);
     println!("\nTime                     | Midpoint Price");
@@ -59,8 +55,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut prices = Vec::new();
 
     // Process all historical ticks
-    while let Some(tick) = tick_subscription.next().await {
-        let tick = tick?;
+    for tick in &ticks {
         tick_count += 1;
         prices.push(tick.price);
 
@@ -104,21 +99,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("\n\nExample 2: Recent midpoint ticks");
     let contract2 = Contract::stock("AAPL").build();
 
-    let mut tick_subscription2 = client
-        .historical_ticks(&contract2, 100)
+    let recent_ticks = client
+        .historical_ticks(&contract2)
         .ending(OffsetDateTime::now_utc())
+        .count(100)
         .mid_point()
-        .await?
-        .filter_data();
+        .await?;
 
     println!("\nLast 10 midpoint ticks for AAPL:");
     println!("Time                     | Midpoint Price");
     println!("-------------------------|---------------");
-
-    let mut recent_ticks = Vec::new();
-    while let Some(tick) = tick_subscription2.next().await {
-        recent_ticks.push(tick?);
-    }
 
     // Show last 10 ticks
     for tick in recent_ticks.iter().rev().take(10).rev() {

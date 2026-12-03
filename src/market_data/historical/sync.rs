@@ -1,32 +1,33 @@
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::ops::ControlFlow;
 
-use log::error;
 use time::OffsetDateTime;
 
 use crate::client::blocking::ClientRequestBuilders;
 use crate::client::ids::RequestId;
-use crate::common::request_helpers::{self, empty_on_end_of_stream};
+use crate::common::request_helpers::{self, empty_on_end_of_stream, OneShotKind};
 use crate::common::retry::blocking::retry_on_connection_reset;
 use crate::contracts::Contract;
-use crate::protocol::{check_version, Features};
-use crate::subscriptions::common::{RoutedItem, SubscriptionItem};
-use crate::subscriptions::log_cancel_error;
-use crate::subscriptions::sync::{FilterData, Subscription, SubscriptionItemIterExt};
-use crate::transport::{InternalSubscription, MessageBus};
+use crate::subscriptions::sync::Subscription;
 use crate::{client::sync::Client, Error};
 
-use super::common::tick::{classify, TickAction};
+use super::common::tick_pages::{PagedTick, TickPages, MAX_TICKS_PER_REQUEST};
 use super::common::{self, encoders};
 use super::{
-    BarRequest, BarSize, Duration, HeadTimestampRequest, HistogramEntry, HistogramRequest, HistoricalData, HistoricalDataFrame, Schedule,
-    ScheduleRequest, TickDecoder, WhatToShow,
+    BarRequest, BarSize, Duration, HeadTimestampRequest, HistogramEntry, HistogramRequest, HistoricalData, HistoricalDataFrame, PagingStop, Schedule,
+    ScheduleRequest, TickDecoder, TickFrame, TicksBetween, TicksBetweenError, WhatToShow,
 };
 use crate::market_data::TradingHours;
 
 impl Client {
     /// Returns the timestamp of earliest available historical data for a contract and data type.
+    ///
+    /// # Arguments
+    /// * `contract` - [Contract] to retrieve the head timestamp for.
+    /// * `what_to_show` - requested bar type: [WhatToShow].
+    /// * `trading_hours` - Use [TradingHours::Regular] for data generated only during regular trading hours, or [TradingHours::Extended] to include data from outside regular trading hours.
+    ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
     ///
     /// # Examples
     ///
@@ -44,7 +45,7 @@ impl Client {
     ///
     /// let result = client.head_timestamp(&contract, what_to_show, trading_hours).expect("head timestamp failed");
     ///
-    /// print!("head_timestamp: {result:?}");
+    /// println!("head_timestamp: {result:?}");
     /// ```
     pub fn head_timestamp(&self, contract: &Contract, what_to_show: WhatToShow, trading_hours: TradingHours) -> Result<OffsetDateTime, Error> {
         request_helpers::blocking::one_shot_cancelling::<HeadTimestampRequest>(self, |request_id| {
@@ -123,14 +124,14 @@ impl Client {
     ///
     /// // Anchored to a specific end date:
     /// let schedule = client
-    ///     .historical_schedules(&contract, 30.days())
+    ///     .historical_schedule(&contract, 30.days())
     ///     .ending(datetime!(2023-04-15 0:00 UTC))
     ///     .fetch()
     ///     .expect("historical schedule request failed");
     ///
     /// // Extended-hours sessions, ending now:
     /// let schedule = client
-    ///     .historical_schedules(&contract, 30.days())
+    ///     .historical_schedule(&contract, 30.days())
     ///     .trading_hours(TradingHours::Extended)
     ///     .fetch()
     ///     .expect("historical schedule request failed");
@@ -139,7 +140,7 @@ impl Client {
     ///     println!("{session:?}");
     /// }
     /// ```
-    pub fn historical_schedules<'a>(&'a self, contract: &'a Contract, duration: Duration) -> super::HistoricalScheduleBuilder<'a, Self> {
+    pub fn historical_schedule<'a>(&'a self, contract: &'a Contract, duration: Duration) -> super::HistoricalScheduleBuilder<'a, Self> {
         super::HistoricalScheduleBuilder::new(self, contract, duration)
     }
 
@@ -149,11 +150,14 @@ impl Client {
     /// [`HistoricalTicksBuilder::last`](super::HistoricalTicksBuilder::last) /
     /// `.mid_point()` / `.bid_ask(IgnoreSize)`. Use
     /// [`HistoricalTicksBuilder::starting`](super::HistoricalTicksBuilder::starting) /
-    /// `.ending()` to anchor the query (at least one is required per IBKR).
+    /// `.ending()` to anchor the query: TWS takes exactly one, and the terminals
+    /// exist only once it is set. The terminal sends the request and returns the
+    /// complete reply as a `Vec`; `.count(n)` sets how many ticks it asks for
+    /// (default 1000, the most TWS serves). To fetch every tick in a range, use
+    /// `.between(start, end)` or `.latest(limit, end)`, which page.
     ///
     /// # Arguments
     /// * `contract` - [Contract] object that is subject of query
-    /// * `number_of_ticks` - Number of distinct data points. Max currently 1000 per request.
     ///
     /// # Examples
     ///
@@ -169,16 +173,18 @@ impl Client {
     ///
     /// // Trade ticks anchored at a start date:
     /// let trades = client
-    ///     .historical_ticks(&contract, 100)
+    ///     .historical_ticks(&contract)
     ///     .starting(datetime!(2023-04-15 0:00 UTC))
     ///     .trading_hours(TradingHours::Regular)
+    ///     .count(100)
     ///     .last()
     ///     .expect("historical ticks request failed");
     ///
     /// // Bid/ask ticks anchored at an end date, skipping size-only updates:
     /// let quotes = client
-    ///     .historical_ticks(&contract, 100)
+    ///     .historical_ticks(&contract)
     ///     .ending(datetime!(2023-04-15 0:00 UTC))
+    ///     .count(100)
     ///     .bid_ask(IgnoreSize::Yes)
     ///     .expect("historical ticks request failed");
     ///
@@ -187,51 +193,31 @@ impl Client {
     /// }
     /// # let _ = quotes;
     /// ```
-    pub fn historical_ticks<'a>(&'a self, contract: &'a Contract, number_of_ticks: i32) -> super::HistoricalTicksBuilder<'a, Self> {
-        super::HistoricalTicksBuilder::new(self, contract, number_of_ticks)
+    pub fn historical_ticks<'a>(&'a self, contract: &'a Contract) -> super::HistoricalTicksBuilder<'a, Self> {
+        super::HistoricalTicksBuilder::new(self, contract)
     }
 
-    /// Cancels an in-flight historical ticks request.
+    /// Requests a histogram of the contract's traded volume by price over a period.
     ///
     /// # Arguments
-    /// * `request_id` - The request ID of the historical ticks subscription to cancel.
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::client::blocking::Client;
-    /// use ibapi::contracts::Contract;
-    ///
-    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
-    ///
-    /// let contract = Contract::stock("MSFT").build();
-    /// let subscription = client.historical_ticks(&contract, 100).last().expect("request failed");
-    ///
-    /// // Holding the subscription, `subscription.cancel()` (or dropping it) does the same.
-    /// client.cancel_historical_ticks(subscription.request_id()).expect("cancel failed");
-    /// ```
-    pub fn cancel_historical_ticks(&self, request_id: i32) -> Result<(), Error> {
-        check_version(self.server_version(), Features::CANCEL_CONTRACT_DATA)?;
-
-        let message = encoders::encode_cancel_historical_ticks(request_id)?;
-        self.send_message(message)?;
-        Ok(())
-    }
-
-    /// Requests data histogram of specified contract.
-    ///
-    /// # Arguments
-    /// * `contract`  - [Contract] to retrieve [Histogram Entries](HistogramEntry) for.
+    /// * `contract`      - [Contract] to retrieve [Histogram Entries](HistogramEntry) for.
+    /// * `period`        - How far back the histogram reaches, ending now: any [`Duration`],
+    ///   such as `3.days()`, `2.weeks()` or `Duration::MONTH`. TWS answered seconds through
+    ///   years (live: 2026-12-02, paper, after hours: "1 year" took 95 s, "2 years" 166 s). A
+    ///   count of seconds is not the same span as the matching days or weeks (`docs/wire-facts/market-data.md#histogram-periods-spell-the-unit-out`).
     /// * `trading_hours` - Regular trading hours only, or include extended hours.
-    /// * `period`    - The time period of each histogram bar (e.g., `BarSize::Day`, `BarSize::Week`, `BarSize::Month`).
+    ///
+    /// # Errors
+    /// - [`Error::Validation`], with nothing sent, for a `period` whose count is zero or
+    ///   negative: TWS rejects it with 321.
+    /// - [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
     ///
     /// # Examples
     ///
     /// ```no_run
-    /// use time::macros::datetime;
-    ///
     /// use ibapi::contracts::Contract;
     /// use ibapi::client::blocking::Client;
-    /// use ibapi::market_data::historical::BarSize;
+    /// use ibapi::market_data::historical::ToDuration;
     /// use ibapi::market_data::TradingHours;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
@@ -239,16 +225,17 @@ impl Client {
     /// let contract = Contract::stock("GM").build();
     ///
     /// let histogram = client
-    ///     .histogram_data(&contract, TradingHours::Regular, BarSize::Week)
+    ///     .histogram_data(&contract, 3.days(), TradingHours::Regular)
     ///     .expect("histogram request failed");
     ///
     /// for item in &histogram {
     ///     println!("{item:?}");
     /// }
     /// ```
-    pub fn histogram_data(&self, contract: &Contract, trading_hours: TradingHours, period: BarSize) -> Result<Vec<HistogramEntry>, Error> {
+    pub fn histogram_data(&self, contract: &Contract, period: Duration, trading_hours: TradingHours) -> Result<Vec<HistogramEntry>, Error> {
+        let period = period.check()?;
         request_helpers::blocking::one_shot_cancelling::<HistogramRequest>(self, |request_id| {
-            encoders::encode_request_histogram_data(request_id, contract, trading_hours.use_rth(), period)
+            encoders::encode_request_histogram_data(request_id, contract, period, trading_hours.use_rth())
         })
         .or_else(empty_on_end_of_stream)
     }
@@ -257,7 +244,7 @@ impl Client {
 pub(crate) fn historical_data(client: &Client, request: BarRequest, request_id: RequestId) -> Result<HistoricalData, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
     // One deadline for both reads and every resend.
-    let deadline = request_helpers::blocking::one_shot_deadline(client);
+    let deadline = request_helpers::blocking::one_shot_deadline(client, OneShotKind::Download);
     let mut first_id = Some(request_id);
 
     retry_on_connection_reset(client, deadline, || {
@@ -292,6 +279,7 @@ pub(crate) fn historical_data_updates(
     request_id: RequestId,
     buffer_limit: Option<usize>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
+    common::validate_historical_data(request.end_date, request.what_to_show)?;
     let message = request.encode(request_id.raw(), true)?;
     let context = client.decoder_context().with_keep_up_to_date(true);
     client
@@ -315,33 +303,85 @@ pub(crate) fn historical_data_subscription(
 // pub(crate) internal plumbing called from `HistoricalTicksBuilder`; the
 // public API is already a builder, so flat args here are the deliberate
 // seam between the typed builder and the wire encoder. Internal, so the param
-// budget doesn't apply; the allow is for clippy's 8-arg lint.
-#[allow(clippy::too_many_arguments)]
+// budget doesn't apply.
 pub(crate) fn historical_ticks<T: TickDecoder<T>>(
     client: &Client,
     contract: &Contract,
     start: Option<OffsetDateTime>,
     end: Option<OffsetDateTime>,
     number_of_ticks: i32,
-    what_to_show: WhatToShow,
     trading_hours: TradingHours,
     ignore_size: bool,
-) -> Result<TickSubscription<T>, Error> {
-    let builder = client.request();
-    let request = encoders::encode_request_historical_ticks(
-        builder.request_id(),
-        contract,
-        start,
-        end,
-        number_of_ticks,
-        what_to_show,
-        trading_hours.use_rth(),
-        ignore_size,
-    )?;
-    let request_id = builder.request_id();
-    let subscription = builder.send_raw(request)?;
+) -> Result<Vec<T>, Error> {
+    let deadline = request_helpers::blocking::one_shot_deadline(client, OneShotKind::Download);
 
-    Ok(TickSubscription::new(subscription, request_id, Arc::clone(&client.message_bus)))
+    retry_on_connection_reset(client, deadline, || {
+        request_helpers::blocking::check_deadline(deadline)?;
+        let builder = client.request();
+        let request = encoders::encode_request_historical_ticks(
+            builder.request_id(),
+            contract,
+            start,
+            end,
+            number_of_ticks,
+            T::WHAT_TO_SHOW,
+            trading_hours.use_rth(),
+            ignore_size,
+        )?;
+
+        // Dropping the subscription before the `done` frame, on any error
+        // below, sends TWS's cancel; after it, nothing is sent.
+        let subscription = builder.send::<TickFrame<T>>(request)?;
+
+        let mut ticks = Vec::new();
+        loop {
+            let (batch, done) = request_helpers::blocking::next_frame(&subscription, deadline)?.into_ticks()?;
+            ticks.extend(batch);
+            if done {
+                return Ok(ticks);
+            }
+        }
+    })
+}
+
+// Pages `historical_ticks` backward from `end`, back to `start` or until `limit` ticks; see
+// `TickPages` for the rules. Each page is one `historical_ticks` call, so it takes its own
+// one-shot bound deadline and is resent after a connection reset. Same builder-to-encoder
+// seam as `historical_ticks`.
+pub(crate) fn historical_ticks_between<T: TickDecoder<T> + PagedTick>(
+    client: &Client,
+    contract: &Contract,
+    start: Option<OffsetDateTime>,
+    end: OffsetDateTime,
+    limit: Option<usize>,
+    trading_hours: TradingHours,
+    ignore_size: bool,
+) -> Result<TicksBetween<T>, TicksBetweenError<T>> {
+    let mut pages = TickPages::new(start, end, limit)?;
+
+    loop {
+        if pages.limit_reached() {
+            return Ok(pages.finish(PagingStop::LimitReached));
+        }
+
+        let page = historical_ticks::<T>(
+            client,
+            contract,
+            None,
+            Some(pages.request_end()),
+            MAX_TICKS_PER_REQUEST,
+            trading_hours,
+            ignore_size,
+        );
+        match page {
+            Ok(page) => {
+                if let ControlFlow::Break(stop) = pages.push(page) {
+                    return Ok(pages.finish(stop));
+                }
+            }
+            Err(error) => return Err(pages.fail(error)),
+        }
+    }
 }
 
 pub(crate) fn historical_schedule(
@@ -363,414 +403,6 @@ pub(crate) fn historical_schedule(
             false,
         )
     })
-}
-
-// TickSubscription and related types
-
-/// Shared subscription handle that decodes historical tick batches as they arrive.
-///
-/// Each [`next`](Self::next), [`try_next`](Self::try_next), or
-/// [`next_timeout`](Self::next_timeout) returns
-/// `Option<Result<SubscriptionItem<T>, Error>>`, the same shape as
-/// [`Subscription`](crate::subscriptions::Subscription):
-///
-/// * `None` — the stream has ended.
-/// * `Some(Ok(SubscriptionItem::Data(tick)))` — a decoded tick.
-/// * `Some(Ok(SubscriptionItem::Notice(n)))` — a non-fatal IB notice bound to
-///   this request; the stream stays open.
-/// * `Some(Err(e))` — terminal error (decode or transport); subsequent calls
-///   return `None`.
-///
-/// When you only care about ticks, use [`iter_data`](Self::iter_data) (or
-/// [`next_data`](Self::next_data)), which filter notices and yield
-/// `Result<T, Error>`.
-#[must_use = "TickSubscription must be polled (.next() or .iter_data()) to receive ticks; dropping it cancels the request"]
-pub struct TickSubscription<T: TickDecoder<T>> {
-    done: AtomicBool,
-    stream_ended: AtomicBool,
-    messages: InternalSubscription,
-    buffer: Mutex<VecDeque<T>>,
-    request_id: i32,
-    message_bus: Arc<dyn MessageBus>,
-    cancelled: AtomicBool,
-}
-
-impl<T: TickDecoder<T>> TickSubscription<T> {
-    fn new(messages: InternalSubscription, request_id: i32, message_bus: Arc<dyn MessageBus>) -> Self {
-        Self {
-            done: false.into(),
-            stream_ended: AtomicBool::new(false),
-            messages,
-            buffer: Mutex::new(VecDeque::new()),
-            request_id,
-            message_bus,
-            cancelled: AtomicBool::new(false),
-        }
-    }
-
-    /// The request ID TWS knows this request by, for [`Client::cancel_historical_ticks`](crate::client::blocking::Client::cancel_historical_ticks)
-    /// from code that does not hold the subscription, or to match it in logs.
-    pub fn request_id(&self) -> i32 {
-        self.request_id
-    }
-
-    /// Whether the stream has terminated and every later `next`, `try_next` or
-    /// `next_timeout` returns `None`: the last batch was read and its ticks
-    /// drained, or a terminal error or `Err(Error::Cancelled)` after
-    /// [`cancel`](Self::cancel) was returned. Distinguishes between the `None`
-    /// that [`try_next`](Self::try_next) and
-    /// [`next_timeout`](Self::next_timeout) return at the end and the one they
-    /// return while nothing has arrived yet.
-    pub fn is_terminated(&self) -> bool {
-        (self.done.load(Ordering::Relaxed) || self.stream_ended.load(Ordering::Relaxed)) && self.buffer.lock().unwrap().is_empty()
-    }
-
-    /// Cancel the historical-ticks request. After completion nothing is written.
-    /// Also fired automatically on `Drop` for unfinished subscriptions; explicit calls are idempotent.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::client::blocking::Client;
-    /// use ibapi::contracts::Contract;
-    ///
-    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
-    /// let contract = Contract::stock("MSFT").build();
-    /// let subscription = client.historical_ticks(&contract, 100).last().expect("request failed");
-    /// subscription.cancel();
-    /// ```
-    pub fn cancel(&self) {
-        if self.cancelled.swap(true, Ordering::Relaxed) {
-            return;
-        }
-
-        // After the last batch TWS has finished the request: nothing to
-        // write, but the registration still goes.
-        if !self.done.load(Ordering::Relaxed) {
-            match encoders::encode_cancel_historical_ticks(self.request_id) {
-                Ok(message) => {
-                    if let Err(e) = self.message_bus.send_message(&message) {
-                        log_cancel_error("historical ticks subscription", &e);
-                    }
-                }
-                Err(e) => error!("error encoding cancel historical ticks: {e}"),
-            }
-        }
-        self.messages.cancel();
-    }
-
-    /// Blocking iterator yielding `Result<SubscriptionItem<T>, Error>` — both
-    /// `Data` and `Notice` arms surface to the caller. Use
-    /// [`iter_data`](Self::iter_data) when you only want ticks.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::client::blocking::Client;
-    /// use ibapi::contracts::Contract;
-    /// use ibapi::subscriptions::SubscriptionItem;
-    ///
-    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
-    /// let contract = Contract::stock("MSFT").build();
-    /// let subscription = client.historical_ticks(&contract, 100).last().expect("request failed");
-    /// for item in subscription.iter() {
-    ///     match item {
-    ///         Ok(SubscriptionItem::Data(tick))   => println!("tick: {tick:?}"),
-    ///         Ok(SubscriptionItem::Notice(note)) => eprintln!("notice: {note}"),
-    ///         Err(e)                             => { eprintln!("error: {e}"); break; }
-    ///     }
-    /// }
-    /// ```
-    pub fn iter(&self) -> TickSubscriptionIter<'_, T> {
-        TickSubscriptionIter { subscription: self }
-    }
-
-    /// Non-blocking iterator. Same `SubscriptionItem<T>` shape as [`iter`](Self::iter);
-    /// see [`try_iter_data`](Self::try_iter_data) for the data-only variant.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::client::blocking::Client;
-    /// use ibapi::contracts::Contract;
-    ///
-    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
-    /// let contract = Contract::stock("MSFT").build();
-    /// let subscription = client.historical_ticks(&contract, 100).last().expect("request failed");
-    /// for tick in subscription.try_iter_data() {
-    ///     println!("tick: {:?}", tick.expect("decode error"));
-    /// }
-    /// ```
-    pub fn try_iter(&self) -> TickSubscriptionTryIter<'_, T> {
-        TickSubscriptionTryIter { subscription: self }
-    }
-
-    /// Iterator that waits up to `duration` for each item. Same `SubscriptionItem<T>`
-    /// shape as [`iter`](Self::iter); see [`timeout_iter_data`](Self::timeout_iter_data)
-    /// for the data-only variant.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use std::time::Duration;
-    /// use ibapi::client::blocking::Client;
-    /// use ibapi::contracts::Contract;
-    ///
-    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
-    /// let contract = Contract::stock("MSFT").build();
-    /// let subscription = client.historical_ticks(&contract, 100).last().expect("request failed");
-    /// for tick in subscription.timeout_iter_data(Duration::from_secs(5)) {
-    ///     println!("tick: {:?}", tick.expect("decode error"));
-    /// }
-    /// ```
-    pub fn timeout_iter(&self, duration: std::time::Duration) -> TickSubscriptionTimeoutIter<'_, T> {
-        TickSubscriptionTimeoutIter {
-            subscription: self,
-            timeout: duration,
-        }
-    }
-
-    /// Blocking data iterator that filters notices and yields `Result<T, Error>`.
-    /// Notices are logged at `warn!` level.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::client::blocking::Client;
-    /// use ibapi::contracts::Contract;
-    ///
-    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
-    /// let contract = Contract::stock("MSFT").build();
-    /// let subscription = client.historical_ticks(&contract, 100).last().expect("request failed");
-    /// for tick in subscription.iter_data() {
-    ///     println!("tick: {:?}", tick.expect("decode error"));
-    /// }
-    /// ```
-    pub fn iter_data(&self) -> FilterData<TickSubscriptionIter<'_, T>> {
-        self.iter().filter_data()
-    }
-
-    /// Non-blocking data iterator (notices filtered).
-    pub fn try_iter_data(&self) -> FilterData<TickSubscriptionTryIter<'_, T>> {
-        self.try_iter().filter_data()
-    }
-
-    /// Timeout-bounded data iterator (notices filtered).
-    pub fn timeout_iter_data(&self, duration: std::time::Duration) -> FilterData<TickSubscriptionTimeoutIter<'_, T>> {
-        self.timeout_iter(duration).filter_data()
-    }
-
-    /// Block until the next item is available.
-    ///
-    /// Returns the `SubscriptionItem<T>` envelope; use [`next_data`](Self::next_data)
-    /// when you only want ticks.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::client::blocking::Client;
-    /// use ibapi::contracts::Contract;
-    /// use ibapi::subscriptions::SubscriptionItem;
-    ///
-    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
-    /// let contract = Contract::stock("MSFT").build();
-    /// let subscription = client.historical_ticks(&contract, 100).last().expect("request failed");
-    /// while let Some(item) = subscription.next() {
-    ///     match item {
-    ///         Ok(SubscriptionItem::Data(tick))   => println!("tick: {tick:?}"),
-    ///         Ok(SubscriptionItem::Notice(note)) => eprintln!("notice: {note}"),
-    ///         Err(e)                             => { eprintln!("error: {e}"); break; }
-    ///     }
-    /// }
-    /// ```
-    pub fn next(&self) -> Option<Result<SubscriptionItem<T>, Error>> {
-        self.next_helper(|| self.messages.next_routed())
-    }
-
-    /// Attempt to fetch the next item without blocking.
-    ///
-    /// Same `SubscriptionItem<T>` shape as [`next`](Self::next). `None` means
-    /// either that nothing is queued right now or that the stream ended;
-    /// [`is_terminated`](Self::is_terminated) distinguishes between the two.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::client::blocking::Client;
-    /// use ibapi::contracts::Contract;
-    ///
-    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
-    /// let contract = Contract::stock("MSFT").build();
-    /// let subscription = client.historical_ticks(&contract, 100).last().expect("request failed");
-    /// if let Some(Ok(item)) = subscription.try_next() {
-    ///     println!("item: {item:?}");
-    /// }
-    /// ```
-    pub fn try_next(&self) -> Option<Result<SubscriptionItem<T>, Error>> {
-        self.next_helper(|| self.messages.try_next_routed())
-    }
-
-    /// Wait up to `duration` for the next item to arrive.
-    ///
-    /// Same `SubscriptionItem<T>` shape as [`next`](Self::next). `None` means
-    /// either that `duration` passed or that the stream ended;
-    /// [`is_terminated`](Self::is_terminated) distinguishes between the two.
-    /// Terminal errors come as `Some(Err(_))`.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use std::time::Duration;
-    /// use ibapi::client::blocking::Client;
-    /// use ibapi::contracts::Contract;
-    ///
-    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
-    /// let contract = Contract::stock("MSFT").build();
-    /// let subscription = client.historical_ticks(&contract, 100).last().expect("request failed");
-    /// if let Some(Ok(item)) = subscription.next_timeout(Duration::from_secs(5)) {
-    ///     println!("item: {item:?}");
-    /// }
-    /// ```
-    pub fn next_timeout(&self, duration: std::time::Duration) -> Option<Result<SubscriptionItem<T>, Error>> {
-        self.next_helper(|| self.messages.next_timeout_routed(duration))
-    }
-
-    /// Convenience: blocking `next` that filters out notices and yields just a tick.
-    /// Equivalent to `iter_data().next()`. Filtered notices are logged at `warn!`.
-    /// Use [`next`](Self::next) instead if you want to observe `Notice` items.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::client::blocking::Client;
-    /// use ibapi::contracts::Contract;
-    ///
-    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
-    /// let contract = Contract::stock("MSFT").build();
-    /// let subscription = client.historical_ticks(&contract, 100).last().expect("request failed");
-    /// while let Some(tick) = subscription.next_data() {
-    ///     println!("tick: {:?}", tick.expect("decode error"));
-    /// }
-    /// ```
-    pub fn next_data(&self) -> Option<Result<T, Error>> {
-        self.iter_data().next()
-    }
-
-    fn next_helper<F>(&self, next_routed: F) -> Option<Result<SubscriptionItem<T>, Error>>
-    where
-        F: Fn() -> Option<RoutedItem>,
-    {
-        loop {
-            if let Some(tick) = self.next_buffered() {
-                return Some(Ok(SubscriptionItem::Data(tick)));
-            }
-
-            // `done` (decoder said this was the last batch) and `stream_ended`
-            // (terminal error) are distinct: the former is graceful
-            // completion, the latter is termination. Either ends the stream once
-            // the buffer is drained.
-            if self.done.load(Ordering::Relaxed) || self.stream_ended.load(Ordering::Relaxed) {
-                return None;
-            }
-
-            let item = next_routed()?;
-
-            match classify::<T>(item) {
-                TickAction::Batch(ticks, done) => {
-                    self.buffer.lock().unwrap().extend(ticks);
-                    self.done.store(done, Ordering::Relaxed);
-                }
-                TickAction::Skip => {}
-                TickAction::Notice(notice) => return Some(Ok(SubscriptionItem::Notice(notice))),
-                TickAction::Error(e) => {
-                    self.stream_ended.store(true, Ordering::Relaxed);
-                    return Some(Err(e));
-                }
-            }
-        }
-    }
-
-    fn next_buffered(&self) -> Option<T> {
-        let mut buffer = self.buffer.lock().unwrap();
-        buffer.pop_front()
-    }
-}
-
-impl<T: TickDecoder<T>> Drop for TickSubscription<T> {
-    fn drop(&mut self) {
-        self.cancel();
-    }
-}
-
-/// A blocking iterator over `Result<SubscriptionItem<T>, Error>`.
-pub struct TickSubscriptionIter<'a, T: TickDecoder<T>> {
-    subscription: &'a TickSubscription<T>,
-}
-
-impl<T: TickDecoder<T>> Iterator for TickSubscriptionIter<'_, T> {
-    type Item = Result<SubscriptionItem<T>, Error>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.subscription.next()
-    }
-}
-
-impl<'a, T: TickDecoder<T>> IntoIterator for &'a TickSubscription<T> {
-    type Item = Result<SubscriptionItem<T>, Error>;
-    type IntoIter = TickSubscriptionIter<'a, T>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
-    }
-}
-
-/// An owned blocking iterator over `Result<SubscriptionItem<T>, Error>`.
-pub struct TickSubscriptionOwnedIter<T: TickDecoder<T>> {
-    subscription: TickSubscription<T>,
-}
-
-impl<T: TickDecoder<T>> Iterator for TickSubscriptionOwnedIter<T> {
-    type Item = Result<SubscriptionItem<T>, Error>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.subscription.next()
-    }
-}
-
-impl<T: TickDecoder<T>> IntoIterator for TickSubscription<T> {
-    type Item = Result<SubscriptionItem<T>, Error>;
-    type IntoIter = TickSubscriptionOwnedIter<T>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        TickSubscriptionOwnedIter { subscription: self }
-    }
-}
-
-/// A non-blocking iterator over `Result<SubscriptionItem<T>, Error>`.
-pub struct TickSubscriptionTryIter<'a, T: TickDecoder<T>> {
-    subscription: &'a TickSubscription<T>,
-}
-
-impl<T: TickDecoder<T>> Iterator for TickSubscriptionTryIter<'_, T> {
-    type Item = Result<SubscriptionItem<T>, Error>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.subscription.try_next()
-    }
-}
-
-/// An iterator that waits for the specified timeout duration for each item.
-pub struct TickSubscriptionTimeoutIter<'a, T: TickDecoder<T>> {
-    subscription: &'a TickSubscription<T>,
-    timeout: std::time::Duration,
-}
-
-impl<T: TickDecoder<T>> Iterator for TickSubscriptionTimeoutIter<'_, T> {
-    type Item = Result<SubscriptionItem<T>, Error>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.subscription.next_timeout(self.timeout)
-    }
 }
 
 #[cfg(test)]

@@ -40,3 +40,17 @@ async fn wsh_event_data_by_filter() {
         .expect("wsh_event_data_by_filter failed");
     let _item = subscription.next().await;
 }
+
+#[tokio::test]
+#[ignore]
+async fn wsh_event_data_by_filter_fetch() {
+    let client_id = ClientId::get();
+    let client = connect(&client_id).await;
+
+    let data = client
+        .wsh_event_data_by_filter("{}")
+        .fetch()
+        .await
+        .expect("wsh_event_data_by_filter fetch failed");
+    assert!(!data.data_json.is_empty());
+}

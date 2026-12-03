@@ -14,7 +14,7 @@ use crate::errors::Error;
 use crate::messages::{encode_raw_length, ResponseMessage};
 use crate::transport::common::{lock, FibonacciBackoff, MAX_RECONNECT_ATTEMPTS};
 use crate::transport::recorder::MessageRecorder;
-use crate::transport::sync::{NoticeBroadcaster, ShutdownSignal, Stream, TcpSocket, STARTUP_TIMEOUT_LIMIT};
+use crate::transport::sync::{Connector, NoticeBroadcaster, ShutdownSignal, Socket, Stream, STARTUP_TIMEOUT_LIMIT};
 
 type Response = Result<ResponseMessage, Error>;
 
@@ -55,19 +55,22 @@ impl<S: Stream> std::fmt::Debug for Connection<S> {
     }
 }
 
-impl Connection<TcpSocket> {
-    /// Open the socket and run the TWS handshake. Settings come from the
+impl Connection<Socket> {
+    /// Open the stream and run the TWS handshake. Settings come from the
     /// builder's validated `ConnectionConfig`.
     ///
     /// `notice_broadcaster` is shared with any pre-bound `NoticeStream`; the
     /// builder allocates it (and the matching receiver) before calling here.
     /// Persists across reconnects.
     pub(crate) fn connect(config: ConnectionConfig, notice_broadcaster: Arc<NoticeBroadcaster>) -> Result<Self, Error> {
-        let socket = match config.endpoint {
-            Endpoint::Tcp { address, tcp_no_delay } => TcpSocket::connect(&address, tcp_no_delay)?,
+        let connector = match config.endpoint {
+            Endpoint::Tcp { address, tcp_no_delay } => Connector::tcp(address, tcp_no_delay),
+            Endpoint::BlockingStream(connector) => connector,
+            // The blocking builder only sets a blocking connector.
             #[cfg(feature = "async")]
-            Endpoint::Stream(_) => return Err(Error::InvalidArgument("ClientBuilder: the blocking client has no connector".into())),
+            Endpoint::Stream(_) => return Err(Error::InvalidArgument("internal: an async connector reached the blocking client".into())),
         };
+        let socket = Socket::connect(connector)?;
         let mut connection = Self::with_socket(socket, config.client_id, config.startup_callback, notice_broadcaster);
         connection.max_reconnect_attempts = config.max_reconnect_attempts;
         connection.establish_connection()?;
@@ -120,6 +123,14 @@ impl<S: Stream> Connection<S> {
     pub fn connection_metadata(&self) -> ConnectionMetadata {
         let metadata = self.connection_metadata.lock().unwrap();
         metadata.clone()
+    }
+
+    /// This connection's order-id floor: the `nextValidId` its handshake read.
+    /// No earlier connection with this client id used an id at or above it
+    /// (live 2026-11-30, Gateway 226); an exercise's id can repeat after a
+    /// disconnect (live 2026-11-13, TWS 223).
+    pub(crate) fn order_id_floor(&self) -> i32 {
+        lock(&self.connection_metadata).next_order_id
     }
 
     /// Get the server version
@@ -222,12 +233,16 @@ impl<S: Stream> Connection<S> {
         }
     }
 
-    /// Write a protobuf message to the connection
+    /// Write a protobuf message to the connection; with `deadline`, nothing
+    /// is written once it has passed.
     pub(crate) fn write_message(&self, data: &[u8], deadline: Option<Instant>) -> Result<(), Error> {
         self.recorder.record_request(data);
         debug!("-> {:?}", data);
 
-        self.write_raw(data, deadline)
+        match deadline {
+            Some(deadline) => self.socket.write_all_before(&encode_raw_length(data), deadline),
+            None => self.write_raw(data),
+        }
     }
 
     /// Read a message from the connection
@@ -262,9 +277,9 @@ impl<S: Stream> Connection<S> {
     }
 
     /// Write raw bytes with a length prefix
-    pub(crate) fn write_raw(&self, data: &[u8], deadline: Option<Instant>) -> Result<(), Error> {
+    pub(crate) fn write_raw(&self, data: &[u8]) -> Result<(), Error> {
         let packet = encode_raw_length(data);
-        self.socket.write_all(&packet, deadline)?;
+        self.socket.write_all(&packet)?;
         Ok(())
     }
 
@@ -273,7 +288,7 @@ impl<S: Stream> Connection<S> {
         let handshake = self.connection_handler.format_handshake();
         debug!("-> handshake: {handshake:?}");
 
-        self.socket.write_all(&handshake, None)?;
+        self.socket.write_all(&handshake)?;
 
         let ack = parse_handshake_ack(&self.connection_handler, self.read_startup_frame())?;
 
@@ -287,7 +302,7 @@ impl<S: Stream> Connection<S> {
     // asks server to start processing messages
     pub(crate) fn start_api(&self) -> Result<(), Error> {
         let data = self.connection_handler.format_start_api(self.client_id);
-        self.write_raw(&data, None)?;
+        self.write_raw(&data)?;
         Ok(())
     }
 

@@ -6,22 +6,32 @@ use super::types::*;
 use super::{ComboLeg, Contract, SecurityType};
 use crate::builder::{Missing, ValidationError};
 use crate::contracts::ContractId;
-use crate::Error;
 
 /// Stock contract builder with type-safe API
 #[derive(Debug, Clone)]
 #[must_use = "StockBuilder does nothing until you call .build()"]
-pub struct StockBuilder<S = Missing> {
-    symbol: S,
+pub struct StockBuilder {
+    symbol: Symbol,
     exchange: Exchange,
     currency: Currency,
     primary_exchange: Option<Exchange>,
     trading_class: Option<String>,
 }
 
-impl StockBuilder<Missing> {
+impl StockBuilder {
     /// Start building a stock contract for the provided symbol.
-    pub fn new(symbol: impl Into<Symbol>) -> StockBuilder<Symbol> {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::StockBuilder;
+    ///
+    /// let aapl = StockBuilder::new("AAPL").build();
+    /// assert_eq!(aapl.symbol, "AAPL");
+    /// assert_eq!(aapl.exchange, "SMART");
+    /// assert_eq!(aapl.currency, "USD");
+    /// ```
+    pub fn new(symbol: impl Into<Symbol>) -> Self {
         StockBuilder {
             symbol: symbol.into(),
             exchange: "SMART".into(),
@@ -30,34 +40,81 @@ impl StockBuilder<Missing> {
             trading_class: None,
         }
     }
-}
 
-impl StockBuilder<Symbol> {
     /// Route the order to the specified exchange instead of the default.
+    ///
+    /// The currency stays USD. For a listing in another currency, also call
+    /// [`in_currency`](Self::in_currency): TWS finds no `700` on SEHK in USD (error 200).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let tencent = Contract::stock("700").on_exchange("SEHK").in_currency("HKD").build();
+    /// assert_eq!(tencent.exchange, "SEHK");
+    /// ```
     pub fn on_exchange(mut self, exchange: impl Into<Exchange>) -> Self {
         self.exchange = exchange.into();
         self
     }
 
     /// Quote the contract in a different currency.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let tencent = Contract::stock("700").on_exchange("SEHK").in_currency("HKD").build();
+    /// assert_eq!(tencent.currency, "HKD");
+    /// ```
     pub fn in_currency(mut self, currency: impl Into<Currency>) -> Self {
         self.currency = currency.into();
         self
     }
 
     /// Prefer a specific primary exchange when resolving the contract.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let msft = Contract::stock("MSFT").primary("NASDAQ").build();
+    /// assert_eq!(msft.exchange, "SMART");
+    /// assert_eq!(msft.primary_exchange, "NASDAQ");
+    /// ```
     pub fn primary(mut self, exchange: impl Into<Exchange>) -> Self {
         self.primary_exchange = Some(exchange.into());
         self
     }
 
     /// Hint the trading class for venues that require it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let aapl = Contract::stock("AAPL").trading_class("NMS").build();
+    /// assert_eq!(aapl.trading_class, "NMS");
+    /// ```
     pub fn trading_class(mut self, class: impl Into<String>) -> Self {
         self.trading_class = Some(class.into());
         self
     }
 
     /// Build the contract - cannot fail for stocks
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, SecurityType};
+    ///
+    /// let aapl = Contract::stock("AAPL").build();
+    /// assert_eq!(aapl.security_type, Some(SecurityType::Stock));
+    /// ```
     pub fn build(self) -> Contract {
         Contract {
             symbol: self.symbol,
@@ -71,24 +128,37 @@ impl StockBuilder<Symbol> {
     }
 }
 
-/// Option contract builder with type states for required fields
+/// Option contract builder with type states for required fields.
+///
+/// The type parameters track the strike (`K`) and expiry (`E`). Each starts as [`Missing`],
+/// and [`build`](OptionBuilder::build) exists only once both are set.
 #[derive(Debug, Clone)]
 #[must_use = "OptionBuilder does nothing until you call .build()"]
-pub struct OptionBuilder<Symbol = Missing, Strike = Missing, Expiry = Missing> {
+pub struct OptionBuilder<K = Missing, E = Missing> {
     symbol: Symbol,
     right: OptionRight,
-    strike: Strike,
-    expiry: Expiry,
+    strike: K,
+    expiry: E,
     exchange: Exchange,
     currency: Currency,
-    multiplier: u32,
+    multiplier: f64,
     primary_exchange: Option<Exchange>,
     trading_class: Option<String>,
 }
 
-impl OptionBuilder<Missing, Missing, Missing> {
+impl OptionBuilder {
     /// Begin constructing a call option contract for the provided symbol.
-    pub fn call(symbol: impl Into<Symbol>) -> OptionBuilder<Symbol, Missing, Missing> {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, OptionRight};
+    ///
+    /// let call = Contract::call("AAPL").strike(150.0).expires_on(2026, 12, 18).build()?;
+    /// assert_eq!(call.right, Some(OptionRight::Call));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn call(symbol: impl Into<Symbol>) -> Self {
         OptionBuilder {
             symbol: symbol.into(),
             right: OptionRight::Call,
@@ -96,14 +166,24 @@ impl OptionBuilder<Missing, Missing, Missing> {
             expiry: Missing,
             exchange: "SMART".into(),
             currency: "USD".into(),
-            multiplier: 100,
+            multiplier: 100.0,
             primary_exchange: None,
             trading_class: None,
         }
     }
 
     /// Begin constructing a put option contract for the provided symbol.
-    pub fn put(symbol: impl Into<Symbol>) -> OptionBuilder<Symbol, Missing, Missing> {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, OptionRight};
+    ///
+    /// let put = Contract::put("AAPL").strike(150.0).expires_on(2026, 12, 18).build()?;
+    /// assert_eq!(put.right, Some(OptionRight::Put));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn put(symbol: impl Into<Symbol>) -> Self {
         OptionBuilder {
             symbol: symbol.into(),
             right: OptionRight::Put,
@@ -111,17 +191,27 @@ impl OptionBuilder<Missing, Missing, Missing> {
             expiry: Missing,
             exchange: "SMART".into(),
             currency: "USD".into(),
-            multiplier: 100,
+            multiplier: 100.0,
             primary_exchange: None,
             trading_class: None,
         }
     }
 }
 
-// Can only set strike when symbol is present
-impl<E> OptionBuilder<Symbol, Missing, E> {
+// Can only set strike once
+impl<E> OptionBuilder<Missing, E> {
     /// Specify the option strike price. [`build()`](OptionBuilder::build) checks it.
-    pub fn strike(self, price: f64) -> OptionBuilder<Symbol, f64, E> {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let call = Contract::call("AAPL").strike(150.0).expires_on(2026, 12, 18).build()?;
+    /// assert_eq!(call.strike, Some(150.0));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn strike(self, price: f64) -> OptionBuilder<f64, E> {
         OptionBuilder {
             symbol: self.symbol,
             right: self.right,
@@ -136,10 +226,23 @@ impl<E> OptionBuilder<Symbol, Missing, E> {
     }
 }
 
-// Can only set expiry when symbol is present
-impl<S> OptionBuilder<Symbol, S, Missing> {
+// Can only set expiry once
+impl<K> OptionBuilder<K, Missing> {
     /// Provide an explicit expiration date.
-    pub fn expires(self, date: ExpirationDate) -> OptionBuilder<Symbol, S, ExpirationDate> {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ExpirationDate};
+    ///
+    /// let call = Contract::call("AAPL")
+    ///     .strike(150.0)
+    ///     .expires(ExpirationDate::new(2026, 12, 18)?)
+    ///     .build()?;
+    /// assert_eq!(call.last_trade_date_or_contract_month.unwrap().to_string(), "20261218");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn expires(self, date: ExpirationDate) -> OptionBuilder<K, ExpirationDate> {
         OptionBuilder {
             symbol: self.symbol,
             right: self.right,
@@ -155,48 +258,135 @@ impl<S> OptionBuilder<Symbol, S, Missing> {
 
     /// Convenience helper to set a specific calendar date.
     /// [`build()`](OptionBuilder::build) checks it.
-    pub fn expires_on(self, year: u16, month: u8, day: u8) -> OptionBuilder<Symbol, S, ExpirationDate> {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let call = Contract::call("AAPL").strike(150.0).expires_on(2026, 12, 18).build()?;
+    /// assert_eq!(call.last_trade_date_or_contract_month.unwrap().to_string(), "20261218");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn expires_on(self, year: u16, month: u8, day: u8) -> OptionBuilder<K, ExpirationDate> {
         self.expires(ExpirationDate::unchecked(year, month, day))
     }
 
     /// Set the expiry to the next Friday weekly contract.
-    pub fn expires_weekly(self) -> OptionBuilder<Symbol, S, ExpirationDate> {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// // The date depends on today's date.
+    /// let weekly = Contract::call("SPY").strike(600.0).expires_weekly().build()?;
+    /// println!("expires {}", weekly.last_trade_date_or_contract_month.unwrap());
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn expires_weekly(self) -> OptionBuilder<K, ExpirationDate> {
         self.expires(ExpirationDate::next_friday())
     }
 
     /// Set the expiry to the standard monthly contract.
-    pub fn expires_monthly(self) -> OptionBuilder<Symbol, S, ExpirationDate> {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// // The date depends on today's date.
+    /// let monthly = Contract::call("SPY").strike(600.0).expires_monthly().build()?;
+    /// println!("expires {}", monthly.last_trade_date_or_contract_month.unwrap());
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn expires_monthly(self) -> OptionBuilder<K, ExpirationDate> {
         self.expires(ExpirationDate::third_friday_of_month())
     }
 }
 
-// Optional setters available at any stage when symbol is present
-impl<S, E> OptionBuilder<Symbol, S, E> {
+// Optional setters available at any stage
+impl<K, E> OptionBuilder<K, E> {
     /// Route the option to a specific exchange.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let call = Contract::call("AAPL").strike(150.0).expires_on(2026, 12, 18).on_exchange("CBOE").build()?;
+    /// assert_eq!(call.exchange, "CBOE");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn on_exchange(mut self, exchange: impl Into<Exchange>) -> Self {
         self.exchange = exchange.into();
         self
     }
 
     /// Quote the option in a different currency.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let call = Contract::call("SAP").strike(200.0).expires_on(2026, 12, 18).on_exchange("EUREX").in_currency("EUR").build()?;
+    /// assert_eq!(call.currency, "EUR");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn in_currency(mut self, currency: impl Into<Currency>) -> Self {
         self.currency = currency.into();
         self
     }
 
-    /// Override the contract multiplier (defaults to 100).
-    pub fn multiplier(mut self, multiplier: u32) -> Self {
-        self.multiplier = multiplier;
+    /// Override the contract multiplier (defaults to 100). Takes an integer or a decimal.
+    /// [`build`](OptionBuilder::build) rejects one that isn't positive and finite.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ExpirationDate};
+    ///
+    /// let option = Contract::call("MBT")
+    ///     .strike(100_000.0)
+    ///     .expires(ExpirationDate::new(2026, 12, 24)?)
+    ///     .multiplier(0.1)
+    ///     .build()?;
+    /// assert_eq!(option.multiplier, Some(0.1));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn multiplier(mut self, multiplier: impl Into<f64>) -> Self {
+        self.multiplier = multiplier.into();
         self
     }
 
     /// Prefer a specific primary exchange when resolving the option.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let call = Contract::call("AAPL").strike(150.0).expires_on(2026, 12, 18).primary("CBOE").build()?;
+    /// assert_eq!(call.primary_exchange, "CBOE");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn primary(mut self, exchange: impl Into<Exchange>) -> Self {
         self.primary_exchange = Some(exchange.into());
         self
     }
 
     /// Hint the trading class used by this contract.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let weekly = Contract::call("SPX").strike(6000.0).expires_on(2026, 12, 18).trading_class("SPXW").build()?;
+    /// assert_eq!(weekly.trading_class, "SPXW");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn trading_class(mut self, class: impl Into<String>) -> Self {
         self.trading_class = Some(class.into());
         self
@@ -204,29 +394,49 @@ impl<S, E> OptionBuilder<Symbol, S, E> {
 }
 
 // Build only available when all required fields are set
-impl OptionBuilder<Symbol, f64, ExpirationDate> {
-    /// Finalize the option contract once symbol, strike, and expiry are set.
+impl OptionBuilder<f64, ExpirationDate> {
+    /// Finalize the option contract once strike and expiry are set.
     ///
     /// # Errors
     ///
-    /// [`Error::Validation`] with [`ValidationError::InvalidPrice`] unless the strike is
-    /// positive and finite, or [`ValidationError::InvalidDate`] unless the
-    /// [`expires_on`](OptionBuilder::expires_on) date is a real calendar date.
+    /// [`ValidationError::InvalidPrice`] unless the strike is positive and finite,
+    /// [`ValidationError::InvalidDate`] unless the [`expires_on`](OptionBuilder::expires_on)
+    /// date is a real calendar date, or [`ValidationError::InvalidField`] unless the
+    /// [`multiplier`](OptionBuilder::multiplier) is positive and finite.
     ///
-    /// [`ValidationError::InvalidPrice`]: crate::builder::ValidationError::InvalidPrice
-    /// [`ValidationError::InvalidDate`]: crate::builder::ValidationError::InvalidDate
-    pub fn build(self) -> Result<Contract, Error> {
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::builder::ValidationError;
+    /// use ibapi::contracts::{Contract, SecurityType};
+    ///
+    /// let call = Contract::call("AAPL").strike(150.0).expires_on(2026, 12, 18).build()?;
+    /// assert_eq!(call.security_type, Some(SecurityType::Option));
+    /// assert_eq!(call.multiplier, Some(100.0));
+    ///
+    /// let err = Contract::call("AAPL").strike(-1.0).expires_on(2026, 12, 18).build().unwrap_err();
+    /// assert!(matches!(err, ValidationError::InvalidPrice(_)));
+    /// # Ok::<(), ValidationError>(())
+    /// ```
+    pub fn build(self) -> Result<Contract, ValidationError> {
         let strike = Strike::new(self.strike)?;
         let expiry = self.expiry.validated()?;
+        if !self.multiplier.is_finite() || self.multiplier <= 0.0 {
+            return Err(ValidationError::InvalidField {
+                field: "Contract::multiplier",
+                value: self.multiplier.to_string(),
+                reason: "must be positive and finite".to_owned(),
+            });
+        }
         Ok(Contract {
             symbol: self.symbol,
             security_type: Some(SecurityType::Option),
-            strike: strike.value(),
+            strike: Some(strike.value()),
             right: Some(self.right),
             last_trade_date_or_contract_month: Some(expiry.into()),
             exchange: self.exchange,
             currency: self.currency,
-            multiplier: self.multiplier.to_string(),
+            multiplier: Some(self.multiplier),
             primary_exchange: self.primary_exchange.unwrap_or_else(|| Exchange::from("")),
             trading_class: self.trading_class.unwrap_or_default(),
             ..Default::default()
@@ -234,20 +444,34 @@ impl OptionBuilder<Symbol, f64, ExpirationDate> {
     }
 }
 
-/// Futures contract builder with type states
+/// Futures contract builder with type states.
+///
+/// The type parameter tracks the contract month (`M`). It starts as [`Missing`];
+/// [`expires_in`](FuturesBuilder::expires_in) or [`any_month`](FuturesBuilder::any_month) sets
+/// it, and only then can you `build`.
 #[derive(Debug, Clone)]
 #[must_use = "FuturesBuilder does nothing until you call .build()"]
-pub struct FuturesBuilder<Symbol = Missing, Month = Missing> {
+pub struct FuturesBuilder<M = Missing> {
     symbol: Symbol,
-    contract_month: Month,
+    contract_month: M,
     exchange: Exchange,
     currency: Currency,
-    multiplier: Option<u32>,
+    multiplier: Option<f64>,
 }
 
-impl FuturesBuilder<Missing, Missing> {
+impl FuturesBuilder {
     /// Start building a futures contract for the given symbol.
-    pub fn new(symbol: impl Into<Symbol>) -> FuturesBuilder<Symbol, Missing> {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{ContractMonth, FuturesBuilder};
+    ///
+    /// let es = FuturesBuilder::new("ES").expires_in(ContractMonth::new(2026, 12)?).build();
+    /// assert_eq!(es.exchange, "CME");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn new(symbol: impl Into<Symbol>) -> Self {
         FuturesBuilder {
             symbol: symbol.into(),
             contract_month: Missing,
@@ -258,9 +482,19 @@ impl FuturesBuilder<Missing, Missing> {
     }
 }
 
-impl FuturesBuilder<Symbol, Missing> {
+impl FuturesBuilder<Missing> {
     /// Specify the contract month to target for the future.
-    pub fn expires_in(self, month: ContractMonth) -> FuturesBuilder<Symbol, ContractMonth> {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth};
+    ///
+    /// let es = Contract::futures("ES").expires_in(ContractMonth::new(2026, 12)?).build();
+    /// assert_eq!(es.last_trade_date_or_contract_month.unwrap().to_string(), "202612");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn expires_in(self, month: ContractMonth) -> FuturesBuilder<ContractMonth> {
         FuturesBuilder {
             symbol: self.symbol,
             contract_month: month,
@@ -270,21 +504,34 @@ impl FuturesBuilder<Symbol, Missing> {
         }
     }
 
-    /// Shortcut for selecting the current front-month contract.
-    pub fn front_month(self) -> FuturesBuilder<Symbol, ContractMonth> {
-        self.expires_in(ContractMonth::front())
-    }
-
-    /// Shortcut for selecting the next quarterly contract.
-    pub fn next_quarter(self) -> FuturesBuilder<Symbol, ContractMonth> {
+    /// Shortcut for [`ContractMonth::next_quarter`]: the next March, June, September or December,
+    /// picked from today's date alone.
+    ///
+    /// Suits quarterly products that expire on the third Friday, such as ES and NQ. It doesn't
+    /// ask TWS whether that month is listed. To get the contract IB itself treats as the front
+    /// month, see [`Client::front_month`](crate::Client::front_month).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// // The month depends on today's date.
+    /// let es = Contract::futures("ES").next_quarter().build();
+    /// println!("contract month {}", es.last_trade_date_or_contract_month.unwrap());
+    /// ```
+    pub fn next_quarter(self) -> FuturesBuilder<ContractMonth> {
         self.expires_in(ContractMonth::next_quarter())
     }
 
     /// Leave the contract month unspecified for an open `contract_details` query.
     ///
     /// Use this when the month is what you are discovering: pass the resulting contract to
-    /// `contract_details(..)` to enumerate every listing, then pick or roll the front month
-    /// yourself from each `real_expiration_date`.
+    /// `contract_details(..)` to enumerate every listing, then pick the month by your own roll
+    /// rule. The earliest listing isn't always the one IB rolls to: on 2026-12-02 the earliest GC
+    /// and ZN listings were December, while IB's continuous future had moved on to February (GC)
+    /// and March (ZN). For IB's choice, see
+    /// [`Client::front_month`](crate::Client::front_month).
     ///
     /// # Examples
     ///
@@ -297,7 +544,7 @@ impl FuturesBuilder<Symbol, Missing> {
     ///     .any_month()
     ///     .build();
     /// ```
-    pub fn any_month(self) -> FuturesBuilder<Symbol, AnyMonth> {
+    pub fn any_month(self) -> FuturesBuilder<AnyMonth> {
         FuturesBuilder {
             symbol: self.symbol,
             contract_month: AnyMonth,
@@ -308,28 +555,81 @@ impl FuturesBuilder<Symbol, Missing> {
     }
 }
 
-impl<M> FuturesBuilder<Symbol, M> {
+impl<M> FuturesBuilder<M> {
     /// Route the futures contract to a specific exchange.
+    ///
+    /// The currency stays USD. For a future quoted in another currency, also call
+    /// [`in_currency`](Self::in_currency): TWS finds no HSI future on HKFE in USD (error 200).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth};
+    ///
+    /// let hsi = Contract::futures("HSI")
+    ///     .on_exchange("HKFE")
+    ///     .in_currency("HKD")
+    ///     .expires_in(ContractMonth::new(2026, 12)?)
+    ///     .build();
+    /// assert_eq!(hsi.exchange, "HKFE");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn on_exchange(mut self, exchange: impl Into<Exchange>) -> Self {
         self.exchange = exchange.into();
         self
     }
 
     /// Quote the future in a different currency.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth};
+    ///
+    /// let hsi = Contract::futures("HSI")
+    ///     .on_exchange("HKFE")
+    ///     .in_currency("HKD")
+    ///     .expires_in(ContractMonth::new(2026, 12)?)
+    ///     .build();
+    /// assert_eq!(hsi.currency, "HKD");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn in_currency(mut self, currency: impl Into<Currency>) -> Self {
         self.currency = currency.into();
         self
     }
 
-    /// Set a custom multiplier value for the contract.
-    pub fn multiplier(mut self, value: u32) -> Self {
-        self.multiplier = Some(value);
+    /// Set a custom multiplier value for the contract. Takes an integer or a decimal: CME's
+    /// micro crypto futures (MBT, MET) list `0.1`. It must be positive and finite: this
+    /// builder doesn't check, and sends `NaN`, `inf` or a negative as written.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth};
+    ///
+    /// let future = Contract::futures("MBT").multiplier(0.1).expires_in(ContractMonth::new(2026, 12)?).build();
+    /// assert_eq!(future.multiplier, Some(0.1));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn multiplier(mut self, value: impl Into<f64>) -> Self {
+        self.multiplier = Some(value.into());
         self
     }
 }
 
-impl FuturesBuilder<Symbol, ContractMonth> {
+impl FuturesBuilder<ContractMonth> {
     /// Finalize the futures contract once the contract month is chosen.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth, SecurityType};
+    ///
+    /// let es = Contract::futures("ES").expires_in(ContractMonth::new(2026, 12)?).build();
+    /// assert_eq!(es.security_type, Some(SecurityType::Future));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn build(self) -> Contract {
         Contract {
             symbol: self.symbol,
@@ -337,13 +637,13 @@ impl FuturesBuilder<Symbol, ContractMonth> {
             last_trade_date_or_contract_month: Some(self.contract_month.into()),
             exchange: self.exchange,
             currency: self.currency,
-            multiplier: self.multiplier.map(|m| m.to_string()).unwrap_or_default(),
+            multiplier: self.multiplier,
             ..Default::default()
         }
     }
 }
 
-impl FuturesBuilder<Symbol, AnyMonth> {
+impl FuturesBuilder<AnyMonth> {
     /// Finalize a month-less futures contract for an open `contract_details` query.
     ///
     /// The contract month is left empty so the contract enumerates every listing rather than
@@ -363,25 +663,35 @@ impl FuturesBuilder<Symbol, AnyMonth> {
             // last_trade_date_or_contract_month left empty (open query)
             exchange: self.exchange,
             currency: self.currency,
-            multiplier: self.multiplier.map(|m| m.to_string()).unwrap_or_default(),
+            multiplier: self.multiplier,
             ..Default::default()
         }
     }
 }
 
-/// Continuous futures contract builder with type states
+/// Continuous futures contract builder.
 #[derive(Debug, Clone)]
 #[must_use = "ContinuousFuturesBuilder does nothing until you call .build()"]
-pub struct ContinuousFuturesBuilder<Symbol = Missing> {
+pub struct ContinuousFuturesBuilder {
     symbol: Symbol,
     exchange: Exchange,
     currency: Currency,
-    multiplier: Option<u32>,
+    multiplier: Option<f64>,
 }
 
-impl ContinuousFuturesBuilder<Missing> {
+impl ContinuousFuturesBuilder {
     /// Create a continuous future contract for the given symbol.
-    pub fn new(symbol: impl Into<Symbol>) -> ContinuousFuturesBuilder<Symbol> {
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{ContinuousFuturesBuilder, SecurityType};
+    ///
+    /// let es = ContinuousFuturesBuilder::new("ES").build();
+    /// assert_eq!(es.security_type, Some(SecurityType::ContinuousFuture));
+    /// assert_eq!(es.exchange, "CME");
+    /// ```
+    pub fn new(symbol: impl Into<Symbol>) -> Self {
         ContinuousFuturesBuilder {
             symbol: symbol.into(),
             exchange: "CME".into(),
@@ -389,35 +699,75 @@ impl ContinuousFuturesBuilder<Missing> {
             multiplier: None,
         }
     }
-}
 
-impl ContinuousFuturesBuilder<Symbol> {
     /// Route the continuous future to a specific exchange.
+    ///
+    /// The currency stays USD. For a future quoted in another currency, also call
+    /// [`in_currency`](Self::in_currency).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let fesx = Contract::continuous_futures("ESTX50").on_exchange("EUREX").in_currency("EUR").build();
+    /// assert_eq!(fesx.exchange, "EUREX");
+    /// ```
     pub fn on_exchange(mut self, exchange: impl Into<Exchange>) -> Self {
         self.exchange = exchange.into();
         self
     }
 
     /// Quote the continuous future in a different currency.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let fesx = Contract::continuous_futures("ESTX50").on_exchange("EUREX").in_currency("EUR").build();
+    /// assert_eq!(fesx.currency, "EUR");
+    /// ```
     pub fn in_currency(mut self, currency: impl Into<Currency>) -> Self {
         self.currency = currency.into();
         self
     }
 
-    /// Set a custom multiplier value for the continuous future.
-    pub fn multiplier(mut self, value: u32) -> Self {
-        self.multiplier = Some(value);
+    /// Set a custom multiplier value for the continuous future. Takes an integer or a
+    /// decimal (`0.1`). It must be positive and finite: this builder doesn't check, and sends
+    /// `NaN`, `inf` or a negative as written.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let future = Contract::continuous_futures("MBT").multiplier(0.1).build();
+    /// assert_eq!(future.multiplier, Some(0.1));
+    /// ```
+    pub fn multiplier(mut self, value: impl Into<f64>) -> Self {
+        self.multiplier = Some(value.into());
         self
     }
 
     /// Finalize the continuous future contract definition.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, SecurityType};
+    ///
+    /// let es = Contract::continuous_futures("ES").build();
+    /// assert_eq!(es.security_type, Some(SecurityType::ContinuousFuture));
+    /// assert!(es.last_trade_date_or_contract_month.is_none());
+    /// ```
     pub fn build(self) -> Contract {
         Contract {
             symbol: self.symbol,
             security_type: Some(SecurityType::ContinuousFuture),
             exchange: self.exchange,
             currency: self.currency,
-            multiplier: self.multiplier.map(|m| m.to_string()).unwrap_or_default(),
+            multiplier: self.multiplier,
             ..Default::default()
         }
     }
@@ -434,6 +784,17 @@ pub struct ForexBuilder {
 
 impl ForexBuilder {
     /// Create a forex contract using the given base and quote currencies.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::ForexBuilder;
+    ///
+    /// let eur_usd = ForexBuilder::new("EUR", "USD").build();
+    /// assert_eq!(eur_usd.symbol, "EUR");
+    /// assert_eq!(eur_usd.currency, "USD");
+    /// assert_eq!(eur_usd.exchange, "IDEALPRO");
+    /// ```
     pub fn new(base: impl Into<Currency>, quote: impl Into<Currency>) -> Self {
         ForexBuilder {
             base: base.into(),
@@ -443,12 +804,30 @@ impl ForexBuilder {
     }
 
     /// Route the trade to a different forex venue.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let eur_usd = Contract::forex("EUR", "USD").on_exchange("FXCONV").build();
+    /// assert_eq!(eur_usd.exchange, "FXCONV");
+    /// ```
     pub fn on_exchange(mut self, exchange: impl Into<Exchange>) -> Self {
         self.exchange = exchange.into();
         self
     }
 
     /// Complete the forex contract definition.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, SecurityType};
+    ///
+    /// let eur_usd = Contract::forex("EUR", "USD").build();
+    /// assert_eq!(eur_usd.security_type, Some(SecurityType::ForexPair));
+    /// ```
     pub fn build(self) -> Contract {
         Contract {
             symbol: Symbol::new(self.base.0),
@@ -471,6 +850,16 @@ pub struct CryptoBuilder {
 
 impl CryptoBuilder {
     /// Create a crypto contract for the specified symbol (e.g. `BTC`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::CryptoBuilder;
+    ///
+    /// let btc = CryptoBuilder::new("BTC").build();
+    /// assert_eq!(btc.exchange, "PAXOS");
+    /// assert_eq!(btc.currency, "USD");
+    /// ```
     pub fn new(symbol: impl Into<Symbol>) -> Self {
         CryptoBuilder {
             symbol: symbol.into(),
@@ -480,24 +869,151 @@ impl CryptoBuilder {
     }
 
     /// Route the trade to a specific crypto venue.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let btc = Contract::crypto("BTC").on_exchange("ZEROHASH").build();
+    /// assert_eq!(btc.exchange, "ZEROHASH");
+    /// ```
     pub fn on_exchange(mut self, exchange: impl Into<Exchange>) -> Self {
         self.exchange = exchange.into();
         self
     }
 
     /// Quote the pair in an alternate fiat or stablecoin.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let btc = Contract::crypto("BTC").in_currency("USDC").build();
+    /// assert_eq!(btc.currency, "USDC");
+    /// ```
     pub fn in_currency(mut self, currency: impl Into<Currency>) -> Self {
         self.currency = currency.into();
         self
     }
 
     /// Finish building the crypto contract.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, SecurityType};
+    ///
+    /// let btc = Contract::crypto("BTC").build();
+    /// assert_eq!(btc.security_type, Some(SecurityType::Crypto));
+    /// ```
     pub fn build(self) -> Contract {
         Contract {
             symbol: self.symbol,
             security_type: Some(SecurityType::Crypto),
             exchange: self.exchange,
             currency: self.currency,
+            ..Default::default()
+        }
+    }
+}
+
+/// Index contract builder.
+///
+/// The type parameter holds the exchange: it starts as [`Missing`], and
+/// [`on_exchange`](Self::on_exchange) makes it [`Exchange`].
+/// [`build`](IndexBuilder::build) exists only then, so an index without an exchange
+/// does not compile:
+///
+/// ```compile_fail,E0599
+/// use ibapi::contracts::Contract;
+///
+/// let spx = Contract::index("SPX").build(); // no `build` before `on_exchange`
+/// ```
+#[derive(Debug, Clone)]
+#[must_use = "IndexBuilder does nothing until you call .build()"]
+pub struct IndexBuilder<E = Missing> {
+    symbol: Symbol,
+    exchange: E,
+    currency: Option<Currency>,
+}
+
+impl IndexBuilder {
+    /// Start building an index contract for the given symbol. See [`Contract::index`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::IndexBuilder;
+    ///
+    /// let ndx = IndexBuilder::new("NDX").on_exchange("NASDAQ").build();
+    /// ```
+    pub fn new(symbol: impl Into<Symbol>) -> Self {
+        IndexBuilder {
+            symbol: symbol.into(),
+            exchange: Missing,
+            currency: None,
+        }
+    }
+}
+
+impl<E> IndexBuilder<E> {
+    /// Set the index's host exchange, which TWS needs to resolve it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let spx = Contract::index("SPX").on_exchange("CBOE").build();
+    /// assert_eq!(spx.exchange, "CBOE");
+    /// ```
+    pub fn on_exchange(self, exchange: impl Into<Exchange>) -> IndexBuilder<Exchange> {
+        IndexBuilder {
+            symbol: self.symbol,
+            exchange: exchange.into(),
+            currency: self.currency,
+        }
+    }
+
+    /// Set the currency. Unset by default, which sends none. See [`Contract::index`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let dax = Contract::index("DAX").on_exchange("EUREX").in_currency("EUR").build();
+    /// assert_eq!(dax.currency, "EUR");
+    ///
+    /// let spx = Contract::index("SPX").on_exchange("CBOE").build();
+    /// assert_eq!(spx.currency, "");
+    /// ```
+    pub fn in_currency(mut self, currency: impl Into<Currency>) -> Self {
+        self.currency = Some(currency.into());
+        self
+    }
+}
+
+impl IndexBuilder<Exchange> {
+    /// Finish building the index contract.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, SecurityType};
+    ///
+    /// let spx = Contract::index("SPX").on_exchange("CBOE").build();
+    /// assert_eq!(spx.security_type, Some(SecurityType::Index));
+    /// ```
+    pub fn build(self) -> Contract {
+        Contract {
+            symbol: self.symbol,
+            security_type: Some(SecurityType::Index),
+            exchange: self.exchange,
+            // Not `unwrap_or_default()`: `Currency::default()` is USD, and an index sends none.
+            currency: self.currency.unwrap_or_else(|| Currency::from("")),
             ..Default::default()
         }
     }
@@ -533,7 +1049,7 @@ pub enum HasLegs {}
 
 /// Internal representation of a spread leg used by [SpreadBuilder].
 #[derive(Debug, Clone)]
-pub struct Leg {
+pub(crate) struct Leg {
     contract_id: i32,
     action: LegAction,
     ratio: i32,
@@ -543,6 +1059,16 @@ pub struct Leg {
 impl SpreadBuilder {
     /// Create a spread builder for the combo `symbol`, ready to accept legs. See
     /// [`Contract::spread`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::SpreadBuilder;
+    ///
+    /// let spread = SpreadBuilder::new("AAPL").vertical(100, 105).build()?;
+    /// assert_eq!(spread.exchange, "SMART");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn new(symbol: impl Into<Symbol>) -> Self {
         SpreadBuilder {
             legs: Vec::new(),
@@ -567,6 +1093,23 @@ impl<L> SpreadBuilder<L> {
     }
 
     /// Begin configuring a new leg for the spread.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, LegAction};
+    ///
+    /// let (long_call, short_call) = (100, 105);
+    /// let spread = Contract::spread("AAPL")
+    ///     .add_leg(long_call, LegAction::Buy)
+    ///     .done()
+    ///     .add_leg(short_call, LegAction::Sell)
+    ///     .done()
+    ///     .build()?;
+    /// assert_eq!(spread.combo_legs[1].contract_id, short_call);
+    /// assert_eq!(spread.combo_legs[1].action, LegAction::Sell);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn add_leg(self, contract_id: impl Into<ContractId>, action: LegAction) -> LegBuilder {
         LegBuilder {
             parent: self.into_state(),
@@ -582,6 +1125,18 @@ impl<L> SpreadBuilder<L> {
     /// Long calendar spread: sell the near-dated leg, buy the far-dated leg.
     ///
     /// Buy the combo to open. Both legs normally share strike and right.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, LegAction};
+    ///
+    /// let (near, far) = (100, 200);
+    /// let calendar = Contract::spread("AAPL").long_calendar(near, far).build()?;
+    /// assert_eq!(calendar.combo_legs[0].action, LegAction::Sell);
+    /// assert_eq!(calendar.combo_legs[1].action, LegAction::Buy);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn long_calendar(self, near_id: impl Into<ContractId>, far_id: impl Into<ContractId>) -> SpreadBuilder<HasLegs> {
         self.add_leg(near_id, LegAction::Sell).done().add_leg(far_id, LegAction::Buy).done()
     }
@@ -589,6 +1144,18 @@ impl<L> SpreadBuilder<L> {
     /// Short calendar spread: buy the near-dated leg, sell the far-dated leg.
     ///
     /// Buy the combo to open. Both legs normally share strike and right.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, LegAction};
+    ///
+    /// let (near, far) = (100, 200);
+    /// let calendar = Contract::spread("AAPL").short_calendar(near, far).build()?;
+    /// assert_eq!(calendar.combo_legs[0].action, LegAction::Buy);
+    /// assert_eq!(calendar.combo_legs[1].action, LegAction::Sell);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn short_calendar(self, near_id: impl Into<ContractId>, far_id: impl Into<ContractId>) -> SpreadBuilder<HasLegs> {
         self.add_leg(near_id, LegAction::Buy).done().add_leg(far_id, LegAction::Sell).done()
     }
@@ -596,6 +1163,8 @@ impl<L> SpreadBuilder<L> {
     /// Vertical spread: buy the long leg, sell the short leg.
     ///
     /// For an iron condor, use [`iron_condor`](Self::iron_condor).
+    ///
+    /// # Examples
     ///
     /// ```
     /// use ibapi::contracts::Contract;
@@ -611,6 +1180,8 @@ impl<L> SpreadBuilder<L> {
     /// Long straddle: buy a call and a put with the same strike and expiry.
     ///
     /// Buy the combo to open.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use ibapi::contracts::Contract;
@@ -629,6 +1200,8 @@ impl<L> SpreadBuilder<L> {
     /// Buy the combo to open. The legs are those of [`straddle`](Self::straddle); only the
     /// strikes differ.
     ///
+    /// # Examples
+    ///
     /// ```
     /// use ibapi::contracts::Contract;
     ///
@@ -644,6 +1217,8 @@ impl<L> SpreadBuilder<L> {
     ///
     /// All legs share right and expiry. Buy the combo to open. The legs are named fields, so a
     /// wing cannot be swapped with the body by argument order.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use ibapi::contracts::{ButterflyLegs, Contract};
@@ -673,6 +1248,8 @@ impl<L> SpreadBuilder<L> {
     /// combo to open: it opens for a credit, so the limit price is negative. TWS rejects a
     /// positive price with 201 ("Guaranteed-to-Lose"). The legs are named fields because four
     /// ids in a fixed order compile when swapped and build a different strategy.
+    ///
+    /// # Examples
     ///
     /// ```
     /// use ibapi::contracts::{Contract, IronCondorLegs};
@@ -723,12 +1300,32 @@ impl<L> SpreadBuilder<L> {
     }
 
     /// Override the spread currency, useful for non-USD underlyings.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let spread = Contract::spread("SAP").in_currency("EUR").on_exchange("EUREX").vertical(100, 105).build()?;
+    /// assert_eq!(spread.currency, "EUR");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn in_currency(mut self, currency: impl Into<Currency>) -> Self {
         self.currency = currency.into();
         self
     }
 
     /// Route the spread order to a specific exchange.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let spread = Contract::spread("AAPL").on_exchange("CBOE").vertical(100, 105).build()?;
+    /// assert_eq!(spread.exchange, "CBOE");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn on_exchange(mut self, exchange: impl Into<Exchange>) -> Self {
         self.exchange = exchange.into();
         self
@@ -830,6 +1427,7 @@ pub struct CollarLegs {
 }
 
 /// Builder for individual spread legs
+#[derive(Debug, Clone)]
 #[must_use = "LegBuilder must be terminated with .done() to add the leg to the SpreadBuilder"]
 pub struct LegBuilder {
     // `HasLegs` before the leg is pushed: `done()` is the only way out, and it pushes the leg.
@@ -839,18 +1437,48 @@ pub struct LegBuilder {
 
 impl LegBuilder {
     /// Set the contract ratio for the current leg.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, LegAction};
+    ///
+    /// let spread = Contract::spread("AAPL").add_leg(100, LegAction::Sell).ratio(2).done().build()?;
+    /// assert_eq!(spread.combo_legs[0].ratio, 2);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn ratio(mut self, ratio: i32) -> Self {
         self.leg.ratio = ratio;
         self
     }
 
     /// Target a specific exchange for the leg.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, LegAction};
+    ///
+    /// let spread = Contract::spread("AAPL").add_leg(100, LegAction::Buy).on_exchange("CBOE").done().build()?;
+    /// assert_eq!(spread.combo_legs[0].exchange, "CBOE");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn on_exchange(mut self, exchange: impl Into<Exchange>) -> Self {
         self.leg.exchange = Some(exchange.into());
         self
     }
 
     /// Finish the leg and return control to the parent spread builder.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, LegAction};
+    ///
+    /// let spread = Contract::spread("AAPL").add_leg(100, LegAction::Buy).done().build()?;
+    /// assert_eq!(spread.combo_legs.len(), 1);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn done(mut self) -> SpreadBuilder<HasLegs> {
         self.parent.legs.push(self.leg);
         self.parent

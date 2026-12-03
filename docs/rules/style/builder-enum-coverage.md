@@ -38,13 +38,14 @@ sed -n '/^pub struct Order {/,/^}/p' src/orders/mod.rs \
   | grep -vE ': (Option<)?(String|Vec)' | sed 's/^    pub //'
 ```
 
-That prints fifteen rows; drop `soft_dollar_tier` (a struct). Look each field up in
+That prints sixteen rows; drop the two structs, `soft_dollar_tier` and `delta_neutral` (a
+`DeltaNeutralHedge`, set by hand on a VOL order). Look each field up in
 `grep -oE 'pub fn [a-z_0-9]+' src/orders/builder/order_builder.rs`. Five misses are not gaps.
 Three have setters named for the variants or a neighboring field: `action`
 (`.buy()` / `.sell()` / `.sell_short()` / `.sell_long()`), `tif` (`.time_in_force()` and named
 siblings), `oca_type` (`.oca_group(group, OcaType)`). Two have no builder setter at all:
-`adjusted_order_type` is written by the free function `order_builder::attach_adjustable_stop`,
-and `delta_neutral_order_type` by hand on a VOL order. The `Vec` filter also hides
+`adjusted_order_type` and `adjustable_trailing_unit` are written by the free function
+`order_builder::attach_adjustable_stop`. The `Vec` filter also hides
 `conditions: Vec<OrderCondition>`, reachable through `.condition()`.
 
 `OrderType` is both the `order_type` field's type and what `.order_type(..)` takes. Cross-check
@@ -84,7 +85,7 @@ check is a read: list variants, list setters, compare. Do it when you touch eith
   Superseded in 6.0: the three variants, and `ComboLimit` / `ComboMarket`, shared a wire code
   with `Market` / `Limit` / `MarketToLimit` and were removed when `OrderType` became the
   `Order::order_type` field's type; `market_on_open()`, `limit_on_open()` and `at_auction()` set
-  the type and TIF themselves (`docs/migration-6.0.md` §32).
+  the type and TIF themselves ([migration guide](../../migration-6.0.md#orders-order-type-fields-are-optionordertype-not-string)).
 - #1076 — `.relative_limit_combo()` / `.relative_market_combo()`, the `OrderType` gaps the
   cross-check recipe was added to surface. No offset argument, matching C# `OrderSamples`.
 - #1082 — `.volatility_order(volatility, VolatilityType)` for `OrderType::Volatility`.

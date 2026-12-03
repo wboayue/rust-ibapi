@@ -1,9 +1,9 @@
-//! Fluent builder for a streamed contract-details request (TWS `reqContractDetails`).
+//! Fluent builder for a contract-details request (TWS `reqContractDetails`).
 //!
 //! Same shape as [`OptionChainBuilder`](crate::contracts::OptionChainBuilder):
 //! generic over `'a` + client type, per-feature terminal `impl` blocks. The
 //! request id is allocated when the builder is made, so a caller can record it
-//! before anything is written; `subscribe` sends once and never retries.
+//! before anything is written; `fetch` and `subscribe` send once and never retry.
 
 use crate::client::ids::RequestId;
 use crate::contracts::{Contract, ContractDetails};
@@ -11,19 +11,35 @@ use crate::contracts::{Contract, ContractDetails};
 use crate::transport::r#async::WriteAdmission;
 use crate::Error;
 
+/// Shared by every client's `fetch` and `subscribe`, so it sits outside the per-feature impls.
+impl<C> ContractDetailsBuilder<'_, C> {
+    /// TWS answers a BAG (`SecurityType::Spread`) with 321 "'BAG' isn't supported for contract
+    /// data request", with or without legs, for stock combos and a futures calendar alike (live:
+    /// 2026-11-23, server 223, and 2026-12-03, server 226, paper). No value makes a BAG valid
+    /// here, so it is [`Error::InvalidArgument`], before anything is sent.
+    fn check_request(&self) -> Result<(), Error> {
+        if self.contract.is_bag() {
+            return Err(Error::InvalidArgument(
+                "contract_details: TWS has no contract details for a BAG (spread); request each leg by its contract id".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Builder for a contract-details request that yields one [`ContractDetails`]
 /// per matching contract.
 ///
-/// Made by `Client::contract_details_stream`. Unlike `Client::contract_details`,
-/// which collects every row, the subscription can be read incrementally and
-/// dropped early, and its request id is known before the request is sent.
+/// Made by `Client::contract_details`. Terminals: `fetch` collects every row;
+/// `subscribe` returns a subscription that can be read incrementally and
+/// dropped early. The request id is known before the request is sent.
 ///
 /// Dropping the subscription before TWS's end marker has been read sends the
 /// native cancel (server 215+); dropping the builder sends nothing. Observed
 /// live, TWS keeps sending after the cancel, so the cancel saves no gateway
 /// work; rows arriving after the drop are discarded. To know when TWS is done
 /// with the request, use `cancel_and_drain` instead of dropping.
-#[must_use = "ContractDetailsBuilder does nothing until you call .subscribe()"]
+#[must_use = "ContractDetailsBuilder does nothing until you call .fetch() or .subscribe()"]
 pub struct ContractDetailsBuilder<'a, C> {
     client: &'a C,
     contract: &'a Contract,
@@ -41,7 +57,7 @@ impl<'a, C> ContractDetailsBuilder<'a, C> {
         }
     }
 
-    /// The request id `subscribe` will send. Allocated when the builder was
+    /// The request id `fetch` or `subscribe` will send. Allocated when the builder was
     /// made; nothing has been written yet. A dropped builder skips the id.
     pub fn request_id(&self) -> i32 {
         self.request_id.raw()
@@ -60,10 +76,10 @@ impl<'a, C> ContractDetailsBuilder<'a, C> {
     ///
     /// Without it, queueing is unbounded on the sync client, and on the async
     /// client capped by `ClientBuilder::channel_capacity` with the oldest rows
-    /// dropped (reported as a lag notice).
+    /// dropped (reported as [`Gap::Lagged`](crate::subscriptions::Gap::Lagged)).
     ///
-    /// `limit` must be `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT); otherwise `subscribe`
-    /// returns [`Error::InvalidArgument`] without sending.
+    /// `limit` must be `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT); otherwise `fetch`
+    /// and `subscribe` return [`Error::InvalidArgument`] without sending.
     ///
     /// On the async client only the original subscription's reads count. A
     /// clone's reads don't: if the original stops reading (or is dropped), the
@@ -81,7 +97,7 @@ use ibapi::Error;
 let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
 
 let contract = Contract::stock("AAPL").build();
-let subscription = client.contract_details_stream(&contract).buffer_limit(64).subscribe().expect("request failed");
+let subscription = client.contract_details(&contract).buffer_limit(64).subscribe().expect("request failed");
 for details in subscription.iter_data() {
     match details {
         Ok(details) => println!("{}", details.contract.contract_id),
@@ -104,7 +120,7 @@ async fn main() {
     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
 
     let contract = Contract::stock("AAPL").build();
-    let subscription = client.contract_details_stream(&contract).buffer_limit(64).subscribe().await.expect("request failed");
+    let subscription = client.contract_details(&contract).buffer_limit(64).subscribe().await.expect("request failed");
     let mut details = subscription.filter_data();
     while let Some(details) = details.next().await {
         match details {
@@ -125,11 +141,63 @@ async fn main() {
 
 #[cfg(feature = "sync")]
 impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
+    /// Send the request once and collect every [`ContractDetails`] TWS
+    /// returns, waiting for its end marker.
+    ///
+    /// The wait is bounded only when the client sets
+    /// [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout): that
+    /// timeout, counted from the call, covers rate-limit admission, the send and the whole reply.
+    /// Waiting for the writer lock, a socket write in progress, or writing the cancel can delay
+    /// the return past it. Without it, the default bounds don't apply and the wait has no time
+    /// bound, since a large reply can take long. For a bound on one call, use
+    /// [`subscribe`](Self::subscribe) and
+    /// [`collect_to_end_within`](crate::subscriptions::sync::Subscription::collect_to_end_within).
+    /// There is no retry: after a connection reset, build a new request (new id).
+    ///
+    /// # Errors
+    /// - [`Error::InvalidArgument`] if [`buffer_limit`](Self::buffer_limit) is outside
+    ///   `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT), before anything is sent.
+    /// - [`Error::InvalidArgument`] for a [`SecurityType::Spread`](crate::contracts::SecurityType::Spread)
+    ///   (BAG) contract, before anything is sent. TWS rejects a BAG with code 321 (live: 2026-12-03, paper).
+    /// - [`Error::Notice`] with the error TWS sends for the request, such as code 200 when no
+    ///   contract matches; on server 215+ that error also sends the native cancel.
+    /// - [`Error::ConnectionReset`] if the connection resets before TWS's end marker.
+    /// - [`Error::UnexpectedEndOfStream`] if the stream closes without TWS's end marker.
+    /// - [`Error::Timeout`] if the client's `one_shot_timeout` runs out before TWS's end marker.
+    ///   A request not yet sent is not sent; one already sent gets the native cancel on server
+    ///   215+.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    ///
+    /// let contract = Contract::stock("AAPL").build();
+    /// let details = client.contract_details(&contract).fetch().expect("request failed");
+    /// for detail in &details {
+    ///     println!("{} on {}", detail.contract.symbol, detail.contract.exchange);
+    /// }
+    /// ```
+    pub fn fetch(self) -> Result<Vec<ContractDetails>, Error> {
+        let deadline = self.client.one_shot_fixed().map(|timeout| std::time::Instant::now() + timeout);
+        let subscription = self.subscribe_before(deadline)?;
+        match deadline {
+            Some(deadline) => subscription.collect_to_end_before(deadline),
+            None => subscription.collect_to_end(),
+        }
+    }
+
     /// Send the request once, returning a subscription that yields one
     /// [`ContractDetails`] per matching contract and ends when TWS has sent
     /// them all.
     ///
     /// There is no retry: after a connection reset, build a new request (new id).
+    ///
+    /// # Errors
+    /// [`Error::InvalidArgument`], with nothing sent, as for [`fetch`](Self::fetch).
     ///
     /// # Examples
     ///
@@ -141,7 +209,7 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     ///
     /// let contract = Contract::stock("AAPL").build();
-    /// let request = client.contract_details_stream(&contract);
+    /// let request = client.contract_details(&contract);
     /// println!("request id: {}", request.request_id());
     ///
     /// let subscription = request.subscribe().expect("request failed");
@@ -156,6 +224,7 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
     ///             }
     ///         }
     ///         Ok(SubscriptionItem::Notice(notice)) => eprintln!("notice: {notice}"),
+    ///         Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///         Err(e) => {
     ///             eprintln!("error: {e}");
     ///             break;
@@ -167,21 +236,38 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
         self.subscribe_before(None)
     }
 
-    pub(in crate::contracts) fn subscribe_before(
-        self,
-        deadline: Option<std::time::Instant>,
-    ) -> Result<crate::subscriptions::sync::Subscription<ContractDetails>, Error> {
-        crate::contracts::sync::contract_details_stream(self.client, self.contract, self.request_id, self.buffer_limit, deadline)
+    fn subscribe_before(self, deadline: Option<std::time::Instant>) -> Result<crate::subscriptions::sync::Subscription<ContractDetails>, Error> {
+        self.check_request()?;
+        crate::contracts::sync::contract_details(self.client, self.contract, self.request_id, self.buffer_limit, deadline)
     }
 }
 
 #[cfg(feature = "async")]
 impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
-    /// Send the request once, returning a subscription that yields one
-    /// [`ContractDetails`] per matching contract and ends when TWS has sent
-    /// them all.
+    /// Send the request once and collect every [`ContractDetails`] TWS
+    /// returns, waiting for its end marker.
     ///
+    /// The wait is bounded only when the client sets
+    /// [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout): that timeout, counted from
+    /// the call, covers rate-limit admission, the send and the whole reply. Without it, the
+    /// default bounds don't apply and the wait has no time bound, since a large reply can take
+    /// long. For a bound on one call, use [`subscribe`](Self::subscribe) and
+    /// [`collect_to_end_within`](crate::subscriptions::Subscription::collect_to_end_within).
     /// There is no retry: after a connection reset, build a new request (new id).
+    ///
+    /// # Errors
+    /// - [`Error::InvalidArgument`] if [`buffer_limit`](Self::buffer_limit) is outside
+    ///   `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT), before anything is sent.
+    /// - [`Error::InvalidArgument`] for a [`SecurityType::Spread`](crate::contracts::SecurityType::Spread)
+    ///   (BAG) contract, before anything is sent. TWS rejects a BAG with code 321 (live: 2026-12-03, paper).
+    /// - [`Error::Notice`] with the error TWS sends for the request, such as code 200 when no
+    ///   contract matches; on server 215+ that error also sends the native cancel.
+    /// - [`Error::ConnectionReset`] if the connection resets before TWS's end marker.
+    /// - [`Error::UnexpectedEndOfStream`] if the stream closes without TWS's end marker.
+    /// - [`Error::Timeout`] if the client's `one_shot_timeout` runs out before TWS's end marker.
+    ///   A request not yet sent is not sent; one already sent gets the native cancel on server
+    ///   215+. A frame already being written when the timeout runs out, or when the future is
+    ///   dropped, is finished in the background before the cancel.
     ///
     /// # Examples
     ///
@@ -193,7 +279,55 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///
     ///     let contract = Contract::stock("AAPL").build();
-    ///     let request = client.contract_details_stream(&contract);
+    ///     let details = client.contract_details(&contract).fetch().await.expect("request failed");
+    ///     for detail in &details {
+    ///         println!("{} on {}", detail.contract.symbol, detail.contract.exchange);
+    ///     }
+    /// }
+    /// ```
+    pub async fn fetch(self) -> Result<Vec<ContractDetails>, Error> {
+        let Some(timeout) = self.client.one_shot_fixed() else {
+            return self.subscribe().await?.collect_to_end().await;
+        };
+        let deadline = tokio::time::Instant::now() + timeout;
+        let runtime = self.client.message_bus.runtime_handle().clone();
+        let (admission, cancel_write) = WriteAdmission::new(deadline);
+        // Spawned so a write in progress at the deadline still finishes its
+        // frame: cut off, it would truncate the shared socket.
+        let task = runtime.spawn(self.subscribe_before(Some(admission))?);
+        let mut subscription = tokio::select! {
+            biased;
+            () = tokio::time::sleep_until(deadline) => return Err(Error::Timeout),
+            result = task => match result {
+                Ok(subscription) => subscription?,
+                Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+                Err(_) => return Err(Error::Shutdown),
+            },
+        };
+        drop(cancel_write);
+        subscription.collect_to_end_before(deadline).await
+    }
+
+    /// Send the request once, returning a subscription that yields one
+    /// [`ContractDetails`] per matching contract and ends when TWS has sent
+    /// them all.
+    ///
+    /// There is no retry: after a connection reset, build a new request (new id).
+    ///
+    /// # Errors
+    /// [`Error::InvalidArgument`], with nothing sent, as for [`fetch`](Self::fetch).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///
+    ///     let contract = Contract::stock("AAPL").build();
+    ///     let request = client.contract_details(&contract);
     ///     println!("request id: {}", request.request_id());
     ///
     ///     let mut subscription = request.subscribe().await.expect("request failed");
@@ -208,6 +342,7 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
     ///                 }
     ///             }
     ///             Ok(SubscriptionItem::Notice(notice)) => eprintln!("notice: {notice}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => {
     ///                 eprintln!("error: {e}");
     ///                 break;
@@ -220,11 +355,12 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
         self.subscribe_before(None)?.await
     }
 
-    pub(in crate::contracts) fn subscribe_before(
+    fn subscribe_before(
         self,
         admission: Option<WriteAdmission>,
     ) -> Result<impl std::future::Future<Output = Result<crate::subscriptions::r#async::Subscription<ContractDetails>, Error>> + Send + 'static, Error>
     {
-        crate::contracts::r#async::contract_details_stream(self.client, self.contract, self.request_id, self.buffer_limit, admission)
+        self.check_request()?;
+        crate::contracts::r#async::contract_details(self.client, self.contract, self.request_id, self.buffer_limit, admission)
     }
 }

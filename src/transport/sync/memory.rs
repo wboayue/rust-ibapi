@@ -13,7 +13,6 @@
 use std::collections::VecDeque;
 use std::io;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Instant;
 
 use crate::errors::Error;
 use crate::transport::sync::{Io, Reconnect, Stream};
@@ -71,7 +70,7 @@ impl MemoryStream {
     }
 
     /// Signal EOF. Subsequent `read_message` calls return `Error::Io(UnexpectedEof)`,
-    /// matching `TcpSocket::read_message`'s behavior on a closed peer.
+    /// matching `Socket::read_message`'s behavior on a closed peer.
     pub fn hang_up(&self) {
         let (mutex, cv) = &*self.inner;
         mutex.lock().unwrap().hung_up = true;
@@ -104,12 +103,9 @@ impl Io for MemoryStream {
         }
     }
 
-    fn write_all(&self, buf: &[u8], deadline: Option<Instant>) -> Result<(), Error> {
+    fn write_all(&self, buf: &[u8]) -> Result<(), Error> {
         let (mutex, _) = &*self.inner;
         let mut inner = mutex.lock().unwrap();
-        if deadline.is_some_and(|deadline| deadline <= Instant::now()) {
-            return Err(Error::Timeout);
-        }
         if inner.retired {
             return Err(Error::Shutdown);
         }

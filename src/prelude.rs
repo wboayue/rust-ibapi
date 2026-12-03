@@ -38,17 +38,17 @@
 //! re-exports with `as` aliasing, not separate types.
 
 // Core client
+pub use crate::notices::{CancelReply, ConnectivityStatus, DataFarm, DataFarmKind, DroppedFrame, Notice, NoticeCategory, NoticeEvent, NoticeStream};
 pub use crate::Client;
 pub use crate::ClientBuilder;
 pub use crate::Error;
-pub use crate::{ConnectivityStatus, DataFarm, DataFarmKind, Notice, NoticeCategory};
 
 // Contract types
 pub use crate::contracts::{
     BondIdentifier, ButterflyLegs, CollarLegs, ContractMonth, Currency, Cusip, Exchange, ExpirationDate, Expiry, IronCondorLegs, Isin, LegAction,
     OptionRight, Strike, Symbol, TradingSession,
 };
-pub use crate::contracts::{Contract, OptionChainBuilder, SecurityType};
+pub use crate::contracts::{Contract, ContractDetailsBuilder, OptionChainBuilder, SecurityType};
 
 // Market data types - historical
 pub use crate::market_data::historical::{
@@ -58,29 +58,30 @@ pub use crate::market_data::historical::{
 
 // Market data types - realtime
 pub use crate::market_data::realtime::{
-    MarketDataBuilder, MarketDepthBuilder, Quote, RealtimeBarsBuilder, TickByTickBuilder, TickTypes, WhatToShow as RealtimeWhatToShow,
+    GenericTick, MarketDataBuilder, MarketDepthBuilder, Quote, RealtimeBarsBuilder, TickByTickBuilder, TickTypes, WhatToShow as RealtimeWhatToShow,
 };
 pub use crate::market_data::{IgnoreSize, MarketDataType, SmartDepth, TradingHours};
 
 // Order types
 pub use crate::orders::{
-    order_builder, Action, ApiOnly, AutoBind, ExecutionFilter, ExecutionFilterSide, ExecutionSide, OrderCancel, OrderOutcome, OrderUpdate, Orders,
-    PlaceOrder,
+    order_builder, Action, ApiOnly, AutoBind, CompletedOrder, ExecutionFilter, ExecutionFilterSide, ExecutionSide, OrderCancel, OrderLookup,
+    OrderOutcome, OrderUpdate, Orders, PlaceOrder,
 };
 
 // Account types
-pub use crate::accounts::types::{AccountGroup, AccountId, ModelCode};
 pub use crate::accounts::{
-    AccountSummaryResult, AccountSummaryTags, AccountUpdate, AccountUpdateMulti, FamilyCode, LedgerOnly, PnL, PnLSingle, PositionUpdate,
-    PositionUpdateMulti,
+    AccountGroup, AccountId, AccountSummaryResult, AccountSummaryTags, AccountUpdate, AccountUpdateMulti, FamilyCode, LedgerOnly, ModelCode, PnL,
+    PnLSingle, PositionUpdate, PositionUpdateMulti,
 };
 pub use crate::contracts::ContractId;
 pub use crate::orders::OrderId;
 
 // Subscription types (canonical home: crate::subscriptions)
+#[cfg(feature = "sync")]
+pub use crate::subscriptions::SubscriptionItemIterExt;
 #[cfg(feature = "async")]
 pub use crate::subscriptions::SubscriptionItemStreamExt;
-pub use crate::subscriptions::{Drained, NoticeStream, Subscription, SubscriptionItem};
+pub use crate::subscriptions::{CollectError, Drained, Gap, Subscription, SubscriptionItem};
 
 // Async-specific imports
 #[cfg(feature = "async")]

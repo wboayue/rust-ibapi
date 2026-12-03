@@ -17,6 +17,7 @@ pub(crate) mod shared_channel_configuration;
 mod tests;
 mod to_field;
 
+pub(crate) use notice::deserialize_non_empty;
 pub use notice::*;
 pub(crate) use to_field::ToField;
 
@@ -28,7 +29,12 @@ pub(crate) const PROTOBUF_MSG_ID: i32 = 200;
 pub(crate) const MESSAGE_ID_LEN: usize = 4;
 
 /// Messages emitted by TWS/Gateway over the market data socket.
+///
+/// `#[non_exhaustive]`: an id the client does not know already decodes as
+/// [`NotValid`](Self::NotValid), but supporting a new TWS message adds a
+/// variant, so the set grows across releases.
 #[derive(Debug, Default, PartialEq, Eq, Hash, Copy, Clone)]
+#[non_exhaustive]
 pub enum IncomingMessages {
     /// Gateway initiated shutdown.
     Shutdown = -2,
@@ -409,7 +415,7 @@ pub(crate) fn text_request_id_field(kind: IncomingMessages) -> Option<usize> {
 /// Outgoing message opcodes understood by TWS/Gateway.
 #[allow(dead_code)]
 #[derive(Debug, Copy, Clone, Eq, Hash, PartialEq)]
-pub enum OutgoingMessages {
+pub(crate) enum OutgoingMessages {
     /// Request streaming market data.
     RequestMarketData = 1,
     /// Cancel streaming market data.
@@ -984,7 +990,7 @@ pub(crate) struct ResponseMessage {
     kind: IncomingMessages,
     /// The numeric id `kind` was resolved from, retained because that mapping
     /// is lossy: every unrecognized id collapses to
-    /// [`IncomingMessages::NotValid`]. See [`UNKNOWN_MESSAGE_TYPE_CODE`] for
+    /// [`IncomingMessages::NotValid`]. See [`DroppedFrame::UnknownType`](crate::notices::DroppedFrame::UnknownType) for
     /// what the id buys a reader that the kind alone cannot. `None` when the
     /// message carried no id at all (a text payload with a missing or
     /// unparsable `fields[0]`, or `Default`); no `i32` can stand in for that,

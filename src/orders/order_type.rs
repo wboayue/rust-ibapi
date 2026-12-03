@@ -1,5 +1,6 @@
 //! [`OrderType`]: the TWS order-type code on [`Order`](crate::orders::Order)'s
-//! `order_type`, `adjusted_order_type` and `delta_neutral_order_type`, and the type
+//! `order_type` and `adjusted_order_type`, on a hedge's
+//! [`DeltaNeutralHedge::order_type`](crate::orders::DeltaNeutralHedge::order_type), and the type
 //! [`OrderBuilder::order_type`](crate::orders::OrderBuilder::order_type) takes.
 
 use serde::Deserialize;
@@ -254,7 +255,7 @@ impl OrderType {
 impl_wire_enum!(OrderType, fallback Unknown);
 
 /// Whether an order-type string means "no order type": empty, or `None` in any case. The
-/// Gateway echoes an unset `adjusted_order_type` / `delta_neutral_order_type` as `"None"`
+/// Gateway echoes an unset adjusted or delta-neutral hedge order type as `"None"`
 /// (`docs/wire-facts/orders.md`); IB's docs and legacy C# decoder spell it `"NONE"`, and TWS
 /// (as opposed to the Gateway) was not probed, so the match ignores case.
 pub(crate) fn is_unset_order_type(code: &str) -> bool {
@@ -263,8 +264,7 @@ pub(crate) fn is_unset_order_type(code: &str) -> bool {
 
 /// Deserializer for `Order`'s `Option<OrderType>` fields: `null` and any code
 /// [`is_unset_order_type`] accepts are `None`. 5.x serialized an unset `order_type` as `""`
-/// and an unset `adjusted_order_type` or `delta_neutral_order_type` as TWS echoed it,
-/// `"None"`, so that JSON still loads.
+/// and an unset `adjusted_order_type` as TWS echoed it, `"None"`, so that JSON still loads.
 pub(crate) fn deserialize_optional_order_type<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<OrderType>, D::Error> {
     match Option::<String>::deserialize(deserializer)?.as_deref() {
         None => Ok(None),

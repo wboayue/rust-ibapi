@@ -35,7 +35,6 @@ fn decode_open_order_proto_works() {
     };
 
     let result = decode_open_order_proto(proto_msg).unwrap();
-    assert_eq!(result.order_id, 42);
     assert_eq!(result.contract.contract_id, 265598);
     assert_eq!(result.contract.symbol.to_string(), "AAPL");
     assert_eq!(result.order.order_id, 42);
@@ -46,15 +45,33 @@ fn decode_open_order_proto_works() {
     assert_eq!(result.order_state.status, OrderStatusKind::Submitted);
 }
 
+/// `OpenOrder` carries the id twice, at the top level and on the order: the order's own
+/// id wins, and the top-level id fills it when the order leaves it out.
+#[test]
+fn decode_open_order_id_prefers_order_then_top_level() {
+    for (label, top_level, on_order, expected) in [
+        ("both", Some(7), Some(13), 13),
+        ("top level only", Some(7), None, 7),
+        ("order only", None, Some(13), 13),
+        ("neither", None, None, 0),
+    ] {
+        let mut proto_msg = crate::testdata::builders::orders::open_order().to_proto();
+        proto_msg.order_id = top_level;
+        proto_msg.order.as_mut().unwrap().order_id = on_order;
+        let result = decode_open_order_proto(proto_msg).unwrap();
+        assert_eq!(result.order.order_id, expected, "{label}");
+    }
+}
+
 /// TWS leaves `refFuturesConId` out of a stock order's frame (live, server 226); absent
 /// must not read as con id 0.
 #[test]
-fn decode_open_order_ref_futures_con_id_by_presence() {
+fn decode_open_order_ref_futures_contract_id_by_presence() {
     for (label, sent, expected) in [("sent", Some(495512563), Some(495512563)), ("absent", None, None)] {
         let mut proto_msg = crate::testdata::builders::orders::open_order().to_proto();
         proto_msg.order.as_mut().unwrap().ref_futures_con_id = sent;
         let result = decode_open_order_proto(proto_msg).unwrap();
-        assert_eq!(result.order.ref_futures_con_id, expected, "{label}");
+        assert_eq!(result.order.ref_futures_contract_id, expected, "{label}");
     }
 }
 
@@ -174,6 +191,7 @@ fn decode_execution_data_proto_works() {
             price: Some(152.5),
             perm_id: Some(99999),
             is_price_revision_pending: Some(true),
+            order_ref: Some("ref1".into()),
             ..Default::default()
         }),
     };
@@ -182,6 +200,8 @@ fn decode_execution_data_proto_works() {
     assert_eq!(result.request_id, 42);
     assert_eq!(result.contract.contract_id, 265598);
     assert_eq!(result.execution.execution_id, "exec001");
+    assert_eq!(result.execution.account, "DU1234");
+    assert_eq!(result.execution.order_ref, "ref1");
     assert_eq!(result.execution.shares, 50.0);
     assert_eq!(result.execution.price, 152.5);
     assert_eq!(result.execution.perm_id, 99999);
@@ -215,8 +235,6 @@ fn decode_completed_order_proto_works() {
     };
 
     let result = decode_completed_order_proto(proto_msg).unwrap();
-    // Completed orders always report `order_id = -1` (legacy text-decoder sentinel).
-    assert_eq!(result.order_id, -1);
     assert_eq!(result.order.order_id, 200);
     assert_eq!(result.contract.contract_id, 265598);
     assert_eq!(result.contract.symbol, Symbol::from("AAPL"));
@@ -244,7 +262,7 @@ fn decode_open_order_proto_via_builder() {
         .to_proto();
 
     let result = super::decode_open_order_proto(p).unwrap();
-    assert_eq!(result.order_id, 42);
+    assert_eq!(result.order.order_id, 42);
     assert_eq!(result.contract.contract_id, 265598);
     assert_eq!(result.contract.symbol, Symbol::from("AAPL"));
     assert_eq!(result.order.action, Action::Buy);
@@ -671,10 +689,32 @@ fn proto_order() -> proto::Order {
 }
 
 #[test]
+fn decode_order_short_sale_slot_keeps_location_only_for_third_party() {
+    for (slot, expected) in [
+        (
+            2,
+            ShortSaleSlot::ThirdParty {
+                designated_location: "XYZ".into(),
+            },
+        ),
+        (1, ShortSaleSlot::Broker),
+        (0, ShortSaleSlot::None),
+    ] {
+        let order = decode_order(&proto::Order {
+            short_sale_slot: Some(slot),
+            designated_location: Some("XYZ".into()),
+            ..proto_order()
+        })
+        .unwrap();
+        assert_eq!(order.short_sale_slot, expected, "slot {slot}");
+    }
+}
+
+#[test]
 fn decode_order_absent_short_sale_slots_are_none() {
     let order = decode_order(&proto_order()).unwrap();
     assert_eq!(order.short_sale_slot, ShortSaleSlot::None);
-    assert_eq!(order.delta_neutral_short_sale_slot, ShortSaleSlot::None);
+    assert_eq!(order.delta_neutral, None);
 }
 
 #[test]
@@ -784,6 +824,7 @@ fn decode_order_tri_state_flags() {
 // === decode_order conditions_include_overnight ===
 
 #[test]
+#[allow(deprecated)] // upstream deprecated the overnight proto fields
 fn decode_order_maps_conditions_include_overnight() {
     let proto_order = proto::Order {
         conditions_include_overnight: Some(true),
@@ -797,6 +838,31 @@ fn decode_order_maps_conditions_include_overnight() {
 fn decode_order_conditions_include_overnight_absent_is_false() {
     let order = decode_order(&proto_order()).unwrap();
     assert!(!order.conditions_include_overnight);
+}
+
+// === decode_order include_early ===
+
+#[test]
+fn decode_order_maps_include_early() {
+    // (label, include_early, conditions_include_early): one flag at a time, so a crossed mapping fails.
+    let cases = [("include_early only", true, false), ("conditions_include_early only", false, true)];
+    for (label, include_early, conditions_include_early) in cases {
+        let proto_order = proto::Order {
+            include_early: Some(include_early),
+            conditions_include_early: Some(conditions_include_early),
+            ..proto_order()
+        };
+        let order = decode_order(&proto_order).unwrap();
+        assert_eq!(order.include_early, include_early, "{label}");
+        assert_eq!(order.conditions_include_early, conditions_include_early, "{label}");
+    }
+}
+
+#[test]
+fn decode_order_include_early_absent_is_false() {
+    let order = decode_order(&proto_order()).unwrap();
+    assert!(!order.include_early);
+    assert!(!order.conditions_include_early);
 }
 
 // === decode_order order_type ===
@@ -829,7 +895,7 @@ fn decode_order_unset_order_type_fields_are_none() {
         };
         let order = decode_order(&proto_order).unwrap();
         assert_eq!(
-            (&order.order_type, &order.adjusted_order_type, &order.delta_neutral_order_type),
+            (&order.order_type, &order.adjusted_order_type, &order.delta_neutral),
             (&None, &None, &None),
             "{raw:?}"
         );
@@ -852,7 +918,7 @@ fn decode_order_adjusted_and_delta_neutral_order_types() {
     };
     let order = decode_order(&proto_order).unwrap();
     assert_eq!(order.adjusted_order_type, Some(OrderType::TrailingStop));
-    assert_eq!(order.delta_neutral_order_type, Some(OrderType::Limit));
+    assert_eq!(order.delta_neutral.as_ref().map(|h| &h.order_type), Some(&OrderType::Limit));
     let encoded = crate::orders::common::encoders::encode_order(&order);
     assert_eq!(encoded.adjusted_order_type.as_deref(), Some("TRAIL"));
     assert_eq!(encoded.delta_neutral_order_type.as_deref(), Some("LMT"));
@@ -878,6 +944,16 @@ fn decode_order_maps_known_tif() {
         ..proto_order()
     };
     assert_eq!(decode_order(&proto_order).unwrap().tif, TimeInForce::GoodTillCrossing);
+}
+
+// TWS echoes a crypto order's time in force as `Minutes`
+#[test]
+fn decode_order_maps_minutes_tif() {
+    let proto_order = proto::Order {
+        tif: Some("Minutes".to_string()),
+        ..proto_order()
+    };
+    assert_eq!(decode_order(&proto_order).unwrap().tif, TimeInForce::Minutes);
 }
 
 #[test]
@@ -949,17 +1025,20 @@ fn decode_order_rejects_unknown_action() {
 
 #[test]
 fn decode_order_preserves_unknown_string_codes() {
-    // rule80_a and open_close are open: an unrecognized value survives the
-    // decode as Unknown(raw) instead of failing the order stream (tif is
-    // covered by decode_order_preserves_unknown_tif above).
+    // rule80_a and the two open/close fields are open: an unrecognized value
+    // survives the decode as Unknown(raw) instead of failing the order stream
+    // (tif is covered by decode_order_preserves_unknown_tif above).
     let proto_order = proto::Order {
         rule80_a: Some("Z".into()),
         open_close: Some("X".into()),
+        delta_neutral_order_type: Some("MKT".into()),
+        delta_neutral_open_close: Some("Y".into()),
         ..proto_order()
     };
     let order = decode_order(&proto_order).unwrap();
     assert_eq!(order.rule_80_a, Some(Rule80A::Unknown("Z".into())));
     assert_eq!(order.open_close, Some(OrderOpenClose::Unknown("X".into())));
+    assert_eq!(order.delta_neutral.unwrap().open_close, Some(OrderOpenClose::Unknown("Y".into())));
 }
 
 #[test]
@@ -967,11 +1046,92 @@ fn decode_order_empty_optional_strings_are_none() {
     let proto_order = proto::Order {
         rule80_a: Some(String::new()),
         open_close: Some(String::new()),
+        delta_neutral_order_type: Some("MKT".into()),
+        delta_neutral_open_close: Some(String::new()),
         ..proto_order()
     };
     let order = decode_order(&proto_order).unwrap();
     assert_eq!(order.rule_80_a, None);
     assert_eq!(order.open_close, None);
+    assert_eq!(order.delta_neutral.unwrap().open_close, None);
+}
+
+#[test]
+fn decode_order_open_close_fields() {
+    let absent = decode_order(&proto_order()).unwrap();
+    assert_eq!(absent.open_close, None);
+    assert_eq!(absent.delta_neutral, None);
+
+    let proto_order = proto::Order {
+        open_close: Some("O".into()),
+        delta_neutral_order_type: Some("MKT".into()),
+        delta_neutral_open_close: Some("C".into()),
+        ..proto_order()
+    };
+    let order = decode_order(&proto_order).unwrap();
+    assert_eq!(order.open_close, Some(OrderOpenClose::Open));
+    assert_eq!(order.delta_neutral.unwrap().open_close, Some(OrderOpenClose::Close));
+}
+
+#[test]
+fn decode_order_delta_neutral_hedge_round_trips() {
+    let proto_order = proto::Order {
+        delta_neutral_order_type: Some("REL".into()),
+        delta_neutral_aux_price: Some(0.5),
+        delta_neutral_con_id: Some(265598),
+        delta_neutral_settling_firm: Some("FIRM".into()),
+        delta_neutral_clearing_account: Some("ACCT".into()),
+        delta_neutral_clearing_intent: Some("Away".into()),
+        delta_neutral_open_close: Some("O".into()),
+        delta_neutral_short_sale: Some(true),
+        delta_neutral_short_sale_slot: Some(2),
+        delta_neutral_designated_location: Some("XYZ".into()),
+        ..proto_order()
+    };
+    let order = decode_order(&proto_order).unwrap();
+    assert_eq!(
+        order.delta_neutral,
+        Some(DeltaNeutralHedge {
+            aux_price: Some(0.5),
+            contract_id: 265598,
+            settling_firm: "FIRM".into(),
+            clearing_account: "ACCT".into(),
+            clearing_intent: "Away".into(),
+            open_close: Some(OrderOpenClose::Open),
+            short_sale: HedgeShortSale::ThirdParty {
+                designated_location: "XYZ".into(),
+            },
+            ..DeltaNeutralHedge::new(OrderType::Relative)
+        })
+    );
+    let encoded = crate::orders::common::encoders::encode_order(&order);
+    assert_eq!(encoded.delta_neutral_order_type, proto_order.delta_neutral_order_type);
+    assert_eq!(encoded.delta_neutral_aux_price, proto_order.delta_neutral_aux_price);
+    assert_eq!(encoded.delta_neutral_con_id, proto_order.delta_neutral_con_id);
+    assert_eq!(encoded.delta_neutral_settling_firm, proto_order.delta_neutral_settling_firm);
+    assert_eq!(encoded.delta_neutral_clearing_account, proto_order.delta_neutral_clearing_account);
+    assert_eq!(encoded.delta_neutral_clearing_intent, proto_order.delta_neutral_clearing_intent);
+    assert_eq!(encoded.delta_neutral_open_close, proto_order.delta_neutral_open_close);
+    assert_eq!(encoded.delta_neutral_short_sale, proto_order.delta_neutral_short_sale);
+    assert_eq!(encoded.delta_neutral_short_sale_slot, proto_order.delta_neutral_short_sale_slot);
+    assert_eq!(encoded.delta_neutral_designated_location, proto_order.delta_neutral_designated_location);
+}
+
+#[test]
+fn decode_order_ignores_hedge_fields_without_hedge_type() {
+    // TWS drops them itself when no hedge order type is set (docs/wire-facts/orders.md).
+    let proto_order = proto::Order {
+        delta_neutral_order_type: Some("None".into()),
+        delta_neutral_con_id: Some(265598),
+        delta_neutral_clearing_intent: Some("Away".into()),
+        delta_neutral_open_close: Some("C".into()),
+        delta_neutral_short_sale: Some(true),
+        delta_neutral_short_sale_slot: Some(1),
+        ..proto_order()
+    };
+    let order = decode_order(&proto_order).unwrap();
+    assert_eq!(order.delta_neutral, None);
+    assert!(!order.is_delta_neutral());
 }
 
 #[test]
@@ -1000,6 +1160,8 @@ fn decode_order_preserves_unknown_integer_codes() {
         reference_price_type: Some(9),
         origin: Some(9),
         short_sale_slot: Some(9),
+        delta_neutral_order_type: Some("MKT".into()),
+        delta_neutral_short_sale: Some(true),
         delta_neutral_short_sale_slot: Some(9),
         what_if_type: Some(9),
         adjustable_trailing_unit: Some(1),
@@ -1012,8 +1174,20 @@ fn decode_order_preserves_unknown_integer_codes() {
     assert_eq!(order.volatility_type, Some(VolatilityType::Unknown(9)));
     assert_eq!(order.reference_price_type, Some(ReferencePriceType::Unknown(9)));
     assert_eq!(order.origin, OrderOrigin::Unknown(9));
-    assert_eq!(order.short_sale_slot, ShortSaleSlot::Unknown(9));
-    assert_eq!(order.delta_neutral_short_sale_slot, ShortSaleSlot::Unknown(9));
+    assert_eq!(
+        order.short_sale_slot,
+        ShortSaleSlot::Unknown {
+            slot: 9,
+            designated_location: String::new()
+        }
+    );
+    assert_eq!(
+        order.delta_neutral.unwrap().short_sale,
+        HedgeShortSale::Unknown {
+            slot: 9,
+            designated_location: String::new()
+        }
+    );
     assert_eq!(order.what_if_type, Some(WhatIfType::Unknown(9)));
 }
 
@@ -1090,6 +1264,33 @@ fn decode_order_preserves_unknown_condition_type() {
                 ..Default::default()
             }),
         ]
+    );
+}
+
+#[test]
+fn decode_order_condition_types_execution_security_type() {
+    use crate::contracts::SecurityType;
+    use crate::orders::ExecutionCondition;
+
+    let condition = decode_order_condition(&populated_condition(5)).unwrap();
+    assert_eq!(
+        condition,
+        OrderCondition::Execution(ExecutionCondition {
+            symbol: "AAPL".into(),
+            security_type: Some(SecurityType::Stock),
+            exchange: "SMART".into(),
+            is_conjunction: false,
+        })
+    );
+
+    let unset = decode_order_condition(&proto::OrderCondition {
+        r#type: Some(5),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(
+        matches!(unset, OrderCondition::Execution(ExecutionCondition { security_type: None, .. })),
+        "{unset:?}"
     );
 }
 
@@ -1182,6 +1383,90 @@ fn decode_order_state_sentinel_suggested_size_is_none() {
     assert_eq!(decode_order_state(&state).unwrap().suggested_size, None);
 }
 
+/// TWS API 1053.01 fields 31–43, each decoded when present.
+#[test]
+fn decode_order_state_api_1053_fields() {
+    let state = proto::OrderState {
+        status: Some("Submitted".into()),
+        average_price: Some(101.25),
+        submitted_quantity: Some("100".into()),
+        current_price: Some(101.5),
+        broker_to_client_assigned_number: Some("B2C-1".into()),
+        exchange_to_fund: Some("NASDAQ".into()),
+        recent_submit_modify_time: Some("20261202 09:31:00".into()),
+        submit_time: Some("20261202 09:30:00".into()),
+        routing_strategy: Some("SMART".into()),
+        assigned_to: Some("desk1".into()),
+        trailing_key: Some("TK1".into()),
+        cross_type: Some("CROSS".into()),
+        ticket_owner_session: Some("session1".into()),
+        scale_progress: Some(3),
+        ..Default::default()
+    };
+    let decoded = decode_order_state(&state).unwrap();
+    assert_eq!(decoded.average_price, Some(101.25));
+    assert_eq!(decoded.submitted_quantity, Some(100.0));
+    assert_eq!(decoded.current_price, Some(101.5));
+    assert_eq!(decoded.broker_to_client_assigned_number, "B2C-1");
+    assert_eq!(decoded.exchange_to_fund, "NASDAQ");
+    assert_eq!(decoded.recent_submit_modify_time, "20261202 09:31:00");
+    assert_eq!(decoded.submit_time, "20261202 09:30:00");
+    assert_eq!(decoded.routing_strategy, "SMART");
+    assert_eq!(decoded.assigned_to, "desk1");
+    assert_eq!(decoded.trailing_key, "TK1");
+    assert_eq!(decoded.cross_type, "CROSS");
+    assert_eq!(decoded.ticket_owner_session, "session1");
+    assert_eq!(decoded.scale_progress, Some(3));
+}
+
+/// Absent, as Gateway 226 sends them (`docs/wire-facts/orders.md`), and the
+/// upstream "unset" values: `None` or empty.
+#[test]
+fn decode_order_state_api_1053_fields_absent_or_unset() {
+    let absent = proto::OrderState {
+        status: Some("Submitted".into()),
+        ..Default::default()
+    };
+    let unset = proto::OrderState {
+        status: Some("Submitted".into()),
+        average_price: Some(f64::MAX),
+        submitted_quantity: Some("2147483647".into()),
+        current_price: Some(f64::MAX),
+        scale_progress: Some(i32::MAX),
+        ..Default::default()
+    };
+    for (label, state) in [("absent", absent), ("unset", unset)] {
+        let decoded = decode_order_state(&state).unwrap();
+        assert_eq!(decoded.average_price, None, "{label}");
+        assert_eq!(decoded.submitted_quantity, None, "{label}");
+        assert_eq!(decoded.current_price, None, "{label}");
+        assert_eq!(decoded.scale_progress, None, "{label}");
+        for (field, value) in [
+            ("broker_to_client_assigned_number", &decoded.broker_to_client_assigned_number),
+            ("exchange_to_fund", &decoded.exchange_to_fund),
+            ("recent_submit_modify_time", &decoded.recent_submit_modify_time),
+            ("submit_time", &decoded.submit_time),
+            ("routing_strategy", &decoded.routing_strategy),
+            ("assigned_to", &decoded.assigned_to),
+            ("trailing_key", &decoded.trailing_key),
+            ("cross_type", &decoded.cross_type),
+            ("ticket_owner_session", &decoded.ticket_owner_session),
+        ] {
+            assert_eq!(value, "", "{label}: {field}");
+        }
+    }
+}
+
+#[test]
+fn decode_order_state_rejects_malformed_submitted_quantity() {
+    let state = proto::OrderState {
+        status: Some("Submitted".into()),
+        submitted_quantity: Some("abc".into()),
+        ..Default::default()
+    };
+    assert_decimal_parse_error(decode_order_state(&state), "abc");
+}
+
 #[test]
 fn decode_order_state_rejects_malformed_allocation_position() {
     let state = proto::OrderState {
@@ -1250,4 +1535,42 @@ fn open_combo_order_re_encodes_with_its_per_leg_prices() {
     let resent = crate::proto::encoders::encode_contract_with_order(&data.contract, Some(&data.order));
     let prices: Vec<_> = resent.combo_legs.iter().map(|leg| leg.per_leg_price).collect();
     assert_eq!(prices, vec![Some(1.25), None]);
+}
+
+/// Completed-order frames as TWS sends them (`docs/wire-facts/orders.md`): `totalQuantity`
+/// is the unfilled quantity, so the decoded record's status takes it as `remaining`.
+#[test]
+fn decoded_completed_order_status_reads_total_quantity_as_remaining() {
+    use crate::testdata::builders::orders::completed_order;
+
+    for (name, kind, total, filled) in [
+        ("filled", OrderStatusKind::Filled, 0.0, 1000.0),
+        ("cancelled after a partial fill", OrderStatusKind::Cancelled, 400.0, 600.0),
+    ] {
+        let frame = completed_order()
+            .client_id(7)
+            .order_id(13)
+            .perm_id(913)
+            .status(kind.clone())
+            .total_quantity(total)
+            .filled_quantity(filled)
+            .to_proto();
+
+        let status = decode_completed_order_proto(frame).unwrap().status();
+
+        let expected = OrderStatus {
+            order_id: 13,
+            status: kind,
+            filled,
+            remaining: total,
+            average_fill_price: None,
+            perm_id: 913,
+            parent_id: 0,
+            last_fill_price: None,
+            client_id: 7,
+            why_held: String::new(),
+            market_cap_price: None,
+        };
+        assert_eq!(status, expected, "{name}");
+    }
 }

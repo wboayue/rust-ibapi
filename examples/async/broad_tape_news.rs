@@ -34,8 +34,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("Provider: {}", article.provider_code);
                 println!("Article ID: {}", article.article_id);
                 println!("Headline: {}", article.headline);
-                if !article.extra_data.is_empty() {
-                    println!("Extra data: {}", article.extra_data);
+                if let Some(extra_data) = &article.extra_data {
+                    println!("Extra data: {}", extra_data);
                 }
             }
             Err(e) => {

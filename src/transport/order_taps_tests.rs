@@ -83,8 +83,17 @@ fn publish_ignores_other_frames() {
     assert!(receiver.try_recv().is_err());
 }
 
-/// Route an error frame with `code` for `id`, as the dispatcher does.
+/// The order-id floor the tests' connection read at its handshake: ids at
+/// or above it are this connection's own.
+const FLOOR: i32 = 1;
+
+/// Route an error frame with `code` for `id`, as the dispatcher does, on a
+/// connection whose order-id floor is [`FLOOR`].
 fn reject(taps: &Taps, id: i32, code: i32) {
+    reject_with_floor(taps, id, code, FLOOR);
+}
+
+fn reject_with_floor(taps: &Taps, id: i32, code: i32, floor: i32) {
     let payload = crate::transport::routing::DecodedError {
         request_id: id,
         error_code: code,
@@ -95,7 +104,7 @@ fn reject(taps: &Taps, id: i32, code: i32) {
         crate::transport::routing::ErrorDisposition::Route(_, item) => item,
         other => panic!("{id} should route, got {other:?}"),
     };
-    taps.publish_rejection(WireId::classify(id).expect("routable id"), &item);
+    taps.publish_rejection(WireId::classify(id).expect("routable id"), &item, OrderId::from(floor));
 }
 
 fn next_rejection(receiver: &Receiver<RoutedItem>) -> Notice {
@@ -137,7 +146,9 @@ fn first_rejection_is_kept() {
     let (receiver, _lease) = status_stream(&taps, 7);
     next_rejection(&receiver);
 
-    reject(&taps, 7, 10147);
+    // A second order rejection (103); a refused cancel such as 10147 is no
+    // longer a rejection at all, so it can't test this.
+    reject(&taps, 7, 103);
 
     assert!(receiver.try_recv().is_err(), "no second rejection");
     assert_eq!(next_rejection(&status_stream(&taps, 7).0).code, 110);
@@ -151,6 +162,69 @@ fn status_after_rejection_replaces_it() {
     publish(&taps, 7, OrderStatusKind::Inactive);
 
     assert_eq!(next_response(&status_stream(&taps, 7).0).order_id(), Some(7));
+}
+
+#[test]
+fn only_order_rejections_end_the_stream() {
+    let taps = taps();
+    let (open, _lease) = status_stream(&taps, 7);
+
+    // A cancel of an order filled before this connection (10148), or of an id
+    // with no order (10147), and a refused modify (105) change nothing. 161
+    // (not cancellable), 100 (message rate) and 10363 (non-ASCII extOperator)
+    // are uncategorized: no recording shows TWS discarding the order on them
+    // (#1382).
+    for code in [10148, 10147, 105, 161, 100, 10363] {
+        reject(&taps, 7, code);
+    }
+
+    assert!(open.try_recv().is_err(), "nothing reaches an open stream");
+    assert!(status_stream(&taps, 7).0.try_recv().is_err(), "nothing starts a later stream");
+    reject(&taps, 7, 110);
+    assert_eq!(next_rejection(&open).code, 110, "a rejection still follows");
+}
+
+fn next_notice(receiver: &Receiver<RoutedItem>) -> Notice {
+    match receiver.try_recv() {
+        Ok(RoutedItem::Notice(notice)) => notice,
+        other => panic!("expected a notice, got {other:?}"),
+    }
+}
+
+/// Below the connection's order-id floor, a rejection with no status may
+/// refuse a modify of an order placed on an earlier connection (321, live
+/// 2026-11-30): it reaches the streams as a notice, which ends none (#1398).
+/// At the floor the order is this connection's own, and the rejection ends
+/// them as before.
+#[test]
+fn rejection_below_the_floor_is_unsettled() {
+    let taps = taps();
+    let (below, _a) = status_stream(&taps, 9);
+    let (at, _b) = status_stream(&taps, 10);
+
+    reject_with_floor(&taps, 9, 321, 10);
+    reject_with_floor(&taps, 10, 321, 10);
+
+    assert_eq!(next_notice(&below).code, 321, "below the floor");
+    assert_eq!(next_notice(&status_stream(&taps, 9).0).code, 321, "a later stream starts with it");
+    assert_eq!(next_rejection(&at).code, 321, "at the floor");
+}
+
+/// An unsettled rejection is not final: the order's next status replaces it,
+/// a later rejection replaces it, and a reconnect drops it.
+#[test]
+fn unsettled_rejection_is_replaced_or_dropped() {
+    let taps = taps();
+    reject_with_floor(&taps, 9, 321, 10);
+    publish(&taps, 9, OrderStatusKind::Submitted);
+    assert_eq!(next_response(&status_stream(&taps, 9).0).order_id(), Some(9), "status replaces it");
+
+    reject_with_floor(&taps, 8, 321, 10);
+    reject_with_floor(&taps, 8, 103, 10);
+    assert_eq!(next_notice(&status_stream(&taps, 8).0).code, 103, "a later rejection replaces it");
+
+    taps.reset();
+    assert!(status_stream(&taps, 8).0.try_recv().is_err(), "a reconnect drops it");
 }
 
 #[test]
@@ -244,6 +318,28 @@ fn reset_ends_status_streams_and_keeps_updates_and_final_latest() {
     assert!(updates.try_recv().is_ok(), "a reset keeps the update stream");
 }
 
+/// The order-update stream outlives a reconnect, so it gets the gap; status
+/// streams have already ended on the reset and get nothing.
+#[test]
+fn reconnected_sends_the_gap_to_the_update_stream_only() {
+    let taps = taps();
+    let NewTap {
+        receiver: updates,
+        lease: _updates_lease,
+        ..
+    } = taps.subscribe_updates(0).unwrap();
+    let (status, _lease) = status_stream(&taps, 7);
+
+    taps.reconnected();
+
+    match updates.try_recv() {
+        Ok(RoutedItem::Gap(crate::subscriptions::Gap::Reconnected)) => {}
+        other => panic!("expected Gap::Reconnected, got {other:?}"),
+    }
+    assert!(updates.try_recv().is_err(), "one gap per reconnect");
+    assert!(status.try_recv().is_err(), "status streams get no gap");
+}
+
 /// TWS does not replay what happened while disconnected, so only statuses
 /// no later frame can change survive a reset (#1031).
 #[test]
@@ -330,19 +426,12 @@ fn pending_notice(order_id: i32) -> Notice {
         code: crate::messages::ORDER_CREATION_PENDING_CODE,
         message: format!("Pending to create 1 orders: {order_id}"),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     }
 }
 
 fn pending(taps: &Taps, order_id: i32) {
     taps.publish_pending(OrderId::from(order_id), &pending_notice(order_id));
-}
-
-fn next_pending(receiver: &Receiver<RoutedItem>) -> Notice {
-    match receiver.try_recv() {
-        Ok(RoutedItem::Notice(notice)) => notice,
-        other => panic!("expected the 1104 notice, got {other:?}"),
-    }
 }
 
 #[test]
@@ -354,8 +443,8 @@ fn pending_reaches_open_streams_and_starts_later_ones() {
 
     pending(&taps, 7);
 
-    assert_eq!(next_pending(&open).code, crate::messages::ORDER_CREATION_PENDING_CODE);
-    assert_eq!(next_pending(&status_stream(&taps, 7).0), pending_notice(7), "later stream starts with it");
+    assert_eq!(next_notice(&open).code, crate::messages::ORDER_CREATION_PENDING_CODE);
+    assert_eq!(next_notice(&status_stream(&taps, 7).0), pending_notice(7), "later stream starts with it");
     assert_eq!(taps.recent_len(), 1, "replacing a latest status adds no recent entry");
 }
 

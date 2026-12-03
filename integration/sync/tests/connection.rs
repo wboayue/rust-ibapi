@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ibapi::notices::NoticeEvent;
 use ibapi::{Error, StartupMessage};
 use ibapi_integration_sync::{client_builder, connect};
 use ibapi_test::ClientId;
@@ -27,7 +28,7 @@ fn builder_startup_callback_fires_during_handshake() {
         .startup_callback(move |msg| {
             // Sanity-check the typed payload — should match one of the known variants.
             if let StartupMessage::OpenOrder(ref o) = msg {
-                assert!(o.order_id >= 0);
+                assert!(o.order.order_id >= 0);
             }
             *count_clone.lock().unwrap() += 1;
         })
@@ -62,7 +63,8 @@ fn builder_notice_stream_receives_handshake_notices() {
     let mut codes = Vec::new();
     while let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) {
         match notices.next_timeout(remaining) {
-            Some(n) => codes.push(n.code),
+            Some(NoticeEvent::Notice(n)) => codes.push(n.code),
+            Some(_) => {}
             None => break,
         }
     }
@@ -93,9 +95,11 @@ fn builder_notice_stream_survives_reconnect() {
     // Drain on a worker thread — broadcaster lives on Connection, so the
     // stream survives gateway flaps.
     std::thread::spawn(move || {
-        for n in notices.iter() {
-            eprintln!("[notice] code={} {}", n.code, n.message);
-            captured_clone.lock().unwrap().push(n.code);
+        for event in notices.iter() {
+            eprintln!("[event] {event}");
+            if let NoticeEvent::Notice(n) = event {
+                captured_clone.lock().unwrap().push(n.code);
+            }
         }
     });
 
@@ -173,11 +177,11 @@ fn notice_stream_after_disconnect_is_ended() {
     let notices = client.notice_stream();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(notices.next().map(|n| n.code));
+        let _ = tx.send(notices.next().map(|event| event.to_string()));
     });
     match rx.recv_timeout(Duration::from_secs(5)) {
         Ok(None) => {}
-        Ok(Some(code)) => panic!("unexpected notice after disconnect: {code}"),
+        Ok(Some(event)) => panic!("unexpected event after disconnect: {event}"),
         Err(_) => panic!("notice stream did not end within 5s"),
     }
 }

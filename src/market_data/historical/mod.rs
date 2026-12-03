@@ -3,17 +3,13 @@
 //! ## Canonical paths
 //!
 //! Historical-data methods are inherent methods on `ibapi::Client` — call
-//! `client.historical_data(...)`, `client.historical_ticks_mid_point(...)`,
-//! etc. The public types (`Bar`, `BarSize`, `WhatToShow`, `TickSubscription`,
-//! and the per-tick payload types) live at
+//! `client.historical_data(...)`, `client.historical_ticks(...)`,
+//! etc. The public types (`Bar`, `BarSize`, `WhatToShow`, and the per-tick
+//! payload types) live at
 //! `ibapi::market_data::historical::*` and via `ibapi::prelude::*`.
 //!
 //! The `historical::sync` and `historical::r#async` submodules where the impls
-//! live are `#[doc(hidden)]`: still reachable as paths for crate-internal use,
-//! but intentionally absent from the docs.rs navigation. Prefer the canonical
-//! `Client` method calls and the `market_data::historical::*` type spellings.
-//! Raw-identifier syntax (`market_data::historical::r#async::...`) is the
-//! giveaway that the spelling is non-canonical.
+//! live are crate-private.
 
 use std::fmt::{self, Debug, Display};
 use std::str::FromStr;
@@ -24,25 +20,29 @@ use time::{Date, OffsetDateTime};
 
 use crate::builder::ValidationError;
 use crate::common::error_helpers;
-use crate::common::request_helpers::CancellableOneShot;
-use crate::messages::{IncomingMessages, Notice, ResponseMessage, NO_SECURITY_DEFINITION_CODE};
+use crate::common::request_helpers::{CancellableOneShot, OneShotKind};
+use crate::messages::{
+    IncomingMessages, Notice, ResponseMessage, NO_SECURITY_DEFINITION_CODE, REQUEST_VALIDATION_CODE, WHAT_TO_SHOW_SUBSTITUTED_CODE,
+};
+use crate::protocol::Features;
 use crate::subscriptions::{DecoderContext, StreamDecoder};
 use crate::{Error, ToField};
 
 pub(crate) mod common;
 
 mod builder;
-pub use builder::{date_spec, HistoricalDataBuilder, HistoricalScheduleBuilder, HistoricalTicksBuilder};
+pub use builder::{
+    date_spec, tick_anchor, HistoricalDataBuilder, HistoricalScheduleBuilder, HistoricalTicksBetweenBuilder, HistoricalTicksBuilder, PagingStop,
+    TicksBetween, TicksBetweenError,
+};
 
-pub use super::{TickAttributeBidAsk, TickAttributeLast, TickBidAsk, TickLast, TickMidpoint};
+pub use super::{QuoteSide, TickAttributeBidAsk, TickAttributeLast, TickBidAsk, TickLast, TickMidpoint};
 
-#[doc(hidden)]
 #[cfg(feature = "sync")]
-pub mod sync;
+pub(crate) mod sync;
 
-#[doc(hidden)]
 #[cfg(feature = "async")]
-pub mod r#async;
+pub(crate) mod r#async;
 
 /// Timestamp of a historical bar.
 ///
@@ -352,8 +352,15 @@ impl_wire_string_serde!(BarSize {
 });
 
 /// Duration specifier used in historical data requests (e.g. `1 D`).
+///
+/// The count must be positive. TWS rejects a zero count in every unit, and a negative count in
+/// the units probed (`D`, `S`), with error 321; a signed count draws 321's duration-format text
+/// (live: 2026-12-02, paper;
+/// `docs/wire-facts/market-data.md#zero-and-negative-durations-schedule-through-a-bar-request`).
+/// So parsing one returns [`ValidationError::InvalidField`], and a request built with one returns
+/// it in [`Error::Validation`] without sending.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Clone, Debug, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Duration {
     value: i32,
     unit: char,
@@ -372,28 +379,96 @@ impl Duration {
     pub const YEAR: Self = Self::years(1);
 
     /// Build a duration described in seconds (`S` unit).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::historical::Duration;
+    ///
+    /// assert_eq!(Duration::seconds(3600).to_string(), "3600 S");
+    /// ```
     pub const fn seconds(seconds: i32) -> Self {
         Self { value: seconds, unit: 'S' }
     }
 
     /// Build a duration described in days (`D` unit).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::historical::Duration;
+    ///
+    /// assert_eq!(Duration::days(5).to_string(), "5 D");
+    /// ```
     pub const fn days(days: i32) -> Self {
         Self { value: days, unit: 'D' }
     }
 
     /// Build a duration described in weeks (`W` unit).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::historical::Duration;
+    ///
+    /// assert_eq!(Duration::weeks(2).to_string(), "2 W");
+    /// ```
     pub const fn weeks(weeks: i32) -> Self {
         Self { value: weeks, unit: 'W' }
     }
 
     /// Build a duration described in months (`M` unit).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::historical::Duration;
+    ///
+    /// assert_eq!(Duration::months(6).to_string(), "6 M");
+    /// ```
     pub const fn months(months: i32) -> Self {
         Self { value: months, unit: 'M' }
     }
 
     /// Build a duration described in years (`Y` unit).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::historical::Duration;
+    ///
+    /// assert_eq!(Duration::years(1).to_string(), "1 Y");
+    /// ```
     pub const fn years(years: i32) -> Self {
         Self { value: years, unit: 'Y' }
+    }
+
+    /// The period text `reqHistogramData` takes: the unit spelled out (`"3 days"`, `"1 week"`).
+    /// TWS rejects the bar request's one-letter form there (`"3 D"`) with 321 "Invalid time
+    /// period" (live: 2026-12-02, paper;
+    /// `docs/wire-facts/market-data.md#histogram-periods-spell-the-unit-out`).
+    pub(crate) fn histogram_period(&self) -> String {
+        let unit = match self.unit {
+            'S' => "second",
+            'D' => "day",
+            'W' => "week",
+            'M' => "month",
+            'Y' => "year",
+            // Only a deserialized `Duration` can hold another unit; send it as is,
+            // and TWS answers 321.
+            _ => return self.to_string(),
+        };
+        let plural = if self.value == 1 { "" } else { "s" };
+        format!("{} {unit}{plural}", self.value)
+    }
+
+    /// `self`, or the error for a count TWS rejects: zero or negative.
+    pub(crate) fn check(self) -> Result<Self, ValidationError> {
+        if self.value > 0 {
+            Ok(self)
+        } else {
+            Err(invalid_input("Duration", &self.to_string(), "count must be positive"))
+        }
     }
 }
 
@@ -414,14 +489,23 @@ impl FromStr for Duration {
                 let value = value_part
                     .parse::<i32>()
                     .map_err(|e| invalid_input("Duration", val, format!("count: {e}")))?;
-                match unit_part {
-                    "S" => Ok(Self::seconds(value)),
-                    "D" => Ok(Self::days(value)),
-                    "W" => Ok(Self::weeks(value)),
-                    "M" => Ok(Self::months(value)),
-                    "Y" => Ok(Self::years(value)),
-                    _ => Err(invalid_input("Duration", val, "unit is not S, D, W, M or Y")),
-                }
+                let duration = match unit_part {
+                    "S" => Self::seconds(value),
+                    "D" => Self::days(value),
+                    "W" => Self::weeks(value),
+                    "M" => Self::months(value),
+                    "Y" => Self::years(value),
+                    _ => return Err(invalid_input("Duration", val, "unit is not S, D, W, M or Y")),
+                };
+                // Report the text as given, not the normalized form `check` names.
+                duration.check().map_err(|err| match err {
+                    ValidationError::InvalidField { field, reason, .. } => ValidationError::InvalidField {
+                        field,
+                        value: val.to_owned(),
+                        reason,
+                    },
+                    other => other,
+                })
             }
             None => Err(invalid_input("Duration", val, "needs a space between count and unit")),
         }
@@ -660,6 +744,12 @@ impl StreamDecoder<HistoricalDataFrame> for HistoricalDataFrame {
         cancel_historical_data(request_id).map(Some)
     }
 
+    /// Live: keep-up-to-date requests draw 10182 when their HMDS farm breaks.
+    const ENDED_BY_FARM_LOSS: bool = true;
+
+    /// `End` carries the window TWS served, which [`HistoricalData::trim_to`] needs.
+    const SNAPSHOT_END_CARRIES_DATA: bool = true;
+
     /// `End` ends the request only without `keep_up_to_date`; with it, updates
     /// follow and drop must still cancel.
     fn is_snapshot_end(&self, context: &DecoderContext) -> bool {
@@ -668,10 +758,21 @@ impl StreamDecoder<HistoricalDataFrame> for HistoricalDataFrame {
 
     /// Without `keep_up_to_date`, any error: a one-shot query has nothing to
     /// continue after one. Verified live for 162, 200 and 10314, where TWS
-    /// answers a cancel with 366 (no query found). With it, only 200, after
-    /// which TWS answers the cancel with 366.
+    /// answers a cancel with 366 (no query found). With it, only 200 and 321
+    /// ("Source price not supported with live updates"): no frame followed
+    /// either for 65 s, and TWS answered the cancel with 366. 162 still
+    /// cancels: four of its texts behaved the same, but a pacing violation,
+    /// also a 162, could not be provoked to check.
     fn rejection_ends_request(notice: &Notice, context: &DecoderContext) -> bool {
-        !context.keep_up_to_date || notice.code == NO_SECURITY_DEFINITION_CODE
+        !context.keep_up_to_date || matches!(notice.code, NO_SECURITY_DEFINITION_CODE | REQUEST_VALIDATION_CODE)
+    }
+
+    /// Live: after 10299 TWS sends the bars of the series the error names
+    /// (AGGTRADES for crypto `TRADES`, TRADES for AGGTRADES on stocks and
+    /// futures), then the window. With `keep_up_to_date` it streams the
+    /// updates too, and a later cancel draws 162.
+    fn error_continues_request(notice: &Notice, _context: &DecoderContext) -> bool {
+        notice.code == WHAT_TO_SHOW_SUBSTITUTED_CODE
     }
 }
 
@@ -681,6 +782,7 @@ pub(crate) enum HeadTimestampRequest {}
 impl CancellableOneShot for HeadTimestampRequest {
     type Proto = crate::proto::HeadTimestamp;
     type Output = OffsetDateTime;
+    const KIND: OneShotKind = OneShotKind::Download;
 
     fn decode(payload: Self::Proto) -> Result<OffsetDateTime, Error> {
         common::decoders::decode_head_timestamp_proto(payload)
@@ -697,6 +799,7 @@ pub(crate) enum HistogramRequest {}
 impl CancellableOneShot for HistogramRequest {
     type Proto = crate::proto::HistogramData;
     type Output = Vec<HistogramEntry>;
+    const KIND: OneShotKind = OneShotKind::Download;
 
     fn decode(payload: Self::Proto) -> Result<Vec<HistogramEntry>, Error> {
         common::decoders::decode_histogram_data_proto(payload)
@@ -714,6 +817,7 @@ pub(crate) enum ScheduleRequest {}
 impl CancellableOneShot for ScheduleRequest {
     type Proto = crate::proto::HistoricalSchedule;
     type Output = Schedule;
+    const KIND: OneShotKind = OneShotKind::Download;
 
     fn decode(payload: Self::Proto) -> Result<Schedule, Error> {
         common::decoders::decode_historical_schedule_proto(payload)
@@ -768,8 +872,11 @@ pub enum WhatToShow {
     BidAsk,
     /// Aggregated trade data (wire value `AGGTRADES`).
     ///
-    /// Required for crypto contracts: TWS rejects `TRADES` for crypto with
-    /// error 10299, so crypto trade-price series must be requested as `AGGTRADES`.
+    /// Crypto's trade-price series. A crypto `TRADES` bar request draws error 10299 and TWS
+    /// serves the AGGTRADES series anyway; `AGGTRADES` on a stock or future draws 10299 and TWS
+    /// serves TRADES. With live updates (`subscribe_with_updates()`) crypto `AGGTRADES` draws 321, so crypto
+    /// bars stream only as `TRADES`. Historical ticks get nothing after 10299
+    /// (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`).
     AggTrades,
     /// Historical volatility computed by IB.
     HistoricalVolatility,
@@ -842,63 +949,134 @@ impl_wire_string_serde!(WhatToShow as "HistoricalWhatToShow" {
     AdjustedLast
 });
 
-// Re-export non-function items
-#[cfg(feature = "async")]
-pub use r#async::TickSubscription;
-
-/// Trait implemented by historical tick types that can decode IB messages.
-///
-/// External users can name the trait as a bound on [`TickSubscription<T>`], but
-/// cannot call [`decode`](Self::decode) themselves — the argument
-/// `ResponseMessage` is crate-private. Implementations are restricted to the
-/// three built-in tick types ([`TickBidAsk`], [`TickLast`], [`TickMidpoint`]);
-/// custom implementations are not supported.
-#[allow(private_interfaces)]
-pub trait TickDecoder<T> {
-    /// Message types this decoder consumes; everything else on the channel is
-    /// skipped. Named and shaped to match `StreamDecoder::RESPONSE_MESSAGE_IDS`
-    /// so the tick driver's skip filter is the same decision as the two
-    /// subscription drivers', not a third copy of it — a tick type happens to
-    /// declare exactly one entry.
-    const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages];
+/// Implemented by the three historical tick types: how one reply frame decodes
+/// into ticks.
+pub(crate) trait TickDecoder<T> {
+    /// The kind of tick this decoder reads, as the request names it. The
+    /// request sends it, and [`TickFrame`] compares each frame's kind with it.
+    const WHAT_TO_SHOW: WhatToShow;
     /// Decode a batch of ticks, returning the payload and an end-of-stream flag.
     ///
     /// Every impl narrows with `message.expect_type(..)?` first: it is the
-    /// single-type form of the `_ =>` backstop and is *not* redundant with the
-    /// const. See `docs/rules/wire/proto-only-decoding.md`.
+    /// single-type form of the `_ =>` backstop and is *not* redundant with
+    /// [`TickFrame`]'s const. See `docs/rules/wire/proto-only-decoding.md`.
     fn decode(message: &ResponseMessage) -> Result<(Vec<T>, bool), Error>;
 }
 
-#[allow(private_interfaces)]
 impl TickDecoder<TickBidAsk> for TickBidAsk {
-    const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages] = &[IncomingMessages::HistoricalTickBidAsk];
+    const WHAT_TO_SHOW: WhatToShow = WhatToShow::BidAsk;
 
     fn decode(message: &ResponseMessage) -> Result<(Vec<TickBidAsk>, bool), Error> {
         common::decoders::decode_historical_ticks_bid_ask(message.expect_type(IncomingMessages::HistoricalTickBidAsk)?)
     }
 }
 
-#[allow(private_interfaces)]
 impl TickDecoder<TickLast> for TickLast {
-    const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages] = &[IncomingMessages::HistoricalTickLast];
+    const WHAT_TO_SHOW: WhatToShow = WhatToShow::Trades;
 
     fn decode(message: &ResponseMessage) -> Result<(Vec<TickLast>, bool), Error> {
         common::decoders::decode_historical_ticks_last(message.expect_type(IncomingMessages::HistoricalTickLast)?)
     }
 }
 
-#[allow(private_interfaces)]
 impl TickDecoder<TickMidpoint> for TickMidpoint {
-    const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages] = &[IncomingMessages::HistoricalTick];
+    const WHAT_TO_SHOW: WhatToShow = WhatToShow::MidPoint;
 
     fn decode(message: &ResponseMessage) -> Result<(Vec<TickMidpoint>, bool), Error> {
         common::decoders::decode_historical_ticks_mid_point(message.expect_type(IncomingMessages::HistoricalTick)?)
     }
 }
 
-// Re-export TickSubscription and iterator types based on active feature
-#[cfg(all(feature = "sync", not(feature = "async")))]
-pub use sync::{TickSubscription, TickSubscriptionIter, TickSubscriptionOwnedIter, TickSubscriptionTimeoutIter, TickSubscriptionTryIter};
+/// One frame of a historical ticks reply: its ticks, and whether TWS has
+/// finished the request with it.
+pub(crate) struct TickFrame<T> {
+    ticks: Vec<T>,
+    done: bool,
+    /// The kind TWS sent instead of `T`'s, as it does for a contract without
+    /// ticks of the requested kind; `ticks` is then empty. `done` is still
+    /// the frame's own, so a substitute that finishes the request writes no
+    /// cancel at drop.
+    other_kind: Option<WhatToShow>,
+}
+
+impl<T: TickDecoder<T>> TickFrame<T> {
+    /// The frame's ticks and whether it is the last, or
+    /// [`Error::UnexpectedTickKind`] for a frame of another kind.
+    pub(crate) fn into_ticks(self) -> Result<(Vec<T>, bool), Error> {
+        match self.other_kind {
+            Some(received) => Err(Error::UnexpectedTickKind {
+                requested: T::WHAT_TO_SHOW,
+                received,
+            }),
+            None => Ok((self.ticks, self.done)),
+        }
+    }
+}
+
+/// The kind of historical tick a frame carries, or `None` for any other message.
+pub(crate) fn tick_kind(message_type: IncomingMessages) -> Option<WhatToShow> {
+    match message_type {
+        IncomingMessages::HistoricalTickLast => Some(WhatToShow::Trades),
+        IncomingMessages::HistoricalTickBidAsk => Some(WhatToShow::BidAsk),
+        IncomingMessages::HistoricalTick => Some(WhatToShow::MidPoint),
+        _ => None,
+    }
+}
+
+impl<T: TickDecoder<T>> StreamDecoder<TickFrame<T>> for TickFrame<T> {
+    /// Every historical tick kind, not just `T`'s: TWS answers a request for a
+    /// contract without ticks of the requested kind with one frame of another
+    /// kind and nothing after it, so skipping that frame would wait forever.
+    /// See `docs/wire-facts/market-data.md#historical-ticks-of-another-kind`.
+    const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages] = &[
+        IncomingMessages::HistoricalTickLast,
+        IncomingMessages::HistoricalTickBidAsk,
+        IncomingMessages::HistoricalTick,
+    ];
+
+    fn decode(_context: &DecoderContext, message: &ResponseMessage) -> Result<Self, Error> {
+        let kind = tick_kind(message.message_type()).ok_or_else(|| Error::unexpected_response(message))?;
+        if kind == T::WHAT_TO_SHOW {
+            let (ticks, done) = T::decode(message)?;
+            return Ok(Self {
+                ticks,
+                done,
+                other_kind: None,
+            });
+        }
+
+        // Only `done` is kept: whether TWS finished the request with this
+        // frame. Live, the substitute is a single `done` frame; were it ever
+        // split, the terminal fails on the first part and drop cancels the rest.
+        let done = match kind {
+            WhatToShow::Trades => <TickLast as TickDecoder<TickLast>>::decode(message)?.1,
+            WhatToShow::BidAsk => <TickBidAsk as TickDecoder<TickBidAsk>>::decode(message)?.1,
+            WhatToShow::MidPoint => <TickMidpoint as TickDecoder<TickMidpoint>>::decode(message)?.1,
+            _ => return Err(Error::unexpected_response(message)),
+        };
+        Ok(Self {
+            ticks: Vec::new(),
+            done,
+            other_kind: Some(kind),
+        })
+    }
+
+    /// Below server 215 TWS has no historical-ticks cancel, so dropping the
+    /// subscription writes nothing.
+    fn cancel_message(server_version: i32, request_id: Option<i32>, _context: Option<&DecoderContext>) -> Result<Option<Vec<u8>>, Error> {
+        if !Features::CANCEL_CONTRACT_DATA.is_supported_by(server_version) {
+            return Ok(None);
+        }
+        let request_id = error_helpers::require_request_id_for(request_id, "encode cancel historical ticks")?;
+        common::encoders::encode_cancel_historical_ticks(request_id).map(Some)
+    }
+
+    /// The `done` frame is the last: TWS has finished the request, so drop
+    /// writes no cancel.
+    fn ends_request(&self) -> bool {
+        self.done
+    }
+}
 
 #[cfg(test)]
 #[path = "mod_tests.rs"]

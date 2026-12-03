@@ -25,6 +25,7 @@ cargo run --no-default-features --features sync --example positions
 ### Market Data
 - `market_data` / `async_market_data` - Real-time quotes
 - `historical_data` / `async_historical_data` - Historical bars
+- `historical_ticks_between` / `async_historical_ticks_between` - Every historical tick in a range, or the latest N, paged
 - `tick_by_tick_*` - Tick-by-tick data streams
 - `stream_bars` / `async_realtime_bars` - 5-second bars
 
@@ -149,7 +150,7 @@ use ibapi::contracts::{Contract, ContractMonth, ExpirationDate, OptionRight};
 // Stock — `.build()` finalises the typestate builder
 let stock = Contract::stock("AAPL").build();
 
-// Future — `.expires_in(ContractMonth::new(...))` or `.front_month()`
+// Future — `.expires_in(ContractMonth::new(...))` or `.next_quarter()`
 let future = Contract::futures("ES")
     .expires_in(ContractMonth::new(2023, 12)?)
     .build();

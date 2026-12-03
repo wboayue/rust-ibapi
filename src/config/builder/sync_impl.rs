@@ -15,6 +15,9 @@ impl UpdateConfigBuilder<'_, Client> {
     /// non-empty the edit was not applied — re-submit with each warning passed
     /// to [`accept_warning`](UpdateConfigBuilder::accept_warning).
     ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
+    ///
     /// # Examples
     ///
     /// ```no_run

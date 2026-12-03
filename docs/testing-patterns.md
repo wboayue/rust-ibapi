@@ -80,13 +80,15 @@ fn connect_handshakes_against_real_socket() {
 }
 ```
 
-This is *not* a re-implementation of MockGateway — it has no per-API-call interaction surface. It exists only because `Client::connect`, `Client::builder()...connect()`, and the underlying `TcpSocket::connect` / `AsyncSocket::connect` with the TCP connector cannot otherwise be exercised without a real socket.
+This is *not* a re-implementation of MockGateway — it has no per-API-call interaction surface. It exists only because `Client::connect`, `Client::builder()...connect()`, and the underlying `Socket::connect` / `AsyncSocket::connect` with the TCP connector cannot otherwise be exercised without a real socket.
 
 ## Picking the right fixture
 
 When in doubt, default to the lightest:
 
 1. **Are you testing a `Client` method that talks to TWS via the bus?** → `MessageBusStub`.
+   Not when the behavior lives in the dispatcher (`OrderTaps`: `order_status_stream`,
+   `wait_for_fill`): the stub skips it, so use `MemoryStream`.
 2. **Are you testing the dispatcher, handshake, or disconnect?** → `MemoryStream`.
 3. **Are you testing `Client::connect*` itself or `AsyncSocket` over the TCP connector?** → `spawn_handshake_listener`.
 

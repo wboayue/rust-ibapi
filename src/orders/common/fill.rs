@@ -1,60 +1,9 @@
 //! Shared state of one `wait_for_fill` (#951), for the sync and async clients.
 
-use std::time::{Duration, Instant};
-
-use crate::client::ids::OrderId;
 use crate::messages::ORDER_CREATION_PENDING_CODE;
-use crate::orders::{OrderData, OrderOutcome, OrderStatus, OrderStatusKind, Orders};
-use crate::{Error, Notice};
-
-/// The least time `wait_for_fill` gives each lookup reply (open orders, then
-/// completed orders) to reach its end marker, even past the deadline. TWS
-/// sends it milliseconds after the orders; read through it, a later request
-/// of the same kind cannot end on this one's marker.
-pub(crate) const LOOKUP_MIN_WAIT: Duration = Duration::from_secs(1);
-
-/// How long to read a lookup reply for, waiting until `deadline` but at least
-/// [`LOOKUP_MIN_WAIT`].
-pub(crate) fn lookup_wait(deadline: Instant) -> Duration {
-    deadline.saturating_duration_since(Instant::now()).max(LOOKUP_MIN_WAIT)
-}
-
-/// Whether an open-orders reply lists `order_id`, so the order is working.
-pub(crate) fn lists_order(rows: &[Orders], order_id: OrderId) -> bool {
-    rows.iter().any(|row| match row {
-        Orders::OrderData(data) => data.order.order_id == order_id.value(),
-        Orders::OrderStatus(status) => status.order_id == order_id.value(),
-    })
-}
-
-/// The status of `order_id`, placed by `client_id`, in a completed-orders
-/// reply; the last match wins. Built from the order, which has no fill
-/// prices: they are `None`. A completed order's `total_quantity` is what was
-/// left unfilled (live: `0` once filled, `400` for 1000 cancelled after 600
-/// filled), so it is the remaining quantity as is (#1116).
-pub(crate) fn completed_status(rows: &[Orders], client_id: i32, order_id: OrderId) -> Option<OrderStatus> {
-    rows.iter().rev().find_map(|row| match row {
-        Orders::OrderData(data) if data.order.client_id == client_id && data.order.order_id == order_id.value() => Some(status_of_completed(data)),
-        _ => None,
-    })
-}
-
-fn status_of_completed(data: &OrderData) -> OrderStatus {
-    let order = &data.order;
-    OrderStatus {
-        order_id: order.order_id,
-        status: data.order_state.status.clone(),
-        filled: order.filled_quantity,
-        remaining: order.total_quantity,
-        average_fill_price: None,
-        perm_id: order.perm_id,
-        parent_id: order.parent_id,
-        last_fill_price: None,
-        client_id: order.client_id,
-        why_held: String::new(),
-        market_cap_price: None,
-    }
-}
+use crate::notices::Notice;
+use crate::orders::{OrderLookup, OrderOutcome, OrderStatus, OrderStatusKind};
+use crate::Error;
 
 /// The last status seen, and whether a status ends the wait.
 #[derive(Debug, Default)]
@@ -72,7 +21,8 @@ impl FillTracker {
         outcome
     }
 
-    /// Take the status built from a completed-order record ([`completed_status`]).
+    /// Take the status built from a completed-order record
+    /// ([`CompletedOrder::status`](crate::orders::CompletedOrder::status)).
     /// Its status is final, so the status alone decides: unlike a live status,
     /// nothing remaining after a fill doesn't mean filled here, since a
     /// `totalQuantity` TWS left out decodes as `0`.
@@ -101,6 +51,20 @@ impl FillTracker {
     /// notice leaves it running.
     pub(crate) fn notice(notice: Notice) -> Option<OrderOutcome> {
         (notice.code == ORDER_CREATION_PENDING_CODE).then_some(OrderOutcome::PendingCreation(notice))
+    }
+
+    /// The outcome for what a lookup found; `None` keeps waiting. `lookup` is
+    /// `None` when the reply was cut short, which proves nothing. A finished
+    /// order ends the wait. `rejection` is an unsettled one the status stream
+    /// carried (an order rejection below the connection's order-id floor): an
+    /// order neither reply lists was never created, so it ends the wait as
+    /// [`OrderOutcome::Rejected`]; one still working was refused a modify.
+    pub(crate) fn looked_up(&mut self, lookup: Option<OrderLookup>, rejection: Option<Notice>) -> Option<OrderOutcome> {
+        match lookup? {
+            OrderLookup::Finished { status, .. } => self.observe_completed(status),
+            OrderLookup::NotFound => rejection.map(OrderOutcome::Rejected),
+            OrderLookup::Working { .. } => None,
+        }
     }
 
     /// The outcome when the time runs out.

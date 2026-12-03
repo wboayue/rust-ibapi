@@ -9,7 +9,7 @@ triggers:
   - adding a FromStr impl for a wire value
 symbols: [parse_required, parse_optional, FromStr, impl_wire_enum, impl_wire_code, Error::Parse, Unknown]
 related: [proto-only-decoding, fixture-builders, modernize-touched-modules]
-precedents: ["#518", "#556", "#558", "#559", "#647", "#774", "#822", "#825", "#829", "#832", "#827", "#855", "#1070", "#1071", "#1180", "#1218", "#1220", "#1222", "#1233", "#1238", "#1245", "#1253", "#1254", "#1258", "#1261", "#1302", "#1303", "#1330"]
+precedents: ["#518", "#556", "#558", "#559", "#647", "#774", "#822", "#825", "#829", "#832", "#827", "#855", "#1070", "#1071", "#1180", "#1218", "#1220", "#1222", "#1233", "#1238", "#1245", "#1253", "#1254", "#1258", "#1261", "#1302", "#1303", "#1330", "#1364", "#1375", "#1362", "#1376", "#1453", "#1507"]
 ---
 
 Before typing a `String` field as an enum, **verify the wire actually carries enumerated
@@ -36,12 +36,15 @@ Where the reference client treats an absent field as unset and still delivers th
 
 **An unrecognized value on a streaming path parses as `Unknown(String)`.** A parse failure there
 terminates the subscription, so a value IBKR adds later must not become an outage: use
-`impl_wire_enum!(Name, fallback Unknown)`. Empty still errors. Matching stays exact and
+`impl_wire_enum!(Name, fallback Unknown)`; the macro accepts no other variant name. Empty still errors. Matching stays exact and
 case-sensitive (a case variant lands in `Unknown`, never coerced). The enum stays exhaustive so
 the compiler points callers at the new arm; the payload variant costs `Copy` and makes `as_str`
 return `&str`. No decode-time log — callers own the signal (`docs/migration-4.0.md` §9).
 Outbound-only enums stay closed: the caller picks the value, so there is nothing unrecognized to
-keep. A one-shot field is open too: a hard error fails the call and discards the rest of the
+keep. The exception is an outbound id list IB keeps extending (generic tick ids): an open newtype
+over the number with associated constants for the known ids (`GenericTick(u16)`,
+`GenericTick::RT_VOLUME`), so a caller can send an id the crate has no constant for. TWS answers
+a wrong id with 321. A one-shot field is open too: a hard error fails the call and discards the rest of the
 frame (#1233).
 
 **Serde is the wire form, never a derive** (#1245). `impl_wire_enum!` generates `Serialize`,
@@ -125,7 +128,15 @@ exists.
 
 Shipped-outcome ledger: `docs/migration-3.0.md` §5, §9–§12, §23, §29, §30;
 `docs/migration-4.0.md` §2, §9, §13–§15; `docs/migration-5.0.md` §1, §7;
-`docs/migration-6.0.md` §2–§3, §6–§7, §32, §37, §46. Consult it rather than re-deriving which fields were converted.
+`docs/migration-6.0.md`: [`ComboLegOpenClose`](../../migration-6.0.md#combolegopenclose-and-marketdatatype-keep-unrecognized-codes),
+[`ArticleType`](../../migration-6.0.md#articletype-keeps-unrecognized-codes),
+[`TickType::Unknown`](../../migration-6.0.md#ticktypeunknown-carries-the-tick-id),
+[fund enums](../../migration-6.0.md#fund-enums-keep-unknown-values-their-fields-are-option),
+[`OrderType`](../../migration-6.0.md#orders-order-type-fields-are-optionordertype-not-string),
+[`AdjustableTrailingUnit`](../../migration-6.0.md#orderadjustable_trailing_unit-is-an-adjustabletrailingunit),
+[`ShortSaleSlot`](../../migration-6.0.md#combolegshort_sale_slot-and-orderdelta_neutral_short_sale_slot-are-shortsaleslot),
+[`OrderOpenClose`](../../migration-6.0.md#the-hedges-openclose-is-optionorderopenclose). Consult it rather than
+re-deriving which fields were converted.
 
 - #518 — established the pattern (`OrderStatus.status` → `OrderStatusKind`).
 - #556, #558 — the generic `parse_required` / `parse_optional` shape.
@@ -152,7 +163,7 @@ Shipped-outcome ledger: `docs/migration-3.0.md` §5, §9–§12, §23, §29, §3
   field as `Option`, so encode(decode(p)) == p except an absent conjunction flag (returns as
   `Some(true)`). Absent `type` is `Error::Parse`. The panicking `From<i32> for OrderCondition` was
   removed.
-- #855 — `SecurityType` onto `impl_wire_enum!(SecurityType, fallback Other)`. `sec_type` is the
+- #855 — `SecurityType` onto `impl_wire_enum!(SecurityType, fallback Other)` (`Unknown` since #1507). `sec_type` is the
   #822-style exception: requiring it would end every stream carrying a contract without one (the
   failure #840 fixed). The `ContractData` decoder takes `required` (`src/proto/decoders.rs`) for
   both submessages, as `EDecoder.cs` drops such a frame.
@@ -188,3 +199,28 @@ Shipped-outcome ledger: `docs/migration-3.0.md` §5, §9–§12, §23, §29, §3
   `Default` (`Stock`), which had made a builder with no type send `STK`. The frame still decodes.
   Live: TWS resolves a `conId` without a `secType` and rejects a symbol lookup without one (321),
   so `None` on the wire replaces the default with a loud error.
+- #1364 — exception to the verify step: `Order::delta_neutral_open_close` became
+  `Option<OrderOpenClose>` on C#'s doc comment ("an Open or a Close order"; the field is a plain
+  `string`) and the typed sibling `open_close` alone. No capture shows a value: live TWS only
+  omitted the field (`docs/wire-facts/orders.md`). The open enum stood in for that evidence, since
+  an unmodeled code decodes as `Unknown(raw)` and is sent back unchanged. Weaker than a capture;
+  re-check if a live value ever disagrees.
+- #1375 — confirms #1364 live: a hedged VOL what-if sent `delta_neutral_open_close` `O` and TWS
+  echoed `O` (`docs/wire-facts/orders.md`). The field is now `DeltaNeutralHedge::open_close`.
+- #1362 — outbound exception: generic tick ids became `GenericTick(u16)` with associated
+  constants, not a closed enum, since IB adds ids and a caller must be able to send one the crate
+  lacks. Text is no longer accepted, so a misspelt name is a compile error; a wrong number still
+  draws 321.
+- #1376 — counter-example to wire-code serde: `ShortSaleSlot` took in its coupled designated
+  location (`ThirdParty { designated_location }`, like `HedgeShortSale`), so it lost
+  `impl_wire_code!` and serializes as the variant. Live probe: a non-institutional account clears
+  an order's slot and rejects a leg's with 321/346; a location was never echoed.
+- #1453 — six `config()` string fields (`logging_level`, `encode_api_messages`,
+  `send_instrument_timezone`, `auto_logoff_type`, `auto_logoff_period`, `default_action`) became
+  open enums on the proto comments' vocabularies after a live read found every value within them
+  (`docs/wire-facts/protocol.md`). Open although the read is one-shot, because `update_config`
+  writes the config back: an unmodeled value must return unchanged. `clearing_intent` stayed a
+  `String`: TWS accepted any value and echoed `IB`, so the wire gave no vocabulary to type.
+- #1507 — `SecurityType::Other(String)` became `SecurityType::Unknown(String)`, the catch-all name
+  of the other 14 `fallback` enums (`git grep -h -o -E 'impl_wire_enum!\(\w+, fallback \w+\)' --
+  src`). No serde change: the variant serializes as its wire string (#1245).

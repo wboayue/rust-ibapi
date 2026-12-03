@@ -223,7 +223,10 @@ fn handshake_callbacks_and_notice_stream_survive_reconnect() {
 
     connection.establish_connection().expect("first establish_connection failed");
     assert_eq!(*startup_count.lock().unwrap(), 1, "startup callback should fire on first handshake");
-    let n1 = notice_rx.try_recv().expect("first farm-status notice should be on the stream");
+    let n1 = notice_rx
+        .try_recv()
+        .expect("first farm-status notice should be on the stream")
+        .expect_notice();
     assert_eq!(n1.code, 2104);
 
     // Second handshake (simulating post-reconnect): same shape.
@@ -235,7 +238,10 @@ fn handshake_callbacks_and_notice_stream_survive_reconnect() {
 
     connection.establish_connection().expect("second establish_connection failed");
     assert_eq!(*startup_count.lock().unwrap(), 2, "startup callback should fire on reconnect handshake");
-    let n2 = notice_rx.try_recv().expect("second farm-status notice should be on the same stream");
+    let n2 = notice_rx
+        .try_recv()
+        .expect("second farm-status notice should be on the same stream")
+        .expect_notice();
     assert_eq!(n2.code, 2106);
 }
 
@@ -309,7 +315,7 @@ fn handshake_unexpected_eof_returns_connection_rejected() {
 }
 
 /// Socket whose reads time out `timeouts_per_frame` times before each frame,
-/// like a `TcpSocket` whose 1s read timeout fires while a loaded gateway is
+/// like a `Socket` whose 1s read timeout fires while a loaded gateway is
 /// slow to answer. Delegates to a `MemoryStream` once the timeouts are spent.
 #[derive(Debug)]
 struct SlowSocket {
@@ -341,8 +347,8 @@ impl Io for SlowSocket {
         self.stream.read_message()
     }
 
-    fn write_all(&self, buf: &[u8], deadline: Option<std::time::Instant>) -> Result<(), Error> {
-        self.stream.write_all(buf, deadline)
+    fn write_all(&self, buf: &[u8]) -> Result<(), Error> {
+        self.stream.write_all(buf)
     }
 
     fn close(&self) {
@@ -452,8 +458,8 @@ impl Io for TestSocket {
         self.stream.read_message()
     }
 
-    fn write_all(&self, buf: &[u8], deadline: Option<std::time::Instant>) -> Result<(), Error> {
-        self.stream.write_all(buf, deadline)
+    fn write_all(&self, buf: &[u8]) -> Result<(), Error> {
+        self.stream.write_all(buf)
     }
 
     fn close(&self) {
