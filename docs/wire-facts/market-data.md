@@ -590,8 +590,8 @@ server 223.*
 
 ### Open interest ticks
 
-*Live 2026-11-24 Tue 09:47-09:50 UTC (US equities and options closed, CME Globex open), paper,
-server 223; delayed data (type 3).*
+*Live 2026-11-24 Tue 09:47-09:50 UTC (US equities and options closed, CME Globex open) and
+15:57-16:04 UTC (US market open), paper, server 223; delayed data (type 3) unless noted; #1294.*
 
 - `reqMktData` with generic tick `101` on an AAPL Dec 2026 350 call: `OptionCallOpenInterest`
   (27) `30680` and `OptionPutOpenInterest` (28) `0`, as size ticks, 0.2 s after the request. The
@@ -602,17 +602,17 @@ server 223; delayed data (type 3).*
 - `101` on AAPL stock drew 10089 (no stock data on this account), so the stock's aggregate call and
   put open interest was not seen.
 - A snapshot with generic tick `101` draws 321 "Snapshot market data subscription is not
-  applicable to generic ticks".
+  applicable to generic ticks". Only `101` was tried; the message names generic ticks in
+  general.
 - Settles that an option's own open interest is the tick for its right, and the other tick's `0`
   is not a value for the contract. IB's tick type table describes `101` as "currently for
   stocks".
-- **US trading hours** (*live 2026-11-24 15:57-16:04 UTC, US market open, paper TWS, server
-  223*): the same shape. Delayed (type 3), `101` on the AAPL Dec 2026 350 call drew 27 `30568`
-  and 28 `0` 0.1 s after the request, the 350 put 27 `0` and 28 `10223`, the ES Dec 2026 7500
-  call 27 `7259` / 28 `0` and the put 27 `0` / 28 `13667`; each pair once in a 30 s window.
-  The AAPL call's value differs from the 09:47 UTC read
-  (30680) of the same day. Real-time (type 1) on the AAPL call and the ES option drew 354
-  and no open interest tick.
+- During US trading hours (15:57 UTC, paper TWS), the same shape: `101` on the AAPL Dec 2026
+  350 call drew 27 `30568` and 28 `0` 0.1 s after the request, the 350 put 27 `0` and 28
+  `10223`, the ES Dec 2026 7500 call 27 `7259` / 28 `0` and the put 27 `0` / 28 `13667`; each
+  pair once in a 30 s window. The AAPL call read `30680` at 09:47 UTC the same day, so delayed
+  open interest is not fixed for the day.
+- Real-time (type 1) on the AAPL call and the ES option drew 354 and no open interest tick.
 - **Not probed:** real-time data on an account with option data permission; `OpenInterest` (22),
   which never arrived; a stock's aggregate values.
 

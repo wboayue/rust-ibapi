@@ -59,9 +59,11 @@ impl GenericTick {
     /// `OPTION_PUT_OPEN_INTEREST` (28). On an option or a futures option, the
     /// contract's own open interest arrives on the tick for its right (27 for a
     /// call, 28 for a put), and the other tick arrives as `0`, which is not the
-    /// contract's open interest. Delayed data carries both, with the market
-    /// closed too, as the subscription starts (live: 2026-11-24;
-    /// `docs/wire-facts/market-data.md#open-interest-ticks`).
+    /// contract's open interest. With delayed data both ticks arrive once, at
+    /// subscription start, in and out of market hours; real-time data was not
+    /// verified (live: 2026-11-24; `docs/wire-facts/market-data.md#open-interest-ticks`).
+    /// On a stock, IB documents the aggregate call and put open interest across
+    /// its options; not verified live.
     pub const OPTION_OPEN_INTEREST: Self = Self(101);
 
     /// `104` — 30-day historical volatility (currently for stocks).
@@ -173,8 +175,8 @@ impl GenericTick {
     /// `588` — Total outstanding futures contracts.
     ///
     /// Delivers received tick `FUTURES_OPEN_INTEREST` (86) on a future. Delayed
-    /// data carries it as the subscription starts; a futures option
-    /// gets nothing (live: 2026-11-24). For an option's open interest use
+    /// data carries it as the subscription starts; no tick 86 arrived on a
+    /// futures option (live: 2026-11-24). For an option's open interest use
     /// [`OPTION_OPEN_INTEREST`](Self::OPTION_OPEN_INTEREST).
     pub const FUTURES_OPEN_INTEREST: Self = Self(588);
 
