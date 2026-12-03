@@ -70,7 +70,7 @@ impl Client {
     ///                 for row in rows {
     ///                     println!(
     ///                         "rank: {}, symbol: {}",
-    ///                         row.rank, row.contract_details.contract.symbol
+    ///                         row.rank, row.contract.symbol
     ///                     );
     ///                 }
     ///             }
