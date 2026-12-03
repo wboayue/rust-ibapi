@@ -208,6 +208,7 @@ rows and notes.
 | [`ScannerSubscription::new` takes the instrument and scan code; filters move into the struct](#scannersubscriptionnew-takes-the-instrument-and-scan-code-filters-move-into-the-struct) | mixed | blank instrument or scan code is a local `Error::Validation`; serde |
 | [`ScannerSubscription::number_of_rows` is `Option<u16>`](#scannersubscriptionnumber_of_rows-is-optionu16) | mixed | `Some(0)` is a local `Error::Validation`; serde: stored `-1` and counts above `u16::MAX` load as `None`, other negatives fail |
 | [WSH `limit` takes `u16`; `AutoFill::is_specified` and `DisplayGroupUpdate::new` are removed](#wsh-limit-takes-u16-autofillis_specified-and-displaygroupupdatenew-are-removed) | compile |  |
+| [`ScannerData` drops `contract_details`; `leg` is `combo_key`](#scannerdata-drops-contract_details-leg-is-combo_key) | compile + serde | serde: `contract`, `market_name` and `combo_key` keys; 5.x JSON no longer loads |
 
 ## Crate-wide and serde
 
@@ -4124,3 +4125,38 @@ client.wsh_event_data_by_filter(filter).limit(u16::try_from(n)?) // in a fn retu
 `AutoFill::is_specified()` is removed; nothing in the crate called it. Test the three fields
 directly: `fill.competitors || fill.portfolio || fill.watchlist`. `DisplayGroupUpdate::new` is
 removed; construct it with the public field, `DisplayGroupUpdate { contract_info }`.
+
+### `ScannerData` drops `contract_details`; `leg` is `combo_key`
+
+A scanner row carries a rank, a contract, a market name and a combo key. `ScannerData` held the
+contract and market name inside a `ContractDetails` whose other fields (`long_name`, `industry`,
+`category`, `min_tick`, ...) were never filled, so they read as empty or zero. It now holds what
+the row carries:
+
+| 5.x | 6.0 |
+|---|---|
+| `contract_details: ContractDetails` | `contract: Contract` |
+| `contract_details.market_name: String` | `market_name: Option<String>` |
+| `leg: String` | `combo_key: Option<String>` |
+
+`market_name` is `None` when TWS leaves it out, as it did in every probed bond scan row
+([wire facts](wire-facts/scanner.md#row-fields-bond-rows-carry-no-market_name)), and
+`combo_key` is `None` for a row without one; both are `None` for an empty string too. For the
+rest of a contract's details, call `contract_details` with the row's contract.
+
+```rust,ignore
+// 5.x
+println!("{} {}", row.contract_details.contract.symbol, row.contract_details.market_name);
+if !row.leg.is_empty() { println!("combo: {}", row.leg); }
+
+// 6.0
+println!("{} {}", row.contract.symbol, row.market_name.as_deref().unwrap_or(""));
+if let Some(combo_key) = &row.combo_key { println!("combo: {combo_key}"); }
+```
+
+The compiler reports every read of `contract_details` or `leg` and every struct literal that
+names them. What it does not catch: the serialized form. A row serializes `contract`,
+`market_name` and `combo_key` keys, an unset value as `null`, in place of the nested
+`contract_details` object and `leg`; JSON written by 5.x no longer deserializes. The `utoipa`
+schema changes the same way: a `contract` object and nullable `market_name` and `combo_key`
+strings in place of `contract_details` and `leg`.

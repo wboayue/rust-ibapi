@@ -27,7 +27,7 @@ fn main() {
             for scan_data in scan_results.iter() {
                 println!(
                     "rank: {}, contract_id: {}, symbol: {}",
-                    scan_data.rank, scan_data.contract_details.contract.contract_id, scan_data.contract_details.contract.symbol
+                    scan_data.rank, scan_data.contract.contract_id, scan_data.contract.symbol
                 );
             }
         }

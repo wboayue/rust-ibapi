@@ -68,7 +68,7 @@ impl Client {
     ///                 for data in scanner_results_vec {
     ///                     println!("  Rank: {}, Symbol: {}",
     ///                              data.rank,
-    ///                              data.contract_details.contract.symbol);
+    ///                              data.contract.symbol);
     ///                 }
     ///             }
     ///             Some(Err(e)) => eprintln!("Scanner error: {e:?}"),
