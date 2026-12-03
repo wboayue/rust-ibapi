@@ -17,7 +17,7 @@ fn main() {
     let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
 
     // One OptionChain per exchange listing AAPL options. The contract id is the
-    // underlying's and is required; `.exchange(..)` exists for futures options only.
+    // underlying's and is required. Futures options use `futures_option_chain`.
     let subscription = client
         .option_chain("AAPL", SecurityType::Stock, 265598)
         .subscribe()

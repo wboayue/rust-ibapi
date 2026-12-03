@@ -107,6 +107,7 @@ rows and notes.
 | [`contract_details` returns a builder; `contract_details_stream` is removed](#contract_details-returns-a-builder-contract_details_stream-is-removed) | compile |  |
 | [Contract builders drop the symbol type parameter](#contract-builders-drop-the-symbol-type-parameter) | compile |  |
 | [`SecurityType::Other` is `SecurityType::Unknown`](#securitytypeother-is-securitytypeunknown) | compile |  |
+| [`OptionChainBuilder::exchange` is `futures_option_chain`](#optionchainbuilderexchange-is-futures_option_chain) | compile |  |
 | [`FuturesBuilder::front_month()` and `ContractMonth::front()` are removed](#futuresbuilderfront_month-and-contractmonthfront-are-removed) | compile |  |
 
 **[Orders and executions](#orders-and-executions)**
@@ -1802,6 +1803,27 @@ arm compiles unchanged and behaves as before. Serialized, the rename changes not
 `Unknown("XYZ")` writes `"XYZ"` (5.x wrote `{"Other":"XYZ"}`, covered there), and the `utoipa`
 schema is a string. `Display` and `as_str()` are unchanged; only `Debug` output reads
 `Unknown("XYZ")` where it read `Other("XYZ")`.
+
+### `OptionChainBuilder::exchange` is `futures_option_chain`
+
+The option-chain `exchange` setter is removed. It set TWS's `futFopExchange`, which a futures
+underlying requires (TWS answers 321 "Missing exchange for security type FUT" without it) and a
+stock underlying must leave unset (a named exchange, `SMART` included, returns no chain). A
+futures chain now has its own entry point that takes the exchange, and `option_chain` never sends
+one. The exchange takes the same types as before (`&str`, `String`, `&String`, `Exchange`,
+`&Exchange`), and the request sent is the same.
+
+```rust,ignore
+// 5.x
+let subscription = client.option_chain("ES", SecurityType::Future, es_contract_id).exchange("CME").subscribe()?;
+
+// 6.0
+let subscription = client.futures_option_chain("ES", es_contract_id, "CME").subscribe()?;
+```
+
+The compiler finds every `.exchange(..)` call. A stock underlying that called it got no chain;
+drop the call. See
+[wire facts](wire-facts/contracts.md#option-chain-futfopexchange-required-for-futures-empty-chain-for-stocks).
 
 ### `FuturesBuilder::front_month()` and `ContractMonth::front()` are removed
 

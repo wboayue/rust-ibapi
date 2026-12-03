@@ -346,11 +346,12 @@ the same answer on both routes):
 - **Not probed:** a SELL; rules 3060 and 3061 (EUIBSI) by order; an accepted JSE order; an
   accepted order on the front-month futures; TASE bands other than 100.
 
-### Option chain `exchange` is a futures-options filter
+### Option chain `futFopExchange`: required for futures, empty chain for stocks
 
-*Live 2026-09-03, paper Gateway, server 220, `reqSecDefOptParams`; #792.*
+*Live 2026-09-03, paper Gateway, server 220, `reqSecDefOptParams`; #792. Futures results below:
+2026-11-15, server 226; #1513.*
 
-| exchange | contract_id | Result |
+| futFopExchange | contract_id | Result |
 |---|---|---|
 | `""` | 265598 (AAPL) | 39 chains across 20 exchanges |
 | `SMART` / `CBOE` / `NASDAQOM` | 265598 | clean end, zero chains |
@@ -360,7 +361,15 @@ the same answer on both routes):
 - The field is TWS's `futFopExchange`. Stock underlyings must leave it unset; a named exchange
   returns an empty chain, silently.
 - `contract_id` is required; "0 for underlying" was wrong.
-- **Not probed:** a real FOP underlying (e.g. ES on CME).
+- *Live 2026-11-15 weekend (Sunday 08:07–08:18 ET), paper Gateway, server 226:* ES FUT (conid
+  515416632) with `"CME"` → 21 chains, one per trading class (ES, EW1–EW4, E1A, ...); with
+  `""` or unset → 321 "Missing exchange for security type FUT". IB's `SecDefOptParamsRequest.proto`
+  says the field "Can be set to the empty string" for all exchanges; for a futures
+  underlying TWS rejects that. AAPL unset → 22 chains (39 on server 220 in the table above);
+  with `"CBOE"` or `"SMART"` → no chains, as on server 220. `multiplier` arrives as integer text
+  (`"100"` AAPL, `"50"` ES FOP); expirations are `YYYYMMDD`.
+- **Not probed:** FOP underlyings other than ES on CME; index underlyings (`IND`, e.g. SPX) with
+  the field unset or named; the stock-side count difference (22 here, 39 on server 220).
 
 ### `underSecType` is a security type code
 
