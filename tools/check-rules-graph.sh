@@ -137,6 +137,8 @@ done
 # --- 7. migration guide Contents table -------------------------------------
 
 GUIDE="docs/migration-6.0.md"
+# A missing guide would skip checks 7 and 8; make it an error instead.
+[ -f "$GUIDE" ] || echo "$GUIDE: GUIDE names a missing file; checks 7 and 8 need it" >>"$ERRORS"
 if [ -f "$GUIDE" ]; then
     LC_ALL=C awk -v guide="$GUIDE" -v slugfile="$GUIDE_SLUGS" '
         function slug(h) { h = tolower(h); gsub(/[^a-z0-9_ -]/, "", h); gsub(/ /, "-", h); return h }

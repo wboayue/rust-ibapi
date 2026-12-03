@@ -29,8 +29,8 @@ PREV=$(git describe --tags --abbrev=0)   # last release tag
 
 - CI green on `origin/main` HEAD: `gh run list --branch main --limit 3`.
 - Pick the version (or confirm `$ARGUMENTS`) from `## [Unreleased]` in `CHANGELOG.md`:
-  - `Removed`, or a breaking `Changed` → major. Ask first. Its migration guide
-    `docs/migration-N.0.md` already exists: breaking PRs added their sections during
+  - `Removed`, or a breaking `Changed` → major `N.0.0`. Confirm the major with the owner
+    first. Its migration guide `docs/migration-N.0.md` already exists: breaking PRs added their sections during
     development. §3 step 4 releases it and, if the owner opens the next major, starts the next
     guide.
   - Any `Added`, `Changed` or `Deprecated` → minor.
@@ -89,7 +89,8 @@ In `$WT`: `git switch -c release-X.Y.Z`.
      development. Ask the owner what `main` is now (`N.x`, or `N+1.0` development) and write
      that; don't infer it.
 
-   This grep covers those sites; expect no hits after the rewrite:
+   This grep covers those sites. Run it before the `N+1.0` steps below, which add lines it
+   matches; expect no hits:
    ```bash
    grep -rnE 'in development|N\.0\.0-dev|N\.0 development|for N\.0\)' \
      README.md AGENTS.md docs/ .claude/skills/ship/
@@ -100,12 +101,18 @@ In `$WT`: `git switch -c release-X.Y.Z`.
    - Start `docs/migration-<N+1>.0.md`: sections unnumbered and grouped under `## Area`
      headings, a Contents table per area classing each section by what the compiler catches
      ([user docs sync](../../../docs/rules/docs/user-docs-sync.md)). `git add` it: step 5's
-     `commit -am` skips untracked files, and check-rules-graph.sh skips checks 7 and 8 without
-     failing when `GUIDE` names a missing file.
+     `commit -am` skips untracked files, and check-rules-graph.sh fails when `GUIDE` names a
+     missing file.
+   - Add a `vN.x → v<N+1>.0` line marked "(in development)" to the README migration list, and
+     point the frozen `docs/migration-N.0.md` intro forward to the new guide, as
+     `docs/migration-5.0.md` does for 6.0.
    - Repoint every reference that names the live guide, including `GUIDE` in
      `tools/check-rules-graph.sh`. Find them with
-     `git grep -n 'migration-N\.0' AGENTS.md docs/rules/ tools/ .claude/`. Anchor links into
-     `migration-N.0.md` sections stay; they cite the frozen guide.
+     `git grep -n 'migration-N\.0' README.md AGENTS.md docs/ tools/ .claude/`. Repoint
+     directives on where breaking PRs write and examples of banned citation forms (they show
+     the live guide); leave `precedents:` and history. Anchor links into `migration-N.0.md`
+     sections stay, since they cite the frozen guide; check 8 no longer validates them once
+     `GUIDE` moves.
 5. Commit, checking the branch first — `cargo publish --dry-run` below refuses a dirty tree:
    ```bash
    [ "$(git branch --show-current)" = release-X.Y.Z ] && git commit -am "Release X.Y.Z"
@@ -121,7 +128,7 @@ In `$WT`: `git switch -c release-X.Y.Z`.
    done
    just test
    cargo publish --dry-run
-   just rules-check   # major release: step 4 touched AGENTS.md, docs/rules/, .claude/skills/
+   just rules-check   # every release; required for a major, whose step 4 edits AGENTS.md, docs/rules/ and skills
    ```
    Fixes found here are follow-up commits on the branch; re-run the checks after.
 7. Push, open the PR (body via `--body-file`), wait for CI green.
