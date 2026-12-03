@@ -657,8 +657,9 @@ impl ContractMonth {
     /// The next quarterly contract month (Mar, Jun, Sep, Dec), from today's UTC date alone.
     ///
     /// The current quarterly month through the 15th, then the next one. That fits products
-    /// that expire on the third Friday of a quarterly month, such as ES and NQ, and rolls a few
-    /// days early. It doesn't check that TWS lists the month; for the contract IB treats as
+    /// that expire on the third Friday of a quarterly month, such as ES and NQ. It rolls on the
+    /// 16th, up to five days before a third-Friday expiry; on the 15th it can name a contract
+    /// expiring that day. It doesn't check that TWS lists the month; for the contract IB treats as
     /// the front month, see
     /// [`Contract::continuous_futures`](crate::contracts::Contract::continuous_futures).
     ///

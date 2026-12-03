@@ -73,9 +73,6 @@ fn front_month(client: &Client, symbol: &str, exchange: &str) -> anyhow::Result<
     let query = Contract::continuous_futures(symbol).on_exchange(exchange).build();
     let rows = client.contract_details(&query).fetch()?;
     let row = rows.first().ok_or_else(|| anyhow::anyhow!("no front month for {symbol}"))?;
-    let by_id = ContractBuilder::new()
-        .contract_id(row.contract.contract_id)
-        .exchange(row.contract.exchange.clone())
-        .build()?;
+    let by_id = ContractBuilder::new().contract_id(row.contract.contract_id).exchange(exchange).build()?;
     Ok(client.contract_details(&by_id).fetch()?.remove(0).contract)
 }

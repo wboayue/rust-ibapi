@@ -362,8 +362,7 @@ impl Contract {
     /// `contract_details` on a continuous future answers with one row: the contract IB
     /// currently treats as the front month, by IB's own roll rule. That row's security type is
     /// still [`SecurityType::ContinuousFuture`], so look its `contract_id` up again to get the
-    /// [`SecurityType::Future`] to trade or request data for (live: 2026-12-02, see
-    /// `docs/wire-facts/contracts.md#front-month-futures-ask-tws-not-the-calendar`).
+    /// [`SecurityType::Future`] to trade or request data for (live: 2026-12-02).
     ///
     /// ```no_run
     /// # #[cfg(feature = "async")]
@@ -375,7 +374,7 @@ impl Contract {
     /// let contract_id = rows.first().ok_or("no front month")?.contract.contract_id;
     ///
     /// let by_id = ContractBuilder::new().contract_id(contract_id).exchange("CME").build()?;
-    /// let front = client.contract_details(&by_id).fetch().await?.remove(0).contract;
+    /// let front = client.contract_details(&by_id).fetch().await?.into_iter().next().ok_or("no contract for id")?.contract;
     /// println!("front month: {}", front.local_symbol); // ESZ6 on 2026-12-02
     /// # Ok(())
     /// # }
@@ -393,7 +392,7 @@ impl Contract {
     /// let contract_id = rows.first().ok_or("no front month")?.contract.contract_id;
     ///
     /// let by_id = ContractBuilder::new().contract_id(contract_id).exchange("CME").build()?;
-    /// let front = client.contract_details(&by_id).fetch()?.remove(0).contract;
+    /// let front = client.contract_details(&by_id).fetch()?.into_iter().next().ok_or("no contract for id")?.contract;
     /// println!("front month: {}", front.local_symbol);
     /// # Ok(())
     /// # }

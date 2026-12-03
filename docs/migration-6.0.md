@@ -1818,11 +1818,13 @@ let es = Contract::futures("ES").front_month().build();
 let es = Contract::futures("ES").next_quarter().build();
 
 // 6.0, any product: the contract IB treats as the front month
+use ibapi::contracts::{Contract, ContractBuilder};
+
 let query = Contract::continuous_futures("CL").on_exchange("NYMEX").build();
 let rows = client.contract_details(&query).fetch().await?;
 let contract_id = rows.first().ok_or("no front month")?.contract.contract_id;
 let by_id = ContractBuilder::new().contract_id(contract_id).exchange("NYMEX").build()?;
-let cl = client.contract_details(&by_id).fetch().await?.remove(0).contract;
+let cl = client.contract_details(&by_id).fetch().await?.into_iter().next().ok_or("no contract for id")?.contract;
 ```
 
 `next_quarter()` still picks from the date alone and doesn't check the month is listed. The
