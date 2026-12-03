@@ -112,6 +112,7 @@ rows and notes.
 | [`OptionChainBuilder::exchange` is `futures_option_chain`](#optionchainbuilderexchange-is-futures_option_chain) | mixed | `option_chain` with `SecurityType::Future` is `InvalidArgument`, not TWS's 321 |
 | [`FuturesBuilder::front_month()` and `ContractMonth::front()` are removed](#futuresbuilderfront_month-and-contractmonthfront-are-removed) | compile |  |
 | [`Contract::multiplier` is `Option<f64>`](#contractmultiplier-is-optionf64) | compile + serde | serde: a number or `null`, was a string; 5.x `""` and numeric strings load |
+| [`ContractDetails::under_symbol` and `under_security_type` are `underlying_symbol` and `underlying_security_type`](#contractdetailsunder_symbol-and-under_security_type-are-underlying_symbol-and-underlying_security_type) | compile + serde | serde keys renamed |
 
 **[Orders and executions](#orders-and-executions)**
 
@@ -1445,14 +1446,17 @@ doesn't model is `SecurityType::Unknown`.
 if details.under_security_type == "FUT" { /* futures option */ }
 
 // 6.0
-if details.under_security_type == Some(SecurityType::Future) { /* futures option */ }
-let code = details.under_security_type.as_ref().map_or("", SecurityType::as_str); // the 5.x text
+if details.underlying_security_type == Some(SecurityType::Future) { /* futures option */ }
+let code = details.underlying_security_type.as_ref().map_or("", SecurityType::as_str); // the 5.x text
 ```
+
+The field is also renamed `underlying_security_type` ([`underlying_` names](#contractdetailsunder_symbol-and-under_security_type-are-underlying_symbol-and-underlying_security_type)).
 
 The compiler finds every use as a `String`. It doesn't catch the serialized form:
 `ContractDetails` derives `Serialize` / `Deserialize`, and an unset field now serializes as
-`null` where it was `""`. A set field is the wire code (`"STK"`, [wire enums](#wire-enums-serialize-in-their-wire-form)) as in 5.x, so 5.x JSON with
-a code still deserializes; one with `""` doesn't.
+`null` where it was `""`. A set field is the wire code (`"STK"`, [wire enums](#wire-enums-serialize-in-their-wire-form)) as in 5.x.
+5.x `ContractDetails` JSON no longer loads
+([`underlying_` names](#contractdetailsunder_symbol-and-under_security_type-are-underlying_symbol-and-underlying_security_type)).
 
 ### `ContractDescription::derivative_security_types` is `Vec<SecurityType>`
 
@@ -1495,7 +1499,7 @@ An unset security type had two spellings. A `Contract` built without one, by
 `Contract::default()` or by a `ContractBuilder` with no `.security_type(..)`, held
 `SecurityType::Stock`, the enum's `Default`, and sent `STK`. A contract TWS sent without a
 `secType` decoded as `SecurityType::Other("")`. Both are now `None`, as for
-`ContractDetails::under_security_type` ([`under_security_type`](#contractdetailsunder_security_type-is-optionsecuritytype)). `SecurityType` no longer implements `Default`.
+`ContractDetails::underlying_security_type` ([`under_security_type`](#contractdetailsunder_security_type-is-optionsecuritytype)). `SecurityType` no longer implements `Default`.
 
 ```rust,ignore
 // 5.x
@@ -1985,6 +1989,27 @@ multiplier as a number, or `null` when unset, where it wrote a string (`"100"`, 
 Deserializing a human-readable format such as JSON also reads the 5.x string: `""` as `None` and
 numeric text as the number, so 5.x JSON loads; text that is not a number fails to load. The
 `utoipa` schema is a nullable number.
+
+### `ContractDetails::under_symbol` and `under_security_type` are `underlying_symbol` and `underlying_security_type`
+
+`ContractDetails::under_symbol` is `underlying_symbol` and `under_security_type` is
+`underlying_security_type`, the prefix of `ContractDetails::underlying_contract_id`
+([field renames](#contractdetails-and-optioncomputation-field-renames)) and
+`OptionChain::underlying_contract_id`. Types and values are unchanged.
+
+```rust,ignore
+// 5.x
+println!("{} {}", details.under_symbol, details.under_security_type);
+
+// 6.0
+println!("{} {:?}", details.underlying_symbol, details.underlying_security_type);
+```
+
+The compiler finds every use. It doesn't catch the serialized form: `ContractDetails` derives
+`Serialize` / `Deserialize`, so its JSON keys are now `underlying_symbol` and
+`underlying_security_type`, with no alias for the old ones, as for `underlying_contract_id`.
+JSON written by 5.x already fails to load (it has no `underlying_contract_id`). The `utoipa`
+schema renames both properties.
 
 ## Orders and executions
 
@@ -3497,7 +3522,7 @@ for d in client.market_depth_exchanges()? {
 ```
 
 A security type code the crate doesn't model is `SecurityType::Unknown`, as for
-`ContractDetails::under_security_type` ([`under_security_type`](#contractdetailsunder_security_type-is-optionsecuritytype)). The compiler finds every use. It doesn't catch the
+`ContractDetails::underlying_security_type` ([`under_security_type`](#contractdetailsunder_security_type-is-optionsecuritytype)). The compiler finds every use. It doesn't catch the
 `utoipa` schema: its `exchange_name` property is now `exchange`, `security_type` is nullable,
 and `aggregated_group` is an integer. `DepthMarketDataDescription` had no serde derive in 5.x.
 

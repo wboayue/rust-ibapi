@@ -404,7 +404,7 @@ frames.*
 
 - `reqContractDetails`: AAPL stock and SPX index send none (empty); the ES future sends `IND`;
   680 AAPL options for 202612 all send `STK`; 7582 ES futures options for 202612 all send `FUT`.
-- Settles typing `ContractDetails::under_security_type` as an optional `SecurityType`.
+- Settles typing `ContractDetails::underlying_security_type` as an optional `SecurityType`.
 - **Not probed:** bonds, warrants, CFDs, forex, and futures on other underlyings.
 
 ### `secType` is optional with a `conId`, required without one
@@ -767,7 +767,7 @@ and CL futures; MBT and ES futures options; AAPL options and stock; 5,723 rows, 
   `real_expiration_date` `20261221`, and `CLG7` `202702` with `20270120`. On every other row the
   two agreed.
 - ES end-of-month and weekly options (`EW3Z6`, `EWZ6`) under a `202612` contract month have
-  `under_symbol` `ESH7`, so the underlying future is a later month than the option.
+  `underlying_symbol` `ESH7`, so the underlying future is a later month than the option.
 - **Not probed:** `issue_date`, `next_option_date` and `maturity` with a value. They are
   bond-only, and the paper account's bonds come back permission-stripped
   ([Bond contract details](#bond-contract-details-on-a-paper-account)). A CUSIP query built by
