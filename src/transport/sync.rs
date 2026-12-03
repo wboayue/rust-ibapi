@@ -642,6 +642,7 @@ impl<S: Stream> TcpMessageBus<S> {
         // Before failing the routes, so a subscription that reads the reset
         // already sees the new generation.
         let session = self.session_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        self.connection.notice_broadcaster.link.transport_lost(session);
 
         self.requests.fail_all(|| Error::ConnectionReset.into());
         self.orders.fail_all(|| Error::ConnectionReset.into());
@@ -652,7 +653,6 @@ impl<S: Stream> TcpMessageBus<S> {
         self.requested_executions.clear();
         self.live_executions.clear();
         self.order_taps.reset();
-        self.connection.notice_broadcaster.link.transport_lost(session);
     }
 
     // The three cleanup handlers below remove a registration only when it
