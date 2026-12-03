@@ -15,7 +15,7 @@ use crate::contracts::{ContractId, Exchange, OptionChain, SecurityType, Symbol};
 use crate::Error;
 
 /// Builder for an underlying's option chain: one [`OptionChain`] per exchange the
-/// options trade on.
+/// options trade on (stock), or per trading class on the named exchange (futures).
 ///
 /// The request id is allocated when the builder is made, so a caller can record
 /// it before anything is written; `subscribe` sends once and never retries. TWS
@@ -128,8 +128,8 @@ async fn main() {
 #[cfg(feature = "sync")]
 impl<'a> OptionChainBuilder<'a, crate::client::sync::Client> {
     /// Submit the request once and return a subscription yielding one
-    /// [`OptionChain`] per exchange. The subscription ends when TWS has sent
-    /// every exchange. There is no retry: after a connection reset, build a
+    /// [`OptionChain`] per exchange (stock) or trading class (futures). The
+    /// subscription ends when TWS has sent the last one. There is no retry: after a connection reset, build a
     /// new request (new id).
     ///
     /// # Examples
@@ -206,8 +206,8 @@ impl<'a> OptionChainBuilder<'a, crate::client::sync::Client> {
 #[cfg(feature = "async")]
 impl<'a> OptionChainBuilder<'a, crate::client::r#async::Client> {
     /// Submit the request once and return a subscription yielding one
-    /// [`OptionChain`] per exchange. The subscription ends when TWS has sent
-    /// every exchange. There is no retry: after a connection reset, build a
+    /// [`OptionChain`] per exchange (stock) or trading class (futures). The
+    /// subscription ends when TWS has sent the last one. There is no retry: after a connection reset, build a
     /// new request (new id).
     ///
     /// # Examples

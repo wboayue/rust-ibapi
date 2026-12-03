@@ -174,7 +174,11 @@ fn option_chain() {
 
         let client = Client::stubbed(message_bus.clone(), server_versions::SEC_DEF_OPT_PARAMS_REQ);
         let builder = match test_case.fut_fop_exchange {
-            Some(exchange) => client.futures_option_chain(test_case.symbol, test_case.contract_id, exchange),
+            Some(exchange) => {
+                // `futures_option_chain` always sends FUT; the table must agree.
+                assert_eq!(test_case.security_type, SecurityType::Future, "Test '{}'", test_case.name);
+                client.futures_option_chain(test_case.symbol, test_case.contract_id, exchange)
+            }
             None => client.option_chain(test_case.symbol, test_case.security_type.clone(), test_case.contract_id),
         };
         let result = builder.subscribe();
@@ -698,7 +702,11 @@ fn option_chain_fetch_collects_to_end() {
 
         // Owned strings, which `impl Into<Symbol>` / `impl Into<Exchange>` take.
         let builder = match test_case.fut_fop_exchange {
-            Some(exchange) => client.futures_option_chain(test_case.symbol.to_string(), test_case.contract_id, exchange.to_string()),
+            Some(exchange) => {
+                // `futures_option_chain` always sends FUT; the table must agree.
+                assert_eq!(test_case.security_type, SecurityType::Future, "Test '{}'", test_case.name);
+                client.futures_option_chain(test_case.symbol.to_string(), test_case.contract_id, exchange.to_string())
+            }
             None => client.option_chain(test_case.symbol.to_string(), test_case.security_type.clone(), test_case.contract_id),
         };
         let chains = builder.fetch().unwrap_or_else(|e| panic!("Test '{}' failed: {e}", test_case.name));

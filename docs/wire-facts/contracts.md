@@ -331,7 +331,8 @@ the same answer on both routes):
 
 ### Option chain `futFopExchange`: required for futures, empty chain for stocks
 
-*Live 2026-09-03, paper Gateway, server 220, `reqSecDefOptParams`; #792.*
+*Live 2026-09-03, paper Gateway, server 220, `reqSecDefOptParams`; #792. Futures results below:
+2026-11-15, server 226; #1513.*
 
 | futFopExchange | contract_id | Result |
 |---|---|---|
@@ -341,8 +342,7 @@ the same answer on both routes):
 | `""` | 756733 (SPY) | 39 chains |
 
 - The field is TWS's `futFopExchange`. Stock underlyings must leave it unset; a named exchange
-  returns an empty chain, silently. The crate sends it only from `futures_option_chain`, which
-  requires it; `option_chain` never sends it (#1513).
+  returns an empty chain, silently.
 - `contract_id` is required; "0 for underlying" was wrong.
 - *Live 2026-11-15 weekend (Sunday 08:07–08:18 ET), paper Gateway, server 226:* ES FUT (conid
   515416632) with `"CME"` → 21 chains, one per trading class (ES, EW1–EW4, E1A, ...); with
@@ -351,8 +351,8 @@ the same answer on both routes):
   underlying TWS rejects that. AAPL unset → 22 chains (39 on server 220 in the table above);
   with `"CBOE"` or `"SMART"` → no chains, as on server 220. `multiplier` arrives as integer text
   (`"100"` AAPL, `"50"` ES FOP); expirations are `YYYYMMDD`.
-- **Not probed:** FOP underlyings other than ES on CME; the stock-side count difference (22 here,
-  39 on server 220).
+- **Not probed:** FOP underlyings other than ES on CME; index underlyings (`IND`, e.g. SPX) with
+  the field unset or named; the stock-side count difference (22 here, 39 on server 220).
 
 ### `underSecType` is a security type code
 
