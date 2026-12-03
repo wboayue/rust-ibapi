@@ -174,19 +174,19 @@ mod sync_tests {
                 "only refusals: nothing was written",
                 vec![Error::Reconnecting, Error::Reconnecting],
                 1,
-                Err("Reconnecting"),
+                Err("reconnecting"),
             ),
             (
                 "reset, then a refusal: the first attempt may have been written",
                 vec![Error::ConnectionReset, Error::Reconnecting],
                 1,
-                Err("ConnectionReset"),
+                Err("connection reset"),
             ),
             (
                 "reset, then two refusals: the reset is remembered past the next attempt",
                 vec![Error::ConnectionReset, Error::Reconnecting, Error::Reconnecting],
                 2,
-                Err("ConnectionReset"),
+                Err("connection reset"),
             ),
         ];
         for (label, attempts, max_retries, expected) in cases {
@@ -416,19 +416,19 @@ mod async_tests {
                 "only refusals: nothing was written",
                 vec![Error::Reconnecting, Error::Reconnecting],
                 1,
-                Err("Reconnecting"),
+                Err("reconnecting"),
             ),
             (
                 "reset, then a refusal: the first attempt may have been written",
                 vec![Error::ConnectionReset, Error::Reconnecting],
                 1,
-                Err("ConnectionReset"),
+                Err("connection reset"),
             ),
             (
                 "reset, then two refusals: the reset is remembered past the next attempt",
                 vec![Error::ConnectionReset, Error::Reconnecting, Error::Reconnecting],
                 2,
-                Err("ConnectionReset"),
+                Err("connection reset"),
             ),
         ];
         for (label, attempts, max_retries, expected) in cases {

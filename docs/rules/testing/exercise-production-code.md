@@ -11,7 +11,7 @@ triggers:
   - deleting an unreachable match arm or the tests that covered it
 symbols: [assert_request, RequestEncoder, decode_proto, MessageBusStub, Client::stubbed]
 related: [fixture-builders, coverage-floor, sibling-test-files]
-precedents: ["#534", "#543", "#734", "#735", "#750"]
+precedents: ["#534", "#543", "#734", "#735", "#750", "#1387", "#1401"]
 ---
 
 Ask of every new test: **what production code does this traverse?** If none, drop it. A
@@ -26,6 +26,13 @@ pass-through and `prost`.
 Pick the lightest fixture that reaches the seam: `MessageBusStub` (below the dispatcher),
 `MemoryStream` (transport), handshake-replay listener (connection setup). See
 [docs/testing-patterns.md](../../testing-patterns.md).
+
+**The stub is below the seam for anything the dispatcher decides.** Its
+`create_order_status_subscription` replays every routed item, so `OrderTaps`' rules (which
+error is a rejection, the latest status, a pending 1104) never run: a `wait_for_fill` test on
+`Client::stubbed` passes whatever those rules say. Test them in `order_taps_tests.rs` and
+through `MemoryStream` in `transport/{sync,async}_tests.rs`. Check by restoring the old rule:
+the test must fail.
 
 ## Why
 
@@ -68,5 +75,13 @@ of its file usually go with it (#750, then #1054 deleted `src/orders/builder/tes
 - #734 — deleted decoder tests as "covered elsewhere"; two were a public API's only error-path
   coverage, restored in #735.
 - #735 — moved `analyze` off its shadow and taught `MessageBusStub` to classify error frames.
+- #1387 — narrowing the rejection latch in `OrderTaps`: the first `wait_for_fill` tests on
+  `Client::stubbed` passed with and without the change. Moved to the taps and the
+  `MemoryStream` dispatcher, where restoring the old rule fails all three.
+- #1401 — the unsettled rejection below the order-id floor: the routing decision is tested in
+  the taps and over `MemoryStream` with a reconnect handshake, and `wait_for_fill`'s lookup on
+  `Client::stubbed` with the notice injected (`MessageBusStub::with_items_then_responses`). Each
+  side has its own mutation check: disabling the floor fails the four routing tests, skipping
+  the lookup fails both waits.
 - #750 — deleted the `submit` shadows and their mock client; 12 shadow tests became 14 against
   `Client::stubbed`.

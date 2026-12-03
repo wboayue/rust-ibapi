@@ -97,6 +97,29 @@ fn bar_default_is_zero_at_epoch() {
 }
 
 #[test]
+fn tick_types_serde_round_trip() {
+    let ticks = vec![
+        TickTypes::Price(TickPrice {
+            tick_type: TickType::Bid,
+            price: 185.25,
+            attributes: TickAttribute {
+                can_auto_execute: true,
+                ..Default::default()
+            },
+        }),
+        TickTypes::OptionComputation(OptionComputation {
+            tick_type: TickType::ModelOption,
+            delta: Some(0.5),
+            ..Default::default()
+        }),
+        TickTypes::SnapshotEnd,
+    ];
+    let json = serde_json::to_string(&ticks).unwrap();
+    let back: Vec<TickTypes> = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, ticks);
+}
+
+#[test]
 fn what_to_show_trades_for_security_type() {
     let cases = [
         (SecurityType::Crypto, Some(WhatToShow::AggTrades)),
@@ -106,7 +129,7 @@ fn what_to_show_trades_for_security_type() {
         (SecurityType::Stock, Some(WhatToShow::Trades)),
         (SecurityType::Future, Some(WhatToShow::Trades)),
         (SecurityType::Index, Some(WhatToShow::Trades)),
-        (SecurityType::Other("XYZ".into()), Some(WhatToShow::Trades)),
+        (SecurityType::Unknown("XYZ".into()), Some(WhatToShow::Trades)),
     ];
     for (security_type, expected) in cases {
         assert_eq!(WhatToShow::trades_for(&security_type), expected, "{security_type:?}");

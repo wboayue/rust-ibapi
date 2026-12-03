@@ -38,12 +38,29 @@ impl<'a, C> PositionsMultiBuilder<'a, C> {
     }
 
     /// Only this account's positions.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(client: &ibapi::Client) {
+    /// // `.subscribe()` starts the stream.
+    /// let request = client.positions_multi().account("DU1234567");
+    /// # }
+    /// ```
     pub fn account(mut self, account: impl Into<AccountId>) -> Self {
         self.account = Some(account.into());
         self
     }
 
     /// Only positions belonging to this model.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(client: &ibapi::Client) {
+    /// let request = client.positions_multi().account("DU1234567").model_code("TARGET2024");
+    /// # }
+    /// ```
     pub fn model_code(mut self, model_code: impl Into<ModelCode>) -> Self {
         self.model_code = Some(model_code.into());
         self
@@ -78,12 +95,33 @@ impl<'a, C> AccountUpdatesMultiBuilder<'a, C> {
     }
 
     /// Only this account's updates.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::accounts::LedgerOnly;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// // `.subscribe()` starts the stream.
+    /// let request = client.account_updates_multi(LedgerOnly::No).account("DU1234567");
+    /// # }
+    /// ```
     pub fn account(mut self, account: impl Into<AccountId>) -> Self {
         self.account = Some(account.into());
         self
     }
 
     /// Only updates for this model.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::accounts::LedgerOnly;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let request = client.account_updates_multi(LedgerOnly::No).model_code("TARGET2024");
+    /// # }
+    /// ```
     pub fn model_code(mut self, model_code: impl Into<ModelCode>) -> Self {
         self.model_code = Some(model_code.into());
         self
@@ -112,6 +150,15 @@ impl<'a, C> PnLBuilder<'a, C> {
     }
 
     /// PnL for this model only.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(client: &ibapi::Client) {
+    /// // `.subscribe()` starts the stream.
+    /// let request = client.pnl("DU1234567").model_code("TARGET2024");
+    /// # }
+    /// ```
     pub fn model_code(mut self, model_code: impl Into<ModelCode>) -> Self {
         self.model_code = Some(model_code.into());
         self
@@ -143,6 +190,15 @@ impl<'a, C> PnLSingleBuilder<'a, C> {
     }
 
     /// The model the position is held in.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(client: &ibapi::Client) {
+    /// // Daily PnL of the AAPL position held in the model.
+    /// let request = client.pnl_single("DU1234567", 265598).model_code("TARGET2024");
+    /// # }
+    /// ```
     pub fn model_code(mut self, model_code: impl Into<ModelCode>) -> Self {
         self.model_code = Some(model_code.into());
         self
@@ -161,7 +217,7 @@ mod sync_impl {
 
     impl PositionsMultiBuilder<'_, Client> {
         /// Sends the request. TWS sends the current positions, then
-        /// [`PositionEnd`](PositionUpdateMulti::PositionEnd), then updates as positions change.
+        /// [`End`](PositionUpdateMulti::End), then updates as positions change.
         ///
         /// # Examples
         ///
@@ -174,7 +230,7 @@ mod sync_impl {
         /// for update in subscription.iter_data() {
         ///     match update? {
         ///         PositionUpdateMulti::Position(position) => println!("{position:?}"),
-        ///         PositionUpdateMulti::PositionEnd => break,
+        ///         PositionUpdateMulti::End => break,
         ///     }
         /// }
         /// # Ok::<(), ibapi::Error>(())
@@ -271,7 +327,7 @@ mod async_impl {
 
     impl PositionsMultiBuilder<'_, Client> {
         /// Sends the request. TWS sends the current positions, then
-        /// [`PositionEnd`](PositionUpdateMulti::PositionEnd), then updates as positions change.
+        /// [`End`](PositionUpdateMulti::End), then updates as positions change.
         ///
         /// # Examples
         ///
@@ -286,7 +342,7 @@ mod async_impl {
         ///     while let Some(update) = updates.next().await {
         ///         match update? {
         ///             PositionUpdateMulti::Position(position) => println!("{position:?}"),
-        ///             PositionUpdateMulti::PositionEnd => break,
+        ///             PositionUpdateMulti::End => break,
         ///         }
         ///     }
         ///     Ok(())

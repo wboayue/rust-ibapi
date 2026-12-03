@@ -164,6 +164,8 @@ fn duration_parse() {
         ("1S", "needs a space between count and unit"),
         ("1 X", "unit is not S, D, W, M or Y"),
         ("abc S", "count: invalid digit found in string"),
+        ("0 D", "count must be positive"),
+        ("-1 S", "count must be positive"),
     ] {
         let expected = ValidationError::InvalidField {
             field: "Duration",
@@ -462,6 +464,39 @@ fn tick_frame_of_another_kind_keeps_its_done() {
 }
 
 #[test]
+fn duration_check_rejects_zero_and_negative() {
+    for duration in [Duration::seconds(0), Duration::days(-1), 0.weeks(), (-3).months(), Duration::years(0)] {
+        let expected = ValidationError::InvalidField {
+            field: "Duration",
+            value: duration.to_string(),
+            reason: "count must be positive".to_owned(),
+        };
+        assert_eq!(duration.check(), Err(expected), "{duration}");
+    }
+    assert_eq!(Duration::DAY.check(), Ok(Duration::DAY));
+}
+
+/// `reqHistogramData` takes the unit spelled out; the bar request's `"3 D"` draws 321.
+#[test]
+fn duration_histogram_period_spells_the_unit_out() {
+    let cases = [
+        (Duration::seconds(3600), "3600 seconds"),
+        (Duration::SECOND, "1 second"),
+        (Duration::days(3), "3 days"),
+        (Duration::DAY, "1 day"),
+        (Duration::weeks(2), "2 weeks"),
+        (Duration::WEEK, "1 week"),
+        (Duration::months(3), "3 months"),
+        (Duration::MONTH, "1 month"),
+        (Duration::years(2), "2 years"),
+        (Duration::YEAR, "1 year"),
+    ];
+    for (duration, expected) in cases {
+        assert_eq!(duration.histogram_period(), expected, "{duration}");
+    }
+}
+
+#[test]
 fn what_to_show_trades_for_security_type() {
     let cases = [
         (SecurityType::Crypto, Some(WhatToShow::AggTrades)),
@@ -473,7 +508,7 @@ fn what_to_show_trades_for_security_type() {
         (SecurityType::Option, Some(WhatToShow::Trades)),
         (SecurityType::FuturesOption, Some(WhatToShow::Trades)),
         (SecurityType::Index, Some(WhatToShow::Trades)),
-        (SecurityType::Other("XYZ".into()), Some(WhatToShow::Trades)),
+        (SecurityType::Unknown("XYZ".into()), Some(WhatToShow::Trades)),
     ];
     for (security_type, expected) in cases {
         assert_eq!(WhatToShow::trades_for(&security_type), expected, "{security_type:?}");
@@ -492,7 +527,7 @@ fn what_to_show_trades_for_updates_security_type() {
         (SecurityType::Option, Some(WhatToShow::Trades)),
         (SecurityType::FuturesOption, Some(WhatToShow::Trades)),
         (SecurityType::Index, Some(WhatToShow::Trades)),
-        (SecurityType::Other("XYZ".into()), Some(WhatToShow::Trades)),
+        (SecurityType::Unknown("XYZ".into()), Some(WhatToShow::Trades)),
     ];
     for (security_type, expected) in cases {
         assert_eq!(WhatToShow::trades_for_updates(&security_type), expected, "{security_type:?}");

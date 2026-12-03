@@ -148,11 +148,12 @@ async fn tick_by_tick_all_last() {
         last_trade_date_or_contract_month: Some("202303".parse().unwrap()),
         ..Contract::default()
     };
-    let number_of_ticks = 2;
+    let history: u16 = 2;
 
     // Test subscription creation
     let mut trades = client
-        .tick_by_tick(&contract, number_of_ticks)
+        .tick_by_tick(&contract)
+        .history(history)
         .all_last()
         .await
         .expect("Failed to create tick-by-tick subscription");
@@ -187,7 +188,7 @@ async fn tick_by_tick_all_last() {
             .request_id(TEST_REQ_ID_FIRST)
             .contract(&contract)
             .tick_type("AllLast")
-            .number_of_ticks(number_of_ticks)
+            .number_of_ticks(history.into())
             .ignore_size(false),
     );
 }
@@ -213,11 +214,12 @@ async fn tick_by_tick_last() {
         last_trade_date_or_contract_month: Some("202303".parse().unwrap()),
         ..Contract::default()
     };
-    let number_of_ticks = 1;
+    let history: u16 = 1;
 
     // Test subscription creation
     let mut trades = client
-        .tick_by_tick(&contract, number_of_ticks)
+        .tick_by_tick(&contract)
+        .history(history)
         .last()
         .await
         .expect("Failed to receive tick-by-tick last data");
@@ -243,7 +245,7 @@ async fn tick_by_tick_last() {
             .request_id(TEST_REQ_ID_FIRST)
             .contract(&contract)
             .tick_type("Last")
-            .number_of_ticks(number_of_ticks)
+            .number_of_ticks(history.into())
             .ignore_size(false),
     );
 }
@@ -269,11 +271,12 @@ async fn tick_by_tick_bid_ask() {
         last_trade_date_or_contract_month: Some("202303".parse().unwrap()),
         ..Contract::default()
     };
-    let number_of_ticks = 1;
+    let history: u16 = 1;
 
     // Test subscription creation
     let mut subscription = client
-        .tick_by_tick(&contract, number_of_ticks)
+        .tick_by_tick(&contract)
+        .history(history)
         .bid_ask(IgnoreSize::No)
         .await
         .expect("Failed to create bid/ask subscription");
@@ -300,7 +303,7 @@ async fn tick_by_tick_bid_ask() {
             .request_id(TEST_REQ_ID_FIRST)
             .contract(&contract)
             .tick_type("BidAsk")
-            .number_of_ticks(number_of_ticks)
+            .number_of_ticks(history.into())
             .ignore_size(false),
     );
 }
@@ -327,11 +330,12 @@ async fn tick_by_tick_midpoint() {
         last_trade_date_or_contract_month: Some("202303".parse().unwrap()),
         ..Contract::default()
     };
-    let number_of_ticks = 0;
+    let history: u16 = 0;
 
     // Test subscription creation
     let mut midpoints = client
-        .tick_by_tick(&contract, number_of_ticks)
+        .tick_by_tick(&contract)
+        .history(history)
         .mid_point()
         .await
         .expect("Failed to create tick-by-tick midpoint subscription");
@@ -372,7 +376,7 @@ async fn tick_by_tick_midpoint() {
             .request_id(TEST_REQ_ID_FIRST)
             .contract(&contract)
             .tick_type("MidPoint")
-            .number_of_ticks(number_of_ticks)
+            .number_of_ticks(history.into())
             .ignore_size(false),
     );
 }
@@ -461,7 +465,7 @@ async fn market_depth() {
         &market_depth_request()
             .request_id(TEST_REQ_ID_FIRST)
             .contract(&contract)
-            .number_of_rows(number_of_rows)
+            .number_of_rows(number_of_rows.into())
             .smart_depth(matches!(smart_depth, SmartDepth::Yes)),
     );
 }
@@ -497,18 +501,18 @@ async fn market_depth_exchanges() {
     assert_eq!(exchanges.len(), 2, "Should receive 2 exchange descriptions");
 
     let first = &exchanges[0];
-    assert_eq!(first.exchange_name, "ISLAND", "Wrong exchange name");
-    assert_eq!(first.security_type, "STK", "Wrong security type");
+    assert_eq!(first.exchange, "ISLAND", "Wrong exchange name");
+    assert_eq!(first.security_type, Some(SecurityType::Stock), "Wrong security type");
     assert_eq!(first.listing_exchange, "NASDAQ", "Wrong listing exchange");
     assert_eq!(first.service_data_type, "DEEP2", "Wrong service data type");
-    assert_eq!(first.aggregated_group, Some("1".to_string()), "Wrong aggregated group");
+    assert_eq!(first.aggregated_group, Some(1), "Wrong aggregated group");
 
     let second = &exchanges[1];
-    assert_eq!(second.exchange_name, "NYSE", "Wrong exchange name");
-    assert_eq!(second.security_type, "STK", "Wrong security type");
+    assert_eq!(second.exchange, "NYSE", "Wrong exchange name");
+    assert_eq!(second.security_type, Some(SecurityType::Stock), "Wrong security type");
     assert_eq!(second.listing_exchange, "NYSE", "Wrong listing exchange");
     assert_eq!(second.service_data_type, "DEEP", "Wrong service data type");
-    assert_eq!(second.aggregated_group, Some("1".to_string()), "Wrong aggregated group");
+    assert_eq!(second.aggregated_group, Some(1), "Wrong aggregated group");
 
     assert_eq!(request_message_count(&message_bus), 1);
     assert_request(&message_bus, 0, &market_depth_exchanges_request());
@@ -535,12 +539,17 @@ async fn basic_market_data() {
 
     let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
     let contract = Contract::stock("AAPL").build();
-    let generic_ticks = &["100", "101", "104", "106"]; // Option Volume, OI, Historical Vol, Implied Vol
+    let generic_ticks = &["100", "101", "104", "106"];
 
     // Test subscription creation
     let mut subscription = client
         .market_data(&contract)
-        .generic_ticks(generic_ticks)
+        .generic_ticks([
+            GenericTick::OPTION_VOLUME,
+            GenericTick::OPTION_OPEN_INTEREST,
+            GenericTick::OPTION_HISTORICAL_VOLATILITY,
+            GenericTick::OPTION_IMPLIED_VOLATILITY,
+        ])
         .subscribe()
         .await
         .expect("Failed to create market data subscription");
@@ -613,7 +622,11 @@ async fn market_data_with_combo_legs() {
     let generic_ticks: Vec<&str> = vec!["233", "456"];
 
     // Test subscription creation
-    let result = client.market_data(&contract).generic_ticks(&generic_ticks).subscribe().await;
+    let result = client
+        .market_data(&contract)
+        .generic_ticks([GenericTick::RT_VOLUME, GenericTick::IB_DIVIDENDS])
+        .subscribe()
+        .await;
     assert!(result.is_ok(), "Failed to create market data subscription with combo legs");
 
     assert_eq!(request_message_count(&message_bus), 1);
@@ -638,21 +651,13 @@ async fn market_data_with_delta_neutral() {
         delta: 0.5,
         price: 100.0,
     });
-    let generic_ticks: Vec<&str> = vec![];
 
     // Test subscription creation
-    let result = client.market_data(&contract).generic_ticks(&generic_ticks).subscribe().await;
+    let result = client.market_data(&contract).subscribe().await;
     assert!(result.is_ok(), "Failed to create market data subscription with delta neutral");
 
     assert_eq!(request_message_count(&message_bus), 1);
-    assert_request(
-        &message_bus,
-        0,
-        &market_data_request()
-            .request_id(TEST_REQ_ID_FIRST)
-            .contract(&contract)
-            .generic_ticks(&generic_ticks),
-    );
+    assert_request(&message_bus, 0, &market_data_request().request_id(TEST_REQ_ID_FIRST).contract(&contract));
 }
 
 #[tokio::test]
@@ -668,16 +673,9 @@ async fn market_data_regulatory_snapshot() {
         last_trade_date_or_contract_month: Some("202303".parse().unwrap()),
         ..Contract::default()
     };
-    let generic_ticks: Vec<&str> = vec![];
 
     // Test subscription creation
-    let result = client
-        .market_data(&contract)
-        .generic_ticks(&generic_ticks)
-        .snapshot()
-        .regulatory_snapshot()
-        .subscribe()
-        .await;
+    let result = client.market_data(&contract).snapshot().regulatory_snapshot().subscribe().await;
     assert!(result.is_ok(), "Failed to create regulatory snapshot market data subscription");
 
     assert_eq!(request_message_count(&message_bus), 1);
@@ -687,7 +685,6 @@ async fn market_data_regulatory_snapshot() {
         &market_data_request()
             .request_id(TEST_REQ_ID_FIRST)
             .contract(&contract)
-            .generic_ticks(&generic_ticks)
             .snapshot(true)
             .regulatory_snapshot(true),
     );
@@ -818,10 +815,14 @@ async fn assert_rejection_ends_without_cancel<T: StreamDecoder<T> + Send + std::
 }
 
 fn rejecting_client(code: i32) -> (Arc<MessageBusStub>, Client) {
+    rejecting_client_with(code, "rejected")
+}
+
+fn rejecting_client_with(code: i32, message: &str) -> (Arc<MessageBusStub>, Client) {
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![proto_error_response(
         TEST_REQ_ID_FIRST,
         code,
-        "rejected",
+        message,
     )]));
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
     (message_bus, client)
@@ -839,7 +840,7 @@ async fn market_data_rejected_with_10168_skips_cancel() {
 async fn tick_by_tick_rejected_with_10189_skips_cancel() {
     let (message_bus, client) = rejecting_client(10189);
     let contract = Contract::stock("AAPL").build();
-    let subscription = client.tick_by_tick(&contract, 0).bid_ask(IgnoreSize::No).await.expect("subscribe failed");
+    let subscription = client.tick_by_tick(&contract).bid_ask(IgnoreSize::No).await.expect("subscribe failed");
     assert_rejection_ends_without_cancel(&message_bus, subscription, 10189).await;
 }
 
@@ -853,7 +854,7 @@ async fn realtime_bars_rejected_with_354_skips_cancel() {
 
 #[tokio::test]
 async fn realtime_bars_rejected_with_420_skips_cancel() {
-    let (message_bus, client) = rejecting_client(420);
+    let (message_bus, client) = rejecting_client_with(420, "Invalid Real-time Query:No market data permissions for NYSE STK");
     let contract = Contract::stock("IBM").build();
     let subscription = client.realtime_bars(&contract).subscribe().await.expect("subscribe failed");
     assert_rejection_ends_without_cancel(&message_bus, subscription, 420).await;
@@ -867,13 +868,307 @@ async fn market_depth_rejected_with_354_skips_cancel() {
     assert_rejection_ends_without_cancel(&message_bus, subscription, 354).await;
 }
 
-/// 10197 is terminal on our side but unverified at TWS: the cancel stays.
+/// A snapshot still ends on 10197 (unprobed there), and keeps its cancel.
 #[tokio::test]
-async fn market_data_rejected_with_unverified_code_still_cancels() {
+async fn market_data_snapshot_ends_on_10197_and_still_cancels() {
     let (message_bus, client) = rejecting_client(10197);
     let contract = Contract::stock("AAPL").build();
-    let mut subscription = client.market_data(&contract).subscribe().await.expect("subscribe failed");
+    let mut subscription = client.market_data(&contract).snapshot().subscribe().await.expect("subscribe failed");
     assert!(matches!(subscription.next().await, Some(Err(Error::Notice(n))) if n.code == 10197));
     subscription.cancel().await;
     assert_eq!(message_bus.request_messages().len(), 2, "request, then the cancel");
+}
+
+/// On a stream, TWS resumes the ticks after 10197 (live, internet outage): the
+/// subscription yields it as a notice and reads on; cancel still writes one.
+#[tokio::test]
+async fn market_data_stream_reads_on_after_10197() {
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        proto_error_response(TEST_REQ_ID_FIRST, 10197, "No market data during competing live session"),
+        proto_response(
+            IncomingMessages::TickPrice,
+            tick_price().tick_type(1).price(185.50).size(100.0).encode_proto(),
+        ),
+    ]));
+    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+    let contract = Contract::stock("AAPL").build();
+    let mut subscription = client.market_data(&contract).subscribe().await.expect("subscribe failed");
+
+    let notice = subscription.next().await;
+    assert!(matches!(&notice, Some(Ok(SubscriptionItem::Notice(n))) if n.code == 10197), "{notice:?}");
+    let tick = subscription.next().await;
+    assert!(matches!(&tick, Some(Ok(SubscriptionItem::Data(_)))), "{tick:?}");
+    subscription.cancel().await;
+    assert_eq!(message_bus.request_messages().len(), 2, "request, then the cancel");
+}
+
+/// A 420 with a text not probed (a pacing violation) keeps the cancel.
+#[tokio::test]
+async fn realtime_bars_rejected_with_unprobed_420_still_cancels() {
+    let (message_bus, client) = rejecting_client_with(420, "Invalid Real-time Query:Historical data request pacing violation");
+    let contract = Contract::stock("IBM").build();
+    let mut subscription = client.realtime_bars(&contract).subscribe().await.expect("subscribe failed");
+    assert!(matches!(subscription.next().await, Some(Err(Error::Notice(n))) if n.code == 420));
+    subscription.cancel().await;
+    assert_eq!(message_bus.request_messages().len(), 2, "request, then the cancel");
+}
+
+#[tokio::test]
+async fn market_data_rejected_with_10089_skips_cancel() {
+    let (message_bus, client) = rejecting_client_with(
+        10089,
+        "Requested market data requires additional subscription for API. Delayed market data is available.",
+    );
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.market_data(&contract).subscribe().await.expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 10089).await;
+}
+
+#[tokio::test]
+async fn market_data_snapshot_rejected_with_10089_skips_cancel() {
+    let (message_bus, client) = rejecting_client_with(
+        10089,
+        "Requested market data requires additional subscription for API. Delayed market data is available.",
+    );
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.market_data(&contract).snapshot().subscribe().await.expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 10089).await;
+}
+
+#[tokio::test]
+async fn realtime_bars_rejected_with_10089_skips_cancel() {
+    let (message_bus, client) = rejecting_client_with(
+        10089,
+        "Requested market data requires additional subscription for API. Delayed market data is available.",
+    );
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.realtime_bars(&contract).subscribe().await.expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 10089).await;
+}
+
+#[tokio::test]
+async fn tick_by_tick_rejected_with_10089_skips_cancel() {
+    let (message_bus, client) = rejecting_client_with(
+        10089,
+        "Requested market data requires additional subscription for API. Delayed market data is available.",
+    );
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.tick_by_tick(&contract).mid_point().await.expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 10089).await;
+}
+
+#[tokio::test]
+async fn market_depth_rejected_with_10089_skips_cancel() {
+    let (message_bus, client) = rejecting_client_with(
+        10089,
+        "Requested market data requires additional subscription for API. Delayed market data is available.",
+    );
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.market_depth(&contract, 5).subscribe().await.expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 10089).await;
+}
+
+/// 10167 reports the delayed data that follows it: the stream stays open and yields the ticks.
+#[tokio::test]
+async fn market_data_10167_is_a_notice_before_delayed_ticks() {
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        proto_error_response(
+            TEST_REQ_ID_FIRST,
+            10167,
+            "Requested market data is not subscribed. Displaying delayed market data.",
+        ),
+        // tick_type 66 = DelayedBid
+        proto_response(
+            IncomingMessages::TickPrice,
+            tick_price().tick_type(66).price(185.50).size(100.0).encode_proto(),
+        ),
+    ]));
+    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+    let contract = Contract::stock("AAPL").build();
+    let mut subscription = client.market_data(&contract).subscribe().await.expect("subscribe failed");
+
+    assert!(matches!(subscription.next().await, Some(Ok(SubscriptionItem::Notice(n))) if n.code == 10167));
+    match subscription.next().await {
+        Some(Ok(SubscriptionItem::Data(TickTypes::PriceSize(tick)))) => assert_eq!(tick.price_tick_type, TickType::DelayedBid),
+        other => panic!("expected the delayed bid, got {other:?}"),
+    }
+}
+
+/// Through the dispatcher over `MemoryStream`: TWS replays `history(n)` as one
+/// historical-ticks frame with `done` set, ahead of the live frames. The stream
+/// yields the replayed ticks first, then the live ones, and `done` doesn't end it.
+#[tokio::test]
+async fn tick_by_tick_yields_history_replay_before_live_ticks() {
+    use crate::common::test_utils::helpers::binary_proto;
+    use crate::connection::r#async::AsyncConnection;
+    use crate::testdata::builders::market_data::historical_ticks_last_response;
+    use crate::transport::r#async::{AsyncTcpMessageBus, MemoryStream};
+    use std::time::Duration;
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    let stream = MemoryStream::default();
+    let connection = AsyncConnection::stubbed(stream.clone(), 100);
+    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+    let bus = Arc::new(AsyncTcpMessageBus::new(connection));
+    bus.clone().process_messages().unwrap();
+    let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let mut trades = client.tick_by_tick(&Contract::stock("AAPL").build()).history(2).last().await.unwrap();
+
+    let replay = historical_ticks_last_response()
+        .tick(tick_last(1796224548, 351.26, 40.0, "ARCA"))
+        .tick(tick_last(1796224549, 351.27, 100.0, "FINRA"))
+        .done(true);
+    stream.push_inbound(binary_proto(IncomingMessages::HistoricalTickLast as i32, &replay.to_proto()));
+    stream.push_inbound(binary_proto(
+        IncomingMessages::TickByTick as i32,
+        &tick_by_tick_last_response(tick_last(1796224550, 351.28, 50.0, "NASDAQ")).to_proto(),
+    ));
+
+    let mut prices = Vec::new();
+    for _ in 0..3 {
+        match tokio::time::timeout(WAIT, trades.next()).await.expect("no item in time") {
+            Some(Ok(SubscriptionItem::Data(trade))) => prices.push(trade.price),
+            other => panic!("expected a trade, got {other:?}"),
+        }
+    }
+    assert_eq!(prices, [351.26, 351.27, 351.28]);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), trades.next()).await.is_err(),
+        "the replay's `done` must not end the stream"
+    );
+}
+
+/// An empty replay frame, which TWS sent live for `history(10)`, yields nothing.
+#[tokio::test]
+async fn tick_by_tick_skips_an_empty_history_replay() {
+    use crate::testdata::builders::market_data::historical_ticks_bid_ask_response;
+
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        proto_response(IncomingMessages::HistoricalTickBidAsk, historical_ticks_bid_ask_response().encode_proto()),
+        proto_response(
+            IncomingMessages::TickByTick,
+            tick_by_tick_bid_ask_response(tick_bid_ask(1678745793, 3895.5, 3896.0, 9.0, 11.0)).encode_proto(),
+        ),
+    ]));
+    let client = Client::stubbed(message_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let mut quotes = client
+        .tick_by_tick(&Contract::stock("AAPL").build())
+        .history(10)
+        .bid_ask(IgnoreSize::No)
+        .await
+        .unwrap();
+
+    match quotes.next().await {
+        Some(Ok(SubscriptionItem::Data(quote))) => assert_eq!((quote.price_bid, quote.price_ask), (3895.5, 3896.0)),
+        other => panic!("expected a quote, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn tick_by_tick_midpoint_yields_history_replay() {
+    use crate::subscriptions::SubscriptionItemStreamExt;
+    use crate::testdata::builders::market_data::historical_ticks_response;
+
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        proto_response(
+            IncomingMessages::HistoricalTick,
+            historical_ticks_response()
+                .tick(tick_midpoint(1796224447, 351.355))
+                .tick(tick_midpoint(1796224448, 351.36))
+                .encode_proto(),
+        ),
+        proto_response(
+            IncomingMessages::TickByTick,
+            tick_by_tick_midpoint_response(tick_midpoint(1796224448, 351.365)).encode_proto(),
+        ),
+    ]));
+    let client = Client::stubbed(message_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let midpoints = client
+        .tick_by_tick(&Contract::stock("AAPL").build())
+        .history(2)
+        .mid_point()
+        .await
+        .unwrap();
+
+    let prices: Vec<f64> = midpoints
+        .filter_data()
+        .take(3)
+        .map(|r| r.expect("subscription error").price)
+        .collect()
+        .await;
+    assert_eq!(prices, [351.355, 351.36, 351.365]);
+}
+
+/// A replay frame that fails to decode ends the stream with that error, as a
+/// live frame would; the live tick behind it is not read.
+#[tokio::test]
+async fn tick_by_tick_malformed_history_replay_ends_the_stream() {
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        // Field 2 (the ticks) announces 5 bytes and carries none.
+        proto_response(IncomingMessages::HistoricalTickLast, vec![0x12, 0x05]),
+        proto_response(
+            IncomingMessages::TickByTick,
+            tick_by_tick_last_response(tick_last(1796224550, 351.28, 50.0, "NASDAQ")).encode_proto(),
+        ),
+    ]));
+    let client = Client::stubbed(message_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let mut trades = client.tick_by_tick(&Contract::stock("AAPL").build()).history(10).last().await.unwrap();
+
+    match trades.next().await {
+        Some(Err(e)) => assert!(e.to_string().contains("protobuf decode error"), "{e}"),
+        other => panic!("expected a decode error, got {other:?}"),
+    }
+    assert!(trades.next().await.is_none());
+}
+
+#[tokio::test]
+async fn tick_by_tick_bid_ask_yields_history_replay_in_order() {
+    use crate::market_data::realtime::TickBidAsk;
+    use crate::subscriptions::SubscriptionItemStreamExt;
+    use crate::testdata::builders::market_data::historical_ticks_bid_ask_response;
+
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        proto_response(
+            IncomingMessages::HistoricalTickBidAsk,
+            historical_ticks_bid_ask_response()
+                .tick(tick_bid_ask(1796224460, 351.17, 351.28, 200.0, 120.0))
+                .tick(tick_bid_ask(1796224461, 351.18, 351.27, 160.0, 80.0))
+                .encode_proto(),
+        ),
+        proto_response(
+            IncomingMessages::TickByTick,
+            tick_by_tick_bid_ask_response(tick_bid_ask(1796224461, 351.19, 351.26, 100.0, 90.0)).encode_proto(),
+        ),
+    ]));
+    let client = Client::stubbed(message_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let quotes = client
+        .tick_by_tick(&Contract::stock("AAPL").build())
+        .history(2)
+        .bid_ask(IgnoreSize::No)
+        .await
+        .unwrap();
+
+    let received: Vec<(i64, f64, f64, f64, f64)> = quotes
+        .filter_data()
+        .take(3)
+        .map(|r| {
+            let q: TickBidAsk = r.expect("subscription error");
+            (q.time.unix_timestamp(), q.price_bid, q.price_ask, q.size_bid, q.size_ask)
+        })
+        .collect()
+        .await;
+    assert_eq!(
+        received,
+        [
+            (1796224460, 351.17, 351.28, 200.0, 120.0),
+            (1796224461, 351.18, 351.27, 160.0, 80.0),
+            (1796224461, 351.19, 351.26, 100.0, 90.0),
+        ]
+    );
 }

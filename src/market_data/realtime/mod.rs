@@ -9,18 +9,19 @@
 //! `TickByTickBuilder`, `MarketDepthBuilder`, etc.) live at
 //! `ibapi::market_data::realtime::*` and via `ibapi::prelude::*`.
 //!
-//! The `realtime::sync` and `realtime::r#async` submodules are where the
-//! impls live; they carry no public items of their own. Prefer the canonical
-//! `Client` method calls and the `market_data::realtime::*` type spellings.
+//! The `realtime::sync` and `realtime::r#async` submodules where the impls
+//! live are crate-private.
 
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::common::error_helpers;
 use crate::contracts::{OptionComputation, SecurityType};
+use crate::market_data::historical::{tick_kind, TickDecoder};
 use crate::messages::{
-    IncomingMessages, Notice, ResponseMessage, MARKET_DATA_DELAYED_NOT_ENABLED_CODE, MARKET_DATA_NOT_SUBSCRIBED_CODE, MARKET_DEPTH_RESET_CODE,
-    NO_SECURITY_DEFINITION_CODE, REALTIME_QUERY_INVALID_CODE, TICK_BY_TICK_FAILED_CODE,
+    IncomingMessages, Notice, ResponseMessage, COMPETING_LIVE_SESSION_CODE, MARKET_DATA_DELAYED_NOT_ENABLED_CODE, MARKET_DATA_NOT_SUBSCRIBED_CODE,
+    MARKET_DATA_SUBSCRIPTION_REQUIRED_CODE, MARKET_DEPTH_RESET_CODE, NO_SECURITY_DEFINITION_CODE, REALTIME_QUERY_INVALID_CODE,
+    TICK_BY_TICK_FAILED_CODE,
 };
 use crate::subscriptions::{DecoderContext, StreamDecoder};
 use crate::Error;
@@ -31,28 +32,37 @@ pub(crate) mod common;
 mod builder;
 pub use builder::{MarketDataBuilder, MarketDepthBuilder, RealtimeBarsBuilder, TickByTickBuilder};
 
-pub mod generic_tick;
+mod generic_tick;
+pub use generic_tick::GenericTick;
 
 mod quote;
 pub use quote::Quote;
 
-pub use super::{TickAttributeBidAsk, TickAttributeLast, TickBidAsk, TickLast, TickMidpoint};
+pub use super::{QuoteSide, TickAttributeBidAsk, TickAttributeLast, TickBidAsk, TickLast, TickMidpoint};
 
 // Feature-specific implementations
-#[doc(hidden)]
 #[cfg(feature = "sync")]
-pub mod sync;
+pub(crate) mod sync;
 
-#[doc(hidden)]
 #[cfg(feature = "async")]
-pub mod r#async;
+pub(crate) mod r#async;
 
 use crate::contracts::tick_types::TickType;
 
 // === Models ===
 
+/// The ticks of a tick-by-tick request's history replay, or `None` for any
+/// other frame. TWS sends the `numberOfTicks` history as one historical-ticks
+/// frame of `T`'s kind, `done` set, before the first live frame; the stream
+/// goes on after it, so `done` is ignored. Live 2026-12-02,
+/// `docs/wire-facts/market-data.md#tick-by-tick-history-arrives-as-a-historical-ticks-frame`.
+fn history_replay<T: TickDecoder<T>>(message: &ResponseMessage) -> Option<Result<Vec<T>, Error>> {
+    (tick_kind(message.message_type()) == Some(T::WHAT_TO_SHOW)).then(|| T::decode(message).map(|(ticks, _done)| ticks))
+}
+
 impl StreamDecoder<TickBidAsk> for TickBidAsk {
-    const RESPONSE_MESSAGE_IDS: &[IncomingMessages] = &[IncomingMessages::TickByTick];
+    /// `HistoricalTickBidAsk` carries the history replay (see [`history_replay`]).
+    const RESPONSE_MESSAGE_IDS: &[IncomingMessages] = &[IncomingMessages::TickByTick, IncomingMessages::HistoricalTickBidAsk];
 
     fn decode(_context: &DecoderContext, message: &ResponseMessage) -> Result<Self, Error> {
         match message.message_type() {
@@ -61,19 +71,27 @@ impl StreamDecoder<TickBidAsk> for TickBidAsk {
         }
     }
 
+    fn decode_batch(_context: &DecoderContext, message: &ResponseMessage) -> Option<Result<Vec<Self>, Error>> {
+        history_replay(message)
+    }
+
     fn cancel_message(_server_version: i32, request_id: Option<i32>, _context: Option<&DecoderContext>) -> Result<Option<Vec<u8>>, Error> {
         let request_id = error_helpers::require_request_id_for(request_id, "encode cancel bid/ask ticks")?;
         common::encoders::encode_cancel_tick_by_tick(request_id).map(Some)
     }
 
-    /// Live: after 200 or 10189 TWS answers the cancel with 300 (no such request).
+    /// Live: after 200, 10089 or 10189 TWS answers the cancel with 300 (no such request).
     fn rejection_ends_request(notice: &Notice, _context: &DecoderContext) -> bool {
-        matches!(notice.code, NO_SECURITY_DEFINITION_CODE | TICK_BY_TICK_FAILED_CODE)
+        matches!(
+            notice.code,
+            NO_SECURITY_DEFINITION_CODE | MARKET_DATA_SUBSCRIPTION_REQUIRED_CODE | TICK_BY_TICK_FAILED_CODE
+        )
     }
 }
 
 impl StreamDecoder<TickMidpoint> for TickMidpoint {
-    const RESPONSE_MESSAGE_IDS: &[IncomingMessages] = &[IncomingMessages::TickByTick];
+    /// `HistoricalTick` carries the history replay (see [`history_replay`]).
+    const RESPONSE_MESSAGE_IDS: &[IncomingMessages] = &[IncomingMessages::TickByTick, IncomingMessages::HistoricalTick];
 
     fn decode(_context: &DecoderContext, message: &ResponseMessage) -> Result<Self, Error> {
         match message.message_type() {
@@ -82,20 +100,27 @@ impl StreamDecoder<TickMidpoint> for TickMidpoint {
         }
     }
 
+    fn decode_batch(_context: &DecoderContext, message: &ResponseMessage) -> Option<Result<Vec<Self>, Error>> {
+        history_replay(message)
+    }
+
     fn cancel_message(_server_version: i32, request_id: Option<i32>, _context: Option<&DecoderContext>) -> Result<Option<Vec<u8>>, Error> {
         let request_id = error_helpers::require_request_id_for(request_id, "encode cancel mid point ticks")?;
         common::encoders::encode_cancel_tick_by_tick(request_id).map(Some)
     }
 
-    /// Live: after 200 or 10189 TWS answers the cancel with 300 (no such request).
+    /// Live: after 200, 10089 or 10189 TWS answers the cancel with 300 (no such request).
     fn rejection_ends_request(notice: &Notice, _context: &DecoderContext) -> bool {
-        matches!(notice.code, NO_SECURITY_DEFINITION_CODE | TICK_BY_TICK_FAILED_CODE)
+        matches!(
+            notice.code,
+            NO_SECURITY_DEFINITION_CODE | MARKET_DATA_SUBSCRIPTION_REQUIRED_CODE | TICK_BY_TICK_FAILED_CODE
+        )
     }
 }
 
 /// Represents a real-time bar with OHLCV data
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Bar {
     /// The timestamp of the bar in market timezone
     pub date: OffsetDateTime,
@@ -109,9 +134,9 @@ pub struct Bar {
     pub close: f64,
     /// Total volume traded during the bar period.
     ///
-    /// `None` when TWS sends no volume, which it does for every bar that isn't
-    /// [`WhatToShow::Trades`]: a MIDPOINT, BID or ASK bar has no traded volume. It never
-    /// means nothing traded; a quiet TRADES bar reports `Some(0.0)`.
+    /// `None` when TWS omits volume or sends the sentinel `-1`, as observed for MIDPOINT,
+    /// BID, and ASK. BTC AGGTRADES bars can carry volume. A quiet TRADES bar reports
+    /// `Some(0.0)`.
     pub volume: Option<f64>,
     /// Volume weighted average price. `None` when [`volume`](Self::volume) is.
     pub wap: Option<f64>,
@@ -136,6 +161,10 @@ impl Default for Bar {
     }
 }
 
+/// The 420 texts verified live to end a realtime bars request at TWS
+/// (`docs/wire-facts/protocol.md#cancel-after-a-request-bound-terminal-error`).
+const REALTIME_QUERY_ENDED_TEXTS: &[&str] = &["No market data permissions", "No historical market data"];
+
 impl StreamDecoder<Bar> for Bar {
     const RESPONSE_MESSAGE_IDS: &[IncomingMessages] = &[IncomingMessages::RealTimeBars];
 
@@ -151,17 +180,21 @@ impl StreamDecoder<Bar> for Bar {
         common::encoders::encode_cancel_realtime_bars(request_id).map(Some)
     }
 
-    /// Live: after 200, 354 or 420 TWS answers the cancel with 300 (no such request).
+    /// Live: after 200, 354, 10089 or a probed 420 TWS answers the cancel with 300 (no such request).
+    /// 420 is a family of "Invalid Real-time Query:" texts; only the probed ones skip the
+    /// cancel, and any other 420 keeps it.
     fn rejection_ends_request(notice: &Notice, _context: &DecoderContext) -> bool {
-        matches!(
-            notice.code,
-            NO_SECURITY_DEFINITION_CODE | MARKET_DATA_NOT_SUBSCRIBED_CODE | REALTIME_QUERY_INVALID_CODE
-        )
+        match notice.code {
+            NO_SECURITY_DEFINITION_CODE | MARKET_DATA_NOT_SUBSCRIBED_CODE | MARKET_DATA_SUBSCRIPTION_REQUIRED_CODE => true,
+            REALTIME_QUERY_INVALID_CODE => REALTIME_QUERY_ENDED_TEXTS.iter().any(|text| notice.message.contains(text)),
+            _ => false,
+        }
     }
 }
 
 impl StreamDecoder<TickLast> for TickLast {
-    const RESPONSE_MESSAGE_IDS: &[IncomingMessages] = &[IncomingMessages::TickByTick];
+    /// `HistoricalTickLast` carries the history replay (see [`history_replay`]).
+    const RESPONSE_MESSAGE_IDS: &[IncomingMessages] = &[IncomingMessages::TickByTick, IncomingMessages::HistoricalTickLast];
 
     fn decode(_context: &DecoderContext, message: &ResponseMessage) -> Result<Self, Error> {
         match message.message_type() {
@@ -170,21 +203,28 @@ impl StreamDecoder<TickLast> for TickLast {
         }
     }
 
+    fn decode_batch(_context: &DecoderContext, message: &ResponseMessage) -> Option<Result<Vec<Self>, Error>> {
+        history_replay(message)
+    }
+
     fn cancel_message(_server_version: i32, request_id: Option<i32>, _context: Option<&DecoderContext>) -> Result<Option<Vec<u8>>, Error> {
         let request_id = error_helpers::require_request_id_for(request_id, "encode cancel trade ticks")?;
         common::encoders::encode_cancel_tick_by_tick(request_id).map(Some)
     }
 
-    /// Live: after 200 or 10189 TWS answers the cancel with 300 (no such request).
+    /// Live: after 200, 10089 or 10189 TWS answers the cancel with 300 (no such request).
     fn rejection_ends_request(notice: &Notice, _context: &DecoderContext) -> bool {
-        matches!(notice.code, NO_SECURITY_DEFINITION_CODE | TICK_BY_TICK_FAILED_CODE)
+        matches!(
+            notice.code,
+            NO_SECURITY_DEFINITION_CODE | MARKET_DATA_SUBSCRIPTION_REQUIRED_CODE | TICK_BY_TICK_FAILED_CODE
+        )
     }
 }
 
 /// Specifies the type of data to show for real-time bars.
 ///
 /// Serde and utoipa use the wire string (`"MIDPOINT"`). `FromStr` matches it exactly and fails
-/// with [`Error::Parse`]; the historical
+/// with [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField); the historical
 /// [`WhatToShow`](crate::market_data::historical::WhatToShow) ignores case.
 #[derive(Clone, Debug, Copy, PartialEq, Eq)]
 pub enum WhatToShow {
@@ -276,9 +316,11 @@ impl_wire_enum!(WhatToShow as "RealtimeWhatToShow", caller_input {
 /// [`Reroute`](Self::Reroute) names the underlying contract to request in
 /// place of the CFD; it is the last item, and the stream ends after it.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum MarketDepths {
-    /// Level-1 depth update.
+    /// Depth update with no market maker or exchange per row (TWS `updateMktDepth`). Live
+    /// probes of EUR.USD and ES depth received only this form; rows that name the market maker,
+    /// or the exchange for SMART depth, arrive as [`MarketDepthL2`](Self::MarketDepthL2).
     MarketDepth(MarketDepth),
     /// Level-2 (per exchange/MPID) depth update.
     MarketDepthL2(MarketDepthL2),
@@ -307,6 +349,13 @@ pub struct Reroute {
 }
 
 /// How a [`MarketDepth`] / [`MarketDepthL2`] row changes the book.
+///
+/// On EUR.USD depth from IDEALPRO, treat `position` as a fixed slot: `Insert` and `Update` set
+/// the row at `position`, and `Delete` clears it. TWS inserted rows only past the end of a side,
+/// re-priced rows in place with `Update`, and deleted the last row; a longer downstream
+/// recording showed a few deletes of a lower row, where a model that shifts rows went unsorted.
+/// Other instruments and SMART depth were not probed (live: 2026-11-25, server 223;
+/// `docs/wire-facts/market-data.md#eurusd-depth-rows-are-fixed-positions`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DepthOperation {
     /// Insert a new row at `position`. Wire code `0`. Also the value when TWS omits the field.
@@ -314,7 +363,7 @@ pub enum DepthOperation {
     Insert,
     /// Update the row at `position`. Wire code `1`.
     Update,
-    /// Delete the row at `position`. Wire code `2`.
+    /// Delete the row at `position`. On EUR.USD depth TWS sent price and size 0. Wire code `2`.
     Delete,
     /// Operation code not modeled by this version of the API.
     Unknown(i32),
@@ -345,7 +394,7 @@ impl_wire_code!(DepthSide {
 
 /// Returns the order book.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MarketDepth {
     /// The order book's row being updated
     pub position: i32,
@@ -361,7 +410,7 @@ pub struct MarketDepth {
 
 /// Returns the order book.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MarketDepthL2 {
     /// The order book's row being updated
     pub position: i32,
@@ -404,9 +453,12 @@ impl StreamDecoder<MarketDepths> for MarketDepths {
         common::encoders::encode_cancel_market_depth(request_id, context.map(|c| c.is_smart_depth).unwrap_or(false)).map(Some)
     }
 
-    /// Live: after 200 or 354 TWS answers the cancel with 310 (no such request).
+    /// Live: after 200, 354 or 10089 TWS answers the cancel with 310 (no such request).
     fn rejection_ends_request(notice: &Notice, _context: &DecoderContext) -> bool {
-        matches!(notice.code, NO_SECURITY_DEFINITION_CODE | MARKET_DATA_NOT_SUBSCRIBED_CODE)
+        matches!(
+            notice.code,
+            NO_SECURITY_DEFINITION_CODE | MARKET_DATA_NOT_SUBSCRIBED_CODE | MARKET_DATA_SUBSCRIPTION_REQUIRED_CODE
+        )
     }
 
     /// Live: a rerouted depth request holds no depth slot (309 never fires).
@@ -417,23 +469,23 @@ impl StreamDecoder<MarketDepths> for MarketDepths {
 
 /// Stores depth market data description.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DepthMarketDataDescription {
     /// The exchange name
-    pub exchange_name: String,
-    /// The security type
-    pub security_type: String,
+    pub exchange: String,
+    /// The security type; `None` when TWS sends none.
+    pub security_type: Option<SecurityType>,
     /// The listing exchange name
     pub listing_exchange: String,
     /// The service data type
     pub service_data_type: String,
-    /// The aggregated group
-    pub aggregated_group: Option<String>,
+    /// The aggregated group; `None` when TWS sends none.
+    pub aggregated_group: Option<i32>,
 }
 
 /// Various types of market data ticks.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum TickTypes {
     /// Price update tick.
     Price(TickPrice),
@@ -447,7 +499,7 @@ pub enum TickTypes {
     OptionComputation(OptionComputation),
     /// Snapshot request completed for this ticker.
     SnapshotEnd,
-    /// Tick-by-tick request parameter information.
+    /// The market data request's parameters (`tickReqParams`).
     RequestParameters(TickRequestParameters),
     /// Combined price and size tick.
     PriceSize(TickPriceSize),
@@ -491,12 +543,24 @@ impl StreamDecoder<TickTypes> for TickTypes {
         common::encoders::encode_cancel_market_data(request_id).map(Some)
     }
 
-    /// Live: after 200, 354 or 10168 TWS answers the cancel with 300 (no such request).
+    /// Live: after 200, 354, 10089 or 10168 TWS answers the cancel with 300 (no such request).
     fn rejection_ends_request(notice: &Notice, _context: &DecoderContext) -> bool {
         matches!(
             notice.code,
-            NO_SECURITY_DEFINITION_CODE | MARKET_DATA_NOT_SUBSCRIBED_CODE | MARKET_DATA_DELAYED_NOT_ENABLED_CODE
+            NO_SECURITY_DEFINITION_CODE
+                | MARKET_DATA_NOT_SUBSCRIBED_CODE
+                | MARKET_DATA_SUBSCRIPTION_REQUIRED_CODE
+                | MARKET_DATA_DELAYED_NOT_ENABLED_CODE
         )
+    }
+
+    /// Live: after 10197, from an internet outage or a competing live session,
+    /// TWS resumed the ticks on the same request once its farms were back or
+    /// the live session logged out. A snapshot still ends on
+    /// it: none was probed, and one that read on would wait for a
+    /// `SnapshotEnd` TWS may never send.
+    fn error_continues_request(notice: &Notice, context: &DecoderContext) -> bool {
+        notice.code == COMPETING_LIVE_SESSION_CODE && !context.is_snapshot
     }
 
     fn is_snapshot_end(&self, _context: &DecoderContext) -> bool {
@@ -511,7 +575,7 @@ impl StreamDecoder<TickTypes> for TickTypes {
 
 /// Price tick data.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TickPrice {
     /// Type of price tick (bid, ask, last, etc.).
     pub tick_type: TickType,
@@ -523,7 +587,7 @@ pub struct TickPrice {
 
 /// Attributes associated with price ticks.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct TickAttribute {
     /// Indicates if the order can be automatically executed.
     pub can_auto_execute: bool,
@@ -535,7 +599,7 @@ pub struct TickAttribute {
 
 /// Size tick data.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TickSize {
     /// Type of size tick (bid size, ask size, etc.).
     pub tick_type: TickType,
@@ -545,7 +609,7 @@ pub struct TickSize {
 
 /// Combined price and size tick data.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TickPriceSize {
     /// Type of price tick.
     pub price_tick_type: TickType,
@@ -561,7 +625,7 @@ pub struct TickPriceSize {
 
 /// String-based tick data.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TickString {
     /// Type of string tick.
     pub tick_type: TickType,
@@ -571,7 +635,7 @@ pub struct TickString {
 
 /// Generic tick data.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TickGeneric {
     /// Type of generic tick.
     pub tick_type: TickType,
@@ -580,11 +644,8 @@ pub struct TickGeneric {
 }
 
 /// Parameters related to tick data requests.
-///
-/// TWS also sends last price and size precision. They aren't decoded: a live check found them
-/// only on a stock (AAPL), as a step with no documented meaning (`docs/wire-facts/market-data.md#tickreqparams-precision-fields`).
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TickRequestParameters {
     /// Minimum tick increment.
     pub min_tick: f64,
@@ -592,6 +653,16 @@ pub struct TickRequestParameters {
     pub bbo_exchange: String,
     /// Snapshot permissions code.
     pub snapshot_permissions: i32,
+    /// Last price precision, IBKR's `lastPricePrecision`: a step such as `0.000001`, not a digit
+    /// count.
+    ///
+    /// A live check found it only on a stock (AAPL, `0.000001`), and `None` for EUR.USD and ES.
+    /// What the step governs is undocumented
+    /// (`docs/wire-facts/market-data.md#tickreqparams-precision-fields`).
+    pub last_price_precision: Option<f64>,
+    /// Last size precision, IBKR's `lastSizePrecision`: a step such as `0.000001`, not a digit
+    /// count. Seen with [`last_price_precision`](Self::last_price_precision); see there.
+    pub last_size_precision: Option<f64>,
 }
 
 #[cfg(test)]

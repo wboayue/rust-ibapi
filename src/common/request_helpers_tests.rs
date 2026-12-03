@@ -152,7 +152,7 @@ mod retry_wiring {
 }
 
 /// The deadline: `one_shot_timeout` when set, else `ONE_SHOT_TIMEOUT` for
-/// shared one-shots and no bound for request-id ones.
+/// shared one-shots and the kind's default (`OneShotKind`) for request-id ones.
 #[cfg(test)]
 mod bounded_wait {
     use std::cell::Cell;
@@ -364,6 +364,188 @@ mod bounded_wait {
     }
 }
 
+/// Which bound applies: nothing set, `one_shot_timeout`, or `no_one_shot_timeout`.
+#[cfg(test)]
+mod default_bounds {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use crate::common::request_helpers::{OneShotKind, OneShotTimeout, DOWNLOAD_ONE_SHOT_TIMEOUT, ONE_SHOT_TIMEOUT};
+    use crate::messages::IncomingMessages;
+    use crate::stubs::MessageBusStub;
+    use crate::testdata::builders::accounts::current_time;
+    use crate::testdata::builders::ResponseProtoEncoder;
+    use crate::{common::test_utils::helpers::proto_response, server_versions, Error};
+
+    const SET: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn setting_resolves_to_each_bound() {
+        // (setting, lookup bound, download bound, shared bound)
+        let cases = [
+            (
+                OneShotTimeout::Unset,
+                Some(ONE_SHOT_TIMEOUT),
+                Some(DOWNLOAD_ONE_SHOT_TIMEOUT),
+                ONE_SHOT_TIMEOUT,
+            ),
+            (OneShotTimeout::Fixed(SET), Some(SET), Some(SET), SET),
+            (OneShotTimeout::Unbounded, None, None, ONE_SHOT_TIMEOUT),
+        ];
+        for (setting, lookup, download, shared) in cases {
+            assert_eq!(setting.request_id(OneShotKind::Lookup), lookup, "{setting:?} lookup");
+            assert_eq!(setting.request_id(OneShotKind::Download), download, "{setting:?} download");
+            assert_eq!(setting.shared(), shared, "{setting:?} shared");
+        }
+        assert_eq!(OneShotTimeout::default(), OneShotTimeout::Unset);
+    }
+
+    fn answering_stub() -> Arc<MessageBusStub> {
+        Arc::new(MessageBusStub::with_ordered_responses(vec![proto_response(
+            IncomingMessages::CurrentTime,
+            current_time().encode_proto(),
+        )]))
+    }
+
+    fn encoder(_request_id: i32) -> Result<Vec<u8>, Error> {
+        Ok(vec![])
+    }
+
+    #[cfg(feature = "sync")]
+    mod sync {
+        use std::time::Instant;
+
+        use super::*;
+        use crate::client::blocking::Client;
+        use crate::common::request_helpers::blocking::{one_shot_by_request_id, one_shot_deadline};
+
+        fn client() -> Client {
+            Client::stubbed(Arc::new(MessageBusStub::default()), server_versions::SIZE_RULES)
+        }
+
+        /// `deadline` is `bound` after a moment between `before` and now.
+        fn assert_bound(deadline: Instant, before: Instant, bound: Duration) {
+            assert!(
+                deadline >= before + bound && deadline <= Instant::now() + bound,
+                "{deadline:?} is not {bound:?} out"
+            );
+        }
+
+        #[test]
+        fn unset_bounds_each_kind_by_its_default() {
+            let before = Instant::now();
+            let client = client();
+            assert_bound(
+                one_shot_deadline(&client, OneShotKind::Lookup).expect("bounded"),
+                before,
+                ONE_SHOT_TIMEOUT,
+            );
+            assert_bound(
+                one_shot_deadline(&client, OneShotKind::Download).expect("bounded"),
+                before,
+                DOWNLOAD_ONE_SHOT_TIMEOUT,
+            );
+            assert_eq!(client.one_shot_wait(), ONE_SHOT_TIMEOUT);
+        }
+
+        #[test]
+        fn one_shot_timeout_replaces_every_bound() {
+            let before = Instant::now();
+            let client = client().with_one_shot_timeout(SET);
+            assert_bound(one_shot_deadline(&client, OneShotKind::Lookup).expect("bounded"), before, SET);
+            assert_bound(one_shot_deadline(&client, OneShotKind::Download).expect("bounded"), before, SET);
+            assert_eq!(client.one_shot_wait(), SET);
+        }
+
+        #[test]
+        fn no_one_shot_timeout_unbounds_only_request_id_one_shots() {
+            let client = client().without_one_shot_timeout();
+            assert_eq!(one_shot_deadline(&client, OneShotKind::Lookup), None);
+            assert_eq!(one_shot_deadline(&client, OneShotKind::Download), None);
+            assert_eq!(client.one_shot_wait(), ONE_SHOT_TIMEOUT);
+        }
+
+        #[test]
+        fn unbounded_request_id_one_shot_returns_its_answer() {
+            let client = Client::stubbed(answering_stub(), server_versions::SIZE_RULES).without_one_shot_timeout();
+            assert_eq!(one_shot_by_request_id(&client, encoder, |_| Ok("answered")).unwrap(), "answered");
+        }
+    }
+
+    #[cfg(feature = "async")]
+    mod r#async {
+        use tokio::time::Instant;
+
+        use super::*;
+        use crate::common::request_helpers::{one_shot_by_request_id, one_shot_deadline};
+        use crate::Client;
+
+        fn client() -> Client {
+            Client::stubbed(Arc::new(MessageBusStub::default()), server_versions::SIZE_RULES)
+        }
+
+        /// `deadline` is `bound` after a moment between `before` and now.
+        fn assert_bound(deadline: Instant, before: Instant, bound: Duration) {
+            assert!(
+                deadline >= before + bound && deadline <= Instant::now() + bound,
+                "{deadline:?} is not {bound:?} out"
+            );
+        }
+
+        #[tokio::test]
+        async fn unset_bounds_each_kind_by_its_default() {
+            let before = Instant::now();
+            let client = client();
+            assert_bound(
+                one_shot_deadline(&client, OneShotKind::Lookup).expect("bounded"),
+                before,
+                ONE_SHOT_TIMEOUT,
+            );
+            assert_bound(
+                one_shot_deadline(&client, OneShotKind::Download).expect("bounded"),
+                before,
+                DOWNLOAD_ONE_SHOT_TIMEOUT,
+            );
+            assert_eq!(client.one_shot_wait(), ONE_SHOT_TIMEOUT);
+        }
+
+        #[tokio::test]
+        async fn one_shot_timeout_replaces_every_bound() {
+            let before = Instant::now();
+            let client = client().with_one_shot_timeout(SET);
+            assert_bound(one_shot_deadline(&client, OneShotKind::Lookup).expect("bounded"), before, SET);
+            assert_bound(one_shot_deadline(&client, OneShotKind::Download).expect("bounded"), before, SET);
+            assert_eq!(client.one_shot_wait(), SET);
+        }
+
+        #[tokio::test]
+        async fn no_one_shot_timeout_unbounds_only_request_id_one_shots() {
+            let client = client().without_one_shot_timeout();
+            assert_eq!(one_shot_deadline(&client, OneShotKind::Lookup), None);
+            assert_eq!(one_shot_deadline(&client, OneShotKind::Download), None);
+            assert_eq!(client.one_shot_wait(), ONE_SHOT_TIMEOUT);
+        }
+
+        #[tokio::test]
+        async fn unbounded_request_id_one_shot_returns_its_answer() {
+            let client = Client::stubbed(answering_stub(), server_versions::SIZE_RULES).without_one_shot_timeout();
+            assert_eq!(one_shot_by_request_id(&client, encoder, |_| Ok("answered")).await.unwrap(), "answered");
+        }
+
+        /// Nothing configured and TWS silent: a lookup ends with `Timeout` at
+        /// its default bound, not before.
+        #[tokio::test(start_paused = true)]
+        async fn unanswered_lookup_times_out_at_the_default() {
+            let bus = Arc::new(MessageBusStub::default().keeping_channels_open());
+            let client = Client::stubbed(bus, server_versions::SIZE_RULES);
+            let start = Instant::now();
+            let error = one_shot_by_request_id(&client, encoder, |_| Ok(())).await.unwrap_err();
+            assert!(matches!(error, Error::Timeout), "got {error:?}");
+            assert_eq!(start.elapsed(), ONE_SHOT_TIMEOUT);
+        }
+    }
+}
+
 #[test]
 fn expect_proto_rejects_text_framing_of_the_expected_type() {
     // Right type, unreadable framing: UnexpectedWireFormat, not UnexpectedResponse (#731).
@@ -378,10 +560,10 @@ fn expect_proto_rejects_text_framing_of_the_expected_type() {
 mod cancelling {
     use std::sync::Arc;
 
-    use super::super::CancellableOneShot;
+    use super::super::{CancellableOneShot, OneShotKind};
     use crate::common::test_utils::helpers::{count_proto_msgs, proto_error_response, proto_response, TEST_REQ_ID_FIRST};
     use crate::contracts::Contract;
-    use crate::market_data::historical::{BarSize, Duration, WhatToShow};
+    use crate::market_data::historical::{Duration, WhatToShow};
     use crate::market_data::TradingHours;
     use crate::messages::{IncomingMessages, OutgoingMessages, ResponseMessage};
     use crate::stubs::MessageBusStub;
@@ -397,6 +579,7 @@ mod cancelling {
     impl CancellableOneShot for Answered {
         type Proto = crate::proto::HeadTimestamp;
         type Output = ();
+        const KIND: OneShotKind = OneShotKind::Lookup;
 
         fn decode(_payload: Self::Proto) -> Result<(), Error> {
             Ok(())
@@ -413,6 +596,7 @@ mod cancelling {
     impl CancellableOneShot for Undecodable {
         type Proto = crate::proto::HeadTimestamp;
         type Output = ();
+        const KIND: OneShotKind = OneShotKind::Lookup;
 
         fn decode(_payload: Self::Proto) -> Result<(), Error> {
             Err(Error::InvalidArgument("bad answer".into()))
@@ -675,12 +859,12 @@ mod cancelling {
             ),
             (
                 "histogram_data",
-                |c| drop(c.histogram_data(&stock(), TradingHours::Regular, BarSize::Week)),
+                |c| drop(c.histogram_data(&stock(), Duration::DAY, TradingHours::Regular)),
                 OutgoingMessages::CancelHistogramData,
             ),
             (
-                "historical_schedules",
-                |c| drop(c.historical_schedules(&stock(), Duration::days(1)).fetch()),
+                "historical_schedule",
+                |c| drop(c.historical_schedule(&stock(), Duration::days(1)).fetch()),
                 OutgoingMessages::CancelHistoricalData,
             ),
             (
@@ -721,11 +905,11 @@ mod cancelling {
         drop(client(&b).head_timestamp(&stock(), WhatToShow::Trades, TradingHours::Regular).await);
         runs.push(("head_timestamp", b, OutgoingMessages::CancelHeadTimestamp));
         let b = bus();
-        drop(client(&b).histogram_data(&stock(), TradingHours::Regular, BarSize::Week).await);
+        drop(client(&b).histogram_data(&stock(), Duration::DAY, TradingHours::Regular).await);
         runs.push(("histogram_data", b, OutgoingMessages::CancelHistogramData));
         let b = bus();
-        drop(client(&b).historical_schedules(&stock(), Duration::days(1)).fetch().await);
-        runs.push(("historical_schedules", b, OutgoingMessages::CancelHistoricalData));
+        drop(client(&b).historical_schedule(&stock(), Duration::days(1)).fetch().await);
+        runs.push(("historical_schedule", b, OutgoingMessages::CancelHistoricalData));
         let b = bus();
         drop(client(&b).calculate_option_price(&option(), 0.3, 235.0).await);
         runs.push(("calculate_option_price", b, OutgoingMessages::CancelOptionPrice));

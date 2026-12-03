@@ -7,16 +7,16 @@ triggers:
   - adding a public parameter that names an account, contract, model code or order
   - returning an id from a public method, or adding an id field to a public struct
   - adding an id newtype, or a conversion on one
-symbols: [AccountId, ModelCode, ContractId, OrderId, BracketOrderIds, AttachedOrderIds]
+symbols: [AccountId, ModelCode, AccountGroup, ContractId, OrderId, BracketOrderIds, AttachedOrderIds]
 related: [id-partition, param-budget, validation-vs-invalid-argument]
-precedents: ["#1204", "#1337", "#1348"]
+precedents: ["#1204", "#1337", "#1348", "#1465"]
 ---
 
 Id **parameters** take `impl Into<XId>`, never `&XId` or the raw type; an optional id is a
 builder setter, not `Option<impl Into<XId>>`. Id **returns and public struct fields** are raw:
-`i32` for order and contract ids, `String` for account ids and model codes. Every newtype
-converts `From<raw>`, `From<&raw>` and `From<XId> for raw`, and implements `Display`
-(`id_newtypes_convert_both_ways` in `src/prelude_tests.rs` pins the set).
+`i32` for order and contract ids, `String` for account ids, model codes and account groups.
+Every newtype converts `From<raw>`, `From<&raw>` and `From<XId> for raw`, and implements
+`Display` (`id_newtypes_convert_both_ways` in `src/prelude_tests.rs` pins the set).
 
 ## Detail
 
@@ -28,13 +28,13 @@ annotation, so an optional id goes on a builder (`.account(a)`).
 `Contract::contract_id` is `i32`, `managed_accounts()` returns `Vec<String>`. Crate internals may
 carry the newtype up to the public boundary.
 
-`AccountId` and `ModelCode` also convert from `&str` and `&Self`. Homes:
-`accounts::{AccountId, ModelCode}`, `contracts::ContractId`, `orders::OrderId`; all four are in
-the prelude.
+`AccountId`, `ModelCode` and `AccountGroup` also convert from `&str` and `&Self`. Homes:
+`accounts::{AccountId, ModelCode, AccountGroup}`, `contracts::ContractId`, `orders::OrderId`; all
+five are in the prelude.
 
 Out of scope:
-- Ids with no newtype (`market_rule_id`, `article_id`, group ids). Don't add a newtype just to
-  apply this rule.
+- Ids with no newtype (`market_rule_id`, `article_id`, display-group ids). Don't add a newtype
+  just to apply this rule.
 - A lookup key over data the crate returned: `AccountSummarySnapshot::get(account: &str, ..)`
   searches raw `String` fields.
 - An account that is not the caller's: `ExerciseOptionsBuilder::customer_account` names a
@@ -67,3 +67,7 @@ so callers wrote `ids.parent.0`.
 - #1348 — optional account / model-code filters moved from `Option<&XId>` arguments to builder
   setters (`positions_multi`, `account_updates_multi`, `pnl`, `pnl_single`);
   `ContractBuilder::contract_id` typed; spread leg fields raw. No exception left in the crate.
+- #1465 (#1449) — counter-example to #1348's "no exception": `Error::AccountUpdatesInUse` still
+  held `AccountId`s and `account_summary` took `&AccountGroup`. Both fixed; `AccountGroup` joined
+  the id newtypes with the full conversion set. The `accounts::{AccountId, ModelCode}` home above
+  was not a real path until `accounts::types` went crate-private with a re-export in the same PR.

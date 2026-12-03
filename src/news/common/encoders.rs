@@ -89,10 +89,10 @@ pub(in crate::news) fn encode_contract_news_request(
     contract: &crate::contracts::Contract,
     provider_codes: &[&str],
 ) -> Result<Vec<u8>, crate::Error> {
-    // `mdoff` plus a `292:<provider>` tick per provider. The encoder borrows
-    // `&str`s, so the formatted ticks need an owner.
-    let provider_ticks: Vec<String> = provider_codes.iter().map(|provider| format!("292:{provider}")).collect();
-    let generic_ticks: Vec<&str> = std::iter::once("mdoff").chain(provider_ticks.iter().map(String::as_str)).collect();
+    // `mdoff` plus a `292:<provider>` tick per provider.
+    let generic_ticks: Vec<String> = std::iter::once("mdoff".to_string())
+        .chain(provider_codes.iter().map(|provider| format!("292:{provider}")))
+        .collect();
     crate::market_data::realtime::common::encode_request_market_data(request_id, contract, generic_ticks.as_slice(), false, false)
 }
 

@@ -33,7 +33,8 @@ pub(crate) struct DecodedError {
     pub error_message: String,
     /// Milliseconds since Unix epoch; `None` for old-format text messages without an error_time field.
     pub error_time: Option<i64>,
-    pub advanced_order_reject_json: String,
+    /// `None` when the frame omits it or sends it empty.
+    pub advanced_order_reject_json: Option<String>,
 }
 
 impl Default for DecodedError {
@@ -43,14 +44,15 @@ impl Default for DecodedError {
             error_code: 0,
             error_message: String::new(),
             error_time: None,
-            advanced_order_reject_json: String::new(),
+            advanced_order_reject_json: None,
         }
     }
 }
 
 /// Decode the protobuf Error envelope. Defaults match the text-path accessors:
 /// missing id → `UNSPECIFIED_REQUEST_ID`, missing error_code → 0,
-/// missing strings → empty, missing error_time → `None`.
+/// missing `error_msg` → empty, missing or empty `advanced_order_reject_json` →
+/// `None`, missing error_time → `None`.
 pub(crate) fn decode_error_envelope(raw_bytes: &[u8]) -> Option<DecodedError> {
     let envelope: crate::proto::ErrorMessage = prost::Message::decode(raw_bytes).ok()?;
     Some(DecodedError {
@@ -58,7 +60,7 @@ pub(crate) fn decode_error_envelope(raw_bytes: &[u8]) -> Option<DecodedError> {
         error_code: envelope.error_code.unwrap_or(0),
         error_message: envelope.error_msg.unwrap_or_default(),
         error_time: envelope.error_time,
-        advanced_order_reject_json: envelope.advanced_order_reject_json.unwrap_or_default(),
+        advanced_order_reject_json: envelope.advanced_order_reject_json.filter(|json| !json.is_empty()),
     })
 }
 
@@ -145,9 +147,11 @@ pub(crate) fn first_unroutable_by_request_id(message_types: &[IncomingMessages])
 pub(crate) enum OrderRoutingStrategy {
     /// Deliver only to the order-update stream, never a client-scoped raw order channel.
     OrderUpdateOnly,
-    /// Try order_id channel, then request_id channel. Store execution_id mapping.
+    /// This client's live execution, which carries request id -1: the order
+    /// route and the order update stream, aliased under its execution id for
+    /// the commission report.
     ExecutionData,
-    /// Try order_id channel, then request_id channel.
+    /// The end of an `executions` reply. Its only id is the request's.
     ExecutionDataEnd,
     /// Deliver to the order_id channel and to the shared channels. The wire
     /// can't tell an open-orders snapshot reply from a live update, so both
@@ -155,17 +159,35 @@ pub(crate) enum OrderRoutingStrategy {
     /// live `place_order` subscription, and that subscription misses nothing
     /// (#1033).
     OrderAndShared,
-    /// Route via execution_id only.
+    /// A commission report: by execution id, the only id it carries.
     ByExecutionId,
     /// Route to shared channel only.
     SharedOnly,
     /// Route by order_id only.
     ByOrderId,
-    /// Another client's execution: answer a request only, recording its
-    /// execution id so the commission report follows.
+    /// An execution in an `executions` reply (its request id names the
+    /// request), or another client's execution: that request only, recording
+    /// its execution id so the commission report follows. A reply is a
+    /// snapshot, so it reaches neither an order route nor the order update
+    /// stream; this client's live execution reached both when it happened.
     ByRequestId,
     /// Deliver nowhere.
     Ignore,
+}
+
+impl OrderRoutingStrategy {
+    /// Whether this client's frame is copied to the order update stream
+    /// before its route. An `executions` reply row and end marker never are,
+    /// and a commission report only when it is the first for a live fill, a
+    /// decision its arm makes. Exhaustive, so a new strategy decides too.
+    /// The async dispatcher reads it; the blocking one decides per arm.
+    #[cfg(feature = "async")]
+    pub(crate) fn copies_to_update_stream(&self) -> bool {
+        match self {
+            Self::OrderUpdateOnly | Self::ExecutionData | Self::OrderAndShared | Self::SharedOnly | Self::ByOrderId | Self::Ignore => true,
+            Self::ExecutionDataEnd | Self::ByExecutionId | Self::ByRequestId => false,
+        }
+    }
 }
 
 /// Whether `message` reports another client's order: its client id is set
@@ -174,16 +196,30 @@ pub(crate) fn is_foreign(message: &ResponseMessage, client_id: i32) -> bool {
     message.client_id().is_some_and(|id| id != client_id)
 }
 
+/// The order id of another client's open order, which TWS raises this
+/// client's next valid order id past (`docs/wire-facts/orders.md`), or `None`
+/// for any other frame. Only `OpenOrder`: a completed order raises nothing.
+/// `foreign` is [`is_foreign`]'s answer for `message`.
+pub(crate) fn listed_foreign_order(message: &ResponseMessage, foreign: bool) -> Option<i32> {
+    if foreign && message.message_type() == IncomingMessages::OpenOrder {
+        message.order_id()
+    } else {
+        None
+    }
+}
+
 /// Determine the routing strategy for an order-related message type.
 ///
 /// `foreign` marks a frame for another client's order (its client id is not
 /// this connection's, e.g. from `all_open_orders`). Order ids are unique per
 /// client only, so such a frame skips the order routes and this client's
-/// streams: it can only answer a request (#1021).
-pub(crate) fn order_routing_strategy(message_type: IncomingMessages, foreign: bool) -> OrderRoutingStrategy {
+/// streams: it can only answer a request (#1021). `requested` marks a frame
+/// whose request id is in the request range: an `ExecutionData` frame with
+/// one answers an `executions` request, while a live one carries -1.
+pub(crate) fn order_routing_strategy(message_type: IncomingMessages, foreign: bool, requested: bool) -> OrderRoutingStrategy {
     match message_type {
         IncomingMessages::OrderBound if foreign => OrderRoutingStrategy::Ignore,
-        IncomingMessages::ExecutionData if foreign => OrderRoutingStrategy::ByRequestId,
+        IncomingMessages::ExecutionData if foreign || requested => OrderRoutingStrategy::ByRequestId,
         IncomingMessages::OpenOrder | IncomingMessages::OrderStatus if foreign => OrderRoutingStrategy::SharedOnly,
         IncomingMessages::OrderBound => OrderRoutingStrategy::OrderUpdateOnly,
         IncomingMessages::ExecutionData => OrderRoutingStrategy::ExecutionData,

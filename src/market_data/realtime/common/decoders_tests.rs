@@ -1,6 +1,7 @@
 use super::*;
 use crate::common::test_utils::helpers::proto_response;
-use crate::common::test_utils::helpers::{assert_missing_field, assert_rejects_text_framing};
+use crate::common::test_utils::helpers::{assert_decimal_parse_error, assert_missing_field, assert_rejects_text_framing};
+use crate::contracts::SecurityType;
 use crate::market_data::realtime::{DepthOperation, DepthSide};
 use crate::messages::IncomingMessages;
 use crate::messages::ResponseMessage;
@@ -394,11 +395,33 @@ mod market_depth_tests {
 
         let exchanges = decode_market_depth_exchanges_proto(p).expect("decode failed");
         assert_eq!(exchanges.len(), 2);
-        assert_eq!(exchanges[0].exchange_name, "ISLAND");
+        assert_eq!(exchanges[0].exchange, "ISLAND");
+        assert_eq!(exchanges[0].security_type, Some(SecurityType::Stock));
         assert_eq!(exchanges[0].listing_exchange, "NASDAQ");
         assert_eq!(exchanges[0].service_data_type, "DEEP2");
-        assert_eq!(exchanges[0].aggregated_group, Some("1".to_string()));
-        assert_eq!(exchanges[1].exchange_name, "NYSE");
+        assert_eq!(exchanges[0].aggregated_group, Some(1));
+        assert_eq!(exchanges[1].exchange, "NYSE");
+    }
+
+    #[test]
+    fn decode_market_depth_exchanges_proto_unmodeled_sec_type_is_unknown() {
+        let p = mkt_depth_exchanges_response()
+            .description(depth_market_data_description().exchange("ISLAND").sec_type("XYZ"))
+            .to_proto();
+
+        let exchanges = decode_market_depth_exchanges_proto(p).expect("decode failed");
+        assert_eq!(exchanges[0].security_type, Some(SecurityType::Unknown("XYZ".to_owned())));
+    }
+
+    #[test]
+    fn decode_market_depth_exchanges_proto_absent_fields_are_none() {
+        let p = mkt_depth_exchanges_response()
+            .description(depth_market_data_description().exchange("ISLAND"))
+            .to_proto();
+
+        let exchanges = decode_market_depth_exchanges_proto(p).expect("decode failed");
+        assert_eq!(exchanges[0].security_type, None);
+        assert_eq!(exchanges[0].aggregated_group, None);
     }
 }
 
@@ -542,7 +565,7 @@ mod tick_option_computation_tests {
             ..Default::default()
         };
         let result = decode_tick_option_computation_proto(proto_msg).expect("decode failed");
-        assert_eq!(result.field, TickType::Unknown(500));
+        assert_eq!(result.tick_type, TickType::Unknown(500));
     }
 
     #[test]
@@ -562,7 +585,7 @@ mod tick_option_computation_tests {
         };
 
         let result = decode_tick_option_computation_proto(proto_msg).expect("decode failed");
-        assert_eq!(result.field, TickType::ModelOption);
+        assert_eq!(result.tick_type, TickType::ModelOption);
         assert_eq!(result.tick_attribute, Some(1));
         assert_eq!(result.implied_volatility, Some(0.25));
         assert_eq!(result.delta, Some(0.5));
@@ -649,6 +672,44 @@ mod tick_request_parameters_tests {
         assert_eq!(result.min_tick, 0.01);
         assert_eq!(result.bbo_exchange, "ISLAND");
         assert_eq!(result.snapshot_permissions, 2);
+    }
+
+    /// Rows modeled on the live capture in `docs/wire-facts/market-data.md`: AAPL sent both
+    /// precisions, EUR.USD and ES neither.
+    #[test]
+    fn decode_tick_request_parameters_reads_precisions() {
+        let stock = crate::proto::TickReqParams {
+            last_price_precision: Some("0.000001".into()),
+            last_size_precision: Some("0.000001".into()),
+            ..Default::default()
+        };
+        let cases = [
+            ("stock", stock, [Some(0.000001), Some(0.000001)]),
+            ("absent", crate::proto::TickReqParams::default(), [None, None]),
+        ];
+        for (label, proto_msg, [last_price_precision, last_size_precision]) in cases {
+            let result = decode_tick_request_parameters_proto(proto_msg).expect("decode failed");
+            assert_eq!(result.last_price_precision, last_price_precision, "{label}");
+            assert_eq!(result.last_size_precision, last_size_precision, "{label}");
+        }
+    }
+
+    #[test]
+    fn decode_tick_request_parameters_rejects_malformed_precision() {
+        let malformed = || Some("abc".to_string());
+        let cases = [
+            crate::proto::TickReqParams {
+                last_price_precision: malformed(),
+                ..Default::default()
+            },
+            crate::proto::TickReqParams {
+                last_size_precision: malformed(),
+                ..Default::default()
+            },
+        ];
+        for proto_msg in cases {
+            assert_decimal_parse_error(decode_tick_request_parameters_proto(proto_msg), "abc");
+        }
     }
 }
 

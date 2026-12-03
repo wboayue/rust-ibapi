@@ -4,7 +4,7 @@ use crate::messages::{encode_protobuf_message, IncomingMessages, OutgoingMessage
 use crate::stubs::MessageBusStub;
 use crate::subscriptions::common::RoutedItem;
 use crate::subscriptions::SubscriptionItemStreamExt;
-use crate::subscriptions::{Drained, Gap, SubscriptionItem};
+use crate::subscriptions::{CollectError, Drained, Gap, SubscriptionItem};
 use futures::StreamExt;
 use std::time::Duration;
 use tokio::sync::broadcast;
@@ -324,6 +324,105 @@ async fn subscription_no_retries_after_end_of_stream() {
     // `stream_ended` latch keeps it from being yielded.
     tx.send(int_frame(2)).unwrap();
     assert!(subscription.next().await.is_none(), "data yielded after the end marker");
+}
+
+/// `IntItem` plus both ways a request ends without its end marker: the item
+/// `99` (`ends_request`) and notice 10197 (`notice_ends_request`).
+#[derive(Debug)]
+struct EndingItem(i32);
+
+impl StreamDecoder<EndingItem> for EndingItem {
+    const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages] = &[IncomingMessages::TickPrice, IncomingMessages::TickSnapshotEnd];
+    const END_MESSAGES: &'static [IncomingMessages] = &[IncomingMessages::TickSnapshotEnd];
+
+    fn decode(_context: &DecoderContext, msg: &ResponseMessage) -> Result<EndingItem, Error> {
+        Ok(EndingItem(msg.peek_int(1)?))
+    }
+
+    fn is_snapshot_end(&self, _context: &DecoderContext) -> bool {
+        self.0 == -1
+    }
+
+    fn ends_request(&self) -> bool {
+        self.0 == 99
+    }
+
+    fn notice_ends_request(notice: &crate::messages::Notice) -> bool {
+        notice.code == 10197
+    }
+}
+
+#[tokio::test]
+async fn is_terminated_once_the_last_item_is_read() {
+    enum Then {
+        Read,
+        CloseThenRead,
+        CancelThenRead,
+    }
+    // (label, frames sent, then, items read, terminated after)
+    let cases: Vec<(&str, Vec<RoutedItem>, Then, usize, bool)> = vec![
+        ("new subscription", vec![], Then::Read, 0, false),
+        ("after a data item", vec![int_frame(10)], Then::Read, 1, false),
+        ("after the end marker", vec![int_frame(10), end_frame()], Then::Read, 2, true),
+        ("reads go on after a snapshot end", vec![int_frame(-1)], Then::Read, 1, false),
+        ("after an item that ends the request", vec![int_frame(99)], Then::Read, 1, true),
+        (
+            "after a notice that ends the request",
+            vec![RoutedItem::Notice(test_notice(10197, "ends"))],
+            Then::Read,
+            1,
+            true,
+        ),
+        (
+            "not after a notice that doesn't",
+            vec![RoutedItem::Notice(test_notice(2104, "farm OK"))],
+            Then::Read,
+            1,
+            false,
+        ),
+        (
+            "after a terminal error",
+            vec![RoutedItem::Error(Error::ConnectionReset)],
+            Then::Read,
+            1,
+            true,
+        ),
+        ("after the channel closes", vec![], Then::CloseThenRead, 1, true),
+        ("after a cancel", vec![], Then::CancelThenRead, 1, true),
+    ];
+    for (label, frames, then, reads, terminated) in cases {
+        let (mut sub, tx) = subscription::<EndingItem>();
+        for frame in frames {
+            tx.send(frame).unwrap();
+        }
+        match then {
+            Then::Read => {}
+            Then::CloseThenRead => drop(tx),
+            Then::CancelThenRead => sub.cancel().await,
+        }
+        for _ in 0..reads {
+            tokio::time::timeout(Duration::from_secs(1), sub.next()).await.expect(label);
+        }
+        assert_eq!(sub.is_terminated(), terminated, "{label}");
+        assert_eq!(FusedStream::is_terminated(&sub), terminated, "{label}: FusedStream");
+    }
+}
+
+#[tokio::test]
+async fn fused_subscription_works_in_select() {
+    let (mut sub, tx) = subscription::<IntItem>();
+    tx.send(int_frame(10)).unwrap();
+    tx.send(end_frame()).unwrap();
+
+    let mut seen = Vec::new();
+    loop {
+        futures::select! {
+            item = sub.select_next_some() => seen.push(item.expect("item")),
+            complete => break,
+        }
+    }
+    assert!(matches!(seen.as_slice(), [SubscriptionItem::Data(IntItem(10))]), "{seen:?}");
+    assert!(sub.is_terminated());
 }
 
 #[tokio::test]
@@ -664,7 +763,7 @@ async fn subscription_with_context() {
         .with_smart_depth(true)
         .with_request_type(OutgoingMessages::RequestMarketDepth);
 
-    let f = subscription_with::<IntItem>(None, None, context.clone());
+    let f = subscription_with::<IntItem>(None, None, context);
 
     assert_eq!(f.subscription.request.context, context);
 }
@@ -800,28 +899,58 @@ fn collect_subscription(items: Vec<RoutedItem>, keep_open: bool) -> (Subscriptio
 async fn collect_for_stops_at_snapshot_end() {
     let (mut sub, _keep) = collect_subscription(vec![int_frame(10), int_frame(20), int_frame(-1), int_frame(30)], true);
 
-    let collected = sub.collect_for(Duration::from_secs(30)).await;
+    let collected = sub.collect_for(Duration::from_secs(30)).await.unwrap();
 
     assert_eq!(collected, vec![IntItem(10), IntItem(20)]);
     assert!(sub.request.snapshot_ended.load(Ordering::Relaxed));
 }
 
 #[tokio::test]
+async fn collect_for_stops_at_end_marker() {
+    let (mut sub, _keep) = collect_subscription(vec![int_frame(10), end_frame(), int_frame(20)], true);
+
+    let collected = sub.collect_for(Duration::from_secs(30)).await.unwrap();
+
+    assert_eq!(collected, vec![IntItem(10)]);
+}
+
+#[tokio::test]
 async fn collect_until_stops_on_predicate() {
     let (mut sub, _keep) = collect_subscription(vec![int_frame(10), int_frame(20), int_frame(30), int_frame(40)], true);
 
-    let collected = sub.collect_until(Duration::from_secs(30), |items| items.len() >= 2).await;
+    let collected = sub.collect_until(Duration::from_secs(30), |items| items.len() >= 2).await.unwrap();
 
     assert_eq!(collected, vec![IntItem(10), IntItem(20)]);
 }
 
 #[tokio::test]
-async fn collect_for_returns_prefix_on_terminal_error() {
+async fn collect_for_returns_terminal_error_with_prefix() {
     let (mut sub, _keep) = collect_subscription(vec![int_frame(10), RoutedItem::Error(Error::ConnectionReset), int_frame(20)], true);
 
-    let collected = sub.collect_for(Duration::from_secs(30)).await;
+    match sub.collect_for(Duration::from_secs(30)).await {
+        Err(CollectError {
+            error: Error::ConnectionReset,
+            rows,
+        }) => assert_eq!(rows, vec![IntItem(10)]),
+        other => panic!("expected ConnectionReset with the prefix, got {other:?}"),
+    }
+}
 
-    assert_eq!(collected, vec![IntItem(10)]);
+#[tokio::test]
+async fn collect_until_returns_rejection_with_prefix() {
+    let notice = test_notice(354, "Requested market data is not subscribed.");
+    let (mut sub, _keep) = collect_subscription(vec![int_frame(10), int_frame(20), RoutedItem::Error(Error::Notice(notice.clone()))], true);
+
+    match sub.collect_until(Duration::from_secs(30), |items| items.len() >= 3).await {
+        Err(CollectError {
+            error: Error::Notice(inner),
+            rows,
+        }) => {
+            assert_eq!(inner, notice);
+            assert_eq!(rows, vec![IntItem(10), IntItem(20)]);
+        }
+        other => panic!("expected the rejection with the prefix, got {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -829,7 +958,7 @@ async fn collect_for_returns_empty_on_timeout() {
     // Channel stays open with no data; the total timeout bounds the wait.
     let (mut sub, _keep) = collect_subscription(vec![], true);
 
-    let collected = sub.collect_for(Duration::from_millis(50)).await;
+    let collected = sub.collect_for(Duration::from_millis(50)).await.unwrap();
 
     assert!(collected.is_empty());
 }
@@ -838,7 +967,7 @@ async fn collect_for_returns_empty_on_timeout() {
 async fn collect_for_drains_to_stream_end() {
     let (mut sub, _keep) = collect_subscription(vec![int_frame(10), int_frame(20), int_frame(30)], false);
 
-    let collected = sub.collect_for(Duration::from_secs(30)).await;
+    let collected = sub.collect_for(Duration::from_secs(30)).await.unwrap();
 
     assert_eq!(collected, vec![IntItem(10), IntItem(20), IntItem(30)]);
 }
@@ -848,7 +977,7 @@ async fn collect_for_filters_notices() {
     let notice = RoutedItem::Notice(test_notice(2104, "Market data farm OK"));
     let (mut sub, _keep) = collect_subscription(vec![int_frame(10), notice, int_frame(20)], false);
 
-    let collected = sub.collect_for(Duration::from_secs(30)).await;
+    let collected = sub.collect_for(Duration::from_secs(30)).await.unwrap();
 
     assert_eq!(collected, vec![IntItem(10), IntItem(20)]);
 }
@@ -977,10 +1106,19 @@ async fn collect_to_end_fails_on_lag() {
 
 #[tokio::test]
 async fn collect_for_stops_at_lag() {
-    // The gap ends the window; nothing read after it is returned.
+    // The gap ends the window as an error; nothing read after it is returned.
     let mut f = lagged_subscription::<IntItem>(2, vec![int_frame(10), int_frame(20), int_frame(30)]);
 
-    assert!(f.subscription.collect_for(Duration::from_secs(30)).await.is_empty());
+    match f.subscription.collect_for(Duration::from_secs(30)).await {
+        Err(CollectError {
+            error: Error::Gap(gap),
+            rows,
+        }) => {
+            assert_eq!(gap, Gap::Lagged { skipped: 1 });
+            assert!(rows.is_empty(), "rows after the gap: {rows:?}");
+        }
+        other => panic!("expected the lag gap, got {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -1120,9 +1258,7 @@ async fn next_batch_returns_terminal_error() {
 
 // ---- cancel_and_drain -------------------------------------------------------
 
-fn drain_deadline() -> tokio::time::Instant {
-    tokio::time::Instant::now() + Duration::from_secs(2)
-}
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 fn drain_fixture() -> Fixture<CancellableEndItem> {
     subscription_with::<CancellableEndItem>(Some(123), None, DecoderContext::default())
@@ -1140,7 +1276,7 @@ async fn drain_after_end_writes_nothing() {
     f.tx.send(end_frame()).unwrap();
     while f.subscription.next().await.is_some() {}
 
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Ended);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Ended);
     settle().await;
     assert!(f.bus.request_messages().is_empty());
 }
@@ -1151,7 +1287,7 @@ async fn drain_cancels_then_sees_end() {
     f.tx.send(int_frame(1)).unwrap();
     f.tx.send(end_frame()).unwrap();
 
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Ended);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Ended);
     settle().await;
     assert_eq!(f.bus.request_messages(), vec![cancel_frame()], "one cancel, not repeated on drop");
 }
@@ -1167,7 +1303,7 @@ async fn drain_after_collect_timeout() {
         Err(Error::Timeout)
     ));
     f.tx.send(end_frame()).unwrap();
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Ended);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Ended);
     settle().await;
     assert_eq!(f.bus.request_messages(), vec![cancel_frame()], "one cancel, not repeated on drop");
 }
@@ -1182,19 +1318,39 @@ async fn drain_reports_tws_error() {
     .unwrap();
 
     assert_eq!(
-        f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(),
+        f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(),
         Drained::Rejected(crate::messages::Notice::synthesized(200, "No security definition".to_string()))
     );
 }
 
 #[tokio::test]
-async fn drain_deadline_is_unconfirmed() {
+async fn drain_timeout_is_unconfirmed() {
     let f = drain_fixture();
 
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(50);
-    assert_eq!(f.subscription.cancel_and_drain(deadline).await.unwrap(), Drained::Unconfirmed);
+    let timeout = Duration::from_millis(50);
+    let started = std::time::Instant::now();
+    assert_eq!(f.subscription.cancel_and_drain(timeout).await.unwrap(), Drained::Unconfirmed);
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= timeout && elapsed < Duration::from_secs(1),
+        "the timeout runs from the call: {elapsed:?}"
+    );
     settle().await;
     assert_eq!(f.bus.request_messages(), vec![cancel_frame()], "one cancel, not repeated on drop");
+}
+
+/// The timeout runs from the first poll, not from building the future: a
+/// future awaited after a delay longer than its timeout still waits it out.
+#[tokio::test]
+async fn drain_timeout_runs_from_first_poll() {
+    let f = drain_fixture();
+
+    let timeout = Duration::from_millis(50);
+    let drain = f.subscription.cancel_and_drain(timeout);
+    tokio::time::sleep(timeout * 2).await;
+    let started = std::time::Instant::now();
+    assert_eq!(drain.await.unwrap(), Drained::Unconfirmed);
+    assert!(started.elapsed() >= timeout, "waited from the first poll: {:?}", started.elapsed());
 }
 
 #[tokio::test]
@@ -1204,7 +1360,7 @@ async fn drain_after_error_is_unconfirmed_and_writes_cancel() {
     assert!(matches!(f.subscription.next().await, Some(Err(Error::BufferLimitExceeded { .. }))));
 
     let started = std::time::Instant::now();
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Unconfirmed);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Unconfirmed);
     assert!(started.elapsed() < Duration::from_secs(1), "no wait for evidence that can't arrive");
     settle().await;
     assert_eq!(f.bus.request_messages(), vec![cancel_frame()], "one cancel, not repeated on drop");
@@ -1215,7 +1371,7 @@ async fn drain_returns_cancel_write_error() {
     let f = drain_fixture_on(MessageBusStub::default().with_failing_sends());
 
     assert!(matches!(
-        f.subscription.cancel_and_drain(drain_deadline()).await,
+        f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await,
         Err(Error::ConnectionReset)
     ));
     settle().await;
@@ -1231,22 +1387,24 @@ async fn drain_after_error_returns_cancel_write_error() {
     assert!(matches!(f.subscription.next().await, Some(Err(Error::BufferLimitExceeded { .. }))));
 
     assert!(matches!(
-        f.subscription.cancel_and_drain(drain_deadline()).await,
+        f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await,
         Err(Error::ConnectionReset)
     ));
     settle().await;
     assert_eq!(f.bus.request_messages().len(), 1, "no second write on drop");
 }
 
-/// The deadline bounds a stuck cancel write too.
+/// The timeout bounds a stuck cancel write too.
 #[tokio::test]
-async fn drain_deadline_bounds_cancel_write() {
+async fn drain_timeout_bounds_cancel_write() {
     let f = drain_fixture_on(MessageBusStub::default().with_stalled_sends());
 
     let started = std::time::Instant::now();
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(50);
-    assert_eq!(f.subscription.cancel_and_drain(deadline).await.unwrap(), Drained::Unconfirmed);
-    assert!(started.elapsed() < Duration::from_secs(1), "no wait past the deadline");
+    assert_eq!(
+        f.subscription.cancel_and_drain(Duration::from_millis(50)).await.unwrap(),
+        Drained::Unconfirmed
+    );
+    assert!(started.elapsed() < Duration::from_secs(1), "no wait past the timeout");
     settle().await;
     assert_eq!(f.bus.request_messages().len(), 1, "no second write on drop");
 }
@@ -1260,10 +1418,7 @@ async fn drain_after_read_rejection_is_rejected() {
     f.tx.send(RoutedItem::Error(Error::Notice(notice.clone()))).unwrap();
     assert!(matches!(f.subscription.next().await, Some(Err(Error::Notice(_)))));
 
-    assert_eq!(
-        f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(),
-        Drained::Rejected(notice)
-    );
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Rejected(notice));
     settle().await;
     assert_eq!(f.bus.request_messages(), vec![cancel_frame()], "one cancel, not repeated on drop");
 }
@@ -1277,7 +1432,7 @@ async fn drain_after_error_without_request_id_is_unconfirmed() {
     f.tx.send(RoutedItem::Error(Error::Notice(notice))).unwrap();
     assert!(matches!(f.subscription.next().await, Some(Err(Error::Notice(_)))));
 
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Unconfirmed);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Unconfirmed);
 }
 
 #[tokio::test]
@@ -1286,7 +1441,7 @@ async fn drain_session_error_is_err() {
     f.tx.send(RoutedItem::Error(Error::ConnectionReset)).unwrap();
 
     assert!(matches!(
-        f.subscription.cancel_and_drain(drain_deadline()).await,
+        f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await,
         Err(Error::ConnectionReset)
     ));
 }
@@ -1296,15 +1451,15 @@ async fn drain_closed_channel_is_unconfirmed() {
     let f = drain_fixture();
     drop(f.tx);
 
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Unconfirmed);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Unconfirmed);
 }
 
 #[tokio::test]
 async fn drain_future_dropped_mid_wait_cancels_once() {
     let f = drain_fixture();
 
-    let far = tokio::time::Instant::now() + Duration::from_secs(60);
-    assert!(tokio::time::timeout(Duration::from_millis(20), f.subscription.cancel_and_drain(far))
+    let long = Duration::from_secs(60);
+    assert!(tokio::time::timeout(Duration::from_millis(20), f.subscription.cancel_and_drain(long))
         .await
         .is_err());
     settle().await;
@@ -1318,7 +1473,7 @@ async fn drain_on_one_clone_leaves_others_reading() {
     f.tx.send(int_frame(1)).unwrap();
     f.tx.send(end_frame()).unwrap();
 
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Ended);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Ended);
     assert!(matches!(other.next().await, Some(Ok(SubscriptionItem::Data(CancellableEndItem(1))))));
     assert!(other.next().await.is_none(), "the other clone still sees the end");
 
@@ -1337,7 +1492,7 @@ async fn drain_after_snapshot_end_writes_nothing() {
     ));
 
     let started = std::time::Instant::now();
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Ended);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Ended);
     assert!(started.elapsed() < Duration::from_secs(1), "no wait after a finished snapshot");
     settle().await;
     assert!(f.bus.request_messages().is_empty());
@@ -1351,7 +1506,7 @@ async fn drain_sees_queued_snapshot_end() {
     f.tx.send(int_frame(-1)).unwrap();
 
     let started = std::time::Instant::now();
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Ended);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Ended);
     assert!(started.elapsed() < Duration::from_secs(1), "no wait past the snapshot end");
     settle().await;
     assert_eq!(f.bus.request_messages(), vec![cancel_frame()], "one cancel, not repeated on drop");
@@ -1368,7 +1523,7 @@ async fn drain_sees_snapshot_end_after_cancel() {
     });
 
     let started = std::time::Instant::now();
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Ended);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Ended);
     assert!(started.elapsed() < Duration::from_secs(1), "no wait past the snapshot end");
     settle().await;
     assert_eq!(f.bus.request_messages(), vec![cancel_frame()], "one cancel, not repeated on drop");
@@ -1378,5 +1533,5 @@ async fn drain_sees_snapshot_end_after_cancel() {
 async fn drain_without_request_id_returns_unconfirmed() {
     let f = subscription_with::<CancellableEndItem>(None, None, DecoderContext::default());
 
-    assert_eq!(f.subscription.cancel_and_drain(drain_deadline()).await.unwrap(), Drained::Unconfirmed);
+    assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Unconfirmed);
 }

@@ -53,6 +53,19 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
 
     /// Amount of data going back from the end date: now, unless [`ending`](Self::ending)
     /// follows.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::{BarSize, ToDuration};
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // The 30 days of daily bars up to now; `.fetch()` sends the request.
+    /// let request = client.historical_data(&contract, BarSize::Day).duration(30.days());
+    /// # }
+    /// ```
     pub fn duration(self, duration: Duration) -> HistoricalDataBuilder<'a, C, DurationOnly> {
         self.with_dates(DurationOnly(duration))
     }
@@ -62,6 +75,23 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
     /// [`ContinuousFuture`](crate::contracts::SecurityType::ContinuousFuture) (error 10339), so
     /// for one the request fails with [`Error::InvalidArgument`] and nothing is sent; use
     /// `duration` alone or [`between`](Self::between) instead.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::{BarSize, ToDuration};
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // The 5 days of hourly bars before 2026-11-13 21:00 UTC.
+    /// let request = client
+    ///     .historical_data(&contract, BarSize::Hour)
+    ///     .ending(datetime!(2026-11-13 21:00 UTC))
+    ///     .duration(5.days());
+    /// # }
+    /// ```
     pub fn ending(self, end_date: OffsetDateTime) -> HistoricalDataBuilder<'a, C, EndingOnly> {
         self.with_dates(EndingOnly(end_date))
     }
@@ -93,6 +123,22 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
     ///     .duration(7.days());
     /// # }
     /// ```
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::BarSize;
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // Hourly bars for the week of 2026-04-08; `.fetch()` trims the reply to the range.
+    /// let request = client
+    ///     .historical_data(&contract, BarSize::Hour)
+    ///     .between(datetime!(2026-04-08 0:00 UTC), datetime!(2026-04-15 0:00 UTC));
+    /// # }
+    /// ```
     pub fn between(self, start: OffsetDateTime, end: OffsetDateTime) -> HistoricalDataBuilder<'a, C, Between> {
         self.with_dates(Between { start, end })
     }
@@ -101,6 +147,22 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
 impl<'a, C> HistoricalDataBuilder<'a, C, EndingOnly> {
     /// Amount of data going back from the end date set by
     /// [`ending`](HistoricalDataBuilder::ending).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::{BarSize, ToDuration};
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// let request = client
+    ///     .historical_data(&contract, BarSize::Hour)
+    ///     .ending(datetime!(2026-11-13 21:00 UTC))
+    ///     .duration(5.days());
+    /// # }
+    /// ```
     pub fn duration(self, duration: Duration) -> HistoricalDataBuilder<'a, C, DurationEnding> {
         let ending = self.dates.0;
         self.with_dates(DurationEnding { duration, ending })
@@ -111,6 +173,22 @@ impl<'a, C> HistoricalDataBuilder<'a, C, DurationOnly> {
     /// Anchor the query at a specific end date instead of now, with the same
     /// continuous-future restriction as [`ending`](HistoricalDataBuilder::ending)
     /// before `duration`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::{BarSize, ToDuration};
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// let request = client
+    ///     .historical_data(&contract, BarSize::Hour)
+    ///     .duration(5.days())
+    ///     .ending(datetime!(2026-11-13 21:00 UTC));
+    /// # }
+    /// ```
     pub fn ending(self, end_date: OffsetDateTime) -> HistoricalDataBuilder<'a, C, DurationEnding> {
         let duration = self.dates.0;
         self.with_dates(DurationEnding { duration, ending: end_date })
@@ -127,12 +205,47 @@ impl<'a, C, D> HistoricalDataBuilder<'a, C, D> {
     }
 
     /// Override the data type to retrieve (defaults to [`WhatToShow::Trades`]).
+    /// [`WhatToShow::Schedule`] is answered with a schedule, not bars, so the terminals reject it
+    /// with [`Error::InvalidArgument`]; use `historical_schedule` for one.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::{BarSize, ToDuration, WhatToShow};
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // Midpoint bars instead of trades.
+    /// let request = client
+    ///     .historical_data(&contract, BarSize::Day)
+    ///     .duration(30.days())
+    ///     .what_to_show(WhatToShow::MidPoint);
+    /// # }
+    /// ```
     pub fn what_to_show(mut self, what_to_show: WhatToShow) -> Self {
         self.what_to_show = what_to_show;
         self
     }
 
     /// Override regular- vs extended-hours (defaults to [`TradingHours::Regular`]).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::{BarSize, ToDuration};
+    /// use ibapi::market_data::TradingHours;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // Include pre-market and after-hours bars.
+    /// let request = client
+    ///     .historical_data(&contract, BarSize::Min5)
+    ///     .duration(1.days())
+    ///     .trading_hours(TradingHours::Extended);
+    /// # }
+    /// ```
     pub fn trading_hours(mut self, trading_hours: TradingHours) -> Self {
         self.trading_hours = trading_hours;
         self
@@ -288,25 +401,47 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     ///
     /// Succeeds only after TWS sends its end marker; an empty result with the marker is valid.
     ///
+    /// A large download can take minutes, and one request TWS did not serve went unanswered, with
+    /// no error, for an hour, so the call ends with [`Error::Timeout`] at the bound (live:
+    /// 2026-11-29, one paper probe;
+    /// `docs/wire-facts/market-data.md#large-historical-bar-requests-stock-in-seconds-a-continuous-future-year-unanswered-in-an-hour`).
+    /// Raise the bound with [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout)
+    /// or remove it with [`no_one_shot_timeout`](crate::client::blocking::ClientBuilder::no_one_shot_timeout).
+    ///
     /// # Errors
-    /// - [`Error::InvalidArgument`] for a range the client rejects before sending (see [`between`](HistoricalDataBuilder::between)
-    ///   and [`ending`](HistoricalDataBuilder::ending)), or if
+    /// - [`Error::Validation`] with [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange)
+    ///   for a [`between`](HistoricalDataBuilder::between) range with `end` not after `start`, or,
+    ///   on a continuous future, `start` not before now; with
+    ///   [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
+    ///   [`Duration`] that is not positive. Nothing is sent.
+    /// - [`Error::InvalidArgument`] for [`ending`](HistoricalDataBuilder::ending) on a continuous
+    ///   future, [`WhatToShow::Schedule`] (use `historical_schedule`), or if
     ///   [`buffer_limit`](Self::buffer_limit) is set; nothing is sent.
     /// - [`Error::Notice`] when TWS rejects the request (e.g. 162, no data).
     /// - [`Error::UnexpectedEndOfStream`] if the response closes before the end
     ///   marker, so a partial download is never returned as complete.
     /// - [`Error::UnexpectedResponse`] if the bars and the end marker arrive out of order.
-    /// - [`Error::Timeout`] if the end marker hasn't arrived within the client's
-    ///   [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
+    /// - [`Error::Timeout`] if the end marker hasn't arrived within the client's one-shot bound;
+    ///   see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
     ///
     /// After error 10299 TWS goes on with the series the error names, and this returns that
-    /// series' bars with nothing to show the substitution: AGGTRADES bars for crypto `TRADES`,
+    /// series' bars with nothing in the returned [`HistoricalData`] to show the substitution (the
+    /// 10299 is logged): AGGTRADES bars for crypto `TRADES`,
     /// TRADES bars for `AGGTRADES` on a stock or future (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`). Request
     /// [`WhatToShow::AggTrades`] for crypto and [`WhatToShow::Trades`] otherwise to get the
     /// series you name; [`WhatToShow::trades_for`] picks it.
     ///
-    /// Without a `one_shot_timeout`, waits without a time limit. Any error
-    /// before the end marker cancels the request at TWS.
+    /// After [`no_one_shot_timeout`](crate::client::blocking::ClientBuilder::no_one_shot_timeout),
+    /// waits without a time limit. Any error before the end marker cancels the request at TWS.
+    ///
+    /// During an internet outage (after a 1100), TWS holds the request instead of refusing it,
+    /// for as long as the outage lasts (up to 1288.7 s in the probes). It releases it at the
+    /// 1102, or, if the 1102 lists the contract's HMDS farm as not connected, once that farm
+    /// reports OK. In one probe the internet returned with no 1102 and no held request was ever
+    /// answered (up to 1609.6 s), so the call waits out its one-shot bound, or forever after
+    /// `no_one_shot_timeout`; a bound shorter than the hold ends it with [`Error::Timeout`]
+    /// (live: 2026-11-30, TWS 223;
+    /// `docs/wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held`).
     ///
     /// # Examples
     ///
@@ -365,6 +500,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// [`buffer_limit`](Self::buffer_limit) all apply. The bars come as TWS sent
     /// them: after `between`, build a [`HistoricalData`] from them and the `End`
     /// window and call [`trim_to`](HistoricalData::trim_to).
+    /// `collect_to_end_within` returns both frames, `[Bars, End]`.
     ///
     /// Dropping the subscription before `End` sends `cancelHistoricalData`. To
     /// know when TWS is done with the request, use `cancel_and_drain`. Every TWS
@@ -374,17 +510,27 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// query cancelled"), so `cancel_and_drain` returns `Rejected` with code
     /// 162: the request is over at TWS.
     ///
+    /// A request sent during an internet outage (after a 1100) is held, not
+    /// refused, until TWS's 1102 (or its HMDS farm's OK), as for
+    /// [`fetch`](Self::fetch), and may never be answered; bound the wait.
+    ///
     /// Error 10299, TWS substituting AGGTRADES for crypto `TRADES` or TRADES for `AGGTRADES` on a
     /// stock or future, does not end the request: the subscription yields it as a
     /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice), then the
     /// substituted series' bars (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`). The notice still classifies as an error
-    /// ([`Notice::is_error`](crate::Notice::is_error) is `true`), so match code 10299 before
-    /// stopping on an error notice, or the bars that follow are never read.
+    /// ([`Notice::is_error`](crate::notices::Notice::is_error) is `true`), so match code 10299 before
+    /// stopping on an error notice, or the bars that follow are never read. On a forex pair,
+    /// `AGGTRADES` draws 10299 then 162, which ends the request.
     ///
     /// # Errors
-    /// [`Error::InvalidArgument`], with nothing sent, for a range the client rejects before sending (see
-    /// [`between`](HistoricalDataBuilder::between) and [`ending`](HistoricalDataBuilder::ending)),
-    /// [`WhatToShow::AdjustedLast`] with an end date, or a `buffer_limit`
+    /// With nothing sent: [`Error::Validation`] with
+    /// [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange) for a
+    /// [`between`](HistoricalDataBuilder::between) range with `end` not after `start`, or, on a
+    /// continuous future, `start` not before now, and with
+    /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
+    /// [`Duration`] that is not positive; [`Error::InvalidArgument`] for
+    /// [`ending`](HistoricalDataBuilder::ending) on a continuous future,
+    /// [`WhatToShow::AdjustedLast`] with an end date, [`WhatToShow::Schedule`], or a `buffer_limit`
     /// outside `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT).
     ///
     /// # Examples
@@ -430,7 +576,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     ///         None if subscription.is_terminated() => break,
     ///         None => {
     ///             // Timed out: cancel, and wait a little to learn whether TWS is done.
-    ///             let outcome = subscription.cancel_and_drain(Instant::now() + Duration::from_secs(5));
+    ///             let outcome = subscription.cancel_and_drain(Duration::from_secs(5));
     ///             eprintln!("timed out: {outcome:?}");
     ///             break;
     ///         }
@@ -454,6 +600,16 @@ impl HistoricalDataBuilder<'_, crate::client::sync::Client, DurationOnly> {
     /// [`Subscription`](crate::subscriptions::Subscription) of [`HistoricalDataFrame`]:
     /// `Bars`, `End`, then `Update` for the forming bar until cancelled.
     ///
+    /// When the contract's HMDS farm breaks in an internet outage, TWS sends
+    /// error 10182 ("Failed to request live updates (disconnected)") and
+    /// never serves the request again, not even after the 1102. The
+    /// subscription ends with it as [`Error::Notice`]. Once the 1102 has come
+    /// and the farm reports OK, open a new request: its `Bars` hold the
+    /// outage's bars. [`Client::resubscribing`](crate::client::blocking::Client::resubscribing) does
+    /// that for you. Dropping the old subscription still writes a cancel; TWS
+    /// answered one with 366 on 2026-11-26 and none was sent in the 2026-11-30 runs
+    /// (`docs/wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut`).
+    ///
     /// Only after [`duration`](HistoricalDataBuilder::duration) alone: IBKR requires
     /// `end_date = None` for streaming, so a builder with
     /// [`ending`](HistoricalDataBuilder::ending) or [`between`](HistoricalDataBuilder::between)
@@ -474,14 +630,17 @@ impl HistoricalDataBuilder<'_, crate::client::sync::Client, DurationOnly> {
     /// ```
     ///
     /// # Errors
-    /// [`Error::InvalidArgument`], with nothing sent, for a `buffer_limit` outside
+    /// With nothing sent: [`Error::Validation`] with
+    /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
+    /// [`Duration`] that is not positive; [`Error::InvalidArgument`] for
+    /// [`WhatToShow::Schedule`] or a `buffer_limit` outside
     /// `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT).
     ///
     /// For crypto, stream `TRADES`. TWS answers it with error 10299 and streams the AGGTRADES
     /// series anyway; the subscription yields the 10299 as a
     /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice), then the bars
     /// and updates. The notice still classifies as an error
-    /// ([`Notice::is_error`](crate::Notice::is_error) is `true`), so match code 10299 before
+    /// ([`Notice::is_error`](crate::notices::Notice::is_error) is `true`), so match code 10299 before
     /// stopping on an error notice, or the bars that follow are never read. `AGGTRADES` with live
     /// updates draws 321 ("Source price not supported with live updates"), which ends the
     /// subscription: on crypto with no 10299 first, and on a stock, future or forex pair after a
@@ -525,26 +684,48 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     ///
     /// Succeeds only after TWS sends its end marker; an empty result with the marker is valid.
     ///
+    /// A large download can take minutes, and one request TWS did not serve went unanswered, with
+    /// no error, for an hour, so the call ends with [`Error::Timeout`] at the bound (live:
+    /// 2026-11-29, one paper probe;
+    /// `docs/wire-facts/market-data.md#large-historical-bar-requests-stock-in-seconds-a-continuous-future-year-unanswered-in-an-hour`).
+    /// Raise the bound with [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout) or
+    /// remove it with [`no_one_shot_timeout`](crate::ClientBuilder::no_one_shot_timeout).
+    ///
     /// # Errors
-    /// - [`Error::InvalidArgument`] for a range the client rejects before sending (see [`between`](HistoricalDataBuilder::between)
-    ///   and [`ending`](HistoricalDataBuilder::ending)), or if
+    /// - [`Error::Validation`] with [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange)
+    ///   for a [`between`](HistoricalDataBuilder::between) range with `end` not after `start`, or,
+    ///   on a continuous future, `start` not before now; with
+    ///   [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
+    ///   [`Duration`] that is not positive. Nothing is sent.
+    /// - [`Error::InvalidArgument`] for [`ending`](HistoricalDataBuilder::ending) on a continuous
+    ///   future, [`WhatToShow::Schedule`] (use `historical_schedule`), or if
     ///   [`buffer_limit`](Self::buffer_limit) is set; nothing is sent.
     /// - [`Error::Notice`] when TWS rejects the request (e.g. 162, no data).
     /// - [`Error::UnexpectedEndOfStream`] if the response closes before the end
     ///   marker, so a partial download is never returned as complete.
     /// - [`Error::UnexpectedResponse`] if the bars and the end marker arrive out of order.
-    /// - [`Error::Timeout`] if the end marker hasn't arrived within the client's
-    ///   [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
+    /// - [`Error::Timeout`] if the end marker hasn't arrived within the client's one-shot bound;
+    ///   see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
     ///
     /// After error 10299 TWS goes on with the series the error names, and this returns that
-    /// series' bars with nothing to show the substitution: AGGTRADES bars for crypto `TRADES`,
+    /// series' bars with nothing in the returned [`HistoricalData`] to show the substitution (the
+    /// 10299 is logged): AGGTRADES bars for crypto `TRADES`,
     /// TRADES bars for `AGGTRADES` on a stock or future (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`). Request
     /// [`WhatToShow::AggTrades`] for crypto and [`WhatToShow::Trades`] otherwise to get the
     /// series you name; [`WhatToShow::trades_for`] picks it.
     ///
-    /// Without a `one_shot_timeout`, waits without a time limit; to bound one
-    /// call, wrap the future in `tokio::time::timeout`. Dropping it, or any
-    /// error, before the end marker cancels the request at TWS.
+    /// After [`no_one_shot_timeout`](crate::ClientBuilder::no_one_shot_timeout), waits without
+    /// a time limit; to bound one call, wrap the future in `tokio::time::timeout`. Dropping it,
+    /// or any error, before the end marker cancels the request at TWS.
+    ///
+    /// During an internet outage (after a 1100), TWS holds the request instead of refusing it,
+    /// for as long as the outage lasts (up to 1288.7 s in the probes). It releases it at the
+    /// 1102, or, if the 1102 lists the contract's HMDS farm as not connected, once that farm
+    /// reports OK. In one probe the internet returned with no 1102 and no held request was ever
+    /// answered (up to 1609.6 s), so the call waits out its one-shot bound, or forever after
+    /// `no_one_shot_timeout`; a bound shorter than the hold ends it with [`Error::Timeout`]
+    /// (live: 2026-11-30, TWS 223;
+    /// `docs/wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held`).
     ///
     /// # Examples
     ///
@@ -606,6 +787,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// [`buffer_limit`](Self::buffer_limit) all apply. The bars come as TWS sent
     /// them: after `between`, build a [`HistoricalData`] from them and the `End`
     /// window and call [`trim_to`](HistoricalData::trim_to).
+    /// `collect_to_end_within` returns both frames, `[Bars, End]`.
     ///
     /// Dropping the subscription before `End` sends `cancelHistoricalData`. To
     /// know when TWS is done with the request, use `cancel_and_drain`. Every TWS
@@ -615,17 +797,27 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// query cancelled"), so `cancel_and_drain` returns `Rejected` with code
     /// 162: the request is over at TWS.
     ///
+    /// A request sent during an internet outage (after a 1100) is held, not
+    /// refused, until TWS's 1102 (or its HMDS farm's OK), as for
+    /// [`fetch`](Self::fetch), and may never be answered; bound the wait.
+    ///
     /// Error 10299, TWS substituting AGGTRADES for crypto `TRADES` or TRADES for `AGGTRADES` on a
     /// stock or future, does not end the request: the subscription yields it as a
     /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice), then the
     /// substituted series' bars (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`). The notice still classifies as an error
-    /// ([`Notice::is_error`](crate::Notice::is_error) is `true`), so match code 10299 before
-    /// stopping on an error notice, or the bars that follow are never read.
+    /// ([`Notice::is_error`](crate::notices::Notice::is_error) is `true`), so match code 10299 before
+    /// stopping on an error notice, or the bars that follow are never read. On a forex pair,
+    /// `AGGTRADES` draws 10299 then 162, which ends the request.
     ///
     /// # Errors
-    /// [`Error::InvalidArgument`], with nothing sent, for a range the client rejects before sending (see
-    /// [`between`](HistoricalDataBuilder::between) and [`ending`](HistoricalDataBuilder::ending)),
-    /// [`WhatToShow::AdjustedLast`] with an end date, or a `buffer_limit`
+    /// With nothing sent: [`Error::Validation`] with
+    /// [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange) for a
+    /// [`between`](HistoricalDataBuilder::between) range with `end` not after `start`, or, on a
+    /// continuous future, `start` not before now, and with
+    /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
+    /// [`Duration`] that is not positive; [`Error::InvalidArgument`] for
+    /// [`ending`](HistoricalDataBuilder::ending) on a continuous future,
+    /// [`WhatToShow::AdjustedLast`] with an end date, [`WhatToShow::Schedule`], or a `buffer_limit`
     /// outside `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT).
     ///
     /// # Examples
@@ -670,7 +862,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     ///             Ok(None) => break,
     ///             Err(_elapsed) => {
     ///                 // Timed out: cancel, and wait a little to learn whether TWS is done.
-    ///                 let outcome = subscription.cancel_and_drain(Instant::now() + Duration::from_secs(5)).await;
+    ///                 let outcome = subscription.cancel_and_drain(Duration::from_secs(5)).await;
     ///                 eprintln!("timed out: {outcome:?}");
     ///                 break;
     ///             }
@@ -696,6 +888,16 @@ impl HistoricalDataBuilder<'_, crate::client::r#async::Client, DurationOnly> {
     /// [`Subscription`](crate::subscriptions::Subscription) of [`HistoricalDataFrame`]:
     /// `Bars`, `End`, then `Update` for the forming bar until cancelled.
     ///
+    /// When the contract's HMDS farm breaks in an internet outage, TWS sends
+    /// error 10182 ("Failed to request live updates (disconnected)") and
+    /// never serves the request again, not even after the 1102. The
+    /// subscription ends with it as [`Error::Notice`]. Once the 1102 has come
+    /// and the farm reports OK, open a new request: its `Bars` hold the
+    /// outage's bars. [`Client::resubscribing`](crate::Client::resubscribing) does
+    /// that for you. Dropping the old subscription still writes a cancel; TWS
+    /// answered one with 366 on 2026-11-26 and none was sent in the 2026-11-30 runs
+    /// (`docs/wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut`).
+    ///
     /// Only after [`duration`](HistoricalDataBuilder::duration) alone: IBKR requires
     /// `end_date = None` for streaming, so a builder with
     /// [`ending`](HistoricalDataBuilder::ending) or [`between`](HistoricalDataBuilder::between)
@@ -716,14 +918,17 @@ impl HistoricalDataBuilder<'_, crate::client::r#async::Client, DurationOnly> {
     /// ```
     ///
     /// # Errors
-    /// [`Error::InvalidArgument`], with nothing sent, for a `buffer_limit` outside
+    /// With nothing sent: [`Error::Validation`] with
+    /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
+    /// [`Duration`] that is not positive; [`Error::InvalidArgument`] for
+    /// [`WhatToShow::Schedule`] or a `buffer_limit` outside
     /// `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT).
     ///
     /// For crypto, stream `TRADES`. TWS answers it with error 10299 and streams the AGGTRADES
     /// series anyway; the subscription yields the 10299 as a
     /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice), then the bars
     /// and updates. The notice still classifies as an error
-    /// ([`Notice::is_error`](crate::Notice::is_error) is `true`), so match code 10299 before
+    /// ([`Notice::is_error`](crate::notices::Notice::is_error) is `true`), so match code 10299 before
     /// stopping on an error notice, or the bars that follow are never read. `AGGTRADES` with live
     /// updates draws 321 ("Source price not supported with live updates"), which ends the
     /// subscription: on crypto with no 10299 first, and on a stock, future or forex pair after a
