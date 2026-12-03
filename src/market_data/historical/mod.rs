@@ -31,10 +31,12 @@ use crate::{Error, ToField};
 pub(crate) mod common;
 
 mod builder;
+mod pacer;
 pub use builder::{
     date_spec, tick_anchor, HistoricalDataBuilder, HistoricalScheduleBuilder, HistoricalTicksBetweenBuilder, HistoricalTicksBuilder, PagingStop,
     TicksBetween, TicksBetweenError,
 };
+pub use pacer::HistoricalPacer;
 
 pub use super::{QuoteSide, TickAttributeBidAsk, TickAttributeLast, TickBidAsk, TickLast, TickMidpoint};
 
@@ -735,6 +737,15 @@ impl BarRequest<'_> {
             self.what_to_show,
             self.trading_hours.use_rth(),
             keep_up_to_date,
+        )
+    }
+
+    /// Whether a [`HistoricalPacer`] counts this request: IB paces bars of 30 seconds or
+    /// smaller.
+    pub(crate) fn is_paced(&self) -> bool {
+        matches!(
+            self.bar_size,
+            BarSize::Sec | BarSize::Sec5 | BarSize::Sec10 | BarSize::Sec15 | BarSize::Sec30
         )
     }
 }

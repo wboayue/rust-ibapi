@@ -244,6 +244,8 @@ impl Client {
 
 pub(crate) fn historical_data(client: &Client, request: BarRequest, request_id: RequestId) -> Result<HistoricalData, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
+    // Before the deadline, so a wait for the pacer is not timed; a resend does not wait again.
+    pace(client, &request);
     // One deadline for both reads and every resend.
     let deadline = request_helpers::blocking::one_shot_deadline(client, OneShotKind::Download);
     let mut first_id = Some(request_id);
@@ -300,6 +302,14 @@ pub(crate) fn historical_data_between(
     pages.finish()
 }
 
+/// Waits for the client's [`HistoricalPacer`](super::HistoricalPacer), if it has one and counts
+/// `request`.
+fn pace(client: &Client, request: &BarRequest<'_>) {
+    if let Some(pacer) = client.historical_pacer().filter(|_| request.is_paced()) {
+        pacer.acquire_blocking();
+    }
+}
+
 /// `request.end_date` is `None`: IBKR requires it with `keep_up_to_date`.
 /// The context flag keeps the mid-stream `End` from skipping drop's cancel.
 pub(crate) fn historical_data_updates(
@@ -309,6 +319,7 @@ pub(crate) fn historical_data_updates(
     buffer_limit: Option<usize>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
+    pace(client, &request);
     let message = request.encode(request_id.raw(), true)?;
     let context = client.decoder_context().with_keep_up_to_date(true);
     client
@@ -325,6 +336,7 @@ pub(crate) fn historical_data_subscription(
     buffer_limit: Option<usize>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
+    pace(client, &request);
     let message = request.encode(request_id.raw(), false)?;
     client.request_with_id(request_id).send_capped(message, buffer_limit)
 }

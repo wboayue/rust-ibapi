@@ -1,0 +1,198 @@
+//! Opt-in pacing of small-bar historical requests (#1542).
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::transport::common::lock;
+
+/// Caps how many historical bar requests of 30-second bars or smaller a client sends in a
+/// window of time.
+///
+/// IB's pacing rules allow 60 such requests in any ten minutes, counted across every
+/// connection to the account, and refuse more with a pacing violation (error 162). The library
+/// paces nothing unless a pacer is installed with `ClientBuilder::historical_pacer`. With one
+/// installed, a request over the budget waits for a slot and is never rejected: the sync client
+/// blocks the sending thread, the async client awaits without blocking the runtime. The wait
+/// comes before the request's one-shot timeout starts.
+///
+/// # What is counted
+///
+/// Every historical bar request with a bar size of 30 seconds or smaller: `fetch`,
+/// `subscribe`, `keep_up_to_date` streams, and each request of a split
+/// `between(..).fetch()`. Larger bars, historical ticks, histograms, schedules and head
+/// timestamps are not counted. A request resent after a connection reset does not wait again.
+///
+/// IB's other pacing rules are not enforced: no six requests for one contract and
+/// `whatToShow` within two seconds (`between(..).fetch()` spaces its own requests 0.5 s
+/// apart), and no request identical to one sent within 15 seconds.
+///
+/// # The limit
+///
+/// [`new(requests, window)`](Self::new) sends at most `requests` counted requests in any
+/// `window`: up to `requests` go out at once, and each one after waits until the oldest in the
+/// window is `window` old. [`Default`] is `new(60, 10 minutes)`, IB's documented limit.
+///
+/// # Sharing
+///
+/// IB counts the requests of every client on the account together. Clones of a pacer share
+/// one budget, so pass clones to every client connected to the account. Sync and async clients
+/// can share one. Requests from other applications are not seen; leave room for them with a
+/// smaller `requests`.
+///
+/// An async request that is cancelled while waiting (dropped by a timeout, say) still uses its
+/// slot.
+///
+/// # Examples
+///
+/// ```no_run
+/// # #[cfg(feature = "async")]
+/// # async fn run() -> Result<(), ibapi::Error> {
+/// use ibapi::market_data::historical::HistoricalPacer;
+/// use ibapi::Client;
+///
+/// // Two clients on one account, 60 small-bar requests per ten minutes between them.
+/// let pacer = HistoricalPacer::default();
+/// let research = Client::builder()
+///     .address("127.0.0.1:4002")
+///     .client_id(100)
+///     .historical_pacer(pacer.clone())
+///     .connect()
+///     .await?;
+/// let backfill = Client::builder()
+///     .address("127.0.0.1:4002")
+///     .client_id(101)
+///     .historical_pacer(pacer)
+///     .connect()
+///     .await?;
+/// # drop((research, backfill));
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone, Debug)]
+pub struct HistoricalPacer {
+    inner: Arc<Mutex<SlidingLog>>,
+}
+
+impl HistoricalPacer {
+    /// At most `requests` counted requests in any `window`. A `requests` of `0` is rejected
+    /// when the client connects.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// use ibapi::market_data::historical::HistoricalPacer;
+    ///
+    /// // Leave a third of IB's budget to another application on the account.
+    /// let pacer = HistoricalPacer::new(40, Duration::from_secs(600));
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(pacer: HistoricalPacer) -> Result<(), ibapi::Error> {
+    /// let client = ibapi::Client::builder()
+    ///     .address("127.0.0.1:4002")
+    ///     .client_id(100)
+    ///     .historical_pacer(pacer)
+    ///     .connect()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn new(requests: u32, window: Duration) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(SlidingLog {
+                requests,
+                window,
+                sends: Vec::new(),
+            })),
+        }
+    }
+
+    /// The `requests` this pacer was built with.
+    pub(crate) fn requests(&self) -> u32 {
+        self.state().requests
+    }
+
+    /// Reserve a slot at `now`; returns how long to wait before sending.
+    pub(crate) fn reserve(&self, now: Instant) -> Duration {
+        self.state().reserve(now)
+    }
+
+    /// Block the calling thread until a slot is free.
+    #[cfg(feature = "sync")]
+    pub(crate) fn acquire_blocking(&self) {
+        let wait = self.reserve(Instant::now());
+        if !wait.is_zero() {
+            std::thread::sleep(wait);
+        }
+    }
+
+    /// Wait, without blocking the runtime, until a slot is free.
+    #[cfg(feature = "async")]
+    pub(crate) async fn acquire(&self) {
+        let wait = self.reserve(Instant::now());
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
+    }
+
+    /// How many slots are reserved in the window ending at `now`, including later ones.
+    #[cfg(test)]
+    pub(crate) fn reserved(&self, now: Instant) -> usize {
+        let mut state = self.state();
+        state.expire(now);
+        state.sends.len()
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, SlidingLog> {
+        lock(&self.inner)
+    }
+}
+
+impl Default for HistoricalPacer {
+    /// `new(60, 10 minutes)`, the limit IB documents.
+    fn default() -> Self {
+        Self::new(60, Duration::from_secs(600))
+    }
+}
+
+/// The send times of the requests in the current window, some possibly still ahead of now.
+#[derive(Debug)]
+struct SlidingLog {
+    requests: u32,
+    window: Duration,
+    /// Unordered: a slot free now can be reserved after one reserved for later.
+    sends: Vec<Instant>,
+}
+
+impl SlidingLog {
+    fn reserve(&mut self, now: Instant) -> Duration {
+        self.expire(now);
+        let send_at = if self.sends.len() < self.requests as usize {
+            now
+        } else {
+            // Take the earliest slot's place one window after it; it is later than now, since
+            // `expire` dropped every slot a window old.
+            let (earliest, at) = self
+                .sends
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, at)| **at)
+                .map(|(index, at)| (index, *at))
+                .expect("a full log holds at least one send");
+            self.sends.swap_remove(earliest);
+            at + self.window
+        };
+        self.sends.push(send_at);
+        send_at - now
+    }
+
+    /// Drop the sends a whole window before `now`: they no longer count.
+    fn expire(&mut self, now: Instant) {
+        let window = self.window;
+        self.sends.retain(|at| *at + window > now);
+    }
+}
+
+#[cfg(test)]
+#[path = "pacer_tests.rs"]
+mod tests;

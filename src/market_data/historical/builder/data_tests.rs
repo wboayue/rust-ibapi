@@ -182,6 +182,24 @@ fn assert_notice_error(error: Error, request_id: i32, code: i32, message: &str) 
     );
 }
 
+/// How a pacer test sends its bar request.
+#[derive(Clone, Copy, Debug)]
+enum PacedSend {
+    Fetch,
+    Subscribe,
+    SubscribeWithUpdates,
+}
+
+/// Each bar request and the slots it takes from a `HistoricalPacer`: one for bars of 30 seconds
+/// or smaller, none for larger.
+const PACED_SENDS: [(&str, BarSize, PacedSend, usize); 5] = [
+    ("30-second fetch", BarSize::Sec30, PacedSend::Fetch, 1),
+    ("1-minute fetch", BarSize::Min, PacedSend::Fetch, 0),
+    ("5-second subscribe", BarSize::Sec5, PacedSend::Subscribe, 1),
+    ("1-second subscribe with updates", BarSize::Sec, PacedSend::SubscribeWithUpdates, 1),
+    ("1-hour subscribe with updates", BarSize::Hour, PacedSend::SubscribeWithUpdates, 0),
+];
+
 #[cfg(feature = "sync")]
 mod sync_tests {
     use std::sync::Arc;
@@ -196,6 +214,7 @@ mod sync_tests {
         assert_request, count_proto_msgs, create_blocking_test_client_with_version, proto_error_response, request_message_count, TEST_REQ_ID_FIRST,
     };
     use crate::contracts::Contract;
+    use crate::market_data::historical::HistoricalPacer;
     use crate::market_data::historical::{BarSize, Duration, HistoricalDataFrame, ToDuration, WhatToShow};
     use crate::market_data::TradingHours;
     use crate::messages::OutgoingMessages;
@@ -852,6 +871,59 @@ mod sync_tests {
         drop(subscription);
         assert_eq!(cancels(&bus), 1, "10299 is not a rejection; drop still cancels");
     }
+    #[test]
+    fn historical_pacer_counts_bar_requests_of_30_seconds_or_less() {
+        for (name, bar_size, send, slots) in super::PACED_SENDS {
+            let pacer = HistoricalPacer::default();
+            let (client, _bus) = client_with_data_pair();
+            let client = client.with_historical_pacer(pacer.clone());
+            let contract = Contract::stock("AAPL").build();
+            let request = client.historical_data(&contract, bar_size).duration(1800.seconds());
+
+            match send {
+                super::PacedSend::Fetch => drop(request.fetch().expect(name)),
+                super::PacedSend::Subscribe => drop(request.subscribe().expect(name)),
+                super::PacedSend::SubscribeWithUpdates => drop(request.subscribe_with_updates().expect(name)),
+            }
+
+            assert_eq!(pacer.reserved(std::time::Instant::now()), slots, "{name}");
+        }
+    }
+
+    #[test]
+    fn historical_pacer_holds_a_request_over_the_budget() {
+        let window = StdDuration::from_millis(200);
+        let pacer = HistoricalPacer::new(1, window);
+        pacer.reserve(std::time::Instant::now());
+        let (client, _bus) = client_with_data_pair();
+        let client = client.with_historical_pacer(pacer);
+        let contract = Contract::stock("AAPL").build();
+        let started = std::time::Instant::now();
+
+        client
+            .historical_data(&contract, BarSize::Sec)
+            .duration(1800.seconds())
+            .fetch()
+            .expect("fetch should succeed");
+
+        assert!(started.elapsed() >= window - StdDuration::from_millis(20), "took {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn historical_pacer_counts_each_split_request() {
+        let pacer = HistoricalPacer::default();
+        let bus = super::split_bus(super::split_replies());
+        let client = Client::stubbed(bus, server_versions::PROTOBUF_HISTORICAL_DATA).with_historical_pacer(pacer.clone());
+        let contract = Contract::stock("AAPL").build();
+
+        client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_END)
+            .fetch()
+            .expect("fetch should succeed");
+
+        assert_eq!(pacer.reserved(std::time::Instant::now()), 3);
+    }
 }
 
 #[cfg(feature = "async")]
@@ -869,6 +941,7 @@ mod async_tests {
         assert_request, count_proto_msgs, create_test_client_with_version, proto_error_response, request_message_count, TEST_REQ_ID_FIRST,
     };
     use crate::contracts::Contract;
+    use crate::market_data::historical::HistoricalPacer;
     use crate::market_data::historical::{BarSize, Duration, HistoricalDataFrame, ToDuration, WhatToShow};
     use crate::messages::OutgoingMessages;
     use crate::server_versions;
@@ -1530,5 +1603,61 @@ mod async_tests {
 
         subscription.cancel().await;
         assert_eq!(cancels(&bus), 1, "10299 is not a rejection; cancel still writes one");
+    }
+    #[tokio::test]
+    async fn historical_pacer_counts_bar_requests_of_30_seconds_or_less() {
+        for (name, bar_size, send, slots) in super::PACED_SENDS {
+            let pacer = HistoricalPacer::default();
+            let (client, _bus) = client_with_data_pair();
+            let client = client.with_historical_pacer(pacer.clone());
+            let contract = Contract::stock("AAPL").build();
+            let request = client.historical_data(&contract, bar_size).duration(1800.seconds());
+
+            match send {
+                super::PacedSend::Fetch => drop(request.fetch().await.expect(name)),
+                super::PacedSend::Subscribe => drop(request.subscribe().await.expect(name)),
+                super::PacedSend::SubscribeWithUpdates => drop(request.subscribe_with_updates().await.expect(name)),
+            }
+
+            assert_eq!(pacer.reserved(std::time::Instant::now()), slots, "{name}");
+        }
+    }
+
+    /// The wait comes before the one-shot deadline: a 10-minute wait outlasts a 30 s bound.
+    #[tokio::test(start_paused = true)]
+    async fn historical_pacer_holds_a_request_over_the_budget_untimed() {
+        let window = StdDuration::from_secs(600);
+        let pacer = HistoricalPacer::new(1, window);
+        pacer.reserve(std::time::Instant::now());
+        let (client, _bus) = client_with_data_pair();
+        let client = client.with_historical_pacer(pacer).with_one_shot_timeout(StdDuration::from_secs(30));
+        let contract = Contract::stock("AAPL").build();
+        let started = tokio::time::Instant::now();
+
+        client
+            .historical_data(&contract, BarSize::Sec)
+            .duration(1800.seconds())
+            .fetch()
+            .await
+            .expect("fetch should succeed");
+
+        assert!(started.elapsed() >= window - StdDuration::from_secs(1), "took {:?}", started.elapsed());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn historical_pacer_counts_each_split_request() {
+        let pacer = HistoricalPacer::default();
+        let bus = super::split_bus(super::split_replies());
+        let client = Client::stubbed(bus, server_versions::PROTOBUF_HISTORICAL_DATA).with_historical_pacer(pacer.clone());
+        let contract = Contract::stock("AAPL").build();
+
+        client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_END)
+            .fetch()
+            .await
+            .expect("fetch should succeed");
+
+        assert_eq!(pacer.reserved(std::time::Instant::now()), 3);
     }
 }

@@ -450,7 +450,8 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// as they do a request identical to one sent in the last 15 seconds (live: 2026-12-03). A
     /// failure after the first request returns [`Error::BarsBetween`] with the bars already
     /// fetched: to finish the range, fetch `between(start, partial.fetched.start)` once the
-    /// pacing window allows.
+    /// pacing window allows. A client built with a [`HistoricalPacer`](crate::market_data::historical::HistoricalPacer)
+    /// holds each request until the pacer has a slot for it.
     ///
     /// # Errors
     /// - [`Error::Validation`] with [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange)
@@ -757,7 +758,8 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// as they do a request identical to one sent in the last 15 seconds (live: 2026-12-03). A
     /// failure after the first request returns [`Error::BarsBetween`] with the bars already
     /// fetched: to finish the range, fetch `between(start, partial.fetched.start)` once the
-    /// pacing window allows.
+    /// pacing window allows. A client built with a [`HistoricalPacer`](crate::market_data::historical::HistoricalPacer)
+    /// holds each request until the pacer has a slot for it.
     ///
     /// # Errors
     /// - [`Error::Validation`] with [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange)
