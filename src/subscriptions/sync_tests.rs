@@ -127,7 +127,7 @@ fn routed_item_notice_surfaces_as_subscription_item() {
             code: 2104,
             message: "Market data farm OK".into(),
             error_time: None,
-            advanced_order_reject_json: String::new(),
+            advanced_order_reject_json: None,
         }))
         .unwrap();
     sender.send(RoutedItem::Response(ResponseMessage::from("1\0data\0"))).unwrap();
@@ -297,7 +297,7 @@ fn collect_for_filters_notices() {
         code: 2104,
         message: "Market data farm OK".into(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     });
     let (sub, _keep) = collect_subscription(vec![data(10), notice, data(20)], false);
 
@@ -578,7 +578,7 @@ fn collect_to_end_returns_items_and_skips_notices() {
         code: 2104,
         message: "Market data farm OK".into(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     });
     let (sub, _keep) = collect_subscription(vec![data(10), notice, data(20), end_frame()], true);
 

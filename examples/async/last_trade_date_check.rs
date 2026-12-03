@@ -10,7 +10,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // SPY option — should have a last_trade_date
     let contract = Contract::call("SPY").strike(600.0).expires_on(2026, 3, 20).build()?;
 
-    let details = client.contract_details(&contract).await?;
+    let details = client.contract_details(&contract).fetch().await?;
 
     for (i, d) in details.iter().enumerate() {
         println!("--- Contract {} ---", i + 1);
@@ -32,7 +32,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ES future — should also have a last_trade_date
     let contract = Contract::futures("ES").expires_in(ContractMonth::new(2026, 6)?).build();
 
-    let details = client.contract_details(&contract).await?;
+    let details = client.contract_details(&contract).fetch().await?;
 
     for (i, d) in details.iter().enumerate() {
         println!("\n--- Future {} ---", i + 1);

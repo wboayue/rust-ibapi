@@ -12,19 +12,24 @@ use crate::subscriptions::Subscription;
 use crate::{Client, Error};
 
 impl Client {
-    /// Requests contract information.
+    /// Requests contract information: one [ContractDetails] per contract matching `contract`.
     ///
-    /// Provides all the contracts matching the contract provided. It can also be used to retrieve complete options and futures chains.
+    /// It can also be used to retrieve complete options and futures chains.
     ///
-    /// Collects every row before returning. To read rows as they arrive, stop reading early, or know the
-    /// request id up front, use [Client::contract_details_stream].
+    /// Returns a [ContractDetailsBuilder]. Its terminals:
+    /// - [`fetch`](ContractDetailsBuilder::fetch) collects every row, waiting for TWS's end marker
+    ///   with no time bound.
+    /// - [`subscribe`](ContractDetailsBuilder::subscribe) returns a subscription to read rows as
+    ///   they arrive or stop reading early. Dropping it before the end sends TWS's native cancel
+    ///   (server 215+); rows TWS sends after that are discarded.
+    ///   [`collect_to_end_within`](crate::subscriptions::Subscription::collect_to_end_within)
+    ///   collects the whole result within a time bound.
     ///
-    /// Waits for TWS's end marker with no time bound. For a bound, use
-    /// [`contract_details_stream`](Self::contract_details_stream) and
-    /// [`collect_to_end_within`](crate::subscriptions::Subscription::collect_to_end_within).
+    /// The request id is allocated when the builder is made, so
+    /// [`request_id`](ContractDetailsBuilder::request_id) is known before anything is sent.
     ///
     /// # Arguments
-    /// * `contract` - The [Contract] used as sample to query the available contracts.
+    /// * `contract` - The [Contract] used as sample to query the available contracts. Typically, it will contain the [Contract]'s symbol, currency, security_type, and exchange.
     ///
     /// # Examples
     ///
@@ -36,33 +41,15 @@ impl Client {
     /// async fn main() {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///
-    ///     let contract = Contract::stock("AAPL").build();
-    ///     let details = client.contract_details(&contract).await.expect("request failed");
-    ///
-    ///     for detail in details {
-    ///         println!("Contract: {} - Exchange: {}", detail.contract.symbol, detail.contract.exchange);
+    ///     let contract = Contract::stock("TSLA").build();
+    ///     let results = client.contract_details(&contract).fetch().await.expect("request failed");
+    ///     for contract_detail in results {
+    ///         println!("contract: {contract_detail:?}");
     ///     }
     /// }
     /// ```
-    pub async fn contract_details(&self, contract: &Contract) -> Result<Vec<ContractDetails>, Error> {
-        self.contract_details_stream(contract).subscribe().await?.collect_to_end().await
-    }
-
-    /// Build a contract-details request whose subscription yields one
-    /// [ContractDetails] per matching contract.
     ///
-    /// Use this over [Client::contract_details] to read rows as they arrive,
-    /// stop reading early, or know the request id before anything is sent.
-    /// Dropping the subscription before the end sends TWS's native cancel
-    /// (server 215+); rows TWS sends after that are discarded.
-    /// [`collect_to_end_within`](crate::subscriptions::Subscription::collect_to_end_within)
-    /// collects the whole result within a time bound.
-    /// Terminal: [`ContractDetailsBuilder::subscribe`].
-    ///
-    /// # Arguments
-    /// * `contract` - The [Contract] used as sample to query the available contracts.
-    ///
-    /// # Examples
+    /// Reading rows as they arrive:
     ///
     /// ```no_run
     /// use ibapi::prelude::*;
@@ -72,7 +59,7 @@ impl Client {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///
     ///     let contract = Contract::stock("AAPL").build();
-    ///     let request = client.contract_details_stream(&contract);
+    ///     let request = client.contract_details(&contract);
     ///     let request_id = request.request_id(); // known before anything is sent
     ///
     ///     let subscription = request.subscribe().await.expect("request failed");
@@ -88,7 +75,7 @@ impl Client {
     ///     }
     /// }
     /// ```
-    pub fn contract_details_stream<'a>(&'a self, contract: &'a Contract) -> ContractDetailsBuilder<'a, Self> {
+    pub fn contract_details<'a>(&'a self, contract: &'a Contract) -> ContractDetailsBuilder<'a, Self> {
         ContractDetailsBuilder::new(self, contract, self.mint_request_id())
     }
 
@@ -332,7 +319,7 @@ impl Client {
 
 /// Send a contract-details request with a pre-allocated id. Reached through
 /// [`ContractDetailsBuilder::subscribe`].
-pub(in crate::contracts) async fn contract_details_stream(
+pub(in crate::contracts) async fn contract_details(
     client: &Client,
     contract: &Contract,
     request_id: RequestId,

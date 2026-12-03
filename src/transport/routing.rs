@@ -33,7 +33,8 @@ pub(crate) struct DecodedError {
     pub error_message: String,
     /// Milliseconds since Unix epoch; `None` for old-format text messages without an error_time field.
     pub error_time: Option<i64>,
-    pub advanced_order_reject_json: String,
+    /// `None` when the frame omits it or sends it empty.
+    pub advanced_order_reject_json: Option<String>,
 }
 
 impl Default for DecodedError {
@@ -43,14 +44,15 @@ impl Default for DecodedError {
             error_code: 0,
             error_message: String::new(),
             error_time: None,
-            advanced_order_reject_json: String::new(),
+            advanced_order_reject_json: None,
         }
     }
 }
 
 /// Decode the protobuf Error envelope. Defaults match the text-path accessors:
 /// missing id → `UNSPECIFIED_REQUEST_ID`, missing error_code → 0,
-/// missing strings → empty, missing error_time → `None`.
+/// missing `error_msg` → empty, missing or empty `advanced_order_reject_json` →
+/// `None`, missing error_time → `None`.
 pub(crate) fn decode_error_envelope(raw_bytes: &[u8]) -> Option<DecodedError> {
     let envelope: crate::proto::ErrorMessage = prost::Message::decode(raw_bytes).ok()?;
     Some(DecodedError {
@@ -58,7 +60,7 @@ pub(crate) fn decode_error_envelope(raw_bytes: &[u8]) -> Option<DecodedError> {
         error_code: envelope.error_code.unwrap_or(0),
         error_message: envelope.error_msg.unwrap_or_default(),
         error_time: envelope.error_time,
-        advanced_order_reject_json: envelope.advanced_order_reject_json.unwrap_or_default(),
+        advanced_order_reject_json: envelope.advanced_order_reject_json.filter(|json| !json.is_empty()),
     })
 }
 

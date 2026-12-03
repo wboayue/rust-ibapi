@@ -1,8 +1,9 @@
 //! Shared state of one `wait_for_fill` (#951), for the sync and async clients.
 
 use crate::messages::ORDER_CREATION_PENDING_CODE;
+use crate::notices::Notice;
 use crate::orders::{OrderLookup, OrderOutcome, OrderStatus, OrderStatusKind};
-use crate::{Error, Notice};
+use crate::Error;
 
 /// The last status seen, and whether a status ends the wait.
 #[derive(Debug, Default)]

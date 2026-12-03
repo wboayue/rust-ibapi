@@ -178,6 +178,7 @@ This structure ensures:
 - **`contracts`**: Contract definitions and search
 - **`market_data`**: Real-time and historical market data
 - **`orders`**: Order placement and management
+- **`notices`**: TWS notices (`Notice`, `NoticeCategory`, code constants) and the unrouted `NoticeStream`
 - **`news`**: News bulletins and articles
 - **`wsh`**: Wall Street Horizon event data
 - **`transport`**: Connection and message handling (internal)

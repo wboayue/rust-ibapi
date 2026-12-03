@@ -23,7 +23,7 @@ const NVDA_CONTRACT_ID: i32 = 4815747;
 pub(crate) const TERMINAL_SCANNER_ERRORS: &[(i32, &str)] = &[(309, "Maximum number of scanner subscriptions reached")];
 
 /// Subscriptions `scanner_subscription` rejects before sending, each with the field its
-/// `ValidationError::InvalidField` names: a blank required field, or a row count below 1.
+/// `ValidationError::InvalidField` names: a blank required field, or a row count of 0.
 pub(crate) fn invalid_subscriptions() -> Vec<(ScannerSubscription, &'static str)> {
     let with_rows = |number_of_rows| ScannerSubscription {
         number_of_rows: Some(number_of_rows),
@@ -35,7 +35,6 @@ pub(crate) fn invalid_subscriptions() -> Vec<(ScannerSubscription, &'static str)
         (ScannerSubscription::new("STK", ""), "ScannerSubscription::scan_code"),
         (ScannerSubscription::new("STK", " "), "ScannerSubscription::scan_code"),
         (with_rows(0), "ScannerSubscription::number_of_rows"),
-        (with_rows(-1), "ScannerSubscription::number_of_rows"),
     ]
 }
 

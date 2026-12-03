@@ -323,19 +323,18 @@ fn invalid_ext_operator_is_rejected_before_sending() {
 }
 
 // `OcaType::None` is left off the wire, and TWS takes a named group sent with no type as
-// `ReduceWithoutBlock` (#1361), so every place-order path rejects the pair before sending.
+// `ReduceWithoutBlock` (#1361), so every place-order path, and the order builder (#1454),
+// rejects the pair before sending.
 #[test]
 fn oca_group_without_a_type_is_rejected_before_sending() {
     let message_bus = Arc::new(MessageBusStub::default());
     let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
     let contract = Contract::stock("AAPL").build();
-    let order = client
-        .order(&contract)
-        .buy(1)
-        .limit(1.0)
-        .oca_group("G", OcaType::None)
-        .build()
-        .expect("the builder doesn't check the type");
+    let order = Order {
+        oca_group: "G".into(),
+        oca_type: OcaType::None,
+        ..order_builder::limit_order(Action::Buy, 1.0, 1.0)
+    };
 
     let rejected = |result: Result<(), Error>, what: &str| {
         assert!(
@@ -355,6 +354,16 @@ fn oca_group_without_a_type_is_rejected_before_sending() {
     rejected(
         client.order(&contract).buy(1).limit(1.0).oca_group("G", OcaType::None).submit().map(drop),
         "OrderBuilder::submit",
+    );
+    rejected(
+        client
+            .order(&contract)
+            .buy(1)
+            .limit(1.0)
+            .oca_group("G", OcaType::None)
+            .analyze()
+            .map(drop),
+        "OrderBuilder::analyze",
     );
     assert_eq!(request_message_count(&message_bus), 0);
 }

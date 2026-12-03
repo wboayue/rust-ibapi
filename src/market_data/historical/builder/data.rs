@@ -518,7 +518,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// stock or future, does not end the request: the subscription yields it as a
     /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice), then the
     /// substituted series' bars (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`). The notice still classifies as an error
-    /// ([`Notice::is_error`](crate::Notice::is_error) is `true`), so match code 10299 before
+    /// ([`Notice::is_error`](crate::notices::Notice::is_error) is `true`), so match code 10299 before
     /// stopping on an error notice, or the bars that follow are never read. On a forex pair,
     /// `AGGTRADES` draws 10299 then 162, which ends the request.
     ///
@@ -640,7 +640,7 @@ impl HistoricalDataBuilder<'_, crate::client::sync::Client, DurationOnly> {
     /// series anyway; the subscription yields the 10299 as a
     /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice), then the bars
     /// and updates. The notice still classifies as an error
-    /// ([`Notice::is_error`](crate::Notice::is_error) is `true`), so match code 10299 before
+    /// ([`Notice::is_error`](crate::notices::Notice::is_error) is `true`), so match code 10299 before
     /// stopping on an error notice, or the bars that follow are never read. `AGGTRADES` with live
     /// updates draws 321 ("Source price not supported with live updates"), which ends the
     /// subscription: on crypto with no 10299 first, and on a stock, future or forex pair after a
@@ -805,7 +805,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// stock or future, does not end the request: the subscription yields it as a
     /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice), then the
     /// substituted series' bars (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`). The notice still classifies as an error
-    /// ([`Notice::is_error`](crate::Notice::is_error) is `true`), so match code 10299 before
+    /// ([`Notice::is_error`](crate::notices::Notice::is_error) is `true`), so match code 10299 before
     /// stopping on an error notice, or the bars that follow are never read. On a forex pair,
     /// `AGGTRADES` draws 10299 then 162, which ends the request.
     ///
@@ -928,7 +928,7 @@ impl HistoricalDataBuilder<'_, crate::client::r#async::Client, DurationOnly> {
     /// series anyway; the subscription yields the 10299 as a
     /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice), then the bars
     /// and updates. The notice still classifies as an error
-    /// ([`Notice::is_error`](crate::Notice::is_error) is `true`), so match code 10299 before
+    /// ([`Notice::is_error`](crate::notices::Notice::is_error) is `true`), so match code 10299 before
     /// stopping on an error notice, or the bars that follow are never read. `AGGTRADES` with live
     /// updates draws 321 ("Source price not supported with live updates"), which ends the
     /// subscription: on crypto with no 10299 first, and on a stock, future or forex pair after a

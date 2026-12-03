@@ -120,7 +120,7 @@ pub enum Gap {
     /// survives the reconnect, yields it once the new session is live.
     Reconnected,
     /// TWS ended a historical bar request with live updates with error 10182
-    /// ([`LIVE_UPDATES_DISCONNECTED_CODE`](crate::LIVE_UPDATES_DISCONNECTED_CODE))
+    /// ([`LIVE_UPDATES_DISCONNECTED_CODE`](crate::notices::LIVE_UPDATES_DISCONNECTED_CODE))
     /// when its HMDS farm broke, while the connection stayed up, and
     /// `Client::resubscribing` opened the request again once TWS reported the
     /// farm back. Yielded before the reopened request's first item. Its `Bars`
@@ -486,7 +486,7 @@ pub(crate) trait StreamDecoder<T> {
     const END_MESSAGES: &'static [IncomingMessages] = &[];
 
     /// Whether TWS can end this stream's request with
-    /// [`LIVE_UPDATES_DISCONNECTED_CODE`](crate::LIVE_UPDATES_DISCONNECTED_CODE)
+    /// [`LIVE_UPDATES_DISCONNECTED_CODE`](crate::notices::LIVE_UPDATES_DISCONNECTED_CODE)
     /// (10182) when its HMDS farm breaks, so `Client::resubscribing` watches the
     /// farm notices from the time it opens the request and reopens it once TWS
     /// reports a recovery. Default: `false`. Per type, so it over-approximates:

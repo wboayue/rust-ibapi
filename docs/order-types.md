@@ -555,12 +555,12 @@ client.submit_order(order_id, &contract, &order)?;
 
 ### Getting Contract IDs
 
-Most conditions require contract IDs. Get them via `contract_details()`:
+Most conditions require contract IDs. Get them via `contract_details(..).fetch()`:
 
 ```rust
-// `contract_details` returns Vec<ContractDetails>; for a single underlying,
+// `contract_details(..).fetch()` returns Vec<ContractDetails>; for a single underlying,
 // take the first row.
-let details = client.contract_details(&Contract::stock("AAPL").build())?
+let details = client.contract_details(&Contract::stock("AAPL").build()).fetch()?
     .into_iter()
     .next()
     .expect("no contract details returned");

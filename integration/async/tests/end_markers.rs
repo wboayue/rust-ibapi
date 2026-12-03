@@ -118,7 +118,7 @@ fn market_order(action: Action) -> Order {
 
 async fn front_month_es(client: &Client) -> Contract {
     let query = Contract::futures("ES").on_exchange("CME").any_month().build();
-    let details = client.contract_details(&query).await.expect("contract_details failed");
+    let details = client.contract_details(&query).fetch().await.expect("contract_details failed");
     let cutoff = time::OffsetDateTime::now_utc().date() + time::Duration::days(7);
     details
         .into_iter()

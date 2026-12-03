@@ -16,9 +16,9 @@ use crate::messages::{
     encode_length, encode_protobuf_message, split_message_id, IncomingMessages, Notice, OutgoingMessages, ResponseMessage, CLIENT_ID_IN_USE_CODE,
     PROTOBUF_MSG_ID,
 };
+use crate::notices::DroppedFrame;
 use crate::orders::{CommissionAndFeesReport, CompletedOrder, ExecutionData, OrderData, OrderStatus};
 use crate::server_versions;
-use crate::subscriptions::DroppedFrame;
 use crate::transport::common::NoticeSink;
 
 /// Domain-typed messages delivered to the startup callback during the
@@ -30,10 +30,10 @@ use crate::transport::common::NoticeSink;
 /// state worth resending. Frame kinds with no typed variant — and frames whose
 /// typed decoder fails — are routed to the notice stream
 /// ([`Client::notice_stream`](crate::Client::notice_stream)) instead, as
-/// [`DroppedFrame::UnexpectedInHandshake`](crate::subscriptions::DroppedFrame::UnexpectedInHandshake)
-/// and [`DroppedFrame::DecodeFailed`](crate::subscriptions::DroppedFrame::DecodeFailed).
+/// [`DroppedFrame::UnexpectedInHandshake`](crate::notices::DroppedFrame::UnexpectedInHandshake)
+/// and [`DroppedFrame::DecodeFailed`](crate::notices::DroppedFrame::DecodeFailed).
 /// A frame whose message id maps to no kind raises
-/// [`DroppedFrame::UnknownType`](crate::subscriptions::DroppedFrame::UnknownType).
+/// [`DroppedFrame::UnknownType`](crate::notices::DroppedFrame::UnknownType).
 #[derive(Debug)]
 #[non_exhaustive]
 #[allow(clippy::large_enum_variant)]
@@ -52,9 +52,9 @@ pub enum StartupMessage {
     AccountUpdate(AccountUpdate),
     /// Execution detail — TWS replays prior fills to the Master Client ID
     /// after `start_api` when the previous session bound them.
-    Execution(ExecutionData),
+    ExecutionData(ExecutionData),
     /// Commission and fees report — TWS replays the per-fill commission to
-    /// the Master Client ID alongside [`Execution`](Self::Execution).
+    /// the Master Client ID alongside [`ExecutionData`](Self::ExecutionData).
     CommissionAndFeesReport(CommissionAndFeesReport),
     /// Completed (terminal-state) order — TWS replays the closed-order history
     /// at handshake time when a prior session requested
@@ -90,7 +90,7 @@ impl StartupMessage {
                 AccountUpdate::UpdateTime(_) => IncomingMessages::AccountUpdateTime,
                 AccountUpdate::End => IncomingMessages::AccountDownloadEnd,
             },
-            StartupMessage::Execution(_) => IncomingMessages::ExecutionData,
+            StartupMessage::ExecutionData(_) => IncomingMessages::ExecutionData,
             StartupMessage::CommissionAndFeesReport(_) => IncomingMessages::CommissionsAndFeesReport,
             StartupMessage::CompletedOrder(_) => IncomingMessages::CompletedOrder,
             StartupMessage::ExecutionDataEnd => IncomingMessages::ExecutionDataEnd,
@@ -352,7 +352,7 @@ pub(crate) fn dispatch_unsolicited_message(message: &ResponseMessage, ctx: &Star
         | IncomingMessages::PortfolioValue
         | IncomingMessages::AccountUpdateTime
         | IncomingMessages::AccountDownloadEnd => dispatch_typed(ctx, kind, || decode_account_update_message(message), StartupMessage::AccountUpdate),
-        IncomingMessages::ExecutionData => dispatch_typed(ctx, kind, || decode_execution_data(message), StartupMessage::Execution),
+        IncomingMessages::ExecutionData => dispatch_typed(ctx, kind, || decode_execution_data(message), StartupMessage::ExecutionData),
         IncomingMessages::CommissionsAndFeesReport => dispatch_typed(
             ctx,
             kind,
