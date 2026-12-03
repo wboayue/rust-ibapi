@@ -65,9 +65,7 @@ use std::convert::From;
 use std::fmt::Debug;
 
 use serde::{Deserialize, Serialize};
-use time::format_description::FormatItem;
-use time::macros::format_description;
-use time::{OffsetDateTime, PrimitiveDateTime};
+use time::OffsetDateTime;
 
 use crate::contracts::Contract;
 
@@ -1674,8 +1672,11 @@ pub struct OrderState {
 
 impl OrderState {
     /// [`completed_time`](Self::completed_time) as an instant, when TWS sent the UTC rendering
-    /// `yyyymmdd-HH:MM:SS` (gateway setting "UTC format"). `None` for the zone-named renderings,
-    /// which this crate does not resolve, and for an empty field.
+    /// `yyyymmdd-HH:MM:SS` (gateway setting "UTC format"; a trailing `Z` is accepted too).
+    ///
+    /// `None` for an empty field and for any other text, including the zone-named renderings
+    /// of the other settings, which this crate does not resolve. `None` on a non-empty field
+    /// usually means the gateway is not set to "UTC format".
     ///
     /// # Examples
     ///
@@ -1955,8 +1956,11 @@ pub struct Execution {
 
 impl Execution {
     /// [`time`](Self::time) as an instant, when TWS sent the UTC rendering `yyyymmdd-HH:MM:SSZ`
-    /// (gateway setting "UTC format"). `None` for the zone-named renderings, which this crate
-    /// does not resolve, and for an empty field.
+    /// (gateway setting "UTC format"; the form without the `Z` is accepted too).
+    ///
+    /// `None` for an empty field and for any other text, including the zone-named renderings
+    /// of the other settings, which this crate does not resolve. `None` on a non-empty field
+    /// usually means the gateway is not set to "UTC format".
     ///
     /// # Examples
     ///
@@ -1980,14 +1984,10 @@ impl Execution {
     }
 }
 
-/// The gateway's UTC rendering, `yyyymmdd-HH:MM:SS`: `Execution::time` adds a trailing `Z`,
-/// `OrderState::completed_time` does not.
-const UTC_DATE_TIME: &[FormatItem<'static>] = format_description!("[year][month][day]-[hour]:[minute]:[second]");
-
-/// `text` in [`UTC_DATE_TIME`], with or without a trailing `Z`, as an instant.
+/// The gateway's UTC rendering, with or without a trailing `Z`, as an instant:
+/// `Execution::time` carries the `Z`, `OrderState::completed_time` does not.
 fn parse_utc_date_time(text: &str) -> Option<OffsetDateTime> {
-    let text = text.strip_suffix('Z').unwrap_or(text);
-    PrimitiveDateTime::parse(text, UTC_DATE_TIME).ok().map(PrimitiveDateTime::assume_utc)
+    crate::common::timezone::parse_utc_rendering(text.strip_suffix('Z').unwrap_or(text))
 }
 
 /// Contains execution information including the request ID, contract, and execution details.
