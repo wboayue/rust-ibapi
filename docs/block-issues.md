@@ -137,7 +137,7 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
 ## WSH event data (#1468)
 
 **Unblocked by:** an account entitled to WSH data. The paper account draws 10276 ("News feed is
-not allowed.") for every WSH request. Tracked in #1468; #1496 folded in.
+not allowed.") for every WSH request. Moved from #1468 and #1496 (closed).
 
 - **Limit cap.** What does TWS do with `WshEventDataBuilder::limit` above 100? If it rejects,
   `subscribe()` returns a `ValidationError` above the cap; check the runtime-break policy first.
