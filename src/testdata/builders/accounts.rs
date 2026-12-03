@@ -213,7 +213,7 @@ pub struct PortfolioValueResponse {
     pub market_price: f64,
     pub market_value: f64,
     pub average_cost: f64,
-    pub unrealized_pnl: f64,
+    pub unrealized_pnl: Option<f64>,
     pub realized_pnl: f64,
 }
 
@@ -232,7 +232,7 @@ impl Default for PortfolioValueResponse {
             market_price: 155.0,
             market_value: 15500.0,
             average_cost: 150.0,
-            unrealized_pnl: 500.0,
+            unrealized_pnl: Some(500.0),
             realized_pnl: 0.0,
         }
     }
@@ -241,6 +241,10 @@ impl Default for PortfolioValueResponse {
 impl PortfolioValueResponse {
     pub fn contract_id(mut self, v: i32) -> Self {
         self.contract_id = v;
+        self
+    }
+    pub fn unrealized_pnl(mut self, v: Option<f64>) -> Self {
+        self.unrealized_pnl = v;
         self
     }
 }
@@ -264,7 +268,7 @@ impl ResponseProtoEncoder for PortfolioValueResponse {
             market_price: some_f64_ne(self.market_price, 0.0),
             market_value: some_f64_ne(self.market_value, 0.0),
             average_cost: some_f64_ne(self.average_cost, 0.0),
-            unrealized_pnl: some_f64_ne(self.unrealized_pnl, 0.0),
+            unrealized_pnl: self.unrealized_pnl,
             realized_pnl: some_f64_ne(self.realized_pnl, 0.0),
             account_name: Some(self.account.clone()),
         }
@@ -302,7 +306,7 @@ impl ResponseProtoEncoder for AccountDownloadEndResponse {
 pub struct AccountUpdateMultiResponse {
     pub request_id: i32,
     pub account: String,
-    pub model_code: String,
+    pub model_code: Option<String>,
     pub key: String,
     pub value: String,
     pub currency: String,
@@ -313,7 +317,7 @@ impl Default for AccountUpdateMultiResponse {
         Self {
             request_id: TEST_TICKER_ID,
             account: TEST_ACCOUNT.to_string(),
-            model_code: String::new(),
+            model_code: None,
             key: "CashBalance".to_string(),
             value: "94629.71".to_string(),
             currency: "USD".to_string(),
@@ -327,7 +331,7 @@ impl AccountUpdateMultiResponse {
         self
     }
     pub fn model_code(mut self, v: impl Into<String>) -> Self {
-        self.model_code = v.into();
+        self.model_code = Some(v.into());
         self
     }
     pub fn key(mut self, v: impl Into<String>) -> Self {
@@ -351,7 +355,7 @@ impl ResponseProtoEncoder for AccountUpdateMultiResponse {
         proto::AccountUpdateMulti {
             req_id: Some(self.request_id),
             account: Some(self.account.clone()),
-            model_code: Some(self.model_code.clone()),
+            model_code: self.model_code.clone(),
             key: Some(self.key.clone()),
             value: Some(self.value.clone()),
             currency: Some(self.currency.clone()),

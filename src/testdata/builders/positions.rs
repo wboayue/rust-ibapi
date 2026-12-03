@@ -130,7 +130,7 @@ pub struct PositionMultiResponse {
     pub trading_class: String,
     pub position: f64,
     pub average_cost: f64,
-    pub model_code: String,
+    pub model_code: Option<String>,
 }
 
 impl Default for PositionMultiResponse {
@@ -151,7 +151,7 @@ impl Default for PositionMultiResponse {
             trading_class: "NMS".to_string(),
             position: 500.0,
             average_cost: 196.77,
-            model_code: String::new(),
+            model_code: None,
         }
     }
 }
@@ -186,7 +186,7 @@ impl PositionMultiResponse {
         self
     }
     pub fn model_code(mut self, v: impl Into<String>) -> Self {
-        self.model_code = v.into();
+        self.model_code = Some(v.into());
         self
     }
 }
@@ -214,7 +214,7 @@ impl ResponseProtoEncoder for PositionMultiResponse {
             }),
             position: Some(self.position.to_string()),
             avg_cost: Some(self.average_cost),
-            model_code: some_str(&self.model_code),
+            model_code: self.model_code.clone(),
         }
     }
 }

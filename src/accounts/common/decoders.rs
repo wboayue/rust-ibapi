@@ -98,7 +98,7 @@ pub(crate) fn decode_account_portfolio_value_proto(p: crate::proto::PortfolioVal
         market_price: p.market_price.unwrap_or_default(),
         market_value: p.market_value.unwrap_or_default(),
         average_cost: p.average_cost.unwrap_or_default(),
-        unrealized_pnl: p.unrealized_pnl.unwrap_or_default(),
+        unrealized_pnl: proto::decoders::optional_f64(p.unrealized_pnl),
         realized_pnl: p.realized_pnl.unwrap_or_default(),
         account: p.account_name,
     })
@@ -144,14 +144,14 @@ pub(crate) fn decode_position_multi_proto(p: crate::proto::PositionMulti) -> Res
         contract,
         position: required_decimal(p.position.as_deref(), "position", "PositionMulti")?,
         average_cost: p.avg_cost.unwrap_or_default(),
-        model_code: p.model_code.unwrap_or_default(),
+        model_code: p.model_code.filter(|m| !m.is_empty()),
     })
 }
 
 pub(crate) fn decode_account_multi_value_proto(p: crate::proto::AccountUpdateMulti) -> Result<AccountMultiValue, Error> {
     Ok(AccountMultiValue {
         account: p.account.unwrap_or_default(),
-        model_code: p.model_code.unwrap_or_default(),
+        model_code: p.model_code.filter(|m| !m.is_empty()),
         key: p.key.unwrap_or_default(),
         value: p.value.unwrap_or_default(),
         currency: p.currency.unwrap_or_default(),

@@ -200,6 +200,7 @@ rows and notes.
 | [`PositionUpdate::End`, `PositionUpdateMulti::End` and `FamilyCode::account`](#positionupdateend-positionupdatemultiend-and-familycodeaccount) | compile + serde | serde key `account` |
 | [Account newtypes live at `accounts::`; `account_summary` takes `impl Into<AccountGroup>`](#account-newtypes-live-at-accounts-account_summary-takes-impl-intoaccountgroup) | compile |  |
 | [`AccountSummaryTags::REQ_T_EQUITY` and `REQ_T_MARGIN` are `REG_T_EQUITY` and `REG_T_MARGIN`](#accountsummarytagsreq_t_equity-and-req_t_margin-are-reg_t_equity-and-reg_t_margin) | compile |  |
+| [`AccountPortfolioValue::unrealized_pnl`, `PositionMulti::model_code` and `AccountMultiValue::model_code` are `Option`](#accountportfoliovalueunrealized_pnl-positionmultimodel_code-and-accountmultivaluemodel_code-are-option) | compile + serde | serde: unset is `null`; a stored `""` model code loads as `None` |
 
 **[News, scanner and WSH](#news-scanner-and-wsh)**
 
@@ -4050,6 +4051,46 @@ let summary = client.account_summary("All", tags)?;
 
 The compiler finds every use. Nothing changes on the wire, and `AccountSummaryTags::ALL` holds
 the same 30 tags: every constant except `LEDGER`, with `LEDGER_ALL` in its place.
+
+### `AccountPortfolioValue::unrealized_pnl`, `PositionMulti::model_code` and `AccountMultiValue::model_code` are `Option`
+
+`AccountPortfolioValue::unrealized_pnl` was `f64`, and a figure TWS left out of the
+`PortfolioValue` frame decoded as `0.0`, indistinguishable from a real zero. TWS left it out of a
+flat crypto position's row ([wire facts](wire-facts/accounts.md#flat-position-sends-0)). It is
+now `Option<f64>`, `None` for a figure TWS left out, as the [PnL figures](#pnl-figures-are-optionf64)
+are.
+
+`PositionMulti::model_code` and `AccountMultiValue::model_code` were `String`, empty when the row
+had no model code. TWS left the field out of every row of two requests that named no model
+code, on a single account without models
+([wire facts](wire-facts/accounts.md#modelcode-omitted-when-no-model-is-requested)). They are now
+`Option<String>`, `None` when TWS sends the field absent or empty, as
+[`Notice::advanced_order_reject_json`](#noticeadvanced_order_reject_json-is-optionstring) is.
+
+```rust,ignore
+// 5.x
+println!("unrealized {:.2}", row.unrealized_pnl);
+if !position.model_code.is_empty() {
+    by_model(&position.model_code);
+}
+
+// 6.0
+if let Some(unrealized) = row.unrealized_pnl {
+    println!("unrealized {unrealized:.2}");
+}
+let unrealized = row.unrealized_pnl.unwrap_or(0.0); // where the old numeric reading is wanted
+if let Some(model) = &position.model_code {
+    by_model(model);
+}
+```
+
+The compiler finds every use of the three fields as `f64` or `String`, struct literals included.
+
+It does not catch the serialized form. `AccountPortfolioValue`, `PositionMulti` and
+`AccountMultiValue` derive `Serialize` / `Deserialize`, and an unset field now serializes as
+`null`, where it was `0.0` or `""`. JSON
+written by 5.x still deserializes: a stored `""` model code reads back as `None`, and a stored
+`0.0` unrealized PnL as `Some(0.0)`, not `None`.
 
 ## News, scanner and WSH
 
