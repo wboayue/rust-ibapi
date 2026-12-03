@@ -368,8 +368,8 @@ the same answer on both routes):
   underlying TWS rejects that. AAPL unset → 22 chains (39 on server 220 in the table above);
   with `"CBOE"` or `"SMART"` → no chains, as on server 220. `multiplier` arrives as integer text
   (`"100"` AAPL, `"50"` ES FOP); expirations are `YYYYMMDD`.
-- **Not probed:** FOP underlyings other than ES on CME; index underlyings (`IND`, e.g. SPX) with
-  the field unset or named; the stock-side count difference (22 here, 39 on server 220).
+- **Not probed:** FOP underlyings other than ES on CME; index underlyings (`IND`, e.g. SPX) and
+  continuous futures (`CONTFUT`) with the field unset or named; the stock-side count difference (22 here, 39 on server 220).
 
 ### `ContractDetails` field presence by security type
 

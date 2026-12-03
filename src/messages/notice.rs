@@ -36,7 +36,7 @@ pub struct Notice {
 
 /// `null`, a missing key and `""` all load as `None`, so stored JSON keeps the
 /// decode path's "absent or empty is `None`" invariant.
-fn deserialize_non_empty<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+pub(crate) fn deserialize_non_empty<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {

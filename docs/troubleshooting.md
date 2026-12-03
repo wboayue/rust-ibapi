@@ -155,13 +155,16 @@ Extend the alias table at runtime without rebuilding:
 
 **Option 1 — programmatic (one mapping at a time):**
 ```rust
-ibapi::register_timezone_alias("Some Standard Time", "America/New_York");
+ibapi::register_timezone_alias("Some Standard Time", "America/New_York")?;
 let client = Client::connect("127.0.0.1:4002", 100).await?;
 ```
 
 Call `register_timezone_alias` before `Client::connect`. User-registered
 aliases override the built-ins, so you can correct a default you disagree
-with as well as add new ones.
+with as well as add new ones. It returns `Error::InvalidArgument`, and stores
+nothing, for an empty name or target, or a target that is not an IANA name or Windows
+registry id (item 4 of the lookup order; a target is not resolved through
+other aliases).
 
 **Option 2 — environment variable (multiple mappings, no code change):**
 ```bash
@@ -170,7 +173,8 @@ cargo run --example async_connect
 ```
 
 The format is `name=iana` pairs separated by `;`. Whitespace around tokens is
-trimmed. Malformed entries are logged at warn level and skipped.
+trimmed. Malformed entries, including those whose target `register_timezone_alias`
+would refuse, are logged at warn level and skipped.
 
 To verify a mapping is being applied, run with `RUST_LOG=ibapi::common::timezone=debug`
 and look for `timezone alias matched (registry): ...`.

@@ -2,7 +2,7 @@ use super::*;
 use crate::client::ids::{OrderId, RequestId};
 use crate::messages::{encode_protobuf_message, IncomingMessages, OutgoingMessages, ResponseMessage};
 use crate::stubs::MessageBusStub;
-use crate::subscriptions::{Drained, SubscriptionItem};
+use crate::subscriptions::{CollectError, Drained, Gap, SubscriptionItem};
 use crate::transport::common::Lease;
 use std::sync::Arc;
 
@@ -232,9 +232,18 @@ fn collect_for_stops_at_snapshot_end() {
     // 30 is never consumed.
     let (sub, _keep) = collect_subscription(vec![data(10), data(20), data(-1), data(30)], true);
 
-    let collected = sub.collect_for(Duration::from_secs(30));
+    let collected = sub.collect_for(Duration::from_secs(30)).unwrap();
 
     assert_eq!(collected, vec![CollectItem(10), CollectItem(20)]);
+}
+
+#[test]
+fn collect_for_stops_at_end_marker() {
+    let (sub, _keep) = collect_subscription(vec![data(10), end_frame(), data(20)], true);
+
+    let collected = sub.collect_for(Duration::from_secs(30)).unwrap();
+
+    assert_eq!(collected, vec![CollectItem(10)]);
 }
 
 #[test]
@@ -242,19 +251,53 @@ fn collect_until_stops_on_predicate() {
     // No sentinel; the predicate halts collection once two items arrive.
     let (sub, _keep) = collect_subscription(vec![data(10), data(20), data(30), data(40)], true);
 
-    let collected = sub.collect_until(Duration::from_secs(30), |items| items.len() >= 2);
+    let collected = sub.collect_until(Duration::from_secs(30), |items| items.len() >= 2).unwrap();
 
     assert_eq!(collected, vec![CollectItem(10), CollectItem(20)]);
 }
 
 #[test]
-fn collect_for_returns_prefix_on_terminal_error() {
-    // One datum, then a terminal error — the prefix collected so far is returned.
+fn collect_for_returns_terminal_error_with_prefix() {
+    // One datum, then a terminal error — the error comes back with the prefix.
     let (sub, _keep) = collect_subscription(vec![data(10), RoutedItem::Error(Error::ConnectionReset), data(20)], true);
 
-    let collected = sub.collect_for(Duration::from_secs(30));
+    match sub.collect_for(Duration::from_secs(30)) {
+        Err(CollectError {
+            error: Error::ConnectionReset,
+            rows,
+        }) => assert_eq!(rows, vec![CollectItem(10)]),
+        other => panic!("expected ConnectionReset with the prefix, got {other:?}"),
+    }
+}
 
-    assert_eq!(collected, vec![CollectItem(10)]);
+#[test]
+fn collect_until_returns_rejection_with_prefix() {
+    let notice = crate::messages::Notice::synthesized(354, "Requested market data is not subscribed.".to_string());
+    let (sub, _keep) = collect_subscription(vec![data(10), data(20), RoutedItem::Error(Error::Notice(notice.clone()))], true);
+
+    match sub.collect_until(Duration::from_secs(30), |items| items.len() >= 3) {
+        Err(CollectError {
+            error: Error::Notice(inner),
+            rows,
+        }) => {
+            assert_eq!(inner, notice);
+            assert_eq!(rows, vec![CollectItem(10), CollectItem(20)]);
+        }
+        other => panic!("expected the rejection with the prefix, got {other:?}"),
+    }
+}
+
+#[test]
+fn collect_for_returns_reconnect_gap_with_prefix() {
+    let (sub, _keep) = collect_subscription(vec![data(10), RoutedItem::Gap(Gap::Reconnected), data(20)], true);
+
+    match sub.collect_for(Duration::from_secs(30)) {
+        Err(CollectError {
+            error: Error::Gap(Gap::Reconnected),
+            rows,
+        }) => assert_eq!(rows, vec![CollectItem(10)]),
+        other => panic!("expected the reconnect gap with the prefix, got {other:?}"),
+    }
 }
 
 #[test]
@@ -262,7 +305,7 @@ fn collect_for_returns_empty_on_timeout() {
     // Channel stays open with no data; the total timeout bounds the wait.
     let (sub, _keep) = collect_subscription(vec![], true);
 
-    let collected = sub.collect_for(Duration::from_millis(50));
+    let collected = sub.collect_for(Duration::from_millis(50)).unwrap();
 
     assert!(collected.is_empty());
 }
@@ -273,7 +316,7 @@ fn collect_for_zero_timeout_returns_immediately() {
     // even though data is queued.
     let (sub, _keep) = collect_subscription(vec![data(10), data(20)], true);
 
-    let collected = sub.collect_for(Duration::ZERO);
+    let collected = sub.collect_for(Duration::ZERO).unwrap();
 
     assert!(collected.is_empty());
 }
@@ -283,7 +326,7 @@ fn collect_for_drains_to_stream_end() {
     // No sentinel and the sender is dropped, so collection ends at stream end.
     let (sub, _keep) = collect_subscription(vec![data(10), data(20), data(30)], false);
 
-    let collected = sub.collect_for(Duration::from_secs(30));
+    let collected = sub.collect_for(Duration::from_secs(30)).unwrap();
 
     assert_eq!(collected, vec![CollectItem(10), CollectItem(20), CollectItem(30)]);
 }
@@ -301,7 +344,7 @@ fn collect_for_filters_notices() {
     });
     let (sub, _keep) = collect_subscription(vec![data(10), notice, data(20)], false);
 
-    let collected = sub.collect_for(Duration::from_secs(30));
+    let collected = sub.collect_for(Duration::from_secs(30)).unwrap();
 
     // Notice is dropped (logged); only data is collected.
     assert_eq!(collected, vec![CollectItem(10), CollectItem(20)]);

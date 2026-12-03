@@ -81,7 +81,7 @@ pub use crate::orders::OrderId;
 pub use crate::subscriptions::SubscriptionItemIterExt;
 #[cfg(feature = "async")]
 pub use crate::subscriptions::SubscriptionItemStreamExt;
-pub use crate::subscriptions::{Drained, Gap, Subscription, SubscriptionItem};
+pub use crate::subscriptions::{CollectError, Drained, Gap, Subscription, SubscriptionItem};
 
 // Async-specific imports
 #[cfg(feature = "async")]

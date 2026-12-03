@@ -85,6 +85,6 @@ pub(crate) fn assert_hmds_query_notice(notice: &Notice, message: &str) {
 pub(crate) fn assert_filled_batch(rows: &[ScannerData]) {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].rank, 0);
-    assert_eq!(rows[0].contract_details.contract.contract_id, NVDA_CONTRACT_ID);
-    assert_eq!(rows[0].contract_details.contract.symbol, Symbol::from("NVDA"));
+    assert_eq!(rows[0].contract.contract_id, NVDA_CONTRACT_ID);
+    assert_eq!(rows[0].contract.symbol, Symbol::from("NVDA"));
 }

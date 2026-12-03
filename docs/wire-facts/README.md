@@ -11,7 +11,7 @@ behind a decoder, encoder, or rustdoc decision.
 | [contracts.md](contracts.md) | Contract details, option chains |
 | [market-data.md](market-data.md) | Generic ticks, option computations, tick types, bar volume, historical bars, size presence, bars across an internet cut, depth rows |
 | [accounts.md](accounts.md) | Positions, PnL, account updates by model, account summary tags, positions and PnL across internet cuts, exchange fields on positions and executions |
-| [news.md](news.md) | Historical news, articles |
+| [news.md](news.md) | Historical news, tick news, articles |
 | [scanner.md](scanner.md) | Scanner subscription rows and notices |
 
 ## Entry format

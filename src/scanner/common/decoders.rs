@@ -28,12 +28,9 @@ pub(crate) fn decode_scanner_data_proto(p: crate::proto::ScannerData) -> Result<
             .unwrap_or_default();
         results.push(ScannerData {
             rank: elem.rank.unwrap_or_default(),
-            contract_details: crate::contracts::ContractDetails {
-                contract,
-                market_name: elem.market_name.unwrap_or_default(),
-                ..Default::default()
-            },
-            leg: elem.combo_key.unwrap_or_default(),
+            contract,
+            market_name: elem.market_name.filter(|s| !s.is_empty()),
+            combo_key: elem.combo_key.filter(|s| !s.is_empty()),
         });
     }
 
