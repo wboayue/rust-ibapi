@@ -4,19 +4,19 @@ use crate::Error;
 
 /// Builder for creating and validating [Contract] instances
 ///
-/// The [ContractBuilder] provides a fluent interface for constructing contracts with validation.
-/// It ensures that contracts are properly configured for their security type and prevents
-/// common errors through compile-time and runtime validation.
+/// The field-minimal escape hatch for contracts the typed entry points don't cover
+/// (warrants, `contract_id`-only lookups, ...). For stocks, options, futures and crypto,
+/// prefer [`Contract::stock`], [`Contract::call`], [`Contract::futures`],
+/// [`Contract::crypto`] and friends: they check required fields at compile time.
+/// [`ContractBuilder`] checks them at runtime, in [`build`](ContractBuilder::build).
 ///
 /// # Examples
 ///
 /// ## Creating a Stock Contract
 ///
-/// ```no_run
-/// use ibapi::contracts::{ContractBuilder, SecurityType};
+/// ```
+/// use ibapi::contracts::{Contract, ContractBuilder, SecurityType};
 ///
-/// # fn example() -> Result<(), Box<dyn std::error::Error>> {
-/// // Using the builder pattern
 /// let contract = ContractBuilder::new()
 ///     .symbol("AAPL")
 ///     .security_type(SecurityType::Stock)
@@ -24,10 +24,9 @@ use crate::Error;
 ///     .currency("USD")
 ///     .build()?;
 ///
-/// // Using the convenience method
-/// let contract = ContractBuilder::stock("AAPL", "SMART", "USD").build()?;
-/// # Ok(())
-/// # }
+/// // The typed entry point builds the same contract.
+/// assert_eq!(contract, Contract::stock("AAPL").build());
+/// # Ok::<(), ibapi::Error>(())
 /// ```
 ///
 /// ## Creating an Option Contract
@@ -36,7 +35,11 @@ use crate::Error;
 /// use ibapi::contracts::{ContractBuilder, OptionRight, SecurityType};
 ///
 /// # fn example() -> Result<(), Box<dyn std::error::Error>> {
-/// let contract = ContractBuilder::option("AAPL", "SMART", "USD")
+/// let contract = ContractBuilder::new()
+///     .symbol("AAPL")
+///     .security_type(SecurityType::Option)
+///     .exchange("SMART")
+///     .currency("USD")
 ///     .strike(150.0)
 ///     .right(OptionRight::Call)
 ///     .last_trade_date_or_contract_month("20241220")
@@ -45,26 +48,18 @@ use crate::Error;
 /// # }
 /// ```
 ///
-/// ## Creating a Futures Contract
+/// ## Creating a Warrant Contract
 ///
 /// ```no_run
 /// use ibapi::contracts::{ContractBuilder, SecurityType};
 ///
 /// # fn example() -> Result<(), Box<dyn std::error::Error>> {
-/// let contract = ContractBuilder::futures("ES", "CME", "USD")
-///     .last_trade_date_or_contract_month("202412")
+/// let contract = ContractBuilder::new()
+///     .symbol("AAPL")
+///     .security_type(SecurityType::Warrant)
+///     .exchange("SMART")
+///     .currency("USD")
 ///     .build()?;
-/// # Ok(())
-/// # }
-/// ```
-///
-/// ## Creating a Crypto Contract
-///
-/// ```no_run
-/// use ibapi::contracts::{ContractBuilder, SecurityType};
-///
-/// # fn example() -> Result<(), Box<dyn std::error::Error>> {
-/// let contract = ContractBuilder::crypto("BTC", "PAXOS", "USD").build()?;
 /// # Ok(())
 /// # }
 /// ```
@@ -167,8 +162,8 @@ impl ContractBuilder {
     /// - Stocks: "AAPL", "MSFT", "TSLA"
     /// - Futures: "ES", "NQ", "CL"
     /// - Crypto: "BTC", "ETH"
-    pub fn symbol<S: Into<String>>(mut self, symbol: S) -> Self {
-        self.symbol = Some(symbol.into());
+    pub fn symbol(mut self, symbol: impl Into<Symbol>) -> Self {
+        self.symbol = Some(symbol.into().0);
         self
     }
 
@@ -223,7 +218,13 @@ impl ContractBuilder {
     /// assert_eq!(es.last_trade_date_or_contract_month.unwrap().to_string(), "202612");
     ///
     /// // Text that is neither YYYYMMDD nor YYYYMM fails at build().
-    /// let bad = ContractBuilder::futures("ES", "CME", "USD").last_trade_date_or_contract_month("Dec 2026").build();
+    /// let bad = ContractBuilder::new()
+    ///     .symbol("ES")
+    ///     .security_type(SecurityType::Future)
+    ///     .exchange("CME")
+    ///     .currency("USD")
+    ///     .last_trade_date_or_contract_month("Dec 2026")
+    ///     .build();
     /// assert!(bad.is_err());
     /// # Ok::<(), ibapi::Error>(())
     /// ```
@@ -265,10 +266,14 @@ impl ContractBuilder {
     /// # Examples
     ///
     /// ```no_run
-    /// use ibapi::contracts::{ContractBuilder, OptionRight};
+    /// use ibapi::contracts::{ContractBuilder, OptionRight, SecurityType};
     ///
     /// # fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// let contract = ContractBuilder::option("AAPL", "SMART", "USD")
+    /// let contract = ContractBuilder::new()
+    ///     .symbol("AAPL")
+    ///     .security_type(SecurityType::Option)
+    ///     .exchange("SMART")
+    ///     .currency("USD")
     ///     .strike(150.0)
     ///     .right(OptionRight::Call)
     ///     .last_trade_date_or_contract_month("20241220")
@@ -288,9 +293,13 @@ impl ContractBuilder {
     /// # Examples
     ///
     /// ```
-    /// use ibapi::contracts::{ContractBuilder, OptionRight};
+    /// use ibapi::contracts::{ContractBuilder, OptionRight, SecurityType};
     ///
-    /// let put = ContractBuilder::option("AAPL", "SMART", "USD")
+    /// let put = ContractBuilder::new()
+    ///     .symbol("AAPL")
+    ///     .security_type(SecurityType::Option)
+    ///     .exchange("SMART")
+    ///     .currency("USD")
     ///     .strike(150.0)
     ///     .right(OptionRight::Put)
     ///     .last_trade_date_or_contract_month("20261218")
@@ -311,9 +320,13 @@ impl ContractBuilder {
     /// # Examples
     ///
     /// ```
-    /// use ibapi::contracts::ContractBuilder;
+    /// use ibapi::contracts::{ContractBuilder, SecurityType};
     ///
-    /// let es = ContractBuilder::futures("ES", "CME", "USD")
+    /// let es = ContractBuilder::new()
+    ///     .symbol("ES")
+    ///     .security_type(SecurityType::Future)
+    ///     .exchange("CME")
+    ///     .currency("USD")
     ///     .last_trade_date_or_contract_month("202612")
     ///     .multiplier("50")
     ///     .build()?;
@@ -341,8 +354,8 @@ impl ContractBuilder {
     /// assert_eq!(aapl.exchange, "SMART");
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn exchange<S: Into<String>>(mut self, exchange: S) -> Self {
-        self.exchange = Some(exchange.into());
+    pub fn exchange(mut self, exchange: impl Into<Exchange>) -> Self {
+        self.exchange = Some(exchange.into().0);
         self
     }
 
@@ -364,8 +377,8 @@ impl ContractBuilder {
     /// assert_eq!(sap.currency, "EUR");
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn currency<S: Into<String>>(mut self, currency: S) -> Self {
-        self.currency = Some(currency.into());
+    pub fn currency(mut self, currency: impl Into<Currency>) -> Self {
+        self.currency = Some(currency.into().0);
         self
     }
 
@@ -401,14 +414,20 @@ impl ContractBuilder {
     /// # Examples
     ///
     /// ```
-    /// use ibapi::contracts::ContractBuilder;
+    /// use ibapi::contracts::{ContractBuilder, SecurityType};
     ///
-    /// let msft = ContractBuilder::stock("MSFT", "SMART", "USD").primary_exchange("NASDAQ").build()?;
+    /// let msft = ContractBuilder::new()
+    ///     .symbol("MSFT")
+    ///     .security_type(SecurityType::Stock)
+    ///     .exchange("SMART")
+    ///     .currency("USD")
+    ///     .primary_exchange("NASDAQ")
+    ///     .build()?;
     /// assert_eq!(msft.primary_exchange, "NASDAQ");
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn primary_exchange<S: Into<String>>(mut self, primary_exchange: S) -> Self {
-        self.primary_exchange = Some(primary_exchange.into());
+    pub fn primary_exchange(mut self, primary_exchange: impl Into<Exchange>) -> Self {
+        self.primary_exchange = Some(primary_exchange.into().0);
         self
     }
 
@@ -420,9 +439,13 @@ impl ContractBuilder {
     /// # Examples
     ///
     /// ```
-    /// use ibapi::contracts::{ContractBuilder, OptionRight};
+    /// use ibapi::contracts::{ContractBuilder, OptionRight, SecurityType};
     ///
-    /// let spxw = ContractBuilder::option("SPX", "SMART", "USD")
+    /// let spxw = ContractBuilder::new()
+    ///     .symbol("SPX")
+    ///     .security_type(SecurityType::Option)
+    ///     .exchange("SMART")
+    ///     .currency("USD")
     ///     .strike(6000.0)
     ///     .right(OptionRight::Call)
     ///     .last_trade_date_or_contract_month("20261218")
@@ -443,9 +466,13 @@ impl ContractBuilder {
     /// # Examples
     ///
     /// ```
-    /// use ibapi::contracts::ContractBuilder;
+    /// use ibapi::contracts::{ContractBuilder, SecurityType};
     ///
-    /// let expired = ContractBuilder::futures("ES", "CME", "USD")
+    /// let expired = ContractBuilder::new()
+    ///     .symbol("ES")
+    ///     .security_type(SecurityType::Future)
+    ///     .exchange("CME")
+    ///     .currency("USD")
     ///     .last_trade_date_or_contract_month("202403")
     ///     .include_expired(true)
     ///     .build()?;
@@ -583,10 +610,14 @@ impl ContractBuilder {
     /// # Examples
     ///
     /// ```
-    /// use ibapi::contracts::ContractBuilder;
+    /// use ibapi::contracts::{ContractBuilder, SecurityType};
     /// use time::macros::date;
     ///
-    /// let es = ContractBuilder::futures("ES", "CME", "USD")
+    /// let es = ContractBuilder::new()
+    ///     .symbol("ES")
+    ///     .security_type(SecurityType::Future)
+    ///     .exchange("CME")
+    ///     .currency("USD")
     ///     .last_trade_date_or_contract_month("202612")
     ///     .last_trade_date(date!(2026 - 12 - 18))
     ///     .build()?;
@@ -628,126 +659,21 @@ impl ContractBuilder {
     /// # Examples
     ///
     /// ```
-    /// use ibapi::contracts::ContractBuilder;
+    /// use ibapi::contracts::{ContractBuilder, SecurityType};
     ///
-    /// let aapl = ContractBuilder::stock("AAPL", "SMART", "USD").description("Apple Inc.").build()?;
+    /// let aapl = ContractBuilder::new()
+    ///     .symbol("AAPL")
+    ///     .security_type(SecurityType::Stock)
+    ///     .exchange("SMART")
+    ///     .currency("USD")
+    ///     .description("Apple Inc.")
+    ///     .build()?;
     /// assert_eq!(aapl.description, "Apple Inc.");
     /// # Ok::<(), ibapi::Error>(())
     /// ```
     pub fn description<S: Into<String>>(mut self, description: S) -> Self {
         self.description = Some(description.into());
         self
-    }
-
-    /// Creates a stock contract builder with common defaults
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::contracts::ContractBuilder;
-    ///
-    /// # fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// let contract = ContractBuilder::stock("AAPL", "SMART", "USD")
-    ///     .primary_exchange("NASDAQ")
-    ///     .build()?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn stock<S: Into<String>>(symbol: S, exchange: S, currency: S) -> Self {
-        Self::new()
-            .symbol(symbol)
-            .security_type(SecurityType::Stock)
-            .exchange(exchange)
-            .currency(currency)
-    }
-
-    /// Creates an option contract builder with common defaults
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::contracts::{ContractBuilder, OptionRight};
-    ///
-    /// # fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// let contract = ContractBuilder::option("AAPL", "SMART", "USD")
-    ///     .strike(150.0)
-    ///     .right(OptionRight::Call)
-    ///     .last_trade_date_or_contract_month("20241220")
-    ///     .build()?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn option<S: Into<String>>(symbol: S, exchange: S, currency: S) -> Self {
-        Self::new()
-            .symbol(symbol)
-            .security_type(SecurityType::Option)
-            .exchange(exchange)
-            .currency(currency)
-    }
-
-    /// Creates a futures contract builder with common defaults
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::contracts::ContractBuilder;
-    ///
-    /// # fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// let contract = ContractBuilder::futures("ES", "CME", "USD")
-    ///     .last_trade_date_or_contract_month("202412")
-    ///     .multiplier("50")
-    ///     .build()?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn futures<S: Into<String>>(symbol: S, exchange: S, currency: S) -> Self {
-        Self::new()
-            .symbol(symbol)
-            .security_type(SecurityType::Future)
-            .exchange(exchange)
-            .currency(currency)
-    }
-
-    /// Creates a continuous futures contract builder with common defaults
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::contracts::ContractBuilder;
-    ///
-    /// # fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// let contract = ContractBuilder::continuous_futures("ES", "CME", "USD")
-    ///     .multiplier("50")
-    ///     .build()?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn continuous_futures<S: Into<String>>(symbol: S, exchange: S, currency: S) -> Self {
-        Self::new()
-            .symbol(symbol)
-            .security_type(SecurityType::ContinuousFuture)
-            .exchange(exchange)
-            .currency(currency)
-    }
-
-    /// Creates a crypto contract builder with common defaults
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::contracts::ContractBuilder;
-    ///
-    /// # fn example() -> Result<(), Box<dyn std::error::Error>> {
-    /// let contract = ContractBuilder::crypto("BTC", "PAXOS", "USD").build()?;
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn crypto<S: Into<String>>(symbol: S, exchange: S, currency: S) -> Self {
-        Self::new()
-            .symbol(symbol)
-            .security_type(SecurityType::Crypto)
-            .exchange(exchange)
-            .currency(currency)
     }
 
     /// Builds the final [Contract] instance with validation
@@ -776,11 +702,22 @@ impl ContractBuilder {
     /// ```
     /// use ibapi::contracts::{ContractBuilder, SecurityType};
     ///
-    /// let aapl = ContractBuilder::stock("AAPL", "SMART", "USD").build()?;
+    /// let aapl = ContractBuilder::new()
+    ///     .symbol("AAPL")
+    ///     .security_type(SecurityType::Stock)
+    ///     .exchange("SMART")
+    ///     .currency("USD")
+    ///     .build()?;
     /// assert_eq!(aapl.security_type, Some(SecurityType::Stock));
     ///
     /// // An option without strike, right and expiry is rejected.
-    /// assert!(ContractBuilder::option("AAPL", "SMART", "USD").build().is_err());
+    /// assert!(ContractBuilder::new()
+    ///     .symbol("AAPL")
+    ///     .security_type(SecurityType::Option)
+    ///     .exchange("SMART")
+    ///     .currency("USD")
+    ///     .build()
+    ///     .is_err());
     /// # Ok::<(), ibapi::Error>(())
     /// ```
     pub fn build(self) -> Result<Contract, Error> {
