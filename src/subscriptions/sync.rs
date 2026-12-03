@@ -570,16 +570,18 @@ impl<T: StreamDecoder<T>> Subscription<T> {
         if self.stream_ended.load(Ordering::Relaxed) {
             return None;
         }
-        let deadline = Instant::now() + timeout;
+        self.next_before(Instant::now() + timeout)
+    }
+
+    pub(crate) fn next_before(&self, deadline: Instant) -> Option<Result<SubscriptionItem<T>, Error>> {
         loop {
             if let Some(item) = self.next_queued() {
                 return Some(item);
             }
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
+            if self.stream_ended.load(Ordering::Relaxed) || Instant::now() >= deadline {
                 return None;
             }
-            match self.handle_response(self.subscription.next_timeout_routed(remaining)) {
+            match self.handle_response(self.subscription.next_before_routed(deadline)) {
                 NextAction::Return(val) => return val,
                 NextAction::Skip => continue,
             }
@@ -916,7 +918,11 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// }
     /// ```
     pub fn collect_to_end_within(&self, timeout: Duration) -> Result<Vec<T>, Error> {
-        let (rows, stopped) = self.collect_core(Bound::At(Instant::now() + timeout), |_| false);
+        self.collect_to_end_before(Instant::now() + timeout)
+    }
+
+    pub(crate) fn collect_to_end_before(&self, deadline: Instant) -> Result<Vec<T>, Error> {
+        let (rows, stopped) = self.collect_core(Bound::At(deadline), |_| false);
         stopped.into_result(rows)
     }
 

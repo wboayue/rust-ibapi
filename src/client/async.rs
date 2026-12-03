@@ -620,6 +620,12 @@ impl Client {
         self.one_shot_timeout.shared()
     }
 
+    /// The bound set with `ClientBuilder::one_shot_timeout`; `None` when the
+    /// client keeps the defaults or set `no_one_shot_timeout`.
+    pub(crate) fn one_shot_fixed(&self) -> Option<Duration> {
+        self.one_shot_timeout.fixed()
+    }
+
     /// Allocates a request ID for a request this crate sends.
     pub(crate) fn mint_request_id(&self) -> RequestId {
         self.id_manager.next_request_id()

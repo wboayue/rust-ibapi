@@ -4,7 +4,7 @@
 pub(crate) mod common;
 
 #[cfg(feature = "sync")]
-use std::{sync::Mutex, time::Duration};
+use std::sync::Mutex;
 
 #[cfg(feature = "sync")]
 use crossbeam::channel::{Receiver, RecvTimeoutError, Sender};
@@ -585,7 +585,7 @@ impl InternalSubscription {
     /// Waits for next message until specified timeout. Test-only — see
     /// [`try_next`](Self::try_next).
     #[cfg(test)]
-    pub(crate) fn next_timeout(&self, timeout: Duration) -> Option<Response> {
+    pub(crate) fn next_timeout(&self, timeout: std::time::Duration) -> Option<Response> {
         self.next_before(std::time::Instant::now() + timeout).ok().flatten()
     }
 
@@ -603,9 +603,9 @@ impl InternalSubscription {
     }
 
     /// Bounded-wait variant of [`next_routed`](Self::next_routed). Returns
-    /// `None` if no `RoutedItem` arrives within `timeout`.
-    pub(crate) fn next_timeout_routed(&self, timeout: Duration) -> Option<RoutedItem> {
-        self.pick_receiver()?.recv_timeout(timeout).ok()
+    /// `None` if no `RoutedItem` arrives before `deadline`.
+    pub(crate) fn next_before_routed(&self, deadline: std::time::Instant) -> Option<RoutedItem> {
+        self.pick_receiver()?.recv_deadline(deadline).ok()
     }
 
     pub(crate) fn cancel(&self) {

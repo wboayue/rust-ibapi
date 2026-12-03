@@ -380,6 +380,9 @@ pub mod sync_impl {
         /// after 30 minutes; every other one-shot fails after 30 s.
         /// [`no_one_shot_timeout`](Self::no_one_shot_timeout) removes the limit
         /// for requests answered on their own request id.
+        /// `contract_details(..).fetch()` waits without a limit unless
+        /// `timeout` is set here, since a large reply can take long; it is
+        /// not resent after a reconnect.
         ///
         /// The clock starts when the call does and keeps running across a
         /// reconnect and the resends after it: a reconnect that outlasts the
@@ -781,6 +784,9 @@ pub mod async_impl {
         /// after 30 minutes; every other one-shot fails after 30 s.
         /// [`no_one_shot_timeout`](Self::no_one_shot_timeout) removes the limit
         /// for requests answered on their own request id.
+        /// `contract_details(..).fetch()` waits without a limit unless
+        /// `timeout` is set here, since a large reply can take long; it is
+        /// not resent after a reconnect.
         ///
         /// The clock starts when the call does and keeps running across a
         /// reconnect and the resends after it: a reconnect that outlasts the
