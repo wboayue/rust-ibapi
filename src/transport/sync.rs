@@ -380,7 +380,8 @@ impl SharedChannels {
 pub(crate) struct NoticeBroadcaster {
     /// `None` once closed.
     senders: Mutex<Option<Vec<Sender<NoticeEvent>>>>,
-    /// Fed every TWS notice before the fan-out; told of a transport drop by the bus.
+    /// Fed every TWS notice before the fan-out, here; the connection reports
+    /// each socket it opens (`transport_up`), the bus each drop (`transport_lost`).
     pub(crate) link: LinkWatch,
 }
 
@@ -640,7 +641,7 @@ impl<S: Stream> TcpMessageBus<S> {
         debug!("reset message bus");
         // Before failing the routes, so a subscription that reads the reset
         // already sees the new generation.
-        self.session_generation.fetch_add(1, Ordering::AcqRel);
+        let session = self.session_generation.fetch_add(1, Ordering::AcqRel) + 1;
 
         self.requests.fail_all(|| Error::ConnectionReset.into());
         self.orders.fail_all(|| Error::ConnectionReset.into());
@@ -651,7 +652,7 @@ impl<S: Stream> TcpMessageBus<S> {
         self.requested_executions.clear();
         self.live_executions.clear();
         self.order_taps.reset();
-        self.connection.notice_broadcaster.link.transport_lost();
+        self.connection.notice_broadcaster.link.transport_lost(session);
     }
 
     // The three cleanup handlers below remove a registration only when it

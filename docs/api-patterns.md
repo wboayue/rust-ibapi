@@ -612,11 +612,10 @@ for _event in client.notice_stream().iter() {
         // 1100 (or, for a session that connected during the outage, 2110) seen, no 1101 or
         // 1102 since: TWS holds new requests or rejects them with 200.
         TwsLink::Lost { since } => pause_new_requests(since),
-        // Nothing reported since the session began, which is how a healthy session looks.
-        // How long to distrust it is your choice.
-        TwsLink::Unknown { .. } => {}
-        TwsLink::Up => resume_requests(),
-        _ => {}
+        // Up, or nothing reported since the session began, which is how a healthy session
+        // looks. Resume on both: a session that replaced one lost during an outage starts
+        // Unknown and may never see a 1101 or 1102. How long to distrust Unknown is your choice.
+        _ => resume_requests(),
     }
 }
 ```

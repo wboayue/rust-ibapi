@@ -350,7 +350,7 @@ and [order lists](orders.md#order-and-execution-lists-during-an-internet-cut).
   ```
 
 - 2026-11-28 (weekend, paper TWS, server 223; Wi-Fi off for 300 s, 5 s, 10 s and 720 s): both long
-  cuts ended in 1102 with the API socket up (`LinkState::session` stayed 0). 1100 came 48 s
+  cuts ended in 1102 with the API socket up (no client's socket dropped). 1100 came 48 s
   (300 s cut) and 139 s (720 s cut) after the cut. The 12-minute cut brought a second 1100 26 s
   after the network returned and 3 s before the 1102:
 
@@ -363,7 +363,7 @@ and [order lists](orders.md#order-and-execution-lists-during-an-internet-cut).
   ```
 
 - The 5 s and 10 s cuts (22:41:36.525 to 22:41:45.592, 22:43:26.338 to 22:43:40.429) brought no
-  1100, 1101, 1102 or farm notice; `LinkState::tws` stayed `Unknown`.
+  1100, 1101, 1102 or farm notice.
 - In the 300 s cut both HMDS farms reported 2105 (`cashhmds` 10.5 s, `ushmds` 15.4 s after the
   cut) and 2106 before the 1102; neither sent 2107.
 - Streams opened before the cut: market data, tick-by-tick, depth and realtime bars resumed on
@@ -414,8 +414,7 @@ connected before the cut, client B connected 0.1 s after A's 1100; #1300.*
   22:37:08.251 [notice/B] code=1102 req=- "Connectivity between IBKR and Trader Workstation has been restored - data maintained. All data farms are connected: cashfarm; usopt; usfarm; cashhmds; ushmds; secdefnj."
   ```
 
-- B's only link notice (1100, 1101, 1102) was the 1102. With a library that did not read 2110, B's
-  `LinkState::tws` stayed `Unknown` through the outage and became `Up`, `epoch` 1, at the 1102.
+- B's only link notice (1100, 1101, 1102) was the 1102.
 - The clients connected before the cut got no 2110, in this run and in the earlier ones (see
   [Internet cut](#internet-cut-restore-notices-and-which-streams-resume)).
 - So a session that begins inside an outage learns of it from 2110, not 1100.
@@ -468,34 +467,23 @@ one adapter client; #1300, #1315.*
   during the restart were not back-filled (4 slots lost), unlike the burst after an internet cut on
   the same request ([Real-time 5-second bars after an internet
   cut](market-data.md#real-time-5-second-bars-after-an-internet-cut)).
-- 2026-11-29 (weekend, automatic restart at 00:30:00 UTC): TWS closed the socket with EOF, and every
-  client's `LinkState` went to `Unknown` with no farms and `session` 1:
+- 2026-11-29 (weekend, automatic restart at 00:30:00 UTC): TWS closed every client's socket with
+  end of file:
 
   ```text
-  00:27:49.037 [link/placer] tws=Unknown(34.1s) farms=[usfuture:Ok, cashfarm:Ok, usopt:Ok, usfarm:Ok, cashhmds:Ok, ushmds:Ok, secdefnj:Ok] epoch=0 data_losses=0 session=0 (connected true)
   00:30:00.547 [lib] ERROR ibapi::transport::r#async: Connection error detected, attempting to reconnect: Io(Custom { kind: UnexpectedEof, error: "early eof" })
-  00:30:00.594 [link/held] tws=Unknown(0.0s) farms=[] epoch=0 data_losses=0 session=1 (connected false)
-  00:30:00.682 [link/placer] tws=Unknown(0.1s) farms=[] epoch=0 data_losses=0 session=1 (connected false)
   ```
 
 - 2026-11-29 (Sunday, automatic restart at 07:07:00 UTC, server 223; the 00:30 record above ends
   at the socket loss, this one continues onto the new session): the socket dropped at 07:07:00.735,
   the port refused connections for 12 s, and the clients' library reconnect completed at
-  07:07:19.666. On the new session every client's `LinkState` read `Unknown` with `session` 1 and
-  `epoch` 0, and the farms refilled from 2103, 2104, 2106 and 2158 notices, the first at
-  07:07:19.660 (the probe's summary dates the first farm OK after the cut at 07:07:19.664).
-  No 1100, 1101 or 1102 arrived on any client, so `Unknown` held:
-
-  ```text
-  07:07:00.733 [link/active] tws=Unknown(0.1s) farms=[] epoch=0 data_losses=0 session=1 (connected false)
-  07:07:19.683 [link/active] tws=Unknown(0.0s) farms=[cashfarm:Ok, usopt:Broken, usfarm:Ok, ushmds:Ok, secdefnj:Ok] epoch=0 data_losses=0 session=1 (connected true)
-  07:07:19.937 [link/active] tws=Unknown(0.3s) farms=[cashfarm:Ok, usopt:Ok, usfarm:Ok, ushmds:Ok, secdefnj:Ok] epoch=0 data_losses=0 session=1 (connected true)
-  ```
-
-  The probe counted the link notices: `1100/1101/1102 on any client after the restart: 0`, and its
-  summary reads `TWS 1101/1102:             -` and `1100: not sent`. The held client ended the run
-  with `tws=Unknown(17.2s)` and `session=1`. Unlike the 00:30 run, this run got a session on the new
-  connection, so it is the evidence that a new session after a restart gets no link notice.
+  07:07:19.666. On the new session TWS sent farm notices 2103, 2104, 2106 and 2158, the first at
+  07:07:19.660 (the probe's summary dates the first farm OK after the cut at 07:07:19.664), with
+  `usopt` broken, then OK 0.25 s later. No 1100, 1101 or 1102 arrived on any client: the probe
+  counted `1100/1101/1102 on any client after the restart: 0`, and its summary reads
+  `TWS 1101/1102:             -` and `1100: not sent`. Unlike the 00:30 run, this run got a
+  session on the new connection, so it is the evidence that a new session after a restart gets no
+  link notice.
 - A later restart (2026-11-29) and the orders it kept and lost:
   [Orders across a TWS restart](orders.md#orders-across-a-tws-restart).
 - **Not probed:** a restart that needs a login or a manual quit, how long 10141 lasts then, a
