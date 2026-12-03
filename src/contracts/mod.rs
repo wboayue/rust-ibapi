@@ -51,7 +51,7 @@ pub mod tick_types;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 /// SecurityType enumerates available security types
 ///
-/// `Other` preserves a wire value this crate does not model; `Display` writes
+/// `Unknown` preserves a wire value this crate does not model; `Display` writes
 /// it back unchanged. Parse a wire string with `s.parse::<SecurityType>()`.
 pub enum SecurityType {
     /// Stock (or ETF)
@@ -89,11 +89,11 @@ pub enum SecurityType {
     /// Event contract (`EC`)
     EventContract,
     /// A security type this crate does not model, holding the raw wire value
-    Other(String),
+    Unknown(String),
 }
 
 impl SecurityType {
-    /// Return the IBKR wire string; for `Other` it borrows the raw value.
+    /// Return the IBKR wire string; for `Unknown` it borrows the raw value.
     pub fn as_str(&self) -> &str {
         match self {
             SecurityType::Stock => "STK",
@@ -113,7 +113,7 @@ impl SecurityType {
             SecurityType::CFD => "CFD",
             SecurityType::StructuredProduct => "IOPT",
             SecurityType::EventContract => "EC",
-            SecurityType::Other(name) => name,
+            SecurityType::Unknown(name) => name,
         }
     }
 
@@ -141,7 +141,7 @@ impl SecurityType {
     }
 }
 
-impl_wire_enum!(SecurityType, fallback Other);
+impl_wire_enum!(SecurityType, fallback Unknown);
 
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1156,7 +1156,7 @@ pub struct ContractDescription {
     /// Security types of the derivatives listed on this contract, such as
     /// [`Option`](SecurityType::Option), [`Warrant`](SecurityType::Warrant) or
     /// [`Future`](SecurityType::Future). A code the crate doesn't model is
-    /// [`SecurityType::Other`]; an empty entry is dropped.
+    /// [`SecurityType::Unknown`]; an empty entry is dropped.
     pub derivative_security_types: Vec<SecurityType>,
 }
 

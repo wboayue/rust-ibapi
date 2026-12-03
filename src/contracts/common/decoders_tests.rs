@@ -406,7 +406,7 @@ fn decode_contract_details_types_under_security_type() {
         (Some("STK"), Some(SecurityType::Stock)),
         (Some("FUT"), Some(SecurityType::Future)),
         (Some("IND"), Some(SecurityType::Index)),
-        (Some("NEWTYPE"), Some(SecurityType::Other("NEWTYPE".into()))),
+        (Some("NEWTYPE"), Some(SecurityType::Unknown("NEWTYPE".into()))),
         (Some(""), None),
         (None, None),
     ];
@@ -475,7 +475,7 @@ fn decode_symbol_samples_types_derivative_security_types() {
             vec![
                 SecurityType::StructuredProduct,
                 SecurityType::EventContract,
-                SecurityType::Other("NEWTYPE".into()),
+                SecurityType::Unknown("NEWTYPE".into()),
             ],
         ),
         (&["OPT", ""], vec![SecurityType::Option]),

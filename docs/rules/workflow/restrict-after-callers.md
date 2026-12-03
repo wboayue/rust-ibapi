@@ -51,7 +51,7 @@ trips `-D warnings`.
 permanently. Justify each application; one added "for headroom" is the likeliest to be reverted.
 
 The deciding question: **where does an unrecognized input land?** If it maps to `None` or an
-`Unknown` / `Other` variant, the set is closed from the caller's side however the wire grows,
+`Unknown` variant, the set is closed from the caller's side however the wire grows,
 and the attribute only forces a dead `_` arm. `ConnectivityStatus::from_code` returns `None` for
 unknown codes, so `ConnectivityStatus` stays exhaustive (#689) though its sibling
 `NoticeCategory` is not. Sibling consistency is not a reason.

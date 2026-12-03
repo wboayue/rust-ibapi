@@ -9,7 +9,7 @@ triggers:
   - adding a FromStr impl for a wire value
 symbols: [parse_required, parse_optional, FromStr, impl_wire_enum, impl_wire_code, Error::Parse, Unknown]
 related: [proto-only-decoding, fixture-builders, modernize-touched-modules]
-precedents: ["#518", "#556", "#558", "#559", "#647", "#774", "#822", "#825", "#829", "#832", "#827", "#855", "#1070", "#1071", "#1180", "#1218", "#1220", "#1222", "#1233", "#1238", "#1245", "#1253", "#1254", "#1258", "#1261", "#1302", "#1303", "#1330", "#1364", "#1375", "#1362", "#1376", "#1453"]
+precedents: ["#518", "#556", "#558", "#559", "#647", "#774", "#822", "#825", "#829", "#832", "#827", "#855", "#1070", "#1071", "#1180", "#1218", "#1220", "#1222", "#1233", "#1238", "#1245", "#1253", "#1254", "#1258", "#1261", "#1302", "#1303", "#1330", "#1364", "#1375", "#1362", "#1376", "#1453", "#1507"]
 ---
 
 Before typing a `String` field as an enum, **verify the wire actually carries enumerated
@@ -36,7 +36,7 @@ Where the reference client treats an absent field as unset and still delivers th
 
 **An unrecognized value on a streaming path parses as `Unknown(String)`.** A parse failure there
 terminates the subscription, so a value IBKR adds later must not become an outage: use
-`impl_wire_enum!(Name, fallback Unknown)`. Empty still errors. Matching stays exact and
+`impl_wire_enum!(Name, fallback Unknown)`; the macro accepts no other variant name. Empty still errors. Matching stays exact and
 case-sensitive (a case variant lands in `Unknown`, never coerced). The enum stays exhaustive so
 the compiler points callers at the new arm; the payload variant costs `Copy` and makes `as_str`
 return `&str`. No decode-time log — callers own the signal (`docs/migration-4.0.md` §9).
@@ -163,7 +163,7 @@ re-deriving which fields were converted.
   field as `Option`, so encode(decode(p)) == p except an absent conjunction flag (returns as
   `Some(true)`). Absent `type` is `Error::Parse`. The panicking `From<i32> for OrderCondition` was
   removed.
-- #855 — `SecurityType` onto `impl_wire_enum!(SecurityType, fallback Other)`. `sec_type` is the
+- #855 — `SecurityType` onto `impl_wire_enum!(SecurityType, fallback Other)` (`Unknown` since #1507). `sec_type` is the
   #822-style exception: requiring it would end every stream carrying a contract without one (the
   failure #840 fixed). The `ContractData` decoder takes `required` (`src/proto/decoders.rs`) for
   both submessages, as `EDecoder.cs` drops such a frame.
@@ -221,3 +221,6 @@ re-deriving which fields were converted.
   (`docs/wire-facts/protocol.md`). Open although the read is one-shot, because `update_config`
   writes the config back: an unmodeled value must return unchanged. `clearing_intent` stayed a
   `String`: TWS accepted any value and echoed `IB`, so the wire gave no vocabulary to type.
+- #1507 — `SecurityType::Other(String)` became `SecurityType::Unknown(String)`, the catch-all name
+  of the other 14 `fallback` enums (`git grep -h -o -E 'impl_wire_enum!\(\w+, fallback \w+\)' --
+  src`). No serde change: the variant serializes as its wire string (#1245).
