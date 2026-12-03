@@ -66,6 +66,16 @@ impl OneShotTimeout {
             Self::Unset | Self::Unbounded => ONE_SHOT_TIMEOUT,
         }
     }
+
+    /// The caller's own bound, set with `one_shot_timeout(timeout)`; `None`
+    /// otherwise. For a request whose answer can legitimately take long, such
+    /// as `contract_details(..).fetch()`, where no default bound fits.
+    pub(crate) fn fixed(self) -> Option<Duration> {
+        match self {
+            Self::Fixed(timeout) => Some(timeout),
+            Self::Unset | Self::Unbounded => None,
+        }
+    }
 }
 
 /// Fold a one-shot subscription's single response into a result.
