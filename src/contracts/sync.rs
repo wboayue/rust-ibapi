@@ -293,8 +293,9 @@ impl Client {
     /// [`OptionChainBuilder::fetch`] to collect it.
     ///
     /// For a futures underlying use [`futures_option_chain`](Self::futures_option_chain),
-    /// which names the exchange TWS requires; here TWS answers
-    /// `SecurityType::Future` with 321 ("Missing exchange for security type FUT").
+    /// which names the exchange TWS requires. Here `SecurityType::Future` makes the
+    /// terminal return [`Error::InvalidArgument`] with nothing sent, since TWS would answer
+    /// 321 ("Missing exchange for security type FUT").
     ///
     /// # Arguments
     /// * `symbol` - Symbol of the underlying.
