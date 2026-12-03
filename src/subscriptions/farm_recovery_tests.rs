@@ -1,28 +1,49 @@
+use std::time::Instant;
+
 use super::*;
 use crate::common::test_utils::helpers::test_notice;
+use crate::messages::Notice;
+use crate::transport::link_state::{LinkEvent, LinkMachine};
 
-fn notice(code: i32, message: &str) -> NoticeEvent {
-    NoticeEvent::Notice(test_notice(code, message))
+/// What reaches the client's link state, and when the request was opened.
+enum Event {
+    Notice(Notice),
+    /// The transport dropped.
+    ConnectionLost,
+    /// The request was opened. A case without one opens before its first event.
+    Opened,
 }
 
-fn hmds_broken(farm: &str) -> NoticeEvent {
+fn notice(code: i32, message: &str) -> Event {
+    Event::Notice(test_notice(code, message))
+}
+
+fn hmds_broken(farm: &str) -> Event {
     notice(2105, &format!("HMDS data farm connection is broken:{farm}"))
 }
 
-fn hmds_ok(farm: &str) -> NoticeEvent {
+fn hmds_ok(farm: &str) -> Event {
     notice(2106, &format!("HMDS data farm connection is OK:{farm}"))
 }
 
-fn hmds_inactive(farm: &str) -> NoticeEvent {
+fn hmds_inactive(farm: &str) -> Event {
     notice(
         2107,
         &format!("HMDS data farm connection is inactive but should be available upon demand.{farm}"),
     )
 }
 
+fn lost() -> Event {
+    notice(1100, "Connectivity between IB and TWS has been lost.")
+}
+
+fn restored() -> Event {
+    notice(1102, "Connectivity restored - data maintained.")
+}
+
 struct Case {
     name: &'static str,
-    events: Vec<NoticeEvent>,
+    events: Vec<Event>,
     expected: Recovery,
     /// Why TWS answers a reopen then, or would not answer one yet.
     evidence: &'static [&'static str],
@@ -33,12 +54,6 @@ const REOPEN: Recovery = Recovery::Reopen { gap: Gap::LiveUpdatesLost };
 
 fn cases() -> Vec<Case> {
     vec![
-        Case {
-            name: "nothing seen",
-            events: vec![],
-            expected: WAITING,
-            evidence: &["market-data.md#historical-requests-sent-during-an-internet-cut-are-held"],
-        },
         Case {
             name: "farm broke, nothing since",
             events: vec![hmds_broken("cashhmds")],
@@ -52,6 +67,15 @@ fn cases() -> Vec<Case> {
             evidence: &[
                 "market-data.md#historical-requests-sent-during-an-internet-cut-are-held",
                 "market-data.md#keep-up-to-date-bars-after-an-internet-cut",
+            ],
+        },
+        Case {
+            name: "no HMDS farm broken: the 10182's farm is back already",
+            events: vec![],
+            expected: REOPEN,
+            evidence: &[
+                "market-data.md#keep-up-to-date-bars-after-an-internet-cut",
+                "market-data.md#historical-requests-sent-during-an-internet-cut-are-held",
             ],
         },
         Case {
@@ -74,7 +98,7 @@ fn cases() -> Vec<Case> {
         },
         Case {
             name: "1102 while a farm is still broken (TWS holds the new request until it returns)",
-            events: vec![hmds_broken("cashhmds"), notice(1102, "Connectivity restored - data maintained.")],
+            events: vec![hmds_broken("cashhmds"), lost(), restored()],
             expected: REOPEN,
             evidence: &[
                 "market-data.md#historical-requests-sent-during-an-internet-cut-are-held",
@@ -83,9 +107,15 @@ fn cases() -> Vec<Case> {
         },
         Case {
             name: "1101",
-            events: vec![hmds_broken("cashhmds"), notice(1101, "Connectivity restored - data lost.")],
+            events: vec![hmds_broken("cashhmds"), lost(), notice(1101, "Connectivity restored - data lost.")],
             expected: REOPEN,
             evidence: &["ASSUMED: Keep-up-to-date bars ended by 10182, then a 1101"],
+        },
+        Case {
+            name: "an 1102 before the request was opened is not a recovery",
+            events: vec![lost(), restored(), Event::Opened, hmds_broken("cashhmds")],
+            expected: WAITING,
+            evidence: &["LIBRARY: only a restore after the request was opened counts"],
         },
         Case {
             name: "an earlier recovery does not cover a later break",
@@ -94,8 +124,8 @@ fn cases() -> Vec<Case> {
             evidence: &["LIBRARY: only a recovery after the last break counts"],
         },
         Case {
-            name: "an earlier recovery does not survive a later 1100",
-            events: vec![hmds_ok("euhmds"), notice(1100, "Connectivity between IB and TWS has been lost.")],
+            name: "the link lost is not a recovery",
+            events: vec![hmds_broken("cashhmds"), lost()],
             expected: WAITING,
             evidence: &["protocol.md#internet-cut-restore-notices-and-which-streams-resume"],
         },
@@ -109,28 +139,38 @@ fn cases() -> Vec<Case> {
             ],
         },
         Case {
-            name: "notices dropped: the recovery may have been one of them",
-            events: vec![hmds_broken("cashhmds"), NoticeEvent::Gap(Gap::Lagged { skipped: 3 })],
-            expected: REOPEN,
-            evidence: &["market-data.md#historical-requests-sent-during-an-internet-cut-are-held"],
-        },
-        Case {
-            name: "reconnected: reopen with a gap",
-            events: vec![hmds_broken("cashhmds"), NoticeEvent::Gap(Gap::Reconnected)],
+            name: "connection lost: reopen with a gap",
+            events: vec![hmds_broken("cashhmds"), Event::ConnectionLost],
             expected: Recovery::Reopen { gap: Gap::Reconnected },
             evidence: &["LIBRARY: the request died with the old session"],
         },
     ]
 }
 
+/// Feed `events` to a fresh link machine; the recovery the state at the end says.
+fn run(events: &[Event]) -> Recovery {
+    let now = Instant::now();
+    let mut machine = LinkMachine::new(now);
+    let mut sessions = 0;
+    // A case without `Opened` opens before its first event.
+    let mut opened = FarmRecovery::opened(&machine.state);
+    for event in events {
+        match event {
+            Event::Notice(notice) => machine.step(LinkEvent::Notice(notice), now),
+            Event::ConnectionLost => {
+                sessions += 1;
+                machine.step(LinkEvent::TransportLost { session: sessions }, now);
+            }
+            Event::Opened => opened = FarmRecovery::opened(&machine.state),
+        }
+    }
+    opened.recovery(&machine.state)
+}
+
 #[test]
 fn recovery_waits_for_tws_to_report_one() {
     for case in cases() {
-        let mut recovery = FarmRecovery::default();
-        for event in &case.events {
-            recovery.observe(event);
-        }
-        assert_eq!(recovery.recovery(), case.expected, "{}", case.name);
+        assert_eq!(run(&case.events), case.expected, "{}", case.name);
     }
 }
 
@@ -143,14 +183,14 @@ fn rows_cite_evidence() {
     }
 }
 
-fn shown(event: &NoticeEvent) -> String {
+fn shown(event: &Event) -> String {
     match event {
-        NoticeEvent::Notice(notice) => match notice.data_farm().and_then(|farm| farm.name) {
+        Event::Notice(notice) => match notice.data_farm().and_then(|farm| farm.name) {
             Some(farm) => format!("{} {farm}", notice.code),
             None => notice.code.to_string(),
         },
-        NoticeEvent::Gap(gap) => format!("`Gap::{gap:?}`"),
-        NoticeEvent::DroppedFrame(_) => "dropped frame".to_string(),
+        Event::ConnectionLost => "connection lost".to_string(),
+        Event::Opened => "request opened".to_string(),
     }
 }
 
@@ -158,9 +198,9 @@ fn shown(event: &NoticeEvent) -> String {
 fn docs_mirror_the_farm_recovery_table() {
     use crate::common::test_utils::spec_evidence;
 
-    let mut table = String::from("| Case | Notices since the request was opened | Next | Evidence |\n| --- | --- | --- | --- |\n");
+    let mut table = String::from("| Case | Link events since the request was opened | Next | Evidence |\n| --- | --- | --- | --- |\n");
     for case in cases() {
-        let notices = if case.events.is_empty() {
+        let events = if case.events.is_empty() {
             "none".to_string()
         } else {
             case.events.iter().map(shown).collect::<Vec<_>>().join(", ")
@@ -169,7 +209,7 @@ fn docs_mirror_the_farm_recovery_table() {
             Recovery::Waiting => "wait".to_string(),
             Recovery::Reopen { gap } => format!("reopen behind `Gap::{gap:?}`"),
         };
-        table += &format!("| {} | {notices} | {next} | {} |\n", case.name, spec_evidence::cell(case.evidence));
+        table += &format!("| {} | {events} | {next} | {} |\n", case.name, spec_evidence::cell(case.evidence));
     }
     spec_evidence::assert_mirrored("farm recovery", &table);
 }

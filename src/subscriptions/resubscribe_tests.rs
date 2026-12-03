@@ -623,14 +623,15 @@ async fn resubscribing_reopens_after_10182_once_tws_reports_recovery_async() {
 /// tests above run them through the dispatcher; these name each one.
 mod steps {
     use crate::common::test_utils::helpers::test_notice;
-    use crate::subscriptions::farm_recovery::Recovery;
-    use crate::subscriptions::resubscribe::{notices_ended, opened, read, waited, FarmWatch, State, Step};
+    use crate::notices::LinkState;
+    use crate::subscriptions::farm_recovery::{FarmRecovery, Recovery};
+    use crate::subscriptions::resubscribe::{notices_ended, opened, read, waited, State, Step};
     use crate::subscriptions::{Gap, SubscriptionItem};
     use crate::Error;
 
-    type TestStep = Step<&'static str, (), u32>;
+    type TestStep = Step<&'static str, u32>;
 
-    fn state(state: State<&'static str, ()>) -> String {
+    fn state(state: State<&'static str>) -> String {
         match state {
             State::Opening { gap } => format!("Opening {gap:?}"),
             State::Reading(subscription, None) => format!("Reading {subscription}"),
@@ -658,8 +659,17 @@ mod steps {
         }
     }
 
-    fn watch() -> Option<FarmWatch<()>> {
-        Some(FarmWatch::new(()))
+    fn watch() -> Option<FarmRecovery> {
+        let link = LinkState {
+            tws: crate::notices::TwsLink::Unknown {
+                since: std::time::Instant::now(),
+            },
+            farms: Vec::new(),
+            epoch: 0,
+            data_losses: 0,
+            session: 0,
+        };
+        Some(FarmRecovery::opened(&link))
     }
 
     fn ended_by_farm_loss() -> Error {
@@ -761,7 +771,7 @@ mod steps {
 
     #[test]
     fn no_recovery_yet_reads_another_notice() {
-        assert!(waited::<&str, (), u32>(Recovery::Waiting).is_none());
+        assert!(waited::<&str, u32>(Recovery::Waiting).is_none());
     }
 
     #[test]

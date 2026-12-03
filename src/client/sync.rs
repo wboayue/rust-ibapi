@@ -439,6 +439,8 @@ impl Client {
     /// request's first item. Its `Bars` hold the outage's bars and overlap the bars already
     /// received: replace them, don't append. The recoveries probed are the 1102 and the HMDS
     /// farm's OK; a 1101, or a broken farm going inactive, is treated the same, unprobed.
+    /// It reads them from [`link_state`](Self::link_state), so a lagging notice stream
+    /// does not hide one.
     ///
     /// The wait has no time limit: a request sent before TWS recovers is held until it does,
     /// and in the probe where TWS reported no recovery it answered no request for 27 minutes.
