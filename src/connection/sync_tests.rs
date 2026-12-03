@@ -315,7 +315,7 @@ fn handshake_unexpected_eof_returns_connection_rejected() {
 }
 
 /// Socket whose reads time out `timeouts_per_frame` times before each frame,
-/// like a `TcpSocket` whose 1s read timeout fires while a loaded gateway is
+/// like a `Socket` whose 1s read timeout fires while a loaded gateway is
 /// slow to answer. Delegates to a `MemoryStream` once the timeouts are spent.
 #[derive(Debug)]
 struct SlowSocket {

@@ -82,8 +82,8 @@ compile_error!(
     "You must enable at least one of the 'sync' or 'async' features to use this crate.\n\
      The 'async' feature is enabled by default; if you disabled default features, be sure to\n\
      opt back into either API:\n\
-         ibapi = { version = \"4.0\", default-features = false, features = [\"sync\"] }\n\
-         ibapi = { version = \"4.0\", default-features = false, features = [\"async\"] }\n\
+         ibapi = { version = \"6.0\", default-features = false, features = [\"sync\"] }\n\
+         ibapi = { version = \"6.0\", default-features = false, features = [\"async\"] }\n\
      You may also enable both to access the synchronous API under `client::blocking`."
 );
 
@@ -182,6 +182,11 @@ pub(crate) mod common;
 
 pub use common::timezone::register_timezone_alias;
 
+/// The time zone `Client::time_zone()` returns, and the `time_tz` trait that reads its name
+/// and converts times with it, re-exported so a caller needs no `time_tz` dependency of its
+/// own. A `time_tz` major version bump is a breaking change here.
+pub use time_tz::{TimeZone, Tz};
+
 /// Display groups subscription support
 pub mod display_groups;
 
@@ -201,6 +206,7 @@ pub mod market_data;
 pub(crate) mod messages;
 /// APIs for retrieving news data including articles, bulletins, and providers
 pub mod news;
+pub mod notices;
 /// Data types for building and placing orders.
 pub mod orders;
 /// APIs for working with the market scanner.
@@ -230,20 +236,10 @@ pub use client::ClientBuilder;
 #[doc(inline)]
 pub use transport::rate_limiter::RateLimiter;
 
-#[doc(inline)]
-pub use transport::link_state::{LinkState, TwsLink};
-
 pub(crate) use messages::ToField;
 
 #[doc(inline)]
-pub use messages::{CancelReply, ConnectivityStatus, DataFarm, DataFarmKind, IncomingMessages, Notice, NoticeCategory, OutgoingMessages};
-
-#[doc(inline)]
-pub use messages::{
-    DATA_ADVISORY_CODES, ORDER_CANCELLED_CODE, ORDER_CHANGE_REJECTION_CODES, ORDER_CREATION_PENDING_CODE, ORDER_MESSAGE_CODE, ORDER_REJECTION_CODES,
-    ORDER_REJECTION_CODE_RANGE, POSITIONS_UNAVAILABLE_CODE, REQUEST_ERROR_CODES, SUBSCRIPTION_DISCONNECTED_CODE, SYSTEM_MESSAGE_CODES,
-    WARNING_CODE_RANGE,
-};
+pub use messages::IncomingMessages;
 
 #[cfg(test)]
 pub(crate) mod stubs;

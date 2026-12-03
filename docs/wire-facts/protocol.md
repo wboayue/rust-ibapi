@@ -36,13 +36,13 @@ the cancel; types whose code is verified here now skip it, so the reply no longe
 
 | Request | Terminal error | Cancel reply |
 | --- | --- | --- |
-| market_data (stream and snapshot) | 200, 354, 10168 | 300 |
-| realtime_bars | 200, 354, 420 | 300 |
-| tick_by_tick | 200, 10189 | 300 |
-| market_depth | 200, 354 | 310 |
+| market_data (stream and snapshot) | 200, 354, 10089, 10168 | 300 |
+| realtime_bars | 200, 354, 420, 10089 | 300 |
+| tick_by_tick | 200, 10089, 10189 | 300 |
+| market_depth | 200, 354, 10089 | 310 |
 | market_depth | 10092 (no depth for the security type and exchange) | none |
 | historical_data (subscribe / fetch) | 200, 162, 10314 | 366 "No historical data query found" |
-| historical_data (subscribe_with_updates) | 162, 321 | 366 ([65 s capture](#cancel-after-a-rejected-keepuptodate-historical-request)) |
+| historical_data (subscribe_with_updates) | 200, 162, 321 | 366 ([65 s capture](#cancel-after-a-rejected-keepuptodate-historical-request)) |
 | pnl | 321 | 10185 |
 | pnl_single | 321 | 10186 |
 | scanner | 162 (disabled scan code) | 365 |
@@ -61,6 +61,9 @@ the cancel; types whose code is verified here now skip it, so the reply no longe
   bars streamed. With the delayed type, ESZ6 drew 354 instead and MSFT drew 10089 under both
   types (420 at 16:42 UTC). Market data, tick-by-tick and keep-up-to-date requests on these
   contracts drew 10089, 354, 162 or 321, never 420.
+- `subscribe_with_updates` skips the cancel after 200 and 321 only. After 162 it still sends
+  one: 162 also carries a pacing violation, whose form was not probed. Realtime bars skip it
+  after 420 only for the two probed texts above, for the same reason.
 - The reply has no recipient; the transport logs `no recipient for error` at INFO. It does not
   reach `notice_stream()`. Cost: one wasted write and one log line.
 - A cancel that draws no reply proves nothing either way, so those types keep cancelling.
@@ -68,22 +71,26 @@ the cancel; types whose code is verified here now skip it, so the reply no longe
   no error, so no terminal error could be provoked.
 - 10314 came from a 1975 end date (IB rejects that old a date), not a format problem.
 - Skipping the cancel is opt-in per verified code (`StreamDecoder::rejection_ends_request`). A
-  global skip was rejected: a code we treat as terminal may not end the request at TWS, and
-  skipping would leak TWS resources. 10197 does not end a market data request at all (see
-  [Streams across an internet outage](market-data.md#streams-across-an-internet-outage)), and
-  after 10299 on historical bars TWS sends the bars.
-- 10182 on a keep-up-to-date bar request (paper TWS, server 223, 2026-11-26 outage runs): the
-  cancel drew 366 within 3 ms in 4 of 4 cases, and no frame followed a 10182 in 1587 s and 390 s.
-  `HistoricalDataFrame` skips that cancel.
-
-  ```text
-  12:01:30.656 [10182] Failed to request live updates (disconnected).   (request 1500000003)
-  12:01:30.659 -> cancelHistoricalData 1500000003
-  12:01:30.660 no recipient for error (id=1500000003): [366] No historical data query found for ticker id:1500000003
-  ```
-
-- **Not probed:** 354 and 10168 on market data during RTH; the cancel reply after 10197; market
-  depth 354 on a stock.
+  global skip was rejected: a code we treat as terminal may not end the request at TWS (10197
+  on market data, after which TWS resumed the ticks in an internet outage; 10299 on historical
+  bars, after which TWS sends the bars), and skipping would
+  leak TWS resources.
+- 10182 on a keep-up-to-date bar request: a cancel drew 366 in the 2026-11-26 runs; no cancel
+  was written after a 10182 in the 2026-11-30 runs, so their reply is not observed; see
+  [Keep-up-to-date bars after an internet
+  cut](market-data.md#keep-up-to-date-bars-after-an-internet-cut).
+- **During US hours** (*live 2026-12-01 10:07-10:10 ET, paper Gateway, server 226; raw request
+  and cancel from a temporary test*): 354 on market data (SAP IBIS, 700 SEHK, VOD LSE, 7203
+  TSEJ; stream and snapshot) → cancel 300 "Can't find EId" 70-250 ms later. 354 on market depth
+  for stocks (IBM ARCA, SAP IBIS, 700 SEHK) → cancel 310 "Can't find the subscribed market
+  depth". Both match the table above.
+  - ES, IBM and MSFT streamed on this account, so none drew 354 or 10168. With
+    the delayed type, SEHK, LSE and ASX streamed delayed quotes, while SAP and 7203 still drew
+    354; 7203 then drew 10197 "No market data during competing live session" 2.5 s after the
+    300.
+  - Depth for AAPL on NASDAQ and IBM on NYSE: no frame and no error in 4 s, then the cancel
+    drew 310. TWS dropped the request without an error. On SMART, AAPL and IBM drew 10092.
+- **Not probed:** 10168 (no contract drew it); the cancel reply after 10197.
 
 ### Cancel after a rejected keepUpToDate historical request
 
@@ -117,10 +124,11 @@ requests; first run 2026-11-25 09:57-10:01 UTC off-hours, same server.*
 - Pacing violation: not provoked. Three identical requests (EUR.USD `MIDPOINT`, 1 h bars) 0.3 s
   apart, and then eight for the same contract with different durations 0.15 s apart, were all
   served.
-- `HistoricalDataFrame::rejection_ends_request` matches 200, 321 and 10182 (above) under
-  `keep_up_to_date`. 162 still cancels, since its pacing-violation form is unchecked.
+- `HistoricalDataFrame::rejection_ends_request` matches 200 and 321 under `keep_up_to_date`. 162
+  still cancels, since its pacing-violation form is unchecked.
 - **Not probed:** a pacing-violation 162; 354 on a historical request (no contract tried drew
-  354); RTH.
+  354); RTH. 10182 came only from internet cuts, in other runs; see [Keep-up-to-date bars after
+  an internet cut](market-data.md#keep-up-to-date-bars-after-an-internet-cut).
 
 ### Cancel after a request TWS finished
 
@@ -137,17 +145,12 @@ requests; first run 2026-11-25 09:57-10:01 UTC off-hours, same server.*
 
 ### 10089 ends the request without an end marker
 
-*Live 2026-11-24 off-hours, paper TWS, server 223, market data type real-time.*
+*Live 2026-11-24, paper TWS, server 223.*
 
-- AAPL snapshot, AAPL streaming market data and AAPL realtime bars each drew 10089 "Requested
-  market data requires additional subscription for API ... Delayed market data is available",
-  then nothing for 12-15 s: no ticks, no TickSnapshotEnd. A cancel afterwards drew 300 every
-  time, so TWS had already ended the request.
-- The client classifies 10089 as a data advisory (`DATA_ADVISORY_CODES`), so the stream stays
-  open and its drop still sends the cancel.
-- With market data type delayed (3) or delayed-frozen (4), the same requests drew 10167 and
-  delayed ticks; frozen (2) drew 10168.
-- **Not probed:** RTH, and an account with delayed data enabled for the API.
+10089 ends a market data, snapshot, realtime bars, tick-by-tick or depth request: nothing
+follows it under any market data type, and a later cancel draws 300 (310 for depth). The
+client ends the subscription on it and skips the cancel. Runs, the per-type matrix and what
+was not probed: [market data type and permission notices](market-data.md#market-data-type-and-permission-notices).
 
 ### Cancel of a running historical bar request (162)
 
@@ -220,50 +223,121 @@ connectivity flaps; #1209 (`FARM_CODES`, `Notice::data_farm` in `src/messages/no
   available upon demand.cashfarm`, about 2.5 min after the cashfarm quote was cancelled. It
   arrived as two identical frames (both in the raw capture, so TWS sends it twice).
   `Notice::data_farm` parsed every notice above to the right kind, status and name.
-- TWS server 223 also sends the broken codes 2103, 2105 and 2157, seen in the 2026-11-25 outage
-  runs (see [Internet outage: notices and timing](#internet-outage-notices-and-timing)).
-- **Not probed:** 2107 (HMDS inactive) after a break; idling brought none (see
-  [2107 on historical-data farms](#2107-on-historical-data-farms)). Farms other than those named
-  above.
+- Gateway 226, 2026-12-01 RTH: `2108 Market data farm connection is inactive but should be
+  available upon demand.usopt` (four times in one log), the same `.` form.
+- **Not probed:** 2107 (HMDS inactive): `ushmds` stayed up through 30 min idle after one
+  head-timestamp request. Farms other than those named above.
+- Later: non-OK codes on TWS are settled in
+  [Internet cut](#internet-cut-restore-notices-and-which-streams-resume): 2103, 2105 and 2157
+  came on TWS 223. In the 5 runs that had an 1100 it followed the first broken notice by 1.2 to
+  45.3 s; one run had broken notices and no 1100.
 
-### 2107 on historical-data farms
+### Internet cut: restore notices and which streams resume
 
-*Live 2026-11-28 weekend, paper TWS, server 223; one client, one EUR.USD historical request and one
-AAPL head timestamp, then 35 minutes idle.*
+*Live 2026-11-30 (Monday, US regular hours, 17:47 to 19:44 UTC), paper TWS, server 223; internet
+cut by switching Wi-Fi off; 6 runs of 4 API connections each; #1300.*
 
-- No HMDS farm reported 2107 (inactive) in 35 idle minutes. The connect burst had reported all
-  three OK:
+Each run held these requests open across the cut: market data, tick-by-tick, 5-second bars, and
+1-minute keep-up-to-date bars on EUR.USD and BTC/PAXOS; EUR.USD depth; PnL; positions; account
+updates; account summary. A resting AAPL order stayed in place. Times are UTC. N is seconds
+after the internet returned.
+
+| Run | Cut, measured | 1100 | 1102 (N) |
+|---|---|---|---|
+| A | 15 s planned, 19.1 s | none | none |
+| B | 15 s planned, 19.1 s | 18:09:26.3 | 18:09:32.9 (30.9) |
+| C | 2 min planned, 123.4 s | 18:15:07.4, 18:16:49.0 | 18:16:57.3 (22.5) |
+| D | 6 min planned, 364.6 s | 18:23:40.8 | 18:29:40.1 (28.1) |
+| E | 20 min planned, 1503.1 s | 18:37:21.4, 19:03:00.7, 19:03:37.8 | none |
+| F | 20 min planned, 1205.6 s | 19:10:15.9 | 19:30:20.7 (63.6) |
+
+- **Restore notice**: B, C, D and F ended in a 1102 "data maintained". A and E drew no restore
+  notice. In A, six farms broke between N+1.1 and N+21.9 and each recovered within 1.5 s, with no
+  1100. In E, no farm came back and no 1102 arrived in the 140 s between the internet returning and
+  the end of the run; TWS showed the 1100 again 77 s and 114 s after the return.
+- **Never seen**: 0 frames of 1101, 1104, or 2110 on any connection. Every connection stayed up:
+  no socket close and no client-side connection-lost error.
+- **1100 timing**: it followed the first 2103 or 2105 in the 5 runs that had an 1100, B to F (by 1.2 s in E, 3.3
+  s in D, 24.5 s in B, 26.0 s in C, 45.3 s in F). In B the only 1100 came 24.2 s after the
+  internet returned and 6.7 s before the 1102. In C a second 1100 came 14.2 s after the return.
+- **1102 text**: B, C, and D read "All data farms are connected: ...". F listed two farms as not
+  connected, and the streams on those farms stayed silent until each farm's own OK:
 
   ```text
-  16:06:56.699 code=2106 "HMDS data farm connection is OK:euhmds"
-  16:06:56.699 code=2106 "HMDS data farm connection is OK:cashhmds"
-  16:06:56.699 code=2106 "HMDS data farm connection is OK:ushmds"
+  19:30:20.684 NOTICE code=1102 req=None msg="Connectivity between IBKR and Trader Workstation has been restored - data maintained. The following farms are connected: cashfarm; uscrypto; usfarm; usopt; euhmds; secdefnj. The following farms are not connected: cashhmds; ushmds."
   ```
 
-- So the link state's rows for 2107 rest on a broken farm going inactive during an outage, which
-  is still not probed.
-- **Not probed:** 2107 after 2105 in an outage; IB Gateway; HMDS farms other than those the
-  requests used.
+Every stream kind resumed on its old request id, with no new request, in B, C, D, and F. First
+item after the cut, in seconds after N:
 
-### Internet outage: notices and timing
+| Stream | B | C | D | F |
+|---|---|---|---|---|
+| 1102 | 30.9 | 22.5 | 28.1 | 63.6 |
+| 2104 cashfarm / uscrypto | 5.4 / 1.4 | 16.5 / 16.5 | 21.9 / 22.2 | 34.7 / 34.5 |
+| 2106 cashhmds / ushmds | 0.7 / 0.8 | 16.4 / 16.2 | 22.8 / 22.6 | 87.7 / 92.7 |
+| Market data EUR.USD / BTC | 5.5 / 1.5 | 16.7 / 16.7 | 22.2 / 22.7 | 34.9 / 34.7 |
+| Depth EUR.USD | 30.7 | 16.8 | 22.4 | 35.1 |
+| Tick-by-tick bid/ask EUR.USD / BTC | 1.4 / 1.6 | 19.9 / 16.9 | 23.8 / 23.6 | 88.7 / 93.5 |
+| 5-second bars EUR.USD / BTC | 0.9 / 1.0 | 16.7 / 16.4 | 23.0 / 22.9 | 87.9 / 92.9 |
+| PnL | 2.4 | 17.0 | 23.9 | 34.8 |
+| Positions | 27.8 | 15.4 | 21.1 | 33.4 |
+| Account updates | 27.9 | 15.6 | 21.2 | 33.5 |
+| Account summary | 31.0 | 22.7 | 28.3 | 63.7 |
 
-*Live 2026-11-25 12:40-13:08 UTC and 2026-11-26 12:00-12:35 UTC (US pre-market, FX open), paper
-TWS, server 223; Wi-Fi off for 15 s, 2 min, 6 min and 20 min, router uplink unplugged for 2 min,
-four API clients connected; #1300.*
+- **Own farm decides**: the 1102 did not trigger the resume. Market data came 0.1 to 0.5 s after the
+  OK for its farm (EUR.USD on cashfarm, BTC on uscrypto), and 5-second bars 0.2 to 0.3 s after
+  the OK for its HMDS farm (EUR.USD on cashhmds, BTC on ushmds). Tick-by-tick came 0.7 to 3.5 s
+  after its HMDS OK. So market data, tick-by-tick, and 5-second bars resumed 25.3 to 30.0 s
+  before the 1102 in B and 2.6 to 6.1 s before it in C and D. In F, 5-second bars resumed 24.3 s
+  (EUR.USD) and 29.3 s (BTC) after it, because the 1102 listed cashhmds and ushmds as not
+  connected. With no 1102 at all, the EUR.USD 5-second bars, keep-up-to-date bars, and
+  tick-by-tick resumed at 17:49:39.2 to 39.3 in A.
+- **At the 1102**: account summary (one 8-row snapshot within 0.5 s) and contract details
+  came 0.1 to 0.3 s after it.
+- **Before the first farm OK**: positions and account updates resumed 0.4 to 1.1 s before it in
+  C, D, and F. Account updates came as a refresh burst of 82 to 149 items in 2 s, against 7 to 10
+  in a normal 2 s.
+- **Depth**: each run drew one 317 on the old request, within 0.1 s of the 2103 for cashfarm
+  (cut+23.5 s in B, +10.5 s in C, +53.9 s in D, +19.4 s in F, +63.0 s in E), and no second 317.
+  At resume TWS sent the whole book as 10 inserts (5 bid, 5 ask), then updates (307, 157, and
+  625 in the first 2 s in B, D, and F; 2 in C). B resumed 0.8 s after a second break and
+  recovery of cashfarm (N+27.6 and N+29.9).
+- **10197**: "No market data during competing live session" reached the 4 market-data requests 6.1
+  to 7.2 s after the first 10182 in D, E, and F, and in none of A, B, or C. The requests kept
+  their ids and delivered again in D and F.
+- **E**: after the 317 at cut+63.0 s, no stream delivered an item until the run ended, 140 s
+  after the internet returned.
+
+Related entries: 10182 on [keep-up-to-date bars](market-data.md#keep-up-to-date-bars-after-an-internet-cut),
+[5-second bars](market-data.md#real-time-5-second-bars-after-an-internet-cut),
+[held historical requests](market-data.md#historical-requests-sent-during-an-internet-cut-are-held),
+[PnL](accounts.md#a-pnl-stream-can-start-with-an-all-zero-frame),
+[positions](accounts.md#a-positions-request-during-an-internet-outage-gets-2151-then-nothing),
+and [order lists](orders.md#order-and-execution-lists-during-an-internet-cut).
+
+- **Not observed**: a 1101, a socket drop, an order placed during a cut, and a cut over 20 min
+  that ends in a restore notice (E regained the internet after 25 min and stayed at 1100). Gateway
+  and live accounts were not probed.
+
+*Earlier runs: live 2026-11-25 12:40-13:08 UTC (US pre-market) and 2026-11-26 12:00-12:35 UTC
+(US Thanksgiving holiday, FX open), paper TWS, server 223; EUR.USD IDEALPRO; Wi-Fi off for 15 s,
+2 min, 6 min and 20 min, router uplink unplugged for 2 min; four API clients connected; #1300,
+#1315.*
 
 - The API socket stayed up in all five runs: no transport reconnect, no connection-lost error.
 - Loss: 1100 and broken-farm notices (2103, 2105, 2157) for every connected farm; no 2110. 1100
   came 17.5 s (as Wi-Fi returned), 36.5 s and 131.5 s after the cut; the first broken notice
   17.5 s, 50.3 s and 44.3 s. In the 6-minute run broken notices came 87 s before the 1100.
 - With the 1100, TWS sent 1104 "Pending to create 1 orders: <order id>" to the client that had
-  placed an order during the outage.
+  placed an order during the outage. These runs placed orders; the 2026-11-30 runs above did not
+  and saw no 1104. See [Orders TWS names in 1104](orders.md#orders-tws-names-in-1104).
 - Some farms went to 2108 instead of, or after, broken. jfarm went broken, then 2108, and got no
   2104.
 - Restore order, every run: in the 2- and 6-minute runs a second 1100 23.7 s and 31.2 s after the
   network returned; then OKs for every farm within 1.3 to 2.1 s, including farms never reported
   broken; then 1102, 0.7 to 2.1 s after the first OK and 6.4 s, 28.5 s and 35.4 s after the
   network. Both HMDS OKs (2106 `ushmds`, `cashhmds`) came before the 1102.
-- The 1102 farm list named 11, 8 and 6 farms while 11, 12 and 12 sent an OK. Do not parse it.
+- The 1102 farm list named 11, 8 and 6 farms while 11, 12 and 12 sent an OK.
 - 2026-11-26: 1100 came 24.3 s after the cut (Wi-Fi, 20 minutes) and 30.2 s (uplink); broken
   notices 33 to 42 s and 35 to 36 s after it. At restore the farm OKs came 12.7 to 15.8 s and the
   1102 14.4 s and 16.3 s after the network returned. Only the Wi-Fi restore brought a second 1100
@@ -292,21 +366,36 @@ four API clients connected; #1300.*
   1100, 1101, 1102 or farm notice; `LinkState::tws` stayed `Unknown`.
 - In the 300 s cut both HMDS farms reported 2105 (`cashhmds` 10.5 s, `ushmds` 15.4 s after the
   cut) and 2106 before the 1102; neither sent 2107.
-- Farm notices arrived only with request id -1.
+- Streams opened before the cut: market data, tick-by-tick, depth and realtime bars resumed on
+  the same request 0.5 to 1.5 s before the 1102. A re-request at the last farm OK or the 1102
+  delivered 3.4 to 4.4 s later. 2026-11-26: they resumed within [-2.2, +0.9] s of the 1102;
+  tick-by-tick 0.1 to 0.9 s after it.
+- No tick-by-tick tick was stamped more than 5 s before arrival; the rate after restore was
+  normal.
+- Account summary resumed on the same subscription and pushed 0.1 to 1.9 s after the 1102.
+  `reqAccountUpdates` resumed on the same subscription 2.1 s before the 1102, positions 2.2 s
+  before it.
+- Depth: 317 arrived in the same millisecond as 2103 for `cashfarm`, at the loss. Rows resumed on
+  the same request with no second 317. 2026-11-26: the first rows after the restore inserted all
+  10 rows, so the book refills from empty.
+- 10197 "No market data during competing live session" was drawn 51 s into the 6-minute outage
+  on all clients. On the client that sent no cancel, ticks resumed on the same id at restore.
+  Tick-by-tick, depth and realtime bars got no 10197.
 - Requests sent during the outage were held, or rejected with 200 in a batch: 4 at 12:01:14.620,
   2.0 s after the 1100, and 8 at 12:32:37.955, 21.9 s after it. Cancels of held requests drew
   300, 310 or 366 (351, 112 and 66 such lines in the 20-minute run), and TWS could still send 200
   on the same id afterwards (1500000006, after its cancel had drawn 300). A 200 sent during an
   outage does not show the contract is invalid.
-- Earlier, 2026-11-25: streaming requests sent during the outage got no frame and no error, for
-  up to 354 s.
-- `Client::resubscribing` waits for the HMDS OKs after a 10182 (`src/transport/farm_watch.rs`).
-- **Not probed:** 1101 (not seen in 20 minutes), so also whether TWS answers a cancel for a
-  request opened before a 1101 (with 300, or at all) and whether such a request resumes on its
-  own; an outage that drops the API socket; IB Gateway. A TWS restart is in
-  [TWS restart and reconnect](#tws-restart-and-reconnect); a client that connects during an
-  outage is in
-  [A session that connects during an internet outage](#a-session-that-connects-during-an-internet-outage).
+- 2026-11-25: streaming requests sent during the outage got no frame and no error, for up to
+  354 s.
+- **Not probed** (in these earlier runs): 1101 (not seen in 20 minutes), so also whether TWS answers
+  a cancel for a request opened before a 1101 (with 300, or at all) and whether such a request
+  resumes on its own; an outage that drops the API socket; stocks, futures; IB Gateway. A
+  competing session is in [10197 from a competing live
+  session](#10197-from-a-competing-live-session); a TWS restart is in [TWS restart and
+  reconnect](#tws-restart-and-reconnect); a client that connects during an outage is in [A
+  session that connects during an internet
+  outage](#a-session-that-connects-during-an-internet-outage).
 
 ### A session that connects during an internet outage
 
@@ -328,31 +417,34 @@ connected before the cut, client B connected 0.1 s after A's 1100; #1300.*
 - B's only link notice (1100, 1101, 1102) was the 1102. With a library that did not read 2110, B's
   `LinkState::tws` stayed `Unknown` through the outage and became `Up`, `epoch` 1, at the 1102.
 - The clients connected before the cut got no 2110, in this run and in the earlier ones (see
-  [Internet outage: notices and timing](#internet-outage-notices-and-timing)).
+  [Internet cut](#internet-cut-restore-notices-and-which-streams-resume)).
 - So a session that begins inside an outage learns of it from 2110, not 1100.
 - **Not probed:** a session that connects after the cut but before TWS sends 1100; 2110 to a
   session that has already seen 1100, 1101 or 1102; IB Gateway.
 
-### Requests held during an internet outage
+### 10197 from a competing live session
 
-*Live 2026-11-25, paper TWS, server 223; same runs.*
+*Live 2026-12-01 06:31-06:36 UTC (US overnight; FX open), paper IB Gateway, server 226; one
+EUR.USD IDEALPRO market data stream (not a snapshot) on the paper account, while the account
+holder logged into the live account from another session and then out.*
 
-- Historical bar requests sent during the outage were answered 0.4 to 0.5 s after the 1102
-  (waits up to 146 s). Each reply ended at the minute the request was sent.
-- `reqOpenOrders` sent 65 s in (after the 1100) was answered 82.6 s later. Before TWS noticed the
-  outage it was answered at once.
-- `reqPositions` sent during the outage: see
-  [A positions request during an internet outage gets 2151, then nothing](accounts.md#a-positions-request-during-an-internet-outage-gets-2151-then-nothing).
-- 2026-11-26, requests sent 1 s after the 1100: `reqOpenOrders` was held 1196.9 s and 103.2 s;
-  contract details were answered 0.1 s after the 1102; completed orders were answered once;
-  historical bar requests 0.3 to 0.6 s after the 1102.
-- **Not probed:** the positions items are listed in the accounts entry linked above.
+- About 5 s after the live login, every farm on the paper gateway broke and came back within 1 s
+  (2103 usfarm and cashfarm, 2105 ushmds, then 2104 and 2106), and the stream got 10197 "No market
+  data during competing live session" at 06:32:52, again 30 s later. No tick came in between.
+- After the live logout the ticks resumed on the same request id, with no new notice and no new
+  request: the first at 06:35:19, about 5 per second after. Nothing announced the end of the
+  competing session.
+- So 10197 from a competing session behaves as it does in an internet outage: the request stays
+  live at TWS and resumes on its own.
+- **Not probed:** a snapshot during a competing session; TWS (only IB Gateway); tick-by-tick, depth
+  and realtime bars during a competing session; a live session that stays logged in for longer
+  than about 2.5 minutes.
 
 ### TWS restart and reconnect
 
-*Live 2026-11-26 11:06-11:31 UTC, paper TWS, server 223; two automatic TWS restarts, four API
-clients with the library's reconnect, one adapter client with `max_reconnect_attempts = 200`;
-#1300.*
+*Live 2026-11-26 11:06-11:31 UTC (US Thanksgiving holiday, FX open), paper TWS, server 223; two
+automatic TWS restarts; four API clients reconnecting through the library's reconnect loop, and
+one adapter client; #1300, #1315.*
 
 - TWS closed the socket with EOF, then refused the port for 11 to 19 s. The first accepted
   connection got notice 10141 during the handshake and TWS reset the socket 0.5 s later. The
@@ -367,17 +459,15 @@ clients with the library's reconnect, one adapter client with `max_reconnect_att
   11:12:34.941 reconnected
   ```
 
-- Downtime was 34.0 s (6 attempts, one 10141 per client) and 19.1 s (5 attempts, no 10141 seen;
-  any 10141 phase fell inside the 8 s backoff). Both fit the default budget of 20 attempts.
+- Downtime was 34.0 s (6 attempts, one 10141 per client) and 19.1 s (5 attempts, no 10141
+  seen).
 - After the reconnect came farm OKs, once also 2103 `usopt` broken with the handshake. TWS
-  re-sent the open orders 1.9 s after the reconnect, unrequested, and `next_valid_id` had
+  re-sent the open orders 1.9 s after the reconnect, unrequested, and the next valid order id had
   advanced (51 to 53). Resting orders survived both restarts.
-- Plain subscriptions ended with `ConnectionReset` and did not return; streams in
-  `Client::resubscribing` reopened behind one reconnect marker each (then a -8 notice,
-  `Gap::Reconnected` since #1371), with first data 0.3 to 1.6 s later. Realtime bars missed
-  during the restart were not back-filled (4 slots lost).
-- The library retries a refused or reset connection only in its reconnect loop; the first
-  connect fails on it.
+- Requests sent again on the new connection got first data 0.3 to 1.6 s later. Realtime bars missed
+  during the restart were not back-filled (4 slots lost), unlike the burst after an internet cut on
+  the same request ([Real-time 5-second bars after an internet
+  cut](market-data.md#real-time-5-second-bars-after-an-internet-cut)).
 - 2026-11-29 (weekend, automatic restart at 00:30:00 UTC): TWS closed the socket with EOF, and every
   client's `LinkState` went to `Unknown` with no farms and `session` 1:
 
@@ -406,6 +496,49 @@ clients with the library's reconnect, one adapter client with `max_reconnect_att
   summary reads `TWS 1101/1102:             -` and `1100: not sent`. The held client ended the run
   with `tws=Unknown(17.2s)` and `session=1`. Unlike the 00:30 run, this run got a session on the new
   connection, so it is the evidence that a new session after a restart gets no link notice.
-
+- A later restart (2026-11-29) and the orders it kept and lost:
+  [Orders across a TWS restart](orders.md#orders-across-a-tws-restart).
 - **Not probed:** a restart that needs a login or a manual quit, how long 10141 lasts then, a
   first connect during the 10141 phase, IB Gateway.
+
+### A TWS stall leaves historical, contract-detail and completed-order requests unanswered
+
+*Live 2026-11-24 23:06 to 2026-11-25 06:19 UTC, paper TWS, server 223; ended by a TWS restart.*
+
+| Request                                                                   | During the stall                                                                                | After the restart (06:21)    |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------- |
+| `contract_details` OPT 700 SEHK                                           | 23:06: no reply, no error in 170 s                                                              | 139 rows in 1 s              |
+| `completed_orders` (`api_only` true and false)                            | 23:09-23:10: nothing in 10 s, three times                                                       | 8 orders at once             |
+| `historical_data`, keep-up-to-date or not (700 SEHK, HSI future, EUR.USD) | from 00:55: no batch, no update, no error, on new connections too, checked 10 times until 06:19 | batch and updates within 1 s |
+| `reqMktData`, `realtime_bars`, orders and cancels                         | answered throughout                                                                             | answered                     |
+
+- The N225 historical request at 23:30 still answered, so the historical service stopped
+  between 23:30 and 00:55. At 00:56:40-00:57:51 the farm notices reported `usfuture`, `ushmds`,
+  `cashhmds`, `usfarm`, `secdefnj`, `cashfarm`, `usopt` and `uscrypto` broken and then OK again;
+  no notice marked the stall itself or its end.
+- New connections took the handshake as usual, except some that timed out after 30 s ("no
+  startup reply from TWS") when made seconds after another connection closed: at 01:36 and
+  04:05, and twice at 22:04, before the stall began, so these timeouts may not be part of it.
+- A subscription opened during the stall is created normally and then stays silent, which on a
+  keep-up-to-date stream looks like a session break, and a one-shot request without a timeout
+  waits for good. Only a watchdog on the caller's side detects it.
+- Whether long-held keep-up-to-date streams caused it is not settled: the probe's own streams
+  (up to four at once, held 1.5 h, 21:41-23:20) had all ended by 00:40, before the historical
+  service stopped, but other clients on the same TWS ran their own requests.
+- **Not probed:** the cause; IB Gateway; whether a reconnect of every client, short of a restart,
+  clears it.
+
+### `config` string fields
+
+*Live 2026-12-02 09:55 ET (US RTH), paper Gateway, server 226; #1453. One `config()` read, no
+update.*
+
+- Each string field with a vocabulary in the proto comments returned a value from that list:
+  `logging_level` `error`; `encode_api_messages` `ascii7`; `send_instrument_timezone`
+  `instrument`; `auto_logoff_type` `restart`; `auto_logoff_period` `PM`. Of 21 message settings,
+  `default_action` was `Hidden` on 12 and `Yes` on 9.
+- `auto_logoff_time` was `10:00`, matching the documented `HH:MM` format.
+- `option_exercise_request_type` was `editable`, a field with no vocabulary in the proto.
+- **Not probed:** the other documented values (`system`, `warning`, `info`, `detail`;
+  `osCodePage`; `operator`, `utc`; `logoff`; `AM`; `No`); TWS rather than Gateway; an
+  `update_config` that writes an out-of-vocabulary value.

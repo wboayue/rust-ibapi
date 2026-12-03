@@ -12,7 +12,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let contract = Contract::stock("AAPL").build();
 
     // Request contract details
-    let contract_details = client.contract_details(&contract).await?;
+    let contract_details = client.contract_details(&contract).fetch().await?;
 
     println!("Found {} contracts matching the criteria", contract_details.len());
 

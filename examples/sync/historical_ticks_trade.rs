@@ -29,14 +29,14 @@ fn main() {
         .arg(
             arg!(--number_of_ticks <VALUE>)
                 .default_value("100")
-                .value_parser(clap::value_parser!(i32)),
+                .value_parser(clap::value_parser!(usize)),
         )
         .get_matches();
 
     let connection_string = matches.get_one::<String>("connection_string").expect("connection_string is required");
     let interval_raw = matches.get_one::<String>("INTERVAL_START").expect("interval start is required");
     let stock_symbol = matches.get_one::<String>("STOCK_SYMBOL").expect("stock symbol is required");
-    let number_of_ticks = matches.get_one::<i32>("number_of_ticks").expect("number of ticks required");
+    let number_of_ticks = matches.get_one::<usize>("number_of_ticks").expect("number of ticks required");
 
     let client = Client::connect(connection_string, 100).expect("connection failed");
 

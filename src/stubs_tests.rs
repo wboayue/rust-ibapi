@@ -129,6 +129,7 @@ mod sync_tests {
         let ticket = SharedTicket {
             message_type: OutgoingMessages::RequestMarketData,
             generation: 0,
+            reply: None,
         };
         MessageBus::cancel_shared_subscription(&stub, ticket, Some(b"cancel-shared")).expect("cancel_shared_subscription");
         assert_eq!(stub.request_messages(), vec![b"cancel-shared".to_vec()]);

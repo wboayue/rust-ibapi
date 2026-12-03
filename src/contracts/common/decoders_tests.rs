@@ -223,6 +223,7 @@ fn decode_bond_contract_details_splits_last_trade_date() {
     let cases = [
         ("20430504 16:00 Europe/London", "20430504", "16:00", "Europe/London"),
         ("20430504-16:00", "20430504", "16:00", "US/Eastern"),
+        ("20430504 16:00 GB-Eire", "20430504", "16:00", "GB-Eire"),
         ("20430504", "20430504", "", "US/Eastern"),
         ("", "", "", "US/Eastern"),
     ];
@@ -270,6 +271,8 @@ fn decode_contract_details_splits_last_trade_date() {
     let cases = [
         ("20261218 08:30:00 US/Central", "20261218", "08:30:00"),
         ("20261218-08:30:00", "20261218", "08:30:00"),
+        // ICE Europe zone name holds a `-` (Z 202612, paper TWS, server 223, 2026-11-23).
+        ("20261218 10:15:00 GB-Eire", "20261218", "10:15:00"),
         ("20261218", "20261218", ""),
         ("202612", "202612", ""),
         ("", "", ""),
@@ -334,7 +337,7 @@ fn decode_bond_contract_details_live_shape() {
     assert_eq!(details.contract.symbol, crate::contracts::Symbol::from(""));
     assert_eq!(details.cusip, "IBCID15960430");
     assert_eq!(details.desc_append, "T 6 1/2 11/15/26");
-    assert_eq!(details.contract_month, "202611");
+    assert_eq!(details.contract_month, Some(Expiry::Month(ContractMonth::new(2026, 11).unwrap())));
     assert_eq!(details.time_zone_id, "US/Eastern");
     assert_eq!(details.maturity, "", "no last trade date on the wire, so no maturity");
 }
@@ -401,12 +404,12 @@ fn parse_market_rule_ids_table() {
 }
 
 #[test]
-fn decode_contract_details_types_under_security_type() {
+fn decode_contract_details_types_underlying_security_type() {
     let cases = [
         (Some("STK"), Some(SecurityType::Stock)),
         (Some("FUT"), Some(SecurityType::Future)),
         (Some("IND"), Some(SecurityType::Index)),
-        (Some("NEWTYPE"), Some(SecurityType::Other("NEWTYPE".into()))),
+        (Some("NEWTYPE"), Some(SecurityType::Unknown("NEWTYPE".into()))),
         (Some(""), None),
         (None, None),
     ];
@@ -417,7 +420,41 @@ fn decode_contract_details_types_under_security_type() {
         };
         let decoded = decode_contract_and_details(&stk_contract(), &details).unwrap();
 
-        assert_eq!(decoded.under_security_type, expected, "input {input:?}");
+        assert_eq!(decoded.underlying_security_type, expected, "input {input:?}");
+    }
+}
+
+/// Live shapes (docs/wire-facts/contracts.md): `YYYYMM` and `YYYYMMDD` on a derivative, empty on
+/// a stock. Other text is kept, not a decode error.
+#[test]
+fn decode_contract_details_types_contract_month_and_real_expiration_date() {
+    let month = |y, m| Some(Expiry::Month(ContractMonth::new(y, m).unwrap()));
+    let date = |y, m, d| Some(Expiry::Date(ExpirationDate::new(y, m, d).unwrap()));
+    let cases = [
+        // CL CLF7: contract month 202701, expiring 20261221.
+        (Some("202701"), Some("20261221"), month(2027, 1), date(2026, 12, 21)),
+        (Some(""), Some(""), None, None),
+        (None, None, None, None),
+        (
+            Some("2027-01"),
+            Some("bogus"),
+            Some(Expiry::Unknown("2027-01".into())),
+            Some(Expiry::Unknown("bogus".into())),
+        ),
+    ];
+    for (contract_month, real_expiration_date, expected_month, expected_date) in cases {
+        let details = proto::ContractDetails {
+            contract_month: contract_month.map(Into::into),
+            real_expiration_date: real_expiration_date.map(Into::into),
+            ..Default::default()
+        };
+        let decoded = decode_contract_and_details(&stk_contract(), &details).unwrap();
+
+        assert_eq!(decoded.contract_month, expected_month, "contract_month {contract_month:?}");
+        assert_eq!(
+            decoded.real_expiration_date, expected_date,
+            "real_expiration_date {real_expiration_date:?}"
+        );
     }
 }
 
@@ -441,7 +478,7 @@ fn decode_symbol_samples_types_derivative_security_types() {
             vec![
                 SecurityType::StructuredProduct,
                 SecurityType::EventContract,
-                SecurityType::Other("NEWTYPE".into()),
+                SecurityType::Unknown("NEWTYPE".into()),
             ],
         ),
         (&["OPT", ""], vec![SecurityType::Option]),
@@ -506,6 +543,55 @@ fn decode_contract_details_reads_event_contract_fields() {
         assert_eq!(details.event_contract_topic, topic, "{label}");
         assert_eq!(details.event_contract_description, description, "{label}");
         assert_eq!(details.event_contract_question, question, "{label}");
+    }
+}
+
+/// Rows modeled on the live capture in `docs/wire-facts/contracts.md` (server 226): AAPL sent all
+/// three, futures, forex and crypto rows only `min_algo_size`.
+#[test]
+fn decode_contract_details_reads_min_algo_size_and_precisions() {
+    let stock = proto::ContractDetails {
+        min_algo_size: Some("0".into()),
+        last_price_precision: Some("0.000001".into()),
+        last_size_precision: Some("0.000001".into()),
+        ..Default::default()
+    };
+    let future = proto::ContractDetails {
+        min_algo_size: Some("0".into()),
+        ..Default::default()
+    };
+    let cases = [
+        ("stock", stock, [Some(0.0), Some(0.000001), Some(0.000001)]),
+        ("future", future, [Some(0.0), None, None]),
+        ("absent", proto::ContractDetails::default(), [None, None, None]),
+    ];
+    for (label, proto_details, [min_algo_size, last_price_precision, last_size_precision]) in cases {
+        let details = decode_contract_and_details(&stk_contract(), &proto_details).unwrap();
+        assert_eq!(details.min_algo_size, min_algo_size, "{label}");
+        assert_eq!(details.last_price_precision, last_price_precision, "{label}");
+        assert_eq!(details.last_size_precision, last_size_precision, "{label}");
+    }
+}
+
+#[test]
+fn decode_contract_details_rejects_malformed_min_algo_size_and_precisions() {
+    let malformed = || Some("abc".to_string());
+    let cases = [
+        proto::ContractDetails {
+            min_algo_size: malformed(),
+            ..Default::default()
+        },
+        proto::ContractDetails {
+            last_price_precision: malformed(),
+            ..Default::default()
+        },
+        proto::ContractDetails {
+            last_size_precision: malformed(),
+            ..Default::default()
+        },
+    ];
+    for details in cases {
+        assert_decimal_parse_error(decode_contract_and_details(&stk_contract(), &details), "abc");
     }
 }
 

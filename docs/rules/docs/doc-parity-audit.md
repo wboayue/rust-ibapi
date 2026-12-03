@@ -9,7 +9,7 @@ triggers:
   - about to change Option<T> to T on a public argument
 symbols: [Option, Arguments, Examples]
 related: [public-api-examples, dual-feature-types, modernize-touched-modules, param-budget]
-precedents: ["#573"]
+precedents: ["#573", "#1466"]
 ---
 
 "Make the async docs match the sync ones" is the trigger, not the job. Audit three layers and
@@ -47,5 +47,7 @@ split → fluent builder with a named setter for the optional.
   (`Option<WhatToShow>` → `WhatToShow`), one method split (`historical_schedule` →
   `historical_schedules` + `historical_schedules_ending_now`), and one rename (`interval_end` →
   `end_date`). The split later reached step three: both methods are gone, replaced by the
-  builder `client.historical_schedules(&contract, duration).fetch()`. The sync test and example
-  named `historical_schedules_ending_now` outlive the method.
+  builder `client.historical_schedule(&contract, duration).fetch()`. The sync test and example
+  named `historical_schedule_ending_now` outlive the method.
+- #1466 — round trip: the builder entry point shipped as `historical_schedules`, plural though it
+  returns one `Schedule`, and was renamed back to `historical_schedule` for 6.0.

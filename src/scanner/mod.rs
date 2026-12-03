@@ -4,7 +4,7 @@
 //! allowing users to scan for stocks and other instruments based on
 //! various criteria and filters.
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::contracts::TagValue;
 
@@ -50,13 +50,13 @@ mod r#async;
 pub struct ScannerSubscription {
     /// The number of rows to return, at least 1. `None` asks for TWS's maximum, which is also
     /// what it returns for a larger count: 50 rows (live: 2026-11-29, paper).
-    /// `scanner_subscription` rejects `Some(n)` with `n < 1` with
+    /// `scanner_subscription` rejects `Some(0)` with
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField): TWS answers
-    /// 0 and counts below -1 with error 162, and `Some(-1)`, the 5.x "unset" value, is `None` now
-    /// (`docs/wire-facts/scanner.md#scanner-row-count`). Deserializing reads `-1`, the default in
-    /// JSON written by 5.x, as `None`.
-    #[serde(default, deserialize_with = "deserialize_row_count")]
-    pub number_of_rows: Option<i32>,
+    /// 0 with error 162 (`docs/wire-facts/scanner.md#scanner-row-count`). Deserializing reads `-1`,
+    /// the default in JSON written by 5.x, and a count above `u16::MAX` as `None`, and fails on
+    /// another negative count.
+    #[serde(default, serialize_with = "serialize_row_count", deserialize_with = "deserialize_row_count")]
+    pub number_of_rows: Option<u16>,
     /// The instrument's type for the scan. I.e. STK, FUT.HK, etc. Required: TWS rejects a scan
     /// without one with error 162, so `scanner_subscription` rejects a blank one with
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) (`docs/wire-facts/scanner.md#scanner-required-fields-and-maturity-filters`).
@@ -114,15 +114,40 @@ pub struct ScannerSubscription {
     pub filter_options: Vec<TagValue>,
 }
 
-/// Reads `number_of_rows`, mapping `-1`, the 5.x "unset" value, to `None` so JSON written by 5.x
-/// still requests TWS's maximum instead of failing `scanner_subscription`'s check.
-fn deserialize_row_count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i32>, D::Error> {
-    Ok(Option::<i32>::deserialize(deserializer)?.filter(|&rows| rows != -1))
+/// Writes `number_of_rows` as the `i64` [`deserialize_row_count`] reads, so a format that isn't
+/// self-describing (bincode, postcard) round-trips it; JSON is the same number either way.
+fn serialize_row_count<S: Serializer>(rows: &Option<u16>, serializer: S) -> Result<S::Ok, S::Error> {
+    rows.map(i64::from).serialize(serializer)
+}
+
+/// Reads `number_of_rows` written by 5.x as an `i32`: `-1`, its "unset" value, is `None`, and so
+/// is a count above `u16::MAX`, for which TWS returns its maximum anyway. Another negative count,
+/// which TWS rejects with 162, fails.
+fn deserialize_row_count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u16>, D::Error> {
+    match Option::<i64>::deserialize(deserializer)? {
+        None | Some(-1) => Ok(None),
+        Some(rows) if rows < 0 => Err(serde::de::Error::custom(format!(
+            "number_of_rows {rows}: a row count can't be negative; use null for TWS's maximum"
+        ))),
+        Some(rows) => Ok(u16::try_from(rows).ok()),
+    }
 }
 
 impl ScannerSubscription {
     /// A scan of `instrument` (`"STK"`) by `scan_code` (`"TOP_PERC_GAIN"`), the two fields TWS
     /// requires, with no location, no filters and no row count (TWS's maximum: 50 rows on paper).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::scanner::ScannerSubscription;
+    ///
+    /// let mut scan = ScannerSubscription::new("STK", "TOP_PERC_GAIN");
+    /// scan.location_code = Some("STK.US.MAJOR".to_owned());
+    /// scan.number_of_rows = Some(10);
+    /// assert_eq!(scan.instrument, "STK");
+    /// assert_eq!(scan.above_price, None);
+    /// ```
     pub fn new(instrument: impl Into<String>, scan_code: impl Into<String>) -> Self {
         ScannerSubscription {
             number_of_rows: None,
@@ -156,15 +181,25 @@ impl ScannerSubscription {
 /// The proto's `distance`, `benchmark` and `projection` are not decoded: IBKR documents
 /// `distance` and `projection` as internal use only and `benchmark` as always empty, and a live
 /// gateway sends none of them (`docs/wire-facts/scanner.md`).
+///
+/// A row carries no other contract details; request them with
+/// [`Client::contract_details`](crate::Client::contract_details).
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct ScannerData {
     /// The ranking position of the contract in the scanner sort.
     pub rank: i32,
-    /// The contract matching the scanner subscription.
-    pub contract_details: crate::contracts::ContractDetails,
-    /// Describes the combo legs when the scanner is returning EFP.
-    pub leg: String,
+    /// The contract matching the scanner subscription. A row TWS sends without one is skipped,
+    /// as the C# client does.
+    pub contract: crate::contracts::Contract,
+    /// The instrument's market name. `None` when TWS leaves it out, as it did in every probed
+    /// bond and index scan row (live: 2026-12-03, paper), or sends it empty. See
+    /// `docs/wire-facts/scanner.md#row-fields-bond-and-index-rows-carry-no-market_name`.
+    pub market_name: Option<String>,
+    /// IBKR documents it as describing the combo legs of an EFP scan row; not observed live.
+    /// `None` when TWS leaves it out or sends it empty; it was absent from every probed row,
+    /// none of them EFP.
+    pub combo_key: Option<String>,
 }
 
 #[cfg(test)]

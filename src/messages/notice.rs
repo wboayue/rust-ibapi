@@ -25,13 +25,22 @@ pub struct Notice {
     pub code: i32,
     /// Human-readable error message text.
     pub message: String,
-    /// Timestamp when the error occurred.
-    /// Only present for server versions >= ERROR_TIME (194).
+    /// When TWS raised the notice. `None` when the frame carries no time.
     pub error_time: Option<OffsetDateTime>,
     /// Advanced order-reject JSON payload, present on hard order-rejection
-    /// notices for server versions >= ADVANCED_ORDER_REJECT. Empty otherwise.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub advanced_order_reject_json: String,
+    /// notices. `None` when TWS sends it absent or empty; serde loads a stored
+    /// `""` as `None` too.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_empty")]
+    pub advanced_order_reject_json: Option<String>,
+}
+
+/// `null`, a missing key and `""` all load as `None`, so stored JSON keeps the
+/// decode path's "absent or empty is `None`" invariant.
+pub(crate) fn deserialize_non_empty<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.filter(|value| !value.is_empty()))
 }
 
 /// Error code indicating an order was cancelled (confirmation, not an error).
@@ -62,6 +71,27 @@ pub const ORDER_CREATION_PENDING_CODE: i32 = 1104;
 /// `PositionEnd` ends with it as `Err(Error::Notice)`.
 pub const POSITIONS_UNAVAILABLE_CODE: i32 = 2151;
 
+/// "Failed to request live updates (disconnected).": TWS ends a keep-up-to-date historical bar
+/// request with it when the request's HMDS farm breaks, and never serves that request again
+/// (`docs/wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut`).
+///
+/// A `subscribe_with_updates()` subscription ends with it as `Err(Error::Notice)`.
+/// `Client::resubscribing` instead reopens the request once TWS reports the farm back and yields
+/// [`Gap::LiveUpdatesLost`](crate::subscriptions::Gap::LiveUpdatesLost) before its first item.
+///
+/// # Examples
+///
+/// ```
+/// use ibapi::Error;
+/// use ibapi::notices::LIVE_UPDATES_DISCONNECTED_CODE;
+///
+/// fn farm_lost<T>(item: &Result<T, Error>) -> bool {
+///     matches!(item, Err(Error::Notice(notice)) if notice.code == LIVE_UPDATES_DISCONNECTED_CODE)
+/// }
+/// # let _ = farm_lost::<()>;
+/// ```
+pub const LIVE_UPDATES_DISCONNECTED_CODE: i32 = 10182;
+
 /// "Market depth data has been RESET". A [`DATA_ADVISORY_CODES`] entry; a
 /// depth subscription yields it as [`MarketDepths::Reset`](crate::market_data::realtime::MarketDepths::Reset).
 pub(crate) const MARKET_DEPTH_RESET_CODE: i32 = 317;
@@ -76,6 +106,12 @@ pub(crate) const HMDS_QUERY_MESSAGE_CODE: i32 = 165;
 /// time in force to an order that left it unset, such as an `exerciseOptions`
 /// request, and goes on with the order, so it is a warning.
 pub(crate) const ORDER_PRESET_TIF_CODE: i32 = 10349;
+
+/// "Order held while securities are located." A short sale above the shares
+/// TWS can borrow at once: TWS holds the order for a locate and goes on with it
+/// (`Submitted` follows), so it is a warning. Live: TWS 223, 2026-11-30
+/// (`docs/wire-facts/orders.md#short-sales-locate-hold-and-not-available-for-short-sale`).
+pub(crate) const ORDER_HELD_FOR_LOCATE_CODE: i32 = 404;
 
 /// "No security definition has been found for the request".
 pub(crate) const NO_SECURITY_DEFINITION_CODE: i32 = 200;
@@ -100,6 +136,13 @@ pub(crate) const REALTIME_QUERY_INVALID_CODE: i32 = 420;
 /// enabled." A market data request without the permission.
 pub(crate) const MARKET_DATA_DELAYED_NOT_ENABLED_CODE: i32 = 10168;
 
+/// "Requested market data requires additional subscription for API ... Delayed market data is
+/// available." Ends the request at TWS whatever the market data type: nothing follows it, and
+/// a cancel draws 300 (310 for depth). With a delayed type set, a contract TWS has delayed data
+/// for draws 10167 instead
+/// (`docs/wire-facts/market-data.md#market-data-type-and-permission-notices`).
+pub(crate) const MARKET_DATA_SUBSCRIPTION_REQUIRED_CODE: i32 = 10089;
+
 /// "Failed to request tick-by-tick data" (e.g. no market data permission).
 pub(crate) const TICK_BY_TICK_FAILED_CODE: i32 = 10189;
 
@@ -108,32 +151,11 @@ pub(crate) const TICK_BY_TICK_FAILED_CODE: i32 = 10189;
 /// and sends that series (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`).
 pub(crate) const WHAT_TO_SHOW_SUBSTITUTED_CODE: i32 = 10299;
 
-/// "Failed to request live updates (disconnected)." TWS ends a keep-up-to-date historical bar
-/// request with it when its HMDS farm breaks during an internet outage; it sends nothing more
-/// for the request and answers a cancel with 366
-/// (`docs/wire-facts/market-data.md#streams-across-an-internet-outage`).
-///
-/// `Client::resubscribing` yields it as a
-/// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice) marking the gap
-/// and reopens the request once the farm is back. A consumer that completes bars on a timer
-/// should stop on this notice until the reopened stream's first bars arrive.
-///
-/// # Examples
-///
-/// ```
-/// use ibapi::subscriptions::SubscriptionItem;
-/// use ibapi::SUBSCRIPTION_DISCONNECTED_CODE;
-///
-/// fn is_farm_gap<T>(item: &SubscriptionItem<T>) -> bool {
-///     matches!(item, SubscriptionItem::Notice(notice) if notice.code == SUBSCRIPTION_DISCONNECTED_CODE)
-/// }
-/// # let _ = is_farm_gap::<()>;
-/// ```
-pub const SUBSCRIPTION_DISCONNECTED_CODE: i32 = 10182;
-
-/// "No market data during competing live session". On a market data request TWS resumes
-/// ticks on the same request afterwards
-/// (`docs/wire-facts/market-data.md#streams-across-an-internet-outage`).
+/// "No market data during competing live session". In internet outages of 6 minutes or more it
+/// reached every market data stream, and TWS resumed the ticks on the same request once its farms
+/// were back (`docs/wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume`).
+/// From a live login competing with the paper account, TWS resumed them once the live session
+/// logged out (`docs/wire-facts/protocol.md#10197-from-a-competing-live-session`).
 pub(crate) const COMPETING_LIVE_SESSION_CODE: i32 = 10197;
 
 /// Range of error codes that are considered warnings: the whole `21xx` band.
@@ -151,10 +173,12 @@ pub const WARNING_CODE_RANGE: std::ops::RangeInclusive<i32> = 2100..=2199;
 /// falls back to the same default, so code 0 never carries a hard error.
 ///
 /// Code 165 ([`HMDS_QUERY_MESSAGE_CODE`]) reports on a query TWS goes on with.
-/// Code 10349 ([`ORDER_PRESET_TIF_CODE`]) reports an order TWS goes on with.
+/// Code 10349 ([`ORDER_PRESET_TIF_CODE`]) and code 404 ([`ORDER_HELD_FOR_LOCATE_CODE`])
+/// report an order TWS goes on with.
 pub(crate) fn is_warning_message(code: i32, message: &str) -> bool {
     code == 0
         || code == ORDER_PRESET_TIF_CODE
+        || code == ORDER_HELD_FOR_LOCATE_CODE
         || WARNING_CODE_RANGE.contains(&code)
         || (code == ORDER_MESSAGE_CODE && message.lines().any(|line| line.trim_start().starts_with("Warning:")))
         || code == HMDS_QUERY_MESSAGE_CODE
@@ -229,7 +253,10 @@ pub(crate) const SERVER_CONNECTIVITY_BROKEN_CODE: i32 = 2110;
 /// - 1102: Connectivity restored, market data maintained
 /// - 1104: Orders TWS has not created yet, sent with 1100 ([`ORDER_CREATION_PENDING_CODE`])
 /// - 1300: Socket port reset during active connection
-pub const SYSTEM_MESSAGE_CODES: [i32; 5] = [
+///
+/// A slice rather than an array so that adding a code is not a type change
+/// for callers that bind the constant explicitly.
+pub const SYSTEM_MESSAGE_CODES: &[i32] = &[
     CONNECTIVITY_LOST_CODE,
     CONNECTIVITY_RESTORED_DATA_LOST_CODE,
     CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE,
@@ -246,14 +273,13 @@ pub const SYSTEM_MESSAGE_CODES: [i32; 5] = [
 ///   before applying any new entries. A depth subscription yields it as
 ///   [`MarketDepths::Reset`](crate::market_data::realtime::MarketDepths::Reset).
 /// - 2188: Up-to-the-second historical data requires additional subscription for the API.
-/// - 10089: Requested market data requires additional subscription for API; delayed market data is available.
 /// - 10090: Part of requested market data is not subscribed. Subscription-independent ticks are still active.
 /// - 10091: Part of requested market data requires additional subscription for API.
 /// - 10167: Requested market data is not subscribed. Displaying delayed market data.
 ///
 /// A slice rather than an array so that adding a code is not a type change
 /// for callers that bind the constant explicitly.
-pub const DATA_ADVISORY_CODES: &[i32] = &[MARKET_DEPTH_RESET_CODE, 2188, 10089, 10090, 10091, 10167];
+pub const DATA_ADVISORY_CODES: &[i32] = &[MARKET_DEPTH_RESET_CODE, 2188, 10090, 10091, 10167];
 
 /// Request-error codes inside [`ORDER_REJECTION_CODE_RANGE`]: a request other
 /// than an order failed (market data, depth, historical data, scanner, session
@@ -377,8 +403,9 @@ pub(crate) fn log_order_lag(skipped: u64) {
 ///    the ranges: 317 is inside [`ORDER_REJECTION_CODE_RANGE`] and 2188 inside
 ///    [`WARNING_CODE_RANGE`].
 /// 3. [`Warning`](Self::Warning) — [`WARNING_CODE_RANGE`], code 399 with a `Warning:`
-///    line, code 10349 (order TIF set from the order preset), or code 0 (a frame
-///    whose `error_code` field was absent on the wire).
+///    line, code 10349 (order TIF set from the order preset), code 404 (order held
+///    for a locate), or code 0 (a frame whose `error_code` field was absent on the
+///    wire).
 /// 4. [`SystemMessage`](Self::SystemMessage) — [`SYSTEM_MESSAGE_CODES`]: 1100, 1101, 1102,
 ///    1104, 1300.
 /// 5. [`RequestError`](Self::RequestError) — [`REQUEST_ERROR_CODES`]. Ahead of
@@ -401,7 +428,7 @@ pub(crate) fn log_order_lag(skipped: u64) {
 /// # Examples
 ///
 /// ```no_run
-/// use ibapi::{Notice, NoticeCategory};
+/// use ibapi::notices::{Notice, NoticeCategory};
 /// # let notice: Notice = unimplemented!();
 /// match notice.category() {
 ///     NoticeCategory::OrderRejection => eprintln!("rejected: {}", notice),
@@ -418,7 +445,8 @@ pub enum NoticeCategory {
     Cancellation,
     /// Informational warning ([`WARNING_CODE_RANGE`], code 399 with a `Warning:`
     /// line, code 165 "Historical Market Data Service query message", code 10349 "Order
-    /// TIF was set to DAY based on order preset", or code 0 — a code-less frame).
+    /// TIF was set to DAY based on order preset", code 404 "Order held while securities
+    /// are located", or code 0 — a code-less frame).
     Warning,
     /// Connectivity / system status (codes 1100, 1101, 1102, 1104, 1300).
     SystemMessage,
@@ -429,8 +457,11 @@ pub enum NoticeCategory {
     /// rejected the modification only: the order goes on working with its previous
     /// terms and status (live: 201 for an off-tick price and for
     /// margin, 321 for a zero size; `docs/wire-facts/orders.md#refused-modifies-leave-the-order-working`).
-    /// Only the caller knows which request the order id answers, so check for a status
-    /// already seen for the order before treating it as gone.
+    /// TWS does not say which request on the order id it answers. The newest subscription
+    /// on the id ends with it as an error, unless it is a `cancel_order` subscription;
+    /// earlier ones, and a newer `cancel_order` one, receive it as a notice and keep
+    /// going (see `Client::place_order`). Check for a status already seen for the order
+    /// before treating it as gone.
     OrderRejection,
     /// TWS refused a cancel or modify of an order id, and the request changed nothing
     /// ([`ORDER_CHANGE_REJECTION_CODES`]). The order keeps the state it had: still
@@ -479,7 +510,7 @@ pub enum NoticeCategory {
 /// # Examples
 ///
 /// ```no_run
-/// use ibapi::{Notice, ConnectivityStatus};
+/// use ibapi::notices::{Notice, ConnectivityStatus};
 /// # let notice: Notice = unimplemented!();
 /// match notice.connectivity_status() {
 ///     Some(ConnectivityStatus::Ok)         => {/* farm healthy */}
@@ -512,7 +543,7 @@ impl ConnectivityStatus {
     /// # Examples
     ///
     /// ```
-    /// use ibapi::ConnectivityStatus;
+    /// use ibapi::notices::ConnectivityStatus;
     /// assert_eq!(ConnectivityStatus::from_code(2104), Some(ConnectivityStatus::Ok));
     /// assert_eq!(ConnectivityStatus::from_code(2105), Some(ConnectivityStatus::Broken));
     /// assert_eq!(ConnectivityStatus::from_code(500), None);
@@ -552,7 +583,7 @@ impl DataFarmKind {
     /// # Examples
     ///
     /// ```
-    /// use ibapi::DataFarmKind;
+    /// use ibapi::notices::DataFarmKind;
     /// assert_eq!(DataFarmKind::from_code(2104), Some(DataFarmKind::MarketData));
     /// assert_eq!(DataFarmKind::from_code(2105), Some(DataFarmKind::HistoricalData));
     /// assert_eq!(DataFarmKind::from_code(500), None);
@@ -640,6 +671,8 @@ pub enum CancelReply {
     /// (`orders.md#held-orders-listings-cancel-sequence-other-clients-release`,
     /// `orders.md#161-after-a-discard-and-a-cancel-while-one-is-in-flight`,
     /// `orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels`).
+    /// The `cancel_order` subscription ends on the 202, so it never yields that
+    /// trailing 161; `order_update_stream` does.
     ///
     /// A handler that keeps only the last notice gets this wrong: it takes the
     /// Cancelled status, then the 161 that follows in the same millisecond, and
@@ -648,7 +681,7 @@ pub enum CancelReply {
     ///
     /// ```
     /// use ibapi::orders::OrderStatusKind;
-    /// use ibapi::CancelReply;
+    /// use ibapi::notices::CancelReply;
     ///
     /// #[derive(Debug, PartialEq)]
     /// enum Order { Working, Ended }
@@ -695,7 +728,7 @@ impl Notice {
             code,
             message,
             error_time: None,
-            advanced_order_reject_json: String::new(),
+            advanced_order_reject_json: None,
         }
     }
 
@@ -710,9 +743,9 @@ impl Notice {
     /// Returns `true` if this is a warning message.
     ///
     /// Warnings are [`WARNING_CODE_RANGE`], code 399 with a `Warning:` line, code
-    /// 10349 (order TIF set from the order preset), and code 0 — a frame whose
-    /// `error_code` field was absent on the wire, which
-    /// IB Gateway sends for informational notices. Same as
+    /// 10349 (order TIF set from the order preset), code 404 (order held for a
+    /// locate), and code 0 — a frame whose `error_code` field was absent on the
+    /// wire, which IB Gateway sends for informational notices. Same as
     /// `category() == NoticeCategory::Warning`.
     pub fn is_warning(&self) -> bool {
         self.category() == NoticeCategory::Warning
@@ -765,7 +798,7 @@ impl Notice {
     /// # Examples
     ///
     /// ```no_run
-    /// use ibapi::Notice;
+    /// use ibapi::notices::Notice;
     /// # let notice: Notice = unimplemented!();
     /// if notice.is_order_rejection() {
     ///     eprintln!("rejection: {}", notice);
@@ -784,14 +817,14 @@ impl Notice {
     /// # Examples
     ///
     /// ```
-    /// use ibapi::Notice;
+    /// use ibapi::notices::Notice;
     ///
     /// let notice = Notice {
     ///     request_id: Some(7),
     ///     code: 10148,
     ///     message: "OrderId 7 that needs to be cancelled cannot be cancelled, state: Filled.".into(),
     ///     error_time: None,
-    ///     advanced_order_reject_json: String::new(),
+    ///     advanced_order_reject_json: None,
     /// };
     /// assert!(notice.is_order_change_rejection());
     /// assert!(!notice.is_order_rejection());
@@ -806,7 +839,7 @@ impl Notice {
     /// # Examples
     ///
     /// ```no_run
-    /// use ibapi::Notice;
+    /// use ibapi::notices::Notice;
     /// # let notice: Notice = unimplemented!();
     /// if notice.is_request_error() {
     ///     eprintln!("request failed: {}", notice);
@@ -823,7 +856,7 @@ impl Notice {
     /// # Examples
     ///
     /// ```no_run
-    /// use ibapi::{Notice, NoticeCategory};
+    /// use ibapi::notices::{Notice, NoticeCategory};
     /// # let notice: Notice = unimplemented!();
     /// let kind = match notice.category() {
     ///     NoticeCategory::Cancellation
@@ -853,7 +886,7 @@ impl Notice {
     /// # Examples
     ///
     /// ```no_run
-    /// use ibapi::{Notice, ConnectivityStatus};
+    /// use ibapi::notices::{Notice, ConnectivityStatus};
     /// # let notice: Notice = unimplemented!();
     /// if notice.connectivity_status() == Some(ConnectivityStatus::Broken) {
     ///     eprintln!("data farm down: {notice}");
@@ -870,7 +903,7 @@ impl Notice {
     /// # Examples
     ///
     /// ```no_run
-    /// use ibapi::{ConnectivityStatus, DataFarm, DataFarmKind, Notice};
+    /// use ibapi::notices::{ConnectivityStatus, DataFarm, DataFarmKind, Notice};
     /// # let notice: Notice = unimplemented!();
     /// if let Some(DataFarm { kind: DataFarmKind::MarketData, status: ConnectivityStatus::Ok, name }) = notice.data_farm() {
     ///     println!("market data farm {name:?} is back");
@@ -915,14 +948,14 @@ impl Notice {
     /// # Examples
     ///
     /// ```
-    /// use ibapi::{Notice, ORDER_CREATION_PENDING_CODE};
+    /// use ibapi::notices::{Notice, ORDER_CREATION_PENDING_CODE};
     ///
     /// let notice = Notice {
     ///     request_id: None,
     ///     code: ORDER_CREATION_PENDING_CODE,
     ///     message: "Pending to create 2 orders: 55, 57".into(),
     ///     error_time: None,
-    ///     advanced_order_reject_json: String::new(),
+    ///     advanced_order_reject_json: None,
     /// };
     /// assert_eq!(notice.pending_order_ids(), Some(vec![55, 57]));
     /// ```
@@ -946,14 +979,14 @@ impl Notice {
     ///
     /// ```
     /// use ibapi::orders::OrderStatusKind;
-    /// use ibapi::{CancelReply, Notice};
+    /// use ibapi::notices::{CancelReply, Notice};
     ///
     /// let notice = Notice {
     ///     request_id: Some(7),
     ///     code: 10148,
     ///     message: "OrderId 7 that needs to be cancelled cannot be cancelled, state: Filled.".into(),
     ///     error_time: None,
-    ///     advanced_order_reject_json: String::new(),
+    ///     advanced_order_reject_json: None,
     /// };
     /// match notice.cancel_reply() {
     ///     Some(CancelReply::InState { state: Some(OrderStatusKind::Filled) }) => println!("order 7 is filled"),

@@ -1,5 +1,6 @@
 //! Common utilities shared between sync and async transport implementations
 
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 use std::time::Duration;
 
@@ -8,8 +9,8 @@ use log::info;
 use crate::client::ids::WireId;
 use crate::errors::Error;
 use crate::messages::{IncomingMessages, ResponseMessage, MESSAGE_ID_LEN};
+use crate::notices::{DroppedFrame, NoticeEvent};
 use crate::subscriptions::common::RoutedItem;
-use crate::subscriptions::{DroppedFrame, NoticeEvent};
 
 // Poison recovery. Locks taken through these helpers guard state that each
 // critical section leaves whole (single map/vec operations, flag stores), so a
@@ -61,7 +62,6 @@ pub(crate) fn log_orphan(id: WireId, item: &RoutedItem) {
         RoutedItem::Notice(n) => info!("no recipient for notice (id={id}): {n}"),
         RoutedItem::Gap(gap) => info!("no recipient for gap (id={id}): {gap}"),
         RoutedItem::Error(e) => info!("no recipient for error (id={id}): {e}"),
-        RoutedItem::FarmDisconnected(notice, _) => info!("no recipient for error (id={id}): {notice}"),
         RoutedItem::Response(_) => {}
     }
 }
@@ -233,6 +233,68 @@ impl FibonacciBackoff {
             self.current = next;
         }
         Duration::from_secs(self.current)
+    }
+}
+
+/// How many live executions can await their commission report. Past it the
+/// oldest is dropped, and its report reaches no live stream. Bounds the ids
+/// whose report never comes, which otherwise stay until a reset.
+pub(crate) const LIVE_EXECUTIONS_CAPACITY: usize = 10_000;
+
+/// This client's live executions still awaiting their commission report.
+///
+/// A commission report carries an execution id and no request or client id,
+/// and TWS sends one for the live fill plus one inside each `executions`
+/// reply that lists the fill (`docs/wire-facts/orders.md`). Only the first
+/// report for a live execution goes to the order subscriptions and the order
+/// update stream; the copies in replies reach only the requests that asked.
+#[derive(Debug, Default)]
+pub(crate) struct LiveExecutions {
+    state: Mutex<LiveExecutionsState>,
+}
+
+#[derive(Debug, Default)]
+struct LiveExecutionsState {
+    ids: HashSet<String>,
+    /// `ids` in arrival order, oldest first, for eviction. May hold ids
+    /// already taken; eviction skips them.
+    order: VecDeque<String>,
+}
+
+impl LiveExecutions {
+    /// Record a live execution of this client's.
+    pub(crate) fn insert(&self, execution_id: &str) {
+        let mut state = lock(&self.state);
+        if !state.ids.insert(execution_id.to_owned()) {
+            return;
+        }
+        state.order.push_back(execution_id.to_owned());
+        while state.ids.len() > LIVE_EXECUTIONS_CAPACITY {
+            let Some(oldest) = state.order.pop_front() else { break };
+            state.ids.remove(&oldest);
+        }
+        // Taken ids linger in `order`; drop them once they dominate.
+        if state.order.len() > 2 * LIVE_EXECUTIONS_CAPACITY {
+            let LiveExecutionsState { ids, order } = &mut *state;
+            order.retain(|id| ids.contains(id));
+        }
+    }
+
+    /// Whether this is the first commission report for a live execution,
+    /// which the live streams receive. Takes the id, so later reports for it
+    /// (the copies in `executions` replies) return false.
+    pub(crate) fn take(&self, execution_id: &str) -> bool {
+        lock(&self.state).ids.remove(execution_id)
+    }
+
+    /// Forget every execution: a reset ends the session.
+    pub(crate) fn clear(&self) {
+        *lock(&self.state) = LiveExecutionsState::default();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        lock(&self.state).ids.len()
     }
 }
 

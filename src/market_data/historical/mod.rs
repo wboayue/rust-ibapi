@@ -9,11 +9,7 @@
 //! `ibapi::market_data::historical::*` and via `ibapi::prelude::*`.
 //!
 //! The `historical::sync` and `historical::r#async` submodules where the impls
-//! live are `#[doc(hidden)]`: still reachable as paths for crate-internal use,
-//! but intentionally absent from the docs.rs navigation. Prefer the canonical
-//! `Client` method calls and the `market_data::historical::*` type spellings.
-//! Raw-identifier syntax (`market_data::historical::r#async::...`) is the
-//! giveaway that the spelling is non-canonical.
+//! live are crate-private.
 
 use std::fmt::{self, Debug, Display};
 use std::str::FromStr;
@@ -24,10 +20,9 @@ use time::{Date, OffsetDateTime};
 
 use crate::builder::ValidationError;
 use crate::common::error_helpers;
-use crate::common::request_helpers::CancellableOneShot;
+use crate::common::request_helpers::{CancellableOneShot, OneShotKind};
 use crate::messages::{
-    IncomingMessages, Notice, ResponseMessage, NO_SECURITY_DEFINITION_CODE, REQUEST_VALIDATION_CODE, SUBSCRIPTION_DISCONNECTED_CODE,
-    WHAT_TO_SHOW_SUBSTITUTED_CODE,
+    IncomingMessages, Notice, ResponseMessage, NO_SECURITY_DEFINITION_CODE, REQUEST_VALIDATION_CODE, WHAT_TO_SHOW_SUBSTITUTED_CODE,
 };
 use crate::protocol::Features;
 use crate::subscriptions::{DecoderContext, StreamDecoder};
@@ -41,15 +36,13 @@ pub use builder::{
     TicksBetween, TicksBetweenError,
 };
 
-pub use super::{TickAttributeBidAsk, TickAttributeLast, TickBidAsk, TickLast, TickMidpoint};
+pub use super::{QuoteSide, TickAttributeBidAsk, TickAttributeLast, TickBidAsk, TickLast, TickMidpoint};
 
-#[doc(hidden)]
 #[cfg(feature = "sync")]
-pub mod sync;
+pub(crate) mod sync;
 
-#[doc(hidden)]
 #[cfg(feature = "async")]
-pub mod r#async;
+pub(crate) mod r#async;
 
 /// Timestamp of a historical bar.
 ///
@@ -359,8 +352,15 @@ impl_wire_string_serde!(BarSize {
 });
 
 /// Duration specifier used in historical data requests (e.g. `1 D`).
+///
+/// The count must be positive. TWS rejects a zero count in every unit, and a negative count in
+/// the units probed (`D`, `S`), with error 321; a signed count draws 321's duration-format text
+/// (live: 2026-12-02, paper;
+/// `docs/wire-facts/market-data.md#zero-and-negative-durations-schedule-through-a-bar-request`).
+/// So parsing one returns [`ValidationError::InvalidField`], and a request built with one returns
+/// it in [`Error::Validation`] without sending.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Clone, Debug, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Duration {
     value: i32,
     unit: char,
@@ -379,28 +379,96 @@ impl Duration {
     pub const YEAR: Self = Self::years(1);
 
     /// Build a duration described in seconds (`S` unit).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::historical::Duration;
+    ///
+    /// assert_eq!(Duration::seconds(3600).to_string(), "3600 S");
+    /// ```
     pub const fn seconds(seconds: i32) -> Self {
         Self { value: seconds, unit: 'S' }
     }
 
     /// Build a duration described in days (`D` unit).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::historical::Duration;
+    ///
+    /// assert_eq!(Duration::days(5).to_string(), "5 D");
+    /// ```
     pub const fn days(days: i32) -> Self {
         Self { value: days, unit: 'D' }
     }
 
     /// Build a duration described in weeks (`W` unit).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::historical::Duration;
+    ///
+    /// assert_eq!(Duration::weeks(2).to_string(), "2 W");
+    /// ```
     pub const fn weeks(weeks: i32) -> Self {
         Self { value: weeks, unit: 'W' }
     }
 
     /// Build a duration described in months (`M` unit).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::historical::Duration;
+    ///
+    /// assert_eq!(Duration::months(6).to_string(), "6 M");
+    /// ```
     pub const fn months(months: i32) -> Self {
         Self { value: months, unit: 'M' }
     }
 
     /// Build a duration described in years (`Y` unit).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::historical::Duration;
+    ///
+    /// assert_eq!(Duration::years(1).to_string(), "1 Y");
+    /// ```
     pub const fn years(years: i32) -> Self {
         Self { value: years, unit: 'Y' }
+    }
+
+    /// The period text `reqHistogramData` takes: the unit spelled out (`"3 days"`, `"1 week"`).
+    /// TWS rejects the bar request's one-letter form there (`"3 D"`) with 321 "Invalid time
+    /// period" (live: 2026-12-02, paper;
+    /// `docs/wire-facts/market-data.md#histogram-periods-spell-the-unit-out`).
+    pub(crate) fn histogram_period(&self) -> String {
+        let unit = match self.unit {
+            'S' => "second",
+            'D' => "day",
+            'W' => "week",
+            'M' => "month",
+            'Y' => "year",
+            // Only a deserialized `Duration` can hold another unit; send it as is,
+            // and TWS answers 321.
+            _ => return self.to_string(),
+        };
+        let plural = if self.value == 1 { "" } else { "s" };
+        format!("{} {unit}{plural}", self.value)
+    }
+
+    /// `self`, or the error for a count TWS rejects: zero or negative.
+    pub(crate) fn check(self) -> Result<Self, ValidationError> {
+        if self.value > 0 {
+            Ok(self)
+        } else {
+            Err(invalid_input("Duration", &self.to_string(), "count must be positive"))
+        }
     }
 }
 
@@ -421,14 +489,23 @@ impl FromStr for Duration {
                 let value = value_part
                     .parse::<i32>()
                     .map_err(|e| invalid_input("Duration", val, format!("count: {e}")))?;
-                match unit_part {
-                    "S" => Ok(Self::seconds(value)),
-                    "D" => Ok(Self::days(value)),
-                    "W" => Ok(Self::weeks(value)),
-                    "M" => Ok(Self::months(value)),
-                    "Y" => Ok(Self::years(value)),
-                    _ => Err(invalid_input("Duration", val, "unit is not S, D, W, M or Y")),
-                }
+                let duration = match unit_part {
+                    "S" => Self::seconds(value),
+                    "D" => Self::days(value),
+                    "W" => Self::weeks(value),
+                    "M" => Self::months(value),
+                    "Y" => Self::years(value),
+                    _ => return Err(invalid_input("Duration", val, "unit is not S, D, W, M or Y")),
+                };
+                // Report the text as given, not the normalized form `check` names.
+                duration.check().map_err(|err| match err {
+                    ValidationError::InvalidField { field, reason, .. } => ValidationError::InvalidField {
+                        field,
+                        value: val.to_owned(),
+                        reason,
+                    },
+                    other => other,
+                })
             }
             None => Err(invalid_input("Duration", val, "needs a space between count and unit")),
         }
@@ -667,6 +744,12 @@ impl StreamDecoder<HistoricalDataFrame> for HistoricalDataFrame {
         cancel_historical_data(request_id).map(Some)
     }
 
+    /// Live: keep-up-to-date requests draw 10182 when their HMDS farm breaks.
+    const ENDED_BY_FARM_LOSS: bool = true;
+
+    /// `End` carries the window TWS served, which [`HistoricalData::trim_to`] needs.
+    const SNAPSHOT_END_CARRIES_DATA: bool = true;
+
     /// `End` ends the request only without `keep_up_to_date`; with it, updates
     /// follow and drop must still cancel.
     fn is_snapshot_end(&self, context: &DecoderContext) -> bool {
@@ -679,15 +762,9 @@ impl StreamDecoder<HistoricalDataFrame> for HistoricalDataFrame {
     /// ("Source price not supported with live updates"): no frame followed
     /// either for 65 s, and TWS answered the cancel with 366. 162 still
     /// cancels: four of its texts behaved the same, but a pacing violation,
-    /// also a 162, could not be provoked to check. And 10182, sent when the
-    /// HMDS farm breaks: no frame followed it for 390 s or more, and TWS
-    /// answered the cancel with 366.
+    /// also a 162, could not be provoked to check.
     fn rejection_ends_request(notice: &Notice, context: &DecoderContext) -> bool {
-        !context.keep_up_to_date
-            || matches!(
-                notice.code,
-                NO_SECURITY_DEFINITION_CODE | REQUEST_VALIDATION_CODE | SUBSCRIPTION_DISCONNECTED_CODE
-            )
+        !context.keep_up_to_date || matches!(notice.code, NO_SECURITY_DEFINITION_CODE | REQUEST_VALIDATION_CODE)
     }
 
     /// Live: after 10299 TWS sends the bars of the series the error names
@@ -705,6 +782,7 @@ pub(crate) enum HeadTimestampRequest {}
 impl CancellableOneShot for HeadTimestampRequest {
     type Proto = crate::proto::HeadTimestamp;
     type Output = OffsetDateTime;
+    const KIND: OneShotKind = OneShotKind::Download;
 
     fn decode(payload: Self::Proto) -> Result<OffsetDateTime, Error> {
         common::decoders::decode_head_timestamp_proto(payload)
@@ -721,6 +799,7 @@ pub(crate) enum HistogramRequest {}
 impl CancellableOneShot for HistogramRequest {
     type Proto = crate::proto::HistogramData;
     type Output = Vec<HistogramEntry>;
+    const KIND: OneShotKind = OneShotKind::Download;
 
     fn decode(payload: Self::Proto) -> Result<Vec<HistogramEntry>, Error> {
         common::decoders::decode_histogram_data_proto(payload)
@@ -738,6 +817,7 @@ pub(crate) enum ScheduleRequest {}
 impl CancellableOneShot for ScheduleRequest {
     type Proto = crate::proto::HistoricalSchedule;
     type Output = Schedule;
+    const KIND: OneShotKind = OneShotKind::Download;
 
     fn decode(payload: Self::Proto) -> Result<Schedule, Error> {
         common::decoders::decode_historical_schedule_proto(payload)

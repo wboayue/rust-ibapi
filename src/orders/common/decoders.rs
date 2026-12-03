@@ -146,14 +146,14 @@ fn decode_delta_neutral_hedge(proto: &proto::Order) -> Result<Option<DeltaNeutra
     Ok(Some(DeltaNeutralHedge {
         order_type,
         aux_price: optional_f64(proto.delta_neutral_aux_price),
-        con_id: proto.delta_neutral_con_id.unwrap_or_default(),
+        contract_id: proto.delta_neutral_con_id.unwrap_or_default(),
         settling_firm: s(&proto.delta_neutral_settling_firm),
         clearing_account: s(&proto.delta_neutral_clearing_account),
         clearing_intent: s(&proto.delta_neutral_clearing_intent),
         open_close: parse_optional::<OrderOpenClose>(proto.delta_neutral_open_close.as_deref(), "delta_neutral_open_close")?,
         short_sale: HedgeShortSale::from_wire(
             proto.delta_neutral_short_sale.unwrap_or_default(),
-            ShortSaleSlot::from(proto.delta_neutral_short_sale_slot.unwrap_or_default()),
+            proto.delta_neutral_short_sale_slot.unwrap_or_default(),
             s(&proto.delta_neutral_designated_location),
         ),
     }))
@@ -264,8 +264,7 @@ pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     // institutional orders
     order.open_close = parse_optional::<OrderOpenClose>(proto.open_close.as_deref(), "open_close")?;
     order.origin = OrderOrigin::from(proto.origin.unwrap_or_default());
-    order.short_sale_slot = ShortSaleSlot::from(proto.short_sale_slot.unwrap_or_default());
-    order.designated_location = s(&proto.designated_location);
+    order.short_sale_slot = ShortSaleSlot::from_wire(proto.short_sale_slot.unwrap_or_default(), s(&proto.designated_location));
     order.exempt_code = proto.exempt_code.unwrap_or(-1);
 
     // SMART routing
@@ -310,7 +309,11 @@ pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     order.conditions = proto.conditions.iter().map(decode_order_condition).collect::<Result<_, _>>()?;
     order.conditions_cancel_order = proto.conditions_cancel_order.unwrap_or_default();
     order.conditions_ignore_rth = proto.conditions_ignore_rth.unwrap_or_default();
-    order.conditions_include_overnight = proto.conditions_include_overnight.unwrap_or_default();
+    #[allow(deprecated)] // upstream: use conditions_include_early
+    {
+        order.conditions_include_overnight = proto.conditions_include_overnight.unwrap_or_default();
+    }
+    order.conditions_include_early = proto.conditions_include_early.unwrap_or_default();
 
     // models
     order.model_code = s(&proto.model_code);
@@ -333,7 +336,7 @@ pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     order.auto_cancel_date = s(&proto.auto_cancel_date);
     // Absent means unset upstream (Order.cs ctor sets decimal.MaxValue).
     order.filled_quantity = parse_decimal_or_zero(proto.filled_quantity.as_deref())?;
-    order.ref_futures_con_id = proto.ref_futures_con_id;
+    order.ref_futures_contract_id = proto.ref_futures_con_id;
     order.auto_cancel_parent = proto.auto_cancel_parent.unwrap_or_default();
     order.shareholder = s(&proto.shareholder);
     order.imbalance_only = proto.imbalance_only.unwrap_or_default();
@@ -353,7 +356,11 @@ pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     order.customer_account = s(&proto.customer_account);
     order.professional_customer = proto.professional_customer.unwrap_or_default();
     order.bond_accrued_interest = s(&proto.bond_accrued_interest);
-    order.include_overnight = proto.include_overnight.unwrap_or_default();
+    #[allow(deprecated)] // upstream: use include_early
+    {
+        order.include_overnight = proto.include_overnight.unwrap_or_default();
+    }
+    order.include_early = proto.include_early.unwrap_or_default();
     order.manual_order_indicator = proto.manual_order_indicator;
     order.submitter = s(&proto.submitter);
 
@@ -391,7 +398,7 @@ fn decode_order_condition(proto: &proto::OrderCondition) -> Result<OrderConditio
         }),
         5 => OrderCondition::Execution(ExecutionCondition {
             symbol: s(&proto.symbol),
-            security_type: s(&proto.sec_type),
+            security_type: parse_optional(proto.sec_type.as_deref(), "sec_type")?,
             exchange: s(&proto.exchange),
             is_conjunction,
         }),
@@ -466,6 +473,19 @@ pub(crate) fn decode_order_state(proto: &proto::OrderState) -> Result<OrderState
         warning_text: s(&proto.warning_text),
         completed_time: s(&proto.completed_time),
         completed_status: s(&proto.completed_status),
+        average_price: optional_f64(proto.average_price),
+        submitted_quantity: parse_optional_decimal(proto.submitted_quantity.as_deref())?,
+        current_price: optional_f64(proto.current_price),
+        broker_to_client_assigned_number: s(&proto.broker_to_client_assigned_number),
+        exchange_to_fund: s(&proto.exchange_to_fund),
+        recent_submit_modify_time: s(&proto.recent_submit_modify_time),
+        submit_time: s(&proto.submit_time),
+        routing_strategy: s(&proto.routing_strategy),
+        assigned_to: s(&proto.assigned_to),
+        trailing_key: s(&proto.trailing_key),
+        cross_type: s(&proto.cross_type),
+        ticket_owner_session: s(&proto.ticket_owner_session),
+        scale_progress: proto.scale_progress.filter(|&v| v != i32::MAX),
     })
 }
 
@@ -487,7 +507,7 @@ pub(crate) fn decode_execution(proto: &proto::Execution) -> Result<Execution, Er
         client_id: proto.client_id.unwrap_or_default(),
         execution_id: s(&proto.exec_id),
         time: s(&proto.time),
-        account_number: s(&proto.acct_number),
+        account: s(&proto.acct_number),
         exchange: s(&proto.exchange),
         side: parse_required::<ExecutionSide>(proto.side.as_deref(), "side")?,
         // Absent means 0 upstream (Execution.cs ctor sets Shares/CumQty to 0).
@@ -497,7 +517,7 @@ pub(crate) fn decode_execution(proto: &proto::Execution) -> Result<Execution, Er
         is_liquidation: proto.is_liquidation.unwrap_or_default(),
         cumulative_quantity: parse_decimal_or_zero(proto.cum_qty.as_deref())?,
         average_price: proto.avg_price.unwrap_or_default(),
-        order_reference: s(&proto.order_ref),
+        order_ref: s(&proto.order_ref),
         ev_rule: s(&proto.ev_rule),
         ev_multiplier: optional_f64(proto.ev_multiplier),
         model_code: s(&proto.model_code),

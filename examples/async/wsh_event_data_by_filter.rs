@@ -65,9 +65,9 @@ async fn main() {
 
             let mut event_count = 0;
 
-            // Process events as they arrive
+            // TWS sends no end marker for WSH event data: stop once nothing has arrived for 10 seconds.
             let mut event_stream = event_stream.filter_data();
-            while let Some(event_result) = event_stream.next().await {
+            while let Ok(Some(event_result)) = tokio::time::timeout(std::time::Duration::from_secs(10), event_stream.next()).await {
                 match event_result {
                     Ok(event_data) => {
                         event_count += 1;

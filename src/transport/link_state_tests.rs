@@ -1,16 +1,18 @@
 //! The transition table of [`LinkMachine::step`]. Each row names the inputs it
 //! covers; the test runs every reachable combination of TWS link, farm kind,
-//! whether the farm is named, the farm's state, a second farm, the closed flag
-//! and event through `step`, and fails when a combination has no row or more
-//! than one, or when the whole machine after the step differs from the row's
-//! outcome. Which farm states and notices a kind has comes from `FARM_CODES`.
+//! whether the farm is named, the farm's state, a second farm and event
+//! through `step`, and fails when a combination has no row or more than one,
+//! or when the machine after the step, or the spec gaps logged, differ from the
+//! row's outcome. Which farm states and notices a kind has comes from
+//! `FARM_CODES`.
 
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::common::state_machine::take_gaps;
 use crate::common::test_utils::helpers::test_notice;
 use crate::common::test_utils::spec_evidence;
-use crate::messages::FARM_CODES;
+use crate::messages::{ConnectivityStatus, DataFarmKind, FARM_CODES};
 
 use ConnectivityStatus::{Broken, Connecting, Inactive, Ok};
 
@@ -30,15 +32,13 @@ enum Kind {
     SecDef,
 }
 
-/// The farm's state before the step. `InactiveAfterBreak` is a historical-data
-/// farm that went inactive after reporting broken, with no OK since.
+/// The farm's state before the step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum F {
     None,
     Ok,
     Broken,
     Inactive,
-    InactiveAfterBreak,
     Connecting,
 }
 
@@ -56,7 +56,6 @@ enum On {
     FarmConnecting,
     TransportUp,
     TransportLost,
-    Closed,
 }
 
 /// The link after the step: as before, or set, `since` the step's time.
@@ -78,50 +77,25 @@ enum Farm {
     Clear,
 }
 
-/// The farm's place among the historical-data farms down after a break.
-#[derive(Clone, Copy, Debug)]
-enum Down {
-    Keep,
-    Add,
-    Remove,
-    Clear,
-}
-
-/// What the step reports; `Farm` carries the notice's farm.
-#[derive(Clone, Copy, Debug)]
-enum Change {
-    None,
-    Lost,
-    Restored { data_lost: bool },
-    Farm,
-    SessionStarted,
-    SessionEnded,
-    Closed,
-    Gap,
-}
-
-/// A row's outcome. `counts` add to `epoch`, `data_losses`, `session` and
-/// the historical-data breaks. `Closed` sets the closed flag.
+/// A row's outcome. `counts` add to `epoch`, `data_losses` and `session`;
+/// `gap` logs a spec gap.
 #[derive(Clone, Copy)]
 struct Then {
     to: To,
     farm: Farm,
-    down: Down,
-    counts: [u64; 4],
-    change: Change,
+    counts: [u64; 3],
+    gap: bool,
 }
 
 const NOTHING: Then = Then {
     to: To::Keep,
     farm: Farm::Keep,
-    down: Down::Keep,
-    counts: [0, 0, 0, 0],
-    change: Change::None,
+    counts: [0, 0, 0],
+    gap: false,
 };
 
 const FARM_CHANGE: Then = Then {
     farm: Farm::Notice,
-    change: Change::Farm,
     ..NOTHING
 };
 
@@ -129,7 +103,6 @@ struct Row {
     links: &'static [L],
     kinds: &'static [Kind],
     farms: &'static [F],
-    closed: &'static [bool],
     on: &'static [On],
     then: Then,
     evidence: &'static [&'static str],
@@ -137,8 +110,7 @@ struct Row {
 
 const LINKS: &[L] = &[L::Up, L::Lost, L::Unknown];
 const KINDS: &[Kind] = &[Kind::MarketData, Kind::Historical, Kind::SecDef];
-const FARMS: &[F] = &[F::None, F::Ok, F::Broken, F::Inactive, F::InactiveAfterBreak, F::Connecting];
-const CLOSED: &[bool] = &[false, true];
+const FARMS: &[F] = &[F::None, F::Ok, F::Broken, F::Inactive, F::Connecting];
 const EVENTS: &[On] = &[
     On::Lost1100,
     On::DataLost1101,
@@ -152,20 +124,19 @@ const EVENTS: &[On] = &[
     On::FarmConnecting,
     On::TransportUp,
     On::TransportLost,
-    On::Closed,
 ];
 const MARKET_SECDEF: &[Kind] = &[Kind::MarketData, Kind::SecDef];
 const MARKET: &[Kind] = &[Kind::MarketData];
 const HISTORICAL: &[Kind] = &[Kind::Historical];
 
-const OUTAGE: &str = "protocol.md#internet-outage-notices-and-timing";
+const OUTAGE: &str = "protocol.md#internet-cut-restore-notices-and-which-streams-resume";
 const FARM_NOTICES: &str = "protocol.md#data-farm-notices";
 const RESTART: &str = "protocol.md#tws-restart-and-reconnect";
 const OUTAGE_ENDS_IN_1101: &str = "ASSUMED: an outage that ends in 1101";
 const CONNECT_DURING_OUTAGE: &str = "protocol.md#a-session-that-connects-during-an-internet-outage";
 const RESTORED_WITHOUT_LOSS: &str = "ASSUMED: a 1101 or 1102 with no 1100 before it on the session";
 const SOCKET_DROPS_IN_OUTAGE: &str = "ASSUMED: an outage that drops the API socket";
-const HMDS_INACTIVE: &str = "ASSUMED: 2107 on a historical-data farm that reported broken";
+const HMDS_INACTIVE: &str = "ASSUMED: a broken HMDS farm that goes inactive (2107) instead of OK";
 const FARM_SEQUENCES: &str = "ASSUMED: record every data-farm notice through outages and TWS restarts";
 const PORT_RESET: &str = "ASSUMED: a 1300 during an outage or a TWS restart";
 const REPORTED_THEN_2110: &str = "ASSUMED: a 2110 on a session whose link a notice already reported";
@@ -185,14 +156,9 @@ fn code(kind: Kind, status: ConnectivityStatus) -> i32 {
 }
 
 /// Which farm states each kind can be in, and which farm notices it has, from
-/// its codes. A historical-data farm is tracked as down after a break when it
-/// has gone inactive after reporting broken.
+/// its codes.
 fn reachable(kind: Kind, farm: F, on: On) -> bool {
-    let farm_ok = match farm {
-        F::None => true,
-        F::InactiveAfterBreak => kind == Kind::Historical && has_code(kind, Broken) && has_code(kind, Inactive),
-        _ => status(farm).is_some_and(|status| has_code(kind, status)),
-    };
+    let farm_ok = status(farm).is_none_or(|status| has_code(kind, status));
     let on_ok = match on {
         On::FarmOk => has_code(kind, Ok),
         On::FarmBroken => has_code(kind, Broken),
@@ -208,33 +174,22 @@ const ROWS: &[Row] = &[
         links: &[L::Up],
         kinds: KINDS,
         farms: FARMS,
-        closed: CLOSED,
         on: &[On::Lost1100],
-        then: Then {
-            to: To::LostNow,
-            change: Change::Lost,
-            ..NOTHING
-        },
+        then: Then { to: To::LostNow, ..NOTHING },
         evidence: &[OUTAGE],
     },
     Row {
         links: &[L::Unknown],
         kinds: KINDS,
         farms: FARMS,
-        closed: CLOSED,
         on: &[On::Lost1100],
-        then: Then {
-            to: To::LostNow,
-            change: Change::Lost,
-            ..NOTHING
-        },
+        then: Then { to: To::LostNow, ..NOTHING },
         evidence: &[OUTAGE, CONNECT_DURING_OUTAGE],
     },
     Row {
         links: &[L::Lost],
         kinds: KINDS,
         farms: FARMS,
-        closed: CLOSED,
         on: &[On::Lost1100],
         then: NOTHING,
         evidence: &[OUTAGE],
@@ -243,13 +198,10 @@ const ROWS: &[Row] = &[
         links: &[L::Lost],
         kinds: KINDS,
         farms: FARMS,
-        closed: CLOSED,
         on: &[On::Restored1102],
         then: Then {
             to: To::Up,
-            down: Down::Clear,
-            counts: [1, 0, 0, 0],
-            change: Change::Restored { data_lost: false },
+            counts: [1, 0, 0],
             ..NOTHING
         },
         evidence: &[OUTAGE],
@@ -258,13 +210,10 @@ const ROWS: &[Row] = &[
         links: &[L::Unknown],
         kinds: KINDS,
         farms: FARMS,
-        closed: CLOSED,
         on: &[On::Restored1102],
         then: Then {
             to: To::Up,
-            down: Down::Clear,
-            counts: [1, 0, 0, 0],
-            change: Change::Restored { data_lost: false },
+            counts: [1, 0, 0],
             ..NOTHING
         },
         evidence: &[CONNECT_DURING_OUTAGE],
@@ -273,12 +222,10 @@ const ROWS: &[Row] = &[
         links: &[L::Up],
         kinds: KINDS,
         farms: FARMS,
-        closed: CLOSED,
         on: &[On::Restored1102],
         then: Then {
-            down: Down::Clear,
-            counts: [1, 0, 0, 0],
-            change: Change::Gap,
+            counts: [1, 0, 0],
+            gap: true,
             ..NOTHING
         },
         evidence: &[RESTORED_WITHOUT_LOSS],
@@ -287,13 +234,10 @@ const ROWS: &[Row] = &[
         links: &[L::Lost],
         kinds: KINDS,
         farms: FARMS,
-        closed: CLOSED,
         on: &[On::DataLost1101],
         then: Then {
             to: To::Up,
-            down: Down::Clear,
-            counts: [1, 1, 0, 0],
-            change: Change::Restored { data_lost: true },
+            counts: [1, 1, 0],
             ..NOTHING
         },
         evidence: &[OUTAGE, OUTAGE_ENDS_IN_1101],
@@ -302,13 +246,10 @@ const ROWS: &[Row] = &[
         links: &[L::Unknown],
         kinds: KINDS,
         farms: FARMS,
-        closed: CLOSED,
         on: &[On::DataLost1101],
         then: Then {
             to: To::Up,
-            down: Down::Clear,
-            counts: [1, 1, 0, 0],
-            change: Change::Restored { data_lost: true },
+            counts: [1, 1, 0],
             ..NOTHING
         },
         evidence: &[OUTAGE, CONNECT_DURING_OUTAGE, OUTAGE_ENDS_IN_1101],
@@ -317,12 +258,10 @@ const ROWS: &[Row] = &[
         links: &[L::Up],
         kinds: KINDS,
         farms: FARMS,
-        closed: CLOSED,
         on: &[On::DataLost1101],
         then: Then {
-            down: Down::Clear,
-            counts: [1, 1, 0, 0],
-            change: Change::Gap,
+            counts: [1, 1, 0],
+            gap: true,
             ..NOTHING
         },
         evidence: &[OUTAGE, OUTAGE_ENDS_IN_1101, RESTORED_WITHOUT_LOSS],
@@ -331,20 +270,14 @@ const ROWS: &[Row] = &[
         links: &[L::Unknown],
         kinds: KINDS,
         farms: FARMS,
-        closed: CLOSED,
         on: &[On::ServerBroken2110],
-        then: Then {
-            to: To::LostNow,
-            change: Change::Lost,
-            ..NOTHING
-        },
+        then: Then { to: To::LostNow, ..NOTHING },
         evidence: &[CONNECT_DURING_OUTAGE],
     },
     Row {
         links: &[L::Lost],
         kinds: KINDS,
         farms: FARMS,
-        closed: CLOSED,
         on: &[On::ServerBroken2110],
         then: NOTHING,
         evidence: &[REPORTED_THEN_2110],
@@ -353,11 +286,10 @@ const ROWS: &[Row] = &[
         links: &[L::Up],
         kinds: KINDS,
         farms: FARMS,
-        closed: CLOSED,
         on: &[On::ServerBroken2110],
         then: Then {
             to: To::LostNow,
-            change: Change::Gap,
+            gap: true,
             ..NOTHING
         },
         evidence: &[REPORTED_THEN_2110],
@@ -366,7 +298,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: KINDS,
         farms: FARMS,
-        closed: CLOSED,
         on: &[On::PortReset1300],
         then: NOTHING,
         evidence: &[OUTAGE, PORT_RESET],
@@ -375,7 +306,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: KINDS,
         farms: FARMS,
-        closed: CLOSED,
         on: &[On::OtherNotice],
         then: NOTHING,
         evidence: &["LIBRARY: the machine reads 1100, 1101, 1102, 2110 and the farm codes only"],
@@ -384,14 +314,12 @@ const ROWS: &[Row] = &[
         links: &[L::Up, L::Unknown],
         kinds: KINDS,
         farms: FARMS,
-        closed: CLOSED,
         on: &[On::TransportLost],
         then: Then {
             to: To::UnknownNow,
             farm: Farm::Clear,
-            down: Down::Clear,
-            counts: [0, 0, 1, 0],
-            change: Change::SessionEnded,
+            counts: [0, 0, 1],
+            ..NOTHING
         },
         evidence: &[RESTART],
     },
@@ -399,14 +327,12 @@ const ROWS: &[Row] = &[
         links: &[L::Lost],
         kinds: KINDS,
         farms: FARMS,
-        closed: CLOSED,
         on: &[On::TransportLost],
         then: Then {
             to: To::UnknownNow,
             farm: Farm::Clear,
-            down: Down::Clear,
-            counts: [0, 0, 1, 0],
-            change: Change::SessionEnded,
+            counts: [0, 0, 1],
+            ..NOTHING
         },
         evidence: &[OUTAGE, SOCKET_DROPS_IN_OUTAGE],
     },
@@ -414,14 +340,11 @@ const ROWS: &[Row] = &[
         links: &[L::Unknown],
         kinds: KINDS,
         farms: FARMS,
-        closed: CLOSED,
         on: &[On::TransportUp],
         then: Then {
             to: To::UnknownNow,
             farm: Farm::Clear,
-            down: Down::Clear,
-            counts: [0, 0, 0, 0],
-            change: Change::SessionStarted,
+            ..NOTHING
         },
         evidence: &[RESTART],
     },
@@ -429,43 +352,18 @@ const ROWS: &[Row] = &[
         links: &[L::Up, L::Lost],
         kinds: KINDS,
         farms: FARMS,
-        closed: CLOSED,
         on: &[On::TransportUp],
         then: Then {
             to: To::UnknownNow,
             farm: Farm::Clear,
-            down: Down::Clear,
-            counts: [0, 0, 0, 0],
-            change: Change::SessionStarted,
+            ..NOTHING
         },
         evidence: &["LIBRARY: a connect or reconnect attempt failed in its handshake after TWS sent notices, and the next attempt opens a socket"],
     },
     Row {
         links: LINKS,
-        kinds: KINDS,
-        farms: FARMS,
-        closed: &[false],
-        on: &[On::Closed],
-        then: Then {
-            change: Change::Closed,
-            ..NOTHING
-        },
-        evidence: &["LIBRARY: the client shut down"],
-    },
-    Row {
-        links: LINKS,
-        kinds: KINDS,
-        farms: FARMS,
-        closed: &[true],
-        on: &[On::Closed],
-        then: NOTHING,
-        evidence: &["LIBRARY: the client shut down already"],
-    },
-    Row {
-        links: LINKS,
         kinds: MARKET_SECDEF,
         farms: &[F::None],
-        closed: CLOSED,
         on: &[On::FarmOk],
         then: FARM_CHANGE,
         evidence: &[FARM_NOTICES],
@@ -474,7 +372,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: MARKET_SECDEF,
         farms: &[F::None],
-        closed: CLOSED,
         on: &[On::FarmBroken],
         then: FARM_CHANGE,
         evidence: &[RESTART],
@@ -483,7 +380,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: MARKET,
         farms: &[F::None],
-        closed: CLOSED,
         on: &[On::FarmInactive],
         then: FARM_CHANGE,
         evidence: &[FARM_SEQUENCES],
@@ -492,7 +388,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: MARKET,
         farms: &[F::None],
-        closed: CLOSED,
         on: &[On::FarmConnecting],
         then: FARM_CHANGE,
         evidence: &[FARM_NOTICES],
@@ -501,7 +396,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: MARKET_SECDEF,
         farms: &[F::Ok],
-        closed: CLOSED,
         on: &[On::FarmBroken],
         then: FARM_CHANGE,
         evidence: &[OUTAGE],
@@ -510,7 +404,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: MARKET,
         farms: &[F::Ok],
-        closed: CLOSED,
         on: &[On::FarmInactive],
         then: FARM_CHANGE,
         evidence: &[FARM_NOTICES],
@@ -519,7 +412,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: MARKET,
         farms: &[F::Ok],
-        closed: CLOSED,
         on: &[On::FarmConnecting],
         then: FARM_CHANGE,
         evidence: &[FARM_SEQUENCES],
@@ -528,7 +420,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: MARKET_SECDEF,
         farms: &[F::Broken],
-        closed: CLOSED,
         on: &[On::FarmOk],
         then: FARM_CHANGE,
         evidence: &[FARM_NOTICES, OUTAGE],
@@ -537,7 +428,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: MARKET,
         farms: &[F::Broken],
-        closed: CLOSED,
         on: &[On::FarmInactive],
         then: FARM_CHANGE,
         evidence: &[OUTAGE],
@@ -546,7 +436,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: MARKET,
         farms: &[F::Broken],
-        closed: CLOSED,
         on: &[On::FarmConnecting],
         then: FARM_CHANGE,
         evidence: &[FARM_SEQUENCES],
@@ -555,7 +444,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: MARKET,
         farms: &[F::Inactive],
-        closed: CLOSED,
         on: &[On::FarmOk, On::FarmBroken, On::FarmConnecting],
         then: FARM_CHANGE,
         evidence: &[FARM_SEQUENCES],
@@ -564,7 +452,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: MARKET,
         farms: &[F::Connecting],
-        closed: CLOSED,
         on: &[On::FarmOk],
         then: FARM_CHANGE,
         evidence: &[FARM_NOTICES],
@@ -573,7 +460,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: MARKET,
         farms: &[F::Connecting],
-        closed: CLOSED,
         on: &[On::FarmBroken, On::FarmInactive],
         then: FARM_CHANGE,
         evidence: &[FARM_SEQUENCES],
@@ -582,7 +468,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: MARKET,
         farms: &[F::Inactive],
-        closed: CLOSED,
         on: &[On::FarmInactive],
         then: NOTHING,
         evidence: &[FARM_NOTICES],
@@ -591,7 +476,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: MARKET_SECDEF,
         farms: &[F::Ok],
-        closed: CLOSED,
         on: &[On::FarmOk],
         then: NOTHING,
         evidence: &[FARM_SEQUENCES],
@@ -600,7 +484,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: MARKET_SECDEF,
         farms: &[F::Broken],
-        closed: CLOSED,
         on: &[On::FarmBroken],
         then: NOTHING,
         evidence: &[FARM_SEQUENCES],
@@ -609,7 +492,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: MARKET,
         farms: &[F::Connecting],
-        closed: CLOSED,
         on: &[On::FarmConnecting],
         then: NOTHING,
         evidence: &[FARM_SEQUENCES],
@@ -618,7 +500,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: HISTORICAL,
         farms: &[F::None],
-        closed: CLOSED,
         on: &[On::FarmOk],
         then: FARM_CHANGE,
         evidence: &[FARM_NOTICES],
@@ -627,31 +508,22 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: HISTORICAL,
         farms: &[F::None],
-        closed: CLOSED,
         on: &[On::FarmBroken],
-        then: Then {
-            counts: [0, 0, 0, 1],
-            ..FARM_CHANGE
-        },
+        then: FARM_CHANGE,
         evidence: &[FARM_SEQUENCES],
     },
     Row {
         links: LINKS,
         kinds: HISTORICAL,
         farms: &[F::Ok],
-        closed: CLOSED,
         on: &[On::FarmBroken],
-        then: Then {
-            counts: [0, 0, 0, 1],
-            ..FARM_CHANGE
-        },
+        then: FARM_CHANGE,
         evidence: &[OUTAGE],
     },
     Row {
         links: LINKS,
         kinds: HISTORICAL,
         farms: &[F::None, F::Ok],
-        closed: CLOSED,
         on: &[On::FarmInactive],
         then: FARM_CHANGE,
         evidence: &[FARM_SEQUENCES],
@@ -660,7 +532,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: HISTORICAL,
         farms: &[F::Ok],
-        closed: CLOSED,
         on: &[On::FarmOk],
         then: NOTHING,
         evidence: &[FARM_SEQUENCES],
@@ -669,7 +540,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: HISTORICAL,
         farms: &[F::Broken],
-        closed: CLOSED,
         on: &[On::FarmOk],
         then: FARM_CHANGE,
         evidence: &[OUTAGE],
@@ -678,7 +548,6 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: HISTORICAL,
         farms: &[F::Broken],
-        closed: CLOSED,
         on: &[On::FarmBroken],
         then: NOTHING,
         evidence: &[FARM_SEQUENCES],
@@ -687,31 +556,22 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: HISTORICAL,
         farms: &[F::Broken],
-        closed: CLOSED,
         on: &[On::FarmInactive],
-        then: Then {
-            down: Down::Add,
-            ..FARM_CHANGE
-        },
+        then: FARM_CHANGE,
         evidence: &[HMDS_INACTIVE],
     },
     Row {
         links: LINKS,
         kinds: HISTORICAL,
         farms: &[F::Inactive],
-        closed: CLOSED,
         on: &[On::FarmBroken],
-        then: Then {
-            counts: [0, 0, 0, 1],
-            ..FARM_CHANGE
-        },
+        then: FARM_CHANGE,
         evidence: &[FARM_SEQUENCES],
     },
     Row {
         links: LINKS,
         kinds: HISTORICAL,
         farms: &[F::Inactive],
-        closed: CLOSED,
         on: &[On::FarmOk],
         then: FARM_CHANGE,
         evidence: &[FARM_SEQUENCES],
@@ -720,44 +580,9 @@ const ROWS: &[Row] = &[
         links: LINKS,
         kinds: HISTORICAL,
         farms: &[F::Inactive],
-        closed: CLOSED,
         on: &[On::FarmInactive],
         then: NOTHING,
         evidence: &[FARM_SEQUENCES],
-    },
-    Row {
-        links: LINKS,
-        kinds: HISTORICAL,
-        farms: &[F::InactiveAfterBreak],
-        closed: CLOSED,
-        on: &[On::FarmBroken],
-        then: Then {
-            down: Down::Remove,
-            counts: [0, 0, 0, 1],
-            ..FARM_CHANGE
-        },
-        evidence: &[HMDS_INACTIVE],
-    },
-    Row {
-        links: LINKS,
-        kinds: HISTORICAL,
-        farms: &[F::InactiveAfterBreak],
-        closed: CLOSED,
-        on: &[On::FarmOk],
-        then: Then {
-            down: Down::Remove,
-            ..FARM_CHANGE
-        },
-        evidence: &[HMDS_INACTIVE],
-    },
-    Row {
-        links: LINKS,
-        kinds: HISTORICAL,
-        farms: &[F::InactiveAfterBreak],
-        closed: CLOSED,
-        on: &[On::FarmInactive],
-        then: NOTHING,
-        evidence: &[HMDS_INACTIVE],
     },
 ];
 
@@ -784,7 +609,7 @@ fn status(farm: F) -> Option<ConnectivityStatus> {
         F::None => None,
         F::Ok => Some(Ok),
         F::Broken => Some(Broken),
-        F::Inactive | F::InactiveAfterBreak => Some(Inactive),
+        F::Inactive => Some(Inactive),
         F::Connecting => Some(Connecting),
     }
 }
@@ -823,7 +648,7 @@ fn notice(kind: Kind, named: bool, on: On) -> Option<Notice> {
         On::FarmBroken => farm(Broken),
         On::FarmInactive => farm(Inactive),
         On::FarmConnecting => farm(Connecting),
-        On::TransportUp | On::TransportLost | On::Closed => return None,
+        On::TransportUp | On::TransportLost => return None,
     })
 }
 
@@ -852,7 +677,6 @@ struct Input {
     named: bool,
     farm: F,
     second: bool,
-    closed: bool,
     on: On,
 }
 
@@ -872,20 +696,17 @@ impl Input {
             status,
             name: self.name(),
         }));
-        if self.farm == F::InactiveAfterBreak {
-            machine.unconfirmed.push(self.name());
-        }
-        machine.closed = self.closed;
         machine
     }
 }
 
-/// The machine and change `row` says follow from the inputs.
-fn expected(row: &Row, input: Input, then: Instant) -> (LinkMachine, Option<LinkChange>) {
+/// The machine `row` says follows from the inputs, and the spec gap it logs.
+fn expected(row: &Row, input: Input, then: Instant) -> (LinkMachine, Vec<String>) {
     let mut expected = input.machine(then);
     let event_notice = notice(input.kind, input.named, input.on);
     let event_farm = event_notice.as_ref().and_then(Notice::data_farm);
     let t = row.then;
+    let before = format!("{:?}", expected.state.tws);
     match t.to {
         To::Keep => {}
         To::Up => expected.state.tws = TwsLink::Up,
@@ -895,7 +716,7 @@ fn expected(row: &Row, input: Input, then: Instant) -> (LinkMachine, Option<Link
     match t.farm {
         Farm::Keep => {}
         Farm::Notice => {
-            let event_farm = event_farm.clone().expect("a farm row on a farm notice");
+            let event_farm = event_farm.expect("a farm row on a farm notice");
             match expected
                 .state
                 .farms
@@ -908,31 +729,20 @@ fn expected(row: &Row, input: Input, then: Instant) -> (LinkMachine, Option<Link
         }
         Farm::Clear => expected.state.farms.clear(),
     }
-    match t.down {
-        Down::Keep => {}
-        Down::Add => expected.unconfirmed.push(input.name()),
-        Down::Remove => expected.unconfirmed.retain(|known| *known != input.name()),
-        Down::Clear => expected.unconfirmed.clear(),
-    }
-    let [epoch, data_losses, session, breaks] = t.counts;
+    let [epoch, data_losses, session] = t.counts;
     expected.state.epoch += epoch;
     expected.state.data_losses += data_losses;
     expected.state.session += session;
-    expected.hmds_breaks += breaks;
-    if input.on == On::Closed {
-        expected.closed = true;
-    }
-    let change = match t.change {
-        Change::None => None,
-        Change::Lost => Some(LinkChange::Lost),
-        Change::Restored { data_lost } => Some(LinkChange::Restored { data_lost }),
-        Change::Farm => Some(LinkChange::Farm(event_farm.expect("a farm change on a farm notice"))),
-        Change::SessionStarted => Some(LinkChange::SessionStarted),
-        Change::SessionEnded => Some(LinkChange::SessionEnded),
-        Change::Closed => Some(LinkChange::Closed),
-        Change::Gap => Some(LinkChange::Gap(event_notice.expect("a gap on a notice").code)),
+    let gaps = if t.gap {
+        let notice = event_notice.expect("a gap on a notice");
+        vec![format!(
+            "spec gap: link state: state {before}, event notice {} {:?}",
+            notice.code, notice.message
+        )]
+    } else {
+        Vec::new()
     };
-    (expected, change)
+    (expected, gaps)
 }
 
 /// Every reachable combination of inputs.
@@ -943,19 +753,16 @@ fn inputs() -> Vec<Input> {
             for named in [true, false] {
                 for &farm in FARMS {
                     for second in [false, true] {
-                        for &closed in CLOSED {
-                            for &on in EVENTS {
-                                if reachable(kind, farm, on) {
-                                    inputs.push(Input {
-                                        link,
-                                        kind,
-                                        named,
-                                        farm,
-                                        second,
-                                        closed,
-                                        on,
-                                    });
-                                }
+                        for &on in EVENTS {
+                            if reachable(kind, farm, on) {
+                                inputs.push(Input {
+                                    link,
+                                    kind,
+                                    named,
+                                    farm,
+                                    second,
+                                    on,
+                                });
                             }
                         }
                     }
@@ -970,15 +777,12 @@ fn inputs() -> Vec<Input> {
 fn every_reachable_input_is_one_row() {
     let then = Instant::now();
     let inputs = inputs();
+    take_gaps();
     for input in &inputs {
         let rows: Vec<&Row> = ROWS
             .iter()
             .filter(|row| {
-                row.links.contains(&input.link)
-                    && row.kinds.contains(&input.kind)
-                    && row.farms.contains(&input.farm)
-                    && row.closed.contains(&input.closed)
-                    && row.on.contains(&input.on)
+                row.links.contains(&input.link) && row.kinds.contains(&input.kind) && row.farms.contains(&input.farm) && row.on.contains(&input.on)
             })
             .collect();
         assert_eq!(rows.len(), 1, "{input:?}: {} rows", rows.len());
@@ -988,16 +792,15 @@ fn every_reachable_input_is_one_row() {
         let event = match input.on {
             On::TransportUp => LinkEvent::TransportUp,
             On::TransportLost => LinkEvent::TransportLost,
-            On::Closed => LinkEvent::Closed,
             _ => LinkEvent::Notice(event_notice.as_ref().expect("a notice")),
         };
-        let change = actual.step(event, then);
-        assert_eq!((actual, change), expected(rows[0], *input, then), "{input:?}");
+        actual.step(event, then);
+        assert_eq!((actual, take_gaps()), expected(rows[0], *input, then), "{input:?}");
     }
-    // Market data: 5 farm states and 13 events; historical data: 5 and 12;
-    // sec-def: 3 and 11; each with a named or unnamed farm, a second farm or
-    // not, closed or not, and 3 links.
-    assert_eq!(inputs.len(), 3 * 2 * 2 * 2 * (5 * 13 + 5 * 12 + 3 * 11), "reachable inputs");
+    // Market data: 5 farm states and 12 events; historical data: 4 and 11;
+    // sec-def: 3 and 10; each with a named or unnamed farm, a second farm or
+    // not, and 3 links.
+    assert_eq!(inputs.len(), 3 * 2 * 2 * (5 * 12 + 4 * 11 + 3 * 10), "reachable inputs");
 }
 
 #[test]
@@ -1037,16 +840,7 @@ fn farm_name(farm: F) -> &'static str {
         F::Ok => "OK",
         F::Broken => "broken",
         F::Inactive => "inactive",
-        F::InactiveAfterBreak => "inactive after broken",
         F::Connecting => "connecting",
-    }
-}
-
-fn closed_name(closed: bool) -> &'static str {
-    if closed {
-        "yes"
-    } else {
-        "no"
     }
 }
 
@@ -1064,7 +858,6 @@ fn event_name(on: On) -> &'static str {
         On::FarmConnecting => "farm connecting",
         On::TransportUp => "socket opened",
         On::TransportLost => "connection lost",
-        On::Closed => "client closed",
     }
 }
 
@@ -1082,36 +875,28 @@ fn outcome(then: Then) -> String {
         Farm::Notice => parts.push("the farm takes the notice's status".to_string()),
         Farm::Clear => parts.push("every farm forgotten".to_string()),
     }
-    match then.down {
-        Down::Keep => {}
-        Down::Add => parts.push("the farm is inactive after broken".to_string()),
-        Down::Remove => parts.push("no longer inactive after broken".to_string()),
-        Down::Clear => parts.push("no farm inactive after broken".to_string()),
-    }
-    for (count, label) in then.counts.iter().zip(["`epoch`", "`data_losses`", "`session`", "historical breaks"]) {
+    for (count, label) in then.counts.iter().zip(["`epoch`", "`data_losses`", "`session`"]) {
         if *count > 0 {
             parts.push(format!("{label} + {count}"));
         }
     }
-    match then.change {
-        Change::None => parts.push("nothing changes".to_string()),
-        Change::Gap => parts.push("logs a spec gap".to_string()),
-        Change::Closed => parts.push("the client is closed".to_string()),
-        Change::Lost | Change::Restored { .. } | Change::Farm | Change::SessionStarted | Change::SessionEnded => {}
+    if then.gap {
+        parts.push("logs a spec gap".to_string());
+    }
+    if parts.is_empty() {
+        parts.push("nothing changes".to_string());
     }
     parts.join("; ")
 }
 
 fn render() -> String {
-    let mut table =
-        String::from("| Link | Farm kind | Farm before | Client closed | Event | Then | Evidence |\n| --- | --- | --- | --- | --- | --- | --- |\n");
+    let mut table = String::from("| Link | Farm kind | Farm before | Event | Then | Evidence |\n| --- | --- | --- | --- | --- | --- |\n");
     for row in ROWS {
         table += &format!(
-            "| {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} |\n",
             names(row.links, LINKS, link_name),
             names(row.kinds, KINDS, kind_name),
             names(row.farms, FARMS, farm_name),
-            names(row.closed, CLOSED, closed_name),
             names(row.on, EVENTS, event_name),
             outcome(row.then),
             spec_evidence::cell(row.evidence)

@@ -8,7 +8,7 @@ triggers:
   - coverage on a module stalls around 60-70%
   - a test would only pass on certain calendar days
   - production reads an env var or random value and branches on it
-symbols: [next_friday_from, third_friday_from, front_from, next_quarter_from, OffsetDateTime, date-macro]
+symbols: [next_friday_from, third_friday_from, next_quarter_from, OffsetDateTime, date-macro]
 related: [coverage-floor]
 precedents: ["#554"]
 ---
@@ -33,7 +33,7 @@ the value as a parameter — nondeterminism on one side, all logic on the other.
 to env vars and random values that production branches on.
 
 `src/contracts/types.rs` is the worked example. `ExpirationDate::next_friday_from` /
-`third_friday_from` take a `Date`; `ContractMonth::front_from` / `next_quarter_from` take
+`third_friday_from` take a `Date`; `ContractMonth::next_quarter_from` takes
 `(year, month, day)`. Either shape works. The helpers stay private; `types_tests.rs` reaches
 them through `use super::*;`.
 

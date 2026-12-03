@@ -1,5 +1,6 @@
 //! Asynchronous subscription implementation
 
+use std::collections::VecDeque;
 use std::marker::PhantomData;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -7,19 +8,18 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use futures::stream::Stream;
+use futures::stream::{FusedStream, Stream};
 use futures::task::AtomicWaker;
 use futures::StreamExt;
 use log::{debug, warn};
 
 use super::common::{
-    cancel_frame, collect_step, continuing_error_as_notice, drain_outcome, filter_notice, is_undeclared, notice_outcome, Bound, CollectStop,
-    DecoderContext, Drained, RoutedItem, SubscriptionItem,
+    cancel_frame, collect_step, continuing_error_as_notice, drain_outcome, filter_notice, is_undeclared, notice_outcome, Bound, CollectError,
+    CollectStop, DecoderContext, Drained, RoutedItem, SubscriptionItem,
 };
 use super::{log_cancel_error, StreamDecoder};
 use crate::messages::Notice;
 use crate::transport::common::lock;
-use crate::transport::farm_watch::FarmMark;
 use crate::transport::{AsyncInternalSubscription, AsyncMessageBus, SharedTicket};
 use crate::Error;
 
@@ -100,7 +100,15 @@ pub struct Subscription<T: StreamDecoder<T>> {
     /// Per-clone — each clone has its own `BroadcastStream` position, so a terminal event
     /// on one clone must not short-circuit other clones' polls.
     stream_ended: AtomicBool,
+    /// Per-clone — the rest of a frame that carried several items
+    /// (`StreamDecoder::decode_batch`), yielded before the next frame is read.
+    queued: VecDeque<T>,
 }
+
+/// Nothing in a subscription is ever pinned in place: `poll_next` works through
+/// `&mut Self`. Stated rather than derived because `queued` holds `T` by value,
+/// which would make `Unpin` depend on `T`.
+impl<T: StreamDecoder<T>> Unpin for Subscription<T> {}
 
 /// What a subscription's clones share: the request's identity and lifecycle
 /// flags. Its `Drop` runs once, with the last clone, and cancels the request
@@ -140,7 +148,6 @@ struct RequestState<T: StreamDecoder<T>> {
     /// `cancel_and_drain`. Skips the cancel only where the decoder's
     /// `rejection_ends_request` says TWS ended the request too.
     rejected: OnceLock<Notice>,
-    farm_disconnect_mark: OnceLock<FarmMark>,
     /// `fn() -> T` rather than `T`: keeps the struct `Send` and `Sync`
     /// regardless of `T`.
     phantom: PhantomData<fn() -> T>,
@@ -154,6 +161,8 @@ impl<T: StreamDecoder<T>> Clone for Subscription<T> {
             waker: self.request.stop.waker_slot(),
             // Clone gets a fresh stream_ended — independent BroadcastStream position.
             stream_ended: AtomicBool::new(false),
+            // And no batch remainder: the frame it came from was read before the clone.
+            queued: VecDeque::new(),
         }
     }
 }
@@ -161,7 +170,7 @@ impl<T: StreamDecoder<T>> Clone for Subscription<T> {
 #[allow(private_bounds)]
 impl<T: StreamDecoder<T>> Subscription<T> {
     /// Create a subscription from an internal subscription. `T` is the decoder:
-    /// `poll_next` calls `T::decode` directly, as the sync side does.
+    /// `poll_next` calls `T::decode_batch`, then `T::decode`, as the sync side does.
     ///
     /// `pub(crate)` because the parameter types (`AsyncInternalSubscription`,
     /// `DecoderContext`) are not part of the public API. External callers
@@ -188,7 +197,6 @@ impl<T: StreamDecoder<T>> Subscription<T> {
             batch_ended: AtomicBool::new(false),
             ended_natively: AtomicBool::new(false),
             rejected: OnceLock::new(),
-            farm_disconnect_mark: OnceLock::new(),
             phantom: PhantomData,
         });
         Self {
@@ -196,6 +204,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
             request,
             subscription: internal,
             stream_ended: AtomicBool::new(false),
+            queued: VecDeque::new(),
         }
     }
 
@@ -213,6 +222,50 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     pub fn request_id(&self) -> Option<i32> {
         self.request.request_id
     }
+
+    /// Whether the stream has terminated. Set once the stream has yielded its
+    /// last item: TWS's end marker (as `None`), an item or notice that ends the
+    /// request, a terminal error, or `Err(Error::Cancelled)` after
+    /// [`cancel`](Self::cancel); also once the channel closes under it. From
+    /// then on it yields `None` without reading. A snapshot's end tick does not
+    /// set it, since reads go on after it; the end tick is itself the signal
+    /// that a snapshot is complete.
+    ///
+    /// The flag is per clone: each clone reads the stream at its own position
+    /// and starts unterminated.
+    ///
+    /// Tells a stream that has ended from one with more to come, without
+    /// polling it. Also backs the [`FusedStream`] impl, so the subscription works
+    /// in `futures::select!` without `.fuse()`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///     let contract = Contract::stock("AAPL").build();
+    ///     let mut subscription = client.contract_details(&contract).subscribe().await.expect("request failed");
+    ///
+    ///     // Read the first few rows, then decide whether to keep the subscription.
+    ///     for _ in 0..5 {
+    ///         match subscription.next().await {
+    ///             Some(item) => println!("{item:?}"),
+    ///             None => break,
+    ///         }
+    ///     }
+    ///     if subscription.is_terminated() {
+    ///         println!("request complete");
+    ///     } else {
+    ///         println!("more rows to come");
+    ///     }
+    /// }
+    /// ```
+    pub fn is_terminated(&self) -> bool {
+        self.stream_ended.load(Ordering::Relaxed)
+    }
 }
 
 #[allow(private_bounds)]
@@ -223,16 +276,31 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// stream ends, a snapshot-end sentinel arrives (e.g.
     /// [`TickTypes::SnapshotEnd`](crate::market_data::realtime::TickTypes::SnapshotEnd)),
     /// or a terminal error occurs. Notices are filtered (logged at `warn!`); the
-    /// snapshot-end sentinel is not included in the returned `Vec`. On a terminal
-    /// error the items collected so far are returned (the error is logged at
-    /// `warn!`). A [`SubscriptionItem::Gap`] counts as one: collection stops at
-    /// the gap, so the rows have no hole.
+    /// snapshot-end sentinel is not included in the returned `Vec`, but an end
+    /// that carries data is, such as
+    /// [`HistoricalDataFrame::End`](crate::market_data::historical::HistoricalDataFrame::End).
+    /// A [`SubscriptionItem::Gap`] counts as a terminal error: collection stops
+    /// at the gap, so the rows have no hole.
+    ///
+    /// | Outcome | Result |
+    /// |---|---|
+    /// | `timeout` passed, stream ended, or snapshot end | `Ok(rows)` |
+    /// | Terminal error, such as a TWS rejection ([`Error::Notice`]) | `Err(`[`CollectError`](crate::subscriptions::CollectError)`)` with that error and the rows read before it |
+    /// | Consumer fell behind and frames were dropped | `Err(CollectError)` with [`Error::Gap`] ([`Gap::Lagged`](crate::subscriptions::Gap::Lagged)) |
+    /// | Transport reconnected (`order_update_stream` only) | `Err(CollectError)` with [`Error::Gap`] ([`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected)) |
     ///
     /// This is the one-shot snapshot terminal: combined with
     /// [`MarketDataBuilder::snapshot`](crate::market_data::realtime::MarketDataBuilder::snapshot),
     /// the request returns one round of data ending in a snapshot sentinel, so
     /// `timeout` acts only as a safety bound. Equivalent to
     /// [`collect_until`](Self::collect_until) with a predicate that never fires.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CollectError`](crate::subscriptions::CollectError) when the
+    /// stream ends with a terminal error or a gap: its `error` is that error,
+    /// its `rows` the items collected before it. `?` in a function returning
+    /// [`Error`] converts it to the error and drops the rows.
     ///
     /// # Examples
     ///
@@ -246,11 +314,13 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     ///     let contract = Contract::stock("AAPL").build();
     ///     let mut subscription = client.market_data(&contract).snapshot().subscribe().await.expect("request failed");
     ///
-    ///     let ticks = subscription.collect_for(Duration::from_secs(5)).await;
-    ///     println!("collected {} ticks", ticks.len());
+    ///     match subscription.collect_for(Duration::from_secs(5)).await {
+    ///         Ok(ticks) => println!("collected {} ticks", ticks.len()),
+    ///         Err(failed) => eprintln!("{}; kept {} ticks", failed.error, failed.rows.len()),
+    ///     }
     /// }
     /// ```
-    pub async fn collect_for(&mut self, timeout: Duration) -> Vec<T> {
+    pub async fn collect_for(&mut self, timeout: Duration) -> Result<Vec<T>, CollectError<T>> {
         self.collect_until(timeout, |_| false).await
     }
 
@@ -261,7 +331,14 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// `true` ends collection (the triggering item is included). Use it to stop
     /// as soon as the fields of interest are populated, rather than waiting out
     /// the whole `timeout`. The same timeout / stream-end / snapshot-end /
-    /// terminal-error bounds as `collect_for` still apply.
+    /// terminal-error bounds as `collect_for` still apply, and `stop` returning
+    /// `true` is `Ok(rows)`.
+    ///
+    /// # Errors
+    ///
+    /// As [`collect_for`](Self::collect_for):
+    /// [`CollectError`](crate::subscriptions::CollectError) with the terminal
+    /// error and the rows collected before it.
     ///
     /// # Examples
     ///
@@ -277,20 +354,20 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     ///     let mut subscription = client.market_data(&contract).snapshot().subscribe().await.expect("request failed");
     ///
     ///     // Stop as soon as a price tick has arrived.
-    ///     let ticks = subscription
+    ///     let collected = subscription
     ///         .collect_until(Duration::from_secs(5), |ticks| {
     ///             ticks.iter().any(|t| matches!(t, TickTypes::Price(_) | TickTypes::PriceSize(_)))
     ///         })
     ///         .await;
-    ///     println!("collected {} ticks", ticks.len());
+    ///     match collected {
+    ///         Ok(ticks) => println!("collected {} ticks", ticks.len()),
+    ///         Err(failed) => eprintln!("{}; kept {} ticks", failed.error, failed.rows.len()),
+    ///     }
     /// }
     /// ```
-    pub async fn collect_until(&mut self, timeout: Duration, stop: impl FnMut(&[T]) -> bool) -> Vec<T> {
+    pub async fn collect_until(&mut self, timeout: Duration, stop: impl FnMut(&[T]) -> bool) -> Result<Vec<T>, CollectError<T>> {
         let (rows, stopped) = self.collect_core(Bound::At(tokio::time::Instant::now() + timeout), stop).await;
-        if let CollectStop::Error(e) = stopped {
-            warn!("subscription error during collect: {e}");
-        }
-        rows
+        stopped.into_collected(rows)
     }
 
     /// Collects every data item until TWS's end marker, or fails once `timeout`
@@ -328,7 +405,7 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// async fn main() {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///     let contract = Contract::stock("AAPL").build();
-    ///     let mut subscription = client.contract_details_stream(&contract).subscribe().await.expect("request failed");
+    ///     let mut subscription = client.contract_details(&contract).subscribe().await.expect("request failed");
     ///
     ///     match subscription.collect_to_end_within(Duration::from_secs(30)).await {
     ///         Ok(details) => println!("{} contracts", details.len()),
@@ -359,11 +436,11 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     ///
     /// | Outcome | Result |
     /// |---|---|
-    /// | Batch-end marker | `Some(Ok(rows))`, the marker last |
+    /// | Batch-end marker, or a snapshot end that carries data | `Some(Ok(rows))`, the marker last |
     /// | `quiet` passed after a row | `Some(Ok(rows))` |
     /// | Stream ended | `Some(Ok(rows))` if any were read, else `None` |
     /// | Terminal error | `Some(Err(_))`; rows of the partial batch are dropped |
-    /// | Consumer fell behind and frames were dropped | `Some(Err(`[`Error::Gap`]`))` with [`Gap::Lagged`](crate::subscriptions::Gap::Lagged); the stream stays open for the next batch |
+    /// | Consumer fell behind and frames were dropped | `Some(Err(`[`Error::Gap`]`))` with [`Gap::Lagged`](crate::subscriptions::Gap::Lagged); the stream stays open for the next batch, unless it was still skipping an earlier shared reply, which ends it |
     /// | Transport reconnected (`order_update_stream` only) | `Some(Err(`[`Error::Gap`]`))` with [`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected); the stream stays open for the next batch |
     ///
     /// Notices are logged at `warn!`.
@@ -385,7 +462,7 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     ///
     ///     while let Some(batch) = subscription.next_batch(Duration::from_secs(1)).await {
     ///         let batch = batch.expect("positions error");
-    ///         let initial = matches!(batch.last(), Some(PositionUpdate::PositionEnd));
+    ///         let initial = matches!(batch.last(), Some(PositionUpdate::End));
     ///         println!("{} updates (initial dump: {initial})", batch.len());
     ///     }
     /// }
@@ -445,7 +522,7 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
         }
     }
 
-    /// Cancel the request and wait, up to `deadline`, for TWS to confirm it
+    /// Cancel the request and wait, up to `timeout`, for TWS to confirm it
     /// is over, discarding anything that arrives meanwhile.
     ///
     /// Use it when the request id must be known finished before it's reused,
@@ -456,13 +533,13 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// | --- | --- |
     /// | [`Drained::Ended`] | TWS sent the end marker or a snapshot's end, before or after the cancel. Nothing is written if it had already been read. |
     /// | [`Drained::Rejected`] | TWS answered with an error for the request, before or during the drain. |
-    /// | [`Drained::Unconfirmed`] | The deadline passed, even while the cancel was still being written, or the stream had already ended with an error on our side (such as [`Error::BufferLimitExceeded`]). Treat the id as possibly live. |
+    /// | [`Drained::Unconfirmed`] | The timeout elapsed, even while the cancel was still being written, or the stream had already ended with an error on our side (such as [`Error::BufferLimitExceeded`]). Treat the id as possibly live. |
     /// | `Err` | The cancel write failed, or the connection reset or the client shut down meanwhile. TWS's state is unknown. |
     ///
     /// The cancel is written whenever TWS may still be running the request,
     /// after an error on our side too. A successful write means only that the
     /// bytes went out: not that TWS acknowledged the cancel, nor that a pacing
-    /// slot is free. The deadline bounds the write as well; if it passes
+    /// slot is free. The timeout bounds the write as well; if it elapses
     /// first, the write finishes in its own task.
     ///
     /// The cancel is TWS's native one, where the request type has one (contract
@@ -471,7 +548,7 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// details after the cancel: the rest of a prepared 714-row result, then
     /// the end marker; and 8,000+ rows over 150 s of an unfiltered option
     /// query with no end marker yet. So the drain usually waits out the whole
-    /// result: size `deadline` for it, and prefer narrow queries. A stream with
+    /// result: size `timeout` for it, and prefer narrow queries. A stream with
     /// no end marker (market data) always ends `Unconfirmed`. Subscriptions
     /// without a request id (shared, order and order-update streams) are cancelled as by
     /// [`cancel`](Self::cancel) and return `Unconfirmed` immediately.
@@ -479,31 +556,32 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// Dropping the returned future mid-drain is safe: the cancel write runs in
     /// its own task and completes, the subscription drops, and nothing is
     /// written twice. A write that fails once no one is waiting for it, there
-    /// or after the deadline, is only logged.
+    /// or after the timeout, is only logged.
     ///
     /// # Examples
     ///
     /// ```no_run
     /// use ibapi::prelude::*;
-    /// use tokio::time::{Duration, Instant};
+    /// use std::time::Duration;
     ///
     /// #[tokio::main]
     /// async fn main() {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///
     ///     let contract = Contract::stock("AAPL").build();
-    ///     let mut subscription = client.contract_details_stream(&contract).subscribe().await.expect("request failed");
+    ///     let mut subscription = client.contract_details(&contract).subscribe().await.expect("request failed");
     ///     let first = subscription.next().await;
     ///     println!("first row: {first:?}");
     ///
-    ///     match subscription.cancel_and_drain(Instant::now() + Duration::from_secs(10)).await {
+    ///     match subscription.cancel_and_drain(Duration::from_secs(10)).await {
     ///         Ok(Drained::Ended) | Ok(Drained::Rejected(_)) => println!("request finished at TWS"),
     ///         Ok(Drained::Unconfirmed) => println!("not confirmed; don't reuse the request slot yet"),
     ///         Err(e) => eprintln!("session error: {e}"),
     ///     }
     /// }
     /// ```
-    pub async fn cancel_and_drain(mut self, deadline: tokio::time::Instant) -> Result<Drained, Error> {
+    pub async fn cancel_and_drain(mut self, timeout: Duration) -> Result<Drained, Error> {
+        let deadline = tokio::time::Instant::now() + timeout;
         // A finished snapshot is complete at TWS too; `cancel()` writes nothing for it.
         if self.ended_natively() || self.request.snapshot_ended.load(Ordering::Relaxed) {
             return Ok(Drained::Ended);
@@ -581,13 +659,20 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
 }
 
 #[allow(private_bounds)]
+impl<T: StreamDecoder<T> + Send + 'static> FusedStream for Subscription<T> {
+    fn is_terminated(&self) -> bool {
+        Subscription::is_terminated(self)
+    }
+}
+
+#[allow(private_bounds)]
 impl<T: StreamDecoder<T> + Send + 'static> Stream for Subscription<T> {
     type Item = Result<SubscriptionItem<T>, Error>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        // Subscription<T> is auto-Unpin: BroadcastStream uses ReusableBoxFuture
-        // (boxed → Unpin externally), and every other field is an `Arc` or an
-        // atomic. Safe to project to &mut Self.
+        // Subscription<T> is `Unpin` (see its impl): BroadcastStream uses
+        // ReusableBoxFuture (boxed → Unpin externally), and no field is
+        // structurally pinned. Safe to project to &mut Self.
         let this = self.get_mut();
 
         if this.stream_ended.load(Ordering::Relaxed) {
@@ -606,15 +691,19 @@ impl<T: StreamDecoder<T> + Send + 'static> Stream for Subscription<T> {
             request,
             subscription,
             stream_ended,
+            queued,
             ..
         } = this;
         let RequestState {
             context,
-            snapshot_ended,
             batch_ended,
             ended_natively,
             ..
         } = &**request;
+
+        if let Some(val) = queued.pop_front() {
+            return Poll::Ready(Some(Ok(request.deliver(val, stream_ended))));
+        }
         // Drain the BroadcastStream synchronously while items are ready, so
         // skipped frames don't re-yield to the executor between
         // immediately-available items.
@@ -623,7 +712,12 @@ impl<T: StreamDecoder<T> + Send + 'static> Stream for Subscription<T> {
         loop {
             let routed = match subscription.poll_next_routed(cx) {
                 Poll::Ready(Some(item)) => item,
-                Poll::Ready(None) => return Poll::Ready(None),
+                Poll::Ready(None) => {
+                    // Closed under us: nothing more can arrive, and `FusedStream`
+                    // must report it.
+                    stream_ended.store(true, Ordering::Relaxed);
+                    return Poll::Ready(None);
+                }
                 Poll::Pending => return Poll::Pending,
             };
 
@@ -638,44 +732,40 @@ impl<T: StreamDecoder<T> + Send + 'static> Stream for Subscription<T> {
                         ended_natively.store(true, Ordering::Relaxed);
                         return Poll::Ready(None);
                     }
-                    match T::decode(context, &message) {
-                        Ok(val) => {
-                            if val.is_snapshot_end(context) {
-                                snapshot_ended.store(true, Ordering::Relaxed);
+                    let decoded = match T::decode_batch(context, &message) {
+                        Some(Ok(items)) => {
+                            queued.extend(items);
+                            match queued.pop_front() {
+                                Some(val) => Ok(val),
+                                None => continue,
                             }
-                            if val.is_batch_end() {
-                                batch_ended.store(true, Ordering::Relaxed);
-                            }
-                            if val.ends_request() {
-                                stream_ended.store(true, Ordering::Relaxed);
-                                ended_natively.store(true, Ordering::Relaxed);
-                            }
-                            return Poll::Ready(Some(Ok(SubscriptionItem::Data(val))));
                         }
+                        Some(Err(err)) => Err(err),
+                        None => T::decode(context, &message),
+                    };
+                    return match decoded {
+                        Ok(val) => Poll::Ready(Some(Ok(request.deliver(val, stream_ended)))),
                         Err(err) => {
                             stream_ended.store(true, Ordering::Relaxed);
                             request.note_rejection(&err);
-                            return Poll::Ready(Some(Err(err)));
+                            Poll::Ready(Some(Err(err)))
                         }
-                    }
+                    };
                 }
                 RoutedItem::Notice(notice) => {
+                    let ends = T::notice_ends_request(&notice);
                     let item = notice_outcome(notice, batch_ended.load(Ordering::Relaxed));
                     // No `note_rejection`: that TWS ended the request is unverified,
                     // so drop still writes the cancel.
                     if item.is_err() {
                         stream_ended.store(true, Ordering::Relaxed);
+                    } else if ends {
+                        stream_ended.store(true, Ordering::Relaxed);
+                        ended_natively.store(true, Ordering::Relaxed);
                     }
                     return Poll::Ready(Some(item));
                 }
                 RoutedItem::Gap(gap) => return Poll::Ready(Some(Ok(SubscriptionItem::Gap(gap)))),
-                RoutedItem::FarmDisconnected(notice, mark) => {
-                    let _ = request.farm_disconnect_mark.set(mark);
-                    let e = Error::Notice(notice);
-                    stream_ended.store(true, Ordering::Relaxed);
-                    request.note_rejection(&e);
-                    return Poll::Ready(Some(Err(e)));
-                }
                 RoutedItem::Error(e) => {
                     stream_ended.store(true, Ordering::Relaxed);
                     request.note_rejection(&e);
@@ -694,8 +784,45 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// marker, snapshot end, or a TWS error its type knows ends the request)
     /// or its type has none. Either way the stream stops, for every clone: the
     /// next poll yields `Err(Error::Cancelled)`, frames not yet read are
-    /// skipped, and the stream ends. A clone already waiting in `next()` is
-    /// woken to yield it. Idempotent.
+    /// skipped, and so is the rest of a multi-item frame already read (a
+    /// tick-by-tick history replay), and the stream ends. A clone already
+    /// waiting in `next()` is woken to yield it. Idempotent.
+    ///
+    /// The blocking `Subscription::cancel` differs: it yields what was already
+    /// queued, the rest of such a frame included, before `Err(Error::Cancelled)`.
+    ///
+    /// A shared-channel cancel (`positions`, account updates) keeps running if
+    /// the caller stops waiting.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///     let contract = Contract::stock("AAPL").build();
+    ///     let mut subscription = client.realtime_bars(&contract).subscribe().await.expect("request failed");
+    ///
+    ///     let mut received = 0;
+    ///     while let Some(item) = subscription.next().await {
+    ///         match item {
+    ///             Ok(SubscriptionItem::Data(bar)) => {
+    ///                 println!("{bar:?}");
+    ///                 received += 1;
+    ///                 if received == 10 {
+    ///                     subscription.cancel().await;
+    ///                 }
+    ///             }
+    ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
+    ///             // After `cancel`: `Error::Cancelled`, then the end.
+    ///             Err(e) => eprintln!("ended: {e}"),
+    ///         }
+    ///     }
+    /// }
+    /// ```
     pub async fn cancel(&self) {
         // The route itself is released at drop, by liveness.
         let request = &self.request;
@@ -710,6 +837,15 @@ impl<T: StreamDecoder<T>> Subscription<T> {
 
         let id = request.id();
         let message = request.pending_cancel(id);
+        // A shared cancel also releases the stream's count, which later
+        // requests of the type depend on, so it runs to completion even when
+        // this future is dropped. Other cancels only write the cancel frame.
+        if request.shared.is_some() {
+            if let Err(e) = request.spawn_cancel(id, message).await {
+                warn!("shared subscription cancel task failed: {e}");
+            }
+            return;
+        }
         if let Err(e) = send_cancel(&request.message_bus, id, request.shared, message).await {
             log_cancel_error("subscription", &e);
         }
@@ -729,17 +865,39 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     pub(crate) fn snapshot_ended(&self) -> bool {
         self.request.snapshot_ended.load(Ordering::Relaxed)
     }
-
-    pub(crate) fn farm_disconnect_mark(&self) -> Option<FarmMark> {
-        self.request.farm_disconnect_mark.get().copied()
-    }
 }
 
 #[allow(private_bounds)]
 impl<T: StreamDecoder<T>> RequestState<T> {
+    fn spawn_cancel(&self, id: Option<i32>, message: Option<Vec<u8>>) -> tokio::task::JoinHandle<()> {
+        let message_bus = self.message_bus.clone();
+        let shared = self.shared;
+        self.message_bus.runtime_handle().spawn(async move {
+            if let Err(e) = send_cancel(&message_bus, id, shared, message).await {
+                log_cancel_error("subscription", &e);
+            }
+        })
+    }
+
     /// The id a cancel names: the request id, else the order id.
     fn id(&self) -> Option<i32> {
         self.request_id.or(self.order_id)
+    }
+
+    /// Records what a decoded item says about the request, and wraps it.
+    /// `stream_ended` is the polling clone's.
+    fn deliver(&self, val: T, stream_ended: &AtomicBool) -> SubscriptionItem<T> {
+        if val.is_snapshot_end(&self.context) {
+            self.snapshot_ended.store(true, Ordering::Relaxed);
+        }
+        if val.is_batch_end() {
+            self.batch_ended.store(true, Ordering::Relaxed);
+        }
+        if val.ends_request() {
+            stream_ended.store(true, Ordering::Relaxed);
+            self.ended_natively.store(true, Ordering::Relaxed);
+        }
+        SubscriptionItem::Data(val)
     }
 
     /// Records a terminal TWS error for the request. Request-id streams only:
@@ -846,12 +1004,7 @@ impl<T: StreamDecoder<T>> Drop for RequestState<T> {
         }
         // Drop can't be async; the cancel is spawned on the bus's runtime,
         // which works from any thread, runtime or not.
-        let message_bus = self.message_bus.clone();
-        self.message_bus.runtime_handle().spawn(async move {
-            if let Err(e) = send_cancel(&message_bus, id, shared, message).await {
-                log_cancel_error("subscription", &e);
-            }
-        });
+        self.spawn_cancel(id, message);
     }
 }
 

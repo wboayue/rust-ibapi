@@ -38,17 +38,19 @@
 //! re-exports with `as` aliasing, not separate types.
 
 // Core client
+pub use crate::notices::{
+    CancelReply, ConnectivityStatus, DataFarm, DataFarmKind, DroppedFrame, LinkState, Notice, NoticeCategory, NoticeEvent, NoticeStream, TwsLink,
+};
 pub use crate::Client;
 pub use crate::ClientBuilder;
 pub use crate::Error;
-pub use crate::{CancelReply, ConnectivityStatus, DataFarm, DataFarmKind, LinkState, Notice, NoticeCategory, TwsLink};
 
 // Contract types
 pub use crate::contracts::{
     BondIdentifier, ButterflyLegs, CollarLegs, ContractMonth, Currency, Cusip, Exchange, ExpirationDate, Expiry, IronCondorLegs, Isin, LegAction,
     OptionRight, Strike, Symbol, TradingSession,
 };
-pub use crate::contracts::{Contract, OptionChainBuilder, SecurityType};
+pub use crate::contracts::{Contract, ContractDetailsBuilder, OptionChainBuilder, SecurityType};
 
 // Market data types - historical
 pub use crate::market_data::historical::{
@@ -58,7 +60,7 @@ pub use crate::market_data::historical::{
 
 // Market data types - realtime
 pub use crate::market_data::realtime::{
-    MarketDataBuilder, MarketDepthBuilder, Quote, RealtimeBarsBuilder, TickByTickBuilder, TickTypes, WhatToShow as RealtimeWhatToShow,
+    GenericTick, MarketDataBuilder, MarketDepthBuilder, Quote, RealtimeBarsBuilder, TickByTickBuilder, TickTypes, WhatToShow as RealtimeWhatToShow,
 };
 pub use crate::market_data::{IgnoreSize, MarketDataType, SmartDepth, TradingHours};
 
@@ -69,18 +71,19 @@ pub use crate::orders::{
 };
 
 // Account types
-pub use crate::accounts::types::{AccountGroup, AccountId, ModelCode};
 pub use crate::accounts::{
-    AccountSummaryResult, AccountSummaryTags, AccountUpdate, AccountUpdateMulti, FamilyCode, LedgerOnly, PnL, PnLSingle, PositionUpdate,
-    PositionUpdateMulti,
+    AccountGroup, AccountId, AccountSummaryResult, AccountSummaryTags, AccountUpdate, AccountUpdateMulti, FamilyCode, LedgerOnly, ModelCode, PnL,
+    PnLSingle, PositionUpdate, PositionUpdateMulti,
 };
 pub use crate::contracts::ContractId;
 pub use crate::orders::OrderId;
 
 // Subscription types (canonical home: crate::subscriptions)
+#[cfg(feature = "sync")]
+pub use crate::subscriptions::SubscriptionItemIterExt;
 #[cfg(feature = "async")]
 pub use crate::subscriptions::SubscriptionItemStreamExt;
-pub use crate::subscriptions::{Drained, DroppedFrame, Gap, NoticeEvent, NoticeStream, Subscription, SubscriptionItem};
+pub use crate::subscriptions::{CollectError, Drained, Gap, Subscription, SubscriptionItem};
 
 // Async-specific imports
 #[cfg(feature = "async")]

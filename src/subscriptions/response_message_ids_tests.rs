@@ -64,7 +64,8 @@ fn probe(kind: IncomingMessages) -> ResponseMessage {
 /// circular. The exemption is gone; this keeps the declarations gone with it.
 const DISPATCHER_INTERCEPTED: &[IncomingMessages] = &[IncomingMessages::Error, IncomingMessages::Shutdown];
 
-/// One decoder's declared list against its `decode` arms.
+/// One decoder's declared list against its `decode` arms. For a
+/// `StreamDecoder`, a frame `decode_batch` takes counts as an arm.
 ///
 /// `decode` arrives as a closure because the two traits spell it differently —
 /// `StreamDecoder` also takes a `DecoderContext`, and `TickDecoder` returns a
@@ -147,7 +148,10 @@ fn check_stream<D: StreamDecoder<D>>(roster: &mut Roster) {
         std::any::type_name::<D>(),
         D::RESPONSE_MESSAGE_IDS,
         D::END_MESSAGES,
-        |message| <D as StreamDecoder<D>>::decode(&context, message).map(|_| ()),
+        |message| match <D as StreamDecoder<D>>::decode_batch(&context, message) {
+            Some(batch) => batch.map(|_| ()),
+            None => <D as StreamDecoder<D>>::decode(&context, message).map(|_| ()),
+        },
     ));
 }
 
@@ -178,7 +182,7 @@ fn check_all() -> Roster {
     use crate::market_data::historical::HistoricalDataFrame;
     use crate::market_data::realtime::{Bar, MarketDepths, TickTypes};
     use crate::market_data::{TickBidAsk, TickLast, TickMidpoint};
-    use crate::news::{HistoricalNewsFrame, NewsArticle, NewsBulletin};
+    use crate::news::{HistoricalNewsFrame, NewsBulletin, NewsHeadline};
     use crate::orders::{CancelOrder, CompletedOrder, Executions, OrderStatus, OrderUpdate, Orders, PlaceOrder};
     use crate::scanner::ScannerData;
     use crate::wsh::WshEventData;
@@ -202,7 +206,7 @@ fn check_all() -> Roster {
     check_stream::<TickMidpoint>(&mut roster);
     check_stream::<TickTypes>(&mut roster);
     check_stream::<TickLast>(&mut roster);
-    check_stream::<NewsArticle>(&mut roster);
+    check_stream::<NewsHeadline>(&mut roster);
     check_stream::<HistoricalNewsFrame>(&mut roster);
     check_stream::<NewsBulletin>(&mut roster);
     check_stream::<CancelOrder>(&mut roster);
