@@ -79,7 +79,7 @@ graph TD
 
 | Branch | Purpose |
 |--------|---------|
-| `main` | Active development (next major release) |
+| `main` | 6.x: minors and patches; breaking changes wait until a 7.0 is opened |
 | `v2-stable` | Maintenance branch for v2.x releases |
 | `v1-stable` | Maintenance branch for v1.x releases |
 
