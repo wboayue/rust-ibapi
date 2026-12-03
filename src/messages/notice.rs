@@ -243,6 +243,9 @@ pub(crate) const CONNECTIVITY_RESTORED_DATA_LOST_CODE: i32 = 1101;
 pub(crate) const CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE: i32 = 1102;
 /// Socket port was reset during an active connection; the connection is dropped.
 pub(crate) const SOCKET_PORT_RESET_CODE: i32 = 1300;
+/// TWS's link to its server is broken: sent instead of 1100 in the handshake of a
+/// session that connects during an outage.
+pub(crate) const SERVER_CONNECTIVITY_BROKEN_CODE: i32 = 2110;
 
 /// System message codes: connectivity status, and the orders an outage leaves pending.
 /// - 1100: Connectivity lost
@@ -309,6 +312,27 @@ pub const REQUEST_ERROR_CODES: &[i32] = &[300, 301, 302, 309, 310, 316, 319, 326
 /// once after `start_api`, then TWS closes the socket; the handshake turns it
 /// into [`Error::ClientIdInUse`](crate::Error::ClientIdInUse).
 pub(crate) const CLIENT_ID_IN_USE_CODE: i32 = 326;
+
+/// "Paper trading disclaimer must first be accepted for API connection.": a
+/// paper TWS is not taking API sessions yet. Sent during the handshake, then
+/// TWS resets the socket; the connect fails with this notice as
+/// [`Error::Notice`](crate::Error::Notice). A restarting paper TWS sent it for
+/// under 15 s, and one waiting at its disclaimer dialog on every attempt until
+/// a person accepted it (`docs/wire-facts/protocol.md#tws-restart-and-reconnect`).
+/// A live account never sends it.
+///
+/// # Examples
+///
+/// ```
+/// use ibapi::notices::PAPER_DISCLAIMER_CODE;
+/// use ibapi::Error;
+///
+/// /// Whether a failed connect met a paper TWS not yet taking sessions.
+/// fn paper_disclaimer_pending(error: &Error) -> bool {
+///     matches!(error, Error::Notice(notice) if notice.code == PAPER_DISCLAIMER_CODE)
+/// }
+/// ```
+pub const PAPER_DISCLAIMER_CODE: i32 = 10141;
 
 /// Every data-farm status code, with the farm kind and connectivity state it
 /// reports. The one source for [`ConnectivityStatus::from_code`] and

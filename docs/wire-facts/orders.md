@@ -902,6 +902,16 @@ One run with `executions()` 4 s after each fill; 20 runs with 40 `executions()` 
   no time-zone is specified, local time-zone is assumed(deprecated)" and "yyyymmddd-hh:mm:ss
   time is in UTC".
 
+*Live 2026-12-03 19:21Z (US hours), paper Gateway, server 226, setting Instrument timezone;
+`executions()` and `completed_orders(ApiOnly::No)`, read-only; #1280.*
+
+- `completed_orders()` renders `OrderState.completed_time` like `Execution.time`: 12 completed
+  orders, 8 ES/NQ fills as `20261203 09:21:43 US/Central`, 4 cancelled EUR.USD orders as
+  `20261203 12:40:19 US/Eastern` (the instrument zone, with the cancel time). The 8 executions
+  of the same day read `20261203 09:02:43 US/Central`.
+- **Not probed:** `completed_orders()` under UTC format (so whether its `completed_time` drops
+  the `Z`, as in the table above, is unconfirmed), and TWS desktop.
+
 *Live 2026-11-16 Mon 09:18 ET, paper Gateway, server 226, handshake zone "Greenwich Mean
 Time"; four BTC (PAXOS) fills of 2026-11-15 at 15:37:22Z, 15:50:40Z, 15:53:03Z and 15:53:23Z,
 `Execution.time` rendered in US/Eastern; #1255.*
