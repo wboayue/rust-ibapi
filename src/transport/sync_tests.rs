@@ -51,8 +51,8 @@ fn encode_request_contract_data(_server_version: i32, request_id: i32, contract:
 
 #[test]
 fn thread_safe() {
-    assert_send_and_sync::<Connection<TcpSocket>>();
-    assert_send_and_sync::<TcpMessageBus<TcpSocket>>();
+    assert_send_and_sync::<Connection<Socket>>();
+    assert_send_and_sync::<TcpMessageBus<Socket>>();
 }
 
 // Connection test helpers
@@ -3938,7 +3938,7 @@ fn sends_are_refused_during_the_reconnect_handshake() -> Result<(), Error> {
     Ok(())
 }
 
-/// Stands in for `TcpSocket`'s writer mutex. A write carrying `marker` models
+/// Stands in for `Socket`'s writer mutex. A write carrying `marker` models
 /// a sender that passed its state check and is queued on the writer behind a
 /// stalled write: it waits until the test releases it or the reconnect swaps
 /// the stream, and the reconnect hands the writer to it before the handshake,
@@ -5143,11 +5143,11 @@ fn dropped_order_status_stream_is_released() -> Result<(), Error> {
 
 // ---- physical close with retained owners (#979) ----
 
-/// A connected `TcpSocket`, its peer, and the listener, kept for reconnects.
-fn tcp_socket_pair() -> (TcpSocket, std::net::TcpStream, std::net::TcpListener) {
+/// A connected `Socket`, its peer, and the listener, kept for reconnects.
+fn tcp_socket_pair() -> (Socket, std::net::TcpStream, std::net::TcpListener) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap().to_string();
-    let socket = TcpSocket::connect(&address, true).unwrap();
+    let socket = Socket::connect(Connector::tcp(address, true)).unwrap();
     let (peer, _) = listener.accept().unwrap();
     (socket, peer, listener)
 }
@@ -5262,7 +5262,7 @@ fn sever_fails_a_stuck_write_until_reconnect() {
 }
 
 /// A blocking client on a dispatching bus over loopback TCP, and the peer end.
-fn tcp_client_with_peer() -> (Client, Arc<TcpMessageBus<TcpSocket>>, std::net::TcpStream) {
+fn tcp_client_with_peer() -> (Client, Arc<TcpMessageBus<Socket>>, std::net::TcpStream) {
     let (socket, peer, _listener) = tcp_socket_pair();
     let connection = Connection::stubbed(socket, CLIENT_ID);
     connection.set_server_version_for_test(crate::server_versions::PROTOBUF_REST_MESSAGES_3);
@@ -5724,4 +5724,119 @@ fn cancel_order_reads_past_an_earlier_modify_refusal() -> Result<(), Error> {
         assert_eq!(routed_labels(sub), ["notice 388", "OrderStatus", "notice 202"], "{label}");
     }
     Ok(())
+}
+
+// ---- caller-opened streams (#1483) ----
+
+/// A caller's [`BlockingStream`] over loopback TCP that records what the
+/// client asks of it.
+///
+/// Clones share one `read_timeout` cell, as the trait asks a timeout to reach
+/// the handle and its clones, so a test can't tell which handle it was set on.
+struct TrackedStream {
+    stream: std::net::TcpStream,
+    read_timeout: Arc<Mutex<Option<Duration>>>,
+    shutdowns: Arc<AtomicUsize>,
+}
+
+impl std::io::Read for TrackedStream {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.stream.read(buf)
+    }
+}
+
+impl std::io::Write for TrackedStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.stream.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
+impl BlockingStream for TrackedStream {
+    fn try_clone(&self) -> std::io::Result<Self> {
+        Ok(Self {
+            stream: self.stream.try_clone()?,
+            read_timeout: self.read_timeout.clone(),
+            shutdowns: self.shutdowns.clone(),
+        })
+    }
+
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
+        *self.read_timeout.lock().unwrap() = timeout;
+        self.stream.set_read_timeout(timeout)
+    }
+
+    fn shutdown(&self) -> std::io::Result<()> {
+        self.shutdowns.fetch_add(1, Ordering::SeqCst);
+        self.stream.shutdown(std::net::Shutdown::Both)
+    }
+}
+
+/// The connector opens the caller's stream on connect and again on reconnect,
+/// the client sets its read timeout on each, and close shuts it down.
+#[test]
+fn connector_reopens_caller_stream_with_read_timeout() {
+    use std::io::Read;
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let opens = Arc::new(AtomicUsize::new(0));
+    let read_timeout = Arc::new(Mutex::new(None));
+    let shutdowns = Arc::new(AtomicUsize::new(0));
+    let connector = Connector::from_stream({
+        let (opens, read_timeout, shutdowns) = (opens.clone(), read_timeout.clone(), shutdowns.clone());
+        move || {
+            opens.fetch_add(1, Ordering::SeqCst);
+            *read_timeout.lock().unwrap() = None;
+            Ok(TrackedStream {
+                stream: std::net::TcpStream::connect(address)?,
+                read_timeout: read_timeout.clone(),
+                shutdowns: shutdowns.clone(),
+            })
+        }
+    });
+
+    let socket = Socket::connect(connector).unwrap();
+    let (first_peer, _) = listener.accept().unwrap();
+    assert_eq!(opens.load(Ordering::SeqCst), 1);
+    assert_eq!(*read_timeout.lock().unwrap(), Some(TWS_READ_TIMEOUT));
+
+    let reconnect = std::thread::spawn({
+        let socket = Arc::new(socket);
+        move || socket.reconnect().map(|()| socket)
+    });
+    let (mut new_peer, _) = listener.accept().unwrap();
+    let socket = reconnect.join().unwrap().expect("reconnect");
+    assert_eq!(opens.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        *read_timeout.lock().unwrap(),
+        Some(TWS_READ_TIMEOUT),
+        "reconnect left the read timeout unset"
+    );
+    drop(first_peer);
+
+    socket.write_all(b"live").expect("the new stream must take writes");
+    let mut received = [0u8; 4];
+    new_peer.read_exact(&mut received).unwrap();
+    assert_eq!(&received, b"live");
+
+    socket.close();
+    assert_eq!(shutdowns.load(Ordering::SeqCst), 1);
+    assert_peer_sees_eof(new_peer);
+}
+
+/// An error from the caller's `open` fails the connect with that error.
+#[test]
+fn connector_open_error_fails_connect() {
+    let connector = Connector::from_stream(|| -> std::io::Result<std::net::TcpStream> {
+        Err(std::io::Error::new(std::io::ErrorKind::ConnectionRefused, "tunnel down"))
+    });
+    let err = Socket::connect(connector).unwrap_err();
+    assert!(
+        matches!(&err, Error::Io(e) if e.kind() == std::io::ErrorKind::ConnectionRefused),
+        "{err:?}"
+    );
 }

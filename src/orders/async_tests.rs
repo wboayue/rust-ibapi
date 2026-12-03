@@ -481,7 +481,7 @@ async fn exercise_options() {
     let mut subscription = client
         .exercise_options(&contract)
         .exercise(1)
-        .submit()
+        .place()
         .await
         .expect("failed to exercise options");
 
@@ -516,7 +516,7 @@ async fn exercise_options_reads_past_preset_tif_warning_to_executions() {
     let mut subscription = client
         .exercise_options(&contract)
         .exercise(1)
-        .submit()
+        .place()
         .await
         .expect("exercise_options failed");
 
@@ -1621,7 +1621,7 @@ async fn order_entry_points_reject_request_range_ids() {
 
     client.id_manager().raise_order_id(OrderId::from(floor));
     rejected(
-        client.exercise_options(&contract).exercise(1).submit().await.map(|_| ()),
+        client.exercise_options(&contract).exercise(1).place().await.map(|_| ()),
         "exercise_options",
     );
 
@@ -2072,7 +2072,7 @@ async fn is_unsent_implies_the_order_call_wrote_nothing() {
             Box::pin(async move { client.order(&aapl()).buy(-100).market().analyze().await.map(drop) })
         }),
         ("exercise_options, zero quantity", Sends::Succeed, true, |client| {
-            Box::pin(async move { client.exercise_options(&aapl()).exercise(0).submit().await.map(drop) })
+            Box::pin(async move { client.exercise_options(&aapl()).exercise(0).place().await.map(drop) })
         }),
         (
             "bracket submit_all, a later leg's id in the request range",

@@ -125,7 +125,8 @@ pub(crate) struct ConnectionConfig {
 
 /// Where a connection reaches TWS: exactly one of the builder's `address` or
 /// `connector`. The async client turns it into a socket connector with
-/// `Endpoint::into_connector`, in `transport/async/io.rs`, beside the TCP one.
+/// `Endpoint::into_connector`, in `transport/async/io.rs`, beside the TCP one;
+/// the blocking client in `Connection::connect`.
 pub(crate) enum Endpoint {
     /// The built-in TCP socket.
     Tcp {
@@ -134,10 +135,12 @@ pub(crate) enum Endpoint {
         #[cfg_attr(all(target_family = "wasm", not(feature = "sync")), allow(dead_code))]
         tcp_no_delay: bool,
     },
-    /// A caller's stream, opened again on every reconnect. Async client only:
-    /// the blocking builder has no `connector`.
+    /// A caller's stream for the async client, opened again on every reconnect.
     #[cfg(feature = "async")]
     Stream(crate::transport::r#async::Connector),
+    /// A caller's stream for the blocking client, opened again on every reconnect.
+    #[cfg(feature = "sync")]
+    BlockingStream(crate::transport::sync::Connector),
 }
 
 /// How long connect, and each reconnect attempt, waits for each startup frame
