@@ -503,8 +503,9 @@ impl<S: Stream> TcpMessageBus<S> {
         }
     }
 
-    /// Installs the client state a successful reconnect refreshes from its
-    /// handshake. Called exactly once, before the dispatcher thread starts.
+    /// Installs the client state TWS assigns (order-id floor, server version),
+    /// which a reconnect's handshake and a listed foreign order refresh. Called
+    /// exactly once, before the dispatcher thread starts.
     pub(crate) fn set_server_assigned(&self, state: ServerAssigned) {
         self.server_assigned.set(state).expect("server-assigned state installed twice");
     }

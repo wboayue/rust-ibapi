@@ -28,9 +28,9 @@ impl ServerVersion {
     }
 }
 
-/// Client state the transport raises from what TWS sends: the order-id floor
-/// and the server version, refreshed by a reconnect's handshake, and the
-/// order-id floor again when TWS lists another client's order. The client
+/// Client state TWS assigns: the order-id floor and the server version,
+/// refreshed by a reconnect's handshake, and the order-id floor again when TWS
+/// lists another client's order. The client
 /// hands it to the transport once, before the transport starts reading.
 #[derive(Debug)]
 pub(crate) struct ServerAssigned {
