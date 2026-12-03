@@ -10,7 +10,7 @@ triggers:
   - a path containing the async keyword fails to parse
 symbols: [NoticeStream, sync_impl, async_impl, Subscription, r#async]
 related: [feature-matrix, no-parity-wrappers, subscription-consumer-idiom]
-precedents: ["#512", "#526", "#823", "#916", "#957", "#958"]
+precedents: ["#512", "#526", "#823", "#916", "#957", "#958", "#1501"]
 ---
 
 A public type with distinct sync/async impls (different receivers, different async-ness) follows
@@ -18,12 +18,13 @@ the `NoticeStream` pattern:
 
 1. Two submodules in one file, `pub mod sync_impl` and `pub mod async_impl`
    (`src/subscriptions/notice_stream.rs`).
-2. A top-level alias that **prefers async** when both features are on (`subscriptions/mod.rs`):
+2. A public alias that **prefers async** when both features are on, in the type's public home
+   (`src/notices.rs`):
    ```rust
    #[cfg(feature = "async")]
-   pub use notice_stream::async_impl::NoticeStream;
+   pub use crate::subscriptions::notice_stream::async_impl::NoticeStream;
    #[cfg(all(feature = "sync", not(feature = "async")))]
-   pub use notice_stream::sync_impl::NoticeStream;
+   pub use crate::subscriptions::notice_stream::sync_impl::NoticeStream;
    ```
 3. The sync version re-exported at `client::blocking::*`, so a both-features build can still name
    it.
@@ -72,3 +73,5 @@ next poll through a shared flag (#894, #916). Don't "fix" either side to match.
 - #958 — extended the `client::blocking` mirror to `TickSubscription` (+ its four iterators) and
   `DisplayGroupSubscription`, which had no blocking path in a both-features build.
   `TickSubscription` and its iterators were removed in #1317 (`historical_ticks` returns a `Vec`).
+- #1501 — `NoticeStream`'s async-preferring alias moved from `subscriptions/mod.rs` to the new
+  `notices` module, its public home; the pattern held unchanged, only the alias's location moved.

@@ -24,7 +24,7 @@ fn contract_builder_field_setters() {
         .strike(150.0)
         .right(OptionRight::Call)
         .last_trade_date_or_contract_month("20231215")
-        .multiplier("100")
+        .multiplier(100)
         .local_symbol("AAPL_123")
         .primary_exchange("NASDAQ")
         .trading_class("AAPL")
@@ -43,7 +43,7 @@ fn contract_builder_field_setters() {
     assert_eq!(builder.strike, Some(150.0));
     assert_eq!(builder.right, Some(OptionRight::Call));
     assert!(matches!(&builder.last_trade_date_or_contract_month, Some(ExpiryInput::Text(t)) if t == "20231215"));
-    assert_eq!(builder.multiplier, Some("100".to_string()));
+    assert_eq!(builder.multiplier, Some(100.0));
     assert_eq!(builder.local_symbol, Some("AAPL_123".to_string()));
     assert_eq!(builder.primary_exchange, Some("NASDAQ".to_string()));
     assert_eq!(builder.trading_class, Some("AAPL".to_string()));
@@ -55,56 +55,104 @@ fn contract_builder_field_setters() {
     assert_eq!(builder.description, Some("Apple Inc.".to_string()));
 }
 
-#[test]
-fn contract_builder_stock() {
-    let builder = ContractBuilder::stock("AAPL", "NASDAQ", "USD");
-
-    assert_eq!(builder.symbol, Some("AAPL".to_string()));
-    assert_eq!(builder.security_type, Some(SecurityType::Stock));
-    assert_eq!(builder.exchange, Some("NASDAQ".to_string()));
-    assert_eq!(builder.currency, Some("USD".to_string()));
+// Each test below pins a typed entry point against the equivalent `ContractBuilder` chain.
+fn chain(symbol: &str, security_type: SecurityType, exchange: &str, currency: &str) -> ContractBuilder {
+    ContractBuilder::new()
+        .symbol(symbol)
+        .security_type(security_type)
+        .exchange(exchange)
+        .currency(currency)
 }
 
 #[test]
-fn contract_builder_futures() {
-    let builder = ContractBuilder::futures("ES", "CME", "USD");
-
-    assert_eq!(builder.symbol, Some("ES".to_string()));
-    assert_eq!(builder.security_type, Some(SecurityType::Future));
-    assert_eq!(builder.exchange, Some("CME".to_string()));
-    assert_eq!(builder.currency, Some("USD".to_string()));
+fn typed_stock_matches_builder_chain() {
+    let typed = Contract::stock("AAPL").on_exchange("NASDAQ").build();
+    assert_eq!(typed, chain("AAPL", SecurityType::Stock, "NASDAQ", "USD").build().unwrap());
+    assert_eq!(
+        Contract::stock("AAPL").build(),
+        chain("AAPL", SecurityType::Stock, "SMART", "USD").build().unwrap()
+    );
 }
 
 #[test]
-fn contract_builder_crypto() {
-    let builder = ContractBuilder::crypto("BTC", "PAXOS", "USD");
-
-    assert_eq!(builder.symbol, Some("BTC".to_string()));
-    assert_eq!(builder.security_type, Some(SecurityType::Crypto));
-    assert_eq!(builder.exchange, Some("PAXOS".to_string()));
-    assert_eq!(builder.currency, Some("USD".to_string()));
+fn typed_call_matches_builder_chain_plus_multiplier() {
+    let typed = Contract::call("AAPL").strike(150.0).expires_on(2026, 12, 18).build().unwrap();
+    let chained = chain("AAPL", SecurityType::Option, "SMART", "USD")
+        .strike(150.0)
+        .right(OptionRight::Call)
+        .last_trade_date_or_contract_month("20261218")
+        .build()
+        .unwrap();
+    // The typed option builder defaults the multiplier to 100; the chain leaves it unset.
+    assert_eq!(chained.multiplier, None);
+    assert_eq!(
+        typed,
+        Contract {
+            multiplier: Some(100.0),
+            ..chained
+        }
+    );
 }
 
 #[test]
-fn contract_builder_option() {
-    let builder = ContractBuilder::option("AAPL", "SMART", "USD");
+fn typed_futures_matches_builder_chain() {
+    let typed = Contract::futures("ES").expires_in(ContractMonth::new(2026, 12).unwrap()).build();
+    let chained = chain("ES", SecurityType::Future, "CME", "USD")
+        .last_trade_date_or_contract_month("202612")
+        .build()
+        .unwrap();
+    assert_eq!(typed, chained);
+}
 
-    assert_eq!(builder.symbol, Some("AAPL".to_string()));
-    assert_eq!(builder.security_type, Some(SecurityType::Option));
-    assert_eq!(builder.exchange, Some("SMART".to_string()));
-    assert_eq!(builder.currency, Some("USD".to_string()));
+#[test]
+fn typed_continuous_futures_matches_builder_chain() {
+    let typed = Contract::continuous_futures("ES").build();
+    assert_eq!(typed, chain("ES", SecurityType::ContinuousFuture, "CME", "USD").build().unwrap());
+}
+
+#[test]
+fn typed_crypto_matches_builder_chain() {
+    let typed = Contract::crypto("BTC").build();
+    assert_eq!(typed, chain("BTC", SecurityType::Crypto, "PAXOS", "USD").build().unwrap());
+}
+
+#[test]
+fn symbol_exchange_currency_setters_take_newtypes() {
+    let contract = ContractBuilder::new()
+        .symbol(Symbol::from("AAPL"))
+        .security_type(SecurityType::Stock)
+        .exchange(Exchange::from("NASDAQ"))
+        .currency(Currency::from("USD"))
+        .build()
+        .unwrap();
+    assert_eq!(contract.symbol, "AAPL");
+    assert_eq!(contract.exchange, "NASDAQ");
+    assert_eq!(contract.currency, "USD");
+
+    // Borrowed newtypes convert too.
+    let (smart, nasdaq, usd) = (Exchange::from("SMART"), Exchange::from("NASDAQ"), Currency::from("USD"));
+    let builder = ContractBuilder::new().exchange(&smart).primary_exchange(&nasdaq).currency(&usd);
+    assert_eq!(builder.exchange.as_deref(), Some("SMART"));
+    assert_eq!(builder.primary_exchange.as_deref(), Some("NASDAQ"));
+    assert_eq!(builder.currency.as_deref(), Some("USD"));
+
+    // String and &String still convert.
+    let symbol = String::from("MSFT");
+    let builder = ContractBuilder::new().symbol(&symbol).exchange(String::from("SMART")).currency("USD");
+    assert_eq!(builder.symbol.as_deref(), Some("MSFT"));
+    assert_eq!(builder.exchange.as_deref(), Some("SMART"));
 }
 
 #[test]
 fn contract_builder_build_stock_success() {
-    let contract = ContractBuilder::stock("AAPL", "NASDAQ", "USD").contract_id(12345).build().unwrap();
+    let contract = chain("AAPL", SecurityType::Stock, "NASDAQ", "USD").contract_id(12345).build().unwrap();
 
     assert_eq!(contract.symbol, "AAPL");
     assert_eq!(contract.security_type, Some(SecurityType::Stock));
     assert_eq!(contract.exchange, "NASDAQ");
     assert_eq!(contract.currency, "USD");
     assert_eq!(contract.contract_id, 12345);
-    assert_eq!(contract.strike, 0.0);
+    assert_eq!(contract.strike, None);
     assert_eq!(contract.right, None);
     assert_eq!(contract.last_trade_date_or_contract_month, None);
     assert!(!contract.include_expired);
@@ -112,7 +160,7 @@ fn contract_builder_build_stock_success() {
 
 #[test]
 fn contract_builder_build_option_success() {
-    let contract = ContractBuilder::option("AAPL", "SMART", "USD")
+    let contract = chain("AAPL", SecurityType::Option, "SMART", "USD")
         .strike(150.0)
         .right(OptionRight::Call)
         .last_trade_date_or_contract_month("20231215")
@@ -123,14 +171,14 @@ fn contract_builder_build_option_success() {
     assert_eq!(contract.security_type, Some(SecurityType::Option));
     assert_eq!(contract.exchange, "SMART");
     assert_eq!(contract.currency, "USD");
-    assert_eq!(contract.strike, 150.0);
+    assert_eq!(contract.strike, Some(150.0));
     assert_eq!(contract.right, Some(OptionRight::Call));
     assert_eq!(contract.last_trade_date_or_contract_month, Some("20231215".parse().unwrap()));
 }
 
 #[test]
 fn contract_builder_build_futures_success() {
-    let contract = ContractBuilder::futures("ES", "CME", "USD")
+    let contract = chain("ES", SecurityType::Future, "CME", "USD")
         .last_trade_date_or_contract_month("202312")
         .build()
         .unwrap();
@@ -184,7 +232,7 @@ fn contract_builder_build_with_contract_id_only() {
 
 #[test]
 fn contract_builder_build_option_missing_strike() {
-    let err = ContractBuilder::option("AAPL", "SMART", "USD")
+    let err = chain("AAPL", SecurityType::Option, "SMART", "USD")
         .right(OptionRight::Call)
         .last_trade_date_or_contract_month("20231215")
         .build()
@@ -197,7 +245,7 @@ fn contract_builder_build_option_missing_strike() {
 
 #[test]
 fn contract_builder_build_option_missing_right() {
-    let err = ContractBuilder::option("AAPL", "SMART", "USD")
+    let err = chain("AAPL", SecurityType::Option, "SMART", "USD")
         .strike(150.0)
         .last_trade_date_or_contract_month("20231215")
         .build()
@@ -210,7 +258,7 @@ fn contract_builder_build_option_missing_right() {
 
 #[test]
 fn contract_builder_build_option_missing_expiration() {
-    let err = ContractBuilder::option("AAPL", "SMART", "USD")
+    let err = chain("AAPL", SecurityType::Option, "SMART", "USD")
         .strike(150.0)
         .right(OptionRight::Call)
         .build()
@@ -223,7 +271,7 @@ fn contract_builder_build_option_missing_expiration() {
 
 #[test]
 fn contract_builder_build_futures_missing_contract_month() {
-    let err = ContractBuilder::futures("ES", "CME", "USD").build().unwrap_err();
+    let err = chain("ES", SecurityType::Future, "CME", "USD").build().unwrap_err();
     assert!(
         matches!(err, Error::InvalidArgument(ref msg) if msg == "Contract month is required for futures"),
         "got {err:?}"
@@ -233,13 +281,7 @@ fn contract_builder_build_futures_missing_contract_month() {
 #[test]
 fn contract_builder_build_futures_option_missing_contract_month() {
     // FuturesOption is checked as an option first, so it fails on missing strike price
-    let err = ContractBuilder::new()
-        .symbol("ES")
-        .security_type(SecurityType::FuturesOption)
-        .exchange("CME")
-        .currency("USD")
-        .build()
-        .unwrap_err();
+    let err = chain("ES", SecurityType::FuturesOption, "CME", "USD").build().unwrap_err();
     assert!(
         matches!(err, Error::InvalidArgument(ref msg) if msg == "Strike price is required for options"),
         "got {err:?}"
@@ -250,8 +292,8 @@ fn contract_builder_build_futures_option_missing_contract_month() {
 /// when only the symbol identifies the contract.
 #[test]
 fn contract_builder_build_rejects_invalid_strike() {
-    for strike in [-10.0, 0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        let err = ContractBuilder::option("AAPL", "SMART", "USD")
+    for strike in [-10.0, -0.01, -0.0, 0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let err = chain("AAPL", SecurityType::Option, "SMART", "USD")
             .strike(strike)
             .right(OptionRight::Call)
             .last_trade_date_or_contract_month("20231215")
@@ -305,7 +347,7 @@ fn contract_builder_delta_neutral_contract() {
         price: 100.0,
     };
 
-    let contract = ContractBuilder::stock("AAPL", "NASDAQ", "USD")
+    let contract = chain("AAPL", SecurityType::Stock, "NASDAQ", "USD")
         .delta_neutral_contract(delta_neutral.clone())
         .build()
         .unwrap();
@@ -320,11 +362,7 @@ fn contract_builder_delta_neutral_contract() {
 #[test]
 fn contract_builder_chaining() {
     // Test that builder methods can be chained fluently
-    let contract = ContractBuilder::new()
-        .symbol("TSLA")
-        .security_type(SecurityType::Stock)
-        .exchange("NASDAQ")
-        .currency("USD")
+    let contract = chain("TSLA", SecurityType::Stock, "NASDAQ", "USD")
         .contract_id(76792991)
         .primary_exchange("NASDAQ")
         .local_symbol("TSLA")
@@ -400,9 +438,9 @@ fn contract_builder_defaults() {
     assert_eq!(contract.symbol, "TEST");
     assert_eq!(contract.security_type, None);
     assert_eq!(contract.last_trade_date_or_contract_month, None);
-    assert_eq!(contract.strike, 0.0);
+    assert_eq!(contract.strike, None);
     assert_eq!(contract.right, None);
-    assert_eq!(contract.multiplier, "");
+    assert_eq!(contract.multiplier, None);
     assert_eq!(contract.exchange, "");
     assert_eq!(contract.currency, "");
     assert_eq!(contract.local_symbol, "");
@@ -437,7 +475,7 @@ fn setter_parity_with_contract_fields() {
         .last_trade_date_or_contract_month("20241220")
         .strike(150.0)
         .right(OptionRight::Call)
-        .multiplier("100")
+        .multiplier(100)
         .exchange("SMART")
         .currency("USD")
         .local_symbol("X-LOCAL")
@@ -496,9 +534,9 @@ fn setter_parity_with_contract_fields() {
     assert_eq!(symbol, "X");
     assert_eq!(security_type, Some(SecurityType::Stock));
     assert_eq!(last_trade_date_or_contract_month, Some("20241220".parse().unwrap()));
-    assert_eq!(strike, 150.0);
+    assert_eq!(strike, Some(150.0));
     assert_eq!(right, Some(OptionRight::Call));
-    assert_eq!(multiplier, "100");
+    assert_eq!(multiplier, Some(100.0));
     assert_eq!(exchange, "SMART");
     assert_eq!(currency, "USD");
     assert_eq!(local_symbol, "X-LOCAL");
@@ -516,32 +554,40 @@ fn setter_parity_with_contract_fields() {
     assert_eq!(description, "description");
 }
 
-/// Strike 0 is TWS's "unset": allowed when a contract id or local symbol identifies the
-/// option; a negative or NaN strike is still rejected.
+/// With a contract id or local symbol the strike may stay unset, or be `0.0`, TWS's "unset":
+/// both build `None` and send no strike. A negative or NaN strike is still rejected.
 #[test]
-fn contract_builder_build_zero_strike_with_identifier() {
+fn contract_builder_build_unset_strike_with_identifier() {
     let by_id = ContractBuilder::new()
         .contract_id(896736796)
         .security_type(SecurityType::FuturesOption)
-        .strike(0.0)
         .right(OptionRight::Call)
         .last_trade_date_or_contract_month("202612");
-    assert_eq!(by_id.clone().build().unwrap().strike, 0.0);
-    assert!(matches!(
-        by_id.strike(-1.0).build(),
-        Err(Error::Validation(ValidationError::InvalidPrice(price))) if price == -1.0
-    ));
+    assert_eq!(by_id.clone().build().unwrap().strike, None);
 
-    let by_local_symbol = ContractBuilder::option("AAPL", "SMART", "USD")
+    let by_local_symbol = chain("AAPL", SecurityType::Option, "SMART", "USD")
         .local_symbol("AAPL  261218C00250000")
-        .strike(0.0)
         .right(OptionRight::Call)
         .last_trade_date_or_contract_month("20261218");
-    assert_eq!(by_local_symbol.clone().build().unwrap().strike, 0.0);
-    assert!(matches!(
-        by_local_symbol.strike(f64::NAN).build(),
-        Err(Error::Validation(ValidationError::InvalidPrice(price))) if price.is_nan()
-    ));
+    assert_eq!(by_local_symbol.clone().build().unwrap().strike, None);
+
+    for builder in [by_id.clone(), by_local_symbol.clone()] {
+        let contract = builder.strike(0.0).build().expect("zero strike beside an identifier");
+        assert_eq!(contract.strike, None);
+        assert_eq!(crate::proto::encoders::encode_contract(&contract).strike, None);
+    }
+
+    for strike in [-1.0, f64::NAN] {
+        for builder in [by_id.clone(), by_local_symbol.clone()] {
+            match builder.strike(strike).build().unwrap_err() {
+                Error::Validation(ValidationError::InvalidPrice(price)) => {
+                    assert!(price == strike || (price.is_nan() && strike.is_nan()), "{strike}: got {price}")
+                }
+                other => panic!("strike {strike}: got {other:?}"),
+            }
+        }
+    }
+    assert_eq!(by_id.strike(450.0).build().unwrap().strike, Some(450.0));
 }
 
 /// A contract id or local symbol names one contract: TWS resolves a future without a month,
@@ -568,7 +614,7 @@ fn identified_contract_builds_without_expiry_strike_or_right() {
     for builder in builders {
         let contract = builder.clone().build().unwrap_or_else(|err| panic!("{builder:?}: {err:?}"));
         assert_eq!(contract.last_trade_date_or_contract_month, None);
-        assert_eq!(contract.strike, 0.0);
+        assert_eq!(contract.strike, None);
         assert_eq!(contract.right, None);
 
         let proto = crate::proto::encoders::encode_contract(&contract);
@@ -606,7 +652,7 @@ fn unidentified_contract_keeps_expiry_strike_and_right_requirements() {
 #[test]
 fn build_parses_last_trade_date_or_contract_month() {
     let future = |text: &str| {
-        ContractBuilder::futures("ES", "CME", "USD")
+        chain("ES", SecurityType::Future, "CME", "USD")
             .last_trade_date_or_contract_month(text)
             .build()
     };
@@ -626,7 +672,7 @@ fn build_parses_last_trade_date_or_contract_month() {
     }
     // Empty is unset, as in 5.x: a future reports the missing month, a stock builds.
     assert!(matches!(future(""), Err(Error::InvalidArgument(msg)) if msg.contains("Contract month is required")));
-    let stock = ContractBuilder::stock("AAPL", "SMART", "USD")
+    let stock = chain("AAPL", SecurityType::Stock, "SMART", "USD")
         .last_trade_date_or_contract_month("")
         .build()
         .unwrap();
@@ -635,7 +681,7 @@ fn build_parses_last_trade_date_or_contract_month() {
 
 #[test]
 fn expiry_sets_typed_value() {
-    let contract = ContractBuilder::futures("ES", "CME", "USD")
+    let contract = chain("ES", SecurityType::Future, "CME", "USD")
         .expiry(ContractMonth::new(2026, 12).unwrap())
         .build()
         .unwrap();
@@ -653,4 +699,43 @@ fn contract_id_takes_a_typed_or_raw_id() {
     let raw = ContractBuilder::new().contract_id(265598).exchange("SMART").build().unwrap();
     assert_eq!(typed.contract_id, 265598);
     assert_eq!(typed, raw);
+}
+
+#[test]
+fn build_rejects_multiplier_not_positive_and_finite() {
+    let build = |multiplier: f64| {
+        chain("ES", SecurityType::Future, "CME", "USD")
+            .expiry(ContractMonth::new(2026, 12).unwrap())
+            .multiplier(multiplier)
+            .build()
+    };
+
+    for (label, bad) in [
+        ("zero", 0.0),
+        ("negative", -50.0),
+        ("nan", f64::NAN),
+        ("inf", f64::INFINITY),
+        ("neg inf", f64::NEG_INFINITY),
+    ] {
+        assert!(
+            matches!(
+                build(bad),
+                Err(Error::Validation(ValidationError::InvalidField {
+                    field: "Contract::multiplier",
+                    ..
+                }))
+            ),
+            "{label}"
+        );
+    }
+
+    for (label, good) in [("integer", 50.0), ("fractional", 0.1)] {
+        assert_eq!(build(good).unwrap().multiplier, Some(good), "{label}");
+    }
+    // Unset stays unset.
+    let unset = chain("ES", SecurityType::Future, "CME", "USD")
+        .expiry(ContractMonth::new(2026, 12).unwrap())
+        .build()
+        .unwrap();
+    assert_eq!(unset.multiplier, None);
 }

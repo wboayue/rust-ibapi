@@ -1,8 +1,10 @@
-use crate::common::test_utils::helpers::proto_response;
+use crate::common::test_utils::helpers::{proto_error_response, proto_response, TEST_REQ_ID_FIRST};
 use crate::market_data::historical::{BarTimestamp, HistoricalData};
 use crate::messages::IncomingMessages;
 use crate::messages::ResponseMessage;
-use crate::testdata::builders::market_data::{historical_data_bar, historical_data_end_response, historical_data_response, HistoricalDataBarFields};
+use crate::testdata::builders::market_data::{
+    historical_data_bar, historical_data_end_response, historical_data_response, historical_data_update_response, HistoricalDataBarFields,
+};
 use crate::testdata::builders::ResponseProtoEncoder;
 use time::macros::datetime;
 use time::OffsetDateTime;
@@ -26,6 +28,27 @@ fn response_pair(bars: Vec<HistoricalDataBarFields>) -> Vec<ResponseMessage> {
                 .encode_proto(),
         ),
     ]
+}
+
+/// 10299 ahead of the bars: TWS substitutes the `whatToShow` the error names and sends that
+/// series, as for crypto `TRADES` (live 2026-11-24).
+use crate::common::test_utils::helpers::WHAT_TO_SHOW_SUBSTITUTED_MESSAGE as SUBSTITUTED_MESSAGE;
+
+fn substituted_response_pair() -> Vec<ResponseMessage> {
+    let mut responses = vec![proto_error_response(TEST_REQ_ID_FIRST, 10299, SUBSTITUTED_MESSAGE)];
+    responses.extend(historical_data_response_pair());
+    responses
+}
+
+fn substituted_stream_responses() -> Vec<ResponseMessage> {
+    let mut responses = substituted_response_pair();
+    responses.push(proto_response(
+        IncomingMessages::HistoricalDataUpdate,
+        historical_data_update_response()
+            .bar(historical_data_bar(1_678_890_000).ohlc(186.0, 186.5, 185.9, 186.25))
+            .encode_proto(),
+    ));
+    responses
 }
 
 // Issue #835: IBKR counts durations in trading time, so `.between` over-fetches
@@ -58,9 +81,10 @@ mod sync_tests {
     use std::sync::Arc;
     use time::macros::datetime;
 
-    use std::time::{Duration as StdDuration, Instant};
+    use std::time::Duration as StdDuration;
 
     use super::historical_data_response_pair;
+    use crate::builder::ValidationError;
     use crate::client::blocking::Client;
     use crate::common::test_utils::helpers::{
         assert_request, count_proto_msgs, create_blocking_test_client_with_version, proto_error_response, request_message_count, TEST_REQ_ID_FIRST,
@@ -266,14 +290,13 @@ mod sync_tests {
         let (client, _bus) = create_blocking_test_client_with_version(server_versions::SIZE_RULES);
         let contract = Contract::stock("AAPL").build();
 
-        let result = client
-            .historical_data(&contract, BarSize::Hour)
-            .between(datetime!(2026-04-15 0:00 UTC), datetime!(2026-04-08 0:00 UTC))
-            .fetch();
+        let (start, end) = (datetime!(2026-04-15 0:00 UTC), datetime!(2026-04-08 0:00 UTC));
+
+        let result = client.historical_data(&contract, BarSize::Hour).between(start, end).fetch();
 
         assert!(
-            matches!(result, Err(Error::InvalidArgument(_))),
-            "expected InvalidArgument, got: {result:?}"
+            matches!(result, Err(Error::Validation(ValidationError::InvalidRange { start: s, end: e, .. })) if s == start && e == end),
+            "expected InvalidRange, got: {result:?}"
         );
     }
 
@@ -338,6 +361,21 @@ mod sync_tests {
         assert_eq!(cancels(&bus), 0, "no cancel after End");
     }
 
+    /// `End` carries the served window `trim_to` needs, so collecting keeps it (#1329).
+    #[test]
+    fn subscribe_collect_to_end_within_keeps_end() {
+        let (client, _bus) = client_with_data_pair();
+        let contract = Contract::stock("AAPL").build();
+
+        let subscription = client.historical_data(&contract, BarSize::Hour).duration(1.days()).subscribe().unwrap();
+        let frames = subscription.collect_to_end_within(StdDuration::from_secs(2)).unwrap();
+
+        assert!(
+            matches!(frames.as_slice(), [HistoricalDataFrame::Bars(bars), HistoricalDataFrame::End { start, end }] if bars.len() == 1 && end > start),
+            "got {frames:?}"
+        );
+    }
+
     #[test]
     fn subscribe_dropped_before_end_cancels() {
         let (client, bus) = bars_only_client();
@@ -365,7 +403,7 @@ mod sync_tests {
 
         let subscription = client.historical_data(&contract, BarSize::Hour).duration(1.days()).subscribe().unwrap();
         assert!(matches!(subscription.next(), Some(Err(Error::Notice(notice))) if notice.code == 162));
-        let outcome = subscription.cancel_and_drain(Instant::now() + StdDuration::from_secs(2)).unwrap();
+        let outcome = subscription.cancel_and_drain(StdDuration::from_secs(2)).unwrap();
 
         assert!(matches!(outcome, Drained::Rejected(notice) if notice.code == 162));
         assert_eq!(cancels(&bus), 0, "the rejection ended the request at TWS");
@@ -454,6 +492,92 @@ mod sync_tests {
         assert!(subscription.next().is_none());
         assert_eq!(request_message_count(&bus), 1, "subscribe never resends");
     }
+
+    #[test]
+    fn subscribe_yields_10299_as_a_notice_then_the_bars() {
+        let bus = Arc::new(MessageBusStub::with_ordered_responses(super::substituted_response_pair()));
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
+        let contract = Contract::crypto("BTC").build();
+
+        let subscription = client.historical_data(&contract, BarSize::Hour).duration(1.days()).subscribe().unwrap();
+        let notice = subscription.next();
+        let bars = subscription.next();
+        let end = subscription.next();
+        let after = subscription.next();
+        drop(subscription);
+
+        assert!(
+            matches!(&notice, Some(Ok(SubscriptionItem::Notice(n))) if n.code == 10299),
+            "got {notice:?}"
+        );
+        assert!(
+            matches!(&bars, Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::Bars(b)))) if b.len() == 1),
+            "got {bars:?}"
+        );
+        assert!(
+            matches!(&end, Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::End { .. })))),
+            "got {end:?}"
+        );
+        assert!(after.is_none());
+        assert_eq!(cancels(&bus), 0, "no cancel after End");
+    }
+
+    #[test]
+    fn fetch_returns_the_bars_after_10299() {
+        let bus = Arc::new(MessageBusStub::with_ordered_responses(super::substituted_response_pair()));
+        let client = Client::stubbed(bus, server_versions::PROTOBUF_HISTORICAL_DATA);
+        let contract = Contract::crypto("BTC").build();
+
+        let data = client
+            .historical_data(&contract, BarSize::Hour)
+            .duration(1.days())
+            .fetch()
+            .expect("10299 must not fail the fetch");
+
+        assert_eq!(data.bars.len(), 1);
+        assert_eq!(data.bars[0].close, 185.75);
+    }
+
+    #[test]
+    fn stream_yields_10299_as_a_notice_then_bars_and_updates() {
+        let bus = Arc::new(MessageBusStub::with_ordered_responses(super::substituted_stream_responses()));
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
+        let contract = Contract::crypto("BTC").build();
+
+        let subscription = client
+            .historical_data(&contract, BarSize::Min)
+            .duration(1.days())
+            .subscribe_with_updates()
+            .unwrap();
+        let mut items = Vec::new();
+        for _ in 0..4 {
+            items.push(subscription.next());
+        }
+
+        assert!(
+            matches!(&items[0], Some(Ok(SubscriptionItem::Notice(n))) if n.code == 10299),
+            "got {:?}",
+            items[0]
+        );
+        assert!(
+            matches!(&items[1], Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::Bars(b)))) if b.len() == 1),
+            "got {:?}",
+            items[1]
+        );
+        assert!(
+            matches!(&items[2], Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::End { .. })))),
+            "got {:?}",
+            items[2]
+        );
+        assert!(
+            matches!(&items[3], Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::Update(b)))) if b.close == 186.25),
+            "got {:?}",
+            items[3]
+        );
+
+        drop(subscription);
+        assert_eq!(cancels(&bus), 1, "10299 is not a rejection; drop still cancels");
+    }
 }
 
 #[cfg(feature = "async")]
@@ -463,7 +587,6 @@ mod async_tests {
 
     use futures::StreamExt;
     use std::time::Duration as StdDuration;
-    use tokio::time::Instant;
 
     use super::historical_data_response_pair;
     use crate::client::r#async::Client;
@@ -687,6 +810,26 @@ mod async_tests {
         assert_eq!(cancels(&bus), 0, "no cancel after End");
     }
 
+    /// `End` carries the served window `trim_to` needs, so collecting keeps it (#1329).
+    #[tokio::test]
+    async fn subscribe_collect_to_end_within_keeps_end() {
+        let (client, _bus) = client_with_data_pair();
+        let contract = Contract::stock("AAPL").build();
+
+        let mut subscription = client
+            .historical_data(&contract, BarSize::Hour)
+            .duration(1.days())
+            .subscribe()
+            .await
+            .unwrap();
+        let frames = subscription.collect_to_end_within(StdDuration::from_secs(2)).await.unwrap();
+
+        assert!(
+            matches!(frames.as_slice(), [HistoricalDataFrame::Bars(bars), HistoricalDataFrame::End { start, end }] if bars.len() == 1 && end > start),
+            "got {frames:?}"
+        );
+    }
+
     #[tokio::test]
     async fn subscribe_dropped_before_end_cancels() {
         let (client, bus) = bars_only_client();
@@ -725,7 +868,7 @@ mod async_tests {
             .await
             .unwrap();
         assert!(matches!(subscription.next().await, Some(Err(Error::Notice(notice))) if notice.code == 162));
-        let outcome = subscription.cancel_and_drain(Instant::now() + StdDuration::from_secs(2)).await.unwrap();
+        let outcome = subscription.cancel_and_drain(StdDuration::from_secs(2)).await.unwrap();
 
         assert!(matches!(outcome, Drained::Rejected(notice) if notice.code == 162));
         settle().await;
@@ -825,5 +968,98 @@ mod async_tests {
         assert!(matches!(subscription.next().await, Some(Err(Error::ConnectionReset))));
         assert!(subscription.next().await.is_none());
         assert_eq!(request_message_count(&bus), 1, "subscribe never resends");
+    }
+
+    #[tokio::test]
+    async fn subscribe_yields_10299_as_a_notice_then_the_bars() {
+        let bus = Arc::new(MessageBusStub::with_ordered_responses(super::substituted_response_pair()));
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
+        let contract = Contract::crypto("BTC").build();
+
+        let mut subscription = client
+            .historical_data(&contract, BarSize::Hour)
+            .duration(1.days())
+            .subscribe()
+            .await
+            .unwrap();
+        let notice = subscription.next().await;
+        let bars = subscription.next().await;
+        let end = subscription.next().await;
+        let after = subscription.next().await;
+        drop(subscription);
+
+        assert!(
+            matches!(&notice, Some(Ok(SubscriptionItem::Notice(n))) if n.code == 10299),
+            "got {notice:?}"
+        );
+        assert!(
+            matches!(&bars, Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::Bars(b)))) if b.len() == 1),
+            "got {bars:?}"
+        );
+        assert!(
+            matches!(&end, Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::End { .. })))),
+            "got {end:?}"
+        );
+        assert!(after.is_none());
+        assert_eq!(cancels(&bus), 0, "no cancel after End");
+    }
+
+    #[tokio::test]
+    async fn fetch_returns_the_bars_after_10299() {
+        let bus = Arc::new(MessageBusStub::with_ordered_responses(super::substituted_response_pair()));
+        let client = Client::stubbed(bus, server_versions::PROTOBUF_HISTORICAL_DATA);
+        let contract = Contract::crypto("BTC").build();
+
+        let data = client
+            .historical_data(&contract, BarSize::Hour)
+            .duration(1.days())
+            .fetch()
+            .await
+            .expect("10299 must not fail the fetch");
+
+        assert_eq!(data.bars.len(), 1);
+        assert_eq!(data.bars[0].close, 185.75);
+    }
+
+    #[tokio::test]
+    async fn stream_yields_10299_as_a_notice_then_bars_and_updates() {
+        let bus = Arc::new(MessageBusStub::with_ordered_responses(super::substituted_stream_responses()));
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
+        let contract = Contract::crypto("BTC").build();
+
+        let mut subscription = client
+            .historical_data(&contract, BarSize::Min)
+            .duration(1.days())
+            .subscribe_with_updates()
+            .await
+            .unwrap();
+        let mut items = Vec::new();
+        for _ in 0..4 {
+            items.push(subscription.next().await);
+        }
+
+        assert!(
+            matches!(&items[0], Some(Ok(SubscriptionItem::Notice(n))) if n.code == 10299),
+            "got {:?}",
+            items[0]
+        );
+        assert!(
+            matches!(&items[1], Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::Bars(b)))) if b.len() == 1),
+            "got {:?}",
+            items[1]
+        );
+        assert!(
+            matches!(&items[2], Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::End { .. })))),
+            "got {:?}",
+            items[2]
+        );
+        assert!(
+            matches!(&items[3], Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::Update(b)))) if b.close == 186.25),
+            "got {:?}",
+            items[3]
+        );
+
+        subscription.cancel().await;
+        assert_eq!(cancels(&bus), 1, "10299 is not a rejection; cancel still writes one");
     }
 }

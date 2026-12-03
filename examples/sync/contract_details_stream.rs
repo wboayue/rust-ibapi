@@ -31,7 +31,7 @@ fn main() -> anyhow::Result<()> {
         ..Default::default()
     };
 
-    let request = client.contract_details_stream(&contract);
+    let request = client.contract_details(&contract);
     println!("request id: {}", request.request_id());
 
     let subscription = request.subscribe()?;

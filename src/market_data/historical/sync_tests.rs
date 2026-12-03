@@ -113,7 +113,7 @@ fn histogram_data_malformed_size_fails_the_request() {
     let client = Client::stubbed(message_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
     let contract = Contract::stock("MSFT").build();
 
-    assert_decimal_parse_error(client.histogram_data(&contract, TradingHours::Regular, BarSize::Day), "abc");
+    assert_decimal_parse_error(client.histogram_data(&contract, Duration::DAY, TradingHours::Regular), "abc");
 }
 
 #[test]
@@ -131,10 +131,10 @@ fn histogram_data() {
 
     let contract = Contract::stock("MSFT").build();
     let trading_hours = TradingHours::Regular;
-    let period = BarSize::Day;
+    let period = Duration::days(3);
 
     let histogram_data = client
-        .histogram_data(&contract, trading_hours, period)
+        .histogram_data(&contract, period, trading_hours)
         .expect("histogram data request failed");
 
     // Assert Response
@@ -158,7 +158,7 @@ fn histogram_data() {
             .request_id(TEST_REQ_ID_FIRST)
             .contract(&contract)
             .use_rth(trading_hours.use_rth())
-            .period(period),
+            .period("3 days"),
     );
 }
 
@@ -249,7 +249,7 @@ fn historical_data() {
 }
 
 #[test]
-fn historical_schedules() {
+fn historical_schedule() {
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![proto_response(
         IncomingMessages::HistoricalSchedule,
         historical_schedule_response().encode_proto(),
@@ -262,7 +262,7 @@ fn historical_schedules() {
     let duration = 7.days();
 
     let schedule = client
-        .historical_schedules(&contract, duration)
+        .historical_schedule(&contract, duration)
         .ending(end_date)
         .fetch()
         .expect("historical schedule request failed");
@@ -648,6 +648,54 @@ fn historical_data_streaming_error_response() {
     assert_tws_error_message(err, 162, "No market data permissions");
 }
 
+/// The codes after which TWS answers a cancel of a `keepUpToDate` request
+/// with 366: the request is already over at TWS.
+const STREAM_ENDING_REJECTIONS: [(i32, &str); 2] = [
+    (200, "No security definition has been found for the request"),
+    (
+        321,
+        "Error validating request.-'D' : cause - Source price not supported with live updates",
+    ),
+];
+
+#[test]
+fn historical_data_streaming_rejection_ended_at_tws_writes_no_cancel() {
+    for (code, message) in STREAM_ENDING_REJECTIONS {
+        let (client, bus) = create_blocking_test_client_with_ordered_proto_responses(vec![proto_error_response(9000, code, message)]);
+        let subscription = client
+            .historical_data(&Contract::stock("SAP").build(), BarSize::Hour)
+            .duration(Duration::days(1))
+            .subscribe_with_updates()
+            .expect("streaming request should succeed");
+
+        let Some(Err(err)) = subscription.next_data() else {
+            panic!("{code}: error should arrive as Some(Err(_))");
+        };
+        assert_tws_error_message(err, code, message);
+        drop(subscription);
+        assert_eq!(historical_requests_and_cancels(&bus), (1, 0), "{code} {message}");
+    }
+}
+
+/// 10197 is terminal on our side but unverified at TWS: the cancel stays.
+#[test]
+fn historical_data_streaming_unverified_rejection_still_cancels() {
+    let (client, bus) = create_blocking_test_client_with_ordered_proto_responses(vec![proto_error_response(
+        9000,
+        10197,
+        "No market data during competing live session",
+    )]);
+    let subscription = client
+        .historical_data(&Contract::stock("AAPL").build(), BarSize::Hour)
+        .duration(Duration::days(1))
+        .subscribe_with_updates()
+        .expect("streaming request should succeed");
+
+    assert!(matches!(subscription.next_data(), Some(Err(Error::Notice(n))) if n.code == 10197));
+    drop(subscription);
+    assert_eq!(historical_requests_and_cancels(&bus), (1, 1));
+}
+
 /// 165 "HMDS server connection was successful" ahead of the bars is a notice:
 /// the stream yields it and keeps going (#1136).
 #[test]
@@ -862,7 +910,7 @@ fn historical_data_error_message_response() {
 }
 
 #[test]
-fn historical_schedules_ending_now() {
+fn historical_schedule_ending_now() {
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![proto_response(
         IncomingMessages::HistoricalSchedule,
         historical_schedule_response().encode_proto(),
@@ -873,7 +921,7 @@ fn historical_schedules_ending_now() {
     let duration = 7.days();
 
     let schedule = client
-        .historical_schedules(&contract, duration)
+        .historical_schedule(&contract, duration)
         .fetch()
         .expect("historical schedules ending now should succeed");
 
@@ -898,7 +946,7 @@ fn historical_schedule_skips_undeclared_message() {
         server_versions::HISTORICAL_SCHEDULE,
         proto_response(IncomingMessages::HistoricalData, Vec::new()),
         OutgoingMessages::CancelHistoricalData,
-        |c| c.historical_schedules(&Contract::stock("MSFT").build(), Duration::days(1)).fetch(),
+        |c| c.historical_schedule(&Contract::stock("MSFT").build(), Duration::days(1)).fetch(),
     );
 }
 
@@ -906,7 +954,7 @@ fn historical_schedule_skips_undeclared_message() {
 fn historical_schedule_end_of_stream() {
     let message_bus = Arc::new(MessageBusStub::default());
     let client = Client::stubbed(message_bus, server_versions::HISTORICAL_SCHEDULE);
-    let result = client.historical_schedules(&Contract::stock("MSFT").build(), Duration::days(1)).fetch();
+    let result = client.historical_schedule(&Contract::stock("MSFT").build(), Duration::days(1)).fetch();
     assert!(
         matches!(result, Err(Error::UnexpectedEndOfStream)),
         "expected UnexpectedEndOfStream, got {result:?}"
@@ -920,7 +968,7 @@ fn histogram_data_empty_response_returns_empty_vec() {
     let client = Client::stubbed(message_bus, server_versions::SIZE_RULES);
 
     let histogram = client
-        .histogram_data(&Contract::stock("MSFT").build(), TradingHours::Regular, BarSize::Day)
+        .histogram_data(&Contract::stock("MSFT").build(), Duration::DAY, TradingHours::Regular)
         .expect("histogram_data should succeed with empty result");
 
     assert!(histogram.is_empty(), "expected empty histogram, got {histogram:?}");
@@ -1401,4 +1449,81 @@ fn historical_ticks_one_shot_timeout_cancels_between_frames() {
 
     assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
     assert_eq!(tick_requests_and_cancels(&bus), (1, 1));
+}
+
+// One call per terminal, not a table: each terminal is on a different builder type.
+#[test]
+fn historical_data_rejects_schedule_before_sending() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
+    let contract = Contract::stock("MSFT").build();
+
+    let fetched = client
+        .historical_data(&contract, BarSize::Day)
+        .what_to_show(WhatToShow::Schedule)
+        .duration(5.days())
+        .fetch();
+    assert!(matches!(fetched, Err(Error::InvalidArgument(_))), "fetch: {fetched:?}");
+
+    let subscribed = client
+        .historical_data(&contract, BarSize::Day)
+        .what_to_show(WhatToShow::Schedule)
+        .duration(5.days())
+        .subscribe();
+    assert!(matches!(subscribed, Err(Error::InvalidArgument(_))), "subscribe");
+
+    let updates = client
+        .historical_data(&contract, BarSize::Day)
+        .what_to_show(WhatToShow::Schedule)
+        .duration(5.days())
+        .subscribe_with_updates();
+    assert!(matches!(updates, Err(Error::InvalidArgument(_))), "subscribe_with_updates");
+
+    assert_eq!(request_message_count(&message_bus), 0);
+}
+
+// One call per terminal, not a table: each terminal is on a different builder type.
+#[test]
+fn non_positive_duration_rejected_before_sending() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
+    let contract = Contract::stock("MSFT").build();
+    let is_duration_error = |e: &Error| {
+        matches!(
+            e,
+            Error::Validation(crate::builder::ValidationError::InvalidField { field: "Duration", .. })
+        )
+    };
+
+    let fetched = client.historical_data(&contract, BarSize::Hour).duration(0.days()).fetch();
+    assert!(fetched.as_ref().is_err_and(is_duration_error), "fetch: {fetched:?}");
+
+    let subscribed = client.historical_data(&contract, BarSize::Hour).duration((-1).days()).subscribe();
+    // `Subscription` has no `Debug`, so this message can't print the result.
+    assert!(subscribed.as_ref().is_err_and(is_duration_error), "subscribe");
+
+    let schedule = client.historical_schedule(&contract, 0.days()).fetch();
+    assert!(schedule.as_ref().is_err_and(is_duration_error), "schedule: {schedule:?}");
+
+    assert_eq!(request_message_count(&message_bus), 0);
+}
+
+/// A zero or negative period is refused before sending: TWS answers it with 321.
+#[test]
+fn histogram_data_rejects_a_non_positive_period() {
+    for (label, period) in [("zero days", Duration::days(0)), ("negative weeks", Duration::weeks(-1))] {
+        let message_bus = Arc::new(MessageBusStub::default());
+        let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+        let result = client.histogram_data(&Contract::stock("MSFT").build(), period, TradingHours::Regular);
+
+        assert!(
+            matches!(
+                result,
+                Err(Error::Validation(crate::builder::ValidationError::InvalidField { field: "Duration", .. }))
+            ),
+            "{label}: got {result:?}"
+        );
+        assert_eq!(request_message_count(&message_bus), 0, "{label}: nothing sent");
+    }
 }

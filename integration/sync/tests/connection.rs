@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ibapi::subscriptions::NoticeEvent;
+use ibapi::notices::NoticeEvent;
 use ibapi::{Error, StartupMessage};
 use ibapi_integration_sync::{client_builder, connect};
 use ibapi_test::ClientId;
@@ -28,7 +28,7 @@ fn builder_startup_callback_fires_during_handshake() {
         .startup_callback(move |msg| {
             // Sanity-check the typed payload — should match one of the known variants.
             if let StartupMessage::OpenOrder(ref o) = msg {
-                assert!(o.order_id >= 0);
+                assert!(o.order.order_id >= 0);
             }
             *count_clone.lock().unwrap() += 1;
         })

@@ -13,7 +13,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let contract = Contract::futures("ES").expires_in(ContractMonth::new(2025, 3)?).build();
 
     println!("Getting contract details for ES futures...");
-    let contract_details = client.contract_details(&contract).await?;
+    let contract_details = client.contract_details(&contract).fetch().await?;
 
     if let Some(details) = contract_details.first() {
         println!("Contract: {} on {}", details.contract.local_symbol, details.contract.exchange);

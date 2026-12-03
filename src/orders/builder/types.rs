@@ -34,6 +34,17 @@ pub struct BracketOrderIds {
 
 impl BracketOrderIds {
     /// Creates a new BracketOrderIds
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::BracketOrderIds;
+    ///
+    /// let ids = BracketOrderIds::new(100, 101, 102);
+    /// assert_eq!(ids.parent, 100);
+    /// assert_eq!(ids.take_profit, 101);
+    /// assert_eq!(ids.stop_loss, 102);
+    /// ```
     pub fn new(parent: i32, take_profit: i32, stop_loss: i32) -> Self {
         Self {
             parent,
@@ -43,6 +54,16 @@ impl BracketOrderIds {
     }
 
     /// Returns all order IDs as a vector
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::BracketOrderIds;
+    ///
+    /// let ids = BracketOrderIds::new(100, 101, 102);
+    /// // Parent, take-profit, stop-loss: the order `submit_all` sends them in.
+    /// assert_eq!(ids.as_vec(), vec![100, 101, 102]);
+    /// ```
     pub fn as_vec(&self) -> Vec<i32> {
         vec![self.parent, self.take_profit, self.stop_loss]
     }
@@ -77,9 +98,8 @@ impl From<[i32; 3]> for BracketOrderIds {
 }
 
 /// Represents a quantity of shares/contracts
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize, Deserialize)]
-pub struct Quantity(f64);
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Quantity(f64);
 
 impl Quantity {
     /// Create a validated quantity ensuring it is positive and finite.
@@ -97,9 +117,8 @@ impl Quantity {
 }
 
 /// Represents a price value
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize, Deserialize)]
-pub struct Price(f64);
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Price(f64);
 
 impl Price {
     /// Create a validated price ensuring it is finite.

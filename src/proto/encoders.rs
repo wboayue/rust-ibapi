@@ -74,6 +74,11 @@ pub(crate) fn some_display<T: std::fmt::Display>(opt: Option<&T>) -> Option<Stri
     opt.map(|v| v.to_string())
 }
 
+/// A security type's wire string; `None` when unset (or an empty `Unknown`).
+pub(crate) fn some_security_type(security_type: Option<&contracts::SecurityType>) -> Option<String> {
+    security_type.and_then(|t| some_str(t.as_str()))
+}
+
 // === Contract ===
 
 pub fn encode_contract(contract: &Contract) -> proto::Contract {
@@ -84,14 +89,14 @@ pub fn encode_contract_with_order(contract: &Contract, order: Option<&Order>) ->
     proto::Contract {
         con_id: some_i32_ne(contract.contract_id, 0),
         symbol: some_str(&contract.symbol.to_string()),
-        sec_type: contract.security_type.as_ref().and_then(|t| some_str(t.as_str())),
+        sec_type: some_security_type(contract.security_type.as_ref()),
         last_trade_date_or_contract_month: contract
             .last_trade_date_or_contract_month
             .as_ref()
             .and_then(|expiry| some_str(&expiry.to_string())),
-        strike: some_f64_ne(contract.strike, 0.0),
+        strike: crate::contracts::nonzero_strike(contract.strike),
         right: some_display(contract.right.as_ref()),
-        multiplier: contract.multiplier.parse::<f64>().ok(),
+        multiplier: contract.multiplier,
         exchange: some_str(&contract.exchange.to_string()),
         primary_exch: some_str(&contract.primary_exchange.to_string()),
         currency: some_str(&contract.currency.to_string()),
@@ -133,14 +138,15 @@ fn encode_combo_legs(contract: &Contract, order: Option<&Order>) -> Vec<proto::C
 }
 
 fn encode_combo_leg(leg: &contracts::ComboLeg, per_leg_price: Option<f64>) -> proto::ComboLeg {
+    let (slot, location) = leg.short_sale_slot.to_wire();
     proto::ComboLeg {
         con_id: some_i32_ne(leg.contract_id, 0),
         ratio: some_i32_ne(leg.ratio, 0),
         action: Some(leg.action.to_string()),
         exchange: some_str(&leg.exchange),
         open_close: some_i32_ne(i32::from(leg.open_close), 0),
-        short_sales_slot: some_i32_ne(i32::from(leg.short_sale_slot), 0),
-        designated_location: some_str(&leg.designated_location),
+        short_sales_slot: some_i32_ne(slot, 0),
+        designated_location: some_str(location),
         exempt_code: some_i32_ne(leg.exempt_code, 0),
         per_leg_price,
     }
