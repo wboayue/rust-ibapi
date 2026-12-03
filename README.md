@@ -833,6 +833,11 @@ We support the current major release and the one before it.
 | 5.x | `release/5.x` | Critical fixes |
 | ≤ 4.x | — | Not maintained |
 
+Critical fixes cover security issues, data loss or corruption, and order-handling bugs (wrong
+side, size or price). When a new major ships, the current major moves to critical fixes on its
+own `release/` branch and the previous one is no longer maintained: when 7.0 ships, 6.x moves
+to `release/6.x` and 5.x leaves support.
+
 ## Contributions
 
 We welcome contributions of all kinds: new ideas, bug fixes, or documentation improvements. If you'd like to contribute, please start by reviewing our [contributor documentation](https://github.com/wboayue/rust-ibapi/blob/main/CONTRIBUTING.md).
