@@ -70,7 +70,7 @@ fn cases() -> Vec<Case> {
             ],
         },
         Case {
-            name: "no HMDS farm broken: the 10182's farm is back already",
+            name: "10182 with no HMDS farm broken in the link state",
             events: vec![],
             expected: REOPEN,
             evidence: &[
@@ -121,7 +121,28 @@ fn cases() -> Vec<Case> {
             name: "an earlier recovery does not cover a later break",
             events: vec![hmds_broken("euhmds"), hmds_ok("euhmds"), hmds_broken("cashhmds")],
             expected: WAITING,
-            evidence: &["LIBRARY: only a recovery after the last break counts"],
+            evidence: &["LIBRARY: a farm's OK counts only for the farm it names"],
+        },
+        Case {
+            name: "an 1102 after the open counts, even before the break (TWS holds the early reopen)",
+            events: vec![lost(), restored(), hmds_broken("cashhmds")],
+            expected: REOPEN,
+            evidence: &["market-data.md#historical-requests-sent-during-an-internet-cut-are-held"],
+        },
+        Case {
+            name: "a farm broken before the open is not waited for (TWS holds the early reopen)",
+            events: vec![hmds_broken("euhmds"), Event::Opened, hmds_broken("cashhmds"), hmds_ok("cashhmds")],
+            expected: REOPEN,
+            evidence: &[
+                "protocol.md#internet-cut-restore-notices-and-which-streams-resume",
+                "market-data.md#historical-requests-sent-during-an-internet-cut-are-held",
+            ],
+        },
+        Case {
+            name: "a farm broken before the open, and the request's farm still broken",
+            events: vec![hmds_broken("euhmds"), Event::Opened, hmds_broken("cashhmds")],
+            expected: WAITING,
+            evidence: &["market-data.md#historical-requests-sent-during-an-internet-cut-are-held"],
         },
         Case {
             name: "the link lost is not a recovery",
@@ -198,7 +219,8 @@ fn shown(event: &Event) -> String {
 fn docs_mirror_the_farm_recovery_table() {
     use crate::common::test_utils::spec_evidence;
 
-    let mut table = String::from("| Case | Link events since the request was opened | Next | Evidence |\n| --- | --- | --- | --- |\n");
+    let mut table =
+        String::from("| Case | Link events (the request opened before the first, unless listed) | Next | Evidence |\n| --- | --- | --- | --- |\n");
     for case in cases() {
         let events = if case.events.is_empty() {
             "none".to_string()

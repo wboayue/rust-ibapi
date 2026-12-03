@@ -21,17 +21,25 @@
 //! The 10182 itself says a farm broke: it arrives just after the farm's 2105
 //! (same wire fact), so when the wrapper reads it the state shows the farm
 //! broken, unless the farm is back already.
+//!
+//! Two simplifications err toward reopening early, which costs only a request
+//! TWS holds: an HMDS farm already broken when the request was opened is not
+//! waited for (a farm that never sends its own OK stays `Broken` in the state
+//! for the rest of the session), and a 1101 or 1102 counts from the open, not
+//! from the 10182.
 
-use crate::messages::{ConnectivityStatus, DataFarmKind};
+use crate::messages::{ConnectivityStatus, DataFarm, DataFarmKind};
 use crate::notices::LinkState;
 use crate::subscriptions::Gap;
 
 /// The link state a request was opened in: what tells a recovery after it
 /// from one before it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FarmRecovery {
     session: u64,
     epoch: u64,
+    /// HMDS farms already broken at the open: not waited for.
+    broken_at_open: Vec<Option<String>>,
 }
 
 /// What a waiting wrapper does next.
@@ -50,6 +58,7 @@ impl FarmRecovery {
         Self {
             session: link.session,
             epoch: link.epoch,
+            broken_at_open: broken_hmds(link).map(|farm| farm.name.clone()).collect(),
         }
     }
 
@@ -59,20 +68,27 @@ impl FarmRecovery {
         if link.session != self.session {
             // The request died with the old session.
             Recovery::Reopen { gap: Gap::Reconnected }
-        } else if link.epoch != self.epoch || !hmds_broken(link) {
+        } else if link.epoch != self.epoch || !self.waits_for_a_farm(link) {
+            // With no farm to wait for, the 10182's farm is back: it is
+            // `Broken` in `link` from its 2105, which TWS sends just before.
             Recovery::Reopen { gap: Gap::LiveUpdatesLost }
         } else {
             Recovery::Waiting
         }
     }
+
+    /// Some HMDS farm that broke after the open is still `Broken`.
+    fn waits_for_a_farm(&self, link: &LinkState) -> bool {
+        broken_hmds(link).any(|farm| !self.broken_at_open.contains(&farm.name))
+    }
 }
 
-/// Some HMDS farm's last status this session is `Broken`. Inactive is
+/// The HMDS farms whose last status this session is `Broken`. Inactive is
 /// available on demand, so as good as OK here (unprobed).
-fn hmds_broken(link: &LinkState) -> bool {
+fn broken_hmds(link: &LinkState) -> impl Iterator<Item = &DataFarm> {
     link.farms
         .iter()
-        .any(|farm| farm.kind == DataFarmKind::HistoricalData && farm.status == ConnectivityStatus::Broken)
+        .filter(|farm| farm.kind == DataFarmKind::HistoricalData && farm.status == ConnectivityStatus::Broken)
 }
 
 #[cfg(test)]

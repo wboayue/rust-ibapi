@@ -35,25 +35,29 @@ and done. `src/subscriptions/resubscribe.rs` makes each decision in one place, s
 iterator and the async stream. The decision that rests on TWS behavior is when to reopen. The
 wrapper records [`LinkState`](#link-state)'s `session` and `epoch` when it opens the request, and
 after a 10182 reads the link state again on each notice: a changed `session` reopens behind
-`Gap::Reconnected`; a changed `epoch` (a 1101 or 1102), or no HMDS farm `Broken`, reopens behind
-`Gap::LiveUpdatesLost`. The 10182 comes just after its farm's 2105, so the state shows that farm
-broken when the wrapper reads the 10182, unless it is back already. Each row below is the link
-events from the request's open to the wrapper's look, and whether it reopens (table in
+`Gap::Reconnected`; a changed `epoch` (a 1101 or 1102), or no HMDS farm `Broken` other than those
+already broken at the open, reopens behind `Gap::LiveUpdatesLost`. Both simplifications (a farm
+broken before the open, an 1102 before the break) err toward an early reopen, which TWS holds. The 10182 comes just after its farm's 2105, so the state shows that farm
+broken when the wrapper reads the 10182, unless it is back already. Each row below lists
+the link events up to the wrapper's look, and whether it reopens (table in
 `farm_recovery_tests.rs`). Farm names are the samples the test uses; the request's own farm can't
 be known from the 10182.
 
-| Case | Link events since the request was opened | Next | Evidence |
+| Case | Link events (the request opened before the first, unless listed) | Next | Evidence |
 | --- | --- | --- | --- |
 | farm broke, nothing since | 2105 cashhmds | wait | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held) |
 | farm broke and came back | 2105 cashhmds, 2106 cashhmds | reopen behind `Gap::LiveUpdatesLost` | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held)<br>[Keep-up-to-date bars after an internet cut](wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut) |
-| no HMDS farm broken: the 10182's farm is back already | none | reopen behind `Gap::LiveUpdatesLost` | [Keep-up-to-date bars after an internet cut](wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut)<br>[Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held) |
+| 10182 with no HMDS farm broken in the link state | none | reopen behind `Gap::LiveUpdatesLost` | [Keep-up-to-date bars after an internet cut](wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut)<br>[Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held) |
 | one of two broken farms back | 2105 cashhmds, 2105 ushmds, 2106 ushmds | wait | LIBRARY: the request's farm can't be known, so every broken HMDS farm is waited for |
 | both broken farms back | 2105 cashhmds, 2105 ushmds, 2106 ushmds, 2106 cashhmds | reopen behind `Gap::LiveUpdatesLost` | [Keep-up-to-date bars after an internet cut](wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut) |
 | broken farm went inactive (available on demand) | 2105 cashhmds, 2107 cashhmds | reopen behind `Gap::LiveUpdatesLost` | ASSUMED: [A broken HMDS farm that goes inactive (2107) instead of OK](block-issues.md#a-broken-hmds-farm-that-goes-inactive-2107-instead-of-ok) |
 | 1102 while a farm is still broken (TWS holds the new request until it returns) | 2105 cashhmds, 1100, 1102 | reopen behind `Gap::LiveUpdatesLost` | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held)<br>[Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume) |
 | 1101 | 2105 cashhmds, 1100, 1101 | reopen behind `Gap::LiveUpdatesLost` | ASSUMED: [Keep-up-to-date bars ended by 10182, then a 1101](block-issues.md#keep-up-to-date-bars-ended-by-10182-then-a-1101) |
 | an 1102 before the request was opened is not a recovery | 1100, 1102, request opened, 2105 cashhmds | wait | LIBRARY: only a restore after the request was opened counts |
-| an earlier recovery does not cover a later break | 2105 euhmds, 2106 euhmds, 2105 cashhmds | wait | LIBRARY: only a recovery after the last break counts |
+| an earlier recovery does not cover a later break | 2105 euhmds, 2106 euhmds, 2105 cashhmds | wait | LIBRARY: a farm's OK counts only for the farm it names |
+| an 1102 after the open counts, even before the break (TWS holds the early reopen) | 1100, 1102, 2105 cashhmds | reopen behind `Gap::LiveUpdatesLost` | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held) |
+| a farm broken before the open is not waited for (TWS holds the early reopen) | 2105 euhmds, request opened, 2105 cashhmds, 2106 cashhmds | reopen behind `Gap::LiveUpdatesLost` | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)<br>[Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held) |
+| a farm broken before the open, and the request's farm still broken | 2105 euhmds, request opened, 2105 cashhmds | wait | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held) |
 | the link lost is not a recovery | 2105 cashhmds, 1100 | wait | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume) |
 | a market data farm's OK is not an HMDS recovery | 2105 cashhmds, 2104 cashfarm | wait | [Data-farm notices](wire-facts/protocol.md#data-farm-notices)<br>[Keep-up-to-date bars after an internet cut](wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut) |
 | connection lost: reopen with a gap | 2105 cashhmds, connection lost | reopen behind `Gap::Reconnected` | LIBRARY: the request died with the old session |
