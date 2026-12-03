@@ -42,7 +42,7 @@ impl CancellableOneShot for WshMetadataRequest {
     }
 }
 
-/// The by-contract request behind `wsh_event_data`'s `fetch`.
+/// The request behind `WshEventDataBuilder::fetch` and `WshEventFilterBuilder::fetch`.
 pub(crate) enum WshEventDataRequest {}
 
 impl CancellableOneShot for WshEventDataRequest {
