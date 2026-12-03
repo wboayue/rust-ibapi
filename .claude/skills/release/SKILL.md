@@ -84,16 +84,17 @@ In `$WT`: `git switch -c release-X.Y.Z`.
    - `docs/migration-N.0.md` intro: "which is in development on `main`" and "Each breaking
      change adds its section" become released wording (the guide covers `N.0.0`); the
      milestone paragraph says the changes were tracked there.
-   - `AGENTS.md` "Versioning and branches", `docs/rules/docs/user-docs-sync.md` and the
-     breaking-change row in `.claude/skills/ship/SKILL.md`: `main` is no longer `N.0`
+   - `AGENTS.md` "Versioning and branches", the `main` row in `CONTRIBUTING.md`,
+     `docs/rules/docs/user-docs-sync.md` and the breaking-change row in
+     `.claude/skills/ship/SKILL.md`: `main` is no longer `N.0`
      development. Ask the owner what `main` is now (`N.x`, or `N+1.0` development) and write
      that; don't infer it.
 
    This grep covers those sites. Run it before the `N+1.0` steps below, which add lines it
    matches; expect no hits:
    ```bash
-   grep -rnE 'in development|N\.0\.0-dev|N\.0 development|for N\.0\)' \
-     README.md AGENTS.md docs/ .claude/skills/ship/
+   grep -rnE 'in development|next major release|N\.0\.0-dev|N\.0 development|for N\.0\)' \
+     README.md AGENTS.md CONTRIBUTING.md docs/ .claude/skills/ship/
    ```
    Hits in `precedents:` lists are history; leave them.
 
