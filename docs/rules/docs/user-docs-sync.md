@@ -12,7 +12,7 @@ triggers:
   - adding a migration-guide section, or citing one from the CHANGELOG, another section or a node
 symbols: [README.md, migration-6.0.md]
 related: [changelog-entry, public-api-examples, restrict-after-callers, modernize-touched-modules]
-precedents: ["#549", "#771", "#884", "#1487", "#1489"]
+precedents: ["#549", "#771", "#884", "#1487", "#1489", "#1535"]
 ---
 
 Treat `README.md` and the **next major's** migration guide as public API: a breaking change
@@ -23,7 +23,8 @@ opened, so there is no live guide: `docs/migration-6.0.md` (shipped with 6.0.0) 
 Frozen guides get no new sections, but a rename can still strand their prose, so they stay in
 the grep set below.
 
-Update the migration guide when the PR:
+The rules below are for the next major's guide once a 7.0 opens; `docs/migration-6.0.md` is
+the template it copies. Update that guide when the PR:
 
 - removes or renames a public type, struct field, enum variant, method, or re-export;
 - changes a public field's type (`String` → typed enum, `bool` → mode enum);
@@ -127,3 +128,6 @@ docs-only PR. #656 is the shape.
   a "migration guide" plus section-number citation and a bare section number in `[Unreleased]`,
   the extensionless `migration-6.0` form in a node, a reference-style link to a missing anchor,
   an uppercase anchor, and a `###` above the first area.
+- #1535 — 6.0.0 released; `main` became 6.x with no breaking changes until a 7.0 opens, so
+  `migration-6.0.md` froze and there is no live guide. Four open "6.0:" breaking PRs (#1529,
+  #1530, #1532, #1533) stayed out of the release by owner decision.
