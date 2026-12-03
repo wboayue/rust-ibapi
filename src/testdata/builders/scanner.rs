@@ -2,7 +2,6 @@
 
 use super::{RequestEncoder, ResponseProtoEncoder};
 use crate::common::test_utils::helpers::constants::TEST_REQ_ID_FIRST;
-use crate::contracts::TagValue;
 use crate::messages::OutgoingMessages;
 use crate::proto;
 use crate::scanner::{encode_subscription_params, ScannerSubscription};
@@ -23,15 +22,13 @@ single_req_id_request_builder!(
 pub struct ScannerSubscriptionRequestBuilder {
     pub request_id: i32,
     pub subscription: ScannerSubscription,
-    pub filter: Vec<TagValue>,
 }
 
 impl Default for ScannerSubscriptionRequestBuilder {
     fn default() -> Self {
         Self {
             request_id: TEST_REQ_ID_FIRST,
-            subscription: ScannerSubscription::default(),
-            filter: Vec::new(),
+            subscription: ScannerSubscription::new("STK", "TOP_PERC_GAIN"),
         }
     }
 }
@@ -45,10 +42,6 @@ impl ScannerSubscriptionRequestBuilder {
         self.subscription = v.clone();
         self
     }
-    pub fn filter(mut self, v: &[TagValue]) -> Self {
-        self.filter = v.to_vec();
-        self
-    }
 }
 
 impl RequestEncoder for ScannerSubscriptionRequestBuilder {
@@ -58,7 +51,7 @@ impl RequestEncoder for ScannerSubscriptionRequestBuilder {
     fn to_proto(&self) -> Self::Proto {
         proto::ScannerSubscriptionRequest {
             req_id: Some(self.request_id),
-            scanner_subscription: Some(encode_subscription_params(&self.subscription, &self.filter)),
+            scanner_subscription: Some(encode_subscription_params(&self.subscription)),
         }
     }
 }
@@ -104,13 +97,13 @@ pub struct ScannerDataRow {
     pub currency: String,
     pub local_symbol: String,
     pub trading_class: String,
-    pub market_name: String,
-    pub combo_key: String,
+    pub market_name: Option<String>,
+    pub combo_key: Option<String>,
 }
 
 impl ScannerDataRow {
     pub fn market_name(mut self, v: impl Into<String>) -> Self {
-        self.market_name = v.into();
+        self.market_name = Some(v.into());
         self
     }
 }
@@ -163,11 +156,11 @@ impl ResponseProtoEncoder for ScannerDataResponse {
                         trading_class: Some(row.trading_class.clone()),
                         ..Default::default()
                     }),
-                    market_name: Some(row.market_name.clone()),
+                    market_name: row.market_name.clone(),
                     distance: None,
                     benchmark: None,
                     projection: None,
-                    combo_key: Some(row.combo_key.clone()),
+                    combo_key: row.combo_key.clone(),
                 })
                 .collect(),
         }
@@ -208,7 +201,7 @@ pub fn scanner_data_row(rank: i32, contract_id: i32, symbol: impl Into<String>) 
         currency: "USD".to_string(),
         local_symbol: String::new(),
         trading_class: "NMS".to_string(),
-        market_name: "NMS".to_string(),
-        combo_key: String::new(),
+        market_name: Some("NMS".to_string()),
+        combo_key: None,
     }
 }

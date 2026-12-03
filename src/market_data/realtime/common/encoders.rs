@@ -32,13 +32,7 @@ pub(crate) fn encode_cancel_realtime_bars(request_id: i32) -> Result<Vec<u8>, Er
     crate::proto::encoders::encode_cancel_by_id!(request_id, CancelRealTimeBars, OutgoingMessages::CancelRealTimeBars)
 }
 
-pub(crate) fn encode_tick_by_tick(
-    request_id: i32,
-    contract: &Contract,
-    tick_type: &str,
-    number_of_ticks: i32,
-    ignore_size: bool,
-) -> Result<Vec<u8>, Error> {
+pub(crate) fn encode_tick_by_tick(request_id: i32, contract: &Contract, tick_type: &str, history: u16, ignore_size: bool) -> Result<Vec<u8>, Error> {
     use crate::messages::encode_protobuf_message;
     use crate::proto::encoders::{some_bool, some_str};
     use prost::Message;
@@ -46,7 +40,7 @@ pub(crate) fn encode_tick_by_tick(
         req_id: Some(request_id),
         contract: Some(crate::proto::encoders::encode_contract(contract)),
         tick_type: some_str(tick_type),
-        number_of_ticks: Some(number_of_ticks),
+        number_of_ticks: Some(i32::from(history)),
         ignore_size: some_bool(ignore_size),
     };
     Ok(encode_protobuf_message(
@@ -59,14 +53,14 @@ pub(crate) fn encode_cancel_tick_by_tick(request_id: i32) -> Result<Vec<u8>, Err
     crate::proto::encoders::encode_cancel_by_id!(request_id, CancelTickByTick, OutgoingMessages::CancelTickByTickData)
 }
 
-pub(crate) fn encode_request_market_depth(request_id: i32, contract: &Contract, number_of_rows: i32, is_smart_depth: bool) -> Result<Vec<u8>, Error> {
+pub(crate) fn encode_request_market_depth(request_id: i32, contract: &Contract, number_of_rows: u16, is_smart_depth: bool) -> Result<Vec<u8>, Error> {
     use crate::messages::encode_protobuf_message;
     use crate::proto::encoders::some_bool;
     use prost::Message;
     let request = crate::proto::MarketDepthRequest {
         req_id: Some(request_id),
         contract: Some(crate::proto::encoders::encode_contract(contract)),
-        num_rows: Some(number_of_rows),
+        num_rows: Some(i32::from(number_of_rows)),
         is_smart_depth: some_bool(is_smart_depth),
         market_depth_options: Default::default(),
     };
@@ -100,17 +94,19 @@ pub(crate) fn encode_request_market_depth_exchanges() -> Result<Vec<u8>, Error> 
     ))
 }
 
-pub(crate) fn encode_request_market_data(
+/// `generic_ticks` are joined with `,`: [`GenericTick`](crate::market_data::realtime::GenericTick)s from
+/// `market_data`, or the text tokens the news subscriptions send (`mdoff`, `292:<provider>`).
+pub(crate) fn encode_request_market_data<T: std::fmt::Display>(
     request_id: i32,
     contract: &Contract,
-    generic_ticks: &[&str],
+    generic_ticks: &[T],
     snapshot: bool,
     regulatory_snapshot: bool,
 ) -> Result<Vec<u8>, Error> {
     use crate::messages::encode_protobuf_message;
     use crate::proto::encoders::{some_bool, some_str};
     use prost::Message;
-    let joined = generic_ticks.join(",");
+    let joined = generic_ticks.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
     let request = crate::proto::MarketDataRequest {
         req_id: Some(request_id),
         contract: Some(crate::proto::encoders::encode_contract(contract)),

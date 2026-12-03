@@ -66,7 +66,7 @@ fn error_frame_routes_at_request_id_floor() {
     let client = connect(&client_id);
 
     let contract = Contract::stock("DOES_NOT_EXIST_XYZ").build();
-    let request = client.contract_details_stream(&contract);
+    let request = client.contract_details(&contract);
     assert!(request.request_id() >= REQUEST_ID_FLOOR, "request id {}", request.request_id());
     let subscription = request.subscribe().expect("subscribe failed");
 

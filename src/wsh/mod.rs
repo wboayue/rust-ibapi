@@ -53,13 +53,3 @@ pub struct AutoFill {
     /// Automatically fill in watchlist values.
     pub watchlist: bool,
 }
-
-impl AutoFill {
-    /// Returns true if any auto-fill option is enabled.
-    pub fn is_specified(&self) -> bool {
-        self.competitors || self.portfolio || self.watchlist
-    }
-}
-
-#[cfg(test)]
-mod common_tests;
