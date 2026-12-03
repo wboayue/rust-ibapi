@@ -257,7 +257,7 @@ impl ResponseProtoEncoder for NextValidIdResponse {
 
 #[derive(Clone, Debug)]
 pub struct ExecutionDataResponse {
-    pub request_id: i32,
+    pub request_id: Option<i32>,
     pub order_id: i32,
     pub contract_id: i32,
     pub symbol: String,
@@ -289,7 +289,7 @@ pub struct ExecutionDataResponse {
 impl Default for ExecutionDataResponse {
     fn default() -> Self {
         Self {
-            request_id: -1,
+            request_id: Some(-1),
             order_id: 13,
             contract_id: 76792991,
             symbol: "TSLA".to_string(),
@@ -322,7 +322,11 @@ impl Default for ExecutionDataResponse {
 
 impl ExecutionDataResponse {
     pub fn request_id(mut self, v: i32) -> Self {
-        self.request_id = v;
+        self.request_id = Some(v);
+        self
+    }
+    pub fn no_request_id(mut self) -> Self {
+        self.request_id = None;
         self
     }
     pub fn client_id(mut self, v: i32) -> Self {
@@ -388,7 +392,7 @@ impl ResponseProtoEncoder for ExecutionDataResponse {
 
     fn to_proto(&self) -> Self::Proto {
         proto::ExecutionDetails {
-            req_id: Some(self.request_id),
+            req_id: self.request_id,
             contract: Some(proto::Contract {
                 con_id: Some(self.contract_id),
                 symbol: Some(self.symbol.clone()),

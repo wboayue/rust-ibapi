@@ -753,6 +753,19 @@ One run with `executions()` 4 s after each fill; 20 runs with 40 `executions()` 
 - **Not probed:** a captured live report inside a reply, before its end marker; a later
   corrected report, which would reach only `executions` requests.
 
+*Live 2026-11-15 weekend and 2026-11-16 premarket and RTH, paper Gateway, server 226; raw captures of eight
+runs: BTC/PAXOS (orders 25, 26) and AAPL (orders 48, 49) filled with the placing client
+connected, and `executions()` replies.*
+
+- 123 `ExecutionData` frames. The 4 live fills (2 crypto, 2 stock) carried request id -1; the
+  119 reply rows carried the request's id, all at or above `1500000000`. No frame left the
+  field out or carried `0`.
+- So -1 on a live fill is not specific to forex. `ExecutionData::request_id` decodes -1, an
+  absent id and any id below the request range as `None`.
+- **Not probed:** the request id on option, combo, exercise and correction executions, on
+  fills reported to another client, and on executions replayed at connect
+  (`StartupMessage::ExecutionData`).
+
 ### `optExerciseOrLapseType` is `-1` on an ordinary fill
 
 *Live 2026-12-01 10:15 ET RTH, paper Gateway, server 226; #1175.*

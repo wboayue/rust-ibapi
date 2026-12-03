@@ -102,6 +102,7 @@ fn place_order() {
     }
 
     if let Some(Ok(PlaceOrder::ExecutionData(exec_data))) = notifications.next_data() {
+        assert_eq!(exec_data.request_id, None, "a live fill answers no request");
         assert_eq!(exec_data.execution.order_id, 13, "execution.order_id");
         assert_eq!(exec_data.execution.shares, 100.0, "execution.shares");
         assert_eq!(exec_data.execution.price, 196.52, "execution.price");
@@ -548,6 +549,24 @@ fn executions() {
 }
 
 #[test]
+fn executions_row_carries_the_request_id() {
+    let request_id = crate::common::test_utils::helpers::TEST_REQ_ID_FIRST;
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        proto_response(IncomingMessages::ExecutionData, execution_data().request_id(request_id).encode_proto()),
+        proto_response(IncomingMessages::ExecutionDataEnd, execution_data_end().encode_proto()),
+    ]));
+    let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
+
+    let subscription = client.executions(ExecutionFilter::default()).expect("executions");
+
+    match subscription.next_data() {
+        Some(Ok(crate::orders::Executions::ExecutionData(data))) => assert_eq!(data.request_id, Some(request_id)),
+        other => panic!("expected an execution, got {other:?}"),
+    }
+    assert!(subscription.next().is_none());
+}
+
+#[test]
 fn encode_limit_order() {
     let message_bus = Arc::new(MessageBusStub::default());
     let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
@@ -761,6 +780,7 @@ fn order_update_stream() {
     }
 
     if let Some(Ok(OrderUpdate::ExecutionData(exec_data))) = notifications.next_data() {
+        assert_eq!(exec_data.request_id, None, "a live fill answers no request");
         assert_eq!(exec_data.execution.order_id, 13, "execution.order_id");
         assert_eq!(exec_data.execution.shares, 100.0, "execution.shares");
         assert_eq!(exec_data.execution.price, 196.52, "execution.price");

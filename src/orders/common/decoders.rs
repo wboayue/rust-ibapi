@@ -1,3 +1,4 @@
+use crate::client::ids::RequestId;
 use crate::messages::ResponseMessage;
 use crate::orders::conditions::TriggerMethod;
 use crate::orders::order_type::is_unset_order_type;
@@ -93,7 +94,9 @@ pub(crate) fn decode_order_status_proto(p: crate::proto::OrderStatus) -> Result<
 
 pub(crate) fn decode_execution_data_proto(p: crate::proto::ExecutionDetails) -> Result<ExecutionData, Error> {
     Ok(ExecutionData {
-        request_id: p.req_id.unwrap_or_default(),
+        // Below the request range (TWS's -1 on a live fill) is not a reply to a request,
+        // the same test the router applies.
+        request_id: p.req_id.and_then(RequestId::from_raw).map(RequestId::raw),
         contract: crate::proto::decoders::decode_contract(required(p.contract.as_ref(), "contract", "ExecutionDetails")?)?,
         execution: decode_execution(required(p.execution.as_ref(), "execution", "ExecutionDetails")?)?,
     })

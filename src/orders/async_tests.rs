@@ -58,7 +58,7 @@ async fn place_order() {
         proto_response(
             IncomingMessages::ExecutionData,
             execution_data()
-                .request_id(1)
+                .request_id(-1)
                 .order_id(1)
                 .contract_id(637533641)
                 .symbol("ES")
@@ -110,11 +110,12 @@ async fn place_order() {
     );
 
     let execution_data = subscription.next().await;
-    assert!(
-        matches!(execution_data, Some(Ok(SubscriptionItem::Data(PlaceOrder::ExecutionData(_))))),
-        "Expected PlaceOrder::ExecutionData, got {:?}",
-        execution_data
-    );
+    match execution_data {
+        Some(Ok(SubscriptionItem::Data(PlaceOrder::ExecutionData(data)))) => {
+            assert_eq!(data.request_id, None, "a live fill answers no request");
+        }
+        other => panic!("Expected PlaceOrder::ExecutionData, got {other:?}"),
+    }
 
     let commission_and_fees_report = subscription.next().await;
     assert!(
@@ -402,6 +403,7 @@ async fn executions() {
     let exec_data = subscription.next().await;
     match exec_data {
         Some(Ok(SubscriptionItem::Data(Executions::ExecutionData(data)))) => {
+            assert_eq!(data.request_id, Some(TEST_REQ_ID_FIRST));
             assert_eq!(data.execution.option_exercise_type, crate::orders::OptionExerciseType::Assigned);
         }
         other => panic!("Expected Executions::ExecutionData, got {other:?}"),
@@ -580,7 +582,7 @@ async fn order_update_stream() {
         proto_response(
             IncomingMessages::ExecutionData,
             execution_data()
-                .request_id(1)
+                .request_id(-1)
                 .order_id(1)
                 .contract_id(637533641)
                 .symbol("ES")
@@ -614,7 +616,10 @@ async fn order_update_stream() {
     let Some(Ok(SubscriptionItem::Data(update))) = stream.next().await else {
         panic!("expected Data");
     };
-    assert!(matches!(update, OrderUpdate::ExecutionData(_)));
+    let OrderUpdate::ExecutionData(data) = update else {
+        panic!("expected ExecutionData, got {update:?}");
+    };
+    assert_eq!(data.request_id, None, "a live fill answers no request");
 
     let Some(Ok(SubscriptionItem::Data(update))) = stream.next().await else {
         panic!("expected Data");
