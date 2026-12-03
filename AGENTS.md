@@ -140,6 +140,9 @@ precedents.
   the integration crate builds are the one local-only gate; CI covers the rest. The full flow
   through merge (stacked and fork PRs, CI quirks, merge strategy) is the `/ship` skill
   ([`.claude/skills/ship`](.claude/skills/ship/SKILL.md))
+- **Taking an issue from number to open PR** → the `/implement-issue` skill
+  ([`.claude/skills/implement-issue`](.claude/skills/implement-issue/SKILL.md)): verify the
+  problem, plan alternatives, implement, gates, smoke test, independent review, PR
 - **Reviewing a PR, or about to report a bug, motivation or precedent from reading code** →
   [review claims](docs/rules/workflow/review-claims.md): trace it to a production constructor
   or check it live first. Fixtures reach states production can't
