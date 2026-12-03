@@ -2,6 +2,7 @@
 //! gateway. Live-handshake assertions live in `integration/{sync,async}/tests/connection.rs`.
 
 use crate::errors::Error;
+use crate::market_data::historical::HistoricalPacer;
 use crate::transport::common::MAX_RECONNECT_ATTEMPTS;
 use crate::transport::rate_limiter::RateLimiter;
 
@@ -65,6 +66,43 @@ fn validate_rejects_zero_rate_limit() {
     let mut state = connectable();
     state.rate_limiter = Some(RateLimiter::per_second(0));
     assert_invalid_argument(state.validate().err(), "rate_limiter");
+}
+
+#[test]
+fn validate_passes_historical_pacer_through() {
+    assert!(connectable().validate().expect("validate").historical_pacer.is_none());
+
+    // The config carries the caller's pacer, not a copy with its own budget.
+    let pacer = HistoricalPacer::new(1, std::time::Duration::from_secs(600));
+    let mut state = connectable();
+    state.historical_pacer = Some(pacer.clone());
+    let passed = state.validate().expect("validate").historical_pacer.expect("pacer dropped");
+    let now = std::time::Instant::now();
+    passed.reserve(now);
+    assert_eq!(pacer.reserved(now), 1);
+}
+
+#[test]
+fn validate_rejects_historical_pacer_out_of_range() {
+    let day = std::time::Duration::from_secs(24 * 60 * 60);
+    let cases = [
+        ("no requests", 0, std::time::Duration::from_secs(600)),
+        ("zero window", 60, std::time::Duration::ZERO),
+        ("window over a day", 60, day + std::time::Duration::from_secs(1)),
+    ];
+    for (name, requests, window) in cases {
+        let mut state = connectable();
+        state.historical_pacer = Some(HistoricalPacer::new(requests, window));
+        let err = state.validate().err();
+        assert!(
+            matches!(&err, Some(Error::InvalidArgument(m)) if m.contains("historical_pacer")),
+            "{name}: {err:?}"
+        );
+    }
+
+    let mut state = connectable();
+    state.historical_pacer = Some(HistoricalPacer::new(60, day));
+    assert!(state.validate().is_ok(), "a day is accepted");
 }
 
 #[test]
@@ -152,6 +190,15 @@ mod sync_tests {
         let builder = ClientBuilder::default().rate_limiter(crate::RateLimiter::per_second(7));
         assert_eq!(builder.state.rate_limiter.map(|l| l.messages_per_second()), Some(7));
     }
+
+    #[test]
+    fn historical_pacer_configurator_sets_state() {
+        assert!(ClientBuilder::default().state.historical_pacer.is_none());
+        let pacer = crate::market_data::historical::HistoricalPacer::new(7, std::time::Duration::from_secs(60));
+        let builder = ClientBuilder::default().historical_pacer(pacer);
+        assert_eq!(builder.state.historical_pacer.map(|p| p.requests()), Some(7));
+    }
+
     #[test]
     fn one_shot_timeout_configurators_set_state() {
         let five = std::time::Duration::from_secs(5);
@@ -258,6 +305,15 @@ mod async_tests {
         let builder = ClientBuilder::default().rate_limiter(crate::RateLimiter::per_second(7));
         assert_eq!(builder.state.rate_limiter.map(|l| l.messages_per_second()), Some(7));
     }
+
+    #[test]
+    fn historical_pacer_configurator_sets_state() {
+        assert!(ClientBuilder::default().state.historical_pacer.is_none());
+        let pacer = crate::market_data::historical::HistoricalPacer::new(7, std::time::Duration::from_secs(60));
+        let builder = ClientBuilder::default().historical_pacer(pacer);
+        assert_eq!(builder.state.historical_pacer.map(|p| p.requests()), Some(7));
+    }
+
     #[test]
     fn one_shot_timeout_configurators_set_state() {
         let five = std::time::Duration::from_secs(5);

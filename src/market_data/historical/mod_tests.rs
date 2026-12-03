@@ -61,6 +61,14 @@ const BAR_SIZES: [(BarSize, &str, &str); 22] = [
     (BarSize::Month, "1 month", "Month"),
 ];
 
+/// IB paces bars of 30 seconds or smaller: exactly the sizes whose wire text is in seconds.
+#[test]
+fn bar_size_is_paced_for_second_sizes_only() {
+    for (bar_size, wire, _) in BAR_SIZES {
+        assert_eq!(bar_size.is_paced(), wire.ends_with("secs"), "{wire}");
+    }
+}
+
 /// Exhaustive, so a new variant fails to compile here until it gets a `BAR_SIZES` row.
 fn bar_size_index(bar_size: BarSize) -> usize {
     match bar_size {

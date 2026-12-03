@@ -2206,10 +2206,10 @@ fn find_order_rechecks_completed_orders_until_the_bound() {
     assert!((3..=4).contains(&completed_reads), "{completed_reads} completed-orders reads");
 }
 
-// TWS sends no end marker for a what-if order: a warning-only frame, or a frame with a suggested
-// size, with nothing after it must time out instead of waiting for good.
+// TWS sends no end marker for a what-if order. At the deadline a warning-only frame is the
+// answer; a frame with a suggested size and no 201 after it times out.
 #[test]
-fn analyze_order_times_out_when_the_state_never_comes() {
+fn analyze_order_at_the_deadline_returns_the_warning_or_times_out() {
     let warning_only = proto_response(
         IncomingMessages::OpenOrder,
         open_order()
@@ -2231,14 +2231,22 @@ fn analyze_order_times_out_when_the_state_never_comes() {
     let contract = Contract::stock("AAPL").build();
     let order = order_builder::limit_order(Action::Buy, 10.0, 100.0);
 
-    for (name, frame) in [("warning only", warning_only), ("over margin without 201", over_margin)] {
+    // `Some(warning)`: answered with the warning-only frame; `None`: `Error::Timeout`.
+    let cases = [
+        ("warning only", warning_only, Some("If your order is not immediately executable")),
+        ("over margin without 201", over_margin, None),
+    ];
+    for (name, frame, expected) in cases {
         let bus = Arc::new(MessageBusStub::with_ordered_responses(vec![frame]).keeping_channels_open());
         let client =
             crate::client::blocking::Client::stubbed(bus, server_versions::SIZE_RULES).with_one_shot_timeout(std::time::Duration::from_millis(50));
 
         let result = client.analyze_order(9090, &contract, &order);
 
-        assert!(matches!(result, Err(Error::Timeout)), "{name}: {result:?}");
+        match expected {
+            Some(warning) => assert_eq!(result.unwrap().warning_text, warning, "{name}"),
+            None => assert!(matches!(result, Err(Error::Timeout)), "{name}: {result:?}"),
+        }
     }
 }
 

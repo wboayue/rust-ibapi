@@ -616,9 +616,11 @@ impl Client {
     /// the ids passed to [`place_order`](Client::place_order).
     ///
     /// Returns the order state that carries the margins and commission. TWS answers some orders
-    /// (live: US stock limit orders) with a warning-only frame first; the returned state keeps
-    /// that frame's [`warning_text`](crate::orders::OrderState::warning_text) (live: 2026-11-24,
-    /// server 223; `docs/wire-facts/orders.md#what-if-answer-frames`).
+    /// (live: US stock limit orders outside regular trading hours, TWS server 223) with a
+    /// warning-only frame first; the returned state keeps that frame's
+    /// [`warning_text`](crate::orders::OrderState::warning_text). If nothing follows that frame
+    /// within the one-shot timeout, it is the answer
+    /// (`docs/wire-facts/orders.md#what-if-answer-frames`).
     ///
     /// The answer's frames also reach [`order_update_stream`](Client::order_update_stream), as
     /// every order frame does, with `order.what_if` set; a stream consumer that analyzes through
@@ -629,12 +631,12 @@ impl Client {
     /// - [`Error::Validation`], with nothing sent, for an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
     /// - The error TWS returns if it rejects the what-if order, including the 201 for an order the account's margin cannot carry.
     /// - [`Error::UnexpectedEndOfStream`] if the reply ends without the order's state.
-    /// - [`Error::Timeout`] if the order's state has not come within the client's
+    /// - [`Error::Timeout`] if neither the order's state nor a warning-only frame has come
+    ///   within the client's
     ///   [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout),
     ///   which defaults to 30 seconds. A configured duration outside the clock's range
     ///   waits without a deadline. TWS sends no end marker for a what-if order, so a
-    ///   warning-only frame or a missing rejection can leave the client waiting for the
-    ///   rest of the reply.
+    ///   missing rejection after an over-margin frame ends here.
     ///
     /// # Examples
     ///
@@ -680,7 +682,7 @@ impl Client {
                         }
                     }
                 }
-                None if deadline.is_some_and(|deadline| Instant::now() >= deadline) => return Err(Error::Timeout),
+                None if deadline.is_some_and(|deadline| Instant::now() >= deadline) => return reply.at_deadline(),
                 None => return Err(Error::UnexpectedEndOfStream),
             }
         }

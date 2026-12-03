@@ -491,9 +491,11 @@ impl Client {
     /// the ids passed to [`place_order`](Client::place_order).
     ///
     /// Returns the order state that carries the margins and commission. TWS answers some orders
-    /// (live: US stock limit orders) with a warning-only frame first; the returned state keeps
-    /// that frame's [`warning_text`](crate::orders::OrderState::warning_text) (live: 2026-11-24,
-    /// server 223; `docs/wire-facts/orders.md#what-if-answer-frames`).
+    /// (live: US stock limit orders outside regular trading hours, TWS server 223) with a
+    /// warning-only frame first; the returned state keeps that frame's
+    /// [`warning_text`](crate::orders::OrderState::warning_text). If nothing follows that frame
+    /// within the one-shot timeout, it is the answer
+    /// (`docs/wire-facts/orders.md#what-if-answer-frames`).
     ///
     /// The answer's frames also reach [`order_update_stream`](Client::order_update_stream), as
     /// every order frame does, with `order.what_if` set; a stream consumer that analyzes through
@@ -504,11 +506,11 @@ impl Client {
     /// - [`Error::Validation`], with nothing sent, for an [`ext_operator`](crate::orders::Order::ext_operator) TWS would reject.
     /// - The error TWS returns if it rejects the what-if order, including the 201 for an order the account's margin cannot carry.
     /// - [`Error::UnexpectedEndOfStream`] if the reply ends without the order's state.
-    /// - [`Error::Timeout`] if the order's state has not come within the client's
-    ///   [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout), which defaults to
-    ///   30 seconds. A configured duration outside the clock's range waits without a
-    ///   deadline. TWS sends no end marker for a what-if order, so a warning-only frame
-    ///   or a missing rejection can leave the client waiting for the rest of the reply.
+    /// - [`Error::Timeout`] if neither the order's state nor a warning-only frame has come
+    ///   within the client's [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout),
+    ///   which defaults to 30 seconds. A configured duration outside the clock's range
+    ///   waits without a deadline. TWS sends no end marker for a what-if order, so an
+    ///   over-margin frame whose rejection never comes ends here.
     ///
     /// # Examples
     ///
@@ -544,8 +546,8 @@ impl Client {
         // margins of an order the account cannot carry.
         let start = tokio::time::Instant::now();
         let deadline = reply_deadline(start.into_std(), self.one_shot_wait());
+        let mut reply = WhatIfReply::default();
         let read = async {
-            let mut reply = WhatIfReply::default();
             let mut data = subscription.filter_data();
             while let Some(response) = data.next().await {
                 if let PlaceOrder::OpenOrder(order_data) = response? {
@@ -557,7 +559,10 @@ impl Client {
             Err(Error::UnexpectedEndOfStream)
         };
         match deadline {
-            Some(deadline) => tokio::time::timeout_at(deadline.into(), read).await.unwrap_or(Err(Error::Timeout)),
+            Some(deadline) => match tokio::time::timeout_at(deadline.into(), read).await {
+                Ok(result) => result,
+                Err(_) => reply.at_deadline(),
+            },
             None => read.await,
         }
     }

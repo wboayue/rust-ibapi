@@ -83,6 +83,25 @@ fn frame_without_margins_or_warning_is_the_answer() {
 }
 
 #[test]
+fn deadline_answers_with_the_warning_only_frame() {
+    let mut reply = WhatIfReply::default();
+
+    assert_eq!(reply.observe(warning_only()), None);
+    assert_eq!(reply.at_deadline().unwrap(), warning_only());
+}
+
+#[test]
+fn deadline_with_no_answer_is_a_timeout() {
+    for (name, frames) in [("nothing", vec![]), ("over margin without 201", vec![over_margin()])] {
+        let mut reply = WhatIfReply::default();
+        for frame in frames {
+            assert_eq!(reply.observe(frame), None, "{name}");
+        }
+        assert!(matches!(reply.at_deadline(), Err(Error::Timeout)), "{name}");
+    }
+}
+
+#[test]
 fn over_margin_frame_waits_for_the_rejection() {
     let mut reply = WhatIfReply::default();
 

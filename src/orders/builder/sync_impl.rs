@@ -40,9 +40,11 @@ impl OrderBuilder<ClientBound<'_, Client>, Action, OrderType> {
     /// Analyze the order for margin and commission (what-if): TWS evaluates it without placing it.
     ///
     /// Returns the order state that carries the margins and commission. TWS answers some orders
-    /// (live: US stock limit orders) with a warning-only frame first; the returned state keeps
-    /// that frame's [`warning_text`](crate::orders::OrderState::warning_text) (live: 2026-11-24,
-    /// server 223; `docs/wire-facts/orders.md#what-if-answer-frames`). For an order built
+    /// (live: US stock limit orders outside regular trading hours, TWS server 223) with a
+    /// warning-only frame first; the returned state keeps that frame's
+    /// [`warning_text`](crate::orders::OrderState::warning_text). If nothing follows that frame
+    /// within the one-shot timeout, it is the answer
+    /// (`docs/wire-facts/orders.md#what-if-answer-frames`). For an order built
     /// elsewhere, use [`Client::analyze_order`].
     ///
     /// # Errors
@@ -53,8 +55,8 @@ impl OrderBuilder<ClientBound<'_, Client>, Action, OrderType> {
     /// (reserved for request ids); the error TWS returns if it rejects the what-if order,
     /// including the 201 for an order the account's margin cannot carry;
     /// [`Error::UnexpectedEndOfStream`] if the reply ends without the order's state;
-    /// [`Error::Timeout`] if the state has not come within the client's one-shot timeout (30 s
-    /// unless set), as for [`Client::analyze_order`].
+    /// [`Error::Timeout`] if neither the state nor a warning-only frame has come within the
+    /// client's one-shot timeout (30 s unless set), as for [`Client::analyze_order`].
     ///
     /// # Examples
     ///

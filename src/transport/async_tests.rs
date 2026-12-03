@@ -3844,8 +3844,10 @@ fn tws_frame(message: IncomingMessages, proto: &impl prost::Message) -> Vec<u8> 
     encode_raw_length(&helpers::binary_proto(message as i32, proto))
 }
 
+/// The order-id route selects the what-if's frames by the top-level id; the decoder fills a
+/// missing nested id from it, so `analyze_order` does no id matching of its own.
 #[tokio::test]
-async fn analyze_order_accepts_top_level_open_order_id() {
+async fn analyze_order_reads_only_its_order_route() {
     use crate::contracts::Contract;
     use crate::orders::{order_builder, Action, OrderStatusKind};
     use crate::testdata::builders::orders::open_order;
@@ -4802,6 +4804,23 @@ async fn shared_request_from_an_ended_session_is_refused_unsent() {
     assert!(sent.is_err_and(|e| e.is_unsent()), "a refusal before the write must read as unsent");
     assert_eq!(count_frames(&stream.captured(), MARKER), 0);
     assert_eq!(bus.shared_channels.unanswered(crate::messages::IncomingMessages::PositionEnd), 0);
+}
+
+/// A session-bound write whose session has ended is refused with `Error::Reconnecting`, unsent.
+/// Request and order routes use it, so a reset between registering and writing cannot send one
+/// into the next session.
+#[tokio::test]
+async fn write_from_an_ended_session_is_refused_unsent() {
+    const MARKER: &[u8] = b"write-across-reset";
+    let (stream, bus) = make_bus();
+    let session = bus.session_generation();
+    bus.reset_channels().await;
+
+    let refused = bus.write_in_session(session, MARKER).await;
+
+    assert!(matches!(refused, Err(Error::Reconnecting)), "got {refused:?}");
+    assert!(refused.is_err_and(|e| e.is_unsent()), "a refusal before the write must read as unsent");
+    assert_eq!(count_frames(&stream.captured(), MARKER), 0);
 }
 
 // ---- cancel_order ends at the cancel's outcome ----

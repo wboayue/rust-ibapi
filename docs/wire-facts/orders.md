@@ -81,6 +81,38 @@ Placement, echoes, status, executions and completed orders. Format: [README](REA
   Trailing Amount".
 - C# `Order.cs` documents percent as 1; wrong. The OrderSamples comments (100) are right.
 
+### Trailing order echo
+
+*Live 2026-11-23 23:13-23:14Z, paper TWS, server 223; EUR.USD SELL 20000 GTC, placed with
+`trailing_stop` and `trailing_stop_limit`. Rows marked † live 2026-12-03 17:35Z, paper Gateway,
+server 226, EUR.USD SELL 20000 DAY; the absolute-limit row was a `trailing_stop_limit` order with
+`limit_price_offset` cleared and `limit_price` set by hand, since the builder sets only an offset.*
+
+| Placed | `order_type` | `aux_price` | `trailing_percent` | `trail_stop_price` | `limit_price_offset` | `limit_price` |
+| ------ | ------------ | ----------- | ------------------ | ------------------ | -------------------- | ------------- |
+| `TrailBy::Amount(0.3)`, stop 0.7 | `TRAIL` | 0.3 | absent | 0.7, then 0.79043 | absent | 0 |
+| `TrailBy::Percent(20.0)`, stop 0.7 | `TRAIL` | absent | 20 | 0.7 | absent | 1.09047 |
+| `TrailBy::Amount(0.3)`, stop 0.7, offset 0.007 | `TRAIL LIMIT` | 0.3 | absent | 0.7 | 0.007 | 0 |
+| † `TrailBy::Percent(20.0)`, stop 0.7, offset 0.007 | `TRAIL LIMIT` | absent | 20 | 0.7, then 0.86512 | 0.007 | 0, then 0.85812 |
+| † `TrailBy::Amount(0.3)`, stop 0.7, `limit_price` 0.69, no offset | `TRAIL LIMIT` | 0.3 | absent | 0.7, then 0.78141 | absent, then 0.01 | 0.69, then 0.77141 |
+
+- The echo carries the fields the builder sets, so `TrailBy` reads back from `aux_price` or
+  `trailing_percent`. TWS trails the stop, by amount and by percent: within a second of
+  placement the amount order's stop moved from 0.7 to 0.79043 (market 1.0905 less 0.3), and each
+  later echo carried the new stop.
+- Once a `TRAIL LIMIT` trails, its echo carries the offset and the current limit (stop less
+  offset) in `limit_price`. One placed with an absolute limit is echoed with that limit first,
+  then converted to an offset (0.7 - 0.69 = 0.01).
+- A `TRAIL LIMIT` with both `limit_price` and `limit_price_offset` draws 321 "You must specify
+  one value: limit price or limit price offset value" and is not placed.
+- The percent `TRAIL` echoed `limit_price` 1.09047, about the market price, where the amount
+  orders echoed 0.
+- Plain AAPL LMT orders echoed `trail_stop_price` 2.0 on the first echoes and none after a
+  modify; the field is not a sign of a trailing order.
+- A modify of the stop price alone draws 10067 "Stop price must be changed together with the
+  trailing amount for a trailing order", and the order keeps working unchanged.
+- **Not probed:** stocks or futures, `TRAIL LIT` / `TRAIL MIT`, and the echo after a trigger.
+
 ### What-if and additional order params
 
 *Live 2026-10-27 RTH, paper Gateway, server 226, SPY BUY LMT SMART DAY; #1065.*
@@ -116,7 +148,7 @@ frames; #1289.*
 - An order the account's margin cannot carry: the frame with margins has `suggested_size` set
   (`"4000"`, `"14"`, `"16"`) and no commission or commission currency; an error 201 "YOUR ORDER
   IS NOT ACCEPTED. IN ORDER TO OBTAIN THE DESIRED POSITION ... MUST EXCEED ..." follows within
-  1 ms. No accepted what-if carried `suggested_size`.
+  1 ms on TWS 223 (about 75 ms on Gateway 226, below). No accepted what-if carried `suggested_size`.
 - No `orderStatus`, `openOrderEnd` or other end marker follows any what-if answer; the reply
   stays silent for the 6 to 10 s read.
 - Rejected before any frame: unknown symbol, 200; EUR.USD LMT -1, 110; EUR.USD 500,000,000,
@@ -124,8 +156,14 @@ frames; #1289.*
 - The answer's frames reach `order_update_stream` as well as the place-order reply, each with
   `order.what_if = true` (live 2026-11-24 10:59 UTC, `Client::analyze_order`: AAPL BUY 10 LMT
   100 two frames 33 ms apart, EUR.USD BUY 20,000 LMT 1.0 one frame with commission `2`).
-- **Not probed:** RTH (the US stock frames may differ at the open); options, combos and other
-  warnings; Gateway (the 2026-10-27 SPY probe above ran on Gateway 226 and did not count frames).
+- *Live 2026-12-03 12:57-13:00 ET (RTH), paper Gateway, server 226; raw capture:* one frame,
+  with margins and commission and no warning, for AAPL BUY 10 LMT 100, SELL 5 LMT 900, BUY 5
+  MKT, a marketable LMT 900, LMT with `outside_rth`, LMT GTC, LMT with `what_if_type` 0 and 1,
+  SPY BUY 10 LMT 100 and EUR.USD BUY 20,000 LMT 1.0. AAPL BUY 10,000,000 LMT 1 and MKT: one
+  frame with margins, `suggested_size` `"1100"` and no commission, then 201 about 75 ms later.
+  No order drew the warning-only frame. Every frame's nested `order.order_id` equaled the
+  top-level id.
+- **Not probed:** off-hours on Gateway; options, combos and other warnings.
 
 ### What-if order ids
 
@@ -139,7 +177,10 @@ frames; #1289.*
 - Settles that a what-if uses its order id like a placed order: the id and every id below it are
   spent for that client, although no order is left working. A caller that keeps its own id
   sequence must take what-if ids from it, or its next order collides.
-- **Not probed:** whether the spent id survives a TWS restart; Gateway.
+- *Live 2026-12-03 RTH, paper Gateway, server 226:* a what-if under 1000 answered; a what-if
+  under 1000 again and one under 999 each drew 103 "Duplicate order id"; one under 1001
+  answered, and `next_order_id()` then gave 1002.
+- **Not probed:** whether the spent id survives a TWS restart.
 
 ### IBKRATS PEG BEST / PEG MID
 
