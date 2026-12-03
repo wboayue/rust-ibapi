@@ -313,7 +313,7 @@ async fn place_pegged_to_benchmark() {
 
     let contract = Contract::stock("AAPL").build();
 
-    let details = client.contract_details(&contract).await.expect("contract_details failed");
+    let details = client.contract_details(&contract).fetch().await.expect("contract_details failed");
     let reference_id = details[0].contract.contract_id;
 
     let order = Order::builder()
@@ -371,7 +371,7 @@ fn market_order(action: Action, quantity: f64) -> Order {
 /// still more than a week out, so a test never trades into expiry.
 async fn front_month_es(client: &Client) -> Contract {
     let query = Contract::futures("ES").on_exchange("CME").any_month().build();
-    let details = client.contract_details(&query).await.expect("contract_details failed");
+    let details = client.contract_details(&query).fetch().await.expect("contract_details failed");
     let cutoff = time::OffsetDateTime::now_utc().date() + time::Duration::days(7);
     details
         .into_iter()

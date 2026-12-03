@@ -31,7 +31,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
 
-    let request = client.contract_details_stream(&contract);
+    let request = client.contract_details(&contract);
     println!("request id: {}", request.request_id());
 
     let mut subscription = request.subscribe().await?;

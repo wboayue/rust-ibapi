@@ -278,7 +278,7 @@ fn main() {
     println!();
     println!("To actually place these orders:");
     println!("1. Connect to TWS/Gateway: Client::connect(...)");
-    println!("2. Get valid contract IDs: client.contract_details(...)");
+    println!("2. Get valid contract IDs: client.contract_details(...).fetch()");
     println!("3. Submit via the fluent path:");
     println!("     client.order(&contract).buy(100).market()");
     println!("           .condition(price(265598, \"SMART\").greater_than(150.0))");

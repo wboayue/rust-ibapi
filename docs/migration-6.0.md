@@ -101,6 +101,7 @@ rows and notes.
 | [`ContractDetails` and `OptionComputation` field renames](#contractdetails-and-optioncomputation-field-renames) | compile + serde | serde keys renamed |
 | [`ContractDetails::contract_month` and `real_expiration_date` are `Option<Expiry>`](#contractdetailscontract_month-and-real_expiration_date-are-optionexpiry) | compile + serde | serde: unset is `null` |
 | [`Contract::strike` is `Option<f64>`](#contractstrike-is-optionf64) | compile + serde | serde: an unset strike is `null`, was `0.0` |
+| [`contract_details` returns a builder; `contract_details_stream` is removed](#contract_details-returns-a-builder-contract_details_stream-is-removed) | compile |  |
 
 **[Orders and executions](#orders-and-executions)**
 
@@ -216,7 +217,7 @@ That check was never needed:
 - **The three remaining gates (`CANCEL_CONTRACT_DATA`, `CONFIG`, `UPDATE_CONFIG`) are checked
   by the requests themselves.** A server too old for one returns
   `Error::ServerVersion { required, actual, feature }` from that call. `CANCEL_CONTRACT_DATA`
-  has no call left ([`cancel_contract_details` removal](#cancel_contract_details-and-contractsleg-are-removed)): below it, dropping a `contract_details_stream` or `historical_ticks`
+  has no call left ([`cancel_contract_details` removal](#cancel_contract_details-and-contractsleg-are-removed)): below it, dropping a `contract_details` or `historical_ticks`
   subscription sends no cancel.
 - **`is_supported` and `include_if_supported` are removed.** Nothing in the crate called them.
 
@@ -1474,7 +1475,7 @@ to migrate.
 ### `cancel_contract_details` and `contracts::Leg` are removed
 
 `Client::cancel_contract_details(request_id)` (sync and async) was the only cancel on `Client`
-that took a request id. Dropping a `contract_details_stream` subscription before its end sends
+that took a request id. Dropping a `contract_details(..).subscribe()` subscription before its end sends
 the same cancel (server 215 and later; below that, TWS has no cancel for it and nothing is
 sent), and `cancel_and_drain` sends it and waits for TWS to finish.
 `ContractDetailsBuilder::request_id()` stays, like `OptionChainBuilder::request_id()`, for
@@ -1489,7 +1490,7 @@ let subscription = request.subscribe()?;
 client.cancel_contract_details(request_id)?;
 
 // 6.0
-let subscription = client.contract_details_stream(&contract).subscribe()?;
+let subscription = client.contract_details(&contract).subscribe()?;
 // ...
 drop(subscription); // or subscription.cancel_and_drain(..) to wait for TWS
 ```
@@ -1579,11 +1580,13 @@ if let Some(strike) = details.contract.strike {
 `Contract::option(..)`, `Contract::call(..).strike(..)`, `Contract::put(..).strike(..)` and
 `ContractBuilder::strike(..)` still take an `f64`, and a `0.0` there still means unset:
 `Contract::option` and `ContractBuilder::build()` store it as `None`, and the request sends no
-strike. The query for every strike of an expiry is unchanged:
+strike. The query for every strike of an expiry is unchanged, apart from the `.fetch()` that
+[`contract_details` returns a builder](#contract_details-returns-a-builder-contract_details_stream-is-removed)
+adds:
 
 ```rust,ignore
-// 5.x and 6.0
-let calls = client.contract_details(&Contract::option("SPY", expiration, 0.0, OptionRight::Call))?;
+// 6.0
+let calls = client.contract_details(&Contract::option("SPY", expiration, 0.0, OptionRight::Call)).fetch()?;
 ```
 
 A struct literal or assignment with `strike: Some(0.0)` is sent the same way, as no strike: an
@@ -1594,6 +1597,32 @@ The compiler finds every read or write of the field as an `f64`; the wire is unc
 serialized `Contract` writes `null` for an unset strike where it wrote `0.0`. Deserializing
 reads `0.0`, `null` and a missing key as `None`, so 5.x JSON loads. The `utoipa` schema is a
 nullable number.
+
+### `contract_details` returns a builder; `contract_details_stream` is removed
+
+Contract details had two entry points: `contract_details(&contract)` collected every row into a
+`Vec`, and `contract_details_stream(&contract)` returned a `ContractDetailsBuilder` to stream
+them. `contract_details` now returns the `ContractDetailsBuilder`, with `fetch()` for the
+collected rows and `subscribe()` for the stream, the shape `option_chain`, `historical_data`
+and `wsh_event_data_by_contract` already have. `contract_details_stream` is removed.
+
+`fetch()` behaves as `contract_details` did: it sends once, waits for TWS's end marker with no
+time bound, and returns the same rows and errors. `subscribe()`, `request_id()` and
+`buffer_limit(..)` are unchanged.
+
+```rust,ignore
+// 5.x
+let details = client.contract_details(&contract)?;
+let subscription = client.contract_details_stream(&contract).subscribe()?;
+
+// 6.0
+let details = client.contract_details(&contract).fetch()?;
+let subscription = client.contract_details(&contract).subscribe()?;
+```
+
+On the async client, add `.fetch().await` where `.await` was. The compiler finds every site: a
+`Vec` method or `?` on the builder does not compile, and an unused builder warns through
+`#[must_use]`.
 
 ## Orders and executions
 
