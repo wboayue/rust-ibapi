@@ -182,6 +182,11 @@ pub(crate) mod common;
 
 pub use common::timezone::register_timezone_alias;
 
+/// The time zone `Client::time_zone()` returns, and the `time_tz` trait that reads its name
+/// and converts times with it, re-exported so a caller needs no `time_tz` dependency of its
+/// own. A `time_tz` major version bump is a breaking change here.
+pub use time_tz::{TimeZone, Tz};
+
 /// Display groups subscription support
 pub mod display_groups;
 
