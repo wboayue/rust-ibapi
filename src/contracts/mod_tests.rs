@@ -593,6 +593,58 @@ fn combo_leg_json_short_sale_slot_carries_location() {
     assert_eq!(serde_json::from_value::<ComboLeg>(json).unwrap(), leg);
 }
 
+#[test]
+fn last_trade_date_time_joins_expiry_date_and_time() {
+    use time::macros::datetime;
+
+    // Values from contract details, paper TWS, server 223, 2026-11-23.
+    let details = |expiry: Option<&str>, time: &str| ContractDetails {
+        contract: Contract {
+            last_trade_date_or_contract_month: expiry.map(|raw| Expiry::from_wire(raw).unwrap()),
+            ..Default::default()
+        },
+        last_trade_time: time.into(),
+        ..Default::default()
+    };
+    let cases = [
+        ("AAPL weekly", details(Some("20261127"), "13:15:00"), Some(datetime!(2026-11-27 13:15))),
+        ("N225 future", details(Some("20261210"), "15:45:00"), Some(datetime!(2026-12-10 15:45))),
+        ("AAPL monthly sends the date alone", details(Some("20261218"), ""), None),
+        (
+            "contract month (hand-built; the decoder sends a date with a time)",
+            details(Some("202612"), "08:30:00"),
+            None,
+        ),
+        (
+            "zoned bond text stays unknown",
+            details(Some("20430504 16:00 Europe/London"), "16:00"),
+            None,
+        ),
+        ("no expiry", details(None, "08:30:00"), None),
+    ];
+    for (label, details, expected) in cases {
+        assert_eq!(details.last_trade_date_time().unwrap(), expected, "{label}");
+    }
+}
+
+#[test]
+fn last_trade_date_time_rejects_a_malformed_time() {
+    for time in ["8:30", "08:30", "25:00:00"] {
+        let details = ContractDetails {
+            contract: Contract {
+                last_trade_date_or_contract_month: Some(Expiry::from_wire("20261218").unwrap()),
+                ..Default::default()
+            },
+            last_trade_time: time.into(),
+            ..Default::default()
+        };
+        assert!(
+            matches!(details.last_trade_date_time(), Err(Error::Parse { ref value, .. }) if value == time),
+            "{time}"
+        );
+    }
+}
+
 fn leg_contract(contract_id: i32, symbol: &str, exchange: &str, currency: &str) -> Contract {
     Contract {
         contract_id,
