@@ -109,6 +109,28 @@ mod sync_tests {
     }
 
     #[test]
+    fn connect_with_address_and_connector_returns_invalid_argument() {
+        let result = ClientBuilder::default()
+            .address("127.0.0.1:4002")
+            .connector(|| std::net::TcpStream::connect("127.0.0.1:4002"))
+            .client_id(100)
+            .connect();
+        assert_invalid_argument(result.err(), "not both");
+    }
+
+    #[test]
+    fn connector_stands_in_for_address() {
+        let builder = ClientBuilder::default()
+            .connector(|| std::net::TcpStream::connect("127.0.0.1:4002"))
+            .client_id(100);
+        let config = builder.state.validate().expect("validate");
+        assert!(matches!(
+            config.connection.endpoint,
+            crate::connection::common::Endpoint::BlockingStream(_)
+        ));
+    }
+
+    #[test]
     fn reconnect_limit_configurators_set_state() {
         assert_eq!(
             ClientBuilder::default().state.max_reconnect_attempts,
