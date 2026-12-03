@@ -12,7 +12,8 @@ related: [pre-pr-checks, coverage-floor]
 precedents: []
 ---
 
-`rust-toolchain.toml` pins each branch to one Rust version — **1.95.0 on `main`** — and `.github/workflows/ci.yml` pins `dtolnay/rust-toolchain@<same version>`.
+`rust-toolchain.toml` pins each branch to one Rust version — **1.95.0 on `main` and
+`release/5.x`** — and `.github/workflows/ci.yml` pins `dtolnay/rust-toolchain@<same version>`.
 Local and CI must run the same compiler, or clippy disagrees about what is a warning.
 
 To upgrade: in one PR, bump `rust-toolchain.toml` and the `dtolnay/rust-toolchain@` pins of
