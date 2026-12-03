@@ -556,13 +556,6 @@ fn option_convenience_date_methods() {
     // Monthly expiration should be set
     assert!(matches!(monthly_option.last_trade_date_or_contract_month, Some(Expiry::Date(_))));
 
-    // Test front_month for futures
-    let front_month_future = Contract::futures("ES").front_month().build();
-
-    // Front month should be set (actual value depends on current date)
-    // Should be in YYYYMM format for futures
-    assert!(matches!(front_month_future.last_trade_date_or_contract_month, Some(Expiry::Month(_))));
-
     // Test next_quarter for futures
     let next_quarter_future = Contract::futures("ES").next_quarter().build();
 
