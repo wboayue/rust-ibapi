@@ -50,10 +50,10 @@ impl Client {
     /// `filter_data()` drops them (logging at `warn!` level), so match on
     /// notices explicitly when monitoring fire-and-forget orders for rejection.
     ///
-    /// To pair each [`CommissionAndFeesReport`] with the
-    /// [`ExecutionData`] it belongs to, feed both to a
-    /// [`FillMatcher`]: they share `execution_id`, and the
-    /// matcher joins them in either arrival order.
+    /// To pair a [`CommissionAndFeesReport`] with the
+    /// [`ExecutionData`] it belongs to, join on
+    /// `execution_id` — the commission follows its execution and shares that key. See
+    /// the [`CommissionAndFeesReport`] docs for the idiom.
     ///
     /// The stream carries this client's live executions and the first commission
     /// report for each. [`executions`](Self::executions) replies, and the
@@ -979,7 +979,7 @@ impl Client {
     /// Both [`ExecutionData`] and
     /// [`CommissionAndFeesReport`] are delivered on this
     /// stream. To join each commission to its execution, read the reply with
-    /// `collect_to_end_within` and pass it to [`FillMatcher::pair_executions`].
+    /// `collect_to_end_within` and pass it to [`pair_executions`](crate::orders::pair_executions).
     ///
     /// The reply reaches only this subscription, never `place_order` or
     /// `order_update_stream`, even for an order whose `place_order` subscription

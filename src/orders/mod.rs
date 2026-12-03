@@ -54,7 +54,7 @@ pub use builder::order_builder::{AttachedOrdersBuilder, BracketOrderBuilder, Cli
 pub use builder::types::{AttachedOrderIds, BracketOrderIds};
 pub use delta_neutral::{DeltaNeutralHedge, HedgeShortSale};
 pub use exercise_options_builder::ExerciseOptionsBuilder;
-pub use fills::{Fill, FillMatcher, ReportMatch, Unpaired};
+pub use fills::{pair_executions, Fill, Unpaired};
 pub use order_type::OrderType;
 
 // Re-export condition types and builders
@@ -1769,11 +1769,10 @@ impl_wire_enum!(OrderOpenClose, fallback Unknown);
 /// adjacent. Both arrive on the same streams
 /// ([`executions`](crate::Client::executions),
 /// [`place_order`](crate::Client::place_order), and
-/// [`order_update_stream`](crate::Client::order_update_stream)).
-///
-/// [`FillMatcher`] does the join on a stream, in either arrival order, and
-/// [`FillMatcher::pair_executions`] on a whole `executions` reply. Both yield a [`Fill`]. TWS sends no
-/// report for some executions; see [`FillMatcher::expects_report`].
+/// [`order_update_stream`](crate::Client::order_update_stream)); index
+/// commissions by `execution_id` rather than by position in the stream.
+/// [`pair_executions`] does the join for a whole `executions` reply. TWS sends no report
+/// for some executions; [`ExecutionData::expects_commission_report`] tells which.
 ///
 /// A combo fill is one combo-level execution and then one per leg, and only the leg
 /// executions get a report, live or in the [`executions`](crate::Client::executions) replay.
@@ -1786,27 +1785,34 @@ impl_wire_enum!(OrderOpenClose, fallback Unknown);
 /// # Examples
 ///
 /// ```
-/// use ibapi::orders::{CommissionAndFeesReport, Execution, ExecutionData, FillMatcher};
+/// use ibapi::orders::{CommissionAndFeesReport, Execution};
+/// use std::collections::HashMap;
 ///
-/// let mut matcher = FillMatcher::new();
-/// let execution = ExecutionData {
-///     execution: Execution { execution_id: "0000e1a7.0001.01".to_string(), shares: 100.0, ..Default::default() },
+/// // The execution arrives first: index it by execution_id.
+/// let mut executions: HashMap<String, Execution> = HashMap::new();
+/// let execution = Execution {
+///     execution_id: "0000e1a7.0001.01".to_string(),
+///     shares: 100.0,
 ///     ..Default::default()
 /// };
-/// assert!(matcher.push_execution(execution).is_none());
+/// executions.insert(execution.execution_id.clone(), execution);
 ///
+/// // The commission follows: join it to its execution by execution_id.
 /// let report = CommissionAndFeesReport {
 ///     execution_id: "0000e1a7.0001.01".to_string(),
 ///     commission_and_fees: 1.25,
 ///     ..Default::default()
 /// };
-/// println!("{:?}", matcher.push_report(report));
+/// if let Some(execution) = executions.remove(&report.execution_id) {
+///     println!("{} shares, commissions and fees {}", execution.shares, report.commission_and_fees);
+/// }
 /// ```
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CommissionAndFeesReport {
-    /// The [`Execution::execution_id`] this commission belongs to; [`FillMatcher`]
-    /// joins on it (see the type-level docs).
+    /// The [`Execution::execution_id`] this commission belongs to. Use it to
+    /// join the commission to its execution deterministically (see the
+    /// type-level docs).
     pub execution_id: String,
     /// The commissions and fees charged for the execution.
     pub commission_and_fees: f64,
@@ -2004,14 +2010,22 @@ pub struct ExecutionData {
 impl ExecutionData {
     /// Whether TWS sends a [`CommissionAndFeesReport`] for this execution.
     ///
-    /// `false` for an option exercise ([`OptionExerciseType::Exercise`]): TWS sent no report
-    /// for either execution of an exercise, within 40 s or from `executions` later the same day
-    /// (live 2026-11-13, paper TWS, server 223). `true` for every other execution, including
-    /// lapses, assignments and the other exercise types, which have not been checked.
+    /// `false` for:
+    /// - a combo-level execution (contract `security_type` [`SecurityType::Spread`], wire
+    ///   `BAG`): only the leg executions get a report, live or in `executions` (live
+    ///   2026-11-23, paper TWS, server 223; `docs/wire-facts/orders.md`, "Combo (BAG)
+    ///   executions and commissions").
+    /// - an option exercise ([`OptionExerciseType::Exercise`]): TWS sent no report for either
+    ///   execution of an exercise, within 40 s or from `executions` later the same day (live
+    ///   2026-11-13, paper TWS, server 223; "`exercise_options` replies").
+    ///
+    /// `true` for every other execution. Lapses, assignments and the other exercise types
+    /// have not been checked.
     ///
     /// # Examples
     ///
     /// ```
+    /// use ibapi::contracts::{Contract, SecurityType};
     /// use ibapi::orders::{Execution, ExecutionData, OptionExerciseType};
     ///
     /// let exercise = ExecutionData {
@@ -2019,10 +2033,16 @@ impl ExecutionData {
     ///     ..Default::default()
     /// };
     /// assert!(!exercise.expects_commission_report());
+    ///
+    /// let combo = ExecutionData {
+    ///     contract: Contract { security_type: Some(SecurityType::Spread), ..Default::default() },
+    ///     ..Default::default()
+    /// };
+    /// assert!(!combo.expects_commission_report());
     /// assert!(ExecutionData::default().expects_commission_report());
     /// ```
     pub fn expects_commission_report(&self) -> bool {
-        self.execution.option_exercise_type != OptionExerciseType::Exercise
+        self.contract.security_type != Some(SecurityType::Spread) && self.execution.option_exercise_type != OptionExerciseType::Exercise
     }
 }
 

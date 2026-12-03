@@ -309,7 +309,7 @@ impl Client {
     /// to reach earlier days.
     /// Along with the [`crate::orders::ExecutionData`], the [`crate::orders::CommissionAndFeesReport`] will also be returned.
     /// To join each commission to its execution, read the reply with
-    /// `collect_to_end_within` and pass it to [`FillMatcher::pair_executions`](crate::orders::FillMatcher::pair_executions).
+    /// `collect_to_end_within` and pass it to [`pair_executions`](crate::orders::pair_executions).
     /// When requesting executions, a filter can be specified to receive only a subset of them.
     ///
     /// The reply reaches only this subscription, never `place_order` or
@@ -945,10 +945,10 @@ impl Client {
     /// This stream provides updates for all orders, not just a specific order.
     /// To track a specific order, filter the updates by order ID.
     ///
-    /// To pair each [`CommissionAndFeesReport`](crate::orders::CommissionAndFeesReport) with the
-    /// [`ExecutionData`](crate::orders::ExecutionData) it belongs to, feed both to a
-    /// [`FillMatcher`](crate::orders::FillMatcher): they share `execution_id`, and the
-    /// matcher joins them in either arrival order.
+    /// To pair a [`CommissionAndFeesReport`](crate::orders::CommissionAndFeesReport) with the
+    /// [`ExecutionData`](crate::orders::ExecutionData) it belongs to, join on
+    /// `execution_id` — the commission follows its execution and shares that key. See
+    /// the [`CommissionAndFeesReport`](crate::orders::CommissionAndFeesReport) docs for the idiom.
     ///
     /// The stream carries this client's live executions and the first commission
     /// report for each. [`executions`](Self::executions) replies, and the

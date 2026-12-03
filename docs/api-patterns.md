@@ -645,63 +645,53 @@ state does not expect is logged at `warn` as `spec gap: link state: ...`.
 
 ### Correlating Commissions with Executions
 
-`CommissionAndFeesReport` joins to its `ExecutionData` by `execution_id`, the same value
+`CommissionAndFeesReport` joins to its `ExecutionData` by `execution_id` — the same value
 carried on `Execution::execution_id`. TWS sends the execution first and the commission
-shortly after, but order-status and open-order frames can land between them. Both arrive on
+shortly after, but order-status and open-order frames can land between them, so index
+commissions by `execution_id` rather than assuming the two are adjacent. Both arrive on
 the same streams (`executions`, `place_order`, `order_update_stream`).
 
-`orders::FillMatcher` does the join and yields a `Fill`: the execution with `Option` of its
-report. It pairs in either arrival order. `take_expired` hands back the executions whose report
-has not come within a wait you choose, and `put_back` returns one you cannot emit yet. An
-execution its rule expects no report for (by default an option exercise; set your own with
-`expects_report`) is a fill at once with no commission. The matcher remembers up to
-`FillMatcher::DEFAULT_MEMORY` handed-out execution IDs, configurable with `memory`. While
-it retains an ID, a first report after `take_expired` is `ReportMatch::Late` and a
-repeated one is `ReportMatch::Duplicate`. The matcher drops duplicate executions while it
-holds them or remembers their IDs.
-
 ```rust
-use ibapi::orders::{FillMatcher, OrderUpdate, ReportMatch};
-use ibapi::subscriptions::SubscriptionItem;
-use std::time::Duration;
+use ibapi::orders::{ExecutionData, OrderUpdate};
+use std::collections::HashMap;
 
-let mut matcher = FillMatcher::new();
+let mut executions: HashMap<String, ExecutionData> = HashMap::new();
+
 let updates = client.order_update_stream()?;
-loop {
-    let Some(item) = updates.next_timeout(Duration::from_secs(1)) else {
-        if updates.is_terminated() {
-            break;
+for update in updates.iter_data() {
+    match update? {
+        // A combo-level (BAG) execution or an option exercise gets no report.
+        OrderUpdate::ExecutionData(exec) if !exec.expects_commission_report() => {
+            println!("{} x {} no commission", exec.execution.shares, exec.contract.symbol);
         }
-        for execution in matcher.take_expired(Duration::from_secs(5)).executions {
-            println!("fill without commission: {execution:?}");
+        OrderUpdate::ExecutionData(exec) => {
+            // The execution arrives first: index it by execution_id.
+            executions.insert(exec.execution.execution_id.clone(), exec);
         }
-        continue;
-    };
-    match item? {
-        SubscriptionItem::Data(OrderUpdate::ExecutionData(execution)) => {
-            if let Some(fill) = matcher.push_execution(execution) {
-                println!("fill: {fill:?}");
+        OrderUpdate::CommissionAndFeesReport(report) => {
+            // The commission follows: join it to the execution it belongs to.
+            if let Some(exec) = executions.remove(&report.execution_id) {
+                println!("{} x {} commission {}", exec.execution.shares, exec.contract.symbol, report.commission_and_fees);
             }
         }
-        SubscriptionItem::Data(OrderUpdate::CommissionAndFeesReport(report)) => match matcher.push_report(report) {
-            ReportMatch::Paired(fill) => println!("fill: {fill:?}"),
-            ReportMatch::Late(report) => println!("late commission: {report:?}"),
-            ReportMatch::Waiting | ReportMatch::Duplicate(_) => {}
-        },
         _ => {}
     }
 }
 ```
 
-For a whole `executions` reply, `FillMatcher::pair_executions` returns the fills in execution
-order and the executions and reports that found no partner. Use the same matcher for the
-live stream to pair reply items with waiting live counterparts and recognize copies while
-their IDs stay in memory.
+An execution still in the map with no report has not had one yet; how long to wait before
+treating it as a fill without a commission is up to you.
+
+For an `executions` reply, `orders::pair_executions` does the join: read the reply to its end
+and it returns the `Fill`s, in execution order, and the executions and reports that found no
+partner (`Unpaired`).
 
 ```rust
+use ibapi::orders::{pair_executions, ExecutionFilter};
+use std::time::Duration;
+
 let rows = client.executions(ExecutionFilter::default())?.collect_to_end_within(Duration::from_secs(10))?;
-let mut matcher = FillMatcher::new();
-let (fills, unpaired) = matcher.pair_executions(rows);
+let (fills, unpaired) = pair_executions(rows);
 ```
 
 ### Concurrent Subscriptions
