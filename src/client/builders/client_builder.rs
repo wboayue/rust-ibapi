@@ -196,8 +196,8 @@ pub mod sync_impl {
         /// Connect over a stream you open, in place of [`address`](Self::address).
         ///
         /// `open` opens one byte stream to TWS or IB Gateway: a [`TcpStream`]
-        /// from a SOCKS or SSH tunnel crate, or one bound to a chosen local
-        /// interface, or your own [`BlockingStream`]. The client calls it to
+        /// from a SOCKS crate or a local SSH port-forward, or one bound to a
+        /// chosen local interface, or your own [`BlockingStream`]. The client calls it to
         /// connect and again on every reconnect, then sets the stream's read
         /// timeout. The client speaks the TWS wire protocol over the stream as
         /// it does over its own TCP socket: framing, handshake, routing, frame

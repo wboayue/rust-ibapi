@@ -1352,7 +1352,7 @@ impl<K: std::hash::Hash + Eq + Debug + Display> RouteTable<K, Entry> {
 ///
 /// # Examples
 ///
-/// A stream that wraps a [`TcpStream`], as a SOCKS or SSH tunnel crate's might:
+/// A stream that wraps a [`TcpStream`], as a SOCKS crate's might:
 ///
 /// ```no_run
 /// use std::io::{self, Read, Write};
@@ -1377,7 +1377,9 @@ impl<K: std::hash::Hash + Eq + Debug + Display> RouteTable<K, Entry> {
 /// ```
 pub trait BlockingStream: Read + Write + Send + Sized + 'static {
     /// A second handle to the same stream. Reads and writes on the clones
-    /// can run concurrently from different threads.
+    /// can run concurrently from different threads. A clone that shares a
+    /// lock with its siblings delays every write behind a pending read, by
+    /// up to the read timeout.
     fn try_clone(&self) -> std::io::Result<Self>;
 
     /// Make a read with no data fail with [`ErrorKind::WouldBlock`] or
@@ -1491,7 +1493,8 @@ struct CloseHandle {
 /// it mid-frame. That is accepted because nothing under these locks can
 /// panic: the code there is stream I/O, plus the raw-capture tap, which logs its
 /// own I/O errors and disables itself. A caller's [`BlockingStream`] that
-/// panics in its own I/O is the exception, and poisons nothing worse.
+/// panics in its own I/O breaks that: `lock` recovers the guard, and the
+/// stream may be left mid-frame, as a cut-short read leaves it.
 pub(crate) struct Socket {
     reader: Mutex<BoxedStream>,
     writer: Mutex<BoxedStream>,

@@ -31,7 +31,7 @@ use crate::transport::MessageBus;
 use log::{debug, trace};
 use std::collections::VecDeque;
 use std::io::ErrorKind;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -5730,10 +5730,13 @@ fn cancel_order_reads_past_an_earlier_modify_refusal() -> Result<(), Error> {
 
 /// A caller's [`BlockingStream`] over loopback TCP that records what the
 /// client asks of it.
+///
+/// Clones share one `read_timeout` cell, as the trait asks a timeout to reach
+/// the handle and its clones, so a test can't tell which handle it was set on.
 struct TrackedStream {
     stream: std::net::TcpStream,
     read_timeout: Arc<Mutex<Option<Duration>>>,
-    shutdowns: Arc<AtomicU64>,
+    shutdowns: Arc<AtomicUsize>,
 }
 
 impl std::io::Read for TrackedStream {
@@ -5780,9 +5783,9 @@ fn connector_reopens_caller_stream_with_read_timeout() {
 
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    let opens = Arc::new(AtomicU64::new(0));
+    let opens = Arc::new(AtomicUsize::new(0));
     let read_timeout = Arc::new(Mutex::new(None));
-    let shutdowns = Arc::new(AtomicU64::new(0));
+    let shutdowns = Arc::new(AtomicUsize::new(0));
     let connector = Connector::from_stream({
         let (opens, read_timeout, shutdowns) = (opens.clone(), read_timeout.clone(), shutdowns.clone());
         move || {

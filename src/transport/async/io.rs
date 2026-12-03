@@ -149,7 +149,7 @@ impl Endpoint {
             Self::Stream(connector) => Ok(connector),
             // The async builder only sets an async connector.
             #[cfg(feature = "sync")]
-            Self::BlockingStream(_) => Err(Error::InvalidArgument("ClientBuilder: a blocking connector on the async client".into())),
+            Self::BlockingStream(_) => Err(Error::InvalidArgument("internal: a blocking connector reached the async client".into())),
         }
     }
 }

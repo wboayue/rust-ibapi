@@ -67,7 +67,7 @@ impl Connection<Socket> {
             Endpoint::BlockingStream(connector) => connector,
             // The blocking builder only sets a blocking connector.
             #[cfg(feature = "async")]
-            Endpoint::Stream(_) => return Err(Error::InvalidArgument("ClientBuilder: an async connector on the blocking client".into())),
+            Endpoint::Stream(_) => return Err(Error::InvalidArgument("internal: an async connector reached the blocking client".into())),
         };
         let socket = Socket::connect(connector)?;
         let mut connection = Self::with_socket(socket, config.client_id, config.startup_callback, notice_broadcaster);
