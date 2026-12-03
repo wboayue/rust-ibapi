@@ -47,7 +47,8 @@ use super::common::lock;
 /// still uses its slot.
 ///
 /// Historical-data pacing (error 162) and market-data lines (error 101) are
-/// separate limits this does not enforce.
+/// separate limits this does not enforce; for historical pacing, see
+/// [`HistoricalPacer`](crate::market_data::historical::HistoricalPacer).
 ///
 /// # Examples
 ///

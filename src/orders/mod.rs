@@ -291,7 +291,9 @@ pub struct Order {
     /// Only available with IB Execution-Only accounts with applicable securities.
     /// Mark order as exempt from short sale uptick rule.
     pub exempt_code: i32,
-    /// The amount off the limit price allowed for discretionary orders.
+    /// The amount off the limit price allowed for discretionary orders. `0.0`, the default,
+    /// means no discretionary amount: a request leaves it out, and an order TWS reports without
+    /// one reads `0.0`. IB's C# client also defaults it to `0`.
     pub discretionary_amt: f64,
     /// Use to opt out of default SmartRouting for orders routed directly to ASX.
     /// This attribute defaults to false unless explicitly set to true.

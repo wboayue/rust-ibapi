@@ -847,3 +847,22 @@ fn advanced_order_reject_json_serde() {
         assert_eq!(notice.advanced_order_reject_json, None, "{case}");
     }
 }
+
+#[test]
+fn is_hmds_no_data_reads_code_and_message() {
+    const NO_DATA: &str = "Historical Market Data Service error message:HMDS query returned no data: AAPL@SMART Trades";
+    let cases = [
+        ("162 no data", 162, NO_DATA, true),
+        ("162 pacing", 162, "Historical Market Data Service error message:pacing violation", false),
+        (
+            "162 invalid step",
+            162,
+            "Historical Market Data Service error message:invalid step: 1",
+            false,
+        ),
+        ("other code, no-data text", 200, NO_DATA, false),
+    ];
+    for (case, code, message, expected) in cases {
+        assert_eq!(Notice::synthesized(code, message.to_owned()).is_hmds_no_data(), expected, "{case}");
+    }
+}
