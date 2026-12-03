@@ -5661,17 +5661,17 @@ fn positions_unavailable_ends_only_pending_positions() -> Result<(), Error> {
     Ok(())
 }
 
-/// A shared request whose session ended while it waited on the rate limiter is refused with
-/// `Error::Reconnecting`: nothing is written, rather than the request going out on the next
-/// session.
+/// A session-bound write whose session has ended is refused with `Error::Reconnecting`, unsent.
+/// Request, order and shared writes use it, so a reset between registering and writing cannot
+/// send one into the next session.
 #[test]
-fn shared_request_from_an_ended_session_is_refused_unsent() {
-    const MARKER: &[u8] = b"shared-request-across-reset";
+fn write_from_an_ended_session_is_refused_unsent() {
+    const MARKER: &[u8] = b"write-across-reset";
     let (stream, bus) = make_bus();
     let session = bus.session_generation();
     bus.reset();
 
-    let refused = bus.write_shared(session, MARKER);
+    let refused = bus.write_in_session(session, MARKER);
 
     assert!(matches!(refused, Err(Error::Reconnecting)), "got {refused:?}");
     assert!(refused.is_err_and(|e| e.is_unsent()), "a refusal before the write must read as unsent");
@@ -5863,4 +5863,45 @@ fn connector_open_error_fails_connect() {
         matches!(&err, Error::Io(e) if e.kind() == std::io::ErrorKind::ConnectionRefused),
         "{err:?}"
     );
+}
+
+/// A request or order still waiting on the rate limiter when a reset runs is written in the new
+/// session, and its subscription belongs to that session: the route is registered after the
+/// wait, so the reset leaves nothing of it behind to end.
+#[test]
+fn throttled_request_across_a_reset_is_written_in_the_new_session() {
+    type Send = fn(&TcpMessageBus<MemoryStream>, &[u8]) -> Result<InternalSubscription, Error>;
+    let cases: [(&str, Send); 2] = [
+        ("request", |bus, message| bus.send_request(RequestId::nth(100), message)),
+        // Orders already waited before registering; this row guards that.
+        ("order", |bus, message| bus.send_order_request(OrderId::from(7), message)),
+    ];
+
+    for (name, send) in cases {
+        const MARKER: &[u8] = b"request-across-reset";
+
+        // Burst of 1, then one a second: the first send spends it, so the next waits ~1 s.
+        let limiter = crate::RateLimiter::per_second(1);
+        let (stream, bus) = rate_limited_bus(&limiter);
+        bus.send_message(b"spends-the-burst").unwrap();
+        let old_session = bus.session_generation();
+        let burst_spent = limiter.reserved_until();
+
+        let sent = std::thread::scope(|scope| {
+            let sender = scope.spawn(|| send(&bus, MARKER));
+            // Wait until the send has reserved its slot and is parked on the limiter, then reset
+            // under it.
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while limiter.reserved_until() == burst_spent {
+                assert!(Instant::now() < deadline, "{name}: the send never reached the limiter");
+                std::thread::yield_now();
+            }
+            bus.reset();
+            sender.join().unwrap()
+        });
+
+        let subscription = sent.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(subscription.session, old_session + 1, "{name}: subscription not in the new session");
+        assert_eq!(count_frames(&stream.captured(), MARKER), 1, "{name}");
+    }
 }

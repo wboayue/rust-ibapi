@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `market_data::historical::HistoricalPacer`, installed with `ClientBuilder::historical_pacer` (sync and async), paces historical bar requests of 30-second bars or smaller: at most `requests` in any `window`, with `Default` at IB's documented 60 per ten minutes. A request over the budget waits for a slot, before its one-shot timeout starts, instead of drawing a pacing violation (error 162). Clones share one budget, so clients on one account can share it. Off unless installed; ticks and larger bars are not counted (#1542).
+- `SoftDollarTier::is_unset`: `true` for the default tier, all three strings empty, which `Order::soft_dollar_tier` uses to mean no tier and the encoder leaves out of a request (#1546).
+- `Error::BarsBetween` and `market_data::historical::BarsBetweenError`: a split `between(..).fetch()` of 1-second bars that fails after its first request returns that request's error (its `source`) with the bars fetched before it, so the rest of the range can be fetched later (#1270).
+
 ### Changed
 
 - `ExecutionData::request_id` is `Option<i32>`: `Some` with the request's id on a row that answers `executions`, `None` on an execution that answers no request, such as a live fill on `place_order` or `order_update_stream`, which read `-1`, and `0` when TWS left the id out. A live fill serializes `null`; 6.x JSON loads as stored. See [`docs/migration-7.0.md`](docs/migration-7.0.md#executiondatarequest_id-is-optioni32) (#1533).
@@ -18,7 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A blocking-client request still waiting on the rate limiter when a reconnect starts no longer stays active at TWS with nothing to cancel it. It used to be written into the new session after its subscription had already ended with `ConnectionReset`, and dropping that subscription skips the cancel for a request from an ended session. It now waits on the rate limiter before registering, as orders and the async client already did, so it goes out in the new session with a working subscription (#1365).
+- A request or order (sync and async) whose route was registered just before a reconnect started is refused with `Error::Reconnecting` (`is_unsent()` is `true`) instead of being written into the new session, where it would stay active at TWS with no subscription to cancel it (#1365).
 - An order placed after `all_open_orders` (sync and async) no longer gets an order id TWS refuses. When the reply lists another client's order, TWS raises this client's next valid order id above the highest order id listed and refuses lower ids with error 103 "Duplicate order id", but sends no new id; the client kept allocating from its old counter, so the next `next_order_id()`, builder `submit()` or bracket was refused (on paper TWS: id 1 refused after another client's open order 500001 was listed). The client now raises its counter past each other client's open order it receives. An id raised into the request ID range is refused as before, with `Error::OrderIdInRequestRange` (#1266).
+- `historical_data(..).between(start, end).fetch()` returns 1-second bars (`BarSize::Sec`) for a range longer than 2000 seconds. TWS serves at most 2000 S of 1-second bars per request and answers more with error 162 "invalid step: 1", so every such range failed. `fetch()` now splits the range into requests of up to 2000 S, sent at least 0.5 s apart, and returns the bars oldest first without repeats. When a request after the first fails, it returns `Error::BarsBetween` with the bars fetched so far; IB's pacing rules (60 requests for small bars in ten minutes) make that the expected end of a range over about 60 requests. `subscribe()` sends one request, so it rejects such a range with `Error::Validation` (`ValidationError::InvalidRange`) without sending, as does `between` on a continuous future with 1-second bars when `start` is more than 2000 seconds before now (#1270).
+- `historical_data(..).between(start, end)` over a range shorter than 30 seconds asks for 30 seconds. TWS rejects any duration under 30 S with error 321, so such a range failed; the bars outside the range are still dropped (#1270).
 
 ## [6.0.0] - 2026-12-03
 
