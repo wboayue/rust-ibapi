@@ -20,7 +20,8 @@ next; on this date, December 2026.
 
 - `contract_details` on a `CONTFUT` answers with one row, IB's current front contract. Its
   `security_type` is still `CONTFUT`; a lookup by its `contract_id` (with the exchange) returns
-  the same contract as `FUT` (checked for ES and EUR).
+  the same contract as `FUT` (checked for ES, EUR, CL and GC). `Client::front_month` relies on
+  this.
 - IB's choice follows its own roll, not the earliest listing: GC and ZN had moved on while
   December was still listed.
 - CL's contract month is the month after its last trade date, so a calendar month names an

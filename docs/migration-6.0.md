@@ -108,7 +108,7 @@ rows and notes.
 | [Contract builders drop the symbol type parameter](#contract-builders-drop-the-symbol-type-parameter) | compile |  |
 | [`SecurityType::Other` is `SecurityType::Unknown`](#securitytypeother-is-securitytypeunknown) | compile |  |
 | [`OptionChainBuilder::exchange` is `futures_option_chain`](#optionchainbuilderexchange-is-futures_option_chain) | compile |  |
-| [`front_month()` and `ContractMonth::front()` are removed](#front_month-and-contractmonthfront-are-removed) | compile |  |
+| [`FuturesBuilder::front_month()` and `ContractMonth::front()` are removed](#futuresbuilderfront_month-and-contractmonthfront-are-removed) | compile |  |
 
 **[Orders and executions](#orders-and-executions)**
 
@@ -154,6 +154,7 @@ rows and notes.
 | [`wait_for_fill` returns a failed order lookup](#wait_for_fill-returns-a-failed-order-lookup) | runtime | `wait_for_fill` returns lookup errors |
 | [Order and time-condition times are `OffsetDateTime`](#order-and-time-condition-times-are-offsetdatetime) | compile |  |
 | [`attach_adjustable_stop` takes the parent's order id](#attach_adjustable_stop-takes-the-parents-order-id) | compile |  |
+| [`ExerciseOptionsBuilder::submit` is `place`](#exerciseoptionsbuildersubmit-is-place) | compile |  |
 
 **[Market data](#market-data)**
 
@@ -564,7 +565,7 @@ It gains two variants: `InvalidField { field, value, reason }` and `InvalidDate 
 
 These now return `Error::Validation` where they returned `Error::InvalidArgument` with the message text:
 
-- `OrderBuilder::submit` and `analyze`, the bracket and attached-order submits and `ExerciseOptionsBuilder::submit`, with the `ValidationError` that `OrderBuilder::build` already returned: `InvalidQuantity`, `InvalidPrice`, `InvalidCombination`, `InvalidStopPrice`, `InvalidLimitPrice`, `InvalidBracketOrder` or `InvalidPercentage`.
+- `OrderBuilder::submit` and `analyze`, the bracket and attached-order submits and `ExerciseOptionsBuilder::place`, with the `ValidationError` that `OrderBuilder::build` already returned: `InvalidQuantity`, `InvalidPrice`, `InvalidCombination`, `InvalidStopPrice`, `InvalidLimitPrice`, `InvalidBracketOrder` or `InvalidPercentage`.
 - `place_order`, `submit_order`, `cancel_order_with` and `global_cancel_with` (sync and async), for an `ext_operator` TWS would reject: `InvalidField { field: "Order::ext_operator" | "OrderCancel::ext_operator", .. }`.
 - Option `build()` and `ContractBuilder::build()` for a bad strike (`InvalidPrice`) or expiry (`InvalidDate`); see [`OptionBuilder::build()` returns `Result`](#optionbuilderbuild-returns-result), [`Option<Expiry>` expiry](#contractlast_trade_date_or_contract_month-is-optionexpiry) and [`ExpirationDate::new`](#expirationdatenew-and-contractmonthnew-return-result). `ContractBuilder::build()` rejected only a negative strike; it now also rejects NaN and infinite ones for an option, and zero unless a `contract_id` or `local_symbol` identifies the contract (a strike of 0 is unset and not sent; see [`Contract::strike` is `Option<f64>`](#contractstrike-is-optionf64)).
 
@@ -1307,7 +1308,7 @@ let es = Contract::futures("ES").expires_in(ContractMonth::new(2026, 12)?).build
 compiler finds every `new` call; it does not find an `expires_on` date that used to pass and now
 fails at `build()`. `ExpirationDate::next_friday()`, `third_friday_of_month()` and
 `ContractMonth::next_quarter()` are unchanged; `ContractMonth::front()` is removed
-([`front_month()` and `ContractMonth::front()` are removed](#front_month-and-contractmonthfront-are-removed)).
+([`FuturesBuilder::front_month()` and `ContractMonth::front()` are removed](#futuresbuilderfront_month-and-contractmonthfront-are-removed)).
 
 ### `ContractDetails` gains the event-contract fields
 
@@ -1824,7 +1825,7 @@ The compiler finds every `.exchange(..)` call. A stock underlying that called it
 drop the call. See
 [wire facts](wire-facts/contracts.md#option-chain-futfopexchange-required-for-futures-empty-chain-for-stocks).
 
-### `front_month()` and `ContractMonth::front()` are removed
+### `FuturesBuilder::front_month()` and `ContractMonth::front()` are removed
 
 `FuturesBuilder::front_month()` and `ContractMonth::front()` picked a month from today's date:
 the current month through the 15th, then the next. That month often has no live contract. ES
@@ -1840,17 +1841,14 @@ let es = Contract::futures("ES").front_month().build();
 let es = Contract::futures("ES").next_quarter().build();
 
 // 6.0, any product: the contract IB treats as the front month
-use ibapi::contracts::{Contract, ContractBuilder};
-
-let query = Contract::continuous_futures("CL").on_exchange("NYMEX").build();
-let rows = client.contract_details(&query).fetch().await?;
-let contract_id = rows.first().ok_or("no front month")?.contract.contract_id;
-let by_id = ContractBuilder::new().contract_id(contract_id).exchange("NYMEX").build()?;
-let cl = client.contract_details(&by_id).fetch().await?.into_iter().next().ok_or("no contract for id")?.contract;
+let cl = client
+    .front_month(&Contract::continuous_futures("CL").on_exchange("NYMEX").build())
+    .await?
+    .contract;
 ```
 
-`next_quarter()` still picks from the date alone and doesn't check the month is listed. The
-continuous-future lookup follows IB's roll, which can be later than the earliest listing: on
+`next_quarter()` still picks from the date alone and doesn't check the month is listed.
+`Client::front_month` follows IB's roll, which can be later than the earliest listing: on
 2026-12-02 it returned GCG7 and ZNH7 while GCZ6 and ZNZ6 were still listed. To roll by your
 own rule, list every month with `Contract::futures(..).any_month()` and `contract_details`.
 
@@ -2183,7 +2181,7 @@ exercise action. They are now typestate builders, and `MissingRequiredField` is 
 |---|---|---|
 | `OrderBuilder<T, S, O>` | side `S`: `buy` / `sell` / `sell_short` / `sell_long` make it `Action`; order type `O`: `market`, `limit`, ..., `order_type(..)` make it `OrderType` | `build`, `submit`, `analyze`, `preset_stop_loss`, `preset_profit_taker` need both; `bracket` needs the side and no order type |
 | `BracketOrderBuilder<'a, C, E, P, L>` | entry `E` (`entry_limit` / `entry_market`), `take_profit` `P`, `stop_loss` `L` | `submit_all` |
-| `ExerciseOptionsBuilder<'a, C, A>` | `exercise` / `lapse` make `A` an `ExerciseAction` | `submit` |
+| `ExerciseOptionsBuilder<'a, C, A>` | `exercise` / `lapse` make `A` an `ExerciseAction` | `place` |
 
 Each parameter starts as `ibapi::builder::Missing`. Setters still come in any order
 (`.limit(150.0).buy(100)` works), and a later order-type setter still replaces an earlier one.
@@ -2192,7 +2190,7 @@ Each parameter starts as `ibapi::builder::Missing`. Setters still come in any or
 let order = Order::builder().buy(100).limit(150.0).build()?; // 5.x and 6.0
 let order = Order::builder().buy(100).build();               // 5.x: Err(MissingRequiredField("order_type")); 6.0: does not compile
 client.order(&contract).buy(100).bracket().take_profit(160.0).stop_loss(145.0).submit_all(); // 5.x: Err; 6.0: does not compile
-client.exercise_options(&contract).account("DU123").submit(); // 5.x: Err; 6.0: does not compile
+client.exercise_options(&contract).account("DU123").place(); // 5.x (.submit()): Err; 6.0: does not compile
 ```
 
 `OrderBuilder::build()` returns `Result<Order, ibapi::Error>`, where it returned
@@ -3022,6 +3020,24 @@ let stop = attach_adjustable_stop(&parent, 29.0, adjustment);
 // 6.0
 let stop = attach_adjustable_stop(parent_id, &parent, 29.0, adjustment);
 ```
+
+### `ExerciseOptionsBuilder::submit` is `place`
+
+`ExerciseOptionsBuilder::submit` (async and blocking) returned the exercise's order event stream,
+while `OrderBuilder::submit` returns an order id and no stream. It is renamed `place`, after
+`place_order`, which returns the same `Subscription<PlaceOrder>`. The arguments do not change. It
+returns `Subscription<PlaceOrder>`, where 5.x returned `Subscription<ExerciseOptions>`; see
+[`exercise_options` yields `PlaceOrder`](#exercise_options-yields-placeorder-exerciseoptions-is-removed).
+
+```rust,ignore
+// 5.x
+let subscription = client.exercise_options(&contract).exercise(1).submit()?;
+
+// 6.0
+let subscription = client.exercise_options(&contract).exercise(1).place()?;
+```
+
+The compiler flags every call; the rename changes nothing else.
 
 ## Market data
 

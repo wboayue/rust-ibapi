@@ -1,5 +1,5 @@
 use super::common::stream_decoders::{ImpliedVolatilityRequest, OptionPriceRequest};
-use super::common::{decoders, encoders};
+use super::common::{decoders, encoders, front_month};
 use super::*;
 use crate::client::blocking::{ClientRequestBuilders, Subscription};
 use crate::client::ids::RequestId;
@@ -150,6 +150,47 @@ impl Client {
             |request_id| encoders::encode_request_smart_components(request_id, bbo_exchange),
             expect_proto(decoders::decode_smart_components_proto),
         )
+    }
+
+    /// The contract IB currently treats as the front month of a continuous future.
+    ///
+    /// Sends two `contract_details` requests. TWS answers the first, on `continuous_future`, with
+    /// one row: IB's front contract, by IB's own roll rule, still typed
+    /// [`ContinuousFuture`](SecurityType::ContinuousFuture). The second looks that row's
+    /// `contract_id` up and returns it as a [`Future`](SecurityType::Future), ready to trade or
+    /// request data for (live: 2026-12-02). Like
+    /// [`contract_details(..).fetch()`](ContractDetailsBuilder::fetch), neither request has a time
+    /// bound.
+    ///
+    /// IB's roll is not the earliest listing: on 2026-12-02 it returned GCG7 and ZNH7 while GCZ6
+    /// and ZNZ6 were still listed. To roll by your own rule, list every month with
+    /// [`FuturesBuilder::any_month`](crate::contracts::FuturesBuilder::any_month).
+    ///
+    /// # Errors
+    /// - [`Error::InvalidArgument`] if `continuous_future` isn't a
+    ///   [`ContinuousFuture`](SecurityType::ContinuousFuture), before anything is sent.
+    /// - [`Error::Notice`] with the error TWS sends, such as code 200 when it lists no such
+    ///   product on that exchange.
+    /// - [`Error::UnexpectedResponse`] if either answer isn't exactly one contract.
+    /// - The errors of [`contract_details(..).fetch()`](ContractDetailsBuilder::fetch).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    ///
+    /// let crude = Contract::continuous_futures("CL").on_exchange("NYMEX").build();
+    /// let front = client.front_month(&crude).expect("request failed");
+    /// println!("{} expires {:?}", front.contract.local_symbol, front.contract.last_trade_date);
+    /// ```
+    pub fn front_month(&self, continuous_future: &Contract) -> Result<ContractDetails, Error> {
+        front_month::check_continuous_future(continuous_future)?;
+        let row = front_month::single_row(self.contract_details(continuous_future).fetch()?, "continuous future")?;
+        let by_id = front_month::by_id_query(&row);
+        front_month::single_row(self.contract_details(&by_id).fetch()?, "contract id lookup")
     }
 
     /// Requests matching stock symbols.

@@ -23,7 +23,7 @@
 use std::sync::Arc;
 
 use ibapi::{
-    contracts::{Contract, ContractBuilder},
+    contracts::Contract,
     market_data::{historical::ToDuration, TradingHours},
     Client,
 };
@@ -41,7 +41,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let contracts = vec![
         ("AAPL", Contract::stock("AAPL").build(), "NASDAQ"),
         ("SPY", Contract::stock("SPY").build(), "NYSE"),
-        ("GC", front_month(&client, "GC", "COMEX").await?, "COMEX"),
+        (
+            "GC",
+            client
+                .front_month(&Contract::continuous_futures("GC").on_exchange("COMEX").build())
+                .await?
+                .contract,
+            "COMEX",
+        ),
     ];
 
     // Request trading schedule for each contract
@@ -112,14 +119,4 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("\nExample completed!");
     Ok(())
-}
-
-/// The contract IB treats as the front month: `contract_details` on a continuous future
-/// answers with that one contract, then a lookup by its id returns it as a `FUT`.
-async fn front_month(client: &Client, symbol: &str, exchange: &str) -> Result<Contract, Box<dyn std::error::Error>> {
-    let query = Contract::continuous_futures(symbol).on_exchange(exchange).build();
-    let rows = client.contract_details(&query).fetch().await?;
-    let contract_id = rows.first().ok_or("no front month")?.contract.contract_id;
-    let by_id = ContractBuilder::new().contract_id(contract_id).exchange(exchange).build()?;
-    Ok(client.contract_details(&by_id).fetch().await?.remove(0).contract)
 }

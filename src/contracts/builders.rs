@@ -510,7 +510,7 @@ impl FuturesBuilder<Missing> {
     ///
     /// Suits quarterly products that expire on the third Friday, such as ES and NQ. It doesn't
     /// ask TWS whether that month is listed. To get the contract IB itself treats as the front
-    /// month, see [`Contract::continuous_futures`](crate::contracts::Contract::continuous_futures).
+    /// month, see [`Client::front_month`](crate::Client::front_month).
     ///
     /// # Examples
     ///
@@ -532,7 +532,7 @@ impl FuturesBuilder<Missing> {
     /// rule. The earliest listing isn't always the one IB rolls to: on 2026-12-02 the earliest GC
     /// and ZN listings were December, while IB's continuous future had moved on to February (GC)
     /// and March (ZN). For IB's choice, see
-    /// [`Contract::continuous_futures`](crate::contracts::Contract::continuous_futures).
+    /// [`Client::front_month`](crate::Client::front_month).
     ///
     /// # Examples
     ///

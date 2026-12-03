@@ -848,3 +848,49 @@ async fn contract_details_out_of_range_buffer_limit_sends_nothing() {
         }
     }
 }
+
+// ---- front_month ----------------------------------------------------------
+
+#[tokio::test]
+async fn front_month() {
+    for case in front_month_cases() {
+        let message_bus = Arc::new(MessageBusStub::with_responses_per_request(case.responses));
+        // Below CANCEL_CONTRACT_DATA, so a TWS error sends no native cancel to count.
+        let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+        let result = client.front_month(&front_month_query()).await;
+
+        assert_eq!(request_message_count(&message_bus), case.requests, "{}: requests", case.name);
+        assert_request(
+            &message_bus,
+            0,
+            &contract_data_request().request_id(TEST_REQ_ID_FIRST).contract(&front_month_query()),
+        );
+        if case.requests == 2 {
+            assert_request(
+                &message_bus,
+                1,
+                &contract_data_request().request_id(BY_ID_REQ).contract(&front_month_by_id()),
+            );
+        }
+        match (result, case.expected) {
+            (Ok(details), Ok(id)) => {
+                assert_eq!(details.contract.contract_id, id, "{}", case.name);
+                assert_eq!(details.contract.security_type, Some(SecurityType::Future), "{}", case.name);
+            }
+            (Err(e), Err(label)) => assert_eq!(front_month_error_label(&e), label, "{}", case.name),
+            (got, want) => panic!("{}: got {got:?}, want {want:?}", case.name),
+        }
+    }
+}
+
+#[tokio::test]
+async fn front_month_rejects_a_dated_future_before_sending() {
+    let message_bus = Arc::new(MessageBusStub::with_responses_per_request(vec![]));
+    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let err = client.front_month(&Contract::futures("CL").next_quarter().build()).await.unwrap_err();
+
+    assert!(matches!(err, crate::Error::InvalidArgument(_)), "got {err:?}");
+    assert_eq!(request_message_count(&message_bus), 0);
+}
