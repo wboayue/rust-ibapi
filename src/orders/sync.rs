@@ -114,8 +114,8 @@ impl Client {
     ///
     /// The subscription ends at the cancel's outcome (live: 2026-11-30):
     ///
-    /// - after the 202 "Order Canceled" [`Notice`](crate::Notice) that follows
-    ///   a `Cancelled` status; [`Notice::cancel_reply`](crate::Notice::cancel_reply)
+    /// - after the 202 "Order Canceled" [`Notice`](crate::notices::Notice) that follows
+    ///   a `Cancelled` status; [`Notice::cancel_reply`](crate::notices::Notice::cancel_reply)
     ///   reads it;
     /// - after a `Filled` status, when a fill overtook the cancel (TWS often
     ///   sends no notice then, and a 10148 "state: Filled" that does follow is
@@ -158,7 +158,8 @@ impl Client {
     /// use ibapi::client::blocking::Client;
     /// use ibapi::orders::CancelOrder;
     /// use ibapi::subscriptions::SubscriptionItem;
-    /// use ibapi::{CancelReply, Error};
+    /// use ibapi::Error;
+    /// use ibapi::notices::CancelReply;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     ///
@@ -206,7 +207,7 @@ impl Client {
     /// use ibapi::client::blocking::Client;
     /// use ibapi::orders::OrderCancel;
     /// use ibapi::subscriptions::SubscriptionItem;
-    /// use ibapi::CancelReply;
+    /// use ibapi::notices::CancelReply;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     ///
@@ -490,13 +491,13 @@ impl Client {
     /// same ID from another client as a new order.
     ///
     /// A refused modify leaves the order working. TWS refuses one with an
-    /// [`OrderChangeRejection`](crate::NoticeCategory::OrderChangeRejection) code (104, 105, ...) or
+    /// [`OrderChangeRejection`](crate::notices::NoticeCategory::OrderChangeRejection) code (104, 105, ...) or
     /// with 201, 321, 329 or 434; the table is in
     /// `docs/wire-facts/orders.md#refused-modifies-leave-the-order-working`. TWS sends the refusal
     /// on the order ID without saying which request it answers: the newest subscription on the ID
     /// ends with it as an error, unless it is a [`cancel_order`](Self::cancel_order) subscription,
     /// which ends only on a cancel's own refusals. The earlier ones, this one included once a
-    /// modify or cancel was sent, receive it as a [`Notice`](crate::Notice) and keep going, also after the newer
+    /// modify or cancel was sent, receive it as a [`Notice`](crate::notices::Notice) and keep going, also after the newer
     /// subscription is dropped. Some refusals (355, 10242) arrive under order ID 0 and reach only
     /// [`order_update_stream`](Self::order_update_stream). A modify sent with
     /// [`submit_order`](Self::submit_order) opens no subscription: if this is the order's only
@@ -877,7 +878,7 @@ impl Client {
     ///   During an IB outage the socket stays up, and a 1104 naming orders
     ///   TWS has not created yet also arrives on `order_update_stream` itself,
     ///   one copy per 1104 frame;
-    ///   [`Notice::pending_order_ids`](crate::Notice::pending_order_ids) reads its ids.
+    ///   [`Notice::pending_order_ids`](crate::notices::Notice::pending_order_ids) reads its ids.
     /// - **Error.** An `Err` item ends the stream; every later call returns
     ///   `None`. A frame that fails to decode is a bug in TWS or this crate,
     ///   so it is surfaced rather than skipped.
@@ -930,7 +931,7 @@ impl Client {
     /// disconnected, so a working order's stream starts empty until its next
     /// status. If TWS refuses the
     /// order before any status with an order rejection
-    /// ([`Notice::is_order_rejection`](crate::Notice::is_order_rejection), e.g.
+    /// ([`Notice::is_order_rejection`](crate::notices::Notice::is_order_rejection), e.g.
     /// 110, a price off the minimum tick), the stream yields that error as
     /// [`Error::Notice`] and ends; a stream opened later starts with it. Other
     /// errors on the order (a refused cancel, or a code `Notice::category`
@@ -992,7 +993,7 @@ impl Client {
     /// [`OrderOutcome::Ended`] when it was cancelled or became inactive first,
     /// [`OrderOutcome::Rejected`] with TWS's error when TWS refused the order
     /// with an order rejection
-    /// ([`Notice::is_order_rejection`](crate::Notice::is_order_rejection)) and
+    /// ([`Notice::is_order_rejection`](crate::notices::Notice::is_order_rejection)) and
     /// no status (e.g. 110, a price off the minimum tick) for an order id at
     /// or above this connection's handshake next valid id (below it, see the
     /// lookup below),

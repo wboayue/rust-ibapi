@@ -206,6 +206,7 @@ pub mod market_data;
 pub(crate) mod messages;
 /// APIs for retrieving news data including articles, bulletins, and providers
 pub mod news;
+pub mod notices;
 /// Data types for building and placing orders.
 pub mod orders;
 /// APIs for working with the market scanner.
@@ -238,14 +239,7 @@ pub use transport::rate_limiter::RateLimiter;
 pub(crate) use messages::ToField;
 
 #[doc(inline)]
-pub use messages::{CancelReply, ConnectivityStatus, DataFarm, DataFarmKind, IncomingMessages, Notice, NoticeCategory};
-
-#[doc(inline)]
-pub use messages::{
-    DATA_ADVISORY_CODES, LIVE_UPDATES_DISCONNECTED_CODE, ORDER_CANCELLED_CODE, ORDER_CHANGE_REJECTION_CODES, ORDER_CREATION_PENDING_CODE,
-    ORDER_MESSAGE_CODE, ORDER_REJECTION_CODES, ORDER_REJECTION_CODE_RANGE, POSITIONS_UNAVAILABLE_CODE, REQUEST_ERROR_CODES, SYSTEM_MESSAGE_CODES,
-    WARNING_CODE_RANGE,
-};
+pub use messages::IncomingMessages;
 
 #[cfg(test)]
 pub(crate) mod stubs;

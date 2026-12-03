@@ -650,8 +650,7 @@ Farm-status codes typically arrive *before* `Client::connect` returns, so a `not
 
 ```rust
 use ibapi::client::blocking::Client;
-use ibapi::subscriptions::NoticeEvent;
-use ibapi::ConnectivityStatus;
+use ibapi::notices::{ConnectivityStatus, NoticeEvent};
 
 fn main() {
     let (client, notices) = Client::builder()

@@ -74,7 +74,7 @@ impl Client {
     /// # Errors
     ///
     /// The subscription ends with `Err(Error::Notice)` of code
-    /// [`POSITIONS_UNAVAILABLE_CODE`](crate::POSITIONS_UNAVAILABLE_CODE) (2151, "Positions info is
+    /// [`POSITIONS_UNAVAILABLE_CODE`](crate::notices::POSITIONS_UNAVAILABLE_CODE) (2151, "Positions info is
     /// not available yet.") if TWS answers that before the first `PositionEnd`. TWS sends it during
     /// an internet outage (after a 1100), about 30 s after the request, and then nothing more for
     /// it. A new request sent after the 1102 is answered, including on a client whose earlier

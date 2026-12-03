@@ -2,11 +2,12 @@ use std::time::Instant;
 
 use futures::StreamExt;
 use ibapi::contracts::Contract;
+use ibapi::notices::NoticeCategory;
 use ibapi::orders::{
     Action, ApiOnly, BracketOrderIds, CancelOrder, ExecutionFilter, Order, OrderOutcome, OrderStatusKind, OrderType, OrderUpdate, Orders, PlaceOrder,
 };
 use ibapi::subscriptions::{Subscription, SubscriptionItem};
-use ibapi::{Client, Error, NoticeCategory};
+use ibapi::{Client, Error};
 use ibapi_integration_async::client_builder;
 use ibapi_test::{require_globex_open, ClientId};
 use serial_test::serial;

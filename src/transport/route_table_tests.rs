@@ -163,7 +163,7 @@ fn superseded_route_gets_errors_as_notices_after_the_newer_route_goes() {
     routes.mark_written(&OrderId::from(7), &second_lease.downgrade());
     routes.remove_if_same(OrderId::from(7), &second_lease.downgrade());
     routes.insert(OrderId::from(8), lone);
-    let refusal = || RoutedItem::Error(Error::Notice(crate::Notice::synthesized(10148, "can not be cancelled".into())));
+    let refusal = || RoutedItem::Error(Error::Notice(crate::notices::Notice::synthesized(10148, "can not be cancelled".into())));
 
     routes.deliver(&OrderId::from(7), refusal()).unwrap();
     routes.deliver(&OrderId::from(8), refusal()).unwrap();
@@ -194,7 +194,7 @@ fn mark_written_spares_routes_registered_after_the_lease() {
     routes.insert(OrderId::from(7), third);
     routes.mark_written(&OrderId::from(7), &second_lease.downgrade());
     routes.remove_if_same(OrderId::from(7), &second_lease.downgrade());
-    let refusal = RoutedItem::Error(Error::Notice(crate::Notice::synthesized(105, "does not match".into())));
+    let refusal = RoutedItem::Error(Error::Notice(crate::notices::Notice::synthesized(105, "does not match".into())));
 
     routes.deliver(&OrderId::from(7), refusal).unwrap();
 

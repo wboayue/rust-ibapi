@@ -35,7 +35,6 @@ pub(crate) mod common;
 pub use crate::transport::MAX_BUFFER_LIMIT;
 pub(crate) use common::{DecoderContext, StreamDecoder};
 pub use common::{Drained, Gap, SubscriptionItem};
-pub use notice_stream::{DroppedFrame, NoticeEvent};
 
 #[cfg(feature = "sync")]
 pub(crate) mod sync;
@@ -47,21 +46,11 @@ pub(crate) mod notice_stream;
 
 mod farm_recovery;
 mod resubscribe;
-#[cfg(feature = "sync")]
-pub use notice_stream::sync_impl::NoticeStreamIter;
 #[cfg(feature = "async")]
 pub(crate) use resubscribe::resubscribing;
 pub use resubscribe::Resubscribable;
 #[cfg(feature = "sync")]
 pub use resubscribe::Resubscribing;
-
-// Top-level `NoticeStream` mirrors the `Subscription` policy: prefer the async
-// implementation when both features are enabled. The sync version is also
-// available at `client::blocking::NoticeStream`.
-#[cfg(feature = "async")]
-pub use notice_stream::async_impl::NoticeStream;
-#[cfg(all(feature = "sync", not(feature = "async")))]
-pub use notice_stream::sync_impl::NoticeStream;
 
 // Re-export the appropriate subscription types based on feature
 #[cfg(feature = "sync")]
