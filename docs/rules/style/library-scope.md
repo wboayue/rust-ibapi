@@ -67,7 +67,7 @@ change to revise, and its tests and docs are maintained here.
 the same demand without binding the client's release cycle to it, and can depend on `ibapi`
 for the wire facts it rests on.
 
-Between majors the stakes rise: `main` takes no breaking changes, which wait on `release/7.x` for the next one
+Between majors the stakes rise: `main` takes no breaking changes, which park on `release/7.x` until the next one opens
 ([user docs sync](../docs/user-docs-sync.md)), so a public item that turns out to be policy
 cannot be removed, and its built-in policy cannot change, until then. Thinning after merge
 leaves a deprecated shape behind.

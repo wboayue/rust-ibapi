@@ -17,7 +17,7 @@
 #   6. no node carries a `memory:` key — private memory lives outside the repo,
 #      so every such reference is dead for other readers and unverifiable here.
 #      Put the evidence in the node.
-#   7. docs/migration-7.0.md's Contents matches its body: one `**[Area](#slug)**`
+#   7. the live migration guide ($GUIDE)'s Contents matches its body: one `**[Area](#slug)**`
 #      table per `## Area`, in the same order, and one row per `### Title`
 #      section, in order and in its area, with the same title, a link equal to
 #      the heading's GitHub slug, and a class from the legend. Every `(#anchor)`
@@ -25,7 +25,7 @@
 #      and nothing in the guide cites one (`### N.`, `§N`): numbers churned on
 #      every concurrent merge (#1489).
 #      A `###` heading before the first area is an error.
-#   8. every inline or reference-style link to `migration-7.0.md#anchor` in
+#   8. every inline or reference-style link to the live guide (`migration-7.0.md#anchor`) in
 #      CHANGELOG.md, README.md, docs/** and .claude/skills/** resolves to a guide
 #      heading, so a renamed heading fails until its citations follow. Those
 #      files may not cite the guide by number (`migration-7.0.md §N`,
