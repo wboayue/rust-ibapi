@@ -79,6 +79,10 @@ precedents.
 - **Writing a public function that takes four or more parameters** →
   [param budget](docs/rules/style/param-budget.md) — clippy's `too_many_arguments` only fires
   at eight, so nothing gates this
+- **Naming a method or builder terminal that sends an order** →
+  [place vs submit](docs/rules/style/place-vs-submit.md): `place*` returns the order's
+  `Subscription<PlaceOrder>`; `submit*` returns `()` or ids and leaves events to
+  `order_update_stream()`
 - **Exposing one or two items from an otherwise-private module** →
   [narrow re-exports](docs/rules/style/narrow-reexports.md)
 - **About to write a `macro_rules!`, or reviewing one** →
