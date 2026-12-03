@@ -58,8 +58,10 @@ impl OneShotTimeout {
         }
     }
 
-    /// The bound on a shared one-shot. Never unbounded: the answer carries no
-    /// request id, so a TWS error can't end the wait.
+    /// The bound on a shared one-shot. `no_one_shot_timeout` keeps the default,
+    /// since the answer carries no request id and a TWS error can't end the
+    /// wait; a `one_shot_timeout` too large to add to the current time waits
+    /// without one.
     pub(crate) fn shared(self) -> Duration {
         match self {
             Self::Fixed(timeout) => timeout,
@@ -227,10 +229,10 @@ mod sync_impl {
     use crate::Error;
 
     /// Deadline for a request-id one-shot of `kind` starting now; `None` after
-    /// `no_one_shot_timeout`. Taken once, before the retry, so the bound covers
-    /// every resend.
+    /// `no_one_shot_timeout` or a bound the clock can't represent. Taken once,
+    /// before the retry, so the bound covers every resend.
     pub fn one_shot_deadline(client: &Client, kind: OneShotKind) -> Option<Instant> {
-        client.one_shot_bound(kind).map(|timeout| Instant::now() + timeout)
+        client.one_shot_bound(kind).and_then(|timeout| Instant::now().checked_add(timeout))
     }
 
     /// `Error::Timeout` once `deadline` has passed. Checked before each
@@ -263,20 +265,23 @@ mod sync_impl {
         encoder: impl Fn() -> Result<Vec<u8>, Error>,
         processor: impl Fn(&ResponseMessage) -> Result<Option<R>, Error>,
     ) -> Result<R, Error> {
-        let deadline = Instant::now() + client.one_shot_wait();
+        // `None`: a wait the clock can't represent never expires.
+        let deadline = Instant::now().checked_add(client.one_shot_wait());
 
-        crate::common::retry::blocking::retry_on_connection_reset(client, Some(deadline), || {
-            check_deadline(Some(deadline))?;
+        crate::common::retry::blocking::retry_on_connection_reset(client, deadline, || {
+            check_deadline(deadline)?;
             let request = encoder()?;
             let subscription = client.shared_request(message_type).send_raw(request)?;
 
             loop {
                 // Checked before each read: a queued frame is returned even
                 // past the deadline, so a run of foreign frames would overrun it.
-                if Instant::now() >= deadline {
-                    return Err(Error::Timeout);
-                }
-                if let Some(result) = super::fold_one_shot(subscription.next_before(deadline)?, &processor)? {
+                let response = match deadline {
+                    None => subscription.next(),
+                    Some(deadline) if Instant::now() >= deadline => return Err(Error::Timeout),
+                    Some(deadline) => subscription.next_before(deadline)?,
+                };
+                if let Some(result) = super::fold_one_shot(response, &processor)? {
                     return Ok(result);
                 }
             }
@@ -368,10 +373,10 @@ mod async_impl {
     use crate::Error;
 
     /// Deadline for a request-id one-shot of `kind` starting now; `None` after
-    /// `no_one_shot_timeout`. Taken once, before the retry, so the bound covers
-    /// every resend.
+    /// `no_one_shot_timeout` or a bound the clock can't represent. Taken once,
+    /// before the retry, so the bound covers every resend.
     pub fn one_shot_deadline(client: &Client, kind: OneShotKind) -> Option<Instant> {
-        client.one_shot_bound(kind).map(|timeout| Instant::now() + timeout)
+        client.one_shot_bound(kind).and_then(|timeout| Instant::now().checked_add(timeout))
     }
 
     /// `Error::Timeout` once `deadline` has passed. Checked before each
@@ -404,20 +409,23 @@ mod async_impl {
         encoder: impl Fn() -> Result<Vec<u8>, Error>,
         processor: impl Fn(&ResponseMessage) -> Result<Option<R>, Error>,
     ) -> Result<R, Error> {
-        let deadline = Instant::now() + client.one_shot_wait();
+        // `None`: a wait the clock can't represent never expires.
+        let deadline = Instant::now().checked_add(client.one_shot_wait());
 
-        crate::common::retry::retry_on_connection_reset(client, Some(deadline), || async {
-            check_deadline(Some(deadline))?;
+        crate::common::retry::retry_on_connection_reset(client, deadline, || async {
+            check_deadline(deadline)?;
             let request = encoder()?;
             let mut subscription = client.shared_request(message_type).send_raw(request).await?;
 
             loop {
                 // Checked before each read: `timeout_at` polls the read first,
                 // so a run of queued foreign frames would overrun the deadline.
-                if Instant::now() >= deadline {
-                    return Err(Error::Timeout);
-                }
-                if let Some(result) = super::fold_one_shot(subscription.next_before(deadline).await?, &processor)? {
+                let response = match deadline {
+                    None => subscription.next().await,
+                    Some(deadline) if Instant::now() >= deadline => return Err(Error::Timeout),
+                    Some(deadline) => subscription.next_before(deadline).await?,
+                };
+                if let Some(result) = super::fold_one_shot(response, &processor)? {
                     return Ok(result);
                 }
             }
