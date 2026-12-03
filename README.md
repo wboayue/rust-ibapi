@@ -107,9 +107,9 @@ let option = Contract::call("AAPL")
     .expires_on(2024, 12, 20)
     .build()?; // Err if the strike isn't positive and finite
 
-// Futures with convenience methods
+// Futures: the next quarterly month (ES lists Mar/Jun/Sep/Dec)
 let futures = Contract::futures("ES")
-    .front_month()  // Next expiring contract
+    .next_quarter()
     .build();
 
 // Forex pairs
