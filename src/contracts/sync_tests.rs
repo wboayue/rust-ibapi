@@ -173,10 +173,14 @@ fn option_chain() {
         let message_bus = Arc::new(MessageBusStub::with_ordered_responses(test_case.ordered_responses.clone()));
 
         let client = Client::stubbed(message_bus.clone(), server_versions::SEC_DEF_OPT_PARAMS_REQ);
-        let mut builder = client.option_chain(test_case.symbol, test_case.security_type.clone(), test_case.contract_id);
-        if let Some(exchange) = test_case.exchange {
-            builder = builder.exchange(exchange);
-        }
+        let builder = match test_case.fut_fop_exchange {
+            Some(exchange) => {
+                // `futures_option_chain` always sends FUT; the table must agree.
+                assert_eq!(test_case.security_type, SecurityType::Future, "Test '{}'", test_case.name);
+                client.futures_option_chain(test_case.symbol, test_case.contract_id, exchange)
+            }
+            None => client.option_chain(test_case.symbol, test_case.security_type.clone(), test_case.contract_id),
+        };
         let result = builder.subscribe();
 
         assert_eq!(request_message_count(&message_bus), 1, "Test '{}' request count", test_case.name);
@@ -186,7 +190,7 @@ fn option_chain() {
             &option_chain_request()
                 .request_id(TEST_REQ_ID_FIRST)
                 .symbol(test_case.symbol)
-                .exchange(test_case.exchange)
+                .fut_fop_exchange(test_case.fut_fop_exchange)
                 .security_type(test_case.security_type.clone())
                 .contract_id(test_case.contract_id),
         );
@@ -663,7 +667,7 @@ fn option_chain_request_id_known_before_send() {
         &option_chain_request()
             .request_id(request_id)
             .symbol("AAPL")
-            .exchange(None)
+            .fut_fop_exchange(None)
             .security_type(SecurityType::Stock)
             .contract_id(265598),
     );
@@ -697,10 +701,14 @@ fn option_chain_fetch_collects_to_end() {
         let client = Client::stubbed(message_bus.clone(), server_versions::SEC_DEF_OPT_PARAMS_REQ);
 
         // Owned strings, which `impl Into<Symbol>` / `impl Into<Exchange>` take.
-        let mut builder = client.option_chain(test_case.symbol.to_string(), test_case.security_type.clone(), test_case.contract_id);
-        if let Some(exchange) = test_case.exchange {
-            builder = builder.exchange(exchange.to_string());
-        }
+        let builder = match test_case.fut_fop_exchange {
+            Some(exchange) => {
+                // `futures_option_chain` always sends FUT; the table must agree.
+                assert_eq!(test_case.security_type, SecurityType::Future, "Test '{}'", test_case.name);
+                client.futures_option_chain(test_case.symbol.to_string(), test_case.contract_id, exchange.to_string())
+            }
+            None => client.option_chain(test_case.symbol.to_string(), test_case.security_type.clone(), test_case.contract_id),
+        };
         let chains = builder.fetch().unwrap_or_else(|e| panic!("Test '{}' failed: {e}", test_case.name));
 
         assert_eq!(chains.len(), test_case.expected_count, "Test '{}' count mismatch", test_case.name);
@@ -710,7 +718,7 @@ fn option_chain_fetch_collects_to_end() {
             &option_chain_request()
                 .request_id(TEST_REQ_ID_FIRST)
                 .symbol(test_case.symbol)
-                .exchange(test_case.exchange)
+                .fut_fop_exchange(test_case.fut_fop_exchange)
                 .security_type(test_case.security_type.clone())
                 .contract_id(test_case.contract_id),
         );
@@ -732,12 +740,12 @@ fn option_chain_fetch_times_out_without_end_marker() {
 fn option_chain_takes_references_to_newtypes() {
     let message_bus = Arc::new(MessageBusStub::default());
     let client = Client::stubbed(message_bus, server_versions::SEC_DEF_OPT_PARAMS_REQ);
-    let contract = Contract::stock("AAPL").build();
+    let stock = crate::contracts::Symbol::from("AAPL");
+    let future = crate::contracts::Symbol::from("ES");
+    let exchange = crate::contracts::Exchange::from("CME");
 
-    let builder = client
-        .option_chain(&contract.symbol, SecurityType::Stock, 265598)
-        .exchange(&contract.exchange);
-    assert!(builder.subscribe().is_ok());
+    assert!(client.option_chain(&stock, SecurityType::Stock, 265598).subscribe().is_ok());
+    assert!(client.futures_option_chain(&future, 495512563, &exchange).subscribe().is_ok());
 }
 
 #[test]
