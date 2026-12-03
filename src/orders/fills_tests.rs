@@ -130,7 +130,12 @@ fn pair_executions() {
         },
         Case {
             name: "a report without its execution",
-            rows: vec![report_row("r9", 0.5), exec_row(execution("e1")), report_row("e1", 1.25), report_row("r8", 0.75)],
+            rows: vec![
+                report_row("r9", 0.5),
+                exec_row(execution("e1")),
+                report_row("e1", 1.25),
+                report_row("r8", 0.75),
+            ],
             fills: vec![("e1", Some(1.25))],
             unpaired_executions: vec![],
             unpaired_reports: vec!["r9", "r8"],
