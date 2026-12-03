@@ -44,8 +44,8 @@ use super::common::{lock, log_orphan, report_unroutable_frame, Lease, LeaseRef, 
 use super::order_taps::{NewTap, OrderTaps};
 use super::rate_limiter::RateLimiter;
 use super::routing::{
-    classify_error, determine_routing, is_foreign, order_routing_strategy, order_update_notice, DecodedError, ErrorDisposition, OrderRoutingStrategy,
-    RoutingDecision,
+    classify_error, determine_routing, is_foreign, listed_foreign_order, order_routing_strategy, order_update_notice, DecodedError, ErrorDisposition,
+    OrderRoutingStrategy, RoutingDecision,
 };
 use super::{BufferBound, RoutedItem, SharedTicket};
 
@@ -1050,10 +1050,8 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
 
         if !foreign {
             self.order_taps.publish_status(&message);
-        } else if message.message_type() == IncomingMessages::OpenOrder {
-            if let (Some(state), Some(order_id)) = (self.handshake_state.get(), message_order_id) {
-                state.raise_past_listed_order(order_id.value());
-            }
+        } else if let (Some(state), Some(order_id)) = (self.handshake_state.get(), listed_foreign_order(&message, foreign)) {
+            state.raise_past_listed_order(order_id);
         }
 
         match strategy {

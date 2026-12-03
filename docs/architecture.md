@@ -97,6 +97,10 @@ sequenceDiagram
    - An execution row in an `executions` reply carries its request's id and reaches only that
      request, with the commission reports for the executions it lists. Commission reports carry
      only the execution id, so the transport routes them by execution id (`LiveExecutions`).
+   - Another client's `OpenOrder` (an `all_open_orders` reply row) reaches no order route, but
+     the dispatcher raises this client's order-id counter past its order id
+     (`routing::listed_foreign_order`): TWS raises this client's next valid order id above every
+     order id it lists, and refuses lower ones, without sending the new id.
 
 ## Module Structure
 
@@ -210,7 +214,6 @@ The `Client` can be shared between threads for concurrent operations:
 - While the session is down, sends are refused with `Error::Reconnecting`, before anything is written (`Error::is_unsent()` and `is_connection_lost()` both return `true` for it), and `is_connected()` reports false until the replayed handshake completes (it is a snapshot: a call made right after the check can still be refused). The refusal covers the whole reconnect, handshake included: a send that overlaps it either completes on the old socket before the reconnect starts or is refused, so nothing is written to the new socket before it is live. A write still pending on the lost connection (a TCP write has no timeout, so one to a peer that stopped reading can block indefinitely) is failed with `Error::ConnectionReset` first, so it cannot stall the reconnect. One-shot requests (`server_time`, `managed_accounts`, `historical_data`, ...) wait for the reconnect, up to their deadline, and retry on either error (a last attempt refused after an earlier one may have been written is reported as `Error::ConnectionReset`): `Error::Timeout` if the deadline passes first, `Error::ConnectionFailed` if the reconnect gives up, `Error::Shutdown` on shutdown
 - The market data type set with `switch_market_data_type` is not kept by TWS across reconnects, so the reconnect re-sends the last one after the handshake, before the session is reported live
 - The handshake's order-id floor and server version are applied to the client before the session is reported live (`HandshakeState::refresh`): order ids never resume below the new floor, and requests sent after the reconnect are checked and decoded against the new version
-- Another client's `OpenOrder` frame (an `all_open_orders` reply) raises the order-id floor past its order id (`HandshakeState::raise_past_listed_order`): TWS raises this client's next valid order id above every order id it lists, and refuses lower ones, without sending the new id
 - Once the reconnected session is live, `NoticeEvent::Gap(Gap::Reconnected)` is published to the notice stream: TWS never frames the reconnect itself and does not replay 1101/1102 on the new connection, so the notice stream is otherwise blind to the socket generation change. Resubscribing from its handler lands on the new session
 - On shutdown (`disconnect()` or dropping the client), every live subscription yields `Err(Error::Shutdown)`, then ends; the notice stream just ends
 

@@ -578,72 +578,23 @@ fn reconnect_refreshes_handshake_state() -> Result<(), Error> {
 /// Listing another client's open order makes TWS raise this client's next
 /// valid order id past it without saying so; the dispatcher raises the local
 /// floor to match. Only another client's `OpenOrder` does: this client's own
-/// order and a completed order leave it.
+/// order and a completed order leave it, and it never lowers the counter.
 #[test]
 fn foreign_open_order_raises_order_id_floor() -> Result<(), Error> {
-    use crate::client::ids::REQUEST_ID_FLOOR;
-    use crate::testdata::builders::orders::{completed_order, open_order};
+    use crate::common::test_utils::listed_orders::{listed_order_cases, next_two_checked};
 
-    let cases = [
-        (
-            "another client's open order",
-            helpers::binary_proto(
-                IncomingMessages::OpenOrder as i32,
-                &open_order().order_id(500001).client_id(9420).to_proto(),
-            ),
-            [Ok(500002), Ok(500003)],
-        ),
-        (
-            "this client's open order",
-            helpers::binary_proto(
-                IncomingMessages::OpenOrder as i32,
-                &open_order().order_id(500001).client_id(CLIENT_ID).to_proto(),
-            ),
-            [Ok(100), Ok(101)],
-        ),
-        (
-            "another client's completed order",
-            helpers::binary_proto(
-                IncomingMessages::CompletedOrder as i32,
-                &completed_order().order_id(500001).client_id(9420).to_proto(),
-            ),
-            [Ok(100), Ok(101)],
-        ),
-        (
-            "last usable order id",
-            helpers::binary_proto(
-                IncomingMessages::OpenOrder as i32,
-                &open_order().order_id(REQUEST_ID_FLOOR - 2).client_id(9420).to_proto(),
-            ),
-            [Ok(REQUEST_ID_FLOOR - 1), Err(REQUEST_ID_FLOOR)],
-        ),
-        (
-            "foreign order near i32::MAX",
-            helpers::binary_proto(
-                IncomingMessages::OpenOrder as i32,
-                &open_order().order_id(i32::MAX - 1).client_id(9420).to_proto(),
-            ),
-            [Err(i32::MAX), Err(i32::MAX)],
-        ),
-    ];
-    for (name, frame, expected) in cases {
+    for case in listed_order_cases(CLIENT_ID) {
         let (stream, bus) = make_bus();
-        let order_ids = Arc::new(ClientIdManager::new(100)?);
+        let order_ids = Arc::new(ClientIdManager::new(case.start)?);
         bus.set_handshake_state(HandshakeState {
             order_ids: order_ids.clone(),
             server_version: Arc::new(ServerVersion::new(crate::server_versions::PROTOBUF_REST_MESSAGES_3)),
         });
 
-        stream.push_inbound(frame);
+        stream.push_inbound(case.frame);
         bus.dispatch()?;
 
-        let allocated = [order_ids.next_order_id(), order_ids.next_order_id()];
-        let checked = allocated.map(|id| match id.checked() {
-            Ok(id) => Ok(id.value()),
-            Err(Error::OrderIdInRequestRange { order_id }) => Err(order_id),
-            Err(error) => panic!("{name}: unexpected error {error}"),
-        });
-        assert_eq!(checked, expected, "{name}");
+        assert_eq!(next_two_checked(&order_ids, case.label), case.expected, "{}", case.label);
     }
     Ok(())
 }

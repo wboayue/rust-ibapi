@@ -99,8 +99,7 @@ impl Client {
     /// 1. [`Self::open_orders`]: this client's open orders and their statuses.
     ///    Not [`Self::all_open_orders`]: it also lists other clients' orders,
     ///    and TWS raises this client's next valid order id past the highest
-    ///    id it lists, so the client's own counter falls behind and its next
-    ///    order is refused with 103 (duplicate order id).
+    ///    id it lists (the client raises its own counter to match).
     /// 2. [`Self::completed_orders`]`(ApiOnly::No)`: orders that filled or were
     ///    cancelled during the gap.
     /// 3. [`Self::executions`] with a default [`ExecutionFilter`]: fills and

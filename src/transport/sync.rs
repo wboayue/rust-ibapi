@@ -27,8 +27,8 @@ use super::rate_limiter::RateLimiter;
 use super::raw_capture::RawFrameTap;
 use super::route_table::{Registration, RouteTable, WriteState};
 use super::routing::{
-    classify_error, determine_routing, is_foreign, order_routing_strategy, order_update_notice, DecodedError, ErrorDisposition, OrderRoutingStrategy,
-    RoutingDecision,
+    classify_error, determine_routing, is_foreign, listed_foreign_order, order_routing_strategy, order_update_notice, DecodedError, ErrorDisposition,
+    OrderRoutingStrategy, RoutingDecision,
 };
 use super::{
     Admit, BoundState, BufferBound, InternalSubscription, MessageBus, ReplySkip, Response, RoutedItem, SharedCounts, SharedTicket, Signal,
@@ -900,10 +900,8 @@ impl<S: Stream> TcpMessageBus<S> {
 
         if !foreign {
             self.order_taps.publish_status(&message);
-        } else if message.message_type() == IncomingMessages::OpenOrder {
-            if let (Some(state), Some(order_id)) = (self.handshake_state.get(), message_order_id) {
-                state.raise_past_listed_order(order_id.value());
-            }
+        } else if let (Some(state), Some(order_id)) = (self.handshake_state.get(), listed_foreign_order(&message, foreign)) {
+            state.raise_past_listed_order(order_id);
         }
 
         match strategy {
