@@ -9,7 +9,7 @@ triggers:
   - about to write Error::InvalidArgument(format!(..))
 symbols: [Error::Validation, Error::InvalidArgument, ValidationError, ibapi::builder]
 related: [builder-enum-coverage, param-budget, id-partition]
-precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428", "#1444", "#1467", "#1482", "#1495", "#1483", "#1518"]
+precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428", "#1444", "#1467", "#1482", "#1495", "#1483", "#1518", "#1527"]
 ---
 
 Classify by what the check rejects, not by where the value probably came from or who is likely
@@ -156,3 +156,9 @@ fields still pays for typestate only in the setters that change the state.
 - #1518 — `register_timezone_alias` returns `InvalidArgument` for an empty name or a target the
   tz database does not resolve: an alias configures how the client reads TWS's zone names and is
   part of no request, like a `ClientBuilder` setting.
+- #1527 — `option_chain` with `SecurityType::Future` is `InvalidArgument` from `subscribe` and
+  `fetch`, with nothing sent. Since #1513 only `futures_option_chain` sends the exchange TWS
+  requires for a futures underlying, so no value makes that request valid (TWS answered 321),
+  the same shape as `WhatToShow::Schedule` in #1482. The same check gives an empty exchange passed
+  to `futures_option_chain` `ValidationError::InvalidField`: there the request shape is right and
+  the value is bad, though TWS answers both with the same 321.

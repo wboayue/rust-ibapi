@@ -109,7 +109,7 @@ rows and notes.
 | [`contract_details` returns a builder; `contract_details_stream` is removed](#contract_details-returns-a-builder-contract_details_stream-is-removed) | compile |  |
 | [Contract builders drop the symbol type parameter](#contract-builders-drop-the-symbol-type-parameter) | compile |  |
 | [`SecurityType::Other` is `SecurityType::Unknown`](#securitytypeother-is-securitytypeunknown) | compile |  |
-| [`OptionChainBuilder::exchange` is `futures_option_chain`](#optionchainbuilderexchange-is-futures_option_chain) | compile |  |
+| [`OptionChainBuilder::exchange` is `futures_option_chain`](#optionchainbuilderexchange-is-futures_option_chain) | mixed | `option_chain` with `SecurityType::Future` is `InvalidArgument`, not TWS's 321 |
 | [`FuturesBuilder::front_month()` and `ContractMonth::front()` are removed](#futuresbuilderfront_month-and-contractmonthfront-are-removed) | compile |  |
 
 **[Orders and executions](#orders-and-executions)**
@@ -1902,7 +1902,13 @@ let subscription = client.futures_option_chain("ES", es_contract_id, "CME").subs
 ```
 
 The compiler finds every `.exchange(..)` call. A stock underlying that called it got no chain;
-drop the call. See
+drop the call.
+
+`option_chain` with `SecurityType::Future` now returns `Error::InvalidArgument` from
+`subscribe()` and `fetch()` themselves, with nothing sent. It used to send, `subscribe()`
+returned `Ok`, and TWS's 321 "Missing exchange for security type FUT" arrived in the stream as an
+`Error::Notice`. Move that handling to the `subscribe()` call, or switch to `futures_option_chain`.
+An empty exchange there (`""`), which TWS rejects the same way, is `Error::Validation`. See
 [wire facts](wire-facts/contracts.md#option-chain-futfopexchange-required-for-futures-empty-chain-for-stocks).
 
 ### `FuturesBuilder::front_month()` and `ContractMonth::front()` are removed

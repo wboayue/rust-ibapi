@@ -817,6 +817,45 @@ async fn option_chain_fetch_times_out_without_end_marker() {
     assert!(matches!(result, Err(crate::Error::Timeout)), "{result:?}");
 }
 
+/// `option_chain` can't send the exchange a futures underlying needs, so TWS would answer
+/// 321; both terminals refuse it before writing.
+#[tokio::test]
+async fn option_chain_for_a_future_returns_invalid_argument_and_sends_nothing() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus.clone(), server_versions::SEC_DEF_OPT_PARAMS_REQ);
+
+    let subscribed = client.option_chain("ES", SecurityType::Future, 495512563).subscribe().await;
+    assert!(
+        matches!(&subscribed, Err(Error::InvalidArgument(m)) if m.contains("futures_option_chain")),
+        "subscribe: {:?}",
+        subscribed.err()
+    );
+    let fetched = client.option_chain("ES", SecurityType::Future, 495512563).fetch().await;
+    assert!(
+        matches!(&fetched, Err(Error::InvalidArgument(m)) if m.contains("futures_option_chain")),
+        "fetch: {:?}",
+        fetched.err()
+    );
+    assert_eq!(request_message_count(&message_bus), 0, "a refused request was written");
+}
+
+/// An empty exchange gets the same 321 from TWS as none; both terminals refuse it.
+#[tokio::test]
+async fn futures_option_chain_with_empty_exchange_returns_validation_error_and_sends_nothing() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus.clone(), server_versions::SEC_DEF_OPT_PARAMS_REQ);
+
+    let subscribed = client.futures_option_chain("ES", 495512563, "").subscribe().await;
+    assert!(
+        matches!(&subscribed, Err(Error::Validation(crate::builder::ValidationError::InvalidField { field, .. })) if field.contains("exchange")),
+        "subscribe: {:?}",
+        subscribed.err()
+    );
+    let fetched = client.futures_option_chain("ES", 495512563, "").fetch().await;
+    assert!(matches!(&fetched, Err(Error::Validation(_))), "fetch: {:?}", fetched.err());
+    assert_eq!(request_message_count(&message_bus), 0, "a refused request was written");
+}
+
 #[tokio::test]
 async fn option_chain_takes_references_to_newtypes() {
     let message_bus = Arc::new(MessageBusStub::default());
