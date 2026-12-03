@@ -366,7 +366,9 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// }
     /// ```
     pub async fn collect_until(&mut self, timeout: Duration, stop: impl FnMut(&[T]) -> bool) -> Result<Vec<T>, CollectError<T>> {
-        let (rows, stopped) = self.collect_core(Bound::At(tokio::time::Instant::now() + timeout), stop).await;
+        let (rows, stopped) = self
+            .collect_core(tokio::time::Instant::now().checked_add(timeout).map_or(Bound::None, Bound::At), stop)
+            .await;
         stopped.into_collected(rows)
     }
 
@@ -415,7 +417,9 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// }
     /// ```
     pub async fn collect_to_end_within(&mut self, timeout: Duration) -> Result<Vec<T>, Error> {
-        let (rows, stopped) = self.collect_core(Bound::At(tokio::time::Instant::now() + timeout), |_| false).await;
+        let (rows, stopped) = self
+            .collect_core(tokio::time::Instant::now().checked_add(timeout).map_or(Bound::None, Bound::At), |_| false)
+            .await;
         stopped.into_result(rows)
     }
 

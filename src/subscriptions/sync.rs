@@ -872,7 +872,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// }
     /// ```
     pub fn collect_until(&self, timeout: Duration, stop: impl FnMut(&[T]) -> bool) -> Result<Vec<T>, CollectError<T>> {
-        let (rows, stopped) = self.collect_core(Bound::At(Instant::now() + timeout), stop);
+        let (rows, stopped) = self.collect_core(Instant::now().checked_add(timeout).map_or(Bound::None, Bound::At), stop);
         stopped.into_collected(rows)
     }
 
@@ -918,7 +918,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// }
     /// ```
     pub fn collect_to_end_within(&self, timeout: Duration) -> Result<Vec<T>, Error> {
-        let (rows, stopped) = self.collect_core(Bound::At(Instant::now() + timeout), |_| false);
+        let (rows, stopped) = self.collect_core(Instant::now().checked_add(timeout).map_or(Bound::None, Bound::At), |_| false);
         stopped.into_result(rows)
     }
 

@@ -203,6 +203,22 @@ fn option_chain() {
     }
 }
 
+/// `Instant + Duration::MAX` overflows; `fetch` then waits with no deadline.
+#[test]
+fn option_chain_fetch_accepts_an_unrepresentable_timeout() {
+    let test_case = option_chain_test_cases().into_iter().next().expect("a case");
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(test_case.ordered_responses.clone()));
+    let client = Client::stubbed(message_bus.clone(), server_versions::SEC_DEF_OPT_PARAMS_REQ).with_one_shot_timeout(std::time::Duration::MAX);
+
+    let chains = client
+        .option_chain(test_case.symbol, test_case.security_type.clone(), test_case.contract_id)
+        .fetch()
+        .expect("a wait past the clock's range is unbounded, not a panic");
+
+    assert_eq!(chains.len(), test_case.expected_count);
+    assert_eq!(request_message_count(&message_bus), 1);
+}
+
 #[test]
 fn stream_decoders() {
     for test_case in stream_decoder_test_cases() {
