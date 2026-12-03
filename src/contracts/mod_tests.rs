@@ -610,7 +610,11 @@ fn last_trade_date_time_joins_expiry_date_and_time() {
         ("AAPL weekly", details(Some("20261127"), "13:15:00"), Some(datetime!(2026-11-27 13:15))),
         ("N225 future", details(Some("20261210"), "15:45:00"), Some(datetime!(2026-12-10 15:45))),
         ("AAPL monthly sends the date alone", details(Some("20261218"), ""), None),
-        ("contract month", details(Some("202612"), "08:30:00"), None),
+        (
+            "contract month (hand-built; the decoder sends a date with a time)",
+            details(Some("202612"), "08:30:00"),
+            None,
+        ),
         (
             "zoned bond text stays unknown",
             details(Some("20430504 16:00 Europe/London"), "16:00"),
@@ -621,7 +625,22 @@ fn last_trade_date_time_joins_expiry_date_and_time() {
     for (label, details, expected) in cases {
         assert_eq!(details.last_trade_date_time().unwrap(), expected, "{label}");
     }
+}
 
-    let bad = details(Some("20261218"), "8:30");
-    assert!(matches!(bad.last_trade_date_time(), Err(Error::Parse { value, .. }) if value == "8:30"));
+#[test]
+fn last_trade_date_time_rejects_a_malformed_time() {
+    for time in ["8:30", "08:30", "25:00:00"] {
+        let details = ContractDetails {
+            contract: Contract {
+                last_trade_date_or_contract_month: Some(Expiry::from_wire("20261218").unwrap()),
+                ..Default::default()
+            },
+            last_trade_time: time.into(),
+            ..Default::default()
+        };
+        assert!(
+            matches!(details.last_trade_date_time(), Err(Error::Parse { ref value, .. }) if value == time),
+            "{time}"
+        );
+    }
 }

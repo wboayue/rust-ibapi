@@ -10,6 +10,7 @@ use crate::contracts::Contract;
 use crate::subscriptions::r#async::Subscription;
 use crate::{Client, Error};
 
+use super::common::bar_pages::{self, BarPages};
 use super::common::tick_pages::{PagedTick, TickPages, MAX_TICKS_PER_REQUEST};
 use super::common::{self, encoders};
 use super::{
@@ -260,6 +261,9 @@ impl Client {
 
 pub(crate) async fn historical_data(client: &Client, request: BarRequest<'_>, request_id: RequestId) -> Result<HistoricalData, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
+    // Before the deadline, so a wait for the pacer is not timed. A resend is counted without
+    // waiting: it is a new request to IB, but the deadline is already running.
+    pace(client, &request).await;
     // One deadline for both reads and every resend.
     let deadline = request_helpers::one_shot_deadline(client, OneShotKind::Download);
     let mut first_id = Some(request_id);
@@ -271,7 +275,10 @@ pub(crate) async fn historical_data(client: &Client, request: BarRequest<'_>, re
             request_helpers::check_deadline(deadline)?;
             let builder = match first_id {
                 Some(id) => client.request_with_id(id),
-                None => client.request(),
+                None => {
+                    count_resend(client, &request);
+                    client.request()
+                }
             };
             let message = request.encode(builder.request_id(), false)?;
 
@@ -292,6 +299,49 @@ pub(crate) async fn historical_data(client: &Client, request: BarRequest<'_>, re
     .await
 }
 
+// Pages `historical_data` backward over a range one request cannot serve; see `BarPages` for the
+// rules. Each page is one `historical_data` call, so it takes its own one-shot deadline and is
+// resent after a connection reset. The first page goes out under `request_id`, the builder's;
+// later pages mint their own.
+pub(crate) async fn historical_data_between(
+    client: &Client,
+    request: BarRequest<'_>,
+    request_id: RequestId,
+    mut pages: BarPages,
+) -> Result<HistoricalData, Error> {
+    let mut first_id = Some(request_id);
+    let mut last_sent: Option<tokio::time::Instant> = None;
+    while let Some((end_date, duration)) = pages.next_request() {
+        if let Some(sent) = last_sent {
+            tokio::time::sleep(bar_pages::request_wait(sent.elapsed())).await;
+        }
+        last_sent = Some(tokio::time::Instant::now());
+        let request_id = first_id.take().unwrap_or_else(|| client.mint_request_id());
+        let page = BarRequest {
+            end_date: Some(end_date),
+            duration,
+            ..request
+        };
+        pages = pages.with_response(historical_data(client, page, request_id).await)?;
+    }
+    pages.finish()
+}
+
+/// Waits for the client's [`HistoricalPacer`](super::HistoricalPacer), if it has one and counts
+/// `request`.
+async fn pace(client: &Client, request: &BarRequest<'_>) {
+    if let Some(pacer) = client.historical_pacer().filter(|_| request.is_paced()) {
+        pacer.acquire().await;
+    }
+}
+
+/// Takes a slot from the client's pacer, if it counts `request`, without waiting for it.
+fn count_resend(client: &Client, request: &BarRequest<'_>) {
+    if let Some(pacer) = client.historical_pacer().filter(|_| request.is_paced()) {
+        pacer.record(std::time::Instant::now());
+    }
+}
+
 /// `request.end_date` is `None`: IBKR requires it with `keep_up_to_date`.
 /// The context flag keeps the mid-stream `End` from skipping drop's cancel.
 pub(crate) async fn historical_data_updates(
@@ -301,6 +351,7 @@ pub(crate) async fn historical_data_updates(
     buffer_limit: Option<usize>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
+    pace(client, &request).await;
     let message = request.encode(request_id.raw(), true)?;
     let context = client.decoder_context().with_keep_up_to_date(true);
     client
@@ -318,6 +369,7 @@ pub(crate) async fn historical_data_subscription(
     buffer_limit: Option<usize>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
+    pace(client, &request).await;
     let message = request.encode(request_id.raw(), false)?;
     client.request_with_id(request_id).send_capped(message, buffer_limit).await
 }

@@ -116,6 +116,9 @@ next; on this date, December 2026.
 
 ### Last trade time and the expiry session
 
+The `last_trade_time` format across 5,723 rows: [contract-details date
+fields](#contract-details-date-fields).
+
 *Live 2026-11-23 18:45-19:00 ET off-hours (Thanksgiving week), paper TWS, server 223;
 contract_details.*
 
@@ -141,11 +144,12 @@ contract_details.*
 - A time comes with every future, futures option, index option, EUREX, OSE, HKFE and ICE
   Europe contract seen, and with US equity weeklies. Standard monthly US equity options sent
   the date alone in this sweep; that is not a fixed rule (see the table below).
-- The zone in tag 4 always equalled `timeZoneId`, but for US equity options the clock does not
+- The zone in tag 4 always equaled `timeZoneId`, but for US equity options the clock does not
   follow it: on CBOE, AAPL and MSFT 20261127 send `13:15:00 US/Central` while CBOE's session
   that day ends at `12:15` Central, and AAPL 20261204 sends `16:15:00 US/Central`. The time is
-  the contract's New York time under the requested exchange's zone label. SPX on CBOE and
-  SPXW on SMART carry Central times under `US/Central`.
+  the contract's New York time under the requested exchange's zone label. SPXW on CBOE and
+  SMART carries Central times under `US/Central`. The AM SPX row's `16:00:00 US/Central`
+  matches no session seen and is unexplained.
 - Zone names seen: `US/Eastern`, `US/Central`, `MET`, `GB-Eire`, `Japan`, `Hongkong`. All are
   legacy aliases, none a canonical IANA name.
 - A contract's own `tradingHours` end on its expiry date when that date falls in the listed
@@ -158,10 +162,13 @@ contract_details.*
   `realExpirationDate` holds the Friday. Querying it by 20261218 draws 200. N225 has the
   same shape (trades to 20261210, expires 20261211).
 - AAPL OPT sessions on SMART run to 16:15 New York and its weeklies carry `16:15:00`: the
-  time matches IB's session close. Compared with no exchange's published hours.
+  time matches IB's session close. Not compared against any exchange's published hours.
 - **Not probed:** UK or HK stock options (VOD options on ICEEU answered; `700` on HKFE drew
   200), bonds, and whether a date-alone contract gains a time once its expiry enters the
   listed week.
+
+#### Per exchange, against the expiry session
+
 *Live 2026-11-24 04:15-04:45 ET off-hours (Thanksgiving week), paper TWS, server 223;
 contract_details per exchange, every contract of one expiry.*
 
@@ -194,8 +201,9 @@ date inside the listed week (20261124, 20261125 or 20261127; 20261127 is a half 
   trade time in New York time on all 15 exchanges probed. CBOE and CBOE2 label it
   `US/Central` and PSE `US/Pacific`, so localizing it with `timeZoneId` puts the expiry one or
   three hours late.
-  Everything else seen states it in `timeZoneId`: index options on CBOE (SPX, SPXW, XSP,
-  RUT, OEX, XEO, VIX), Nasdaq index options, CME, CBOT, NYMEX and COMEX futures options, and
+  Everything else seen states it in `timeZoneId`: index options on CBOE (SPXW, XSP, RUTW,
+  OEX, XEO, VIXW; not SPX, RUT or VIX themselves, none in the listed week), Nasdaq index
+  options (NDXP), CME, CBOT, NYMEX and COMEX futures options, and
   EUREX. Options on non-US stocks state their exchange's zone (SAP on EUREX `17:30:00 MET`, RY
   on CDE `16:00:00 US/Eastern`, VOD on ICEEU `16:30:00 GB-Eire`); none was in the listed week.
 - Compare with `tradingHours`, not `liquidHours`: on SMART, AAPL's liquid session on
@@ -209,9 +217,9 @@ date inside the listed week (20261124, 20261125 or 20261127; 20261127 is a half 
   rule: a contributor's captures of 2026-11-15 (AAPL calls on SMART) had the November monthly
   20261120 as `20261120 16:15:00 US/Eastern` and the 20261204 and 20261211 weeklies as the date
   alone, and 20261127 then carried `16:15:00`, not the `13:15:00` seen here a week later.
-  Inferred: whether a time comes, and which, depends on how near the expiry is. The exchange sessions near them close
-  at 16:00 or 16:15 New York depending on the exchange, which is the uncertainty a fallback
-  would carry.
+  Inferred: whether a time comes, and which, depends on how near the expiry is. The exchange
+  sessions near them close at 16:00 or 16:15 New York depending on the exchange, which is the
+  uncertainty a fallback would carry.
 - An expired contract TWS still lists sends neither: VIXW 20261123, queried on 20261124,
   has empty `lastTradeTime` and empty `timeZoneId`. AAPL 20261120 drew 200.
 - Reply times for one expiry, every strike: 0.2-14 s (SPY 20261231 on CBOE, 650 contracts,
@@ -914,6 +922,7 @@ and CL futures; MBT and ES futures options; AAPL options and stock; 5,723 rows, 
 - `contract_month` was `YYYYMM` and `real_expiration_date` `YYYYMMDD` on every derivative row, and
   both were empty on the stock. `last_trade_time` was a bare `HH:MM:SS` or empty (`10:00:00` and
   `11:00:00` MBT, `08:30:00` ES, `16:15:00` AAPL weeklies, empty on the AAPL December monthly).
+  Which zone that time is in: [last trade time](#last-trade-time-and-the-expiry-session).
   `issue_date`, `next_option_date`, `next_option_type` and `maturity` were empty on every row.
 - **`contract_month` is not always the expiry's month.** On all 134 CL rows it differed from
   the month of `real_expiration_date`: `CLF7` sent `contract_month` `202701` with
