@@ -317,3 +317,50 @@ async fn wsh_event_data_by_filter_sends_date_range() {
             .end_date(Some(time::macros::date!(2024 - 03 - 31))),
     );
 }
+
+/// `fetch` on a filter request sends the filter and returns TWS's first answer, as the contract
+/// form does; a TWS error ends it as `Error::Notice`.
+#[tokio::test]
+async fn wsh_event_data_by_filter_fetch() {
+    use crate::common::test_utils::helpers::proto_error_response;
+    use crate::testdata::builders::wsh::wsh_event_data_response;
+    use crate::wsh::common::test_data::json_responses;
+
+    let event = |data| {
+        proto_response(
+            IncomingMessages::WshEventData,
+            wsh_event_data_response().request_id(TEST_REQ_ID_FIRST).data_json(data).encode_proto(),
+        )
+    };
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        event(json_responses::EVENT_DATA_EARNINGS),
+        event(json_responses::EVENT_DATA_DIVIDEND),
+    ]));
+    let client = Client::stubbed(message_bus.clone(), crate::server_versions::WSH_EVENT_DATA_FILTERS_DATE);
+
+    let events = client
+        .wsh_event_data_by_filter(test_data::TEST_FILTER)
+        .limit(50)
+        .fetch()
+        .await
+        .expect("filter fetch failed");
+
+    assert_eq!(events.data_json, json_responses::EVENT_DATA_EARNINGS, "the first answer");
+    assert_request(
+        &message_bus,
+        0,
+        &wsh_event_data_request()
+            .request_id(TEST_REQ_ID_FIRST)
+            .filter(Some(test_data::TEST_FILTER))
+            .limit(Some(50)),
+    );
+
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![proto_error_response(
+        TEST_REQ_ID_FIRST,
+        10276,
+        "News feed is not allowed.",
+    )]));
+    let client = Client::stubbed(message_bus, crate::server_versions::WSH_EVENT_DATA_FILTERS_DATE);
+    let result = client.wsh_event_data_by_filter(test_data::TEST_FILTER).fetch().await;
+    assert!(matches!(result, Err(Error::Notice(ref notice)) if notice.code == 10276), "got {result:?}");
+}

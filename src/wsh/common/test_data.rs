@@ -3,9 +3,7 @@
 /// Sample JSON responses for testing
 pub mod json_responses {
     pub const METADATA_SIMPLE: &str = r#"{"validated":true,"data":{"metadata":"test"}}"#;
-    #[cfg(feature = "sync")]
     pub const EVENT_DATA_EARNINGS: &str = r#"{"event":"earnings","date":"2024-01-15"}"#;
-    #[cfg(feature = "sync")]
     pub const EVENT_DATA_DIVIDEND: &str = r#"{"event":"dividend","date":"2024-02-01"}"#;
 }
 

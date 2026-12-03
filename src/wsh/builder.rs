@@ -116,7 +116,7 @@ impl<'a, C> WshEventDataBuilder<'a, C> {
 }
 
 /// Builder for Wall Street Horizon events matching a JSON filter.
-#[must_use = "WshEventFilterBuilder does nothing until you call .subscribe()"]
+#[must_use = "WshEventFilterBuilder does nothing until you call .fetch() or .subscribe()"]
 pub struct WshEventFilterBuilder<'a, C> {
     client: &'a C,
     filter: &'a str,
@@ -151,16 +151,13 @@ use time::macros::date;
 
 let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
 
-let subscription = client
+let events = client
     .wsh_event_data_by_filter("{}")
     .starting(date!(2024 - 01 - 01))
     .ending(date!(2024 - 03 - 31))
-    .subscribe()
+    .fetch()
     .expect("request failed");
-
-for event in subscription.iter_data() {
-    println!("{:?}", event.expect("decode error"));
-}
+println!("{}", events.data_json);
 ```
 "#
     )]
@@ -175,18 +172,14 @@ use time::macros::date;
 async fn main() {
     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
 
-    let subscription = client
+    let events = client
         .wsh_event_data_by_filter("{}")
         .starting(date!(2024 - 01 - 01))
         .ending(date!(2024 - 03 - 31))
-        .subscribe()
+        .fetch()
         .await
         .expect("request failed");
-
-    let mut events = subscription.filter_data();
-    while let Some(event) = events.next().await {
-        println!("{:?}", event.expect("decode error"));
-    }
+    println!("{}", events.data_json);
 }
 ```
 "#
@@ -209,15 +202,12 @@ use time::macros::date;
 
 let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
 
-let subscription = client
+let events = client
     .wsh_event_data_by_filter("{}")
     .ending(date!(2024 - 03 - 31))
-    .subscribe()
+    .fetch()
     .expect("request failed");
-
-for event in subscription.iter_data() {
-    println!("{:?}", event.expect("decode error"));
-}
+println!("{}", events.data_json);
 ```
 "#
     )]
@@ -232,17 +222,13 @@ use time::macros::date;
 async fn main() {
     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
 
-    let subscription = client
+    let events = client
         .wsh_event_data_by_filter("{}")
         .ending(date!(2024 - 03 - 31))
-        .subscribe()
+        .fetch()
         .await
         .expect("request failed");
-
-    let mut events = subscription.filter_data();
-    while let Some(event) = events.next().await {
-        println!("{:?}", event.expect("decode error"));
-    }
+    println!("{}", events.data_json);
 }
 ```
 "#
@@ -320,13 +306,29 @@ impl<'a> WshEventDataBuilder<'a, crate::client::sync::Client> {
     /// println!("{events:?}");
     /// ```
     pub fn fetch(self) -> Result<WshEventData, Error> {
-        crate::wsh::sync::wsh_event_data_by_contract(self.client, self.contract_id, self.start_date, self.end_date, self.limit, self.auto_fill)
+        crate::wsh::sync::fetch_event_data(
+            self.client,
+            Some(self.contract_id),
+            None,
+            self.start_date,
+            self.end_date,
+            self.limit,
+            self.auto_fill,
+        )
     }
 }
 
 #[cfg(feature = "sync")]
 impl<'a> WshEventFilterBuilder<'a, crate::client::sync::Client> {
-    /// Submit the request and return a subscription of matching events.
+    /// Submit the request and return TWS's first answer, then cancel the request, as
+    /// [`WshEventDataBuilder::fetch`] does for a contract: both send the same request message and
+    /// get the same reply. Whether TWS sends more than one answer to a filter request, or pushes
+    /// later updates, is not established (#1496); [`subscribe`](Self::subscribe) reads them all.
+    ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
+    /// [`Error::Notice`] for a TWS error such as 10276, which a paper account without the WSH
+    /// subscription draws.
     ///
     /// # Examples
     ///
@@ -336,9 +338,40 @@ impl<'a> WshEventFilterBuilder<'a, crate::client::sync::Client> {
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     ///
     /// // See https://www.interactivebrokers.com/campus/ibkr-api-page/twsapi-doc/#wsheventdata-object
+    /// let events = client.wsh_event_data_by_filter("{}").limit(10).fetch().expect("request failed");
+    /// println!("{}", events.data_json);
+    /// ```
+    pub fn fetch(self) -> Result<WshEventData, Error> {
+        crate::wsh::sync::fetch_event_data(
+            self.client,
+            None,
+            Some(self.filter),
+            self.start_date,
+            self.end_date,
+            self.limit,
+            self.auto_fill,
+        )
+    }
+
+    /// Submit the request and return a subscription of every answer TWS sends.
+    ///
+    /// The subscription does not end by itself: TWS sends no end marker for WSH event data, so
+    /// a plain `for` loop blocks after the last answer. Bound the read, as below, or use
+    /// [`fetch`](Self::fetch) for the first answer.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use std::time::Duration;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    ///
+    /// // See https://www.interactivebrokers.com/campus/ibkr-api-page/twsapi-doc/#wsheventdata-object
     /// let subscription = client.wsh_event_data_by_filter("{}").limit(10).subscribe().expect("request failed");
     ///
-    /// for event in subscription.iter_data() {
+    /// // Stops once no answer has arrived for 10 seconds.
+    /// for event in subscription.timeout_iter_data(Duration::from_secs(10)) {
     ///     println!("{:?}", event.expect("decode error"));
     /// }
     /// ```
@@ -381,20 +414,70 @@ impl<'a> WshEventDataBuilder<'a, crate::client::r#async::Client> {
     /// }
     /// ```
     pub async fn fetch(self) -> Result<WshEventData, Error> {
-        crate::wsh::r#async::wsh_event_data_by_contract(self.client, self.contract_id, self.start_date, self.end_date, self.limit, self.auto_fill)
-            .await
+        crate::wsh::r#async::fetch_event_data(
+            self.client,
+            Some(self.contract_id),
+            None,
+            self.start_date,
+            self.end_date,
+            self.limit,
+            self.auto_fill,
+        )
+        .await
     }
 }
 
 #[cfg(feature = "async")]
 impl<'a> WshEventFilterBuilder<'a, crate::client::r#async::Client> {
-    /// Submit the request and return a subscription of matching events.
+    /// Submit the request and return TWS's first answer, then cancel the request, as
+    /// [`WshEventDataBuilder::fetch`] does for a contract: both send the same request message and
+    /// get the same reply. Whether TWS sends more than one answer to a filter request, or pushes
+    /// later updates, is not established (#1496); [`subscribe`](Self::subscribe) reads them all.
+    ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
+    /// [`Error::Notice`] for a TWS error such as 10276, which a paper account without the WSH
+    /// subscription draws.
     ///
     /// # Examples
     ///
     /// ```no_run
-    /// use ibapi::prelude::*;
+    /// use ibapi::Client;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///
+    ///     // See https://www.interactivebrokers.com/campus/ibkr-api-page/twsapi-doc/#wsheventdata-object
+    ///     let events = client.wsh_event_data_by_filter("{}").limit(10).fetch().await.expect("request failed");
+    ///     println!("{}", events.data_json);
+    /// }
+    /// ```
+    pub async fn fetch(self) -> Result<WshEventData, Error> {
+        crate::wsh::r#async::fetch_event_data(
+            self.client,
+            None,
+            Some(self.filter),
+            self.start_date,
+            self.end_date,
+            self.limit,
+            self.auto_fill,
+        )
+        .await
+    }
+
+    /// Submit the request and return a subscription of every answer TWS sends.
+    ///
+    /// The subscription does not end by itself: TWS sends no end marker for WSH event data, so
+    /// a plain read loop waits after the last answer. Bound the read, as below, or use
+    /// [`fetch`](Self::fetch) for the first answer.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
     /// use futures::StreamExt;
+    /// use ibapi::prelude::*;
+    /// use std::time::Duration;
     ///
     /// #[tokio::main]
     /// async fn main() {
@@ -403,8 +486,9 @@ impl<'a> WshEventFilterBuilder<'a, crate::client::r#async::Client> {
     ///     // See https://www.interactivebrokers.com/campus/ibkr-api-page/twsapi-doc/#wsheventdata-object
     ///     let subscription = client.wsh_event_data_by_filter("{}").limit(10).subscribe().await.expect("request failed");
     ///
+    ///     // Stops once no answer has arrived for 10 seconds.
     ///     let mut events = subscription.filter_data();
-    ///     while let Some(event) = events.next().await {
+    ///     while let Ok(Some(event)) = tokio::time::timeout(Duration::from_secs(10), events.next()).await {
     ///         println!("{:?}", event.expect("decode error"));
     ///     }
     /// }
