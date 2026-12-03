@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `ExecutionData::request_id` is `Option<i32>`: `Some` with the request's id on a row that answers `executions`, `None` on an execution that answers no request, such as a live fill on `place_order` or `order_update_stream`, which read `-1`, and `0` when TWS left the id out. A live fill serializes `null`; 6.x JSON loads as stored. See [`docs/migration-7.0.md`](docs/migration-7.0.md#executiondatarequest_id-is-optioni32) (#1533).
 - `AccountPortfolioValue::unrealized_pnl` is `Option<f64>`, `None` where TWS leaves the figure out, as it did on a flat position's row (live 2026-11-15), which read as `0.0`. Unset serializes as `null`; a stored `0.0` loads as `Some(0.0)`. See [`docs/migration-7.0.md`](docs/migration-7.0.md#accountportfoliovalueunrealized_pnl-is-optionf64) (#1529).
 
 ### Changed

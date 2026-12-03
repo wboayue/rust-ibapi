@@ -1,7 +1,7 @@
 use crate::common::test_utils::helpers::assert_decimal_parse_error;
 
 use super::*;
-use crate::common::test_utils::helpers::{assert_missing_field, assert_rejects_text_framing};
+use crate::common::test_utils::helpers::{assert_missing_field, assert_rejects_text_framing, TEST_REQ_ID_FIRST};
 use crate::contracts::Symbol;
 use crate::messages::IncomingMessages;
 use crate::orders::{Action, OptionExerciseType, OrderStatusKind, OrderType, UnknownCondition};
@@ -174,7 +174,7 @@ fn decode_commission_and_fees_report_proto_works() {
 #[test]
 fn decode_execution_data_proto_works() {
     let proto_msg = crate::proto::ExecutionDetails {
-        req_id: Some(42),
+        req_id: Some(TEST_REQ_ID_FIRST),
         contract: Some(crate::proto::Contract {
             con_id: Some(265598),
             symbol: Some("AAPL".into()),
@@ -197,7 +197,7 @@ fn decode_execution_data_proto_works() {
     };
 
     let result = decode_execution_data_proto(proto_msg).unwrap();
-    assert_eq!(result.request_id, 42);
+    assert_eq!(result.request_id, Some(TEST_REQ_ID_FIRST));
     assert_eq!(result.contract.contract_id, 265598);
     assert_eq!(result.execution.execution_id, "exec001");
     assert_eq!(result.execution.account, "DU1234");
@@ -348,7 +348,7 @@ fn decode_execution_data_proto_via_builder() {
     use crate::testdata::builders::ResponseProtoEncoder;
 
     let p = execution_data()
-        .request_id(42)
+        .request_id(TEST_REQ_ID_FIRST)
         .order_id(100)
         .contract_id(265598)
         .symbol("AAPL")
@@ -362,7 +362,7 @@ fn decode_execution_data_proto_via_builder() {
         .to_proto();
 
     let result = super::decode_execution_data_proto(p).unwrap();
-    assert_eq!(result.request_id, 42);
+    assert_eq!(result.request_id, Some(TEST_REQ_ID_FIRST));
     assert_eq!(result.contract.contract_id, 265598);
     assert_eq!(result.execution.execution_id, "exec001");
     assert_eq!(result.execution.shares, 50.0);
@@ -370,6 +370,25 @@ fn decode_execution_data_proto_via_builder() {
     assert_eq!(result.execution.perm_id, 99999);
     assert_eq!(result.execution.side, crate::orders::ExecutionSide::Bought);
     assert!(result.execution.is_liquidation);
+}
+
+/// TWS sends -1 on a live fill (live 2026-11-15, paper); only an id in the request range is
+/// a reply to a request.
+#[test]
+fn decode_execution_data_request_id() {
+    use crate::testdata::builders::orders::execution_data;
+
+    let cases = [
+        ("reply row", execution_data().request_id(TEST_REQ_ID_FIRST), Some(TEST_REQ_ID_FIRST)),
+        ("live fill", execution_data().request_id(-1), None),
+        ("absent", execution_data().no_request_id(), None),
+        ("zero", execution_data().request_id(0), None),
+        ("order range", execution_data().request_id(42), None),
+    ];
+    for (name, builder, expected) in cases {
+        let result = super::decode_execution_data_proto(builder.to_proto()).unwrap();
+        assert_eq!(result.request_id, expected, "{name}");
+    }
 }
 
 // =============================================================================

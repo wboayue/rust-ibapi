@@ -1814,8 +1814,13 @@ pub struct Execution {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ExecutionData {
-    /// The request ID associated with this execution.
-    pub request_id: i32,
+    /// The id of the `executions` request this row answers. `None` for an execution that
+    /// answers no request, such as a live fill on `place_order` or `order_update_stream`, which
+    /// TWS sends with `-1` (live: 2026-11-15, paper;
+    /// `docs/wire-facts/orders.md#executions-request-id-on-replies-and-live-fills`). Also `None`
+    /// when TWS omits the id or sends one below `1_500_000_000`, where this crate's request ids
+    /// start.
+    pub request_id: Option<i32>,
     /// The contract that was executed.
     pub contract: Contract,
     /// The execution details.

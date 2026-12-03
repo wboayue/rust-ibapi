@@ -18,11 +18,52 @@ Each row's class says what code written for 6.x sees:
 
 A row counts serde when the serialized form changes, not when the type derives `Serialize`.
 
+**[Orders and executions](#orders-and-executions)**
+
+| Change | Class | Audit |
+|---|---|---|
+| [`ExecutionData::request_id` is `Option<i32>`](#executiondatarequest_id-is-optioni32) | compile + serde | serde: a live fill is `null`; 6.x JSON loads `-1` as `Some(-1)`; `utoipa` schema: the field is nullable |
+
 **[Accounts and portfolio](#accounts-and-portfolio)**
 
 | Change | Class | Audit |
 |---|---|---|
 | [`AccountPortfolioValue::unrealized_pnl` is `Option<f64>`](#accountportfoliovalueunrealized_pnl-is-optionf64) | compile + serde | serde: unset is `null` |
+
+## Orders and executions
+
+### `ExecutionData::request_id` is `Option<i32>`
+
+`ExecutionData::request_id` was an `i32`: the request's id on a row that answers `executions`,
+`-1` on a live fill (TWS's value for "no request"), and `0` when TWS left the field out. It is
+now `Option<i32>`: `Some(id)` on a row that answers `executions`, and `None` on an execution
+that answers no request, such as a live fill on `place_order` or `order_update_stream`
+([wire facts](wire-facts/orders.md#executions-request-id-on-replies-and-live-fills)). An id
+below `1_500_000_000`, where the crate's request ids start, also reads `None`: the same test
+the client uses to route the row.
+
+```rust,ignore
+// 6.x
+if data.request_id == -1 {
+    record_live_fill(&data);
+}
+
+// 7.0
+if data.request_id.is_none() {
+    record_live_fill(&data);
+}
+```
+
+The compiler flags every comparison with an integer, every use as an `i32` and every struct
+literal. It does not catch `{:?}` formatting, which now prints `Some(..)` or `None` where 6.x
+printed the number, including in the `Debug` output of `ExecutionData`.
+
+It does not catch the serialized form either. A live fill's `request_id` now serializes as
+`null`, where it was `-1`, and in the `utoipa` schema the field is nullable and no longer
+required. JSON written by 6.x still deserializes, but as stored: `-1` reads back as `Some(-1)`
+and `0` as `Some(0)`, not `None`. Neither is a value the 7.0 decoder produces, so normalize
+stored rows with `request_id.filter(|id| *id >= 1_500_000_000)` if you compare them with new
+ones.
 
 ## Accounts and portfolio
 
