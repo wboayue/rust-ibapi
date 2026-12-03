@@ -75,6 +75,7 @@ rows and notes.
 | [`Gap` is `#[non_exhaustive]`](#gap-is-non_exhaustive) | none | `Gap` is new in 6.0 ([`SubscriptionItem::Gap`](#stream-gaps-are-subscriptionitemgap-not-negative-code-notices)), so no 5.x code breaks; earlier 6.0 code adds a `_` arm |
 | [Config vocabulary fields are open enums](#config-vocabulary-fields-are-open-enums) | mixed | an empty value is no longer written back by `update_config`; serde: stored `""` loads as `None` |
 | [`Subscription::cancel_and_drain` takes a `Duration`](#subscriptioncancel_and_drain-takes-a-duration) | compile |  |
+| [`StartupMessage::Execution` is `StartupMessage::ExecutionData`](#startupmessageexecution-is-startupmessageexecutiondata) | compile |  |
 
 **[Contracts](#contracts)**
 
@@ -101,6 +102,7 @@ rows and notes.
 | [`ContractDetails` and `OptionComputation` field renames](#contractdetails-and-optioncomputation-field-renames) | compile + serde | serde keys renamed |
 | [`ContractDetails::contract_month` and `real_expiration_date` are `Option<Expiry>`](#contractdetailscontract_month-and-real_expiration_date-are-optionexpiry) | compile + serde | serde: unset is `null` |
 | [`Contract::strike` is `Option<f64>`](#contractstrike-is-optionf64) | compile + serde | serde: an unset strike is `null`, was `0.0` |
+| [`ContractBuilder::stock` and its siblings are removed; `symbol`, `exchange` and `currency` take newtypes](#contractbuilderstock-and-its-siblings-are-removed-symbol-exchange-and-currency-take-newtypes) | compile |  |
 | [`contract_details` returns a builder; `contract_details_stream` is removed](#contract_details-returns-a-builder-contract_details_stream-is-removed) | compile |  |
 | [Contract builders drop the symbol type parameter](#contract-builders-drop-the-symbol-type-parameter) | compile |  |
 
@@ -190,6 +192,7 @@ rows and notes.
 | [`request_fa` is `fa_config`; `subscribe_to_group_events` is `display_group_events`](#request_fa-is-fa_config-subscribe_to_group_events-is-display_group_events) | compile |  |
 | [`PositionUpdate::End`, `PositionUpdateMulti::End` and `FamilyCode::account`](#positionupdateend-positionupdatemultiend-and-familycodeaccount) | compile + serde | serde key `account` |
 | [Account newtypes live at `accounts::`; `account_summary` takes `impl Into<AccountGroup>`](#account-newtypes-live-at-accounts-account_summary-takes-impl-intoaccountgroup) | compile |  |
+| [`AccountSummaryTags::REQ_T_EQUITY` and `REQ_T_MARGIN` are `REG_T_EQUITY` and `REG_T_MARGIN`](#accountsummarytagsreq_t_equity-and-req_t_margin-are-reg_t_equity-and-reg_t_margin) | compile |  |
 
 **[News, scanner and WSH](#news-scanner-and-wsh)**
 
@@ -201,7 +204,7 @@ rows and notes.
 | [`historical_news` takes `total_results: u16`](#historical_news-takes-total_results-u16) | compile |  |
 | [`historical_news` returns a builder](#historical_news-returns-a-builder) | mixed | the time bound now applies, and TWS uses only one |
 | [`ScannerSubscription::new` takes the instrument and scan code; filters move into the struct](#scannersubscriptionnew-takes-the-instrument-and-scan-code-filters-move-into-the-struct) | mixed | blank instrument or scan code is a local `Error::Validation`; serde |
-| [`ScannerSubscription::number_of_rows` is `Option<i32>`](#scannersubscriptionnumber_of_rows-is-optioni32) | mixed | `Some(n)` with `n < 1` is a local `Error::Validation`; serde: stored `-1` loads as `None` |
+| [`ScannerSubscription::number_of_rows` is `Option<u16>`](#scannersubscriptionnumber_of_rows-is-optionu16) | mixed | `Some(0)` is a local `Error::Validation`; serde: stored `-1` and counts above `u16::MAX` load as `None`, other negatives fail |
 | [WSH `limit` takes `u16`; `AutoFill::is_specified` and `DisplayGroupUpdate::new` are removed](#wsh-limit-takes-u16-autofillis_specified-and-displaygroupupdatenew-are-removed) | compile |  |
 
 ## Crate-wide and serde
@@ -1079,6 +1082,26 @@ a zero timeout, with the same outcome as a past deadline in 5.x.
 The timeout runs from the call. In async that is the first poll of the returned future, so a
 future built ahead of its `.await` no longer loses time before it is polled.
 
+### `StartupMessage::Execution` is `StartupMessage::ExecutionData`
+
+The execution variant of `StartupMessage` (passed to `ClientBuilder::startup_callback`) is renamed
+to match `PlaceOrder::ExecutionData`, `OrderUpdate::ExecutionData` and `Executions::ExecutionData`.
+It still carries an `ExecutionData`.
+
+```rust,ignore
+use ibapi::StartupMessage;
+
+// 5.x
+if let StartupMessage::Execution(data) = msg { /* data.execution, data.contract */ }
+
+// 6.0
+if let StartupMessage::ExecutionData(data) = msg { /* data.execution, data.contract */ }
+```
+
+The compiler finds every use of the old name. `StartupMessage` is `#[non_exhaustive]`, so a
+`match` already has a `_` arm: an `Execution` arm that is deleted rather than renamed compiles,
+and executions then fall to the `_` arm without a report. `StartupMessage` has no serde derive.
+
 ## Contracts
 
 ### `ComboLegOpenClose` and `MarketDataType` keep unrecognized codes
@@ -1598,6 +1621,72 @@ The compiler finds every read or write of the field as an `f64`; the wire is unc
 serialized `Contract` writes `null` for an unset strike where it wrote `0.0`. Deserializing
 reads `0.0`, `null` and a missing key as `None`, so 5.x JSON loads. The `utoipa` schema is a
 nullable number.
+
+### `ContractBuilder::stock` and its siblings are removed; `symbol`, `exchange` and `currency` take newtypes
+
+`ContractBuilder::stock`, `option`, `futures`, `continuous_futures` and `crypto` took
+`(symbol, exchange, currency)` as three arguments of one generic type, so
+`ContractBuilder::stock("AAPL", "USD", "SMART")`, with exchange and currency swapped,
+compiled. They are removed. Use the typed entry points, which name the exchange and currency in
+`on_exchange(..)` and `in_currency(..)` and default both:
+
+| 5.x | 6.0 | Defaults |
+|---|---|---|
+| `ContractBuilder::stock(sym, ex, cur)` | `Contract::stock(sym).on_exchange(ex).in_currency(cur)` | `SMART`, `USD` |
+| `ContractBuilder::option(sym, ex, cur)` | `Contract::call(sym)` / `Contract::put(sym)`, then `.strike(..)`, `.expires_on(..)`, `.on_exchange(ex)`, `.in_currency(cur)` | `SMART`, `USD`, multiplier `100` |
+| `ContractBuilder::futures(sym, ex, cur)` | `Contract::futures(sym).expires_in(month)` (or `.any_month()`), `.on_exchange(ex)`, `.in_currency(cur)` | `CME`, `USD` |
+| `ContractBuilder::continuous_futures(sym, ex, cur)` | `Contract::continuous_futures(sym).on_exchange(ex).in_currency(cur)` | `CME`, `USD` |
+| `ContractBuilder::crypto(sym, ex, cur)` | `Contract::crypto(sym).on_exchange(ex).in_currency(cur)` | `PAXOS`, `USD` |
+
+```rust,ignore
+// 5.x
+let aapl = ContractBuilder::stock("AAPL", "SMART", "USD").build()?;
+let call = ContractBuilder::option("AAPL", "SMART", "USD")
+    .strike(150.0)
+    .right(OptionRight::Call)
+    .last_trade_date_or_contract_month("20261218")
+    .build()?;
+let es = ContractBuilder::futures("ES", "CME", "USD")
+    .last_trade_date_or_contract_month("202612")
+    .build()?;
+let es_cont = ContractBuilder::continuous_futures("ES", "CME", "USD").build()?;
+let btc = ContractBuilder::crypto("BTC", "PAXOS", "USD").build()?;
+
+// 6.0
+let aapl = Contract::stock("AAPL").build();
+let call = Contract::call("AAPL").strike(150.0).expires_on(2026, 12, 18).build()?;
+let es = Contract::futures("ES").expires_in(ContractMonth::new(2026, 12)?).build();
+let es_cont = Contract::continuous_futures("ES").build();
+let btc = Contract::crypto("BTC").build();
+```
+
+Each builds the same `Contract` as the 5.x line except for an option's multiplier, which is
+`"100"` where the 5.x constructor left it empty unless `.multiplier(..)` set it. Set
+`.multiplier(..)` on the option builder for another value.
+
+At the call site, `build()` cannot fail for stocks, futures, continuous futures and crypto, so
+drop the `?`. The option builder's `build()` returns `Result<Contract, ValidationError>`, which
+`?` converts to `Error::Validation`.
+
+For a setter the typed builders lack (`contract_id`, `description`, a `YYYYMMDD` futures
+expiry, ...), spell out the chain the constructor ran:
+
+```rust,ignore
+let aapl = ContractBuilder::new()
+    .symbol("AAPL")
+    .security_type(SecurityType::Stock)
+    .exchange("SMART")
+    .currency("USD")
+    .description("Apple Inc.")
+    .build()?;
+```
+
+`ContractBuilder::symbol`, `exchange`, `primary_exchange` and `currency` take
+`impl Into<Symbol>`, `impl Into<Exchange>` and `impl Into<Currency>` instead of
+`impl Into<String>`, as the typed builders do. `&str`, `String` and `&String` still compile,
+and the newtypes, owned or borrowed, now do too; another
+`Into<String>` type, such as `Cow<str>`, needs `.into_owned()` or `.to_string()`. The wire is
+unchanged.
 
 ### `contract_details` returns a builder; `contract_details_stream` is removed
 
@@ -3731,6 +3820,24 @@ let summary = client.account_summary(&AccountGroup("All".to_string()), AccountSu
 let summary = client.account_summary("All", AccountSummaryTags::ALL)?;
 ```
 
+### `AccountSummaryTags::REQ_T_EQUITY` and `REQ_T_MARGIN` are `REG_T_EQUITY` and `REG_T_MARGIN`
+
+The two constants send `"RegTEquity"` and `"RegTMargin"` (Regulation T), which their names
+misspelled as `REQ_T`. They are renamed with no alias; the values are unchanged.
+`AccountSummaryTags` is an empty enum instead of an empty struct, so the other constants keep
+their paths but `AccountSummaryTags {}` no longer constructs a value.
+
+```rust,ignore
+// 5.x
+let tags = &[AccountSummaryTags::REQ_T_EQUITY, AccountSummaryTags::REQ_T_MARGIN];
+// 6.0
+let tags = &[AccountSummaryTags::REG_T_EQUITY, AccountSummaryTags::REG_T_MARGIN];
+let summary = client.account_summary("All", tags)?;
+```
+
+The compiler finds every use. Nothing changes on the wire, and `AccountSummaryTags::ALL` holds
+the same 30 tags: every constant except `LEDGER`, with `LEDGER_ALL` in its place.
+
 ## News, scanner and WSH
 
 ### `ArticleType` keeps unrecognized codes
@@ -3911,17 +4018,21 @@ compiles unchanged; an `i32` variable needs `i64::from(..)`. What it does not ca
   `filter_options` is a new key, empty when missing.
 - `location_code` stays optional: TWS accepts a scan without one.
 
-### `ScannerSubscription::number_of_rows` is `Option<i32>`
+### `ScannerSubscription::number_of_rows` is `Option<u16>`
 
 `number_of_rows` was an `i32` with two meanings of "not set": `-1`, the default, was sent to
 TWS, and `i32::MAX` was left off the wire. Both get TWS's maximum of 50 rows
 ([wire facts](wire-facts/scanner.md#scanner-row-count)), so the field is now `None` for that.
+A count is a `u16`, like the other row and count parameters (`market_depth`,
+`TickByTickBuilder::history`, the WSH `limit` setters), so a negative count no longer compiles:
+TWS answers counts below -1 with error 162, and `-1`, its "unset", is `None`.
 
 | 5.x | 6.0 |
 |---|---|
-| `number_of_rows: i32`, default `-1` | `number_of_rows: Option<i32>`, `ScannerSubscription::new` sets `None` |
+| `number_of_rows: i32`, default `-1` | `number_of_rows: Option<u16>`, `ScannerSubscription::new` sets `None` |
 | `number_of_rows: 10` | `number_of_rows: Some(10)` |
 | `number_of_rows: -1` or `i32::MAX` | `number_of_rows: None` |
+| `number_of_rows: n` (`n: i32`) | `number_of_rows: Some(u16::try_from(n)?)` (in a fn returning `Box<dyn Error>`) |
 
 ```rust,ignore
 // 5.x
@@ -3937,11 +4048,10 @@ let subscription = ScannerSubscription {
 The compiler reports a bare integer. What it does not catch:
 
 - `scanner_subscription` returns `Error::Validation` (`ValidationError::InvalidField`) for
-  `Some(n)` with `n < 1`. TWS answers 0 and counts below -1 with error 162 "Invalid response size
-  limit". It returns 50 rows for `-1`, but `Some(-1)` is rejected too, since `None` now means
-  "unset".
+  `Some(0)`, without sending. TWS answers 0 with error 162 "Invalid response size limit".
 - JSON written by 5.x has `"number_of_rows": -1` by default. It deserializes as `None`, so a
-  stored scan still gets TWS's maximum. Only `Some(-1)` built in code is rejected.
+  stored scan still gets TWS's maximum; so does a stored count above `u16::MAX` (TWS returns 50
+  rows for a count above 50; probed up to 2147483646). Another negative count fails to deserialize.
 
 ### WSH `limit` takes `u16`; `AutoFill::is_specified` and `DisplayGroupUpdate::new` are removed
 

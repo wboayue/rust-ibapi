@@ -270,6 +270,12 @@ impl From<&String> for Currency {
     }
 }
 
+impl From<&Currency> for Currency {
+    fn from(currency: &Currency) -> Self {
+        currency.clone()
+    }
+}
+
 impl fmt::Display for Currency {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.0)
