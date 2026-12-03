@@ -50,13 +50,13 @@ mod r#async;
 pub struct ScannerSubscription {
     /// The number of rows to return, at least 1. `None` asks for TWS's maximum, which is also
     /// what it returns for a larger count: 50 rows (live: 2026-11-29, paper).
-    /// `scanner_subscription` rejects `Some(n)` with `n < 1` with
+    /// `scanner_subscription` rejects `Some(0)` with
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField): TWS answers
-    /// 0 and counts below -1 with error 162, and `Some(-1)`, the 5.x "unset" value, is `None` now
-    /// (`docs/wire-facts/scanner.md#scanner-row-count`). Deserializing reads `-1`, the default in
-    /// JSON written by 5.x, as `None`.
+    /// 0 with error 162 (`docs/wire-facts/scanner.md#scanner-row-count`). Deserializing reads `-1`,
+    /// the default in JSON written by 5.x, and a count above `u16::MAX` as `None`, and fails on
+    /// another negative count.
     #[serde(default, deserialize_with = "deserialize_row_count")]
-    pub number_of_rows: Option<i32>,
+    pub number_of_rows: Option<u16>,
     /// The instrument's type for the scan. I.e. STK, FUT.HK, etc. Required: TWS rejects a scan
     /// without one with error 162, so `scanner_subscription` rejects a blank one with
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) (`docs/wire-facts/scanner.md#scanner-required-fields-and-maturity-filters`).
@@ -114,10 +114,17 @@ pub struct ScannerSubscription {
     pub filter_options: Vec<TagValue>,
 }
 
-/// Reads `number_of_rows`, mapping `-1`, the 5.x "unset" value, to `None` so JSON written by 5.x
-/// still requests TWS's maximum instead of failing `scanner_subscription`'s check.
-fn deserialize_row_count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i32>, D::Error> {
-    Ok(Option::<i32>::deserialize(deserializer)?.filter(|&rows| rows != -1))
+/// Reads `number_of_rows` written by 5.x as an `i32`: `-1`, its "unset" value, is `None`, and so
+/// is a count above `u16::MAX`, for which TWS returns its maximum anyway. Another negative count,
+/// which TWS rejects with 162, fails.
+fn deserialize_row_count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u16>, D::Error> {
+    match Option::<i64>::deserialize(deserializer)? {
+        None | Some(-1) => Ok(None),
+        Some(rows) if rows < 0 => Err(serde::de::Error::custom(format!(
+            "number_of_rows {rows}: a row count can't be negative; use null for TWS's maximum"
+        ))),
+        Some(rows) => Ok(u16::try_from(rows).ok()),
+    }
 }
 
 impl ScannerSubscription {

@@ -59,18 +59,22 @@ fn scanner_subscription_schema_describes_maturity_dates_as_strings() {
 }
 
 #[test]
-fn scanner_subscription_deserializes_the_5x_unset_row_count_as_none() {
+fn scanner_subscription_deserializes_5x_row_counts() {
     let mut json = serde_json::to_value(ScannerSubscription::new("STK", "TOP_PERC_GAIN")).unwrap();
     let cases = [
-        (serde_json::json!(-1), None),
-        (serde_json::Value::Null, None),
-        (serde_json::json!(10), Some(10)),
-        (serde_json::json!(0), Some(0)),
+        ("5.x unset", serde_json::json!(-1), Some(None)),
+        ("null", serde_json::Value::Null, Some(None)),
+        ("a count", serde_json::json!(10), Some(Some(10))),
+        ("zero, rejected when sent", serde_json::json!(0), Some(Some(0))),
+        ("largest u16", serde_json::json!(65535), Some(Some(u16::MAX))),
+        ("above u16: TWS's maximum anyway", serde_json::json!(65536), Some(None)),
+        ("5.x i32::MAX", serde_json::json!(i32::MAX), Some(None)),
+        ("negative, TWS's 162", serde_json::json!(-2), None),
     ];
-    for (wire, expected) in cases {
-        json["number_of_rows"] = wire.clone();
-        let decoded: ScannerSubscription = serde_json::from_value(json.clone()).unwrap();
-        assert_eq!(decoded.number_of_rows, expected, "number_of_rows {wire}");
+    for (label, wire, expected) in cases {
+        json["number_of_rows"] = wire;
+        let decoded = serde_json::from_value::<ScannerSubscription>(json.clone()).ok().map(|s| s.number_of_rows);
+        assert_eq!(decoded, expected, "{label}");
     }
 
     assert!(json.as_object_mut().unwrap().remove("number_of_rows").is_some());

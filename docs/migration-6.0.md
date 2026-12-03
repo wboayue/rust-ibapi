@@ -201,7 +201,7 @@ rows and notes.
 | [`historical_news` takes `total_results: u16`](#historical_news-takes-total_results-u16) | compile |  |
 | [`historical_news` returns a builder](#historical_news-returns-a-builder) | mixed | the time bound now applies, and TWS uses only one |
 | [`ScannerSubscription::new` takes the instrument and scan code; filters move into the struct](#scannersubscriptionnew-takes-the-instrument-and-scan-code-filters-move-into-the-struct) | mixed | blank instrument or scan code is a local `Error::Validation`; serde |
-| [`ScannerSubscription::number_of_rows` is `Option<i32>`](#scannersubscriptionnumber_of_rows-is-optioni32) | mixed | `Some(n)` with `n < 1` is a local `Error::Validation`; serde: stored `-1` loads as `None` |
+| [`ScannerSubscription::number_of_rows` is `Option<u16>`](#scannersubscriptionnumber_of_rows-is-optionu16) | mixed | `Some(0)` is a local `Error::Validation`; serde: stored `-1` and counts above `u16::MAX` load as `None`, other negatives fail |
 | [WSH `limit` takes `u16`; `AutoFill::is_specified` and `DisplayGroupUpdate::new` are removed](#wsh-limit-takes-u16-autofillis_specified-and-displaygroupupdatenew-are-removed) | compile |  |
 
 ## Crate-wide and serde
@@ -3946,17 +3946,21 @@ compiles unchanged; an `i32` variable needs `i64::from(..)`. What it does not ca
   `filter_options` is a new key, empty when missing.
 - `location_code` stays optional: TWS accepts a scan without one.
 
-### `ScannerSubscription::number_of_rows` is `Option<i32>`
+### `ScannerSubscription::number_of_rows` is `Option<u16>`
 
 `number_of_rows` was an `i32` with two meanings of "not set": `-1`, the default, was sent to
 TWS, and `i32::MAX` was left off the wire. Both get TWS's maximum of 50 rows
 ([wire facts](wire-facts/scanner.md#scanner-row-count)), so the field is now `None` for that.
+A count is a `u16`, like the other row and count parameters (`market_depth`,
+`TickByTickBuilder::history`, the WSH `limit` setters), so a negative count, which TWS answered
+with error 162, no longer compiles.
 
 | 5.x | 6.0 |
 |---|---|
-| `number_of_rows: i32`, default `-1` | `number_of_rows: Option<i32>`, `ScannerSubscription::new` sets `None` |
+| `number_of_rows: i32`, default `-1` | `number_of_rows: Option<u16>`, `ScannerSubscription::new` sets `None` |
 | `number_of_rows: 10` | `number_of_rows: Some(10)` |
 | `number_of_rows: -1` or `i32::MAX` | `number_of_rows: None` |
+| `number_of_rows: n` (`n: i32`) | `number_of_rows: Some(u16::try_from(n)?)` (in a fn returning `Box<dyn Error>`) |
 
 ```rust,ignore
 // 5.x
@@ -3972,11 +3976,10 @@ let subscription = ScannerSubscription {
 The compiler reports a bare integer. What it does not catch:
 
 - `scanner_subscription` returns `Error::Validation` (`ValidationError::InvalidField`) for
-  `Some(n)` with `n < 1`. TWS answers 0 and counts below -1 with error 162 "Invalid response size
-  limit". It returns 50 rows for `-1`, but `Some(-1)` is rejected too, since `None` now means
-  "unset".
+  `Some(0)`, without sending. TWS answers 0 with error 162 "Invalid response size limit".
 - JSON written by 5.x has `"number_of_rows": -1` by default. It deserializes as `None`, so a
-  stored scan still gets TWS's maximum. Only `Some(-1)` built in code is rejected.
+  stored scan still gets TWS's maximum; so does a stored count above `u16::MAX` (TWS returns 50
+  rows for any count above 50). Another negative count fails to deserialize.
 
 ### WSH `limit` takes `u16`; `AutoFill::is_specified` and `DisplayGroupUpdate::new` are removed
 
