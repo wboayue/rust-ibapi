@@ -2,18 +2,35 @@
 
 Contract details and option chains. Format: [README](README.md).
 
-### Quarterly-only futures need `next_quarter()`, not `front_month()`
+### Front-month futures: ask TWS, not the calendar
 
-*Live 2026-11-03 22:39 ET off-hours, paper, server 226; #1149.*
+*Live 2026-12-02 23:20 ET off-hours, paper, server 226, `contract_details`; #1512.*
 
-- `Contract::futures("ES").front_month().on_exchange("CME")` asks for the current month
-  (`ContractMonth::front` picks the current month through the 15th, then the next): November
-  on 2026-11-03. ES lists only quarterly contracts, so `historical_schedule` (then `historical_schedules`) drew error 200 "No
-  security definition has been found for the request". `next_quarter()` (December) resolved.
-- `Contract::futures("GC").front_month().on_exchange("COMEX")` resolved: GC lists nearby
-  monthly contracts.
-- **Not probed:** other quarterly-only products (NQ, ZN, 6E), and which month `front_month()`
-  picks near a quarterly expiry.
+`ContractMonth::front()` (removed in 6.0) picked the current month through the 15th, then the
+next; on this date, December 2026.
+
+| Product | December 2026 | Earliest listing (`any_month`) | `CONTFUT` row |
+| --- | --- | --- | --- |
+| ES CME | ESZ6 | ESZ6, last trade 12-18 | ESZ6 |
+| NQ CME | NQZ6 | NQZ6, 12-18 | NQZ6 |
+| ZN CBOT | ZNZ6 | ZNZ6, 12-21 | ZNH7 |
+| GC COMEX | GCZ6 | GCZ6, 12-29 | GCG7 |
+| CL NYMEX | error 200 | CLF7 (contract month 202701), 12-21 | CLF7 |
+| EUR CME (6E) | not run | not run | 6EZ6, 12-14 |
+
+- `contract_details` on a `CONTFUT` answers with one row, IB's current front contract. Its
+  `security_type` is still `CONTFUT`; a lookup by its `contract_id` (with the exchange) returns
+  the same contract as `FUT` (checked for ES, EUR, CL and GC). `Client::front_month` relies on
+  this.
+- IB's choice follows its own roll, not the earliest listing: GC and ZN had moved on while
+  December was still listed.
+- CL's contract month is the month after its last trade date, so a calendar month names an
+  expired contract.
+- 6E's IB symbol is `EUR`: `6E` on CME draws 200 for every form.
+- Earlier, *2026-11-03 22:39 ET, #1149*: ES for November drew 200 in `historical_schedule`;
+  `next_quarter()` (December) resolved.
+- **Not probed:** when IB rolls the ES `CONTFUT` before the 2026-12-18 expiry; whether the `CONTFUT`
+  row itself works for orders or market data without the lookup by id.
 
 ### `Contract.lastTradeDate` (tag 21)
 
@@ -329,11 +346,12 @@ the same answer on both routes):
 - **Not probed:** a SELL; rules 3060 and 3061 (EUIBSI) by order; an accepted JSE order; an
   accepted order on the front-month futures; TASE bands other than 100.
 
-### Option chain `exchange` is a futures-options filter
+### Option chain `futFopExchange`: required for futures, empty chain for stocks
 
-*Live 2026-09-03, paper Gateway, server 220, `reqSecDefOptParams`; #792.*
+*Live 2026-09-03, paper Gateway, server 220, `reqSecDefOptParams`; #792. Futures results below:
+2026-11-15, server 226; #1513.*
 
-| exchange | contract_id | Result |
+| futFopExchange | contract_id | Result |
 |---|---|---|
 | `""` | 265598 (AAPL) | 39 chains across 20 exchanges |
 | `SMART` / `CBOE` / `NASDAQOM` | 265598 | clean end, zero chains |
@@ -343,7 +361,15 @@ the same answer on both routes):
 - The field is TWS's `futFopExchange`. Stock underlyings must leave it unset; a named exchange
   returns an empty chain, silently.
 - `contract_id` is required; "0 for underlying" was wrong.
-- **Not probed:** a real FOP underlying (e.g. ES on CME).
+- *Live 2026-11-15 weekend (Sunday 08:07–08:18 ET), paper Gateway, server 226:* ES FUT (conid
+  515416632) with `"CME"` → 21 chains, one per trading class (ES, EW1–EW4, E1A, ...); with
+  `""` or unset → 321 "Missing exchange for security type FUT". IB's `SecDefOptParamsRequest.proto`
+  says the field "Can be set to the empty string" for all exchanges; for a futures
+  underlying TWS rejects that. AAPL unset → 22 chains (39 on server 220 in the table above);
+  with `"CBOE"` or `"SMART"` → no chains, as on server 220. `multiplier` arrives as integer text
+  (`"100"` AAPL, `"50"` ES FOP); expirations are `YYYYMMDD`.
+- **Not probed:** FOP underlyings other than ES on CME; index underlyings (`IND`, e.g. SPX) and
+  continuous futures (`CONTFUT`) with the field unset or named; the stock-side count difference (22 here, 39 on server 220).
 
 ### `underSecType` is a security type code
 

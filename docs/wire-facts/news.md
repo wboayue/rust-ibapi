@@ -1,6 +1,6 @@
 # News wire facts
 
-News providers, historical news, articles. Format: [README](README.md).
+News providers, historical news, tick news, articles. Format: [README](README.md).
 
 ### Historical news time is UTC
 
@@ -62,3 +62,37 @@ News providers, historical news, articles. Format: [README](README.md).
 - **Not probed:** non-US gateway zones and the gateway's UTC Historical Date Format setting;
   headlines sharing the timestamp of a `startDateTime` page boundary (skipped by an exclusive
   bound; timestamps are mostly whole minutes); `historicalNewsOptions`.
+
+### TickNews through `reqMktData` on a news contract
+
+*Live 2026-11-15 weekend (Sunday 08:27 ET), paper Gateway, server 226; delayed market data.
+Rerun through `broad_tape_news` 2026-12-02 15:44 ET RTH, paper Gateway, server 226; default
+(real-time) market data type.*
+
+- `reqMktData` on `Contract::news` contracts with generic ticks `mdoff,292`: BRFG
+  (`BRFG:BRFG_ALL`) and DJNL (`DJNL:DJNL_ALL`), each with currency USD and with it empty. No
+  error in any of the four; TickNews frames came back on the request's id for each (BRFG 5 per
+  request, DJNL 1), within 8 s.
+- BRFUPDN (`BRFUPDN:BRFUPDN_ALL`) → 200 "No security definition has been found for the
+  request", with and without currency.
+- All 12 TickNews frames carry a non-empty `extra_data`: `A:800015:L:en` (BRFG) and
+  `A:800015:L:en:E` (DJNL). `timestamp` is epoch milliseconds. The BRFG headlines were dated
+  before the request, so the first frames replay recent headlines.
+- 2026-12-02: `broad_tape_news` drew 6 TickNews frames (BRFG 5, DJNL 1), all with the same
+  non-empty `extra_data` values; BRFUPDN again drew 200. 18 frames in all, none without
+  `extra_data`, so `NewsHeadline::extra_data`'s `None` for an absent or empty value on these
+  streams is unobserved; on `historical_news` it is always `None`, as that message has no such
+  field.
+- 2026-12-02: `broad_tape_news` with each `DJ-*` code `news_providers` listed (`DJ-N`,
+  `DJ-RTA`, `DJ-RTE`, `DJ-RTG`, `DJ-RTPRO`) → 321 "Error validating request.-'ReqMktData(1)' :
+  cause - The entered news source is invalid. Valid are: [BRFG, BRFUPDN, DJ, DJNL, BZ, DJTOP,
+  FLY]". A code from `news_providers` is not always a broad tape source.
+- 2026-12-02: `contract_news` for AAPL and for SPY → 10089 "Requested market data requires
+  additional subscription for API", and no TickNews (the account has no API subscription for
+  either).
+- The crate's `market_data` subscription (build a65195eb) yielded none of these frames; it
+  decodes TickNews only on `broad_tape_news` / `contract_news`.
+- **Not probed:** a TickNews without `extra_data`, or with it empty; the broad tape
+  sources BZ, DJ, DJTOP and FLY that 321 lists; a window longer than 8 s on 2026-11-15 (the
+  2026-12-02 read stopped at the first 3 s gap); `contract_news` on a contract with an API data
+  subscription.

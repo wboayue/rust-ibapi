@@ -48,7 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .exercise(1)
         .account(account)
         .override_natural_action() // exercise even if out of the money
-        .submit()?;
+        .place()?;
 
     // The subscription does not end on its own: the execution on the option is the exercise's
     // last one.

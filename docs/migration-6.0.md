@@ -77,6 +77,8 @@ rows and notes.
 | [Config vocabulary fields are open enums](#config-vocabulary-fields-are-open-enums) | mixed | an empty value is no longer written back by `update_config`; serde: stored `""` loads as `None` |
 | [`Subscription::cancel_and_drain` takes a `Duration`](#subscriptioncancel_and_drain-takes-a-duration) | compile |  |
 | [`StartupMessage::Execution` is `StartupMessage::ExecutionData`](#startupmessageexecution-is-startupmessageexecutiondata) | compile |  |
+| [`register_timezone_alias` returns `Result`](#register_timezone_alias-returns-result) | mixed | a call used as a statement is only an `unused_must_use` warning; an empty or unresolvable alias is `Err` and not stored |
+| [`collect_for` and `collect_until` return a terminal error with the rows](#collect_for-and-collect_until-return-a-terminal-error-with-the-rows) | mixed | `.iter().count()`, `{:?}` and a generic `for` loop over the result see the `Result`, not the rows |
 
 **[Contracts](#contracts)**
 
@@ -107,6 +109,8 @@ rows and notes.
 | [`contract_details` returns a builder; `contract_details_stream` is removed](#contract_details-returns-a-builder-contract_details_stream-is-removed) | compile |  |
 | [Contract builders drop the symbol type parameter](#contract-builders-drop-the-symbol-type-parameter) | compile |  |
 | [`SecurityType::Other` is `SecurityType::Unknown`](#securitytypeother-is-securitytypeunknown) | compile |  |
+| [`OptionChainBuilder::exchange` is `futures_option_chain`](#optionchainbuilderexchange-is-futures_option_chain) | mixed | `option_chain` with `SecurityType::Future` is `InvalidArgument`, not TWS's 321 |
+| [`FuturesBuilder::front_month()` and `ContractMonth::front()` are removed](#futuresbuilderfront_month-and-contractmonthfront-are-removed) | compile |  |
 | [`ContractDetails::under_symbol` and `under_security_type` are `underlying_symbol` and `underlying_security_type`](#contractdetailsunder_symbol-and-under_security_type-are-underlying_symbol-and-underlying_security_type) | compile + serde | serde keys renamed |
 
 **[Orders and executions](#orders-and-executions)**
@@ -153,6 +157,7 @@ rows and notes.
 | [`wait_for_fill` returns a failed order lookup](#wait_for_fill-returns-a-failed-order-lookup) | runtime | `wait_for_fill` returns lookup errors |
 | [Order and time-condition times are `OffsetDateTime`](#order-and-time-condition-times-are-offsetdatetime) | compile |  |
 | [`attach_adjustable_stop` takes the parent's order id](#attach_adjustable_stop-takes-the-parents-order-id) | compile |  |
+| [`ExerciseOptionsBuilder::submit` is `place`](#exerciseoptionsbuildersubmit-is-place) | compile |  |
 
 **[Market data](#market-data)**
 
@@ -206,8 +211,10 @@ rows and notes.
 | [`NewsBulletin::message_type` is a `BulletinType`](#newsbulletinmessage_type-is-a-bulletintype) | compile |  |
 | [`historical_news` takes `total_results: u16`](#historical_news-takes-total_results-u16) | compile |  |
 | [`historical_news` returns a builder](#historical_news-returns-a-builder) | mixed | the time bound now applies, and TWS uses only one |
+| [`NewsArticle` is `NewsHeadline`; `extra_data` is `Option<String>`](#newsarticle-is-newsheadline-extra_data-is-optionstring) | compile + serde | serde: `extra_data` is `null` where it was `""`; `utoipa` schema name and nullable `extra_data` |
 | [`ScannerSubscription::new` takes the instrument and scan code; filters move into the struct](#scannersubscriptionnew-takes-the-instrument-and-scan-code-filters-move-into-the-struct) | mixed | blank instrument or scan code is a local `Error::Validation`; serde |
 | [`ScannerSubscription::number_of_rows` is `Option<u16>`](#scannersubscriptionnumber_of_rows-is-optionu16) | mixed | `Some(0)` is a local `Error::Validation`; serde: stored `-1` and counts above `u16::MAX` load as `None`, other negatives fail |
+| [`ScannerData` drops `contract_details`; `leg` is `combo_key`](#scannerdata-drops-contract_details-leg-is-combo_key) | compile + serde | serde: `contract`, `market_name` and `combo_key` keys; 5.x JSON no longer loads |
 | [WSH `limit` takes `u16`; `AutoFill::is_specified` and `DisplayGroupUpdate::new` are removed](#wsh-limit-takes-u16-autofillis_specified-and-displaygroupupdatenew-are-removed) | compile |  |
 
 ## Crate-wide and serde
@@ -563,7 +570,7 @@ It gains two variants: `InvalidField { field, value, reason }` and `InvalidDate 
 
 These now return `Error::Validation` where they returned `Error::InvalidArgument` with the message text:
 
-- `OrderBuilder::submit` and `analyze`, the bracket and attached-order submits and `ExerciseOptionsBuilder::submit`, with the `ValidationError` that `OrderBuilder::build` already returned: `InvalidQuantity`, `InvalidPrice`, `InvalidCombination`, `InvalidStopPrice`, `InvalidLimitPrice`, `InvalidBracketOrder` or `InvalidPercentage`.
+- `OrderBuilder::submit` and `analyze`, the bracket and attached-order submits and `ExerciseOptionsBuilder::place`, with the `ValidationError` that `OrderBuilder::build` already returned: `InvalidQuantity`, `InvalidPrice`, `InvalidCombination`, `InvalidStopPrice`, `InvalidLimitPrice`, `InvalidBracketOrder` or `InvalidPercentage`.
 - `place_order`, `submit_order`, `cancel_order_with` and `global_cancel_with` (sync and async), for an `ext_operator` TWS would reject: `InvalidField { field: "Order::ext_operator" | "OrderCancel::ext_operator", .. }`.
 - Option `build()` and `ContractBuilder::build()` for a bad strike (`InvalidPrice`) or expiry (`InvalidDate`); see [`OptionBuilder::build()` returns `Result`](#optionbuilderbuild-returns-result), [`Option<Expiry>` expiry](#contractlast_trade_date_or_contract_month-is-optionexpiry) and [`ExpirationDate::new`](#expirationdatenew-and-contractmonthnew-return-result). `ContractBuilder::build()` rejected only a negative strike; it now also rejects NaN and infinite ones for an option, and zero unless a `contract_id` or `local_symbol` identifies the contract (a strike of 0 is unset and not sent; see [`Contract::strike` is `Option<f64>`](#contractstrike-is-optionf64)).
 
@@ -1129,6 +1136,82 @@ if let StartupMessage::ExecutionData(data) = msg { /* data.execution, data.contr
 The compiler finds every use of the old name. `StartupMessage` is `#[non_exhaustive]`, so a
 `match` already has a `_` arm: an `Execution` arm that is deleted rather than renamed compiles,
 and executions then fall to the `_` arm without a report. `StartupMessage` has no serde derive.
+
+### `register_timezone_alias` returns `Result`
+
+`register_timezone_alias(name, iana)` returned `()`. An empty or blank argument was dropped with
+a log line, and a target the time zone database does not have (`"America/New_Yrok"`) was stored,
+so the gateway name stayed unrecognized and `Error::UnsupportedTimeZone` told you to register the
+alias you had just registered. It now returns `Result<(), Error>`: `Error::InvalidArgument` for an
+empty or blank argument, or for a target that is not an IANA name, a backward link (`US/Eastern`)
+or a Windows registry id, checked before anything is stored. A target is looked up as given, not
+through other aliases, as before.
+
+```rust,ignore
+// 5.x
+ibapi::register_timezone_alias("Some Standard Time", "America/New_York");
+
+// 6.0
+ibapi::register_timezone_alias("Some Standard Time", "America/New_York")?;
+```
+
+Add `?` or `.expect(..)`. A call used as a statement still compiles, with an `unused_must_use`
+warning (an error under `-D warnings`, `#![deny(warnings)]` or `#![deny(unused_must_use)]`). A
+call where `()` is expected (the tail of a function or closure that returns `()`, such as a
+`for_each` closure) stops compiling. A valid alias registers and resolves as before. Only calls
+with an empty argument or an unresolvable target change: such a call is refused where 5.x stored
+it (or dropped it with a log line). In 5.x a call with an unresolvable target overwrote any
+mapping that already resolved (a built-in such as `EST`, a zone name, an earlier alias for the
+same name); that name now keeps resolving.
+
+`IBAPI_TIMEZONE_ALIASES` entries get the same check: an entry with an empty side or an
+unresolvable target is logged at warn level and skipped, as malformed entries were. 5.x stored an
+entry with an unresolvable target.
+
+### `collect_for` and `collect_until` return a terminal error with the rows
+
+`Subscription::collect_for(timeout)` and `collect_until(timeout, stop)` (async and blocking)
+returned a `Vec<T>`. When the stream ended with a terminal error, such as a TWS rejection, they
+logged it at `warn!` and returned the rows read so far, so a refused request looked like an empty
+or short result. They now return `Result<Vec<T>, CollectError<T>>`. `CollectError` (in
+`ibapi::subscriptions` and the prelude) holds the `error` and the `rows` read before it:
+
+| Outcome | 5.x | 6.0 |
+|---|---|---|
+| `timeout` passes | `rows` | `Ok(rows)` |
+| Stream ends, end marker or snapshot end | `rows` | `Ok(rows)` |
+| `stop` returns `true` | `rows` | `Ok(rows)` |
+| Terminal error (a TWS rejection, `ConnectionReset`, a decode error, ...) | `rows`, error logged | `Err(CollectError { error, rows })` |
+| Consumer fell behind, frames dropped (async) | `rows`, lag logged | `Err(CollectError { error: Error::Gap(..), rows })` |
+| Transport reconnected (`order_update_stream` only) | collection went on | `Err(CollectError { error: Error::Gap(..), rows })` |
+
+```rust,ignore
+// 5.x
+let ticks = subscription.collect_for(Duration::from_secs(5));
+
+// 6.0, the rows whatever ended the collection
+let ticks = match subscription.collect_for(Duration::from_secs(5)) {
+    Ok(ticks) => ticks,
+    Err(failed) => {
+        log::warn!("{}", failed.error);
+        failed.rows
+    }
+};
+
+// 6.0, in a function returning ibapi::Error: the error, rows dropped
+let ticks = subscription.collect_for(Duration::from_secs(5))?;
+```
+
+The async client is the same with `.await` after the call: `collect_for(t).await?`.
+
+The compiler finds every call that uses the result as a `Vec` (`len`, indexing, a `for` loop
+over its items as `T`, passing it on). It does not catch three forms that still compile:
+`collect_for(t).iter().count()` counts the `Result` (1 on `Ok`, 0 on `Err`), not the rows;
+printing the result with `{:?}` shows `Ok([..])` or `Err(..)`; a `for row in collect_for(t)`
+whose body uses `row` only generically (`{:?}`) runs once with the whole `Vec`, or not at all on
+`Err`, and draws the `for_loops_over_fallibles` warning. A call whose result is discarded draws
+`unused_must_use`.
+
 ## Contracts
 
 ### `ComboLegOpenClose` and `MarketDataType` keep unrecognized codes
@@ -1304,8 +1387,9 @@ let es = Contract::futures("ES").expires_in(ContractMonth::new(2026, 12)?).build
 `OptionBuilder::expires_on(year, month, day)` still chains: `build()`, which already returns
 `Result` ([`OptionBuilder::build()` returns `Result`](#optionbuilderbuild-returns-result)), now also returns `ValidationError::InvalidDate { .. }` for a date that isn't real. The
 compiler finds every `new` call; it does not find an `expires_on` date that used to pass and now
-fails at `build()`. `ExpirationDate::next_friday()`, `third_friday_of_month()`,
-`ContractMonth::front()` and `next_quarter()` are unchanged.
+fails at `build()`. `ExpirationDate::next_friday()`, `third_friday_of_month()` and
+`ContractMonth::next_quarter()` are unchanged; `ContractMonth::front()` is removed
+([`FuturesBuilder::front_month()` and `ContractMonth::front()` are removed](#futuresbuilderfront_month-and-contractmonthfront-are-removed)).
 
 ### `ContractDetails` gains the event-contract fields
 
@@ -1803,6 +1887,61 @@ arm compiles unchanged and behaves as before. Serialized, the rename changes not
 `Unknown("XYZ")` writes `"XYZ"` (5.x wrote `{"Other":"XYZ"}`, covered there), and the `utoipa`
 schema is a string. `Display` and `as_str()` are unchanged; only `Debug` output reads
 `Unknown("XYZ")` where it read `Other("XYZ")`.
+
+### `OptionChainBuilder::exchange` is `futures_option_chain`
+
+The option-chain `exchange` setter is removed. It set TWS's `futFopExchange`, which a futures
+underlying requires (TWS answers 321 "Missing exchange for security type FUT" without it) and a
+stock underlying must leave unset (a named exchange, `SMART` included, returns no chain). A
+futures chain now has its own entry point that takes the exchange, and `option_chain` never sends
+one. The exchange takes the same types as before (`&str`, `String`, `&String`, `Exchange`,
+`&Exchange`), and the request sent is the same.
+
+```rust,ignore
+// 5.x
+let subscription = client.option_chain("ES", SecurityType::Future, es_contract_id).exchange("CME").subscribe()?;
+
+// 6.0
+let subscription = client.futures_option_chain("ES", es_contract_id, "CME").subscribe()?;
+```
+
+The compiler finds every `.exchange(..)` call. A stock underlying that called it got no chain;
+drop the call.
+
+`option_chain` with `SecurityType::Future` now returns `Error::InvalidArgument` from
+`subscribe()` and `fetch()` themselves, with nothing sent. It used to send, `subscribe()`
+returned `Ok`, and TWS's 321 "Missing exchange for security type FUT" arrived in the stream as an
+`Error::Notice`. Move that handling to the `subscribe()` call, or switch to `futures_option_chain`.
+An empty exchange there (`""`), which TWS rejects the same way, is `Error::Validation`. See
+[wire facts](wire-facts/contracts.md#option-chain-futfopexchange-required-for-futures-empty-chain-for-stocks).
+
+### `FuturesBuilder::front_month()` and `ContractMonth::front()` are removed
+
+`FuturesBuilder::front_month()` and `ContractMonth::front()` picked a month from today's date:
+the current month through the 15th, then the next. That month often has no live contract. ES
+lists only March, June, September and December, so on about two days in three it named an
+unlisted month (TWS error 200). CL's contracts expire the month before their contract month, so
+on 2026-12-02 it named December, already expired (error 200). Both are removed.
+
+```rust,ignore
+// 5.x
+let es = Contract::futures("ES").front_month().build();
+
+// 6.0, a quarterly product: the next March, June, September or December
+let es = Contract::futures("ES").next_quarter().build();
+
+// 6.0, any product: the contract IB treats as the front month
+let cl = client
+    .front_month(&Contract::continuous_futures("CL").on_exchange("NYMEX").build())
+    .await?
+    .contract;
+```
+
+`next_quarter()` still picks from the date alone and doesn't check the month is listed.
+`Client::front_month` follows IB's roll, which can be later than the earliest listing: on
+2026-12-02 it returned GCG7 and ZNH7 while GCZ6 and ZNZ6 were still listed. To roll by your
+own rule, list every month with `Contract::futures(..).any_month()` and `contract_details`.
+
 ### `ContractDetails::under_symbol` and `under_security_type` are `underlying_symbol` and `underlying_security_type`
 
 `ContractDetails::under_symbol` is `underlying_symbol` and `under_security_type` is
@@ -2153,7 +2292,7 @@ exercise action. They are now typestate builders, and `MissingRequiredField` is 
 |---|---|---|
 | `OrderBuilder<T, S, O>` | side `S`: `buy` / `sell` / `sell_short` / `sell_long` make it `Action`; order type `O`: `market`, `limit`, ..., `order_type(..)` make it `OrderType` | `build`, `submit`, `analyze`, `preset_stop_loss`, `preset_profit_taker` need both; `bracket` needs the side and no order type |
 | `BracketOrderBuilder<'a, C, E, P, L>` | entry `E` (`entry_limit` / `entry_market`), `take_profit` `P`, `stop_loss` `L` | `submit_all` |
-| `ExerciseOptionsBuilder<'a, C, A>` | `exercise` / `lapse` make `A` an `ExerciseAction` | `submit` |
+| `ExerciseOptionsBuilder<'a, C, A>` | `exercise` / `lapse` make `A` an `ExerciseAction` | `place` |
 
 Each parameter starts as `ibapi::builder::Missing`. Setters still come in any order
 (`.limit(150.0).buy(100)` works), and a later order-type setter still replaces an earlier one.
@@ -2162,7 +2301,7 @@ Each parameter starts as `ibapi::builder::Missing`. Setters still come in any or
 let order = Order::builder().buy(100).limit(150.0).build()?; // 5.x and 6.0
 let order = Order::builder().buy(100).build();               // 5.x: Err(MissingRequiredField("order_type")); 6.0: does not compile
 client.order(&contract).buy(100).bracket().take_profit(160.0).stop_loss(145.0).submit_all(); // 5.x: Err; 6.0: does not compile
-client.exercise_options(&contract).account("DU123").submit(); // 5.x: Err; 6.0: does not compile
+client.exercise_options(&contract).account("DU123").place(); // 5.x (.submit()): Err; 6.0: does not compile
 ```
 
 `OrderBuilder::build()` returns `Result<Order, ibapi::Error>`, where it returned
@@ -2993,6 +3132,24 @@ let stop = attach_adjustable_stop(&parent, 29.0, adjustment);
 let stop = attach_adjustable_stop(parent_id, &parent, 29.0, adjustment);
 ```
 
+### `ExerciseOptionsBuilder::submit` is `place`
+
+`ExerciseOptionsBuilder::submit` (async and blocking) returned the exercise's order event stream,
+while `OrderBuilder::submit` returns an order id and no stream. It is renamed `place`, after
+`place_order`, which returns the same `Subscription<PlaceOrder>`. The arguments do not change. It
+returns `Subscription<PlaceOrder>`, where 5.x returned `Subscription<ExerciseOptions>`; see
+[`exercise_options` yields `PlaceOrder`](#exercise_options-yields-placeorder-exerciseoptions-is-removed).
+
+```rust,ignore
+// 5.x
+let subscription = client.exercise_options(&contract).exercise(1).submit()?;
+
+// 6.0
+let subscription = client.exercise_options(&contract).exercise(1).place()?;
+```
+
+The compiler flags every call; the rename changes nothing else.
+
 ## Market data
 
 ### `TickType::Unknown` carries the tick id
@@ -3352,8 +3509,8 @@ to 1000 a few more than `n`, always whole seconds of ticks; once no replay came 
 
 ### `snapshot_once` is `fetch_snapshot`, which returns a rejection as an error
 
-`MarketDataBuilder::snapshot_once(timeout)` collected with `collect_for`, which logs a terminal
-error and returns what it has. A rejected snapshot came back as `Ok` with the ticks read before
+`MarketDataBuilder::snapshot_once(timeout)` collected with `collect_for`, which logged a terminal
+error and returned what it had. A rejected snapshot came back as `Ok` with the ticks read before
 the error: live, a snapshot of VOD on LSE without the market data permission drew 10090, then
 354, and `snapshot_once` returned `Ok` with one tick. A snapshot that timed out came back as `Ok`
 with partial ticks.
@@ -3381,7 +3538,9 @@ the request at the latest, with the ticks it has. Live, stocks, ES and EUR.USD e
 0.6 s, but an after-hours option took 11.5 to 11.7 s (paper IB Gateway 226, 2026-12-02), so a
 5 s timeout that returned that option's partial ticks before now returns `Err(Error::Timeout)`.
 Use more than 11 s. To keep partial ticks, subscribe with `.snapshot().subscribe()`
-and call `collect_for(timeout)` on the subscription, as `snapshot_once` did.
+and call `collect_for(timeout)` on the subscription: it returns the ticks read within `timeout` as
+`Ok`, and after a rejection the error with the ticks read before it
+([`CollectError`](#collect_for-and-collect_until-return-a-terminal-error-with-the-rows)).
 
 ### `market_depth` takes its row count as `u16`
 
@@ -3967,6 +4126,8 @@ match article.time {
 articles.sort_by_key(|a| a.time); // None sorts first
 ```
 
+A later change renames the type `NewsHeadline` ([`NewsArticle` is `NewsHeadline`](#newsarticle-is-newsheadline-extra_data-is-optionstring)).
+
 ### `NewsBulletin::message_type` is a `BulletinType`
 
 `NewsBulletin::message_type` held the bulletin's wire code as an `i32`: `1` regular bulletin, `2` exchange no longer available for trading, `3` exchange available for trading. It is now a `news::BulletinType` with a variant for each of those codes and `Unknown(i32)` for a code this version does not model, which keeps the code as received. `BulletinType::from(i32)` and `i32::from(BulletinType)` convert between the two.
@@ -4042,6 +4203,48 @@ A 5.x call whose range was not the latest headlines returned the wrong ones; the
 bound now returns what it asked for.
 
 The compiler reports every call. Nothing it can check depends on which bound you choose.
+
+### `NewsArticle` is `NewsHeadline`; `extra_data` is `Option<String>`
+
+The items of `contract_news`, `broad_tape_news` and `historical_news` are headlines: a time,
+provider, article id and headline. The article itself comes from `news_article` as
+`NewsArticleBody`, and IB's own `NewsArticle` message is that body. Three changes:
+
+- **`news::NewsArticle` is `news::NewsHeadline`.** The field names are the same, and the method
+  names do not change.
+- **`extra_data` is `Option<String>`.** `historical_news` headlines always had it empty, since
+  TWS's historical news message has no such field; it is now `None` for them, and for a
+  `contract_news` or `broad_tape_news` headline when TWS sends it absent or empty.
+- **`HistoricalNewsPage::articles` is `headlines`.** `HistoricalNewsPage` is new in 6.0, so no
+  5.x code uses it.
+
+```rust,ignore
+// 5.x
+use ibapi::news::NewsArticle;
+
+fn show(article: &NewsArticle) {
+    if !article.extra_data.is_empty() {
+        println!("{}", article.extra_data);
+    }
+}
+
+// 6.0
+use ibapi::news::NewsHeadline;
+
+fn show(headline: &NewsHeadline) {
+    if let Some(extra_data) = &headline.extra_data {
+        println!("{extra_data}");
+    }
+}
+```
+
+The compiler reports each use of the type name and each `String` use of `extra_data`. What it
+does not catch:
+
+- **Serialized:** `extra_data` is `null` where 5.x wrote `""`. JSON written by 5.x still loads:
+  `""`, `null` and a missing key all give `None`.
+- **Debug output:** a `{:?}` of `extra_data` compiles and prints `Some("...")` or `None`.
+- **In the `utoipa` schema** the type's name is `NewsHeadline`, and `extra_data` is nullable.
 
 ### `ScannerSubscription::new` takes the instrument and scan code; filters move into the struct
 
@@ -4131,6 +4334,41 @@ The compiler reports a bare integer. What it does not catch:
 - JSON written by 5.x has `"number_of_rows": -1` by default. It deserializes as `None`, so a
   stored scan still gets TWS's maximum; so does a stored count above `u16::MAX` (TWS returns 50
   rows for a count above 50; probed up to 2147483646). Another negative count fails to deserialize.
+
+### `ScannerData` drops `contract_details`; `leg` is `combo_key`
+
+A scanner row carries a rank, a contract, a market name and a combo key. `ScannerData` held the
+contract and market name inside a `ContractDetails` whose other fields (`long_name`, `industry`,
+`category`, `min_tick`, ...) were never filled, so they read as empty or zero. It now holds what
+the row carries:
+
+| 5.x | 6.0 |
+|---|---|
+| `contract_details: ContractDetails` | `contract: Contract` |
+| `contract_details.market_name: String` | `market_name: Option<String>` |
+| `leg: String` | `combo_key: Option<String>` |
+
+`market_name` is `None` when TWS leaves it out, as it did in every probed bond scan row
+([wire facts](wire-facts/scanner.md#row-fields-bond-rows-carry-no-market_name)), and
+`combo_key` is `None` for a row without one; both are `None` for an empty string too. For the
+rest of a contract's details, call `contract_details` with the row's contract.
+
+```rust,ignore
+// 5.x
+println!("{} {}", row.contract_details.contract.symbol, row.contract_details.market_name);
+if !row.leg.is_empty() { println!("combo: {}", row.leg); }
+
+// 6.0
+println!("{} {}", row.contract.symbol, row.market_name.as_deref().unwrap_or(""));
+if let Some(combo_key) = &row.combo_key { println!("combo: {combo_key}"); }
+```
+
+The compiler reports every read of `contract_details` or `leg` and every struct literal that
+names them. What it does not catch: the serialized form. A row serializes `contract`,
+`market_name` and `combo_key` keys, an unset value as `null`, in place of the nested
+`contract_details` object and `leg`; JSON written by 5.x no longer deserializes. The `utoipa`
+schema changes the same way: a `contract` object and nullable `market_name` and `combo_key`
+strings in place of `contract_details` and `leg`.
 
 ### WSH `limit` takes `u16`; `AutoFill::is_specified` and `DisplayGroupUpdate::new` are removed
 

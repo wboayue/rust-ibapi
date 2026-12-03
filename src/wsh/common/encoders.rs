@@ -14,10 +14,17 @@ pub(in crate::wsh) fn encode_cancel_wsh_metadata(request_id: i32) -> Result<Vec<
     crate::proto::encoders::encode_cancel_by_id!(request_id, CancelWshMetaData, OutgoingMessages::CancelWshMetaData)
 }
 
+/// What a WSH event-data request asks about: one contract, or a JSON filter. TWS takes exactly
+/// one of the two in the same request message.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::wsh) enum EventTarget<'a> {
+    Contract(i32),
+    Filter(&'a str),
+}
+
 pub(in crate::wsh) fn encode_request_wsh_event_data(
     request_id: i32,
-    contract_id: Option<i32>,
-    filter: Option<&str>,
+    target: EventTarget<'_>,
     start_date: Option<Date>,
     end_date: Option<Date>,
     limit: Option<u16>,
@@ -26,10 +33,14 @@ pub(in crate::wsh) fn encode_request_wsh_event_data(
     use crate::messages::encode_protobuf_message;
     use prost::Message;
     let format = time::macros::format_description!("[year][month][day]");
+    let (contract_id, filter) = match target {
+        EventTarget::Contract(contract_id) => (Some(contract_id), None),
+        EventTarget::Filter(filter) => (None, Some(filter.to_owned())),
+    };
     let request = crate::proto::WshEventDataRequest {
         req_id: Some(request_id),
         con_id: contract_id,
-        filter: filter.map(|s| s.to_string()),
+        filter,
         fill_watchlist: auto_fill.as_ref().map(|af| af.watchlist),
         fill_portfolio: auto_fill.as_ref().map(|af| af.portfolio),
         fill_competitors: auto_fill.as_ref().map(|af| af.competitors),

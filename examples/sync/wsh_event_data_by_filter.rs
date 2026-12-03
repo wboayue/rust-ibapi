@@ -34,7 +34,8 @@ fn main() {
         .subscribe()
         .expect("request wsh event data failed");
 
-    for event_data in subscription.iter_data() {
+    // TWS sends no end marker for WSH event data: stop once nothing has arrived for 10 seconds.
+    for event_data in subscription.timeout_iter_data(std::time::Duration::from_secs(10)) {
         match event_data {
             Ok(event_data) => println!("{event_data:?}"),
             Err(error) => {

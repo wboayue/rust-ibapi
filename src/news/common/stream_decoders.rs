@@ -3,7 +3,7 @@ use crate::market_data::realtime;
 use crate::messages::{IncomingMessages, OutgoingMessages, ResponseMessage};
 use crate::news::common::decoders;
 use crate::news::common::encoders;
-use crate::news::{HistoricalNewsFrame, NewsArticle, NewsBulletin};
+use crate::news::{HistoricalNewsFrame, NewsBulletin, NewsHeadline};
 use crate::subscriptions::{DecoderContext, StreamDecoder};
 use crate::Error;
 
@@ -22,7 +22,7 @@ impl StreamDecoder<NewsBulletin> for NewsBulletin {
     }
 }
 
-impl StreamDecoder<NewsArticle> for NewsArticle {
+impl StreamDecoder<NewsHeadline> for NewsHeadline {
     const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages] = &[
         IncomingMessages::HistoricalNews,
         IncomingMessages::HistoricalNewsEnd,
@@ -30,7 +30,7 @@ impl StreamDecoder<NewsArticle> for NewsArticle {
     ];
     const END_MESSAGES: &'static [IncomingMessages] = &[IncomingMessages::HistoricalNewsEnd];
 
-    fn decode(_context: &DecoderContext, message: &ResponseMessage) -> Result<NewsArticle, Error> {
+    fn decode(_context: &DecoderContext, message: &ResponseMessage) -> Result<NewsHeadline, Error> {
         match message.message_type() {
             IncomingMessages::HistoricalNews => decoders::decode_historical_news(message),
             IncomingMessages::TickNews => decoders::decode_tick_news(message),
@@ -53,7 +53,7 @@ impl StreamDecoder<HistoricalNewsFrame> for HistoricalNewsFrame {
 
     fn decode(_context: &DecoderContext, message: &ResponseMessage) -> Result<Self, Error> {
         match message.message_type() {
-            IncomingMessages::HistoricalNews => Ok(Self::Article(decoders::decode_historical_news(message)?)),
+            IncomingMessages::HistoricalNews => Ok(Self::Headline(decoders::decode_historical_news(message)?)),
             IncomingMessages::HistoricalNewsEnd => Ok(Self::End {
                 has_more: decoders::decode_historical_news_end(message)?,
             }),

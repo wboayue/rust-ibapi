@@ -107,9 +107,9 @@ let option = Contract::call("AAPL")
     .expires_on(2024, 12, 20)
     .build()?; // Err if the strike isn't positive and finite
 
-// Futures with convenience methods
+// Futures: the next quarterly month (ES lists Mar/Jun/Sep/Dec)
 let futures = Contract::futures("ES")
-    .front_month()  // Next expiring contract
+    .next_quarter()
     .build();
 
 // Forex pairs
@@ -334,7 +334,7 @@ fn main() {
 
 #### Collecting Results
 
-Any `Subscription<T>` can also be collected without a loop: `collect_for(timeout)` returns whatever arrived in time, and `collect_until(timeout, stop)` returns early once the `stop` predicate accepts the items collected so far. For requests that end, such as contract details, `collect_to_end_within(timeout)` collects the whole result or fails with `Error::Timeout`.
+Any `Subscription<T>` can also be collected without a loop: `collect_for(timeout)` returns whatever arrived in time, and `collect_until(timeout, stop)` returns early once the `stop` predicate accepts the items collected so far. If the stream ends with an error first, such as a TWS rejection, both return a `CollectError` holding the error and the items read before it (see the [6.0 migration guide](docs/migration-6.0.md#collect_for-and-collect_until-return-a-terminal-error-with-the-rows)). For requests that end, such as contract details, `collect_to_end_within(timeout)` collects the whole result or fails with `Error::Timeout`.
 
 Requests that return a value rather than a subscription, such as `historical_data(..).fetch()` or `head_timestamp`, are bounded client-wide instead: such a request that TWS hasn't answered in time fails with `Error::Timeout`. The bound is 30 minutes for historical downloads (bars, ticks, histograms, `head_timestamp`, schedules, news headlines) and 30 seconds for the rest; `Client::builder().one_shot_timeout(duration)` sets one bound for all, and `no_one_shot_timeout()` lets requests answered on their own request id wait without a limit (see the [6.0 migration guide](docs/migration-6.0.md#request-id-one-shots-time-out-by-default-30-s-for-a-lookup-30-minutes-for-a-download)).
 

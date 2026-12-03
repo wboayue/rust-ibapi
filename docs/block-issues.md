@@ -12,6 +12,7 @@ links from commits, PRs and code comments still lead somewhere.
 - [Preset attached orders: child lifecycle](#preset-attached-orders-child-lifecycle-905) (#905): needs order presets defined on the paper account
 - [Overlapping replies during an internet outage](#overlapping-replies-during-an-internet-outage): needs live runs of the probes below
 - [State machines: open assumptions](#state-machines-open-assumptions): needs live runs of the probes below
+- [WSH event data](#wsh-event-data-1468) (#1468): needs a WSH-entitled account
 
 ## HistoricalDataEnd timestamp renderings (#904)
 
@@ -35,7 +36,7 @@ Promote one only with a capture (`IBAPI_RAW_CAPTURE_DIR`), recording the gateway
 | --- | --- | --- |
 | `20260101 09:30:00` (zone-less) | ib_insync `parseIBDatetime` tolerates it; pre-10.17 TWS | capture, and which zone it means (instrument? gateway host? UTC?). Most likely to be wrong if assumed UTC |
 | `20260101  09:30:00 ...` (two spaces) | ib_insync e286b0b; old text `historicalDataEnd` | capture on protobuf transport; if seen, collapse whitespace rather than special-case |
-| `2026-01-01 09:30:00[.0]` | news `try_parse_time_as_utc` parses this on `NewsArticle`; ib_async#230 | capture; if seen, share the parser with `src/news/common/decoders.rs` |
+| `2026-01-01 09:30:00[.0]` | news `try_parse_time_as_utc` parses this on `NewsHeadline`; ib_async#230 | capture; if seen, share the parser with `src/news/common/decoders.rs` |
 | `2026-01-01 09:30:00 UTC` | dashed date + zone | capture |
 
 ### Consolidation, when triggered
@@ -132,3 +133,16 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
   whether a request sent at the 1101 is answered. No run has shown a 1101
   ([internet cut](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)).
 - **When:** any session with HMDS data; the cut must be at the gateway host.
+
+## WSH event data (#1468)
+
+**Unblocked by:** an account entitled to WSH data. The paper account draws 10276 ("News feed is
+not allowed.") for every WSH request. Moved from #1468 and #1496 (closed).
+
+- **Limit cap.** What does TWS do with `WshEventDataBuilder::limit` above 100? If it rejects,
+  `subscribe()` returns a `ValidationError` above the cap; check the runtime-break policy first.
+- **Filter-request frames.** How many `wshEventData` frames does TWS send for
+  `wsh_event_data_by_filter`, and does it push later updates? One frame: deprecate
+  `WshEventFilterBuilder::subscribe()` in 6.x, remove in 7.0. Several: `fetch()` (#1511) cancels
+  after the first answer.
+- **Record** both in `docs/wire-facts/`.

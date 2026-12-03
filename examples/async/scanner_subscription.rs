@@ -41,13 +41,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 println!("\n=== Scanner Results ===");
                 for data in scanner_data_list {
                     println!("\nRank #{}", data.rank);
-                    println!("Symbol: {}", data.contract_details.contract.symbol);
-                    println!("Exchange: {}", data.contract_details.contract.exchange);
-                    println!("Currency: {}", data.contract_details.contract.currency);
-                    println!("Long Name: {}", data.contract_details.long_name);
-
-                    if !data.leg.is_empty() {
-                        println!("Leg: {}", data.leg);
+                    println!("Symbol: {}", data.contract.symbol);
+                    println!("Exchange: {}", data.contract.exchange);
+                    println!("Currency: {}", data.contract.currency);
+                    // A scanner row carries no long name, industry or other details;
+                    // request them with `client.contract_details(&data.contract)`.
+                    if let Some(market_name) = &data.market_name {
+                        println!("Market Name: {}", market_name);
+                    }
+                    if let Some(combo_key) = &data.combo_key {
+                        println!("Combo Key: {}", combo_key);
                     }
                 }
             }

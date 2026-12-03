@@ -56,16 +56,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                 for data in scanner_data_list {
                     println!("\nRank #{}", data.rank);
-                    println!(
-                        "Symbol: {} ({})",
-                        data.contract_details.contract.symbol, data.contract_details.contract.contract_id
-                    );
-                    println!("Name: {}", data.contract_details.long_name);
-                    println!("Exchange: {}", data.contract_details.contract.exchange);
-                    println!("Industry: {} - {}", data.contract_details.industry, data.contract_details.category);
-
-                    if data.contract_details.ev_multiplier > 0.0 {
-                        println!("EV Multiplier: {}", data.contract_details.ev_multiplier);
+                    println!("Symbol: {} ({})", data.contract.symbol, data.contract.contract_id);
+                    println!("Exchange: {}", data.contract.exchange);
+                    // A scanner row carries no long name, industry or other details;
+                    // request them with `client.contract_details(&data.contract)`.
+                    if let Some(market_name) = &data.market_name {
+                        println!("Market Name: {}", market_name);
                     }
                 }
 
