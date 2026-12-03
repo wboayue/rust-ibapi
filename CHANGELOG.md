@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.0.0] - 2026-12-03
+
 ### Added
 
 - `Client::front_month(&continuous_future)` (sync and async) returns the `ContractDetails` of the contract IB currently treats as a continuous future's front month, typed `FUT`, ready to trade or request data for. It sends two `contract_details` requests: TWS answers the continuous future with one row, still typed `CONTFUT`, and a lookup by that row's contract id returns the `FUT`. IB's roll is not the earliest listing: on 2026-12-02 it returned GCG7 and ZNH7 while GCZ6 and ZNZ6 were still listed (#1524).
@@ -756,7 +758,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versions up to and including [3.0.1] predate this changelog; see the
 [GitHub Releases page](https://github.com/wboayue/rust-ibapi/releases) for their notes.
 
-[Unreleased]: https://github.com/wboayue/rust-ibapi/compare/v5.6.0...HEAD
+[Unreleased]: https://github.com/wboayue/rust-ibapi/compare/v6.0.0...HEAD
+[6.0.0]: https://github.com/wboayue/rust-ibapi/compare/v5.6.0...v6.0.0
 [5.8.0]: https://github.com/wboayue/rust-ibapi/compare/v5.7.0...v5.8.0
 [5.7.0]: https://github.com/wboayue/rust-ibapi/compare/v5.6.0...v5.7.0
 [5.6.0]: https://github.com/wboayue/rust-ibapi/compare/v5.5.0...v5.6.0

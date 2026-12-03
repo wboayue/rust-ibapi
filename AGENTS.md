@@ -36,10 +36,10 @@ The async client is on by default; features are additive:
 
 ## Versioning and branches
 
-- **`main`** — 6.0 development (`6.0.0-dev`), the only maintained branch. 5.6.0 was the
-  last 5.x release from `main`. Breaking changes (consistent naming, idiomatic API, cleanup;
-  see the 6.0 milestone) land here, each with its section in `docs/migration-6.0.md`
-  ([user docs sync](docs/rules/docs/user-docs-sync.md)). `docs/migration-5.0.md` is frozen.
+- **`main`** — 6.x, the only maintained branch. 6.0.0 shipped the breaking changes in
+  `docs/migration-6.0.md`; minors and patches follow from here, with no breaking changes until a
+  7.0 is opened ([user docs sync](docs/rules/docs/user-docs-sync.md)). `docs/migration-6.0.md`
+  and `docs/migration-5.0.md` are frozen.
 - **`v2-stable`** — frozen. Touch it only to backport a specific named bug on explicit request.
 
 All changes go through pull requests.

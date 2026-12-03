@@ -1,11 +1,10 @@
 # Migration Guide: 5.x to 6.0
 
-This guide covers the breaking changes in `ibapi` 6.0, which is in development on `main`. The
-sections are grouped by area. Each breaking change adds its section at the end of its area, and
-its row to that area's table in [Contents](#contents) with its class, in the PR that makes it.
+This guide covers the breaking changes in `ibapi` 6.0.0. The sections are grouped by area,
+and each has a row in its area's table in [Contents](#contents) with its class.
 For 4.x → 5.0, see [`migration-5.0.md`](migration-5.0.md).
 
-Planned changes are tracked on the
+The changes were tracked on the
 [6.0 milestone](https://github.com/wboayue/rust-ibapi/milestone/11).
 
 ## Contents
