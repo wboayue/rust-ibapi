@@ -12,13 +12,13 @@ triggers:
   - adding a migration-guide section, or citing one from the CHANGELOG, another section or a node
 symbols: [README.md, migration-6.0.md]
 related: [changelog-entry, public-api-examples, restrict-after-callers, modernize-touched-modules]
-precedents: ["#549", "#771", "#884", "#1487", "#1489", "#1535"]
+precedents: ["#549", "#771", "#884", "#1487", "#1489", "#1535", "#1539"]
 ---
 
 Treat `README.md` and the **next major's** migration guide as public API: a breaking change
-updates both in the same PR. `main` is 6.x and takes no breaking changes until a 7.0 is
-opened, so there is no live guide: `docs/migration-6.0.md` (shipped with 6.0.0) and
-`docs/migration-5.0.md` are frozen records like `docs/migration-4.0.md`,
+updates both in the same PR. `main` is 6.x and takes no breaking changes; they park on
+`release/7.x` until a 7.0 is opened, so `main` has no live guide: `docs/migration-6.0.md`
+(shipped with 6.0.0) and `docs/migration-5.0.md` are frozen records like `docs/migration-4.0.md`,
 `docs/migration-3.0.md`, and `MIGRATION.md`.
 Frozen guides get no new sections, but a rename can still strand their prose, so they stay in
 the grep set below.
@@ -131,3 +131,5 @@ docs-only PR. #656 is the shape.
 - #1535 — 6.0.0 released; `main` became 6.x with no breaking changes until a 7.0 opens, so
   `migration-6.0.md` froze and there is no live guide. Four open "6.0:" breaking PRs (#1529,
   #1530, #1532, #1533) stayed out of the release by owner decision.
+- #1539 — `release/7.x` opened as a parking lot for breaking changes; CI triggers on it once
+  `main` is merged in. The four "7.0:" PRs retargeted to it. 7.0 itself is not opened, so still no live guide.

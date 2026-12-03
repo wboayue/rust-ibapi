@@ -175,6 +175,9 @@ curl -s -A "rust-ibapi-release-check" https://docs.rs/crate/ibapi/X.Y.Z/status.j
 
 ## Maintenance releases (`release/N.x`)
 
+Not `release/7.x`: that branch runs ahead of `main`, parking breaking changes for 7.0, and takes
+merges from `main` rather than cherry-picks. Nothing releases from it.
+
 Used while `main` is on the next major (for example 5.7.0 from `release/5.x` while `main` is
 6.0-dev, #1192). The steps above apply, with these differences:
 
