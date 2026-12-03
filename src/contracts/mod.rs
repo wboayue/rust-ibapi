@@ -761,7 +761,12 @@ pub struct ContractDetails {
     pub category: String,
     /// The industry subcategory of the underlying. For example, Brokerage.
     pub subcategory: String,
-    /// The time zone for the trading hours of the product. For example, EST.
+    /// The zone of [`trading_hours`](Self::trading_hours) and
+    /// [`liquid_hours`](Self::liquid_hours) for the requested exchange, as a legacy zone name
+    /// (`US/Eastern`, `US/Central`, `MET`, `GB-Eire`, `Japan`, `Hongkong` seen live); on SMART it
+    /// can be the listing's zone (`US/Central` for SPXW). Not always the zone of
+    /// [`last_trade_time`](Self::last_trade_time): see
+    /// [`last_trade_date_time`](Self::last_trade_date_time).
     pub time_zone_id: String,
     /// The trading hours of the product on the requested exchange, one entry per session, in
     /// wall clock time in [`time_zone_id`](Self::time_zone_id). TWS 970 and later send
@@ -802,7 +807,11 @@ pub struct ContractDetails {
     /// response. *Live 2026-12-02, paper Gateway, server 226; `docs/wire-facts/contracts.md`.*
     #[serde(default, deserialize_with = "types::deserialize_optional_expiry")]
     pub real_expiration_date: Option<Expiry>,
-    /// Last trade time.
+    /// The time of day the contract stops trading on its last trading day, wall clock with no
+    /// zone: `HH:MM:SS`, or empty when TWS sends the date alone.
+    /// [`last_trade_date_time`](Self::last_trade_date_time) joins it with the date. For an
+    /// option on a US stock or ETF it was New York time in every probe, whatever
+    /// [`time_zone_id`](Self::time_zone_id) says.
     pub last_trade_time: String,
     /// Stock type.
     pub stock_type: String,
@@ -1025,6 +1034,53 @@ impl ContractDetails {
     /// ```
     pub fn liquid_sessions(&self) -> Result<Vec<TradingSession>, Error> {
         parse_sessions(&self.liquid_hours)
+    }
+
+    /// The last trading day at [`last_trade_time`](Self::last_trade_time): the date of the
+    /// contract's [`last_trade_date_or_contract_month`](Contract::last_trade_date_or_contract_month)
+    /// with the time TWS sent beside it, as wall clock with no zone applied. Tag 4 is the field
+    /// the time was split from, so the date comes from there, not from
+    /// [`Contract::last_trade_date`].
+    ///
+    /// `None` when TWS sent the date alone, or when the expiry is not a date: a contract month,
+    /// or a bond's zoned text (see [`maturity`](Self::maturity)). Whether a US equity option
+    /// comes with a time is not fixed; it may appear as the expiry nears. The trading sessions
+    /// don't fill the gap: a session's close is not the last trade time.
+    ///
+    /// **Don't localize it with [`time_zone_id`](Self::time_zone_id) for an option on a US stock
+    /// or ETF.** Its time was New York time on every exchange probed, but requested on CBOE or
+    /// CBOE2 it is labeled `US/Central` and on PSE `US/Pacific`, one or three hours off. Weekly
+    /// index options (SPXW, XSP, RUTW, OEX, VIXW, NDXP), futures options and EUREX options were
+    /// seen in `time_zone_id`; the AM-settled SPX time is unexplained
+    /// (`docs/wire-facts/contracts.md#last-trade-time-and-the-expiry-session`).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Parse`] when `last_trade_time` is not `HH:MM:SS`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::ContractDetails;
+    /// use time::macros::datetime;
+    ///
+    /// // ESZ6 as TWS sends it: tag 4 `20261218 08:30:00 US/Central`.
+    /// let mut details = ContractDetails::default();
+    /// details.contract.last_trade_date_or_contract_month = Some("20261218".parse()?);
+    /// details.last_trade_time = "08:30:00".into();
+    /// assert_eq!(details.last_trade_date_time()?, Some(datetime!(2026-12-18 08:30)));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn last_trade_date_time(&self) -> Result<Option<time::PrimitiveDateTime>, Error> {
+        let Some(date) = self.contract.last_trade_date_or_contract_month.as_ref().and_then(Expiry::date) else {
+            return Ok(None);
+        };
+        if self.last_trade_time.is_empty() {
+            return Ok(None);
+        }
+        let time = time::Time::parse(&self.last_trade_time, time::macros::format_description!("[hour]:[minute]:[second]"))
+            .map_err(|_| Error::invalid_value(self.last_trade_time.clone(), "expected last trade time HH:MM:SS"))?;
+        Ok(Some(time::Date::from(date).with_time(time)))
     }
 }
 
