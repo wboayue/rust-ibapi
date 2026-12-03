@@ -576,3 +576,23 @@ fn order_type_fields_serde_unset_is_null_and_reads_legacy_strings() {
     assert_eq!(order.order_type, Some(OrderType::StopLimit));
     assert_eq!(order.adjusted_order_type, Some(OrderType::TrailingStop));
 }
+
+#[test]
+fn soft_dollar_tier_is_unset_only_when_all_strings_empty() {
+    let tier = |name: &str, value: &str, display_name: &str| SoftDollarTier {
+        name: name.into(),
+        value: value.into(),
+        display_name: display_name.into(),
+    };
+    let cases = [
+        ("default", SoftDollarTier::default(), true),
+        ("all empty", tier("", "", ""), true),
+        ("name only", tier("IB", "", ""), false),
+        ("value only", tier("", "1", ""), false),
+        ("display name only", tier("", "", "Tier 1"), false),
+        ("full tier", tier("IB", "1", "Tier 1"), false),
+    ];
+    for (label, tier, expected) in cases {
+        assert_eq!(tier.is_unset(), expected, "{label}");
+    }
+}

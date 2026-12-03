@@ -587,6 +587,10 @@ pub struct Order {
     /// without sending.
     pub conditions_include_early: bool,
     /// Define the Soft Dollar Tier used for the order. Only provided for registered professional advisors and hedge and mutual funds.
+    ///
+    /// The default, a tier with all three strings empty ([`SoftDollarTier::is_unset`]), means no
+    /// tier: a request leaves it out, and an order TWS reports without one reads as the default.
+    /// IB's C# client also defaults it to empty strings.
     pub soft_dollar_tier: SoftDollarTier,
     /// Set to true to create tickets from API orders when TWS is used as an OMS.
     pub is_oms_container: bool,
@@ -1377,6 +1381,26 @@ pub struct SoftDollarTier {
     pub value: String,
     /// User-friendly display name.
     pub display_name: String,
+}
+
+impl SoftDollarTier {
+    /// Returns `true` when all three strings are empty: the [`Default`] tier, which
+    /// [`Order::soft_dollar_tier`] uses to mean "no tier".
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::{Order, SoftDollarTier};
+    ///
+    /// let order = Order::default();
+    /// assert!(order.soft_dollar_tier.is_unset());
+    ///
+    /// let tier = SoftDollarTier { name: "IB".into(), value: "1".into(), display_name: "Tier 1".into() };
+    /// assert!(!tier.is_unset());
+    /// ```
+    pub fn is_unset(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Contains order information including the order, contract, and order state.
