@@ -12,8 +12,7 @@ related: [pre-pr-checks, coverage-floor]
 precedents: []
 ---
 
-`rust-toolchain.toml` pins each branch to one Rust version — **1.95.0 on `main`, 1.93.0 on
-`v2-stable`** — and `.github/workflows/ci.yml` pins `dtolnay/rust-toolchain@<same version>`.
+`rust-toolchain.toml` pins each branch to one Rust version — **1.95.0 on `main`** — and `.github/workflows/ci.yml` pins `dtolnay/rust-toolchain@<same version>`.
 Local and CI must run the same compiler, or clippy disagrees about what is a warning.
 
 To upgrade: in one PR, bump `rust-toolchain.toml` and the `dtolnay/rust-toolchain@` pins of
@@ -35,5 +34,4 @@ Unpinned on purpose:
   installed nightly reports 0% for every file rather than erroring.
 - `security.yml` uses `@stable` — `cargo audit` / `cargo deny` track advisories, not MSRV.
 
-`v2-stable` backports compile under 1.93.0, so code relying on a 1.94+ feature builds on `main`
-and fails there. On `main` the library must still build under 1.88 (the `msrv` job).
+On `main` the library must still build under 1.88 (the `msrv` job).

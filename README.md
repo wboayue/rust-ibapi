@@ -823,6 +823,16 @@ fn main() {
 }
 ```
 
+## Supported Versions
+
+We support the current major release and the one before it.
+
+| Version | Branch | Support |
+|---|---|---|
+| 6.x | `main` | Features and fixes |
+| 5.x | `release/5.x` | Critical fixes |
+| ≤ 4.x | — | Not maintained |
+
 ## Contributions
 
 We welcome contributions of all kinds: new ideas, bug fixes, or documentation improvements. If you'd like to contribute, please start by reviewing our [contributor documentation](https://github.com/wboayue/rust-ibapi/blob/main/CONTRIBUTING.md).
