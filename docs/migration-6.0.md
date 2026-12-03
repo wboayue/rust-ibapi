@@ -47,6 +47,7 @@ rows and notes.
 | [`OutgoingMessages` is crate-private; `IncomingMessages` is `#[non_exhaustive]`](#outgoingmessages-is-crate-private-incomingmessages-is-non_exhaustive) | compile |  |
 | [The hidden `sync` / `r#async` modules are crate-private](#the-hidden-sync--rasync-modules-are-crate-private) | compile |  |
 | [Notice types move to `ibapi::notices`](#notice-types-move-to-ibapinotices) | compile |  |
+| [`SYSTEM_MESSAGE_CODES` is a slice](#system_message_codes-is-a-slice) | compile |  |
 
 **[Errors](#errors)**
 
@@ -510,6 +511,30 @@ use ibapi::subscriptions::Gap;
 `NoticeCategory`, `CancelReply`, `ConnectivityStatus`, `DataFarm`, `DataFarmKind`,
 `NoticeEvent`, `DroppedFrame` and `NoticeStream`, so `use ibapi::prelude::*;` code is
 unchanged. The blocking stream is still at `ibapi::client::blocking::NoticeStream`.
+
+### `SYSTEM_MESSAGE_CODES` is a slice
+
+`SYSTEM_MESSAGE_CODES` was an array, `[i32; 4]`, so its type changed with each code added to it
+([1104](#notice-1104-is-a-system-message-and-reaches-the-orders-it-names-orderoutcomependingcreation)
+would have made it `[i32; 5]`). It is now a `&[i32]`, like `DATA_ADVISORY_CODES`,
+`REQUEST_ERROR_CODES` and the order code sets, and a code added later is not a type change. Its
+path also changes in 6.0: see [Notice types move to `ibapi::notices`](#notice-types-move-to-ibapinotices).
+
+```rust,ignore
+// 5.x
+use ibapi::SYSTEM_MESSAGE_CODES;
+let codes: [i32; 4] = SYSTEM_MESSAGE_CODES;
+for code in SYSTEM_MESSAGE_CODES { /* code: i32 */ }
+
+// 6.0
+use ibapi::notices::SYSTEM_MESSAGE_CODES;
+let codes: &[i32] = SYSTEM_MESSAGE_CODES;
+for &code in SYSTEM_MESSAGE_CODES { /* code: i32 */ }
+```
+
+`contains`, `iter`, `len` and indexing compile unchanged. Anything that took the array by value
+stops compiling: a binding or parameter typed as the array, a destructuring pattern, and a `for`
+loop or `into_iter` whose items were used as `i32`. The compiler finds each.
 
 ## Errors
 
@@ -1100,7 +1125,6 @@ if let StartupMessage::ExecutionData(data) = msg { /* data.execution, data.contr
 The compiler finds every use of the old name. `StartupMessage` is `#[non_exhaustive]`, so a
 `match` already has a `_` arm: an `Execution` arm that is deleted rather than renamed compiles,
 and executions then fall to the `_` arm without a report. `StartupMessage` has no serde derive.
-
 ## Contracts
 
 ### `ComboLegOpenClose` and `MarketDataType` keep unrecognized codes
@@ -2175,7 +2199,7 @@ the outage (#1322).
 
 In 6.0:
 
-- 1104 is in `SYSTEM_MESSAGE_CODES` (now `[i32; 5]`), so `Notice::category()` is
+- 1104 is in [`SYSTEM_MESSAGE_CODES`](#system_message_codes-is-a-slice), so `Notice::category()` is
   `NoticeCategory::SystemMessage`, `is_system_message()` is `true` and `is_error()` is `false`.
   It fails no request.
 - The `place_order` subscription and `order_status_stream`s of each order it names yield it

@@ -281,7 +281,7 @@ fn classify_error_order_cancelled_routed_is_notice() {
 fn is_informational_code_system_message_codes() {
     // System messages report a connection-wide state change, never a failed
     // request, so they route as notices.
-    for code in crate::messages::SYSTEM_MESSAGE_CODES {
+    for &code in crate::messages::SYSTEM_MESSAGE_CODES {
         assert!(is_informational_code(code, ""), "system code {code} should route as a notice");
     }
 
