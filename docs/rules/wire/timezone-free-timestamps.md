@@ -9,9 +9,9 @@ triggers:
   - reaching for find_timezone, resolve_local, time_tz, or a zone name lookup
   - assuming the gateway's, TWS login's, or host's time zone
   - formatting an OffsetDateTime for an outbound request
-symbols: [find_timezone, resolve_local, parse_connection_time, parse_historical_data_end_timestamp, parse_schedule_date_time, try_parse_time_as_utc, ToField, OffsetDateTime, formatDate]
+symbols: [find_timezone, resolve_local, parse_utc_rendering, parse_connection_time, parse_historical_data_end_timestamp, parse_schedule_date_time, try_parse_time_as_utc, ToField, OffsetDateTime, formatDate]
 related: [enum-typing, proto-only-decoding]
-precedents: ["#808", "#904", "#1148", "#1467", "#1453"]
+precedents: ["#808", "#904", "#1148", "#1467", "#1453", "#1280"]
 ---
 
 Don't add code whose result depends on knowing a time zone: no zone-name lookup, no
@@ -26,7 +26,8 @@ host zone. Use a form that's the same everywhere, or hand the text to the caller
   `active_time_tz`) passes through as their string. The crate doesn't interpret it.
 - **Inbound, prefer a zone-free wire form:** Unix seconds (`formatDate=2`), a bare date
   (`YYYYMMDD` → `Date`), or a rendering that is UTC by definition (`YYYYMMDD-HH:MM:SS`, the
-  gateway's UTC format). Parse it with one `format_description!`, not a list of guesses. A
+  gateway's UTC format, parsed by `common::timezone::parse_utc_rendering`). Parse it with one
+  `format_description!`, not a list of guesses. A
   zone-less text is UTC only if a doc or a live capture says so (`docs/wire-facts/`), as for
   historical news `time` (`news::common::decoders::try_parse_time_as_utc`, see
   [news wire facts](../../wire-facts/news.md#historical-news-time-is-utc)).
@@ -83,3 +84,9 @@ loudly, and zoned text passed through is still the caller's call.
   `Order::good_till_date`, `good_after_time` and `TimeCondition::time` stay `String`, since TWS
   echoes zoned text (`... US/Eastern`) (`docs/wire-facts/orders.md`). GTD's date-only form, which
   TWS accepts for that field alone, got its own `good_till_day(Date)` setter.
+- #1280 — `Execution::time_utc()` and `OrderState::completed_time_utc()` read the gateway's UTC
+  format as an instant through the shared `parse_utc_rendering`, which `HistoricalDataEnd` also
+  uses; the zoned renderings return `None`, unresolved, and the fields stay `String`. The
+  accessors accept the form with or without a trailing `Z` on both fields: the live capture had
+  it on `Execution.time` only, and `completed_orders()` under UTC format is unprobed. #1551
+  tracks typing the fields for 7.0.
