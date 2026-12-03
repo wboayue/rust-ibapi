@@ -146,8 +146,7 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
     /// [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout): that
     /// timeout, counted from the call, bounds the wait for the reply. Without it, the default
     /// bounds don't apply and the wait has no time bound, since a large reply can take long. For
-    /// a bound on one call, use
-    /// [`subscribe`](Self::subscribe) and
+    /// a bound on one call, use [`subscribe`](Self::subscribe) and
     /// [`collect_to_end_within`](crate::subscriptions::sync::Subscription::collect_to_end_within).
     /// There is no retry: after a connection reset, build a new request (new id).
     ///
