@@ -364,7 +364,7 @@ fn encode_condition(condition: &OrderCondition) -> proto::OrderCondition {
 }
 
 fn encode_soft_dollar_tier(tier: &SoftDollarTier) -> Option<proto::SoftDollarTier> {
-    if tier.name.is_empty() && tier.value.is_empty() && tier.display_name.is_empty() {
+    if tier.is_unset() {
         return None;
     }
     Some(proto::SoftDollarTier {
