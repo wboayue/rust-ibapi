@@ -61,7 +61,9 @@ fn scanner_subscription_schema_describes_maturity_dates_as_strings() {
 #[test]
 fn scanner_subscription_deserializes_5x_row_counts() {
     let mut json = serde_json::to_value(ScannerSubscription::new("STK", "TOP_PERC_GAIN")).unwrap();
-    let cases: [(&str, serde_json::Value, Result<Option<u16>, &str>); 8] = [
+    // Ok: the row count read; Err: text the deserialize error contains.
+    type Expected = Result<Option<u16>, &'static str>;
+    let cases: [(&str, serde_json::Value, Expected); 8] = [
         ("5.x unset", serde_json::json!(-1), Ok(None)),
         ("null", serde_json::Value::Null, Ok(None)),
         ("a count", serde_json::json!(10), Ok(Some(10))),
