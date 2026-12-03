@@ -386,7 +386,7 @@ pub struct TickNewsResponse {
     pub provider_code: String,
     pub article_id: String,
     pub headline: String,
-    pub extra_data: String,
+    pub extra_data: Option<String>,
 }
 
 impl Default for TickNewsResponse {
@@ -397,7 +397,7 @@ impl Default for TickNewsResponse {
             provider_code: String::new(),
             article_id: String::new(),
             headline: String::new(),
-            extra_data: String::new(),
+            extra_data: None,
         }
     }
 }
@@ -424,7 +424,7 @@ impl TickNewsResponse {
         self
     }
     pub fn extra_data(mut self, v: impl Into<String>) -> Self {
-        self.extra_data = v.into();
+        self.extra_data = Some(v.into());
         self
     }
 }
@@ -439,7 +439,7 @@ impl ResponseProtoEncoder for TickNewsResponse {
             provider_code: some_str(&self.provider_code),
             article_id: some_str(&self.article_id),
             headline: some_str(&self.headline),
-            extra_data: some_str(&self.extra_data),
+            extra_data: self.extra_data.clone(),
         }
     }
 }

@@ -210,6 +210,7 @@ rows and notes.
 | [`NewsBulletin::message_type` is a `BulletinType`](#newsbulletinmessage_type-is-a-bulletintype) | compile |  |
 | [`historical_news` takes `total_results: u16`](#historical_news-takes-total_results-u16) | compile |  |
 | [`historical_news` returns a builder](#historical_news-returns-a-builder) | mixed | the time bound now applies, and TWS uses only one |
+| [`NewsArticle` is `NewsHeadline`; `extra_data` is `Option<String>`](#newsarticle-is-newsheadline-extra_data-is-optionstring) | compile + serde | serde: `extra_data` is `null` where it was `""`; `utoipa` schema name and nullable `extra_data` |
 | [`ScannerSubscription::new` takes the instrument and scan code; filters move into the struct](#scannersubscriptionnew-takes-the-instrument-and-scan-code-filters-move-into-the-struct) | mixed | blank instrument or scan code is a local `Error::Validation`; serde |
 | [`ScannerSubscription::number_of_rows` is `Option<u16>`](#scannersubscriptionnumber_of_rows-is-optionu16) | mixed | `Some(0)` is a local `Error::Validation`; serde: stored `-1` and counts above `u16::MAX` load as `None`, other negatives fail |
 | [`ScannerData` drops `contract_details`; `leg` is `combo_key`](#scannerdata-drops-contract_details-leg-is-combo_key) | compile + serde | serde: `contract`, `market_name` and `combo_key` keys; 5.x JSON no longer loads |
@@ -4094,6 +4095,8 @@ match article.time {
 articles.sort_by_key(|a| a.time); // None sorts first
 ```
 
+A later change renames the type `NewsHeadline` ([`NewsArticle` is `NewsHeadline`](#newsarticle-is-newsheadline-extra_data-is-optionstring)).
+
 ### `NewsBulletin::message_type` is a `BulletinType`
 
 `NewsBulletin::message_type` held the bulletin's wire code as an `i32`: `1` regular bulletin, `2` exchange no longer available for trading, `3` exchange available for trading. It is now a `news::BulletinType` with a variant for each of those codes and `Unknown(i32)` for a code this version does not model, which keeps the code as received. `BulletinType::from(i32)` and `i32::from(BulletinType)` convert between the two.
@@ -4169,6 +4172,48 @@ A 5.x call whose range was not the latest headlines returned the wrong ones; the
 bound now returns what it asked for.
 
 The compiler reports every call. Nothing it can check depends on which bound you choose.
+
+### `NewsArticle` is `NewsHeadline`; `extra_data` is `Option<String>`
+
+The items of `contract_news`, `broad_tape_news` and `historical_news` are headlines: a time,
+provider, article id and headline. The article itself comes from `news_article` as
+`NewsArticleBody`, and IB's own `NewsArticle` message is that body. Three changes:
+
+- **`news::NewsArticle` is `news::NewsHeadline`.** The field names are the same, and the method
+  names do not change.
+- **`extra_data` is `Option<String>`.** `historical_news` headlines always had it empty, since
+  TWS's historical news message has no such field; it is now `None` for them, and for a
+  `contract_news` or `broad_tape_news` headline when TWS sends it absent or empty.
+- **`HistoricalNewsPage::articles` is `headlines`.** `HistoricalNewsPage` is new in 6.0, so no
+  5.x code uses it.
+
+```rust,ignore
+// 5.x
+use ibapi::news::NewsArticle;
+
+fn show(article: &NewsArticle) {
+    if !article.extra_data.is_empty() {
+        println!("{}", article.extra_data);
+    }
+}
+
+// 6.0
+use ibapi::news::NewsHeadline;
+
+fn show(headline: &NewsHeadline) {
+    if let Some(extra_data) = &headline.extra_data {
+        println!("{extra_data}");
+    }
+}
+```
+
+The compiler reports each use of the type name and each `String` use of `extra_data`. What it
+does not catch:
+
+- **Serialized:** `extra_data` is `null` where 5.x wrote `""`. JSON written by 5.x still loads:
+  `""`, `null` and a missing key all give `None`.
+- **Debug output:** a `{:?}` of `extra_data` compiles and prints `Some("...")` or `None`.
+- **In the `utoipa` schema** the type's name is `NewsHeadline`, and `extra_data` is nullable.
 
 ### `ScannerSubscription::new` takes the instrument and scan code; filters move into the struct
 

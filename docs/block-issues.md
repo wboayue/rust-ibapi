@@ -36,7 +36,7 @@ Promote one only with a capture (`IBAPI_RAW_CAPTURE_DIR`), recording the gateway
 | --- | --- | --- |
 | `20260101 09:30:00` (zone-less) | ib_insync `parseIBDatetime` tolerates it; pre-10.17 TWS | capture, and which zone it means (instrument? gateway host? UTC?). Most likely to be wrong if assumed UTC |
 | `20260101  09:30:00 ...` (two spaces) | ib_insync e286b0b; old text `historicalDataEnd` | capture on protobuf transport; if seen, collapse whitespace rather than special-case |
-| `2026-01-01 09:30:00[.0]` | news `try_parse_time_as_utc` parses this on `NewsArticle`; ib_async#230 | capture; if seen, share the parser with `src/news/common/decoders.rs` |
+| `2026-01-01 09:30:00[.0]` | news `try_parse_time_as_utc` parses this on `NewsHeadline`; ib_async#230 | capture; if seen, share the parser with `src/news/common/decoders.rs` |
 | `2026-01-01 09:30:00 UTC` | dashed date + zone | capture |
 
 ### Consolidation, when triggered
