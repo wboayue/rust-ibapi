@@ -137,6 +137,12 @@ impl SessionState {
 /// `ClientBuilder::reconnect_forever`.
 pub(crate) const MAX_RECONNECT_ATTEMPTS: u32 = 20;
 
+/// The longest wait between connect attempts, in seconds: the cap of the
+/// reconnect's [`FibonacciBackoff`], and of the first connect's retry. A
+/// policy: a TWS that comes back is reached within 30 s, and one that stays
+/// down sees at most two attempts a minute.
+pub(crate) const RECONNECT_BACKOFF_MAX_SECS: u64 = 30;
+
 /// Largest frame body rust-ibapi will accept from a length prefix, matching the
 /// official client's `Constants.MaxMsgSize` (`0x00FFFFFF`, ~16 MiB), which
 /// `EReader.readSingleMessage` enforces with `BAD_LENGTH`. Nothing in the wire

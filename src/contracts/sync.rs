@@ -16,7 +16,8 @@ impl Client {
     ///
     /// Returns a [ContractDetailsBuilder]. Its terminals:
     /// - [`fetch`](ContractDetailsBuilder::fetch) collects every row, waiting for TWS's end marker
-    ///   with no time bound.
+    ///   with no time bound unless
+    ///   [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout) is set.
     /// - [`subscribe`](ContractDetailsBuilder::subscribe) returns a subscription to read rows as
     ///   they arrive or stop reading early. Dropping it before the end sends TWS's native cancel
     ///   (server 215+); rows TWS sends after that are discarded.

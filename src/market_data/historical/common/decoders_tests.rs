@@ -257,6 +257,7 @@ fn decode_historical_data_end_rejected_renderings() {
         ("20260101 09:30:00.0 US/Eastern", "09:30:00.0"),
         ("20260101 09:30 US/Eastern", "09:30"),
         ("20260101-09:30", "20260101-09:30"),
+        ("20260101-09:30:00Z", "20260101-09:30:00Z"),
     ];
     for (rendering, expected) in parse_errors {
         let err = super::parse_historical_data_end_timestamp(rendering).unwrap_err();

@@ -14,12 +14,12 @@ use crate::common::timezone::{find_timezone, resolve_local};
 use crate::errors::Error;
 use crate::messages::{
     encode_length, encode_protobuf_message, split_message_id, IncomingMessages, Notice, OutgoingMessages, ResponseMessage, CLIENT_ID_IN_USE_CODE,
-    PROTOBUF_MSG_ID,
+    PAPER_DISCLAIMER_CODE, PROTOBUF_MSG_ID,
 };
 use crate::notices::DroppedFrame;
 use crate::orders::{CommissionAndFeesReport, CompletedOrder, ExecutionData, OrderData, OrderStatus};
 use crate::server_versions;
-use crate::transport::common::NoticeSink;
+use crate::transport::common::{FibonacciBackoff, NoticeSink, RECONNECT_BACKOFF_MAX_SECS};
 
 /// Domain-typed messages delivered to the startup callback during the
 /// connection handshake (initial connect *and* auto-reconnect).
@@ -115,6 +115,7 @@ pub(crate) type StartupCallback = Arc<dyn Fn(StartupMessage) + Send + Sync>;
 
 /// Validated connection settings shared by both transports. Each side passes
 /// its notice sink alongside.
+#[derive(Clone)]
 pub(crate) struct ConnectionConfig {
     pub(crate) endpoint: Endpoint,
     pub(crate) client_id: i32,
@@ -127,6 +128,7 @@ pub(crate) struct ConnectionConfig {
 /// `connector`. The async client turns it into a socket connector with
 /// `Endpoint::into_connector`, in `transport/async/io.rs`, beside the TCP one;
 /// the blocking client in `Connection::connect`.
+#[derive(Clone)]
 pub(crate) enum Endpoint {
     /// The built-in TCP socket.
     Tcp {
@@ -141,6 +143,63 @@ pub(crate) enum Endpoint {
     /// A caller's stream for the blocking client, opened again on every reconnect.
     #[cfg(feature = "sync")]
     BlockingStream(crate::transport::sync::Connector),
+}
+
+/// The first connect's retry while TWS restarts, for
+/// `ClientBuilder::connect_retry_for`: paced like the reconnect, with attempts
+/// starting within a budget. The table in `common_tests.rs`, mirrored in
+/// `docs/state-machines.md`, gives each rule its evidence.
+pub(crate) struct ConnectRetry {
+    budget: Duration,
+    backoff: FibonacciBackoff,
+}
+
+impl ConnectRetry {
+    pub(crate) fn new(budget: Duration) -> Self {
+        Self {
+            budget,
+            backoff: FibonacciBackoff::new(RECONNECT_BACKOFF_MAX_SECS),
+        }
+    }
+
+    /// After an attempt failed with `error`, `elapsed` after the first attempt
+    /// began: `Ok` with the wait before the next attempt, the reconnect's next
+    /// delay cut to what is left of the budget, so the last attempt starts as
+    /// the budget ends; `Err(error)` when the error is not one a restarting
+    /// TWS gave, or the budget is spent.
+    pub(crate) fn delay(&mut self, error: Error, elapsed: Duration) -> Result<Duration, Error> {
+        if !is_startup_refusal(&error) {
+            return Err(error);
+        }
+        let left = self.budget.saturating_sub(elapsed);
+        if left.is_zero() {
+            return Err(error);
+        }
+        Ok(self.backoff.next_delay().min(left))
+    }
+}
+
+/// Whether the connect failed the way it did against a restarting TWS: the
+/// port refused, the connection reset (seen on the read on macOS; a broken
+/// pipe or a broken socket is the same reset met on a write), or a paper TWS's
+/// notice 10141 ([`Error::PaperDisclaimerNotAccepted`]). A refused port looks
+/// the same when TWS is not running.
+///
+/// Narrower than [`Error::is_connection_lost`] on purpose: an end of file and
+/// an aborted connection were not seen from a restarting TWS, and a handshake
+/// TWS closes ([`Error::ConnectionRejected`]) or a client id in use (326) does
+/// not clear by waiting.
+fn is_startup_refusal(error: &Error) -> bool {
+    use std::io::ErrorKind;
+    match error {
+        Error::Io(e) => matches!(
+            e.kind(),
+            ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset | ErrorKind::BrokenPipe
+        ),
+        Error::ConnectionReset => true,
+        Error::PaperDisclaimerNotAccepted => true,
+        _ => false,
+    }
 }
 
 /// How long connect, and each reconnect attempt, waits for each startup frame
@@ -287,12 +346,18 @@ impl ConnectionProtocol for ConnectionHandler {
                 let proto: crate::proto::ManagedAccounts = message.proto()?;
                 info.managed_accounts = proto.accounts_list;
             }
-            // TWS answers a held client id with this one frame, then closes the
-            // socket; reading on would end in an EOF that looks like a network
-            // failure. Still logged and delivered like any handshake notice.
-            IncomingMessages::Error if Notice::from(message).code == CLIENT_ID_IN_USE_CODE => {
+            IncomingMessages::Error => {
+                // Still logged and delivered like any handshake notice.
                 dispatch_unsolicited_message(message, ctx);
-                return Err(Error::ClientIdInUse { client_id: ctx.client_id });
+                // TWS answers a held client id, and a paper TWS not yet taking
+                // sessions, with this one frame, then closes the socket; reading
+                // on would end in a reset or end of file that says less.
+                let notice = Notice::from(message);
+                match notice.code {
+                    CLIENT_ID_IN_USE_CODE => return Err(Error::ClientIdInUse { client_id: ctx.client_id }),
+                    PAPER_DISCLAIMER_CODE => return Err(Error::PaperDisclaimerNotAccepted),
+                    _ => {}
+                }
             }
             _ => dispatch_unsolicited_message(message, ctx),
         }
