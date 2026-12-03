@@ -24,7 +24,7 @@ fn contract_builder_field_setters() {
         .strike(150.0)
         .right(OptionRight::Call)
         .last_trade_date_or_contract_month("20231215")
-        .multiplier("100")
+        .multiplier(100)
         .local_symbol("AAPL_123")
         .primary_exchange("NASDAQ")
         .trading_class("AAPL")
@@ -43,7 +43,7 @@ fn contract_builder_field_setters() {
     assert_eq!(builder.strike, Some(150.0));
     assert_eq!(builder.right, Some(OptionRight::Call));
     assert!(matches!(&builder.last_trade_date_or_contract_month, Some(ExpiryInput::Text(t)) if t == "20231215"));
-    assert_eq!(builder.multiplier, Some("100".to_string()));
+    assert_eq!(builder.multiplier, Some(100.0));
     assert_eq!(builder.local_symbol, Some("AAPL_123".to_string()));
     assert_eq!(builder.primary_exchange, Some("NASDAQ".to_string()));
     assert_eq!(builder.trading_class, Some("AAPL".to_string()));
@@ -83,12 +83,12 @@ fn typed_call_matches_builder_chain_plus_multiplier() {
         .last_trade_date_or_contract_month("20261218")
         .build()
         .unwrap();
-    // The typed option builder defaults the multiplier to 100; the chain leaves it empty.
-    assert_eq!(chained.multiplier, "");
+    // The typed option builder defaults the multiplier to 100; the chain leaves it unset.
+    assert_eq!(chained.multiplier, None);
     assert_eq!(
         typed,
         Contract {
-            multiplier: "100".into(),
+            multiplier: Some(100.0),
             ..chained
         }
     );
@@ -440,7 +440,7 @@ fn contract_builder_defaults() {
     assert_eq!(contract.last_trade_date_or_contract_month, None);
     assert_eq!(contract.strike, None);
     assert_eq!(contract.right, None);
-    assert_eq!(contract.multiplier, "");
+    assert_eq!(contract.multiplier, None);
     assert_eq!(contract.exchange, "");
     assert_eq!(contract.currency, "");
     assert_eq!(contract.local_symbol, "");
@@ -475,7 +475,7 @@ fn setter_parity_with_contract_fields() {
         .last_trade_date_or_contract_month("20241220")
         .strike(150.0)
         .right(OptionRight::Call)
-        .multiplier("100")
+        .multiplier(100)
         .exchange("SMART")
         .currency("USD")
         .local_symbol("X-LOCAL")
@@ -536,7 +536,7 @@ fn setter_parity_with_contract_fields() {
     assert_eq!(last_trade_date_or_contract_month, Some("20241220".parse().unwrap()));
     assert_eq!(strike, Some(150.0));
     assert_eq!(right, Some(OptionRight::Call));
-    assert_eq!(multiplier, "100");
+    assert_eq!(multiplier, Some(100.0));
     assert_eq!(exchange, "SMART");
     assert_eq!(currency, "USD");
     assert_eq!(local_symbol, "X-LOCAL");

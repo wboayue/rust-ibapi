@@ -36,7 +36,7 @@ fn call_option_builder() {
     assert_eq!(call.strike, Some(150.0));
     assert_eq!(call.right, Some(OptionRight::Call));
     assert_eq!(call.last_trade_date_or_contract_month, Some("20241220".parse().unwrap()));
-    assert_eq!(call.multiplier, "100");
+    assert_eq!(call.multiplier, Some(100.0));
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn put_option_builder() {
     assert_eq!(put.right, Some(OptionRight::Put));
     assert_eq!(put.last_trade_date_or_contract_month, Some("20240315".parse().unwrap()));
     assert_eq!(put.exchange, Exchange::from("CBOE"));
-    assert_eq!(put.multiplier, "100");
+    assert_eq!(put.multiplier, Some(100.0));
     assert_eq!(put.primary_exchange, Exchange::from("CBOE"));
     assert_eq!(put.trading_class, "SPXW");
 }
@@ -130,7 +130,7 @@ fn futures_builder_with_manual_expiry() {
     assert_eq!(futures.last_trade_date_or_contract_month, Some("202403".parse().unwrap()));
     assert_eq!(futures.exchange, Exchange::from("CME"));
     assert_eq!(futures.currency, Currency::from("USD"));
-    assert_eq!(futures.multiplier, "50");
+    assert_eq!(futures.multiplier, Some(50.0));
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn futures_builder_any_month() {
     assert_eq!(query.last_trade_date_or_contract_month, None);
     assert_eq!(query.exchange, Exchange::from("NYMEX"));
     assert_eq!(query.currency, Currency::from("EUR"));
-    assert_eq!(query.multiplier, "");
+    assert_eq!(query.multiplier, None);
 
     // Defaults are copied through .any_month() when no setters are applied.
     let defaults = Contract::futures("ES").any_month().build();
@@ -155,30 +155,30 @@ fn futures_builder_any_month() {
     // Setters also compose *after* .any_month() (on the AnyMonth state).
     let with_multiplier = Contract::futures("ES").any_month().multiplier(50).build();
     assert_eq!(with_multiplier.last_trade_date_or_contract_month, None);
-    assert_eq!(with_multiplier.multiplier, "50");
+    assert_eq!(with_multiplier.multiplier, Some(50.0));
 }
 
 #[test]
 fn futures_multiplier() {
-    // Default: no multiplier set (empty string)
+    // Default: no multiplier set
     let es = Contract::futures("ES").expires_in(ContractMonth::new(2024, 3).unwrap()).build();
-    assert_eq!(es.multiplier, "");
+    assert_eq!(es.multiplier, None);
 
     let nq = Contract::futures("NQ").expires_in(ContractMonth::new(2024, 3).unwrap()).build();
-    assert_eq!(nq.multiplier, "");
+    assert_eq!(nq.multiplier, None);
 
     // Explicit multiplier is used when specified
     let custom = Contract::futures("ES")
         .expires_in(ContractMonth::new(2024, 3).unwrap())
         .multiplier(50)
         .build();
-    assert_eq!(custom.multiplier, "50");
+    assert_eq!(custom.multiplier, Some(50.0));
 
     let cl = Contract::futures("CL")
         .expires_in(ContractMonth::new(2024, 3).unwrap())
         .multiplier(1000)
         .build();
-    assert_eq!(cl.multiplier, "1000");
+    assert_eq!(cl.multiplier, Some(1000.0));
 }
 
 #[test]
@@ -193,24 +193,24 @@ fn continuous_futures_builder() {
     assert_eq!(es.security_type, Some(SecurityType::ContinuousFuture));
     assert_eq!(es.exchange, Exchange::from("CME"));
     assert_eq!(es.currency, Currency::from("USD"));
-    assert_eq!(es.multiplier, "50");
+    assert_eq!(es.multiplier, Some(50.0));
 }
 
 #[test]
 fn continuous_futures_multiplier() {
-    // Default: no multiplier set (empty string)
+    // Default: no multiplier set
     let es = Contract::continuous_futures("ES").on_exchange("CME").build();
-    assert_eq!(es.multiplier, "");
+    assert_eq!(es.multiplier, None);
 
     let nq = Contract::continuous_futures("NQ").on_exchange("CME").build();
-    assert_eq!(nq.multiplier, "");
+    assert_eq!(nq.multiplier, None);
 
     // Explicit multiplier is used when specified
     let custom = Contract::continuous_futures("ES").on_exchange("CME").multiplier(50).build();
-    assert_eq!(custom.multiplier, "50");
+    assert_eq!(custom.multiplier, Some(50.0));
 
     let cl = Contract::continuous_futures("CL").on_exchange("CME").multiplier(1000).build();
-    assert_eq!(cl.multiplier, "1000");
+    assert_eq!(cl.multiplier, Some(1000.0));
 }
 
 #[test]
@@ -564,20 +564,22 @@ fn option_convenience_date_methods() {
 }
 
 #[test]
-fn multiplier_sends_shortest_decimal_text() {
+fn multiplier_keeps_the_value() {
     let month = ContractMonth::new(2026, 12).unwrap();
     let expiry = ExpirationDate::new(2026, 12, 24).unwrap();
-    // MBT / MET list 0.1 (docs/wire-facts/contracts.md); f64 Display is the
-    // shortest text that round-trips, so no "0.10000000000000001".
-    for (value, wire) in [(0.1, "0.1"), (0.01, "0.01"), (2.5, "2.5"), (50.0, "50"), (1000.0, "1000")] {
-        assert_eq!(Contract::futures("MBT").multiplier(value).expires_in(month).build().multiplier, wire);
-        assert_eq!(Contract::futures("MBT").multiplier(value).any_month().build().multiplier, wire);
-        assert_eq!(Contract::continuous_futures("MBT").multiplier(value).build().multiplier, wire);
+    // MBT / MET list 0.1 (docs/wire-facts/contracts.md); the value reaches the
+    // proto double unchanged.
+    for value in [0.1, 0.01, 2.5, 50.0, 1000.0] {
+        let futures = Contract::futures("MBT").multiplier(value).expires_in(month).build();
+        assert_eq!(futures.multiplier, Some(value));
+        assert_eq!(crate::proto::encoders::encode_contract(&futures).multiplier, Some(value));
+        assert_eq!(Contract::futures("MBT").multiplier(value).any_month().build().multiplier, Some(value));
+        assert_eq!(Contract::continuous_futures("MBT").multiplier(value).build().multiplier, Some(value));
         let option = Contract::call("MBT").strike(100_000.0).expires(expiry).multiplier(value).build().unwrap();
-        assert_eq!(option.multiplier, wire);
+        assert_eq!(option.multiplier, Some(value));
     }
     // An integer still works, as with the old u32 parameter.
-    assert_eq!(Contract::continuous_futures("ES").multiplier(50u32).build().multiplier, "50");
+    assert_eq!(Contract::continuous_futures("ES").multiplier(50u32).build().multiplier, Some(50.0));
 }
 
 #[test]

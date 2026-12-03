@@ -372,7 +372,7 @@ async fn request_future_contract_details() {
                 .symbol("ES")
                 .security_type("FUT")
                 .last_trade_date_or_contract_month("20250620")
-                .multiplier("50")
+                .multiplier(Some(50.0))
                 .exchange("CME")
                 .currency("USD")
                 .local_symbol("ESM5")
@@ -417,7 +417,7 @@ async fn request_future_contract_details() {
     assert_eq!(contracts[0].contract.contract_id, 620731015);
     assert_eq!(contracts[0].contract.local_symbol, "ESM5");
     assert_eq!(contracts[0].long_name, "E-mini S&P 500");
-    assert_eq!(contracts[0].contract.multiplier, "50");
+    assert_eq!(contracts[0].contract.multiplier, Some(50.0));
     assert_eq!(contracts[0].min_tick, 0.25);
 }
 

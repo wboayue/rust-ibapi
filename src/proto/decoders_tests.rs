@@ -368,6 +368,20 @@ fn stk_contract() -> proto::Contract {
 // === decode_contract last_trade_date (#1087) ===
 
 #[test]
+fn decode_contract_keeps_the_multiplier() {
+    // Absent on stocks, bonds, crypto and indexes; MBT and MET send 0.1
+    // (docs/wire-facts/contracts.md#multiplier-is-decimal-text-mbt-and-met-use-01).
+    // A wire 0 is kept, not read as unset.
+    for multiplier in [None, Some(100.0), Some(50.0), Some(0.1), Some(0.0)] {
+        let proto_contract = proto::Contract {
+            multiplier,
+            ..stk_contract()
+        };
+        assert_eq!(decode_contract(&proto_contract).unwrap().multiplier, multiplier, "{multiplier:?}");
+    }
+}
+
+#[test]
 fn decode_contract_parses_last_trade_date() {
     use time::macros::date;
     // Live: OPT/FUT/FOP carry plain YYYYMMDD; STK/BOND omit the tag.

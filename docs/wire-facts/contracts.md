@@ -371,6 +371,33 @@ the same answer on both routes):
 - **Not probed:** FOP underlyings other than ES on CME; index underlyings (`IND`, e.g. SPX) with
   the field unset or named; the stock-side count difference (22 here, 39 on server 220).
 
+### `ContractDetails` field presence by security type
+
+*Live 2026-11-15 weekend (Sunday 08:07-12:06 ET), paper Gateway, server 226; AAPL STK, ES FUT
+(21 months) and Z FUT, AAPL OPT C250, C260 and C270 (125 frames), ES FOP, nine IND, BTC CRYPTO, 679 bond
+frames.*
+
+| Field | Present | Absent |
+|---|---|---|
+| `min_tick`, `price_magnifier` | all | |
+| `under_con_id` | FUT, OPT, FOP | STK, IND, CRYPTO, BOND |
+| `agg_group` | STK 1, OPT 2, BOND 7 | FUT, FOP, IND, CRYPTO |
+| `contract_month` (`YYYYMM`) | FUT, OPT, FOP, BOND | STK, IND, CRYPTO |
+| `real_expiration_date` (`YYYYMMDD`) | FUT, OPT, FOP | STK, IND, CRYPTO, BOND |
+| `settlement_method` | FUT `Cash`; OPT, FOP `Physical Delivery` | STK, IND, CRYPTO, BOND |
+| `stock_type` | STK `COMMON` | all others |
+| `sec_id_list` | STK (`ISIN`), BOND (`ISIN`, on 588 also `CUSIP`) | FUT, OPT, FOP, IND, CRYPTO |
+| `ev_multiplier`, `md_size_multiplier` | | all |
+
+- `price_magnifier` is 1 except 100 for Z (IND and FUT on ICEEU). `agg_group` is never -1.
+- `minAlgoSize` and the precision fields are in
+  [their own entry](#event-contract-minalgosize-and-precision-fields).
+- The contract's `multiplier` arrives as a double (`100.0` OPT, `50.0` ES FUT and FOP,
+  `1000.0` Z FUT), absent on STK, IND, CRYPTO and BOND. No message in the 2026-11-15 to
+  2026-11-17 captures carried a multiplier of `0`.
+- **Not probed:** FUND, WAR, CFD, event contracts; more than one stock and more than one
+  crypto contract.
+
 ### `underSecType` is a security type code
 
 *Live 2026-11-16 Mon 02:30 ET (US equities closed, CME Globex open), paper, server 223.*

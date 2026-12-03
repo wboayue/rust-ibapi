@@ -90,21 +90,16 @@ fn encode_contract_omits_an_index_currency_left_unset() {
 }
 
 #[test]
-fn encode_contract_with_multiplier() {
-    let contract = Contract {
-        multiplier: "100".to_string(),
-        ..Default::default()
-    };
-
-    let proto = encode_contract(&contract);
-    assert_eq!(proto.multiplier, Some(100.0));
-}
-
-#[test]
-fn encode_contract_empty_multiplier() {
-    let contract = Contract::default();
-    let proto = encode_contract(&contract);
-    assert!(proto.multiplier.is_none());
+fn encode_contract_sends_the_multiplier_as_set() {
+    // MBT and MET use 0.1 (docs/wire-facts/contracts.md#multiplier-is-decimal-text-mbt-and-met-use-01).
+    // A 0 is sent as set: unlike `strike`, the multiplier has no "0 is unset" rule.
+    for multiplier in [None, Some(100.0), Some(50.0), Some(0.1), Some(0.0)] {
+        let contract = Contract {
+            multiplier,
+            ..Default::default()
+        };
+        assert_eq!(encode_contract(&contract).multiplier, multiplier, "{multiplier:?}");
+    }
 }
 
 #[test]
