@@ -13,7 +13,7 @@ triggers:
   - adding a public item, or reviewing a PR that adds one
 symbols: [Quote, account_summary_snapshots, resubscribing, between, Notice]
 related: [review-claims, restrict-after-callers, narrow-reexports, param-budget, user-docs-sync]
-precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1272", "#1385", "#1401", "#1408", "#1525", "#1538"]
+precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1272", "#1385", "#1401", "#1408", "#1525", "#1538", "#1542"]
 ---
 
 A public item belongs in `ibapi` when at least one holds:
@@ -111,3 +111,8 @@ leaves a deprecated shape behind.
   volume) stays out: `any_month()` lists the months for it.
 - #1538 — the trigger widened from trackers and timers to any added public item, for authors and
   reviewers alike, after 6.0 shipped and made a misplaced item permanent until the next major.
+- #1542 (`scope:borderline`, thinned as an opt-in) — an account-wide pacer for historical
+  requests. A fixed pacer would delay every caller on numbers it can't set, against a budget
+  shared with connections it can't see. As `HistoricalPacer`, modeled on `RateLimiter` (#950):
+  off unless installed, its numbers caller-set, clones shared across clients. It stays in under
+  condition 1, since a caller cannot pace the requests inside one `between(..).fetch()`.
