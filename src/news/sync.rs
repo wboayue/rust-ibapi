@@ -83,7 +83,7 @@ impl Client {
     /// let client = Client::connect("127.0.0.1:4002", 100)?;
     ///
     /// let page = client.historical_news(265598, &["DJ-N", "BRFG"]).limit(10).page()?; // AAPL
-    /// for article in &page.articles {
+    /// for article in &page.headlines {
     ///     println!("{:?}: {}", article.time, article.headline);
     /// }
     /// # Ok(())
@@ -154,7 +154,7 @@ impl Client {
     ///     }
     /// }
     /// ```
-    pub fn contract_news(&self, contract: &Contract, provider_codes: &[&str]) -> Result<Subscription<NewsArticle>, Error> {
+    pub fn contract_news(&self, contract: &Contract, provider_codes: &[&str]) -> Result<Subscription<NewsHeadline>, Error> {
         let builder = self.request();
         let request = encoders::encode_contract_news_request(builder.request_id(), contract, provider_codes)?;
         builder.send_with_context(request, common::tick_news_context(self.decoder_context()))
@@ -164,7 +164,9 @@ impl Client {
     ///
     /// # Arguments
     ///
-    /// * `provider_code` - Short codes indicating news provider, e.g. DJ-N.
+    /// * `provider_code` - Short code of a broad tape news source, e.g. BRFG. Not every code
+    ///   `news_providers` lists is one: TWS answers 321 for `DJ-N` (live: 2026-12-02, paper; see
+    ///   `docs/wire-facts/news.md`).
     ///
     /// # Examples
     ///
@@ -183,7 +185,7 @@ impl Client {
     ///     }
     /// }
     /// ```
-    pub fn broad_tape_news(&self, provider_code: &str) -> Result<Subscription<NewsArticle>, Error> {
+    pub fn broad_tape_news(&self, provider_code: &str) -> Result<Subscription<NewsHeadline>, Error> {
         let builder = self.request();
         let request = encoders::encode_broad_tape_news_request(builder.request_id(), provider_code)?;
         builder.send_with_context(request, common::tick_news_context(self.decoder_context()))
@@ -191,7 +193,7 @@ impl Client {
 }
 
 /// The headline stream behind [`HistoricalNewsBuilder::subscribe`].
-pub(super) fn historical_news_subscription(request: &HistoricalNewsBuilder<'_, Client>) -> Result<Subscription<NewsArticle>, Error> {
+pub(super) fn historical_news_subscription(request: &HistoricalNewsBuilder<'_, Client>) -> Result<Subscription<NewsHeadline>, Error> {
     let builder = request.client.request();
     let message = request.encode(builder.request_id())?;
     builder.send(message)
@@ -212,7 +214,7 @@ pub(super) fn historical_news_page(request: &HistoricalNewsBuilder<'_, Client>) 
         let mut page = HistoricalNewsPage::default();
         loop {
             match request_helpers::blocking::next_frame(&subscription, deadline)? {
-                HistoricalNewsFrame::Article(article) => page.articles.push(article),
+                HistoricalNewsFrame::Headline(article) => page.headlines.push(article),
                 HistoricalNewsFrame::End { has_more } => {
                     page.has_more = has_more;
                     return Ok(page);

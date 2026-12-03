@@ -26,7 +26,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Contract ID: {contract_id}, Providers: {provider_codes:?}");
 
     let mut count = 0;
-    for article in &page.articles {
+    for article in &page.headlines {
         count += 1;
         println!("\n--- Article {count} ---");
         match article.time {
@@ -36,9 +36,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("Provider: {}", article.provider_code);
         println!("Article ID: {}", article.article_id);
         println!("Headline: {}", article.headline);
-        if !article.extra_data.is_empty() {
-            println!("Extra data: {}", article.extra_data);
-        }
     }
     if page.has_more {
         println!("\nMore headlines are available than the 100 returned.");

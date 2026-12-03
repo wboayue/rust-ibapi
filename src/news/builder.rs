@@ -147,7 +147,7 @@ impl HistoricalNewsBuilder<'_, crate::client::sync::Client> {
     ///     .limit(50)
     ///     .page()?;
     ///
-    /// for article in &page.articles {
+    /// for article in &page.headlines {
     ///     println!("{:?}: {}", article.time, article.headline);
     /// }
     /// if page.has_more {
@@ -185,7 +185,7 @@ impl HistoricalNewsBuilder<'_, crate::client::sync::Client> {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn subscribe(self) -> Result<crate::subscriptions::sync::Subscription<super::NewsArticle>, Error> {
+    pub fn subscribe(self) -> Result<crate::subscriptions::sync::Subscription<super::NewsHeadline>, Error> {
         super::sync::historical_news_subscription(&self)
     }
 }
@@ -222,7 +222,7 @@ impl HistoricalNewsBuilder<'_, crate::client::r#async::Client> {
     ///         .page()
     ///         .await?;
     ///
-    ///     for article in &page.articles {
+    ///     for article in &page.headlines {
     ///         println!("{:?}: {}", article.time, article.headline);
     ///     }
     ///     if page.has_more {
@@ -264,7 +264,7 @@ impl HistoricalNewsBuilder<'_, crate::client::r#async::Client> {
     ///     Ok(())
     /// }
     /// ```
-    pub async fn subscribe(self) -> Result<crate::subscriptions::r#async::Subscription<super::NewsArticle>, Error> {
+    pub async fn subscribe(self) -> Result<crate::subscriptions::r#async::Subscription<super::NewsHeadline>, Error> {
         super::r#async::historical_news_subscription(&self).await
     }
 }

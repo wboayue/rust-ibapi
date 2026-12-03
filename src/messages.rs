@@ -17,6 +17,7 @@ pub(crate) mod shared_channel_configuration;
 mod tests;
 mod to_field;
 
+pub(crate) use notice::deserialize_non_empty;
 pub use notice::*;
 pub(crate) use to_field::ToField;
 
