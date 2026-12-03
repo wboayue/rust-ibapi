@@ -10,6 +10,7 @@ use crate::contracts::Contract;
 use crate::subscriptions::sync::Subscription;
 use crate::{client::sync::Client, Error};
 
+use super::common::bar_pages::{self, BarPages};
 use super::common::tick_pages::{PagedTick, TickPages, MAX_TICKS_PER_REQUEST};
 use super::common::{self, encoders};
 use super::{
@@ -269,6 +270,34 @@ pub(crate) fn historical_data(client: &Client, request: BarRequest, request_id: 
 
         Ok(HistoricalData { start, end, bars })
     })
+}
+
+// Pages `historical_data` backward over a range one request cannot serve; see `BarPages` for the
+// rules. Each page is one `historical_data` call, so it takes its own one-shot deadline and is
+// resent after a connection reset. The first page goes out under `request_id`, the builder's;
+// later pages mint their own.
+pub(crate) fn historical_data_between(
+    client: &Client,
+    request: BarRequest<'_>,
+    request_id: RequestId,
+    mut pages: BarPages,
+) -> Result<HistoricalData, Error> {
+    let mut first_id = Some(request_id);
+    let mut last_sent: Option<std::time::Instant> = None;
+    while let Some((end_date, duration)) = pages.next_request() {
+        if let Some(sent) = last_sent {
+            std::thread::sleep(bar_pages::request_wait(sent.elapsed()));
+        }
+        last_sent = Some(std::time::Instant::now());
+        let request_id = first_id.take().unwrap_or_else(|| client.mint_request_id());
+        let page = BarRequest {
+            end_date: Some(end_date),
+            duration,
+            ..request
+        };
+        pages = pages.with_response(historical_data(client, page, request_id))?;
+    }
+    pages.finish()
 }
 
 /// `request.end_date` is `None`: IBKR requires it with `keep_up_to_date`.

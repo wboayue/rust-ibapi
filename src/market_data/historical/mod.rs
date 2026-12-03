@@ -579,6 +579,47 @@ pub struct HistoricalData {
     pub bars: Vec<Bar>,
 }
 
+/// A failed request after the first in a split
+/// [`between`](HistoricalDataBuilder::between)`(..).fetch()` of 1-second bars, with the bars
+/// fetched before it. Carried by [`Error::BarsBetween`].
+///
+/// The fetched bars are complete from `fetched.start` to the range's end, so the rest of the
+/// range is `[start, fetched.start)`.
+///
+/// # Examples
+///
+/// ```
+/// use ibapi::market_data::historical::HistoricalData;
+/// use ibapi::Error;
+/// use time::OffsetDateTime;
+///
+/// /// The bars fetched, and the end of the part still to fetch when the fetch stopped early.
+/// fn bars_and_rest(result: Result<HistoricalData, Error>) -> Result<(HistoricalData, Option<OffsetDateTime>), Error> {
+///     match result {
+///         Ok(data) => Ok((data, None)),
+///         Err(Error::BarsBetween(partial)) => {
+///             eprintln!("stopped at {}: {}", partial.fetched.start, partial.error);
+///             // Fetch `between(start, rest_end)` later (after a pacing violation, once IB's
+///             // ten-minute window allows) and prepend its bars.
+///             let rest_end = partial.fetched.start;
+///             Ok((partial.fetched, Some(rest_end)))
+///         }
+///         Err(e) => Err(e),
+///     }
+/// }
+/// # let _ = bars_and_rest;
+/// ```
+#[derive(Clone, Debug, thiserror::Error)]
+#[error("{error} ({} bars fetched before the failed request)", .fetched.bars.len())]
+pub struct BarsBetweenError {
+    /// Why the request failed.
+    #[source]
+    pub error: Error,
+    /// The bars of the requests before it, oldest first: every bar in
+    /// `[fetched.start, fetched.end)`, where `fetched.end` is the range's end.
+    pub fetched: HistoricalData,
+}
+
 impl HistoricalData {
     /// Keeps the bars in `[start, end)` and reports that range as the window.
     ///

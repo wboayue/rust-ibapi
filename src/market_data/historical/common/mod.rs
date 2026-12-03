@@ -1,3 +1,4 @@
+pub(crate) mod bar_pages;
 pub(super) mod decoders;
 pub(super) mod encoders;
 pub(crate) mod tick_pages;
