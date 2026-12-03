@@ -53,6 +53,9 @@ pub(super) struct BuilderState {
     /// Set by the async builder's `connector`, in place of `address`.
     #[cfg(feature = "async")]
     pub(super) connector: Option<crate::transport::r#async::Connector>,
+    /// Set by the blocking builder's `connector`, in place of `address`.
+    #[cfg(feature = "sync")]
+    pub(super) blocking_connector: Option<crate::transport::sync::Connector>,
     pub(super) client_id: Option<i32>,
     pub(super) tcp_no_delay: bool,
     pub(super) startup_callback: Option<StartupCallback>,
@@ -69,6 +72,8 @@ impl Default for BuilderState {
             address: None,
             #[cfg(feature = "async")]
             connector: None,
+            #[cfg(feature = "sync")]
+            blocking_connector: None,
             client_id: None,
             tcp_no_delay: true,
             startup_callback: None,
@@ -114,14 +119,18 @@ impl BuilderState {
         })
     }
 
-    /// Exactly one of `address` and `connector`.
+    /// Exactly one of `address` and `connector`. Each builder sets only its
+    /// own client's connector, so at most one of the two is set.
     fn endpoint(&mut self) -> Result<Endpoint, Error> {
         #[cfg(feature = "async")]
         if let Some(connector) = self.connector.take() {
-            if self.address.is_some() {
-                return Err(Error::InvalidArgument("ClientBuilder: set address or connector, not both".into()));
-            }
+            self.refuse_address_with_connector()?;
             return Ok(Endpoint::Stream(connector));
+        }
+        #[cfg(feature = "sync")]
+        if let Some(connector) = self.blocking_connector.take() {
+            self.refuse_address_with_connector()?;
+            return Ok(Endpoint::BlockingStream(connector));
         }
         let address = self
             .address
@@ -131,6 +140,13 @@ impl BuilderState {
             address,
             tcp_no_delay: self.tcp_no_delay,
         })
+    }
+
+    fn refuse_address_with_connector(&self) -> Result<(), Error> {
+        if self.address.is_some() {
+            return Err(Error::InvalidArgument("ClientBuilder: set address or connector, not both".into()));
+        }
+        Ok(())
     }
 }
 
@@ -148,6 +164,7 @@ pub mod sync_impl {
     use crate::subscriptions::notice_stream::sync_impl::NoticeStream;
     use crate::transport::rate_limiter::RateLimiter;
     use crate::transport::sync::NoticeBroadcaster;
+    use crate::transport::sync::{BlockingStream, Connector};
 
     /// Builder for a synchronous [`Client`]. Acquire via
     /// [`Client::builder`](crate::client::blocking::Client::builder).
@@ -162,7 +179,8 @@ pub mod sync_impl {
     }
 
     impl ClientBuilder {
-        /// TWS / IB Gateway address, e.g. `"127.0.0.1:4002"`. Required.
+        /// TWS / IB Gateway address, e.g. `"127.0.0.1:4002"`. Required unless
+        /// [`connector`](Self::connector) opens the stream instead.
         ///
         /// # Examples
         ///
@@ -172,6 +190,54 @@ pub mod sync_impl {
         /// ```
         pub fn address(mut self, addr: impl Into<String>) -> Self {
             self.state.address = Some(addr.into());
+            self
+        }
+
+        /// Connect over a stream you open, in place of [`address`](Self::address).
+        ///
+        /// `open` opens one byte stream to TWS or IB Gateway: a [`TcpStream`]
+        /// from a SOCKS or SSH tunnel crate, or one bound to a chosen local
+        /// interface, or your own [`BlockingStream`]. The client calls it to
+        /// connect and again on every reconnect, then sets the stream's read
+        /// timeout. The client speaks the TWS wire protocol over the stream as
+        /// it does over its own TCP socket: framing, handshake, routing, frame
+        /// validation and `IBAPI_RAW_CAPTURE_DIR` capture all apply.
+        /// [`tcp_no_delay`](Self::tcp_no_delay) does not: set socket options in
+        /// `open`. Bound `open` if it can stall: unlike the async client's, a
+        /// reconnect stuck there holds up [`Client::disconnect`] until it returns.
+        ///
+        /// A stream that can't be cloned for concurrent reads and writes, such
+        /// as a TLS stream, doesn't fit [`BlockingStream`]; the async client's
+        /// `connector` takes one.
+        ///
+        /// [`TcpStream`]: std::net::TcpStream
+        ///
+        /// # Errors
+        ///
+        /// [`Error::InvalidArgument`] from the terminal when
+        /// [`address`](Self::address) is also set. An error from `open`, or
+        /// from setting the read timeout, fails [`connect`](Self::connect), or
+        /// counts as one failed reconnect attempt.
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// use std::net::TcpStream;
+        /// use ibapi::client::blocking::Client;
+        ///
+        /// let client = Client::builder()
+        ///     .connector(|| TcpStream::connect("127.0.0.1:4002"))
+        ///     .client_id(100)
+        ///     .connect()
+        ///     .expect("connection failed");
+        /// drop(client);
+        /// ```
+        pub fn connector<F, T>(mut self, open: F) -> Self
+        where
+            F: Fn() -> std::io::Result<T> + Send + Sync + 'static,
+            T: BlockingStream,
+        {
+            self.state.blocking_connector = Some(Connector::from_stream(open));
             self
         }
 
@@ -197,6 +263,7 @@ pub mod sync_impl {
         /// A single request never notices; a burst of orders does, because each
         /// one queues behind the ACK of the one before. Pass `false` only if you
         /// want Nagle's coalescing back.
+        /// Ignored with [`connector`](Self::connector); set socket options there.
         ///
         /// # Examples
         ///

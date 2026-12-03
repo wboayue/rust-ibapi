@@ -147,6 +147,9 @@ impl Endpoint {
                 "ClientBuilder: no built-in TCP socket on wasm to reach {address}; open the stream yourself with `connector`"
             ))),
             Self::Stream(connector) => Ok(connector),
+            // The async builder only sets an async connector.
+            #[cfg(feature = "sync")]
+            Self::BlockingStream(_) => Err(Error::InvalidArgument("ClientBuilder: a blocking connector on the async client".into())),
         }
     }
 }

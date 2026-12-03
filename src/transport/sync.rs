@@ -1341,16 +1341,143 @@ impl<K: std::hash::Hash + Eq + Debug + Display> RouteTable<K, Entry> {
     }
 }
 
+/// A byte stream the blocking client speaks the TWS protocol over, opened by
+/// [`ClientBuilder::connector`](crate::client::blocking::ClientBuilder::connector).
+///
+/// The client reads and writes from two threads at once, so it clones the
+/// stream; it polls for shutdown between reads, so it sets a read timeout;
+/// and it unsticks a write blocked on a peer that stopped reading, so it
+/// shuts the stream down. The methods mirror [`TcpStream`]'s, which
+/// implements this trait.
+///
+/// # Examples
+///
+/// A stream that wraps a [`TcpStream`], as a SOCKS or SSH tunnel crate's might:
+///
+/// ```no_run
+/// use std::io::{self, Read, Write};
+/// use std::net::TcpStream;
+/// use std::time::Duration;
+/// use ibapi::client::blocking::BlockingStream;
+///
+/// struct Tunnel(TcpStream);
+///
+/// impl Read for Tunnel {
+///     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> { self.0.read(buf) }
+/// }
+/// impl Write for Tunnel {
+///     fn write(&mut self, buf: &[u8]) -> io::Result<usize> { self.0.write(buf) }
+///     fn flush(&mut self) -> io::Result<()> { self.0.flush() }
+/// }
+/// impl BlockingStream for Tunnel {
+///     fn try_clone(&self) -> io::Result<Self> { Ok(Tunnel(self.0.try_clone()?)) }
+///     fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> { self.0.set_read_timeout(timeout) }
+///     fn shutdown(&self) -> io::Result<()> { self.0.shutdown(std::net::Shutdown::Both) }
+/// }
+/// ```
+pub trait BlockingStream: Read + Write + Send + Sized + 'static {
+    /// A second handle to the same stream. Reads and writes on the clones
+    /// can run concurrently from different threads.
+    fn try_clone(&self) -> std::io::Result<Self>;
+
+    /// Make a read with no data fail with [`ErrorKind::WouldBlock`] or
+    /// [`ErrorKind::TimedOut`] after `timeout`, on this handle and its
+    /// clones. The client sets 1 s, and treats such a failure as idle.
+    ///
+    /// [`ErrorKind::WouldBlock`]: std::io::ErrorKind::WouldBlock
+    /// [`ErrorKind::TimedOut`]: std::io::ErrorKind::TimedOut
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()>;
+
+    /// Shut both directions down, on every clone: pending and later reads
+    /// and writes on any handle return, with an error or end of stream.
+    /// [`TcpStream::shutdown`] with [`Both`](std::net::Shutdown::Both).
+    fn shutdown(&self) -> std::io::Result<()>;
+}
+
+impl BlockingStream for TcpStream {
+    fn try_clone(&self) -> std::io::Result<Self> {
+        TcpStream::try_clone(self)
+    }
+
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
+        TcpStream::set_read_timeout(self, timeout)
+    }
+
+    fn shutdown(&self) -> std::io::Result<()> {
+        TcpStream::shutdown(self, std::net::Shutdown::Both)
+    }
+}
+
+/// [`BlockingStream`] without the `Sized` bound, so [`Socket`] can hold any.
+trait ErasedStream: Read + Write + Send {
+    fn try_clone_boxed(&self) -> std::io::Result<BoxedStream>;
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()>;
+    fn shutdown(&self) -> std::io::Result<()>;
+}
+
+impl<T: BlockingStream> ErasedStream for T {
+    fn try_clone_boxed(&self) -> std::io::Result<BoxedStream> {
+        Ok(Box::new(BlockingStream::try_clone(self)?))
+    }
+
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
+        BlockingStream::set_read_timeout(self, timeout)
+    }
+
+    fn shutdown(&self) -> std::io::Result<()> {
+        BlockingStream::shutdown(self)
+    }
+}
+
+type BoxedStream = Box<dyn ErasedStream>;
+
+/// Opens one byte stream to TWS. [`Socket`] calls it to connect and again on
+/// every reconnect. Twin of the async `Connector`.
+#[derive(Clone)]
+pub(crate) struct Connector(Arc<dyn Fn() -> std::io::Result<BoxedStream> + Send + Sync>);
+
+impl Connector {
+    /// Wrap a caller's connect function.
+    pub(crate) fn from_stream<F, T>(open: F) -> Self
+    where
+        F: Fn() -> std::io::Result<T> + Send + Sync + 'static,
+        T: BlockingStream,
+    {
+        Self(Arc::new(move || Ok(Box::new(open()?) as BoxedStream)))
+    }
+
+    /// The built-in TCP connector.
+    pub(crate) fn tcp(address: String, tcp_no_delay: bool) -> Self {
+        Self::from_stream(move || {
+            let stream = TcpStream::connect(&address)?;
+            stream.set_nodelay(tcp_no_delay)?;
+            Ok(stream)
+        })
+    }
+
+    /// Open a stream with the read timeout the dispatcher polls on.
+    fn open(&self) -> std::io::Result<BoxedStream> {
+        let stream = (self.0)()?;
+        stream.set_read_timeout(Some(TWS_READ_TIMEOUT))?;
+        Ok(stream)
+    }
+}
+
+impl Debug for Connector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Connector")
+    }
+}
+
 /// What `close` shuts down, and whether it has.
 ///
 /// Lock order: take this after `reader` / `writer`, never wait on them while
 /// holding it. `reconnect` and the error path of `read_message` / `write_all`
 /// follow it, and `close` takes only this, so a reconnect waiting behind a
 /// stuck write can never hold up the close that unsticks that write.
-#[derive(Debug)]
 struct CloseHandle {
     /// A clone of the active stream; `reconnect` refreshes it.
-    stream: TcpStream,
+    stream: BoxedStream,
     /// Latched by `close`; `reconnect` re-checks it under the same lock, so a
     /// stream it installs is either refused or closed after it.
     closed: bool,
@@ -1360,44 +1487,42 @@ struct CloseHandle {
 
 /// The three locks are taken through `transport::common::lock`, which recovers
 /// a poisoned guard. Unlike the state the poison-recovery note in
-/// `transport/common.rs` describes, a socket read or write cut short can leave
-/// the stream mid-frame. That is accepted because nothing under these locks can
-/// panic: the code there is socket I/O, plus the raw-capture tap, which logs its
-/// own I/O errors and disables itself.
-#[derive(Debug)]
-pub(crate) struct TcpSocket {
-    reader: Mutex<TcpStream>,
-    writer: Mutex<TcpStream>,
+/// `transport/common.rs` describes, a stream read or write cut short can leave
+/// it mid-frame. That is accepted because nothing under these locks can
+/// panic: the code there is stream I/O, plus the raw-capture tap, which logs its
+/// own I/O errors and disables itself. A caller's [`BlockingStream`] that
+/// panics in its own I/O is the exception, and poisons nothing worse.
+pub(crate) struct Socket {
+    reader: Mutex<BoxedStream>,
+    writer: Mutex<BoxedStream>,
     close_handle: Mutex<CloseHandle>,
-    connection_url: String,
-    tcp_no_delay: bool,
+    connector: Connector,
     /// Byte-level capture of the inbound stream. Disabled unless
     /// `IBAPI_RAW_CAPTURE_DIR` is set; see [`RawFrameTap`].
     tap: RawFrameTap,
 }
-impl TcpSocket {
-    pub fn connect(address: &str, tcp_no_delay: bool) -> Result<Self, Error> {
-        let stream = TcpStream::connect(address)?;
-        Self::new(stream, address, tcp_no_delay)
-    }
 
-    pub fn new(stream: TcpStream, connection_url: &str, tcp_no_delay: bool) -> Result<Self, Error> {
-        let writer = stream.try_clone()?;
+impl Debug for Socket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Socket").finish_non_exhaustive()
+    }
+}
+
+impl Socket {
+    /// Open the first stream through `connector`.
+    pub(crate) fn connect(connector: Connector) -> Result<Self, Error> {
+        let stream = connector.open()?;
         let close_handle = CloseHandle {
-            stream: stream.try_clone()?,
+            stream: stream.try_clone_boxed()?,
             closed: false,
             severed: false,
         };
 
-        stream.set_read_timeout(Some(TWS_READ_TIMEOUT))?;
-        stream.set_nodelay(tcp_no_delay)?;
-
         Ok(Self {
+            writer: Mutex::new(stream.try_clone_boxed()?),
             reader: Mutex::new(stream),
-            writer: Mutex::new(writer),
             close_handle: Mutex::new(close_handle),
-            connection_url: connection_url.to_string(),
-            tcp_no_delay,
+            connector,
             tap: RawFrameTap::from_env(),
         })
     }
@@ -1416,11 +1541,9 @@ impl TcpSocket {
     }
 }
 
-impl Reconnect for TcpSocket {
+impl Reconnect for Socket {
     fn reconnect(&self) -> Result<(), Error> {
-        let stream = TcpStream::connect(&self.connection_url)?;
-        stream.set_read_timeout(Some(TWS_READ_TIMEOUT))?;
-        stream.set_nodelay(self.tcp_no_delay)?;
+        let stream = self.connector.open()?;
 
         // The close handle last; see `CloseHandle` for the order.
         let mut reader = lock(&self.reader);
@@ -1430,12 +1553,12 @@ impl Reconnect for TcpSocket {
             // Dropping `stream` closes the new connection.
             return Err(Error::Shutdown);
         }
-        *reader = stream.try_clone()?;
-        *writer = stream.try_clone()?;
+        *reader = stream.try_clone_boxed()?;
+        *writer = stream.try_clone_boxed()?;
         handle.stream = stream;
         handle.severed = false;
 
-        // One capture file per TCP stream: splicing two of them would
+        // One capture file per stream: splicing two of them would
         // read back as a desync at the seam that never happened.
         self.tap.start_new_segment();
 
@@ -1453,8 +1576,8 @@ impl Reconnect for TcpSocket {
             return;
         }
         handle.severed = true;
-        if let Err(e) = handle.stream.shutdown(std::net::Shutdown::Both) {
-            debug!("socket shutdown returned: {e:?}");
+        if let Err(e) = handle.stream.shutdown() {
+            debug!("stream shutdown returned: {e:?}");
         }
     }
 }
@@ -1476,7 +1599,7 @@ pub(crate) trait Reconnect {
 }
 
 pub(crate) trait Stream: Io + Reconnect + Sync + Send + 'static + std::fmt::Debug {}
-impl Stream for TcpSocket {}
+impl Stream for Socket {}
 
 /// Reads one frame's bytes, keeping partial progress across read timeouts.
 ///
@@ -1553,7 +1676,7 @@ pub(crate) fn read_message(reader: &mut impl Read, tap: &RawFrameTap) -> Result<
     Ok(data)
 }
 
-impl Io for TcpSocket {
+impl Io for Socket {
     fn read_message(&self) -> Result<Vec<u8>, Error> {
         let mut reader = lock(&self.reader);
         read_message(&mut *reader, &self.tap).map_err(|err| self.closed_or(err))
@@ -1569,11 +1692,11 @@ impl Io for TcpSocket {
         if std::mem::replace(&mut handle.closed, true) {
             return;
         }
-        // Socket-level, not per clone: sends FIN, and fails pending and later
-        // reads and writes on every clone, so retained owners can't hold the
-        // session open.
-        if let Err(e) = handle.stream.shutdown(std::net::Shutdown::Both) {
-            debug!("socket shutdown returned: {e:?}");
+        // Stream-level, not per clone: sends FIN on TCP, and fails pending
+        // and later reads and writes on every clone, so retained owners can't
+        // hold the session open.
+        if let Err(e) = handle.stream.shutdown() {
+            debug!("stream shutdown returned: {e:?}");
         }
     }
 }
