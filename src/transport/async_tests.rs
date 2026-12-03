@@ -6,7 +6,7 @@
 //! binary-text-payload framing that `parse_raw_message` expects post-floor-213:
 //! `[4-byte BE msg_id][NUL-delimited remaining fields]`, produced by `body()`.
 
-use crate::client::handshake_state::{HandshakeState, ServerVersion};
+use crate::client::server_assigned::{ServerAssigned, ServerVersion};
 use crate::common::test_utils::helpers::order_status_frame;
 use crate::orders::OrderStatusKind;
 use std::sync::atomic::AtomicBool;
@@ -2955,7 +2955,7 @@ async fn ensure_shutdown_joins_processing_task() {
 /// bus must refresh both on the client: before this, only the initial
 /// connection set them (#1105).
 #[tokio::test]
-async fn reconnect_refreshes_handshake_state() {
+async fn reconnect_refreshes_server_assigned() {
     let stream = MemoryStream::default();
     let connection = AsyncConnection::stubbed(stream.clone(), 28);
     connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
@@ -2972,7 +2972,7 @@ async fn reconnect_refreshes_handshake_state() {
     let bus = Arc::new(AsyncTcpMessageBus::new(connection));
     let order_ids = Arc::new(crate::client::id_generator::ClientIdManager::new(100).unwrap());
     let server_version = Arc::new(ServerVersion::new(server_versions::PROTOBUF_REST_MESSAGES_3));
-    bus.set_handshake_state(HandshakeState {
+    bus.set_server_assigned(ServerAssigned {
         order_ids: order_ids.clone(),
         server_version: server_version.clone(),
     });
@@ -3003,7 +3003,7 @@ async fn foreign_open_order_raises_order_id_floor() {
     for case in listed_order_cases(CLIENT_ID) {
         let (stream, bus) = make_bus();
         let order_ids = Arc::new(ClientIdManager::new(case.start).unwrap());
-        bus.set_handshake_state(HandshakeState {
+        bus.set_server_assigned(ServerAssigned {
             order_ids: order_ids.clone(),
             server_version: Arc::new(ServerVersion::new(server_versions::PROTOBUF_REST_MESSAGES_3)),
         });

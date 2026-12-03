@@ -1,7 +1,7 @@
 use super::*;
-use crate::client::handshake_state::{HandshakeState, ServerVersion};
 use crate::client::id_generator::ClientIdManager;
 use crate::client::ids::{OrderId, RequestId};
+use crate::client::server_assigned::{ServerAssigned, ServerVersion};
 use crate::common::test_utils::helpers::order_status_frame;
 use crate::connection::common::{ConnectionHandler, ConnectionProtocol};
 use crate::connection::sync::Connection;
@@ -525,7 +525,7 @@ fn is_connected_stays_true_after_reconnect() -> Result<(), Error> {
 /// bus must refresh both on the client: before this, only the initial
 /// connection set them (#1105).
 #[test]
-fn reconnect_refreshes_handshake_state() -> Result<(), Error> {
+fn reconnect_refreshes_server_assigned() -> Result<(), Error> {
     let handler = ConnectionHandler::default();
     let sv = handler.min_version;
     let new_sv = handler.max_version;
@@ -558,7 +558,7 @@ fn reconnect_refreshes_handshake_state() -> Result<(), Error> {
 
     let order_ids = Arc::new(ClientIdManager::new(100)?);
     let server_version = Arc::new(ServerVersion::new(sv));
-    bus.set_handshake_state(HandshakeState {
+    bus.set_server_assigned(ServerAssigned {
         order_ids: order_ids.clone(),
         server_version: server_version.clone(),
     });
@@ -586,7 +586,7 @@ fn foreign_open_order_raises_order_id_floor() -> Result<(), Error> {
     for case in listed_order_cases(CLIENT_ID) {
         let (stream, bus) = make_bus();
         let order_ids = Arc::new(ClientIdManager::new(case.start)?);
-        bus.set_handshake_state(HandshakeState {
+        bus.set_server_assigned(ServerAssigned {
             order_ids: order_ids.clone(),
             server_version: Arc::new(ServerVersion::new(crate::server_versions::PROTOBUF_REST_MESSAGES_3)),
         });
