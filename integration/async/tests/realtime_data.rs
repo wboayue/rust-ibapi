@@ -1,5 +1,6 @@
 use futures::StreamExt;
 use ibapi::contracts::Contract;
+use ibapi::market_data::realtime::GenericTick;
 use ibapi::market_data::{IgnoreSize, MarketDataType, TradingHours};
 use ibapi::subscriptions::SubscriptionItem;
 use ibapi_integration_async::connect;
@@ -48,7 +49,7 @@ async fn market_data_generic_ticks() {
     let contract = Contract::stock("AAPL").build();
     let mut subscription = client
         .market_data(&contract)
-        .generic_ticks(&["233"])
+        .generic_ticks([GenericTick::RT_VOLUME])
         .subscribe()
         .await
         .expect("market_data generic_ticks failed");
@@ -99,7 +100,7 @@ async fn tick_by_tick_all_last() {
     let client = connect(&client_id).await;
 
     let contract = Contract::stock("AAPL").build();
-    let mut subscription = client.tick_by_tick(&contract, 0).all_last().await.expect("tick_by_tick_all_last failed");
+    let mut subscription = client.tick_by_tick(&contract).all_last().await.expect("tick_by_tick_all_last failed");
 
     let item = tokio::time::timeout(tokio::time::Duration::from_secs(15), subscription.next()).await;
     if let Ok(Some(Ok(SubscriptionItem::Data(trade)))) = item {
@@ -114,7 +115,7 @@ async fn tick_by_tick_bid_ask() {
 
     let contract = Contract::stock("AAPL").build();
     let mut subscription = client
-        .tick_by_tick(&contract, 0)
+        .tick_by_tick(&contract)
         .bid_ask(IgnoreSize::No)
         .await
         .expect("tick_by_tick_bid_ask failed");
@@ -132,7 +133,7 @@ async fn tick_by_tick_midpoint() {
     let client = connect(&client_id).await;
 
     let contract = Contract::stock("AAPL").build();
-    let mut subscription = client.tick_by_tick(&contract, 0).mid_point().await.expect("tick_by_tick_midpoint failed");
+    let mut subscription = client.tick_by_tick(&contract).mid_point().await.expect("tick_by_tick_midpoint failed");
 
     let item = tokio::time::timeout(tokio::time::Duration::from_secs(15), subscription.next()).await;
     if let Ok(Some(Ok(SubscriptionItem::Data(mp)))) = item {

@@ -19,7 +19,7 @@ fn main() -> anyhow::Result<()> {
 
     let contract = Contract::stock("MSFT").build();
 
-    let results = client.contract_details(&contract)?;
+    let results = client.contract_details(&contract).fetch()?;
     for contract in results {
         println!("contract: {contract:?}");
     }

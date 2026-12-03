@@ -2,6 +2,9 @@
 
 This guide covers advanced topics for extending the rust-ibapi functionality.
 
+Before adding public API that keeps state or picks a timer, check it belongs in the library at
+all: [library scope](rules/style/library-scope.md).
+
 ## Anti-Patterns to Avoid
 
 These examples demonstrate violations of principles in [code-style.md](code-style.md#design-principles).

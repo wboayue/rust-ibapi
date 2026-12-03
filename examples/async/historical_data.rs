@@ -74,12 +74,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         AssetType::Stock => Contract::stock("AAPL").build(),
         AssetType::Forex => Contract::forex("EUR", "USD").build(),
         AssetType::Futures => {
-            // front_month() picks the next-expiring month locally; resolve
-            // via contract_details for the canonical local_symbol.
+            // The contract IB treats as the front month of the ES continuous future.
             println!("Resolving front-month contract for ES...");
-            let query = Contract::futures("ES").front_month().build();
-            let details = client.contract_details(&query).await?;
-            let front = details.into_iter().next().ok_or("No front-month contract found for ES")?;
+            let front = client.front_month(&Contract::continuous_futures("ES").on_exchange("CME").build()).await?;
             println!(
                 "  Found front-month: local_symbol='{}', contract_month='{}'",
                 front.contract.local_symbol,
@@ -211,7 +208,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         // Example 5: Get histogram data
         println!("\n=== Histogram Data ===");
-        let histogram = client.histogram_data(&contract, TradingHours::Regular, HistoricalBarSize::Day).await?;
+        let histogram = client.histogram_data(&contract, 1.days(), TradingHours::Regular).await?;
 
         println!("Histogram entries: {}", histogram.len());
         for entry in histogram.iter().take(5) {

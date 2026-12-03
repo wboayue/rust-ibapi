@@ -109,7 +109,7 @@ fn historical_news_works() {
     assert_eq!(article.provider_code, "DJ-N");
     assert_eq!(article.article_id, "DJ-N$19985fef");
     assert_eq!(article.headline, headline);
-    assert_eq!(article.extra_data, "");
+    assert_eq!(article.extra_data, None);
     assert_eq!(article.time.unwrap().unix_timestamp(), 1734983100);
 }
 
@@ -161,11 +161,11 @@ fn historical_news_page_works() {
             .total_results(2),
     );
 
-    assert_eq!(page.articles.len(), 2);
-    assert_eq!(page.articles[0].article_id, "DJ-N$19985fef");
-    assert_eq!(page.articles[0].headline, "First");
-    assert_eq!(page.articles[1].article_id, "DJ-N$19985fee");
-    assert_eq!(page.articles[1].headline, "Second");
+    assert_eq!(page.headlines.len(), 2);
+    assert_eq!(page.headlines[0].article_id, "DJ-N$19985fef");
+    assert_eq!(page.headlines[0].headline, "First");
+    assert_eq!(page.headlines[1].article_id, "DJ-N$19985fee");
+    assert_eq!(page.headlines[1].headline, "Second");
     assert!(page.has_more);
 }
 
@@ -233,8 +233,8 @@ fn historical_news_page_retries_a_connection_reset() {
         .page()
         .expect("the reset must be retried, not surfaced");
 
-    assert_eq!(page.articles.len(), 1);
-    assert_eq!(page.articles[0].article_id, "DJ-N$19985fef");
+    assert_eq!(page.headlines.len(), 1);
+    assert_eq!(page.headlines[0].article_id, "DJ-N$19985fef");
     assert!(!page.has_more, "an end frame without the field reads as false");
     assert_eq!(request_message_count(&message_bus), 2, "the retry must re-send the request");
 }
@@ -299,7 +299,7 @@ fn contract_news() {
     assert_eq!(article.provider_code, "BZ");
     assert_eq!(article.article_id, "BZ$123");
     assert_eq!(article.headline, "Breaking news headline");
-    assert_eq!(article.extra_data, "TSLA:123");
+    assert_eq!(article.extra_data.as_deref(), Some("TSLA:123"));
     assert_eq!(article.time.unwrap().unix_timestamp(), 1_672_531_200);
 }
 
@@ -335,7 +335,7 @@ fn broad_tape_news() {
     assert_eq!(article.provider_code, "BZ");
     assert_eq!(article.article_id, "BZ$123");
     assert_eq!(article.headline, "Breaking news headline");
-    assert_eq!(article.extra_data, "TSLA:123");
+    assert_eq!(article.extra_data.as_deref(), Some("TSLA:123"));
     assert_eq!(article.time.unwrap().unix_timestamp(), 1_672_531_200);
 }
 
