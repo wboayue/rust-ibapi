@@ -6,6 +6,7 @@ use crate::contracts::ContractId;
 use crate::{client::ClientRequestBuilders, common::request_helpers, subscriptions::Subscription, Client, Error};
 
 use super::builder::{WshEventDataBuilder, WshEventFilterBuilder};
+use super::common::encoders::EventTarget;
 use super::common::stream_decoders::{WshEventDataRequest, WshMetadataRequest};
 use super::{encoders, AutoFill, WshEventData, WshMetadata};
 
@@ -94,21 +95,21 @@ impl Client {
     }
 }
 
-/// Request events for one contract or a filter and return the first answer. Reached through
+/// Request events for one contract or a filter and return the first answer, which ends the
+/// request: no cancel is sent after it. Reached through
 /// [`WshEventDataBuilder::fetch`](super::builder::WshEventDataBuilder::fetch) and
 /// [`WshEventFilterBuilder::fetch`](super::builder::WshEventFilterBuilder::fetch): both send the
 /// same request message, and TWS answers both with the same message.
 pub(crate) async fn fetch_event_data(
     client: &Client,
-    contract_id: Option<i32>,
-    filter: Option<&str>,
+    target: EventTarget<'_>,
     start_date: Option<Date>,
     end_date: Option<Date>,
     limit: Option<u16>,
     auto_fill: Option<AutoFill>,
 ) -> Result<WshEventData, Error> {
     request_helpers::one_shot_cancelling::<WshEventDataRequest>(client, |request_id| {
-        encoders::encode_request_wsh_event_data(request_id, contract_id, filter, start_date, end_date, limit, auto_fill)
+        encoders::encode_request_wsh_event_data(request_id, target, start_date, end_date, limit, auto_fill)
     })
     .await
 }
@@ -124,7 +125,7 @@ pub(crate) async fn wsh_event_data_by_filter(
     auto_fill: Option<AutoFill>,
 ) -> Result<Subscription<WshEventData>, Error> {
     let builder = client.request();
-    let request = encoders::encode_request_wsh_event_data(builder.request_id(), None, Some(filter), start_date, end_date, limit, auto_fill)?;
+    let request = encoders::encode_request_wsh_event_data(builder.request_id(), EventTarget::Filter(filter), start_date, end_date, limit, auto_fill)?;
     builder.send(request).await
 }
 

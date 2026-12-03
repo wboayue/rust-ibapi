@@ -313,11 +313,9 @@ fn wsh_event_data_by_filter_sends_date_range() {
 }
 
 /// `fetch` on a filter request sends the filter and returns TWS's first answer, as the contract
-/// form does; a TWS error ends it as `Error::Notice`.
+/// form does. That answer ends the request, so only the request is written: no cancel follows.
 #[test]
-fn wsh_event_data_by_filter_fetch() {
-    use crate::common::test_utils::helpers::proto_error_response;
-
+fn wsh_event_data_by_filter_fetch_returns_first_answer() {
     let event = |data| {
         proto_response(
             IncomingMessages::WshEventData,
@@ -345,6 +343,13 @@ fn wsh_event_data_by_filter_fetch() {
             .filter(Some(test_data::TEST_FILTER))
             .limit(Some(50)),
     );
+    assert_eq!(message_bus.request_messages().len(), 1, "no cancel after the answer");
+}
+
+/// A TWS error on a filter `fetch`, such as 10276 on an account without WSH, is `Error::Notice`.
+#[test]
+fn wsh_event_data_by_filter_fetch_tws_error_is_notice() {
+    use crate::common::test_utils::helpers::proto_error_response;
 
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![proto_error_response(
         TEST_REQ_ID_FIRST,
@@ -352,6 +357,8 @@ fn wsh_event_data_by_filter_fetch() {
         "News feed is not allowed.",
     )]));
     let client = Client::stubbed(message_bus, crate::server_versions::WSH_EVENT_DATA_FILTERS_DATE);
+
     let result = client.wsh_event_data_by_filter(test_data::TEST_FILTER).fetch();
+
     assert!(matches!(result, Err(Error::Notice(ref notice)) if notice.code == 10276), "got {result:?}");
 }

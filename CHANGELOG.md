@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `WshEventFilterBuilder::fetch()` (async and blocking) returns TWS's first answer to a `wsh_event_data_by_filter` request and cancels it, as `wsh_event_data_by_contract(..).fetch()` does; both send the same request message. `subscribe()` stays for every answer, and its docs and the examples now say the stream has no end marker and bound the read (#1496).
+- `WshEventFilterBuilder::fetch()` (async and blocking) returns TWS's first answer to a `wsh_event_data_by_filter` request, as `wsh_event_data_by_contract(..).fetch()` does; both send the same request message, and the first answer ends the request (no cancel is sent after it). `subscribe()` stays for every answer, and its docs and the examples now say the stream has no end marker and bound the read (#1496).
 - `ibapi::Tz` and `ibapi::TimeZone` re-export `time_tz::Tz`, the type `Client::time_zone()` returns, and the `time_tz` trait that reads its name and converts times with it, so a caller needs no `time_tz` dependency of its own (#1454).
 - Accounts types derive what their siblings do: `PnL`, `PnLSingle` and `AccountValue` are `Clone` and `PartialEq`; `Position` and `PositionMulti` are `PartialEq`; `FamilyCode`, `AccountPortfolioValue`, `AccountUpdateTime`, `AccountMultiValue`, `UserInfo`, `FaConfig`, `ReplaceFaResult`, `VerificationChallenge` and `VerificationResult` are `Clone`; `AccountSummaryResult`, `PositionUpdate`, `PositionUpdateMulti`, `AccountUpdate` and `AccountUpdateMulti` are `Clone`, `PartialEq` and serde; `AccountId`, `ModelCode` and `AccountGroup` are serde, serializing as a bare string like `OrderId`; `LedgerOnly` is serde (#1457).
 - `DisplayGroupUpdate` is serde (#1457).

@@ -319,13 +319,11 @@ async fn wsh_event_data_by_filter_sends_date_range() {
 }
 
 /// `fetch` on a filter request sends the filter and returns TWS's first answer, as the contract
-/// form does; a TWS error ends it as `Error::Notice`.
+/// form does. That answer ends the request, so only the request is written: no cancel follows.
 #[tokio::test]
-async fn wsh_event_data_by_filter_fetch() {
-    use crate::common::test_utils::helpers::proto_error_response;
+async fn wsh_event_data_by_filter_fetch_returns_first_answer() {
     use crate::testdata::builders::wsh::wsh_event_data_response;
     use crate::wsh::common::test_data::json_responses;
-
     let event = |data| {
         proto_response(
             IncomingMessages::WshEventData,
@@ -354,6 +352,15 @@ async fn wsh_event_data_by_filter_fetch() {
             .filter(Some(test_data::TEST_FILTER))
             .limit(Some(50)),
     );
+    // The async drop releases in a spawned task; let it run before counting.
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    assert_eq!(message_bus.request_messages().len(), 1, "no cancel after the answer");
+}
+
+/// A TWS error on a filter `fetch`, such as 10276 on an account without WSH, is `Error::Notice`.
+#[tokio::test]
+async fn wsh_event_data_by_filter_fetch_tws_error_is_notice() {
+    use crate::common::test_utils::helpers::proto_error_response;
 
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![proto_error_response(
         TEST_REQ_ID_FIRST,
@@ -361,6 +368,8 @@ async fn wsh_event_data_by_filter_fetch() {
         "News feed is not allowed.",
     )]));
     let client = Client::stubbed(message_bus, crate::server_versions::WSH_EVENT_DATA_FILTERS_DATE);
+
     let result = client.wsh_event_data_by_filter(test_data::TEST_FILTER).fetch().await;
+
     assert!(matches!(result, Err(Error::Notice(ref notice)) if notice.code == 10276), "got {result:?}");
 }

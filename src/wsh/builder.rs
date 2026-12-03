@@ -13,6 +13,8 @@
 use time::Date;
 
 use crate::contracts::ContractId;
+#[cfg(any(feature = "sync", feature = "async"))]
+use crate::wsh::common::encoders::EventTarget;
 use crate::wsh::{AutoFill, WshEventData};
 use crate::Error;
 
@@ -245,7 +247,7 @@ async fn main() {
     /// ```no_run
     /// # fn example(client: &ibapi::Client) {
     /// let filter = r#"{"watchlist": ["8314"]}"#;
-    /// // `.subscribe()` sends the request.
+    /// // `.fetch()` or `.subscribe()` sends the request.
     /// let request = client.wsh_event_data_by_filter(filter).limit(10);
     /// # }
     /// ```
@@ -308,8 +310,7 @@ impl<'a> WshEventDataBuilder<'a, crate::client::sync::Client> {
     pub fn fetch(self) -> Result<WshEventData, Error> {
         crate::wsh::sync::fetch_event_data(
             self.client,
-            Some(self.contract_id),
-            None,
+            EventTarget::Contract(self.contract_id),
             self.start_date,
             self.end_date,
             self.limit,
@@ -320,10 +321,12 @@ impl<'a> WshEventDataBuilder<'a, crate::client::sync::Client> {
 
 #[cfg(feature = "sync")]
 impl<'a> WshEventFilterBuilder<'a, crate::client::sync::Client> {
-    /// Submit the request and return TWS's first answer, then cancel the request, as
-    /// [`WshEventDataBuilder::fetch`] does for a contract: both send the same request message and
-    /// get the same reply. Whether TWS sends more than one answer to a filter request, or pushes
-    /// later updates, is not established (#1496); [`subscribe`](Self::subscribe) reads them all.
+    /// Submit the request and return TWS's first answer, as [`WshEventDataBuilder::fetch`] does
+    /// for a contract: both send the same request message and get the same reply. The first answer
+    /// ends the request on this side, so no cancel is sent after it (a request dropped before its
+    /// answer is cancelled). Whether TWS sends more than one answer to a filter request, or pushes
+    /// later updates, is not established (#1496); any later frame is dropped.
+    /// [`subscribe`](Self::subscribe) reads every answer.
     ///
     /// # Errors
     /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
@@ -344,8 +347,7 @@ impl<'a> WshEventFilterBuilder<'a, crate::client::sync::Client> {
     pub fn fetch(self) -> Result<WshEventData, Error> {
         crate::wsh::sync::fetch_event_data(
             self.client,
-            None,
-            Some(self.filter),
+            EventTarget::Filter(self.filter),
             self.start_date,
             self.end_date,
             self.limit,
@@ -416,8 +418,7 @@ impl<'a> WshEventDataBuilder<'a, crate::client::r#async::Client> {
     pub async fn fetch(self) -> Result<WshEventData, Error> {
         crate::wsh::r#async::fetch_event_data(
             self.client,
-            Some(self.contract_id),
-            None,
+            EventTarget::Contract(self.contract_id),
             self.start_date,
             self.end_date,
             self.limit,
@@ -429,10 +430,12 @@ impl<'a> WshEventDataBuilder<'a, crate::client::r#async::Client> {
 
 #[cfg(feature = "async")]
 impl<'a> WshEventFilterBuilder<'a, crate::client::r#async::Client> {
-    /// Submit the request and return TWS's first answer, then cancel the request, as
-    /// [`WshEventDataBuilder::fetch`] does for a contract: both send the same request message and
-    /// get the same reply. Whether TWS sends more than one answer to a filter request, or pushes
-    /// later updates, is not established (#1496); [`subscribe`](Self::subscribe) reads them all.
+    /// Submit the request and return TWS's first answer, as [`WshEventDataBuilder::fetch`] does
+    /// for a contract: both send the same request message and get the same reply. The first answer
+    /// ends the request on this side, so no cancel is sent after it (a request dropped before its
+    /// answer is cancelled). Whether TWS sends more than one answer to a filter request, or pushes
+    /// later updates, is not established (#1496); any later frame is dropped.
+    /// [`subscribe`](Self::subscribe) reads every answer.
     ///
     /// # Errors
     /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
@@ -456,8 +459,7 @@ impl<'a> WshEventFilterBuilder<'a, crate::client::r#async::Client> {
     pub async fn fetch(self) -> Result<WshEventData, Error> {
         crate::wsh::r#async::fetch_event_data(
             self.client,
-            None,
-            Some(self.filter),
+            EventTarget::Filter(self.filter),
             self.start_date,
             self.end_date,
             self.limit,
