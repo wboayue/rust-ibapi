@@ -84,8 +84,9 @@ In `$WT`: `git switch -c release-X.Y.Z`.
    - `docs/migration-N.0.md` intro: "which is in development on `main`" and "adds its section
      ... in the PR that makes it" become released wording (the guide covers `N.0.0`); the
      milestone paragraph says the changes were tracked there.
-   - `AGENTS.md` "Versioning and branches" and `docs/rules/docs/user-docs-sync.md`: `main` is
-     no longer `N.0` development. Ask the owner what `main` is now (`N.x`, or `N+1.0`
+   - `AGENTS.md` "Versioning and branches", `docs/rules/docs/user-docs-sync.md` and the
+     breaking-change row in `.claude/skills/ship/SKILL.md`: `main` is no longer `N.0`
+     development. Ask the owner what `main` is now (`N.x`, or `N+1.0`
      development with a new guide) and write that; don't infer it.
 
    Then check nothing is left:
