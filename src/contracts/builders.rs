@@ -31,7 +31,7 @@ impl StockBuilder {
     /// assert_eq!(aapl.exchange, "SMART");
     /// assert_eq!(aapl.currency, "USD");
     /// ```
-    pub fn new(symbol: impl Into<Symbol>) -> StockBuilder {
+    pub fn new(symbol: impl Into<Symbol>) -> Self {
         StockBuilder {
             symbol: symbol.into(),
             exchange: "SMART".into(),
@@ -40,9 +40,7 @@ impl StockBuilder {
             trading_class: None,
         }
     }
-}
 
-impl StockBuilder {
     /// Route the order to the specified exchange instead of the default.
     ///
     /// The currency stays USD. For a listing in another currency, also call
@@ -160,7 +158,7 @@ impl OptionBuilder {
     /// assert_eq!(call.right, Some(OptionRight::Call));
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn call(symbol: impl Into<Symbol>) -> OptionBuilder<Missing, Missing> {
+    pub fn call(symbol: impl Into<Symbol>) -> Self {
         OptionBuilder {
             symbol: symbol.into(),
             right: OptionRight::Call,
@@ -185,7 +183,7 @@ impl OptionBuilder {
     /// assert_eq!(put.right, Some(OptionRight::Put));
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn put(symbol: impl Into<Symbol>) -> OptionBuilder<Missing, Missing> {
+    pub fn put(symbol: impl Into<Symbol>) -> Self {
         OptionBuilder {
             symbol: symbol.into(),
             right: OptionRight::Put,
@@ -398,7 +396,7 @@ impl<K, E> OptionBuilder<K, E> {
 
 // Build only available when all required fields are set
 impl OptionBuilder<f64, ExpirationDate> {
-    /// Finalize the option contract once symbol, strike, and expiry are set.
+    /// Finalize the option contract once strike and expiry are set.
     ///
     /// # Errors
     ///
@@ -474,7 +472,7 @@ impl FuturesBuilder {
     /// assert_eq!(es.exchange, "CME");
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn new(symbol: impl Into<Symbol>) -> FuturesBuilder<Missing> {
+    pub fn new(symbol: impl Into<Symbol>) -> Self {
         FuturesBuilder {
             symbol: symbol.into(),
             contract_month: Missing,
@@ -701,7 +699,7 @@ impl ContinuousFuturesBuilder {
     /// assert_eq!(es.security_type, Some(SecurityType::ContinuousFuture));
     /// assert_eq!(es.exchange, "CME");
     /// ```
-    pub fn new(symbol: impl Into<Symbol>) -> ContinuousFuturesBuilder {
+    pub fn new(symbol: impl Into<Symbol>) -> Self {
         ContinuousFuturesBuilder {
             symbol: symbol.into(),
             exchange: "CME".into(),
@@ -709,9 +707,7 @@ impl ContinuousFuturesBuilder {
             multiplier: None,
         }
     }
-}
 
-impl ContinuousFuturesBuilder {
     /// Route the continuous future to a specific exchange.
     ///
     /// The currency stays USD. For a future quoted in another currency, also call

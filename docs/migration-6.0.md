@@ -1713,6 +1713,7 @@ let subscription = client.contract_details(&contract).subscribe()?;
 On the async client, add `.fetch().await` where `.await` was. The compiler finds every site: a
 `Vec` method or `?` on the builder does not compile, and an unused builder warns through
 `#[must_use]`.
+
 ### Contract builders drop the symbol type parameter
 
 `StockBuilder`, `OptionBuilder`, `FuturesBuilder` and `ContinuousFuturesBuilder` had a type
@@ -1721,12 +1722,12 @@ parameter for the symbol, but every way to get one of them (`Contract::stock`, `
 so it was always `Symbol`. The parameter is removed. The strike, expiry and month parameters
 are unchanged.
 
-| 5.x declaration | 5.x type after `Contract::..` | 6.0 type after `Contract::..` |
-|---|---|---|
-| `StockBuilder<S>` | `StockBuilder<Symbol>` | `StockBuilder` |
-| `OptionBuilder<Symbol, Strike, Expiry>` | `OptionBuilder<Symbol, Missing, Missing>` | `OptionBuilder<Missing, Missing>` |
-| `FuturesBuilder<Symbol, Month>` | `FuturesBuilder<Symbol, Missing>` | `FuturesBuilder<Missing>` |
-| `ContinuousFuturesBuilder<Symbol>` | `ContinuousFuturesBuilder<Symbol>` | `ContinuousFuturesBuilder` |
+| 5.x type after `Contract::..` | 6.0 type after `Contract::..` |
+|---|---|
+| `StockBuilder<Symbol>` | `StockBuilder` |
+| `OptionBuilder<Symbol, Missing, Missing>` | `OptionBuilder<Missing, Missing>` |
+| `FuturesBuilder<Symbol, Missing>` | `FuturesBuilder<Missing>` |
+| `ContinuousFuturesBuilder<Symbol>` | `ContinuousFuturesBuilder` |
 
 ```rust,ignore
 // 5.x
@@ -1740,10 +1741,12 @@ fn cboe_call(symbol: &str) -> OptionBuilder<Missing, Missing> {
 }
 ```
 
-Method chains compile unchanged and build the same `Contract`. The compiler flags every use of
-a type written with the symbol argument; a `Symbol` import used only for that argument becomes
-unused. A short form that relied on the defaults, such as `FuturesBuilder<Symbol>`, now reads
-`Symbol` as the month and fails as a type mismatch where a builder is passed.
+Method chains compile unchanged and build the same `Contract`. A full type such as
+`OptionBuilder<Symbol, Missing, Missing>` fails with a wrong-number-of-arguments error, and a
+`Symbol` import used only for that argument becomes unused. A short form that relied on the
+defaults, such as `OptionBuilder<Symbol>` or `FuturesBuilder<Symbol>`, still parses but reads
+`Symbol` as the strike or month, and fails as a type mismatch where a builder is assigned,
+returned or passed.
 
 ## Orders and executions
 
