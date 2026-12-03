@@ -282,7 +282,7 @@ impl Contract {
     ///     .in_currency("JPY")
     ///     .build();
     /// ```
-    pub fn stock(symbol: impl Into<Symbol>) -> StockBuilder<Symbol> {
+    pub fn stock(symbol: impl Into<Symbol>) -> StockBuilder {
         StockBuilder::new(symbol)
     }
 
@@ -299,7 +299,7 @@ impl Contract {
     ///     .build()?;
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn call(symbol: impl Into<Symbol>) -> OptionBuilder<Symbol, Missing, Missing> {
+    pub fn call(symbol: impl Into<Symbol>) -> OptionBuilder<Missing, Missing> {
         OptionBuilder::call(symbol)
     }
 
@@ -316,7 +316,7 @@ impl Contract {
     ///     .build()?;
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn put(symbol: impl Into<Symbol>) -> OptionBuilder<Symbol, Missing, Missing> {
+    pub fn put(symbol: impl Into<Symbol>) -> OptionBuilder<Missing, Missing> {
         OptionBuilder::put(symbol)
     }
 
@@ -341,7 +341,7 @@ impl Contract {
     ///
     /// let es = Contract::futures("ES").build(); // no `build` without a month terminal
     /// ```
-    pub fn futures(symbol: impl Into<Symbol>) -> FuturesBuilder<Symbol, Missing> {
+    pub fn futures(symbol: impl Into<Symbol>) -> FuturesBuilder<Missing> {
         FuturesBuilder::new(symbol)
     }
 
@@ -356,7 +356,7 @@ impl Contract {
     ///     .on_exchange("CME")
     ///     .build();
     /// ```
-    pub fn continuous_futures(symbol: impl Into<Symbol>) -> ContinuousFuturesBuilder<Symbol> {
+    pub fn continuous_futures(symbol: impl Into<Symbol>) -> ContinuousFuturesBuilder {
         ContinuousFuturesBuilder::new(symbol)
     }
 

@@ -10,15 +10,15 @@ use crate::contracts::ContractId;
 /// Stock contract builder with type-safe API
 #[derive(Debug, Clone)]
 #[must_use = "StockBuilder does nothing until you call .build()"]
-pub struct StockBuilder<S = Missing> {
-    symbol: S,
+pub struct StockBuilder {
+    symbol: Symbol,
     exchange: Exchange,
     currency: Currency,
     primary_exchange: Option<Exchange>,
     trading_class: Option<String>,
 }
 
-impl StockBuilder<Missing> {
+impl StockBuilder {
     /// Start building a stock contract for the provided symbol.
     ///
     /// # Examples
@@ -31,7 +31,7 @@ impl StockBuilder<Missing> {
     /// assert_eq!(aapl.exchange, "SMART");
     /// assert_eq!(aapl.currency, "USD");
     /// ```
-    pub fn new(symbol: impl Into<Symbol>) -> StockBuilder<Symbol> {
+    pub fn new(symbol: impl Into<Symbol>) -> Self {
         StockBuilder {
             symbol: symbol.into(),
             exchange: "SMART".into(),
@@ -40,9 +40,7 @@ impl StockBuilder<Missing> {
             trading_class: None,
         }
     }
-}
 
-impl StockBuilder<Symbol> {
     /// Route the order to the specified exchange instead of the default.
     ///
     /// The currency stays USD. For a listing in another currency, also call
@@ -132,12 +130,12 @@ impl StockBuilder<Symbol> {
 
 /// Option contract builder with type states for required fields.
 ///
-/// The type parameters track the symbol (`S`), strike (`K`) and expiry (`E`). Each starts as
-/// [`Missing`], and [`build`](OptionBuilder::build) exists only once all three are set.
+/// The type parameters track the strike (`K`) and expiry (`E`). Each starts as [`Missing`],
+/// and [`build`](OptionBuilder::build) exists only once both are set.
 #[derive(Debug, Clone)]
 #[must_use = "OptionBuilder does nothing until you call .build()"]
-pub struct OptionBuilder<S = Missing, K = Missing, E = Missing> {
-    symbol: S,
+pub struct OptionBuilder<K = Missing, E = Missing> {
+    symbol: Symbol,
     right: OptionRight,
     strike: K,
     expiry: E,
@@ -148,7 +146,7 @@ pub struct OptionBuilder<S = Missing, K = Missing, E = Missing> {
     trading_class: Option<String>,
 }
 
-impl OptionBuilder<Missing, Missing, Missing> {
+impl OptionBuilder {
     /// Begin constructing a call option contract for the provided symbol.
     ///
     /// # Examples
@@ -160,7 +158,7 @@ impl OptionBuilder<Missing, Missing, Missing> {
     /// assert_eq!(call.right, Some(OptionRight::Call));
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn call(symbol: impl Into<Symbol>) -> OptionBuilder<Symbol, Missing, Missing> {
+    pub fn call(symbol: impl Into<Symbol>) -> Self {
         OptionBuilder {
             symbol: symbol.into(),
             right: OptionRight::Call,
@@ -185,7 +183,7 @@ impl OptionBuilder<Missing, Missing, Missing> {
     /// assert_eq!(put.right, Some(OptionRight::Put));
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn put(symbol: impl Into<Symbol>) -> OptionBuilder<Symbol, Missing, Missing> {
+    pub fn put(symbol: impl Into<Symbol>) -> Self {
         OptionBuilder {
             symbol: symbol.into(),
             right: OptionRight::Put,
@@ -200,8 +198,8 @@ impl OptionBuilder<Missing, Missing, Missing> {
     }
 }
 
-// Can only set strike when symbol is present
-impl<E> OptionBuilder<Symbol, Missing, E> {
+// Can only set strike once
+impl<E> OptionBuilder<Missing, E> {
     /// Specify the option strike price. [`build()`](OptionBuilder::build) checks it.
     ///
     /// # Examples
@@ -213,7 +211,7 @@ impl<E> OptionBuilder<Symbol, Missing, E> {
     /// assert_eq!(call.strike, Some(150.0));
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn strike(self, price: f64) -> OptionBuilder<Symbol, f64, E> {
+    pub fn strike(self, price: f64) -> OptionBuilder<f64, E> {
         OptionBuilder {
             symbol: self.symbol,
             right: self.right,
@@ -228,8 +226,8 @@ impl<E> OptionBuilder<Symbol, Missing, E> {
     }
 }
 
-// Can only set expiry when symbol is present
-impl<K> OptionBuilder<Symbol, K, Missing> {
+// Can only set expiry once
+impl<K> OptionBuilder<K, Missing> {
     /// Provide an explicit expiration date.
     ///
     /// # Examples
@@ -244,7 +242,7 @@ impl<K> OptionBuilder<Symbol, K, Missing> {
     /// assert_eq!(call.last_trade_date_or_contract_month.unwrap().to_string(), "20261218");
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn expires(self, date: ExpirationDate) -> OptionBuilder<Symbol, K, ExpirationDate> {
+    pub fn expires(self, date: ExpirationDate) -> OptionBuilder<K, ExpirationDate> {
         OptionBuilder {
             symbol: self.symbol,
             right: self.right,
@@ -270,7 +268,7 @@ impl<K> OptionBuilder<Symbol, K, Missing> {
     /// assert_eq!(call.last_trade_date_or_contract_month.unwrap().to_string(), "20261218");
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn expires_on(self, year: u16, month: u8, day: u8) -> OptionBuilder<Symbol, K, ExpirationDate> {
+    pub fn expires_on(self, year: u16, month: u8, day: u8) -> OptionBuilder<K, ExpirationDate> {
         self.expires(ExpirationDate::unchecked(year, month, day))
     }
 
@@ -286,7 +284,7 @@ impl<K> OptionBuilder<Symbol, K, Missing> {
     /// println!("expires {}", weekly.last_trade_date_or_contract_month.unwrap());
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn expires_weekly(self) -> OptionBuilder<Symbol, K, ExpirationDate> {
+    pub fn expires_weekly(self) -> OptionBuilder<K, ExpirationDate> {
         self.expires(ExpirationDate::next_friday())
     }
 
@@ -302,13 +300,13 @@ impl<K> OptionBuilder<Symbol, K, Missing> {
     /// println!("expires {}", monthly.last_trade_date_or_contract_month.unwrap());
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn expires_monthly(self) -> OptionBuilder<Symbol, K, ExpirationDate> {
+    pub fn expires_monthly(self) -> OptionBuilder<K, ExpirationDate> {
         self.expires(ExpirationDate::third_friday_of_month())
     }
 }
 
-// Optional setters available at any stage when symbol is present
-impl<K, E> OptionBuilder<Symbol, K, E> {
+// Optional setters available at any stage
+impl<K, E> OptionBuilder<K, E> {
     /// Route the option to a specific exchange.
     ///
     /// # Examples
@@ -397,8 +395,8 @@ impl<K, E> OptionBuilder<Symbol, K, E> {
 }
 
 // Build only available when all required fields are set
-impl OptionBuilder<Symbol, f64, ExpirationDate> {
-    /// Finalize the option contract once symbol, strike, and expiry are set.
+impl OptionBuilder<f64, ExpirationDate> {
+    /// Finalize the option contract once strike and expiry are set.
     ///
     /// # Errors
     ///
@@ -449,20 +447,20 @@ impl OptionBuilder<Symbol, f64, ExpirationDate> {
 
 /// Futures contract builder with type states.
 ///
-/// The type parameters track the symbol (`S`) and contract month (`M`). The month starts as
-/// [`Missing`]; [`expires_in`](FuturesBuilder::expires_in) or
-/// [`any_month`](FuturesBuilder::any_month) sets it, and only then can you `build`.
+/// The type parameter tracks the contract month (`M`). It starts as [`Missing`];
+/// [`expires_in`](FuturesBuilder::expires_in) or [`any_month`](FuturesBuilder::any_month) sets
+/// it, and only then can you `build`.
 #[derive(Debug, Clone)]
 #[must_use = "FuturesBuilder does nothing until you call .build()"]
-pub struct FuturesBuilder<S = Missing, M = Missing> {
-    symbol: S,
+pub struct FuturesBuilder<M = Missing> {
+    symbol: Symbol,
     contract_month: M,
     exchange: Exchange,
     currency: Currency,
     multiplier: Option<f64>,
 }
 
-impl FuturesBuilder<Missing, Missing> {
+impl FuturesBuilder {
     /// Start building a futures contract for the given symbol.
     ///
     /// # Examples
@@ -474,7 +472,7 @@ impl FuturesBuilder<Missing, Missing> {
     /// assert_eq!(es.exchange, "CME");
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn new(symbol: impl Into<Symbol>) -> FuturesBuilder<Symbol, Missing> {
+    pub fn new(symbol: impl Into<Symbol>) -> Self {
         FuturesBuilder {
             symbol: symbol.into(),
             contract_month: Missing,
@@ -485,7 +483,7 @@ impl FuturesBuilder<Missing, Missing> {
     }
 }
 
-impl FuturesBuilder<Symbol, Missing> {
+impl FuturesBuilder<Missing> {
     /// Specify the contract month to target for the future.
     ///
     /// # Examples
@@ -497,7 +495,7 @@ impl FuturesBuilder<Symbol, Missing> {
     /// assert_eq!(es.last_trade_date_or_contract_month.unwrap().to_string(), "202612");
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn expires_in(self, month: ContractMonth) -> FuturesBuilder<Symbol, ContractMonth> {
+    pub fn expires_in(self, month: ContractMonth) -> FuturesBuilder<ContractMonth> {
         FuturesBuilder {
             symbol: self.symbol,
             contract_month: month,
@@ -518,7 +516,7 @@ impl FuturesBuilder<Symbol, Missing> {
     /// let es = Contract::futures("ES").front_month().build();
     /// println!("contract month {}", es.last_trade_date_or_contract_month.unwrap());
     /// ```
-    pub fn front_month(self) -> FuturesBuilder<Symbol, ContractMonth> {
+    pub fn front_month(self) -> FuturesBuilder<ContractMonth> {
         self.expires_in(ContractMonth::front())
     }
 
@@ -533,7 +531,7 @@ impl FuturesBuilder<Symbol, Missing> {
     /// let es = Contract::futures("ES").next_quarter().build();
     /// println!("contract month {}", es.last_trade_date_or_contract_month.unwrap());
     /// ```
-    pub fn next_quarter(self) -> FuturesBuilder<Symbol, ContractMonth> {
+    pub fn next_quarter(self) -> FuturesBuilder<ContractMonth> {
         self.expires_in(ContractMonth::next_quarter())
     }
 
@@ -554,7 +552,7 @@ impl FuturesBuilder<Symbol, Missing> {
     ///     .any_month()
     ///     .build();
     /// ```
-    pub fn any_month(self) -> FuturesBuilder<Symbol, AnyMonth> {
+    pub fn any_month(self) -> FuturesBuilder<AnyMonth> {
         FuturesBuilder {
             symbol: self.symbol,
             contract_month: AnyMonth,
@@ -565,7 +563,7 @@ impl FuturesBuilder<Symbol, Missing> {
     }
 }
 
-impl<M> FuturesBuilder<Symbol, M> {
+impl<M> FuturesBuilder<M> {
     /// Route the futures contract to a specific exchange.
     ///
     /// The currency stays USD. For a future quoted in another currency, also call
@@ -628,7 +626,7 @@ impl<M> FuturesBuilder<Symbol, M> {
     }
 }
 
-impl FuturesBuilder<Symbol, ContractMonth> {
+impl FuturesBuilder<ContractMonth> {
     /// Finalize the futures contract once the contract month is chosen.
     ///
     /// # Examples
@@ -653,7 +651,7 @@ impl FuturesBuilder<Symbol, ContractMonth> {
     }
 }
 
-impl FuturesBuilder<Symbol, AnyMonth> {
+impl FuturesBuilder<AnyMonth> {
     /// Finalize a month-less futures contract for an open `contract_details` query.
     ///
     /// The contract month is left empty so the contract enumerates every listing rather than
@@ -680,18 +678,16 @@ impl FuturesBuilder<Symbol, AnyMonth> {
 }
 
 /// Continuous futures contract builder.
-///
-/// The type parameter `S` tracks the symbol, set by [`new`](ContinuousFuturesBuilder::new).
 #[derive(Debug, Clone)]
 #[must_use = "ContinuousFuturesBuilder does nothing until you call .build()"]
-pub struct ContinuousFuturesBuilder<S = Missing> {
-    symbol: S,
+pub struct ContinuousFuturesBuilder {
+    symbol: Symbol,
     exchange: Exchange,
     currency: Currency,
     multiplier: Option<f64>,
 }
 
-impl ContinuousFuturesBuilder<Missing> {
+impl ContinuousFuturesBuilder {
     /// Create a continuous future contract for the given symbol.
     ///
     /// # Examples
@@ -703,7 +699,7 @@ impl ContinuousFuturesBuilder<Missing> {
     /// assert_eq!(es.security_type, Some(SecurityType::ContinuousFuture));
     /// assert_eq!(es.exchange, "CME");
     /// ```
-    pub fn new(symbol: impl Into<Symbol>) -> ContinuousFuturesBuilder<Symbol> {
+    pub fn new(symbol: impl Into<Symbol>) -> Self {
         ContinuousFuturesBuilder {
             symbol: symbol.into(),
             exchange: "CME".into(),
@@ -711,9 +707,7 @@ impl ContinuousFuturesBuilder<Missing> {
             multiplier: None,
         }
     }
-}
 
-impl ContinuousFuturesBuilder<Symbol> {
     /// Route the continuous future to a specific exchange.
     ///
     /// The currency stays USD. For a future quoted in another currency, also call
