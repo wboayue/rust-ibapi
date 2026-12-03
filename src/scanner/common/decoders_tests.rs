@@ -48,6 +48,34 @@ fn decode_scanner_data_proto_works() {
     assert_eq!(results[1].contract.contract_id, 76792991);
 }
 
+#[test]
+fn decode_scanner_data_skips_row_without_contract() {
+    let proto_msg = crate::proto::ScannerData {
+        req_id: Some(1),
+        scanner_data_element: vec![
+            crate::proto::ScannerDataElement {
+                rank: Some(0),
+                contract: None,
+                market_name: Some("NMS".into()),
+                ..Default::default()
+            },
+            crate::proto::ScannerDataElement {
+                rank: Some(1),
+                contract: Some(crate::proto::Contract {
+                    con_id: Some(265598),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        ],
+    };
+
+    let results = decode_scanner_data_proto(proto_msg).unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].rank, 1);
+    assert_eq!(results[0].contract.contract_id, 265598);
+}
+
 struct OptionalFieldCase {
     name: &'static str,
     sent_market_name: Option<&'static str>,
