@@ -871,6 +871,7 @@ mod sync_tests {
         drop(subscription);
         assert_eq!(cancels(&bus), 1, "10299 is not a rejection; drop still cancels");
     }
+
     #[test]
     fn historical_pacer_counts_bar_requests_of_30_seconds_or_less() {
         for (name, bar_size, send, slots) in super::PACED_SENDS {
@@ -1604,6 +1605,7 @@ mod async_tests {
         subscription.cancel().await;
         assert_eq!(cancels(&bus), 1, "10299 is not a rejection; cancel still writes one");
     }
+
     #[tokio::test]
     async fn historical_pacer_counts_bar_requests_of_30_seconds_or_less() {
         for (name, bar_size, send, slots) in super::PACED_SENDS {

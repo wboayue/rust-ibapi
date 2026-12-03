@@ -559,13 +559,13 @@ impl Client {
         self.id_manager.next_order_id().value()
     }
 
-    /// How long a request-id one-shot of `kind` waits for TWS's answer; `None`
-    /// waits without a limit. Read through `request_helpers::one_shot_deadline`.
     /// The pacer installed with `ClientBuilder::historical_pacer`, if any.
     pub(crate) fn historical_pacer(&self) -> Option<&HistoricalPacer> {
         self.historical_pacer.as_ref()
     }
 
+    /// How long a request-id one-shot of `kind` waits for TWS's answer; `None`
+    /// waits without a limit. Read through `request_helpers::one_shot_deadline`.
     pub(crate) fn one_shot_bound(&self, kind: OneShotKind) -> Option<Duration> {
         self.one_shot_timeout.request_id(kind)
     }

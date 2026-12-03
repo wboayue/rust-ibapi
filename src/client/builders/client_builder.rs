@@ -44,6 +44,9 @@ use crate::market_data::historical::HistoricalPacer;
 use crate::transport::common::MAX_RECONNECT_ATTEMPTS;
 use crate::transport::rate_limiter::RateLimiter;
 
+/// The longest `HistoricalPacer` window accepted; IB's pacing windows are minutes.
+const MAX_PACER_WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// Configuration state shared by [`sync_impl::ClientBuilder`] and
 /// [`async_impl::ClientBuilder`]. Centralizes the field set and the
 /// `InvalidArgument` validation messages so future configurators only need
@@ -104,10 +107,18 @@ impl BuilderState {
                 "ClientBuilder: rate_limiter must allow at least 1 message per second".into(),
             ));
         }
-        if self.historical_pacer.as_ref().is_some_and(|pacer| pacer.requests() == 0) {
-            return Err(Error::InvalidArgument(
-                "ClientBuilder: historical_pacer must allow at least 1 request per window".into(),
-            ));
+        if let Some(pacer) = &self.historical_pacer {
+            if pacer.requests() == 0 {
+                return Err(Error::InvalidArgument(
+                    "ClientBuilder: historical_pacer must allow at least 1 request per window".into(),
+                ));
+            }
+            // Zero would pace nothing; a day bounds the `Instant` arithmetic well clear of overflow.
+            if pacer.window().is_zero() || pacer.window() > MAX_PACER_WINDOW {
+                return Err(Error::InvalidArgument(
+                    "ClientBuilder: historical_pacer window must be longer than zero and at most a day".into(),
+                ));
+            }
         }
         if self.one_shot_timeout == OneShotTimeout::Fixed(Duration::ZERO) {
             return Err(Error::InvalidArgument(

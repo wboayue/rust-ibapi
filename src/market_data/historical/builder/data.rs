@@ -444,7 +444,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// For a `between` range over 2000 seconds of one-second bars, this sends one request per
     /// 2000 seconds or less, starting at least 0.5 seconds apart, each with its own one-shot
     /// timeout. An HMDS no-data reply (error 162) counts as an empty page; when every request
-    /// draws one, the first is returned, as for a single request. IB's pacing rules allow 60
+    /// draws one, the first is returned, as for a single request. IB documents a limit of 60
     /// requests for bars of 30 seconds or less in any ten minutes, shared with every other
     /// historical request on the account, and refuse more with a pacing violation (error 162),
     /// as they do a request identical to one sent in the last 15 seconds (live: 2026-12-03). A
@@ -752,7 +752,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// For a `between` range over 2000 seconds of one-second bars, this sends one request per
     /// 2000 seconds or less, starting at least 0.5 seconds apart, each with its own one-shot
     /// timeout. An HMDS no-data reply (error 162) counts as an empty page; when every request
-    /// draws one, the first is returned, as for a single request. IB's pacing rules allow 60
+    /// draws one, the first is returned, as for a single request. IB documents a limit of 60
     /// requests for bars of 30 seconds or less in any ten minutes, shared with every other
     /// historical request on the account, and refuse more with a pacing violation (error 162),
     /// as they do a request identical to one sent in the last 15 seconds (live: 2026-12-03). A

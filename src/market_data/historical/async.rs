@@ -261,7 +261,8 @@ impl Client {
 
 pub(crate) async fn historical_data(client: &Client, request: BarRequest<'_>, request_id: RequestId) -> Result<HistoricalData, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
-    // Before the deadline, so a wait for the pacer is not timed; a resend does not wait again.
+    // Before the deadline, so a wait for the pacer is not timed. A resend is counted without
+    // waiting: it is a new request to IB, but the deadline is already running.
     pace(client, &request).await;
     // One deadline for both reads and every resend.
     let deadline = request_helpers::one_shot_deadline(client, OneShotKind::Download);
@@ -274,7 +275,10 @@ pub(crate) async fn historical_data(client: &Client, request: BarRequest<'_>, re
             request_helpers::check_deadline(deadline)?;
             let builder = match first_id {
                 Some(id) => client.request_with_id(id),
-                None => client.request(),
+                None => {
+                    count_resend(client, &request);
+                    client.request()
+                }
             };
             let message = request.encode(builder.request_id(), false)?;
 
@@ -328,6 +332,13 @@ pub(crate) async fn historical_data_between(
 async fn pace(client: &Client, request: &BarRequest<'_>) {
     if let Some(pacer) = client.historical_pacer().filter(|_| request.is_paced()) {
         pacer.acquire().await;
+    }
+}
+
+/// Takes a slot from the client's pacer, if it counts `request`, without waiting for it.
+fn count_resend(client: &Client, request: &BarRequest<'_>) {
+    if let Some(pacer) = client.historical_pacer().filter(|_| request.is_paced()) {
+        pacer.record(std::time::Instant::now());
     }
 }
 

@@ -8,8 +8,9 @@ use crate::transport::common::lock;
 /// Caps how many historical bar requests of 30-second bars or smaller a client sends in a
 /// window of time.
 ///
-/// IB's pacing rules allow 60 such requests in any ten minutes, counted across every
-/// connection to the account, and refuse more with a pacing violation (error 162). The library
+/// IB documents a limit of 60 such requests in any ten minutes, counted across every connection
+/// to the account, and a pacing violation (error 162) for more; neither the limit nor its scope
+/// has been probed live. The library
 /// paces nothing unless a pacer is installed with `ClientBuilder::historical_pacer`. With one
 /// installed, a request over the budget waits for a slot and is never rejected: the sync client
 /// blocks the sending thread, the async client awaits without blocking the runtime. The wait
@@ -20,11 +21,13 @@ use crate::transport::common::lock;
 /// Every historical bar request with a bar size of 30 seconds or smaller: `fetch`,
 /// `subscribe`, `keep_up_to_date` streams, and each request of a split
 /// `between(..).fetch()`. Larger bars, historical ticks, histograms, schedules and head
-/// timestamps are not counted. A request resent after a connection reset does not wait again.
+/// timestamps are not counted. A request resent after a connection reset takes a slot without
+/// waiting for one: the request's one-shot timeout is already running.
 ///
 /// IB's other pacing rules are not enforced: no six requests for one contract and
 /// `whatToShow` within two seconds (`between(..).fetch()` spaces its own requests 0.5 s
-/// apart), and no request identical to one sent within 15 seconds.
+/// apart, so at most four fall in two seconds), and no request identical to one sent within 15
+/// seconds.
 ///
 /// # The limit
 ///
@@ -74,8 +77,8 @@ pub struct HistoricalPacer {
 }
 
 impl HistoricalPacer {
-    /// At most `requests` counted requests in any `window`. A `requests` of `0` is rejected
-    /// when the client connects.
+    /// At most `requests` counted requests in any `window`. A `requests` of `0`, and a `window`
+    /// of zero or longer than a day, are rejected when the client connects.
     ///
     /// # Examples
     ///
@@ -112,9 +115,19 @@ impl HistoricalPacer {
         self.state().requests
     }
 
+    /// The `window` this pacer was built with.
+    pub(crate) fn window(&self) -> Duration {
+        self.state().window
+    }
+
     /// Reserve a slot at `now`; returns how long to wait before sending.
     pub(crate) fn reserve(&self, now: Instant) -> Duration {
         self.state().reserve(now)
+    }
+
+    /// Count a send at `now` that did not wait for a slot: a resend after a connection reset.
+    pub(crate) fn record(&self, now: Instant) {
+        self.state().record(now);
     }
 
     /// Block the calling thread until a slot is free.
@@ -160,30 +173,34 @@ impl Default for HistoricalPacer {
 struct SlidingLog {
     requests: u32,
     window: Duration,
-    /// Unordered: a slot free now can be reserved after one reserved for later.
+    /// Oldest first. Can hold more than `requests` after [`record`](Self::record).
     sends: Vec<Instant>,
 }
 
 impl SlidingLog {
     fn reserve(&mut self, now: Instant) -> Duration {
         self.expire(now);
-        let send_at = if self.sends.len() < self.requests as usize {
+        let requests = self.requests as usize;
+        let send_at = if self.sends.len() < requests {
             now
         } else {
-            // Take the earliest slot's place one window after it; it is later than now, since
-            // `expire` dropped every slot a window old.
-            let (earliest, at) = self
-                .sends
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, at)| **at)
-                .map(|(index, at)| (index, *at))
-                .expect("a full log holds at least one send");
-            self.sends.swap_remove(earliest);
-            at + self.window
+            // Once the send `requests` from the latest is a window old, at most `requests - 1`
+            // remain inside it. Later than now, since `expire` dropped every send a window old.
+            self.sends[self.sends.len() - requests] + self.window
         };
-        self.sends.push(send_at);
+        self.insert(send_at);
         send_at - now
+    }
+
+    /// Count a send at `now` that did not wait for a slot.
+    fn record(&mut self, now: Instant) {
+        self.expire(now);
+        self.insert(now);
+    }
+
+    fn insert(&mut self, at: Instant) {
+        let index = self.sends.partition_point(|sent| *sent <= at);
+        self.sends.insert(index, at);
     }
 
     /// Drop the sends a whole window before `now`: they no longer count.

@@ -245,6 +245,33 @@ pub enum BarSize {
     Month,
 }
 
+impl BarSize {
+    /// Whether IB's pacing rules for small bars, and so a [`HistoricalPacer`], count a request
+    /// for these bars: 30 seconds or smaller. Exhaustive so a new size forces a decision.
+    pub(crate) fn is_paced(self) -> bool {
+        match self {
+            BarSize::Sec | BarSize::Sec5 | BarSize::Sec10 | BarSize::Sec15 | BarSize::Sec30 => true,
+            BarSize::Min
+            | BarSize::Min2
+            | BarSize::Min3
+            | BarSize::Min4
+            | BarSize::Min5
+            | BarSize::Min10
+            | BarSize::Min15
+            | BarSize::Min20
+            | BarSize::Min30
+            | BarSize::Hour
+            | BarSize::Hour2
+            | BarSize::Hour3
+            | BarSize::Hour4
+            | BarSize::Hour8
+            | BarSize::Day
+            | BarSize::Week
+            | BarSize::Month => false,
+        }
+    }
+}
+
 impl Display for BarSize {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
@@ -740,13 +767,9 @@ impl BarRequest<'_> {
         )
     }
 
-    /// Whether a [`HistoricalPacer`] counts this request: IB paces bars of 30 seconds or
-    /// smaller.
+    /// Whether a [`HistoricalPacer`] counts this request; see [`BarSize::is_paced`].
     pub(crate) fn is_paced(&self) -> bool {
-        matches!(
-            self.bar_size,
-            BarSize::Sec | BarSize::Sec5 | BarSize::Sec10 | BarSize::Sec15 | BarSize::Sec30
-        )
+        self.bar_size.is_paced()
     }
 }
 

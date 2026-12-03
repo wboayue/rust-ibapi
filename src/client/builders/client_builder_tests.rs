@@ -83,10 +83,26 @@ fn validate_passes_historical_pacer_through() {
 }
 
 #[test]
-fn validate_rejects_zero_historical_pacer_requests() {
+fn validate_rejects_historical_pacer_out_of_range() {
+    let day = std::time::Duration::from_secs(24 * 60 * 60);
+    let cases = [
+        ("no requests", 0, std::time::Duration::from_secs(600)),
+        ("zero window", 60, std::time::Duration::ZERO),
+        ("window over a day", 60, day + std::time::Duration::from_secs(1)),
+    ];
+    for (name, requests, window) in cases {
+        let mut state = connectable();
+        state.historical_pacer = Some(HistoricalPacer::new(requests, window));
+        let err = state.validate().err();
+        assert!(
+            matches!(&err, Some(Error::InvalidArgument(m)) if m.contains("historical_pacer")),
+            "{name}: {err:?}"
+        );
+    }
+
     let mut state = connectable();
-    state.historical_pacer = Some(HistoricalPacer::new(0, std::time::Duration::from_secs(600)));
-    assert_invalid_argument(state.validate().err(), "historical_pacer");
+    state.historical_pacer = Some(HistoricalPacer::new(60, day));
+    assert!(state.validate().is_ok(), "a day is accepted");
 }
 
 #[test]
@@ -182,6 +198,7 @@ mod sync_tests {
         let builder = ClientBuilder::default().historical_pacer(pacer);
         assert_eq!(builder.state.historical_pacer.map(|p| p.requests()), Some(7));
     }
+
     #[test]
     fn one_shot_timeout_configurators_set_state() {
         let five = std::time::Duration::from_secs(5);
@@ -296,6 +313,7 @@ mod async_tests {
         let builder = ClientBuilder::default().historical_pacer(pacer);
         assert_eq!(builder.state.historical_pacer.map(|p| p.requests()), Some(7));
     }
+
     #[test]
     fn one_shot_timeout_configurators_set_state() {
         let five = std::time::Duration::from_secs(5);

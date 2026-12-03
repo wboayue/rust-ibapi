@@ -58,6 +58,20 @@ fn greedy_sends_never_exceed_the_limit_in_any_window() {
 }
 
 #[test]
+fn a_recorded_send_counts_against_the_next_reservation() {
+    let pacer = HistoricalPacer::new(2, WINDOW);
+    let start = Instant::now();
+    pacer.reserve(start);
+    pacer.record(start + Duration::from_secs(10));
+    pacer.record(start + Duration::from_secs(20));
+
+    // Three sends in the window: the next waits until two of them are a window old.
+    let now = start + Duration::from_secs(30);
+    assert_eq!(pacer.reserve(now), WINDOW + Duration::from_secs(10) - Duration::from_secs(30));
+    assert_eq!(pacer.reserved(now), 4);
+}
+
+#[test]
 fn clones_share_one_budget() {
     let pacer = HistoricalPacer::new(1, WINDOW);
     let other = pacer.clone();
