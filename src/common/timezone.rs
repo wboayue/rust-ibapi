@@ -5,10 +5,23 @@ use std::env;
 use std::sync::{LazyLock, Mutex};
 
 use log::{debug, warn};
+use time::format_description::FormatItem;
+use time::macros::format_description;
 use time::{Duration, OffsetDateTime, PrimitiveDateTime};
 use time_tz::{timezones, Offset, OffsetDateTimeExt, OffsetResult, PrimitiveDateTimeExt, TimeZone, Tz};
 
 use crate::Error;
+
+/// `yyyymmdd-HH:MM:SS`: the gateway's "UTC format" rendering (`HistoricalDataEnd`,
+/// `OrderState::completed_time`; `Execution::time` adds a trailing `Z`), and the wall clock of
+/// historical-schedule session bounds.
+pub(crate) const DASHED_DATE_TIME: &[FormatItem<'static>] = format_description!("[year][month][day]-[hour]:[minute]:[second]");
+
+/// `text` in the gateway's UTC rendering ([`DASHED_DATE_TIME`], exactly) as an instant; `None`
+/// for anything else.
+pub(crate) fn parse_utc_rendering(text: &str) -> Option<OffsetDateTime> {
+    PrimitiveDateTime::parse(text, DASHED_DATE_TIME).ok().map(PrimitiveDateTime::assume_utc)
+}
 
 /// Environment variable that seeds the timezone alias registry at startup.
 /// Format: `name=iana;name=iana` (whitespace around tokens is trimmed).
