@@ -716,6 +716,13 @@ impl From<&ResponseMessage> for Notice {
 }
 
 impl Notice {
+    /// Whether this is HMDS error 162 saying a historical query matched no data, rather than a
+    /// rejection such as a pacing violation or "invalid step". Only the message tells them apart.
+    pub(crate) fn is_hmds_no_data(&self) -> bool {
+        const NO_DATA_PREFIX: &str = "Historical Market Data Service error message:HMDS query returned no data: ";
+        self.code == HMDS_ERROR_CODE && self.message.starts_with(NO_DATA_PREFIX)
+    }
+
     /// A request-less notice with no wire timestamp and no
     /// advanced-order-reject JSON, for tests.
     #[cfg(test)]

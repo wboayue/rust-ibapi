@@ -964,6 +964,38 @@ async fn historical_data_end_of_stream_is_not_retried() {
     assert_eq!(request_message_count(&message_bus), 1, "a closed stream must not be retried");
 }
 
+/// A resend is a new request to IB, so it takes a pacer slot, but without waiting: a one-slot
+/// pacer would otherwise hold it for the whole window.
+#[tokio::test]
+async fn historical_data_resend_takes_a_pacer_slot_without_waiting() {
+    let message_bus = Arc::new(
+        MessageBusStub::with_ordered_responses(vec![
+            proto_response(
+                IncomingMessages::HistoricalData,
+                historical_data_response()
+                    .bar(historical_data_bar(1_678_886_400).ohlc(185.50, 186.00, 185.25, 185.75))
+                    .encode_proto(),
+            ),
+            proto_response(IncomingMessages::HistoricalDataEnd, historical_data_end_response().encode_proto()),
+        ])
+        .with_connection_resets(1),
+    );
+    let pacer = crate::market_data::historical::HistoricalPacer::new(1, std::time::Duration::from_secs(600));
+    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3).with_historical_pacer(pacer.clone());
+    let started = std::time::Instant::now();
+
+    client
+        .historical_data(&test_contract(), BarSize::Sec5)
+        .duration(Duration::seconds(1800))
+        .fetch()
+        .await
+        .expect("the reset must be retried, not surfaced");
+
+    assert_eq!(request_message_count(&message_bus), 2, "the retry must re-send the request");
+    assert_eq!(pacer.reserved(std::time::Instant::now()), 2, "the resend takes a slot");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
+}
+
 #[tokio::test]
 async fn historical_data_retries_a_connection_reset() {
     // The case the async side never retried: a routed ConnectionReset came back
