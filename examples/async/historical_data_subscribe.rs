@@ -85,7 +85,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(None) => return Err("stream closed before the window".into()),
             Err(_elapsed) => {
                 println!("no result after {}s; cancelling", args.timeout);
-                let outcome = subscription.cancel_and_drain(Instant::now() + Duration::from_secs(5)).await?;
+                let outcome = subscription.cancel_and_drain(Duration::from_secs(5)).await?;
                 println!("cancel outcome: {outcome:?}");
                 break;
             }

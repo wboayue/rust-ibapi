@@ -70,7 +70,7 @@ Need builder options (`startup_callback`, `channel_capacity`, `connect_with_noti
 ```rust
 let client = connect(&client_id);
 let time = client.server_time()?;
-let details = client.contract_details(&contract)?;
+let details = client.contract_details(&contract).fetch()?;
 
 let (client, notices) = client_builder(&client_id).connect_with_notice_stream()?;
 ```

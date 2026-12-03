@@ -23,7 +23,7 @@ use std::sync::Arc;
 use futures::StreamExt;
 use ibapi::subscriptions::SubscriptionItemStreamExt;
 use ibapi::{
-    contracts::Contract,
+    contracts::{Contract, SecurityType},
     market_data::{
         realtime::{DepthOperation, DepthSide, MarketDepths},
         SmartDepth,
@@ -49,7 +49,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     for exchange in exchanges.iter().take(5) {
         println!(
             "  {} - {} ({})",
-            exchange.exchange_name, exchange.security_type, exchange.service_data_type
+            exchange.exchange,
+            exchange.security_type.as_ref().map_or("", SecurityType::as_str),
+            exchange.service_data_type
         );
     }
 

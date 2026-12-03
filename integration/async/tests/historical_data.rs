@@ -141,10 +141,10 @@ async fn historical_schedule() {
 
     let contract = Contract::stock("AAPL").build();
     let schedule = client
-        .historical_schedules(&contract, Duration::months(1))
+        .historical_schedule(&contract, Duration::months(1))
         .fetch()
         .await
-        .expect("historical_schedules failed");
+        .expect("historical_schedule failed");
 
     assert!(!schedule.sessions.is_empty(), "expected at least one session");
 }
@@ -336,7 +336,7 @@ async fn histogram_data_weekly() {
 
     let contract = Contract::stock("AAPL").build();
     let data = client
-        .histogram_data(&contract, TradingHours::Regular, BarSize::Week)
+        .histogram_data(&contract, Duration::WEEK, TradingHours::Regular)
         .await
         .expect("histogram_data failed");
 

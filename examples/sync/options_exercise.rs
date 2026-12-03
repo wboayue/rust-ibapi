@@ -33,8 +33,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // The chain's strikes span every expiration. A strike of 0 asks TWS for each strike this
     // expiration lists; take the middle one.
-    let mut calls = client.contract_details(&Contract::option("SPY", expiration, 0.0, OptionRight::Call))?;
-    calls.sort_by(|a, b| a.contract.strike.total_cmp(&b.contract.strike));
+    let mut calls = client
+        .contract_details(&Contract::option("SPY", expiration, 0.0, OptionRight::Call))
+        .fetch()?;
+    calls.sort_by(|a, b| a.contract.strike.unwrap_or_default().total_cmp(&b.contract.strike.unwrap_or_default()));
     let contract = calls.get(calls.len() / 2).ok_or("no listed strikes")?.contract.clone();
     println!("Exercising 1 {} (contract id {})", contract.local_symbol, contract.contract_id);
 
@@ -46,7 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .exercise(1)
         .account(account)
         .override_natural_action() // exercise even if out of the money
-        .submit()?;
+        .place()?;
 
     // The subscription does not end on its own: the execution on the option is the exercise's
     // last one.

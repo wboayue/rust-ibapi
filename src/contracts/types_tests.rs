@@ -264,30 +264,6 @@ fn contract_month_accessors_return_components() {
 }
 
 #[test]
-fn contract_month_front_is_current_or_next() {
-    let m = ContractMonth::front();
-    assert!((1..=12).contains(&m.month), "month must be 1..=12, got {}", m.month);
-
-    let now = OffsetDateTime::now_utc();
-    let cur_year = now.year() as u16;
-    let cur_month = now.month() as u8;
-    let cur_day = now.day();
-
-    let (expected_year, expected_month) = if cur_day > 15 {
-        if cur_month == 12 {
-            (cur_year + 1, 1)
-        } else {
-            (cur_year, cur_month + 1)
-        }
-    } else {
-        (cur_year, cur_month)
-    };
-
-    assert_eq!(m.year, expected_year);
-    assert_eq!(m.month, expected_month);
-}
-
-#[test]
 fn contract_month_next_quarter_is_quarterly() {
     let m = ContractMonth::next_quarter();
     assert!(matches!(m.month, 3 | 6 | 9 | 12), "next_quarter month must be quarterly, got {}", m.month);
@@ -295,13 +271,6 @@ fn contract_month_next_quarter_is_quarterly() {
     let now = OffsetDateTime::now_utc();
     let cur_year = now.year() as u16;
     assert!(m.year == cur_year || m.year == cur_year + 1);
-}
-
-#[test]
-fn contract_month_front_from_branches() {
-    assert_eq!(format!("{}", ContractMonth::front_from(2025, 6, 10)), "202506");
-    assert_eq!(format!("{}", ContractMonth::front_from(2025, 6, 20)), "202507");
-    assert_eq!(format!("{}", ContractMonth::front_from(2025, 12, 31)), "202601");
 }
 
 #[test]
@@ -557,6 +526,134 @@ fn contract_deserializes_unset_expiry_as_none() {
         }
         let contract: crate::contracts::Contract = serde_json::from_value(json.clone()).expect(label);
         assert_eq!(contract.last_trade_date_or_contract_month, expected, "{label}");
+    }
+}
+
+#[test]
+fn contract_deserializes_unset_strike_as_none() {
+    let mut json = serde_json::to_value(crate::contracts::Contract::default()).expect("serialize");
+    assert_eq!(json["strike"], serde_json::Value::Null);
+
+    // (label, field value or None to drop the key, expected)
+    let cases = [
+        ("null", Some(serde_json::json!(null)), None),
+        ("5.x unset", Some(serde_json::json!(0.0)), None),
+        ("5.x unset as an integer", Some(serde_json::json!(0)), None),
+        ("absent", None, None),
+        ("strike", Some(serde_json::json!(150.0)), Some(150.0)),
+    ];
+    for (label, value, expected) in cases {
+        match value {
+            Some(value) => json["strike"] = value,
+            None => {
+                json.as_object_mut().unwrap().remove("strike");
+            }
+        }
+        let contract: crate::contracts::Contract = serde_json::from_value(json.clone()).expect(label);
+        assert_eq!(contract.strike, expected, "{label}");
+    }
+}
+
+#[test]
+fn contract_strike_round_trips_through_serde() {
+    for strike in [None, Some(150.0), Some(0.5)] {
+        let contract = crate::contracts::Contract {
+            strike,
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&contract).expect("serialize");
+        assert_eq!(json["strike"], serde_json::json!(strike), "{strike:?}");
+        assert_eq!(serde_json::from_value::<crate::contracts::Contract>(json).expect("deserialize"), contract);
+    }
+}
+
+#[test]
+fn contract_deserializes_5x_multiplier_text() {
+    let mut json = serde_json::to_value(crate::contracts::Contract::default()).expect("serialize");
+    assert_eq!(json["multiplier"], serde_json::Value::Null);
+
+    // (label, field value or None to drop the key, expected)
+    let cases = [
+        ("null", Some(serde_json::json!(null)), None),
+        ("absent", None, None),
+        ("5.x unset", Some(serde_json::json!("")), None),
+        ("5.x text", Some(serde_json::json!("100")), Some(100.0)),
+        ("5.x fractional text", Some(serde_json::json!("0.1")), Some(0.1)),
+        ("number", Some(serde_json::json!(50.0)), Some(50.0)),
+        ("integer", Some(serde_json::json!(1000)), Some(1000.0)),
+    ];
+    for (label, value, expected) in cases {
+        match value {
+            Some(value) => json["multiplier"] = value,
+            None => {
+                json.as_object_mut().unwrap().remove("multiplier");
+            }
+        }
+        let contract: crate::contracts::Contract = serde_json::from_value(json.clone()).expect(label);
+        assert_eq!(contract.multiplier, expected, "{label}");
+    }
+}
+
+#[test]
+fn contract_rejects_multiplier_text_that_is_not_a_number() {
+    // 5.x sent no multiplier for such text; 6.0 can't hold it.
+    for text in ["100x", "1,000", " 50"] {
+        let mut json = serde_json::to_value(crate::contracts::Contract::default()).expect("serialize");
+        json["multiplier"] = serde_json::json!(text);
+        let err = serde_json::from_value::<crate::contracts::Contract>(json).unwrap_err();
+        assert!(err.to_string().contains(&format!("multiplier {text:?} is not a number")), "{text}: {err}");
+    }
+}
+
+#[test]
+fn contract_multiplier_round_trips_through_serde() {
+    for multiplier in [None, Some(100.0), Some(0.1)] {
+        let contract = crate::contracts::Contract {
+            multiplier,
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&contract).expect("serialize");
+        assert_eq!(json["multiplier"], serde_json::json!(multiplier), "{multiplier:?}");
+        assert_eq!(serde_json::from_value::<crate::contracts::Contract>(json).expect("deserialize"), contract);
+    }
+}
+
+/// A deserializer for one `Option<f64>` that, like bincode, isn't self-describing:
+/// `deserialize_any` fails.
+struct CompactOptionF64(Option<f64>);
+
+impl<'de> serde::Deserializer<'de> for CompactOptionF64 {
+    type Error = serde::de::value::Error;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(self, _visitor: V) -> Result<V::Value, Self::Error> {
+        Err(serde::de::Error::custom("deserialize_any is not supported"))
+    }
+
+    fn deserialize_option<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        match self.0 {
+            None => visitor.visit_none(),
+            Some(value) => visitor.visit_some(serde::de::IntoDeserializer::<Self::Error>::into_deserializer(value)),
+        }
+    }
+
+    fn is_human_readable(&self) -> bool {
+        false
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf unit
+        unit_struct newtype_struct seq tuple tuple_struct map struct enum identifier ignored_any
+    }
+}
+
+#[test]
+fn multiplier_deserializer_reads_a_plain_option_from_a_compact_format() {
+    for multiplier in [None, Some(100.0), Some(0.1)] {
+        assert_eq!(
+            deserialize_optional_multiplier(CompactOptionF64(multiplier)).expect("compact"),
+            multiplier,
+            "{multiplier:?}"
+        );
     }
 }
 

@@ -13,6 +13,7 @@ use std::ops::ControlFlow;
 
 use time::{Duration, OffsetDateTime};
 
+use crate::builder::ValidationError;
 use crate::market_data::historical::{PagingStop, TicksBetween, TicksBetweenError};
 use crate::market_data::{TickBidAsk, TickLast, TickMidpoint};
 use crate::Error;
@@ -20,6 +21,9 @@ use crate::Error;
 /// The ticks asked for per page: the most TWS serves. A request for more is rejected with 10187
 /// (paper, 2026-11), and smaller pages return the same ticks in more requests.
 pub(crate) const MAX_TICKS_PER_REQUEST: i32 = 1000;
+
+/// [`MAX_TICKS_PER_REQUEST`] as a `usize`, the type of `HistoricalTicksBuilder::count`.
+pub(crate) const MAX_TICKS_PER_REQUEST_COUNT: usize = 1000;
 
 /// A historical tick type, as [`TickPages`] pages it.
 pub(crate) trait PagedTick {
@@ -74,9 +78,9 @@ impl<T: PagedTick> TickPages<T> {
     /// ticks stamped with a fractional `end`'s own second, which compare as before `end` since
     /// TWS stamps ticks to the whole second.
     pub(crate) fn new(start: Option<OffsetDateTime>, end: OffsetDateTime, limit: Option<usize>) -> Result<Self, TicksBetweenError<T>> {
-        if start.is_some_and(|start| end <= start) {
+        if let Some(start) = start.filter(|&start| end <= start) {
             return Err(TicksBetweenError {
-                error: Error::InvalidArgument("historical_ticks: .between(start, end) requires end > start".to_owned()),
+                error: ValidationError::reversed_range(start, end).into(),
                 ticks: Vec::new(),
                 from: None,
             });

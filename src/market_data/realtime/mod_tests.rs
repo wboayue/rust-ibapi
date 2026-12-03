@@ -95,3 +95,26 @@ fn bar_default_is_zero_at_epoch() {
     assert_eq!((open, high, low, close), (0.0, 0.0, 0.0, 0.0));
     assert_eq!((volume, wap, count), (None, None, None));
 }
+
+#[test]
+fn tick_types_serde_round_trip() {
+    let ticks = vec![
+        TickTypes::Price(TickPrice {
+            tick_type: TickType::Bid,
+            price: 185.25,
+            attributes: TickAttribute {
+                can_auto_execute: true,
+                ..Default::default()
+            },
+        }),
+        TickTypes::OptionComputation(OptionComputation {
+            tick_type: TickType::ModelOption,
+            delta: Some(0.5),
+            ..Default::default()
+        }),
+        TickTypes::SnapshotEnd,
+    ];
+    let json = serde_json::to_string(&ticks).unwrap();
+    let back: Vec<TickTypes> = serde_json::from_str(&json).unwrap();
+    assert_eq!(back, ticks);
+}
