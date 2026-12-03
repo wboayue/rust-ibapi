@@ -90,8 +90,8 @@ impl Client {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await?;
     ///
     ///     let page = client.historical_news(265598, &["DJ-N", "BRFG"]).limit(10).page().await?; // AAPL
-    ///     for article in &page.headlines {
-    ///         println!("{:?}: {}", article.time, article.headline);
+    ///     for headline in &page.headlines {
+    ///         println!("{:?}: {}", headline.time, headline.headline);
     ///     }
     ///     Ok(())
     /// }
@@ -174,7 +174,7 @@ impl Client {
     ///
     /// * `provider_code` - Short code of a broad tape news source, e.g. BRFG. Not every code
     ///   `news_providers` lists is one: TWS answers 321 for `DJ-N` (live: 2026-12-02, paper; see
-    ///   `docs/wire-facts/news.md`).
+    ///   `docs/wire-facts/news.md#ticknews-through-reqmktdata-on-a-news-contract`).
     ///
     /// # Examples
     ///
@@ -222,7 +222,7 @@ pub(super) async fn historical_news_page(request: &HistoricalNewsBuilder<'_, Cli
         let mut page = HistoricalNewsPage::default();
         loop {
             match request_helpers::next_frame(&mut subscription, deadline).await? {
-                HistoricalNewsFrame::Headline(article) => page.headlines.push(article),
+                HistoricalNewsFrame::Headline(headline) => page.headlines.push(headline),
                 HistoricalNewsFrame::End { has_more } => {
                     page.has_more = has_more;
                     return Ok(page);

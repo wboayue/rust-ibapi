@@ -4165,7 +4165,7 @@ fn show(headline: &NewsHeadline) {
 The compiler reports each use of the type name and each `String` use of `extra_data`. What it
 does not catch:
 
-- **Serialized,** `extra_data` is `null` where 5.x wrote `""`. JSON written by 5.x still loads:
+- **Serialized:** `extra_data` is `null` where 5.x wrote `""`. JSON written by 5.x still loads:
   `""`, `null` and a missing key all give `None`.
 - **Debug output:** a `{:?}` of `extra_data` compiles and prints `Some("...")` or `None`.
 - **In the `utoipa` schema** the type's name is `NewsHeadline`, and `extra_data` is nullable.

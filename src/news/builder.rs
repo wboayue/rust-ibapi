@@ -147,8 +147,8 @@ impl HistoricalNewsBuilder<'_, crate::client::sync::Client> {
     ///     .limit(50)
     ///     .page()?;
     ///
-    /// for article in &page.headlines {
-    ///     println!("{:?}: {}", article.time, article.headline);
+    /// for headline in &page.headlines {
+    ///     println!("{:?}: {}", headline.time, headline.headline);
     /// }
     /// if page.has_more {
     ///     println!("more headlines are available");
@@ -178,9 +178,9 @@ impl HistoricalNewsBuilder<'_, crate::client::sync::Client> {
     ///     .since(datetime!(2026-11-13 0:00 UTC))
     ///     .subscribe()?;
     ///
-    /// for article in headlines.iter_data() {
-    ///     let article = article?;
-    ///     println!("{:?}: {}", article.time, article.headline);
+    /// for headline in headlines.iter_data() {
+    ///     let headline = headline?;
+    ///     println!("{:?}: {}", headline.time, headline.headline);
     /// }
     /// # Ok(())
     /// # }
@@ -222,8 +222,8 @@ impl HistoricalNewsBuilder<'_, crate::client::r#async::Client> {
     ///         .page()
     ///         .await?;
     ///
-    ///     for article in &page.headlines {
-    ///         println!("{:?}: {}", article.time, article.headline);
+    ///     for headline in &page.headlines {
+    ///         println!("{:?}: {}", headline.time, headline.headline);
     ///     }
     ///     if page.has_more {
     ///         println!("more headlines are available");
@@ -257,9 +257,9 @@ impl HistoricalNewsBuilder<'_, crate::client::r#async::Client> {
     ///         .await?
     ///         .filter_data();
     ///
-    ///     while let Some(article) = headlines.next().await {
-    ///         let article = article?;
-    ///         println!("{:?}: {}", article.time, article.headline);
+    ///     while let Some(headline) = headlines.next().await {
+    ///         let headline = headline?;
+    ///         println!("{:?}: {}", headline.time, headline.headline);
     ///     }
     ///     Ok(())
     /// }
