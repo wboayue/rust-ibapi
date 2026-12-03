@@ -1142,13 +1142,20 @@ restart at 07:07:00 UTC; AAPL BUY 1 LMT 1.00; #1315.*
   1000320). A client that sent no request also read 1 both times.
 - The builder's `submit()` took the stale id 1 from `Client::next_order_id()` and returned
   `Ok(OrderId(1))`; the 103 arrived as a notice bound to order 1 on `order_update_stream()`.
-- Settles that `all_open_orders()` can leave this crate's order-id counter below the floor TWS
-  enforces for duplicates; `next_valid_order_id()` returns the raised value.
+- Settled, for the client as it was then, that `all_open_orders()` could leave its order-id
+  counter below the floor TWS enforces for duplicates; `next_valid_order_id()` returns the
+  raised value. The client now raises its counter past each other client's open order it
+  receives (#1266); the two bullets above describe the client before that.
+- Re-run against the #1266 branch (paper TWS, server 223, before 2026-11-23 22:00Z): after
+  `all_open_orders()` listed another client's order 500001, the builder's `submit()` took id
+  500002 and TWS accepted it (PreSubmitted).
 - **Not probed:** whether `reqCompletedOrders` or `reqExecutions` raise the id within the same
   session (no `reqIds` between the listing and the disconnect); `reqOpenOrders` with rows to
   list (it listed nothing in both runs, so it had nothing to raise the id above); whether TWS
   sends a `nextValidId` frame after the listing; `reqCompletedOrders(apiOnly=true)`; client
-  id 0; the Gateway.
+  id 0; the Gateway; whether another client's `OpenOrder` that TWS sends unrequested (to a
+  master client id) raises this client's id, though the client raises its counter on those
+  too.
 
 ### Order ids are per client id
 
