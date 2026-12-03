@@ -239,10 +239,27 @@ See [Code Style Guidelines](docs/code-style.md) for more details.
 4. **Add tests** for new functionality
 5. **Check coverage** hasn't decreased significantly
 
+### Splitting a change
+
+Keep each PR to one change a reviewer can judge on its own. When a change grows past that,
+split it:
+
+- **Prefer PRs that merge independently.** Each one builds, passes CI and is useful even if
+  the others never land, so CI runs on all of them and they can be reviewed in any order.
+- **Stack only when a later PR needs an earlier one's code**, such as a new helper and the
+  callers that use it. From a fork, a PR can only target a branch in this repository, so open
+  the later PR against the same branch as the first; it carries the earlier PR's commits until
+  that one merges. Start its description with "Depends on #N" and name the commits to review.
+- **Keep unrelated work out.** A refactor, rename or cleanup the change doesn't need goes in
+  its own PR, so the real diff isn't buried.
+- **Move callers before restricting an API.** One PR migrates the callers; the next narrows or
+  removes the item ([restrict after callers](docs/rules/workflow/restrict-after-callers.md)).
+
 ### Pull Request Process
 
 1. Push your branch to your fork
-2. Create a pull request against the `main` branch
+2. Create a pull request against `main`, or against `release/7.x` for a breaking change
+   ([Branches](#branches))
 3. Fill out the PR template with:
    - Description of changes
    - Testing performed
