@@ -205,7 +205,8 @@ fn dispatch_unsolicited_notice_warning_invokes_notice_sink() {
     assert_eq!(got.message, "Market data farm OK");
 }
 
-/// What ends the handshake: 326 as `ClientIdInUse`, 10141 as that notice.
+/// What ends the handshake: 326 as `ClientIdInUse`, 10141 as
+/// `PaperDisclaimerNotAccepted`.
 /// Any other handshake error is only a notice. All reach the notice sink.
 #[test]
 fn parse_account_info_error_frames() {
@@ -213,11 +214,11 @@ fn parse_account_info_error_frames() {
     enum Ends {
         No,
         ClientIdInUse,
-        Notice,
+        Disclaimer,
     }
     let cases = [
         ("client id in use", 326, Ends::ClientIdInUse),
-        ("paper disclaimer not accepted", 10141, Ends::Notice),
+        ("paper disclaimer not accepted", 10141, Ends::Disclaimer),
         ("farm warning", 2104, Ends::No),
         ("hard error", 504, Ends::No),
     ];
@@ -231,10 +232,7 @@ fn parse_account_info_error_frames() {
                 assert_eq!(client_id, CLIENT_ID, "{name}");
                 Ends::ClientIdInUse
             }
-            Err(Error::Notice(notice)) => {
-                assert_eq!(notice.code, code, "{name}");
-                Ends::Notice
-            }
+            Err(Error::PaperDisclaimerNotAccepted) => Ends::Disclaimer,
             Ok(info) => {
                 assert_eq!(info.next_order_id, None, "{name}");
                 Ends::No
@@ -1210,8 +1208,8 @@ fn connect_retry_rows() -> Vec<RetryRow> {
             &[FIRST_CONNECT_DURING_STARTUP],
         ),
         (
-            "notice 10141 (paper disclaimer not accepted)",
-            notice(10141),
+            "paper disclaimer not accepted (10141)",
+            Error::PaperDisclaimerNotAccepted,
             0.0,
             Then::Wait(1.0),
             &[RESTART, DISCLAIMER_WAITING],
@@ -1290,8 +1288,8 @@ fn connect_retry_rows() -> Vec<RetryRow> {
             &["LIBRARY: the budget is spent; the error is the last attempt's"],
         ),
         (
-            "notice 10141, no budget left",
-            notice(10141),
+            "paper disclaimer not accepted, no budget left",
+            Error::PaperDisclaimerNotAccepted,
             10.0,
             Then::Fail,
             &[DISCLAIMER_WAITING, "LIBRARY: the budget is spent; the error is the last attempt's"],

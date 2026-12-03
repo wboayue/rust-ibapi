@@ -181,10 +181,11 @@ impl ConnectRetry {
 
 /// Whether the connect failed the way it did against a restarting TWS: the
 /// port refused, the connection reset (seen on the read on macOS; a broken
-/// pipe or a broken socket is the same reset met on a write), or notice 10141
-/// from a paper TWS. A refused port looks the same when TWS is not running.
+/// pipe or a broken socket is the same reset met on a write), or a paper TWS's
+/// notice 10141 ([`Error::PaperDisclaimerNotAccepted`]). A refused port looks
+/// the same when TWS is not running.
 ///
-/// Narrower than [`Error::is_connection_error`] on purpose: an end of file and
+/// Narrower than [`Error::is_connection_lost`] on purpose: an end of file and
 /// an aborted connection were not seen from a restarting TWS, and a handshake
 /// TWS closes ([`Error::ConnectionRejected`]) or a client id in use (326) does
 /// not clear by waiting.
@@ -196,7 +197,7 @@ fn is_startup_refusal(error: &Error) -> bool {
             ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset | ErrorKind::BrokenPipe
         ),
         Error::ConnectionReset => true,
-        Error::Notice(notice) => notice.code == PAPER_DISCLAIMER_CODE,
+        Error::PaperDisclaimerNotAccepted => true,
         _ => false,
     }
 }
@@ -354,7 +355,7 @@ impl ConnectionProtocol for ConnectionHandler {
                 let notice = Notice::from(message);
                 match notice.code {
                     CLIENT_ID_IN_USE_CODE => return Err(Error::ClientIdInUse { client_id: ctx.client_id }),
-                    PAPER_DISCLAIMER_CODE => return Err(Error::Notice(notice)),
+                    PAPER_DISCLAIMER_CODE => return Err(Error::PaperDisclaimerNotAccepted),
                     _ => {}
                 }
             }

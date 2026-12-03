@@ -76,7 +76,9 @@ impl Client {
     /// # Errors
     ///
     /// [`Error::ClientIdInUse`] when another connection holds `client_id`;
-    /// connect with a different id. Not retried here.
+    /// connect with a different id. [`Error::PaperDisclaimerNotAccepted`] when
+    /// a paper TWS is not taking API sessions yet; accept its disclaimer, or
+    /// use `ClientBuilder::connect_retry_for`. Neither is retried here.
     ///
     /// # Examples
     ///

@@ -347,9 +347,9 @@ pub mod sync_impl {
         /// - a refused port. TWS that is not running refuses it too, so that
         ///   is retried for the whole budget as well;
         /// - a connection reset during the handshake;
-        /// - [`Error::Notice`] with code 10141, "Paper trading disclaimer must
-        ///   first be accepted for API connection.", which a paper TWS sends
-        ///   until it will take the session. A live account never sends it.
+        /// - [`Error::PaperDisclaimerNotAccepted`], notice 10141, which a paper
+        ///   TWS sends until it will take the session. A live account never
+        ///   sends it.
         ///
         /// Everything else fails at once: a handshake TWS closes
         /// ([`Error::ConnectionRejected`]), a client id in use, a bad address.
@@ -357,10 +357,10 @@ pub mod sync_impl {
         /// apart), and the last wait is cut so the last attempt starts as
         /// `budget` ends. Each attempt runs to its own limits (a startup reply
         /// waits up to 30 s). When the budget ends, the last attempt's error is
-        /// returned; a 10141 there means the paper TWS had not taken a session
-        /// by then, and if it persists, accept its disclaimer in TWS. `budget`
-        /// must be longer than zero, or the
-        /// connect fails with [`Error::InvalidArgument`]. A notice stream from
+        /// returned; [`Error::PaperDisclaimerNotAccepted`] there means the paper
+        /// TWS had not taken a session by then, and if it persists, accept its
+        /// disclaimer in TWS. `budget` must be longer than zero, or the connect
+        /// fails with [`Error::InvalidArgument`]. A notice stream from
         /// `connect_with_notice_stream` also receives each failed attempt's
         /// handshake notices, such as each 10141.
         ///
@@ -529,7 +529,10 @@ pub mod sync_impl {
         /// # Errors
         ///
         /// [`Error::ClientIdInUse`] when another connection holds the client
-        /// id; connect with a different id. Not retried here.
+        /// id; connect with a different id. [`Error::PaperDisclaimerNotAccepted`]
+        /// when a paper TWS is not taking API sessions yet; accept its
+        /// disclaimer, or use [`connect_retry_for`](Self::connect_retry_for).
+        /// Neither is retried here.
         ///
         /// # Examples
         ///
@@ -555,7 +558,10 @@ pub mod sync_impl {
         /// # Errors
         ///
         /// [`Error::ClientIdInUse`] when another connection holds the client
-        /// id; connect with a different id. Not retried here.
+        /// id; connect with a different id. [`Error::PaperDisclaimerNotAccepted`]
+        /// when a paper TWS is not taking API sessions yet; accept its
+        /// disclaimer, or use [`connect_retry_for`](Self::connect_retry_for).
+        /// Neither is retried here.
         ///
         /// # Examples
         ///
@@ -765,9 +771,9 @@ pub mod async_impl {
         /// - a refused port. TWS that is not running refuses it too, so that
         ///   is retried for the whole budget as well;
         /// - a connection reset during the handshake;
-        /// - [`Error::Notice`] with code 10141, "Paper trading disclaimer must
-        ///   first be accepted for API connection.", which a paper TWS sends
-        ///   until it will take the session. A live account never sends it.
+        /// - [`Error::PaperDisclaimerNotAccepted`], notice 10141, which a paper
+        ///   TWS sends until it will take the session. A live account never
+        ///   sends it.
         ///
         /// Everything else fails at once: a handshake TWS closes
         /// ([`Error::ConnectionRejected`]), a client id in use, a bad address.
@@ -775,10 +781,10 @@ pub mod async_impl {
         /// apart), and the last wait is cut so the last attempt starts as
         /// `budget` ends. Each attempt runs to its own limits (a startup reply
         /// waits up to 30 s). When the budget ends, the last attempt's error is
-        /// returned; a 10141 there means the paper TWS had not taken a session
-        /// by then, and if it persists, accept its disclaimer in TWS. `budget`
-        /// must be longer than zero, or the
-        /// connect fails with [`Error::InvalidArgument`]. A notice stream from
+        /// returned; [`Error::PaperDisclaimerNotAccepted`] there means the paper
+        /// TWS had not taken a session by then, and if it persists, accept its
+        /// disclaimer in TWS. `budget` must be longer than zero, or the connect
+        /// fails with [`Error::InvalidArgument`]. A notice stream from
         /// `connect_with_notice_stream` also receives each failed attempt's
         /// handshake notices, such as each 10141.
         ///
@@ -995,7 +1001,10 @@ pub mod async_impl {
         /// # Errors
         ///
         /// [`Error::ClientIdInUse`] when another connection holds the client
-        /// id; connect with a different id. Not retried here.
+        /// id; connect with a different id. [`Error::PaperDisclaimerNotAccepted`]
+        /// when a paper TWS is not taking API sessions yet; accept its
+        /// disclaimer, or use [`connect_retry_for`](Self::connect_retry_for).
+        /// Neither is retried here.
         ///
         /// # Examples
         ///
@@ -1023,7 +1032,10 @@ pub mod async_impl {
         /// # Errors
         ///
         /// [`Error::ClientIdInUse`] when another connection holds the client
-        /// id; connect with a different id. Not retried here.
+        /// id; connect with a different id. [`Error::PaperDisclaimerNotAccepted`]
+        /// when a paper TWS is not taking API sessions yet; accept its
+        /// disclaimer, or use [`connect_retry_for`](Self::connect_retry_for).
+        /// Neither is retried here.
         ///
         /// # Examples
         ///

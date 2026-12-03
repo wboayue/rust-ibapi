@@ -351,17 +351,14 @@ fn connect_meets_a_reset_handshake_as_a_startup_refusal() {
 }
 
 /// A paper TWS that will not take the session yet sends notice 10141 in the
-/// handshake: the connect fails with that notice, not the reset after it.
+/// handshake: the connect fails with `PaperDisclaimerNotAccepted`, not the
+/// reset after it.
 #[test]
-fn connect_fails_with_notice_10141() {
+fn connect_fails_with_paper_disclaimer_not_accepted() {
     let (addr, _h) = spawn_handshake_listener_after(&[TurnAway::Disclaimer], default_handshake_frames());
     let result = Client::connect(&addr.to_string(), 100);
 
-    assert!(
-        matches!(&result, Err(Error::Notice(notice)) if notice.code == 10141),
-        "{:?}",
-        result.err()
-    );
+    assert!(matches!(result, Err(Error::PaperDisclaimerNotAccepted)), "{:?}", result.err());
 }
 
 /// A reset, then notice 10141, then a handshake: both turn-aways are retried
