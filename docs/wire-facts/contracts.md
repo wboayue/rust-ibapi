@@ -329,11 +329,11 @@ the same answer on both routes):
 - **Not probed:** a SELL; rules 3060 and 3061 (EUIBSI) by order; an accepted JSE order; an
   accepted order on the front-month futures; TASE bands other than 100.
 
-### Option chain `fut_fop_exchange` is a futures-options filter
+### Option chain `futFopExchange`: required for futures, empty chain for stocks
 
 *Live 2026-09-03, paper Gateway, server 220, `reqSecDefOptParams`; #792.*
 
-| exchange | contract_id | Result |
+| futFopExchange | contract_id | Result |
 |---|---|---|
 | `""` | 265598 (AAPL) | 39 chains across 20 exchanges |
 | `SMART` / `CBOE` / `NASDAQOM` | 265598 | clean end, zero chains |
@@ -341,7 +341,8 @@ the same answer on both routes):
 | `""` | 756733 (SPY) | 39 chains |
 
 - The field is TWS's `futFopExchange`. Stock underlyings must leave it unset; a named exchange
-  returns an empty chain, silently.
+  returns an empty chain, silently. The crate sends it only from `futures_option_chain`, which
+  requires it; `option_chain` never sends it (#1513).
 - `contract_id` is required; "0 for underlying" was wrong.
 - *Live 2026-11-15 weekend (Sunday 08:07–08:18 ET), paper Gateway, server 226:* ES FUT (conid
   515416632) with `"CME"` → 21 chains, one per trading class (ES, EW1–EW4, E1A, ...); with

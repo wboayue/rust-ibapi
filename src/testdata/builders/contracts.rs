@@ -274,7 +274,8 @@ single_req_id_request_builder!(CancelContractDataRequestBuilder, CancelContractD
 pub struct OptionChainRequestBuilder {
     pub request_id: i32,
     pub symbol: String,
-    /// `None` is the wire default: absent field, all exchanges.
+    /// `None` omits the field, as `option_chain` does for a stock underlying; a
+    /// futures underlying (`futures_option_chain`) sends one.
     pub fut_fop_exchange: Option<String>,
     pub security_type: SecurityType,
     pub contract_id: i32,

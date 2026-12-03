@@ -646,7 +646,7 @@ pub fn option_chain_test_cases() -> Vec<OptionChainTestCase> {
             expected_count: 1,
         },
         OptionChainTestCase {
-            // Only a futures underlying sets `fut_fop_exchange`.
+            // Sent through `futures_option_chain`, the only path that sets `fut_fop_exchange`.
             name: "futures option chain on one exchange",
             symbol: "ES",
             fut_fop_exchange: Some("CME"),

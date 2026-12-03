@@ -279,9 +279,9 @@ impl Client {
     /// Terminals: [`OptionChainBuilder::subscribe`] to read the chain as it arrives,
     /// [`OptionChainBuilder::fetch`] to collect it.
     ///
-    /// A futures underlying needs [`OptionChainBuilder::fut_fop_exchange`]: without it TWS
-    /// answers 321 ("Missing exchange for security type FUT"). Leave it unset for a stock
-    /// underlying: a named exchange returns no chain (live: 2026-11-15, paper).
+    /// For a futures underlying use [`futures_option_chain`](Self::futures_option_chain),
+    /// which names the exchange TWS requires; here TWS answers
+    /// `SecurityType::Future` with 321 ("Missing exchange for security type FUT").
     ///
     /// # Arguments
     /// * `symbol` - Symbol of the underlying.
@@ -317,7 +317,61 @@ impl Client {
         security_type: SecurityType,
         contract_id: impl Into<ContractId>,
     ) -> OptionChainBuilder<'a, Self> {
-        OptionChainBuilder::new(self, symbol, security_type, contract_id, self.mint_request_id())
+        OptionChainBuilder::new(self, symbol, security_type, contract_id, None, self.mint_request_id())
+    }
+
+    /// Build a request for a futures underlying's option chain: one [`OptionChain`] per
+    /// trading class of the futures options listed on `exchange`.
+    ///
+    /// `exchange` is TWS's `futFopExchange`, which a futures underlying requires (321
+    /// "Missing exchange for security type FUT" without it). A stock underlying goes
+    /// through [`option_chain`](Self::option_chain), which leaves it unset: a named
+    /// exchange there returns no chain (live: 2026-11-15, paper; see
+    /// `docs/wire-facts/contracts.md#option-chain-futfopexchange-required-for-futures-empty-chain-for-stocks`).
+    ///
+    /// Terminals: [`OptionChainBuilder::subscribe`] to read the chain as it arrives,
+    /// [`OptionChainBuilder::fetch`] to collect it.
+    ///
+    /// # Arguments
+    /// * `symbol` - Symbol of the underlying future, e.g. `"ES"`.
+    /// * `contract_id` - Contract id of the underlying future.
+    /// * `exchange` - Exchange the futures options list on, e.g. `"CME"`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///
+    ///     // The id is the underlying future's; look a current one up with `contract_details`.
+    ///     let es_contract_id = 495512563;
+    ///     let chains = client
+    ///         .futures_option_chain("ES", es_contract_id, "CME")
+    ///         .fetch()
+    ///         .await
+    ///         .expect("request option chain failed");
+    ///     for chain in &chains {
+    ///         println!("{} {}: {} expirations", chain.exchange, chain.trading_class, chain.expirations.len());
+    ///     }
+    /// }
+    /// ```
+    pub fn futures_option_chain<'a>(
+        &'a self,
+        symbol: impl Into<Symbol>,
+        contract_id: impl Into<ContractId>,
+        exchange: impl Into<Exchange>,
+    ) -> OptionChainBuilder<'a, Self> {
+        OptionChainBuilder::new(
+            self,
+            symbol,
+            SecurityType::Future,
+            contract_id,
+            Some(exchange.into()),
+            self.mint_request_id(),
+        )
     }
 }
 
@@ -338,13 +392,13 @@ pub(in crate::contracts) async fn contract_details(
 pub(in crate::contracts) async fn option_chain(
     client: &Client,
     symbol: &str,
-    exchange: Option<&str>,
+    fut_fop_exchange: Option<&str>,
     security_type: SecurityType,
     contract_id: i32,
     request_id: RequestId,
     buffer_limit: Option<usize>,
 ) -> Result<Subscription<OptionChain>, Error> {
-    let packet = encoders::encode_request_option_chain(request_id.raw(), symbol, exchange, security_type, contract_id)?;
+    let packet = encoders::encode_request_option_chain(request_id.raw(), symbol, fut_fop_exchange, security_type, contract_id)?;
     client.request_with_id(request_id).send_capped(packet, buffer_limit).await
 }
 
