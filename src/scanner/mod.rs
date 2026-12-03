@@ -4,7 +4,7 @@
 //! allowing users to scan for stocks and other instruments based on
 //! various criteria and filters.
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::contracts::TagValue;
 
@@ -55,7 +55,7 @@ pub struct ScannerSubscription {
     /// 0 with error 162 (`docs/wire-facts/scanner.md#scanner-row-count`). Deserializing reads `-1`,
     /// the default in JSON written by 5.x, and a count above `u16::MAX` as `None`, and fails on
     /// another negative count.
-    #[serde(default, deserialize_with = "deserialize_row_count")]
+    #[serde(default, serialize_with = "serialize_row_count", deserialize_with = "deserialize_row_count")]
     pub number_of_rows: Option<u16>,
     /// The instrument's type for the scan. I.e. STK, FUT.HK, etc. Required: TWS rejects a scan
     /// without one with error 162, so `scanner_subscription` rejects a blank one with
@@ -112,6 +112,12 @@ pub struct ScannerSubscription {
     /// are the filter codes in the `Client::scanner_parameters` XML. Optional when deserializing.
     #[serde(default)]
     pub filter_options: Vec<TagValue>,
+}
+
+/// Writes `number_of_rows` as the `i64` [`deserialize_row_count`] reads, so a format that isn't
+/// self-describing (bincode, postcard) round-trips it; JSON is the same number either way.
+fn serialize_row_count<S: Serializer>(rows: &Option<u16>, serializer: S) -> Result<S::Ok, S::Error> {
+    rows.map(i64::from).serialize(serializer)
 }
 
 /// Reads `number_of_rows` written by 5.x as an `i32`: `-1`, its "unset" value, is `None`, and so

@@ -3952,8 +3952,8 @@ compiles unchanged; an `i32` variable needs `i64::from(..)`. What it does not ca
 TWS, and `i32::MAX` was left off the wire. Both get TWS's maximum of 50 rows
 ([wire facts](wire-facts/scanner.md#scanner-row-count)), so the field is now `None` for that.
 A count is a `u16`, like the other row and count parameters (`market_depth`,
-`TickByTickBuilder::history`, the WSH `limit` setters), so a negative count, which TWS answered
-with error 162, no longer compiles.
+`TickByTickBuilder::history`, the WSH `limit` setters), so a negative count no longer compiles:
+TWS answers counts below -1 with error 162, and `-1`, its "unset", is `None`.
 
 | 5.x | 6.0 |
 |---|---|
@@ -3979,7 +3979,7 @@ The compiler reports a bare integer. What it does not catch:
   `Some(0)`, without sending. TWS answers 0 with error 162 "Invalid response size limit".
 - JSON written by 5.x has `"number_of_rows": -1` by default. It deserializes as `None`, so a
   stored scan still gets TWS's maximum; so does a stored count above `u16::MAX` (TWS returns 50
-  rows for any count above 50). Another negative count fails to deserialize.
+  rows for a count above 50; probed up to 2147483646). Another negative count fails to deserialize.
 
 ### WSH `limit` takes `u16`; `AutoFill::is_specified` and `DisplayGroupUpdate::new` are removed
 
