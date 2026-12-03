@@ -75,6 +75,7 @@ rows and notes.
 | [`Gap` is `#[non_exhaustive]`](#gap-is-non_exhaustive) | none | `Gap` is new in 6.0 ([`SubscriptionItem::Gap`](#stream-gaps-are-subscriptionitemgap-not-negative-code-notices)), so no 5.x code breaks; earlier 6.0 code adds a `_` arm |
 | [Config vocabulary fields are open enums](#config-vocabulary-fields-are-open-enums) | mixed | an empty value is no longer written back by `update_config`; serde: stored `""` loads as `None` |
 | [`Subscription::cancel_and_drain` takes a `Duration`](#subscriptioncancel_and_drain-takes-a-duration) | compile |  |
+| [`StartupMessage::Execution` is `StartupMessage::ExecutionData`](#startupmessageexecution-is-startupmessageexecutiondata) | compile |  |
 
 **[Contracts](#contracts)**
 
@@ -1079,6 +1080,26 @@ a zero timeout, with the same outcome as a past deadline in 5.x.
 
 The timeout runs from the call. In async that is the first poll of the returned future, so a
 future built ahead of its `.await` no longer loses time before it is polled.
+
+### `StartupMessage::Execution` is `StartupMessage::ExecutionData`
+
+The execution variant of `StartupMessage` (passed to `ClientBuilder::startup_callback`) is renamed
+to match `PlaceOrder::ExecutionData`, `OrderUpdate::ExecutionData` and `Executions::ExecutionData`.
+It still carries an `ExecutionData`.
+
+```rust,ignore
+use ibapi::StartupMessage;
+
+// 5.x
+if let StartupMessage::Execution(data) = msg { /* data.execution, data.contract */ }
+
+// 6.0
+if let StartupMessage::ExecutionData(data) = msg { /* data.execution, data.contract */ }
+```
+
+The compiler finds every use of the old name. `StartupMessage` is `#[non_exhaustive]`, so a
+`match` already has a `_` arm: an `Execution` arm that is deleted rather than renamed compiles,
+and executions then fall to the `_` arm without a report. `StartupMessage` has no serde derive.
 
 ## Contracts
 
