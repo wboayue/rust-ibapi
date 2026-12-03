@@ -255,10 +255,10 @@ async fn sever_fails_a_stuck_write_until_reconnect() {
 
 /// A caller's connector, over in-memory duplex pipes: each call opens a fresh
 /// pipe and hands its far end to the test.
-fn duplex_connector(capacity: usize) -> (Connector, tokio::sync::mpsc::UnboundedReceiver<tokio::io::DuplexStream>) {
+fn duplex_connector() -> (Connector, tokio::sync::mpsc::UnboundedReceiver<tokio::io::DuplexStream>) {
     let (peers, opened) = tokio::sync::mpsc::unbounded_channel();
     let connector = Connector::from_stream(move || {
-        let (near, far) = tokio::io::duplex(capacity);
+        let (near, far) = tokio::io::duplex(1024);
         let opened = peers.send(far);
         async move {
             opened.map_err(|_| std::io::Error::other("test dropped the peer receiver"))?;
@@ -272,7 +272,7 @@ fn duplex_connector(capacity: usize) -> (Connector, tokio::sync::mpsc::Unbounded
 /// connector again rather than reusing the stream it replaced.
 #[tokio::test]
 async fn caller_stream_is_framed_and_reopened_on_reconnect() {
-    let (connector, mut opened) = duplex_connector(1024);
+    let (connector, mut opened) = duplex_connector();
     let socket = AsyncSocket::connect(connector).await.unwrap();
     let mut first = opened.try_recv().expect("connect did not open a stream");
 
@@ -295,37 +295,13 @@ async fn caller_stream_is_framed_and_reopened_on_reconnect() {
 /// fails the read instead of being trusted.
 #[tokio::test]
 async fn caller_stream_rejects_an_invalid_frame_length() {
-    let (connector, mut opened) = duplex_connector(1024);
+    let (connector, mut opened) = duplex_connector();
     let socket = AsyncSocket::connect(connector).await.unwrap();
     let mut peer = opened.try_recv().unwrap();
 
     peer.write_all(&u32::MAX.to_be_bytes()).await.unwrap();
     let read = socket.read_message().await;
     assert!(matches!(read, Err(Error::InvalidFrame(_))), "got {read:?}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn pending_first_write_rechecks_its_deadline_before_accepting_bytes() {
-    let (connector, mut opened) = duplex_connector(1);
-    let socket = AsyncSocket::connect(connector).await.unwrap();
-    let mut peer = opened.try_recv().unwrap();
-    socket.write_all(b"A").await.unwrap();
-    let deadline = Instant::now() + Duration::from_micros(400);
-    let (admission, _cancel) = WriteAdmission::new(deadline);
-    let started = AtomicBool::new(false);
-    let write = socket.write_all_tracked(b"B", &started, Some(&admission));
-    tokio::pin!(write);
-    assert!(futures::poll!(write.as_mut()).is_pending());
-
-    tokio::time::advance(Duration::from_micros(400)).await;
-    assert_eq!(peer.read_u8().await.unwrap(), b'A');
-    let result = futures::poll!(write.as_mut());
-
-    assert!(matches!(result, std::task::Poll::Ready(Err(Error::Timeout))), "got {result:?}");
-    assert!(!started.load(Ordering::Relaxed), "no byte of the timed-out frame was accepted");
-    assert!(futures::poll!(Box::pin(peer.read_u8()).as_mut()).is_pending());
-    socket.write_all(b"C").await.unwrap();
-    assert_eq!(peer.read_u8().await.unwrap(), b'C');
 }
 
 /// A caller's connector that never resolves on reconnect cannot hold up

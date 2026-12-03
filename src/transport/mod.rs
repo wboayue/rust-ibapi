@@ -4,7 +4,7 @@
 pub(crate) mod common;
 
 #[cfg(feature = "sync")]
-use std::{sync::Mutex, time::Duration};
+use std::sync::Mutex;
 
 #[cfg(feature = "sync")]
 use crossbeam::channel::{Receiver, RecvTimeoutError, Sender};
@@ -469,17 +469,11 @@ pub(crate) trait MessageBus: Send + Sync {
     /// Open a request-id route and write `packet`. With `bound`, unread items
     /// are capped: see [`BoundState::admit`]. Past the cap the route queues
     /// `Error::BufferLimitExceeded` and discards later frames.
-    fn send_request_capped(
-        &self,
-        request_id: RequestId,
-        packet: &[u8],
-        bound: Option<BufferBound>,
-        deadline: Option<std::time::Instant>,
-    ) -> Result<InternalSubscription, Error>;
+    fn send_request_capped(&self, request_id: RequestId, packet: &[u8], bound: Option<BufferBound>) -> Result<InternalSubscription, Error>;
 
     /// [`send_request_capped`](Self::send_request_capped) without a cap.
     fn send_request(&self, request_id: RequestId, packet: &[u8]) -> Result<InternalSubscription, Error> {
-        self.send_request_capped(request_id, packet, None, None)
+        self.send_request_capped(request_id, packet, None)
     }
 
     fn send_shared_request(&self, message_id: OutgoingMessages, packet: &[u8]) -> Result<InternalSubscription, Error>;
@@ -586,7 +580,7 @@ impl InternalSubscription {
     /// Waits for next message until specified timeout. Test-only — see
     /// [`try_next`](Self::try_next).
     #[cfg(test)]
-    pub(crate) fn next_timeout(&self, timeout: Duration) -> Option<Response> {
+    pub(crate) fn next_timeout(&self, timeout: std::time::Duration) -> Option<Response> {
         self.next_before(std::time::Instant::now() + timeout).ok().flatten()
     }
 
@@ -604,9 +598,9 @@ impl InternalSubscription {
     }
 
     /// Bounded-wait variant of [`next_routed`](Self::next_routed). Returns
-    /// `None` if no `RoutedItem` arrives within `timeout`.
-    pub(crate) fn next_timeout_routed(&self, timeout: Duration) -> Option<RoutedItem> {
-        self.pick_receiver()?.recv_timeout(timeout).ok()
+    /// `None` if no `RoutedItem` arrives before `deadline`.
+    pub(crate) fn next_before_routed(&self, deadline: std::time::Instant) -> Option<RoutedItem> {
+        self.pick_receiver()?.recv_deadline(deadline).ok()
     }
 
     pub(crate) fn cancel(&self) {

@@ -734,7 +734,7 @@ fn request_during_disconnect_raises_error() -> Result<(), Error> {
         Err(_) => {
             connection.socket.reconnect()?;
             connection.handshake()?;
-            connection.write_message(&packet, None)?;
+            connection.write_message(&packet)?;
             connection.start_api()?;
             connection.receive_account_info()?;
         }
@@ -819,34 +819,6 @@ fn make_bus() -> (MemoryStream, Arc<TcpMessageBus<MemoryStream>>) {
     connection.set_server_version_for_test(crate::server_versions::PROTOBUF_REST_MESSAGES_3);
     let bus = Arc::new(TcpMessageBus::new(connection));
     (stream, bus)
-}
-
-#[test]
-fn contract_details_deadline_refuses_rate_limited_send() {
-    let (stream, bus) = make_bus();
-    let limiter = RateLimiter::per_second(1);
-    assert_eq!(limiter.reserve(Instant::now(), false), Duration::ZERO);
-    let reservation = limiter.reserved_until();
-    bus.set_rate_limiter(limiter.clone());
-    let client = Client::stubbed(bus, crate::server_versions::CANCEL_CONTRACT_DATA).with_one_shot_timeout(Duration::from_millis(10));
-
-    let error = client.contract_details(&Contract::stock("AAPL").build()).fetch().unwrap_err();
-
-    assert!(matches!(error, Error::Timeout), "got {error:?}");
-    assert!(stream.captured().is_empty(), "the rate-limited request must never reach the socket");
-    assert_eq!(limiter.reserved_until(), reservation);
-}
-
-#[test]
-fn contract_details_deadline_prevents_an_expired_socket_write() {
-    let (socket, peer, _listener) = tcp_socket_pair();
-    peer.set_nonblocking(true).unwrap();
-
-    let error = socket.write_all_before(b"too late", Instant::now()).unwrap_err();
-    let receive_error = peer.peek(&mut [0]).unwrap_err();
-
-    assert!(matches!(error, Error::Timeout), "got {error:?}");
-    assert_eq!(receive_error.kind(), ErrorKind::WouldBlock);
 }
 
 const TICK: Duration = Duration::from_millis(100);
@@ -1565,7 +1537,7 @@ fn order_update_stream_ends_on_shutdown() -> Result<(), Error> {
 
     bus.ensure_shutdown();
 
-    let item = updates.next_timeout_routed(TICK);
+    let item = updates.next_before_routed(Instant::now() + TICK);
     assert!(matches!(item, Some(RoutedItem::Error(Error::Shutdown))), "got: {item:?}");
     assert!(bus.order_taps.updates_lease().is_none(), "slot should be released");
     Ok(())
@@ -1621,7 +1593,7 @@ fn warning_with_request_id_delivers_notice() -> Result<(), Error> {
     stream.push_inbound(error_frame(request_id.raw(), 2104, FARM_OK_MSG));
     bus.dispatch()?;
 
-    let item = sub.next_timeout_routed(TICK).expect("notice not delivered");
+    let item = sub.next_before_routed(Instant::now() + TICK).expect("notice not delivered");
     match item {
         RoutedItem::Notice(notice) => {
             assert_eq!(notice.request_id, Some(request_id.raw()));
@@ -1634,7 +1606,7 @@ fn warning_with_request_id_delivers_notice() -> Result<(), Error> {
     // Stream stays open: a follow-up send delivers normally.
     stream.push_inbound(body(&format!("89|{request_id}|payload|")));
     bus.dispatch()?;
-    let item = sub.next_timeout_routed(TICK).expect("follow-up message lost");
+    let item = sub.next_before_routed(Instant::now() + TICK).expect("follow-up message lost");
     assert!(matches!(item, RoutedItem::Response(_)), "got: {item:?}");
     Ok(())
 }
@@ -1653,7 +1625,7 @@ fn data_advisory_with_request_id_keeps_stream_open() -> Result<(), Error> {
     stream.push_inbound(error_frame(request_id.raw(), code, "Displaying delayed market data."));
     bus.dispatch()?;
 
-    let item = sub.next_timeout_routed(TICK).expect("notice not delivered");
+    let item = sub.next_before_routed(Instant::now() + TICK).expect("notice not delivered");
     match item {
         RoutedItem::Notice(notice) => {
             assert_eq!(notice.code, code);
@@ -1665,7 +1637,7 @@ fn data_advisory_with_request_id_keeps_stream_open() -> Result<(), Error> {
     // Stream stays open: the delayed data the advisory promised arrives.
     stream.push_inbound(body(&format!("89|{request_id}|payload|")));
     bus.dispatch()?;
-    let item = sub.next_timeout_routed(TICK).expect("delayed data lost");
+    let item = sub.next_before_routed(Instant::now() + TICK).expect("delayed data lost");
     assert!(matches!(item, RoutedItem::Response(_)), "got: {item:?}");
     Ok(())
 }
@@ -1682,7 +1654,7 @@ fn hard_error_with_request_id_terminates_subscription() -> Result<(), Error> {
     stream.push_inbound(error_frame(request_id.raw(), 200, "No security definition found"));
     bus.dispatch()?;
 
-    let item = sub.next_timeout_routed(TICK).expect("error not delivered");
+    let item = sub.next_before_routed(Instant::now() + TICK).expect("error not delivered");
     match item {
         RoutedItem::Error(Error::Notice(notice)) => {
             assert_eq!(notice.request_id, Some(request_id.raw()));
@@ -2455,7 +2427,7 @@ fn warning_with_order_id_routes_to_order_channel() -> Result<(), Error> {
     stream.push_inbound(error_frame(7, 2104, "Order warning"));
     bus.dispatch()?;
 
-    let item = sub.next_timeout_routed(TICK).expect("order notice not delivered");
+    let item = sub.next_before_routed(Instant::now() + TICK).expect("order notice not delivered");
     match item {
         RoutedItem::Notice(notice) => {
             assert_eq!(notice.code, 2104);
@@ -2910,7 +2882,9 @@ fn order_subscription_keeps_frames_after_a_cancel_subscription_opens() -> Result
 
     let expected = ["OrderStatus", "ExecutionData", "CommissionsAndFeesReport", "OrderStatus", "notice 202"];
     for (name, sub) in [("place", &place), ("cancel", &cancel)] {
-        let items: Vec<String> = std::iter::from_fn(|| sub.next_timeout_routed(TICK)).map(routed_label).collect();
+        let items: Vec<String> = std::iter::from_fn(|| sub.next_before_routed(Instant::now() + TICK))
+            .map(routed_label)
+            .collect();
         assert_eq!(items, expected, "{name}");
     }
     Ok(())
@@ -2932,8 +2906,10 @@ fn order_error_ends_only_the_newest_subscription_on_the_order_id() -> Result<(),
         bus.dispatch()?;
     }
 
-    let place_items: Vec<String> = std::iter::from_fn(|| place.next_timeout_routed(TICK)).map(routed_label).collect();
-    let modify_first = modify.next_timeout_routed(TICK).map(routed_label);
+    let place_items: Vec<String> = std::iter::from_fn(|| place.next_before_routed(Instant::now() + TICK))
+        .map(routed_label)
+        .collect();
+    let modify_first = modify.next_before_routed(Instant::now() + TICK).map(routed_label);
     assert_eq!(place_items, ["notice 105", "OrderStatus"]);
     assert_eq!(
         modify_first.as_deref(),
@@ -2960,7 +2936,9 @@ fn order_error_after_the_newer_subscription_drops_is_a_notice() -> Result<(), Er
         bus.dispatch()?;
     }
 
-    let place_items: Vec<String> = std::iter::from_fn(|| place.next_timeout_routed(TICK)).map(routed_label).collect();
+    let place_items: Vec<String> = std::iter::from_fn(|| place.next_before_routed(Instant::now() + TICK))
+        .map(routed_label)
+        .collect();
     bus.request_shutdown();
     handle.join().expect("cleanup thread join");
     assert_eq!(place_items, ["notice 10148", "OrderStatus"]);
@@ -3036,7 +3014,10 @@ fn order_update_stream_receives_order_error_as_notice() -> Result<(), Error> {
     stream.push_inbound(error_frame(42, 201, "Order rejected"));
     bus.dispatch()?;
 
-    match stream_sub.next_timeout_routed(TICK).expect("update stream missed order error") {
+    match stream_sub
+        .next_before_routed(Instant::now() + TICK)
+        .expect("update stream missed order error")
+    {
         RoutedItem::Notice(notice) => {
             assert_eq!(notice.request_id, Some(42));
             assert_eq!(notice.code, 201);
@@ -3055,7 +3036,7 @@ fn order_update_stream_receives_order_error_as_notice() -> Result<(), Error> {
     bus.dispatch()?;
 
     assert!(
-        matches!(stream_sub.next_timeout_routed(TICK), Some(RoutedItem::Response(_))),
+        matches!(stream_sub.next_before_routed(Instant::now() + TICK), Some(RoutedItem::Response(_))),
         "update stream did not remain open"
     );
     Ok(())
@@ -3073,10 +3054,10 @@ fn order_update_stream_skips_data_request_error() -> Result<(), Error> {
     stream.push_inbound(error_frame(request_id.raw(), 200, "No security definition found"));
     bus.dispatch()?;
 
-    let item = sub.next_timeout_routed(TICK).expect("error not delivered");
+    let item = sub.next_before_routed(Instant::now() + TICK).expect("error not delivered");
     assert!(matches!(item, RoutedItem::Error(Error::Notice(_))), "got: {item:?}");
     assert!(
-        stream_sub.next_timeout_routed(TICK).is_none(),
+        stream_sub.next_before_routed(Instant::now() + TICK).is_none(),
         "order-update stream must not receive a data-request error"
     );
     Ok(())
@@ -3158,7 +3139,7 @@ fn drop_then_recreate_order_update_stream() -> Result<(), Error> {
         bus.send_order_update_item(Error::Cancelled.into()),
         "stale cleanup cleared the replacement"
     );
-    let item = replacement.next_timeout_routed(TICK);
+    let item = replacement.next_before_routed(Instant::now() + TICK);
     assert!(matches!(item, Some(RoutedItem::Error(Error::Cancelled))), "{item:?}");
 
     bus.request_shutdown();
@@ -3187,7 +3168,7 @@ fn cancel_then_recreate_order_update_stream() -> Result<(), Error> {
         bus.send_order_update_item(Error::Cancelled.into()),
         "stale cleanup cleared the replacement"
     );
-    let item = replacement.next_timeout_routed(TICK);
+    let item = replacement.next_before_routed(Instant::now() + TICK);
     assert!(matches!(item, Some(RoutedItem::Error(Error::Cancelled))), "{item:?}");
 
     bus.request_shutdown();
@@ -3215,7 +3196,7 @@ fn stale_order_cleanup_preserves_newer_subscription() -> Result<(), Error> {
     sender
         .send(RoutedItem::Error(Error::Cancelled))
         .expect("send to registered channel failed");
-    let item = sub_b.next_timeout_routed(TICK);
+    let item = sub_b.next_before_routed(Instant::now() + TICK);
     assert!(matches!(item, Some(RoutedItem::Error(Error::Cancelled))), "{item:?}");
     drop(sender);
 
@@ -3275,16 +3256,16 @@ fn issue_789_order_error_reaches_order_side() -> Result<(), Error> {
     bus.dispatch()?;
     bus.dispatch()?;
 
-    match order.next_timeout_routed(TICK) {
+    match order.next_before_routed(Instant::now() + TICK) {
         Some(RoutedItem::Notice(notice)) => assert_eq!(notice.code, 202),
         other => panic!("expected the 202 notice, got {other:?}"),
     }
-    match order.next_timeout_routed(TICK) {
+    match order.next_before_routed(Instant::now() + TICK) {
         Some(RoutedItem::Error(Error::Notice(notice))) => assert_eq!(notice.code, 201),
         other => panic!("expected the 201 error, got {other:?}"),
     }
     for code in [202, 201] {
-        match updates.next_timeout_routed(TICK) {
+        match updates.next_before_routed(Instant::now() + TICK) {
             Some(RoutedItem::Notice(notice)) => {
                 assert_eq!(notice.request_id, Some(order_id.value()));
                 assert_eq!(notice.code, code);
@@ -3311,7 +3292,7 @@ fn issue_789_late_request_error_stays_off_order_stream() -> Result<(), Error> {
     bus.dispatch()?;
 
     assert!(
-        updates.next_timeout_routed(TICK).is_none(),
+        updates.next_before_routed(Instant::now() + TICK).is_none(),
         "late request error reached the order-update stream"
     );
 
@@ -3858,15 +3839,15 @@ fn reconnect_sends_gap_to_order_update_stream() -> Result<(), Error> {
     bus.dispatch()?; // the reconnect
     bus.dispatch()?; // the new session's order status
 
-    match updates.next_timeout_routed(TICK) {
+    match updates.next_before_routed(Instant::now() + TICK) {
         Some(RoutedItem::Gap(Gap::Reconnected)) => {}
         other => panic!("expected Gap::Reconnected, got {other:?}"),
     }
-    match updates.next_timeout_routed(TICK) {
+    match updates.next_before_routed(Instant::now() + TICK) {
         Some(RoutedItem::Response(message)) => assert_eq!(message.message_type(), IncomingMessages::OrderStatus),
         other => panic!("expected the order status after the gap, got {other:?}"),
     }
-    assert!(updates.next_timeout_routed(TICK).is_none(), "one gap per reconnect");
+    assert!(updates.next_before_routed(Instant::now() + TICK).is_none(), "one gap per reconnect");
     Ok(())
 }
 
@@ -4403,7 +4384,7 @@ fn failed_order_write_leaves_the_earlier_subscription_not_superseded() -> Result
     inbound.push_inbound(error_frame(7, 201, "Order rejected - reason:"));
     bus.dispatch()?;
 
-    let place_first = place.next_timeout_routed(TICK).map(routed_label);
+    let place_first = place.next_before_routed(Instant::now() + TICK).map(routed_label);
     assert!(matches!(&modify, Err(Error::ConnectionReset)), "{modify:?}");
     assert!(!modify.err().unwrap().is_unsent());
     assert_eq!(place_first.as_deref(), Some("error [201] Order rejected - reason:"));
@@ -4472,7 +4453,7 @@ fn route(stream: &MemoryStream, bus: &TcpMessageBus<MemoryStream>, frames: usize
 #[test]
 fn bounded_request_fails_after_limit_unread() -> Result<(), Error> {
     let (stream, bus) = make_bus();
-    let sub = bus.send_request_capped(RequestId::nth(100), &[], Some(bound(2)), None)?;
+    let sub = bus.send_request_capped(RequestId::nth(100), &[], Some(bound(2)))?;
 
     route(&stream, &bus, 4, RequestId::nth(100))?;
 
@@ -4486,7 +4467,7 @@ fn bounded_request_fails_after_limit_unread() -> Result<(), Error> {
 #[test]
 fn bounded_request_counts_unread_not_total() -> Result<(), Error> {
     let (stream, bus) = make_bus();
-    let sub = bus.send_request_capped(RequestId::nth(100), &[], Some(bound(2)), None)?;
+    let sub = bus.send_request_capped(RequestId::nth(100), &[], Some(bound(2)))?;
 
     for _ in 0..6 {
         route(&stream, &bus, 1, RequestId::nth(100))?;
@@ -4498,8 +4479,8 @@ fn bounded_request_counts_unread_not_total() -> Result<(), Error> {
 #[test]
 fn reset_skips_overflowed_route() -> Result<(), Error> {
     let (stream, bus) = make_bus();
-    let overflowed = bus.send_request_capped(RequestId::nth(100), &[], Some(bound(1)), None)?;
-    let at_limit = bus.send_request_capped(RequestId::nth(200), &[], Some(bound(1)), None)?;
+    let overflowed = bus.send_request_capped(RequestId::nth(100), &[], Some(bound(1)))?;
+    let at_limit = bus.send_request_capped(RequestId::nth(200), &[], Some(bound(1)))?;
 
     route(&stream, &bus, 2, RequestId::nth(100))?;
     route(&stream, &bus, 1, RequestId::nth(200))?;
@@ -4521,7 +4502,7 @@ fn overflowed_subscription_cancels_on_drop() -> Result<(), Error> {
     use crate::subscriptions::DecoderContext;
 
     let (stream, bus) = make_bus();
-    let internal = bus.send_request_capped(CONTRACT_REQUEST_ID, &[], Some(bound(1)), None)?;
+    let internal = bus.send_request_capped(CONTRACT_REQUEST_ID, &[], Some(bound(1)))?;
     let subscription: Subscription<ContractDetails> =
         Subscription::new(bus.clone(), internal, DecoderContext::new(crate::server_versions::CANCEL_CONTRACT_DATA));
 
@@ -4556,7 +4537,7 @@ fn bounded_historical_route_delivers_the_bars_after_10299() -> Result<(), Error>
     let context = DecoderContext::new(crate::server_versions::PROTOBUF_HISTORICAL_DATA);
     let (stream, bus) = make_bus();
     let bound = BufferBound::for_stream::<HistoricalDataFrame>(Some(4), context)?;
-    let internal = bus.send_request_capped(request_id, &[], bound, None)?;
+    let internal = bus.send_request_capped(request_id, &[], bound)?;
     let subscription: Subscription<HistoricalDataFrame> = Subscription::new(bus.clone(), internal, context);
 
     for frame in helpers::substituted_bar_frames(request_id.raw()) {
@@ -4628,7 +4609,7 @@ fn bounded_request_end_marker_at_limit_still_ends() -> Result<(), Error> {
     // A result exactly `limit` rows long, read late: the end marker gets
     // through past the cap, so the stream ends normally.
     let (stream, bus) = make_bus();
-    let sub = bus.send_request_capped(CONTRACT_REQUEST_ID, &[], Some(bound(1)), None)?;
+    let sub = bus.send_request_capped(CONTRACT_REQUEST_ID, &[], Some(bound(1)))?;
 
     for frame in [contract_row(1), contract_end(), contract_row(2)] {
         stream.push_inbound(frame);
@@ -4880,7 +4861,7 @@ fn order_status_stream_unsettles_rejections_below_the_floor() -> Result<(), Erro
 
     let below = bus.create_order_status_subscription(OrderId::from(9))?;
     assert!(
-        matches!(below.next_timeout_routed(TICK), Some(RoutedItem::Notice(n)) if n.code == 321),
+        matches!(below.next_before_routed(Instant::now() + TICK), Some(RoutedItem::Notice(n)) if n.code == 321),
         "below the floor: a notice"
     );
     let at = bus.create_order_status_subscription(OrderId::from(10))?;
@@ -5009,7 +4990,9 @@ fn foreign_execution_answers_requests_only() -> Result<(), Error> {
 }
 
 fn routed_labels(sub: &InternalSubscription) -> Vec<String> {
-    std::iter::from_fn(|| sub.next_timeout_routed(TICK)).map(routed_label).collect()
+    std::iter::from_fn(|| sub.next_before_routed(Instant::now() + TICK))
+        .map(routed_label)
+        .collect()
 }
 
 fn execution_data_end_frame(request_id: RequestId) -> Vec<u8> {
@@ -5362,6 +5345,53 @@ fn tws_frame(message: IncomingMessages, proto: &impl prost::Message) -> Vec<u8> 
     encode_raw_length(&helpers::binary_proto(message as i32, proto))
 }
 
+/// The order-id route selects the what-if's frames by the top-level id; the decoder fills a
+/// missing nested id from it, so `analyze_order` does no id matching of its own.
+#[test]
+fn analyze_order_reads_only_its_order_route() {
+    use crate::contracts::Contract;
+    use crate::orders::{order_builder, Action, OrderStatusKind};
+    use crate::testdata::builders::orders::open_order;
+    use std::io::Write;
+
+    let order_id = 9090;
+    let answer = open_order()
+        .order_id(order_id)
+        .client_id(CLIENT_ID)
+        .status(OrderStatusKind::PreSubmitted)
+        .initial_margin_before(1234.5);
+    let unrelated = answer.clone().order_id(order_id + 1).initial_margin_before(5678.0).to_proto();
+    let later = answer.clone().initial_margin_before(6789.0).to_proto();
+
+    for nested_id in [None, Some(order_id)] {
+        let mut answer = answer.to_proto();
+        answer.order.as_mut().unwrap().order_id = nested_id;
+        let (client, _bus, mut peer) = tcp_client_with_peer();
+        let client = client.with_one_shot_timeout(Duration::from_secs(2));
+
+        let frames = [
+            tws_frame(IncomingMessages::OpenOrder, &unrelated),
+            tws_frame(IncomingMessages::OpenOrder, &answer),
+            tws_frame(IncomingMessages::OpenOrder, &later),
+        ];
+        let tws = thread::spawn(move || {
+            read_frame(&mut peer);
+            for frame in frames {
+                peer.write_all(&frame).unwrap();
+            }
+            peer
+        });
+
+        let contract = Contract::stock("AAPL").build();
+        let order = order_builder::limit_order(Action::Buy, 1.0, 100.0);
+        let state = client.analyze_order(order_id, &contract, &order).unwrap();
+        drop(tws.join().unwrap());
+
+        assert_eq!(state.status, OrderStatusKind::PreSubmitted, "nested id {nested_id:?}");
+        assert_eq!(state.initial_margin_before, Some(1234.5), "nested id {nested_id:?}");
+    }
+}
+
 fn open_orders_end_frame() -> Vec<u8> {
     tws_frame(
         IncomingMessages::OpenOrderEnd,
@@ -5537,18 +5567,18 @@ fn pending_orders_notice_reaches_named_orders() -> Result<(), Error> {
     bus.dispatch()?;
 
     for (id, sub) in [(55, &order_55), (57, &order_57)] {
-        match sub.next_timeout_routed(TICK) {
+        match sub.next_before_routed(Instant::now() + TICK) {
             Some(RoutedItem::Notice(notice)) => assert_eq!(notice.code, ORDER_CREATION_PENDING_CODE, "order {id}"),
             other => panic!("order {id}: expected RoutedItem::Notice, got {other:?}"),
         }
     }
     assert!(order_60.try_next_routed().is_none(), "an order the 1104 doesn't name got it");
     assert!(
-        matches!(statuses_57.next_timeout_routed(TICK), Some(RoutedItem::Notice(n)) if n.code == ORDER_CREATION_PENDING_CODE),
+        matches!(statuses_57.next_before_routed(Instant::now() + TICK), Some(RoutedItem::Notice(n)) if n.code == ORDER_CREATION_PENDING_CODE),
         "status stream missed the 1104"
     );
 
-    match updates.next_timeout_routed(TICK) {
+    match updates.next_before_routed(Instant::now() + TICK) {
         Some(RoutedItem::Notice(notice)) => assert_eq!(notice.pending_order_ids(), Some(vec![55, 57])),
         other => panic!("order-update stream: expected RoutedItem::Notice, got {other:?}"),
     }
@@ -5699,7 +5729,7 @@ fn write_from_an_ended_session_is_refused_unsent() {
     let session = bus.session_generation();
     bus.reset();
 
-    let refused = bus.write_in_session(session, MARKER, None);
+    let refused = bus.write_in_session(session, MARKER);
 
     assert!(matches!(refused, Err(Error::Reconnecting)), "got {refused:?}");
     assert!(refused.is_err_and(|e| e.is_unsent()), "a refusal before the write must read as unsent");

@@ -1,7 +1,5 @@
 //! Asynchronous implementation of contract management functionality
 
-use std::future::Future;
-
 use super::common::stream_decoders::{ImpliedVolatilityRequest, OptionPriceRequest};
 use super::common::{decoders, encoders, front_month};
 use super::*;
@@ -11,7 +9,6 @@ use crate::common::request_helpers::{self, empty_on_end_of_stream, expect_proto}
 use crate::contracts::ContractId;
 use crate::messages::OutgoingMessages;
 use crate::subscriptions::Subscription;
-use crate::transport::r#async::WriteAdmission;
 use crate::{Client, Error};
 
 impl Client {
@@ -427,15 +424,14 @@ impl Client {
 
 /// Send a contract-details request with a pre-allocated id. Reached through
 /// [`ContractDetailsBuilder::subscribe`].
-pub(in crate::contracts) fn contract_details(
+pub(in crate::contracts) async fn contract_details(
     client: &Client,
     contract: &Contract,
     request_id: RequestId,
     buffer_limit: Option<usize>,
-    admission: Option<WriteAdmission>,
-) -> Result<impl Future<Output = Result<Subscription<ContractDetails>, Error>> + Send + 'static, Error> {
+) -> Result<Subscription<ContractDetails>, Error> {
     let packet = encoders::encode_request_contract_data(request_id.raw(), contract)?;
-    Ok(client.request_with_id(request_id).send_capped_before(packet, buffer_limit, admission))
+    client.request_with_id(request_id).send_capped(packet, buffer_limit).await
 }
 
 /// Request an underlying's option chain. Reached through

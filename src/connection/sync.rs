@@ -1,7 +1,6 @@
 //! Synchronous connection implementation
 
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
 
 use log::{debug, info};
 
@@ -228,21 +227,17 @@ impl<S: Stream> Connection<S> {
     fn replay_market_data_type(&self) -> Result<(), Error> {
         let packet = self.market_data_type_request.lock().unwrap().clone();
         match packet {
-            Some(packet) => self.write_message(&packet, None),
+            Some(packet) => self.write_message(&packet),
             None => Ok(()),
         }
     }
 
-    /// Write a protobuf message to the connection; with `deadline`, nothing
-    /// is written once it has passed.
-    pub(crate) fn write_message(&self, data: &[u8], deadline: Option<Instant>) -> Result<(), Error> {
+    /// Write a protobuf message to the connection
+    pub(crate) fn write_message(&self, data: &[u8]) -> Result<(), Error> {
         self.recorder.record_request(data);
         debug!("-> {:?}", data);
 
-        match deadline {
-            Some(deadline) => self.socket.write_all_before(&encode_raw_length(data), deadline),
-            None => self.write_raw(data),
-        }
+        self.write_raw(data)
     }
 
     /// Read a message from the connection

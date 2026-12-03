@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 use super::common::stream_decoders::{ImpliedVolatilityRequest, OptionPriceRequest};
 use super::common::{decoders, encoders, front_month};
 use super::*;
@@ -393,10 +391,9 @@ pub(in crate::contracts) fn contract_details(
     contract: &Contract,
     request_id: RequestId,
     buffer_limit: Option<usize>,
-    deadline: Option<Instant>,
 ) -> Result<Subscription<ContractDetails>, Error> {
     let packet = encoders::encode_request_contract_data(request_id.raw(), contract)?;
-    client.request_with_id(request_id).send_capped_before(packet, buffer_limit, deadline)
+    client.request_with_id(request_id).send_capped(packet, buffer_limit)
 }
 
 /// Request an underlying's option chain. Reached through

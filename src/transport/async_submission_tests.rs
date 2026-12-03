@@ -90,7 +90,7 @@ impl Registration {
     async fn submit(self, bus: &AsyncTcpMessageBus<SubmissionStream>) -> Result<AsyncInternalSubscription, Error> {
         match self {
             Self::Request => bus.send_request(RequestId::nth(ID), packet()).await,
-            Self::BoundedRequest => bus.send_request_capped(RequestId::nth(ID), packet(), Some(bound(8)), None).await,
+            Self::BoundedRequest => bus.send_request_capped(RequestId::nth(ID), packet(), Some(bound(8))).await,
             Self::Order => bus.send_order_request(OrderId::from(ID), packet()).await,
         }
     }

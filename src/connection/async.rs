@@ -15,7 +15,7 @@ use crate::errors::Error;
 use crate::messages::{encode_raw_length, ResponseMessage};
 use crate::notices::NoticeEvent;
 use crate::transport::common::{FibonacciBackoff, MAX_RECONNECT_ATTEMPTS};
-use crate::transport::r#async::{AsyncSocket, AsyncStream, NoticeBroadcaster, ShutdownSignal, WriteAdmission};
+use crate::transport::r#async::{AsyncSocket, AsyncStream, NoticeBroadcaster, ShutdownSignal};
 use crate::transport::recorder::MessageRecorder;
 
 type Response = Result<ResponseMessage, Error>;
@@ -259,20 +259,15 @@ impl<S: AsyncStream> AsyncConnection<S> {
 
     /// Write a protobuf message to the connection
     pub(crate) async fn write_message(&self, data: &[u8]) -> Result<(), Error> {
-        self.write_message_tracked(data, &std::sync::atomic::AtomicBool::new(false), None).await
+        self.write_message_tracked(data, &std::sync::atomic::AtomicBool::new(false)).await
     }
 
     /// [`write_message`](Self::write_message) that sets `started` once any
-    /// byte of the frame reaches the writer; `admission` can stop it before then.
-    pub(crate) async fn write_message_tracked(
-        &self,
-        data: &[u8],
-        started: &std::sync::atomic::AtomicBool,
-        admission: Option<&WriteAdmission>,
-    ) -> Result<(), Error> {
+    /// byte of the frame reaches the writer.
+    pub(crate) async fn write_message_tracked(&self, data: &[u8], started: &std::sync::atomic::AtomicBool) -> Result<(), Error> {
         self.recorder.record_request(data);
         debug!("-> {:?}", data);
-        self.socket.write_all_tracked(&encode_raw_length(data), started, admission).await
+        self.socket.write_all_tracked(&encode_raw_length(data), started).await
     }
 
     /// Read a message from the connection

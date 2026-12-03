@@ -13,7 +13,7 @@ pub(crate) use io::read_framed_message;
 /// The stream traits, for test fixtures that stand in for a socket.
 #[cfg(test)]
 pub(crate) use io::{AsyncIo, AsyncReconnect};
-pub(crate) use io::{AsyncSocket, AsyncStream, Connector, WriteAdmission};
+pub(crate) use io::{AsyncSocket, AsyncStream, Connector};
 use registry::{Route, SenderHash, SharedChannels, SharedReplySkip};
 pub(crate) use shutdown::ShutdownSignal;
 
@@ -198,12 +198,11 @@ pub trait AsyncMessageBus: Send + Sync {
         request_id: RequestId,
         message: Vec<u8>,
         bound: Option<BufferBound>,
-        admission: Option<WriteAdmission>,
     ) -> Result<AsyncInternalSubscription, Error>;
 
     /// [`send_request_capped`](Self::send_request_capped) without a cap.
     async fn send_request(&self, request_id: RequestId, message: Vec<u8>) -> Result<AsyncInternalSubscription, Error> {
-        self.send_request_capped(request_id, message, None, None).await
+        self.send_request_capped(request_id, message, None).await
     }
 
     /// [`send_request`](Self::send_request) for `executions`: an order-class
@@ -899,7 +898,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
     /// handshake writes through `AsyncConnection`, not here.
     async fn write_message(&self, message: &[u8]) -> Result<(), Error> {
         self.throttle(message).await;
-        self.write_now(message, None).await
+        self.write_now(message).await
     }
 
     /// Waits for the rate limiter, if any. Shared-channel paths call this
@@ -915,8 +914,8 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
     /// under the `session` gate. The gate held for write is a reconnect in
     /// progress, whatever the state signal says yet, so the write is refused
     /// as `ensure_connected` would refuse it once the signal catches up.
-    async fn write_now(&self, message: &[u8], admission: Option<&WriteAdmission>) -> Result<(), Error> {
-        self.write_gated(None, message, &AtomicBool::new(false), admission).await
+    async fn write_now(&self, message: &[u8]) -> Result<(), Error> {
+        self.write_gated(None, message, &AtomicBool::new(false)).await
     }
 
     /// Fail all registered channels with `Error::ConnectionReset`, before a
@@ -1155,23 +1154,14 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         key: fn(K) -> RouteKey,
         message: Vec<u8>,
         class: ChannelClass,
-        (bound, admission): (Option<BufferBound>, Option<&WriteAdmission>),
+        bound: Option<BufferBound>,
     ) -> Result<AsyncInternalSubscription, Error> {
         // Throttle before registering, so a modify or cancel waiting on the
         // rate limiter holds no route on the order id meanwhile. Order ids
         // are the only keys with several routes; for the others the order
-        // makes no difference. With `admission`, the wait ends at its
-        // deadline or cancel, and a slot that would open past the deadline
-        // is not taken.
+        // makes no difference.
         self.ensure_connected()?;
-        match (admission, self.rate_limiter.get()) {
-            (Some(admission), Some(limiter)) => tokio::select! {
-                biased;
-                e = admission.stopped() => return Err(e),
-                result = limiter.acquire_before(admission.deadline()) => result?,
-            },
-            _ => self.throttle(&message).await,
-        }
+        self.throttle(&message).await;
         // Read before the gate: a reset after this read ends the subscription
         // with the old session, and `write_in_session` refuses the write.
         let session = self.session_generation();
@@ -1206,7 +1196,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         // `ensure_connected` and the write, so take the registration back out
         // on failure rather than leave a channel no reset will clear.
         // `remove_if_same` so a newer registration under the same id survives.
-        if let Err(e) = self.write_in_session(session, &message, admission).await {
+        if let Err(e) = self.write_in_session(session, &message).await {
             routes.remove_if_same(id, &lease_ref);
             return Err(e);
         }
@@ -1266,20 +1256,20 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
     /// `Error::Reconnecting`, as a write during the reconnect is. Nothing is written, and the
     /// reset already ended the subscription, so a request written into the new session would
     /// stay live at TWS with no subscription to read or cancel it.
-    async fn write_in_session(&self, session: u64, message: &[u8], admission: Option<&WriteAdmission>) -> Result<(), Error> {
-        self.write_gated(Some(session), message, &AtomicBool::new(false), admission).await
+    async fn write_in_session(&self, session: u64, message: &[u8]) -> Result<(), Error> {
+        self.write_in_session_tracked(session, message, &AtomicBool::new(false)).await
     }
 
     /// [`write_in_session`](Self::write_in_session) that sets `started` once a byte reaches
     /// the writer, for `send_shared`.
     async fn write_in_session_tracked(&self, session: u64, message: &[u8], started: &AtomicBool) -> Result<(), Error> {
-        self.write_gated(Some(session), message, started, None).await
+        self.write_gated(Some(session), message, started).await
     }
 
     /// The write under the `session` gate. A reset can still move the session on after the
     /// check, but the new socket is not dialed until the dispatcher holds the gate for write, so
     /// a write that passed the check reaches only the old session's socket.
-    async fn write_gated(&self, session: Option<u64>, message: &[u8], started: &AtomicBool, admission: Option<&WriteAdmission>) -> Result<(), Error> {
+    async fn write_gated(&self, session: Option<u64>, message: &[u8], started: &AtomicBool) -> Result<(), Error> {
         let Ok(_gate) = self.session.try_read() else {
             return Err(self.ended_reason(Error::Reconnecting));
         };
@@ -1289,7 +1279,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         if session.is_some_and(|session| session != self.session_generation()) {
             return Err(Error::Reconnecting);
         }
-        self.connection.write_message_tracked(message, started, admission).await
+        self.connection.write_message_tracked(message, started).await
     }
 }
 
@@ -1300,26 +1290,18 @@ impl<S: AsyncStream> AsyncMessageBus for AsyncTcpMessageBus<S> {
         request_id: RequestId,
         message: Vec<u8>,
         bound: Option<BufferBound>,
-        admission: Option<WriteAdmission>,
     ) -> Result<AsyncInternalSubscription, Error> {
-        self.open_route(
-            &self.requests,
-            request_id,
-            RouteKey::Request,
-            message,
-            ChannelClass::MarketData,
-            (bound, admission.as_ref()),
-        )
-        .await
+        self.open_route(&self.requests, request_id, RouteKey::Request, message, ChannelClass::MarketData, bound)
+            .await
     }
 
     async fn send_executions_request(&self, request_id: RequestId, message: Vec<u8>) -> Result<AsyncInternalSubscription, Error> {
-        self.open_route(&self.requests, request_id, RouteKey::Request, message, ChannelClass::Order, (None, None))
+        self.open_route(&self.requests, request_id, RouteKey::Request, message, ChannelClass::Order, None)
             .await
     }
 
     async fn send_order_request(&self, order_id: OrderId, message: Vec<u8>) -> Result<AsyncInternalSubscription, Error> {
-        self.open_route(&self.orders, order_id, RouteKey::Order, message, ChannelClass::Order, (None, None))
+        self.open_route(&self.orders, order_id, RouteKey::Order, message, ChannelClass::Order, None)
             .await
     }
 
@@ -1340,7 +1322,7 @@ impl<S: AsyncStream> AsyncMessageBus for AsyncTcpMessageBus<S> {
         self.shared_channels
             .unsubscribe(ticket, || async move {
                 match message {
-                    Some(message) => self.write_now(&message, None).await,
+                    Some(message) => self.write_now(&message).await,
                     None => Ok(()),
                 }
             })

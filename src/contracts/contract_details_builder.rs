@@ -7,8 +7,6 @@
 
 use crate::client::ids::RequestId;
 use crate::contracts::{Contract, ContractDetails};
-#[cfg(feature = "async")]
-use crate::transport::r#async::WriteAdmission;
 use crate::Error;
 
 /// Shared by every client's `fetch` and `subscribe`, so it sits outside the per-feature impls.
@@ -146,10 +144,9 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
     ///
     /// The wait is bounded only when the client sets
     /// [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout): that
-    /// timeout, counted from the call, covers rate-limit admission, the send and the whole reply.
-    /// Waiting for the writer lock, a socket write in progress, or writing the cancel can delay
-    /// the return past it. Without it, the default bounds don't apply and the wait has no time
-    /// bound, since a large reply can take long. For a bound on one call, use
+    /// timeout, counted from the call, bounds the wait for the reply. Without it, the default
+    /// bounds don't apply and the wait has no time bound, since a large reply can take long. For
+    /// a bound on one call, use
     /// [`subscribe`](Self::subscribe) and
     /// [`collect_to_end_within`](crate::subscriptions::sync::Subscription::collect_to_end_within).
     /// There is no retry: after a connection reset, build a new request (new id).
@@ -163,9 +160,8 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
     ///   contract matches; on server 215+ that error also sends the native cancel.
     /// - [`Error::ConnectionReset`] if the connection resets before TWS's end marker.
     /// - [`Error::UnexpectedEndOfStream`] if the stream closes without TWS's end marker.
-    /// - [`Error::Timeout`] if the client's `one_shot_timeout` runs out before TWS's end marker.
-    ///   A request not yet sent is not sent; one already sent gets the native cancel on server
-    ///   215+.
+    /// - [`Error::Timeout`] if the client's `one_shot_timeout` runs out before TWS's end marker;
+    ///   on server 215+ that also sends the native cancel.
     ///
     /// # Examples
     ///
@@ -183,7 +179,7 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
     /// ```
     pub fn fetch(self) -> Result<Vec<ContractDetails>, Error> {
         let deadline = self.client.one_shot_fixed().map(|timeout| std::time::Instant::now() + timeout);
-        let subscription = self.subscribe_before(deadline)?;
+        let subscription = self.subscribe()?;
         match deadline {
             Some(deadline) => subscription.collect_to_end_before(deadline),
             None => subscription.collect_to_end(),
@@ -233,12 +229,8 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
     /// }
     /// ```
     pub fn subscribe(self) -> Result<crate::subscriptions::sync::Subscription<ContractDetails>, Error> {
-        self.subscribe_before(None)
-    }
-
-    fn subscribe_before(self, deadline: Option<std::time::Instant>) -> Result<crate::subscriptions::sync::Subscription<ContractDetails>, Error> {
         self.check_request()?;
-        crate::contracts::sync::contract_details(self.client, self.contract, self.request_id, self.buffer_limit, deadline)
+        crate::contracts::sync::contract_details(self.client, self.contract, self.request_id, self.buffer_limit)
     }
 }
 
@@ -249,9 +241,9 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
     ///
     /// The wait is bounded only when the client sets
     /// [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout): that timeout, counted from
-    /// the call, covers rate-limit admission, the send and the whole reply. Without it, the
-    /// default bounds don't apply and the wait has no time bound, since a large reply can take
-    /// long. For a bound on one call, use [`subscribe`](Self::subscribe) and
+    /// the call, bounds the wait for the reply. Without it, the default bounds don't apply and the
+    /// wait has no time bound, since a large reply can take long. For a bound on one call, use
+    /// [`subscribe`](Self::subscribe) and
     /// [`collect_to_end_within`](crate::subscriptions::Subscription::collect_to_end_within).
     /// There is no retry: after a connection reset, build a new request (new id).
     ///
@@ -264,10 +256,8 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
     ///   contract matches; on server 215+ that error also sends the native cancel.
     /// - [`Error::ConnectionReset`] if the connection resets before TWS's end marker.
     /// - [`Error::UnexpectedEndOfStream`] if the stream closes without TWS's end marker.
-    /// - [`Error::Timeout`] if the client's `one_shot_timeout` runs out before TWS's end marker.
-    ///   A request not yet sent is not sent; one already sent gets the native cancel on server
-    ///   215+. A frame already being written when the timeout runs out, or when the future is
-    ///   dropped, is finished in the background before the cancel.
+    /// - [`Error::Timeout`] if the client's `one_shot_timeout` runs out before TWS's end marker;
+    ///   on server 215+ that also sends the native cancel.
     ///
     /// # Examples
     ///
@@ -286,26 +276,12 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
     /// }
     /// ```
     pub async fn fetch(self) -> Result<Vec<ContractDetails>, Error> {
-        let Some(timeout) = self.client.one_shot_fixed() else {
-            return self.subscribe().await?.collect_to_end().await;
-        };
-        let deadline = tokio::time::Instant::now() + timeout;
-        let runtime = self.client.message_bus.runtime_handle().clone();
-        let (admission, cancel_write) = WriteAdmission::new(deadline);
-        // Spawned so a write in progress at the deadline still finishes its
-        // frame: cut off, it would truncate the shared socket.
-        let task = runtime.spawn(self.subscribe_before(Some(admission))?);
-        let mut subscription = tokio::select! {
-            biased;
-            () = tokio::time::sleep_until(deadline) => return Err(Error::Timeout),
-            result = task => match result {
-                Ok(subscription) => subscription?,
-                Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
-                Err(_) => return Err(Error::Shutdown),
-            },
-        };
-        drop(cancel_write);
-        subscription.collect_to_end_before(deadline).await
+        let deadline = self.client.one_shot_fixed().map(|timeout| tokio::time::Instant::now() + timeout);
+        let mut subscription = self.subscribe().await?;
+        match deadline {
+            Some(deadline) => subscription.collect_to_end_before(deadline).await,
+            None => subscription.collect_to_end().await,
+        }
     }
 
     /// Send the request once, returning a subscription that yields one
@@ -352,15 +328,7 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
     /// }
     /// ```
     pub async fn subscribe(self) -> Result<crate::subscriptions::r#async::Subscription<ContractDetails>, Error> {
-        self.subscribe_before(None)?.await
-    }
-
-    fn subscribe_before(
-        self,
-        admission: Option<WriteAdmission>,
-    ) -> Result<impl std::future::Future<Output = Result<crate::subscriptions::r#async::Subscription<ContractDetails>, Error>> + Send + 'static, Error>
-    {
         self.check_request()?;
-        crate::contracts::r#async::contract_details(self.client, self.contract, self.request_id, self.buffer_limit, admission)
+        crate::contracts::r#async::contract_details(self.client, self.contract, self.request_id, self.buffer_limit).await
     }
 }
