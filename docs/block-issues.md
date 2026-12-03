@@ -191,16 +191,16 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
 
 ### Start a client with connect_retry_for while TWS restarts, and record each attempt's error
 
-- **Rows:** connect retry: a refused port and a reset handshake are retried, any failure after a
-  10141 is retried, and how other failures of a restarting TWS present.
+- **Rows:** connect retry: a reset handshake is retried, and how other failures of a restarting
+  TWS present.
 - **Run on paper TWS:** on macOS a first connect met the refusals and the reset after 10141, and
   ended on notice 10141 when the budget ran out at a disclaimer that waited
   ([A paper TWS waiting at its disclaimer after a restart](wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart)),
   and at a restart without 10141 it retried two refusals and connected after 5.8 s
   ([A paper TWS restart that refuses the port, then connects](wire-facts/protocol.md#a-paper-tws-restart-that-refuses-the-port-then-connects)).
   Repeat on Linux or Windows: restart TWS, start a client with `connect_retry_for(60 s)` during
-  it, log each attempt's error and notice, and record whether the close after 10141 surfaces as a
-  reset or as end of file, and whether a startup reply can time out.
+  it, log each attempt's error, and record how the reset surfaces (a reset, a broken pipe or end
+  of file) and whether a startup reply can time out.
 - **Run, live account:** connect to a live TWS while it restarts, and record that no 10141
   arrives, so only the refused port and the reset are retried there.
 - **When:** a weekend is fine.
@@ -222,7 +222,8 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
 
 ### Connect to TWS with its API disabled, and from a host it does not trust, and record each error
 
-- **Rows:** connect retry: a refused port is retried, a closed handshake is not.
+- **Rows:** connect retry: a closed handshake is not retried. Also record whether a disabled API
+  refuses the port as a stopped TWS does, which the retry would retry for its whole budget.
 - **Run on paper TWS:** disable "Enable ActiveX and Socket Clients" and connect; then connect from
   a host missing from "Trusted IPs" (TWS asks, or refuses); record the error each gives.
 - **When:** a weekend is fine.

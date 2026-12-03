@@ -14,7 +14,7 @@ use crate::common::timezone::{find_timezone, resolve_local};
 use crate::errors::Error;
 use crate::messages::{
     encode_length, encode_protobuf_message, split_message_id, IncomingMessages, Notice, OutgoingMessages, ResponseMessage, CLIENT_ID_IN_USE_CODE,
-    PROTOBUF_MSG_ID,
+    PAPER_DISCLAIMER_CODE, PROTOBUF_MSG_ID,
 };
 use crate::notices::DroppedFrame;
 use crate::orders::{CommissionAndFeesReport, CompletedOrder, ExecutionData, OrderData, OrderStatus};
@@ -145,28 +145,13 @@ pub(crate) enum Endpoint {
     BlockingStream(crate::transport::sync::Connector),
 }
 
-/// Notice 10141, "Paper trading disclaimer must first be accepted for API
-/// connection.". A restarting paper TWS sent it during the handshake, with no
-/// disclaimer dialog shown, reset the connection, and accepted the next attempt
-/// (`docs/wire-facts/protocol.md#tws-restart-and-reconnect`). After a weekend
-/// restart it waited at its disclaimer dialog and sent it on every attempt for
-/// at least 19 minutes
-/// (`docs/wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart`).
-/// A live account has no paper disclaimer and never sends it.
-pub(crate) const PAPER_DISCLAIMER_CODE: i32 = 10141;
-
 /// The first connect's retry while TWS restarts, for
-/// `ClientBuilder::connect_retry_for`. Live, a restarting TWS refused the port
-/// for 11 to 19 s, then accepted one connection, sent notice 10141 during the
-/// handshake and reset it, then accepted the next attempt
-/// (`docs/wire-facts/protocol.md#tws-restart-and-reconnect`). Paced like the
-/// reconnect, within a budget. The table in `common_tests.rs`, mirrored in
+/// `ClientBuilder::connect_retry_for`: paced like the reconnect, with attempts
+/// starting within a budget. The table in `common_tests.rs`, mirrored in
 /// `docs/state-machines.md`, gives each rule its evidence.
 pub(crate) struct ConnectRetry {
     budget: Duration,
     backoff: FibonacciBackoff,
-    /// The last [`PAPER_DISCLAIMER_CODE`] notice an attempt delivered.
-    disclaimer: Option<Notice>,
 }
 
 impl ConnectRetry {
@@ -174,41 +159,35 @@ impl ConnectRetry {
         Self {
             budget,
             backoff: FibonacciBackoff::new(RECONNECT_BACKOFF_MAX_SECS),
-            disclaimer: None,
         }
     }
 
     /// After an attempt failed with `error`, `elapsed` after the first attempt
-    /// began, having delivered `disclaimer` (a [`PAPER_DISCLAIMER_CODE`]
-    /// notice, if any): `Ok` with the wait before the next attempt, the
-    /// reconnect's next delay cut to what is left of the budget, so the last
-    /// attempt starts as the budget ends; `Err` with the error to fail with.
-    /// That is `error` when a restarting TWS was not seen to fail that way,
-    /// and also when the budget is spent, unless an attempt delivered a 10141:
-    /// then it is the notice, which says more than the reset or end of file
-    /// after it.
-    pub(crate) fn delay(&mut self, error: Error, disclaimer: Option<Notice>, elapsed: Duration) -> Result<Duration, Error> {
-        let retried = disclaimer.is_some() || is_startup_refusal(&error);
-        if disclaimer.is_some() {
-            self.disclaimer = disclaimer;
-        }
-        if !retried {
+    /// began: `Ok` with the wait before the next attempt, the reconnect's next
+    /// delay cut to what is left of the budget, so the last attempt starts as
+    /// the budget ends; `Err(error)` when the error is not one a restarting
+    /// TWS gave, or the budget is spent.
+    pub(crate) fn delay(&mut self, error: Error, elapsed: Duration) -> Result<Duration, Error> {
+        if !is_startup_refusal(&error) {
             return Err(error);
         }
         let left = self.budget.saturating_sub(elapsed);
         if left.is_zero() {
-            return Err(self.disclaimer.take().map_or(error, Error::Notice));
+            return Err(error);
         }
         Ok(self.backoff.next_delay().min(left))
     }
 }
 
-/// Whether the connect failed the way it did against a restarting TWS: the port
-/// refused, or the connection reset (seen on the read on macOS; a broken pipe
-/// or a broken socket is the same reset met on a write). A refused port looks
-/// the same when TWS is not running or its API is disabled. A handshake TWS
-/// closes (`ConnectionRejected`, as for a host it does not trust) and a client
-/// id in use (326) are not retried, unless the attempt saw a 10141.
+/// Whether the connect failed the way it did against a restarting TWS: the
+/// port refused, the connection reset (seen on the read on macOS; a broken
+/// pipe or a broken socket is the same reset met on a write), or notice 10141
+/// from a paper TWS. A refused port looks the same when TWS is not running.
+///
+/// Narrower than [`Error::is_connection_error`] on purpose: an end of file and
+/// an aborted connection were not seen from a restarting TWS, and a handshake
+/// TWS closes ([`Error::ConnectionRejected`]) or a client id in use (326) does
+/// not clear by waiting.
 fn is_startup_refusal(error: &Error) -> bool {
     use std::io::ErrorKind;
     match error {
@@ -217,6 +196,7 @@ fn is_startup_refusal(error: &Error) -> bool {
             ErrorKind::ConnectionRefused | ErrorKind::ConnectionReset | ErrorKind::BrokenPipe
         ),
         Error::ConnectionReset => true,
+        Error::Notice(notice) => notice.code == PAPER_DISCLAIMER_CODE,
         _ => false,
     }
 }
@@ -371,6 +351,12 @@ impl ConnectionProtocol for ConnectionHandler {
             IncomingMessages::Error if Notice::from(message).code == CLIENT_ID_IN_USE_CODE => {
                 dispatch_unsolicited_message(message, ctx);
                 return Err(Error::ClientIdInUse { client_id: ctx.client_id });
+            }
+            // A paper TWS that will not take the session yet sends this, then
+            // resets the socket; the reset says less than the notice.
+            IncomingMessages::Error if Notice::from(message).code == PAPER_DISCLAIMER_CODE => {
+                dispatch_unsolicited_message(message, ctx);
+                return Err(Error::Notice(Notice::from(message)));
             }
             _ => dispatch_unsolicited_message(message, ctx),
         }

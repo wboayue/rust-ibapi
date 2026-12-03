@@ -9,7 +9,7 @@ use tokio::sync::{broadcast, Mutex};
 
 use super::common::{
     parse_handshake_ack, parse_raw_message, require_protobuf_support, startup_stall_error, AccountInfo, ConnectRetry, ConnectionConfig,
-    ConnectionHandler, ConnectionProtocol, StartupCallback, StartupHandshakeContext, MAX_ACCOUNT_INFO_ATTEMPTS, PAPER_DISCLAIMER_CODE, STARTUP_STALL,
+    ConnectionHandler, ConnectionProtocol, StartupCallback, StartupHandshakeContext, MAX_ACCOUNT_INFO_ATTEMPTS, STARTUP_STALL,
 };
 use super::ConnectionMetadata;
 use crate::errors::Error;
@@ -89,7 +89,6 @@ impl AsyncConnection<AsyncSocket> {
         let Some(budget) = retry_for else {
             return Self::connect(config, notice_sender).await;
         };
-        let mut notices = notice_sender.subscribe();
         let started = tokio::time::Instant::now();
         let mut retry = ConnectRetry::new(budget);
         loop {
@@ -97,16 +96,8 @@ impl AsyncConnection<AsyncSocket> {
                 Ok(connection) => return Ok(connection),
                 Err(e) => e,
             };
-            let disclaimer = std::iter::from_fn(|| match notices.try_recv() {
-                Ok(NoticeEvent::Notice(notice)) => Some(Some(notice)),
-                Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => Some(None),
-                Err(_) => None,
-            })
-            .flatten()
-            .filter(|notice| notice.code == PAPER_DISCLAIMER_CODE)
-            .last();
             let message = error.to_string();
-            let delay = retry.delay(error, disclaimer, started.elapsed())?;
+            let delay = retry.delay(error, started.elapsed())?;
             info!("connect failed: {message}; retrying in {delay:?}");
             tokio::time::sleep(delay).await;
         }

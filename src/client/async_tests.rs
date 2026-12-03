@@ -423,14 +423,14 @@ enum Answer {
     Handshake,
 }
 
-/// Connect `budget`-retrying over a connector that answers attempt `n` with
-/// `answers[n]`; the result and the attempts made.
-async fn connect_scripted(answers: &'static [Answer], budget: std::time::Duration) -> (Result<Client, Error>, usize) {
+/// Connect over a connector that answers attempt `n` with `answers[n]`,
+/// retrying for `budget` if set; the result and the attempts made.
+async fn connect_scripted(answers: &'static [Answer], budget: Option<std::time::Duration>) -> (Result<Client, Error>, usize) {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let attempts = Arc::new(AtomicUsize::new(0));
     let counted = attempts.clone();
-    let result = Client::builder()
+    let mut builder = Client::builder()
         .connector(move || {
             let answer = answers[counted.fetch_add(1, Ordering::SeqCst)];
             async move {
@@ -462,93 +462,109 @@ async fn connect_scripted(answers: &'static [Answer], budget: std::time::Duratio
                 Ok(Scripted::Duplex(client))
             }
         })
-        .client_id(100)
-        .connect_retry_for(budget)
-        .connect()
-        .await;
+        .client_id(100);
+    if let Some(budget) = budget {
+        builder = builder.connect_retry_for(budget);
+    }
+    let result = builder.connect().await;
     (result, attempts.load(Ordering::SeqCst))
 }
 
-/// A restarting TWS refuses the port, then resets a handshake: both retried on
-/// the reconnect's pacing (paused clock).
-#[tokio::test(start_paused = true)]
-async fn connect_retry_for_retries_a_refusal_and_a_reset() {
-    let (result, attempts) = connect_scripted(&[Answer::Refuse, Answer::Reset, Answer::Handshake], std::time::Duration::from_secs(60)).await;
-
-    assert_eq!(result.map(|client| client.next_order_id()).ok(), Some(TEST_ORDER_ID_SEED));
-    assert_eq!(attempts, 3);
+/// How a scripted connect ends.
+#[derive(Debug, PartialEq)]
+enum Ended {
+    Connected,
+    Rejected,
+    Refused,
+    Stalled,
+    Disclaimer,
 }
 
-/// A handshake TWS closes, as for a host it does not trust, fails at once.
-#[tokio::test(start_paused = true)]
-async fn connect_retry_for_leaves_a_closed_handshake() {
-    let (result, attempts) = connect_scripted(&[Answer::Close, Answer::Handshake], std::time::Duration::from_secs(60)).await;
-
-    assert!(matches!(result, Err(Error::ConnectionRejected(_))), "{:?}", result.err());
-    assert_eq!(attempts, 1);
+fn ended(result: &Result<Client, Error>) -> Ended {
+    match result {
+        Ok(client) => {
+            assert_eq!(client.next_order_id(), TEST_ORDER_ID_SEED);
+            Ended::Connected
+        }
+        Err(Error::ConnectionRejected(_)) => Ended::Rejected,
+        Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => Ended::Refused,
+        Err(Error::Notice(notice))
+            if notice.code == 10141 && notice.message == "Paper trading disclaimer must first be accepted for API connection." =>
+        {
+            Ended::Disclaimer
+        }
+        Err(e) => {
+            assert_startup_stall(e);
+            Ended::Stalled
+        }
+    }
 }
 
-/// A port refused to the budget's end: the last wait is cut so the last
-/// attempt starts as the budget ends, and its error comes back, as on the
-/// blocking client.
+/// The first connect against a scripted TWS, with and without
+/// `connect_retry_for`, on a paused clock: what it ends with and the attempts
+/// made. The waits are the reconnect's (1 s, 2 s, ...), the last cut so the
+/// last attempt starts as the budget ends.
 #[tokio::test(start_paused = true)]
-async fn connect_retry_for_refuses_to_the_budget_end() {
-    let (result, attempts) = connect_scripted(&[Answer::Refuse; 4], std::time::Duration::from_millis(2500)).await;
+async fn connect_retry_for_against_a_scripted_tws() {
+    use std::time::Duration;
+    use Answer::*;
 
-    assert!(
-        matches!(&result, Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused),
-        "{:?}",
-        result.err()
-    );
-    assert_eq!(attempts, 3, "at 0 s, 1 s and 2.5 s");
-}
-
-/// An attempt runs to its own limits: a TWS that accepts the socket and
-/// answers nothing fails it after the startup stall, past the budget.
-#[tokio::test(start_paused = true)]
-async fn connect_retry_for_lets_an_attempt_run_to_its_own_limit() {
-    let (result, attempts) = connect_scripted(&[Answer::Silent], std::time::Duration::from_secs(5)).await;
-
-    assert_startup_stall(&result.expect_err("the stall fails the connect"));
-    assert_eq!(attempts, 1);
-}
-
-/// After notice 10141 the close is retried, though a closed handshake alone
-/// is not.
-#[tokio::test(start_paused = true)]
-async fn connect_retry_for_retries_a_close_after_notice_10141() {
-    let (result, attempts) = connect_scripted(&[Answer::Disclaimer, Answer::Handshake], std::time::Duration::from_secs(60)).await;
-
-    assert_eq!(result.map(|client| client.next_order_id()).ok(), Some(TEST_ORDER_ID_SEED));
-    assert_eq!(attempts, 2);
-}
-
-/// A paper TWS waiting at its disclaimer sends 10141 on every attempt: the
-/// budget ends, and the error is the notice, not the close after it.
-#[tokio::test(start_paused = true)]
-async fn connect_retry_for_returns_notice_10141_at_the_budget_end() {
-    let (result, attempts) = connect_scripted(&[Answer::Disclaimer; 4], std::time::Duration::from_millis(2500)).await;
-
-    assert!(
-        matches!(&result, Err(Error::Notice(notice)) if notice.code == 10141
-            && notice.message == "Paper trading disclaimer must first be accepted for API connection."),
-        "{:?}",
-        result.err()
-    );
-    assert_eq!(attempts, 3, "at 0 s, 1 s and 2.5 s");
-}
-
-#[tokio::test]
-async fn connect_without_retry_fails_on_a_refusal() {
-    let result = Client::builder()
-        .connector(|| async { Err::<tokio::net::TcpStream, _>(std::io::Error::from(std::io::ErrorKind::ConnectionRefused)) })
-        .client_id(100)
-        .connect()
-        .await;
-
-    assert!(
-        matches!(&result, Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused),
-        "{:?}",
-        result.err()
-    );
+    type Case = (&'static str, &'static [Answer], Option<Duration>, Ended, usize);
+    let cases: [Case; 8] = [
+        (
+            "a refusal and a reset are retried",
+            &[Refuse, Reset, Handshake],
+            Some(Duration::from_secs(60)),
+            Ended::Connected,
+            3,
+        ),
+        (
+            "notice 10141 is retried",
+            &[Disclaimer, Handshake],
+            Some(Duration::from_secs(60)),
+            Ended::Connected,
+            2,
+        ),
+        (
+            "a handshake TWS closes fails at once",
+            &[Close, Handshake],
+            Some(Duration::from_secs(60)),
+            Ended::Rejected,
+            1,
+        ),
+        (
+            "refused to the budget's end: attempts at 0 s, 1 s and 2.5 s, the last error",
+            &[Refuse; 4],
+            Some(Duration::from_millis(2500)),
+            Ended::Refused,
+            3,
+        ),
+        (
+            "notice 10141 to the budget's end: the error is the notice",
+            &[Disclaimer; 4],
+            Some(Duration::from_millis(2500)),
+            Ended::Disclaimer,
+            3,
+        ),
+        (
+            "an attempt runs to its own limit, past the budget",
+            &[Silent],
+            Some(Duration::from_secs(5)),
+            Ended::Stalled,
+            1,
+        ),
+        ("without retry, a refusal fails", &[Refuse, Handshake], None, Ended::Refused, 1),
+        (
+            "without retry, notice 10141 fails with the notice",
+            &[Disclaimer, Handshake],
+            None,
+            Ended::Disclaimer,
+            1,
+        ),
+    ];
+    for (name, answers, budget, expected, expected_attempts) in cases {
+        let (result, attempts) = connect_scripted(answers, budget).await;
+        assert_eq!(ended(&result), expected, "{name}");
+        assert_eq!(attempts, expected_attempts, "{name}: attempts");
+    }
 }

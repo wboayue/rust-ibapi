@@ -21,7 +21,7 @@ pub(crate) enum TurnAway {
     /// Read the handshake request, then close it, so the client meets end of file.
     Close,
     /// Answer the handshake, send notice 10141 as a restarting paper TWS does,
-    /// then close.
+    /// then wait for the client to close.
     Disclaimer,
 }
 
@@ -49,6 +49,9 @@ pub(crate) fn spawn_handshake_listener_after(turned_away: &[TurnAway], frames: V
                         for frame in [&frames[0], &disclaimer_frame()] {
                             let _ = stream.write_all(&encode_raw_length(frame));
                         }
+                        // Closing now could reset the socket before the client
+                        // reads the notice.
+                        let _ = std::io::copy(&mut stream, &mut std::io::sink());
                     }
                 }
             }

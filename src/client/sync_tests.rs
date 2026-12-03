@@ -336,8 +336,8 @@ fn link_state_reads_2110_as_link_lost() {
     assert_eq!((on_notice[1].1.epoch, on_notice[1].1.data_losses, on_notice[1].1.session), (1, 0, 0));
 }
 
-/// The reset a restarting TWS gives after notice 10141 reaches the retry policy
-/// as an error it retries; the retry loop itself is tested in `connection`.
+/// The reset a restarting TWS gives reaches the retry policy as an error it
+/// retries; the retry loop itself is tested in `connection`.
 #[test]
 fn connect_meets_a_reset_handshake_as_a_startup_refusal() {
     use crate::connection::common::ConnectRetry;
@@ -346,45 +346,37 @@ fn connect_meets_a_reset_handshake_as_a_startup_refusal() {
     let error = Client::connect(&addr.to_string(), 100).expect_err("the reset fails the connect");
 
     let shown = format!("{error:?}");
-    let delay = ConnectRetry::new(std::time::Duration::from_secs(10)).delay(error, None, std::time::Duration::ZERO);
+    let delay = ConnectRetry::new(std::time::Duration::from_secs(10)).delay(error, std::time::Duration::ZERO);
     assert_eq!(delay.ok(), Some(std::time::Duration::from_secs(1)), "{shown}");
 }
 
-/// A restarting paper TWS answers the handshake, sends notice 10141, then
-/// closes: the attempt delivers the 10141, which makes its failure one the
-/// retry policy retries, whatever the close looks like.
+/// A paper TWS that will not take the session yet sends notice 10141 in the
+/// handshake: the connect fails with that notice, not the reset after it.
 #[test]
-fn connect_meets_notice_10141_as_a_paper_disclaimer() {
-    use crate::connection::common::{ConnectRetry, ConnectionConfig, Endpoint, PAPER_DISCLAIMER_CODE};
-    use crate::connection::sync::Connection;
-    use crate::transport::sync::NoticeBroadcaster;
-
+fn connect_fails_with_notice_10141() {
     let (addr, _h) = spawn_handshake_listener_after(&[TurnAway::Disclaimer], default_handshake_frames());
-    let broadcaster = Arc::new(NoticeBroadcaster::new());
-    let notices = broadcaster.subscribe();
-    let config = ConnectionConfig {
-        endpoint: Endpoint::Tcp {
-            address: addr.to_string(),
-            tcp_no_delay: true,
-        },
-        client_id: 100,
-        startup_callback: None,
-        max_reconnect_attempts: Some(0),
-    };
-    let error = Connection::connect(config, broadcaster).err().map(|e| e.to_string());
-    let disclaimer = notices
-        .try_iter()
-        .filter_map(|event| match event {
-            crate::notices::NoticeEvent::Notice(notice) => Some(notice),
-            _ => None,
-        })
-        .find(|notice| notice.code == PAPER_DISCLAIMER_CODE);
+    let result = Client::connect(&addr.to_string(), 100);
 
-    assert!(error.is_some(), "the close fails the connect");
-    assert!(disclaimer.is_some(), "the attempt delivered the 10141");
-    let failure = Error::Io(std::io::Error::from(std::io::ErrorKind::UnexpectedEof));
-    let delay = ConnectRetry::new(std::time::Duration::from_secs(10)).delay(failure, disclaimer, std::time::Duration::ZERO);
-    assert_eq!(delay.ok(), Some(std::time::Duration::from_secs(1)));
+    assert!(
+        matches!(&result, Err(Error::Notice(notice)) if notice.code == 10141),
+        "{:?}",
+        result.err()
+    );
+}
+
+/// A reset, then notice 10141, then a handshake: both turn-aways are retried
+/// and the third attempt connects, after waits of 1 s and the 0.2 s left.
+#[test]
+fn connect_retry_for_retries_a_reset_and_notice_10141() {
+    let (addr, _h) = spawn_handshake_listener_after(&[TurnAway::Reset, TurnAway::Disclaimer], default_handshake_frames());
+    let client = Client::builder()
+        .address(addr.to_string())
+        .client_id(100)
+        .connect_retry_for(std::time::Duration::from_millis(1200))
+        .connect()
+        .expect("the third attempt connects");
+
+    assert_eq!(client.next_order_id(), TEST_ORDER_ID_SEED);
 }
 
 /// A handshake TWS closes, as for a host it does not trust, is not retried:

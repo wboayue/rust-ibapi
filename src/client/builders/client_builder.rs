@@ -338,49 +338,38 @@ pub mod sync_impl {
             self
         }
 
-        /// Retry the first connect while TWS turns it away as it did while
-        /// restarting, starting attempts for up to `budget`. Default: the
-        /// first error fails the connect.
+        /// Retry the first connect while TWS turns it away as a restarting
+        /// TWS does, starting attempts for up to `budget`. Default: the first
+        /// error fails the connect.
         ///
-        /// Live, a restarting paper TWS refused the port for 11 to 19 s, then
-        /// accepted one connection, sent notice 10141 ("Paper trading
-        /// disclaimer must first be accepted for API connection.") during the
-        /// handshake and reset it, then accepted the next attempt at most 15 s
-        /// later. No disclaimer dialog was shown. So these are retried:
+        /// Retried:
         ///
-        /// - a refused port. TWS that is not running, or whose API is
-        ///   disabled, refuses the port too, and the error is the same: those
-        ///   are retried for the whole budget as well;
+        /// - a refused port. TWS that is not running refuses it too, so that
+        ///   is retried for the whole budget as well;
         /// - a connection reset during the handshake;
-        /// - any failure of an attempt that delivered notice 10141, whatever
-        ///   the close looks like.
-        ///
-        /// Only a paper account sends 10141, and a client cannot tell its two
-        /// forms apart. After two weekday restarts it cleared within 15 s. After
-        /// a weekend restart, TWS showed its disclaimer dialog and answered
-        /// every connection with 10141 and a reset for at least 19 minutes, as
-        /// it does until a person accepts the disclaimer; the attempts then
-        /// spend the whole budget. When the budget ends after any attempt
-        /// delivered a 10141, the error returned is that notice
-        /// ([`Error::Notice`] with code 10141), not the reset or end of file
-        /// that followed it: accept the disclaimer in TWS. A live account never
-        /// sends 10141, so there only a refused port and a reset are retried.
+        /// - [`Error::Notice`] with code 10141, "Paper trading disclaimer must
+        ///   first be accepted for API connection.", which a paper TWS sends
+        ///   until it will take the session. A live account never sends it.
         ///
         /// Everything else fails at once: a handshake TWS closes
-        /// ([`Error::ConnectionRejected`], as for a host it does not trust), a
-        /// client id in use, a bad address. The run that showed the reset was
-        /// on macOS; on another platform the close may surface differently, and
-        /// without a 10141 such an attempt would fail at once. Attempts are
-        /// paced like the reconnect (1, 2, 3, 5 s ... up to 30 s apart); the
-        /// last wait is cut so the last attempt starts as `budget` ends. Each
-        /// attempt runs to its own limits (a startup reply waits up to 30 s), and
-        /// the last attempt's error is returned, or the 10141 as above.
-        /// `budget` must be longer than zero, or the connect fails with
-        /// [`Error::InvalidArgument`].
+        /// ([`Error::ConnectionRejected`]), a client id in use, a bad address.
+        /// Attempts are paced like the reconnect (1, 2, 3, 5 s ... up to 30 s
+        /// apart), and the last wait is cut so the last attempt starts as
+        /// `budget` ends. Each attempt runs to its own limits (a startup reply
+        /// waits up to 30 s). When the budget ends, the last attempt's error is
+        /// returned; a 10141 there means a paper TWS is waiting for a person to
+        /// accept its disclaimer. `budget` must be longer than zero, or the
+        /// connect fails with [`Error::InvalidArgument`]. A notice stream from
+        /// `connect_with_notice_stream` also receives each failed attempt's
+        /// handshake notices, such as each 10141.
         ///
-        /// How the close after a 10141 presents on Linux and Windows, how an
-        /// untrusted host and a disabled API present, and what a live account's
-        /// restart sends, are not yet probed; see `docs/block-issues.md`.
+        /// A paper TWS restart has shown three forms, live: the port refused
+        /// for 11 to 19 s, then a connect; the same, then 10141 for under 15 s;
+        /// and after a weekend restart, 10141 until a person accepted the
+        /// disclaimer (at least 19 minutes). See
+        /// `docs/wire-facts/protocol.md#tws-restart-and-reconnect`. How a
+        /// disabled API, an untrusted host, and the reset on Linux and Windows
+        /// present is not yet probed; see `docs/block-issues.md`.
         ///
         /// # Examples
         ///
@@ -763,49 +752,38 @@ pub mod async_impl {
             self
         }
 
-        /// Retry the first connect while TWS turns it away as it did while
-        /// restarting, starting attempts for up to `budget`. Default: the
-        /// first error fails the connect.
+        /// Retry the first connect while TWS turns it away as a restarting
+        /// TWS does, starting attempts for up to `budget`. Default: the first
+        /// error fails the connect.
         ///
-        /// Live, a restarting paper TWS refused the port for 11 to 19 s, then
-        /// accepted one connection, sent notice 10141 ("Paper trading
-        /// disclaimer must first be accepted for API connection.") during the
-        /// handshake and reset it, then accepted the next attempt at most 15 s
-        /// later. No disclaimer dialog was shown. So these are retried:
+        /// Retried:
         ///
-        /// - a refused port. TWS that is not running, or whose API is
-        ///   disabled, refuses the port too, and the error is the same: those
-        ///   are retried for the whole budget as well;
+        /// - a refused port. TWS that is not running refuses it too, so that
+        ///   is retried for the whole budget as well;
         /// - a connection reset during the handshake;
-        /// - any failure of an attempt that delivered notice 10141, whatever
-        ///   the close looks like.
-        ///
-        /// Only a paper account sends 10141, and a client cannot tell its two
-        /// forms apart. After two weekday restarts it cleared within 15 s. After
-        /// a weekend restart, TWS showed its disclaimer dialog and answered
-        /// every connection with 10141 and a reset for at least 19 minutes, as
-        /// it does until a person accepts the disclaimer; the attempts then
-        /// spend the whole budget. When the budget ends after any attempt
-        /// delivered a 10141, the error returned is that notice
-        /// ([`Error::Notice`] with code 10141), not the reset or end of file
-        /// that followed it: accept the disclaimer in TWS. A live account never
-        /// sends 10141, so there only a refused port and a reset are retried.
+        /// - [`Error::Notice`] with code 10141, "Paper trading disclaimer must
+        ///   first be accepted for API connection.", which a paper TWS sends
+        ///   until it will take the session. A live account never sends it.
         ///
         /// Everything else fails at once: a handshake TWS closes
-        /// ([`Error::ConnectionRejected`], as for a host it does not trust), a
-        /// client id in use, a bad address. The run that showed the reset was
-        /// on macOS; on another platform the close may surface differently, and
-        /// without a 10141 such an attempt would fail at once. Attempts are
-        /// paced like the reconnect (1, 2, 3, 5 s ... up to 30 s apart); the
-        /// last wait is cut so the last attempt starts as `budget` ends. Each
-        /// attempt runs to its own limits (a startup reply waits up to 30 s), and
-        /// the last attempt's error is returned, or the 10141 as above.
-        /// `budget` must be longer than zero, or the connect fails with
-        /// [`Error::InvalidArgument`].
+        /// ([`Error::ConnectionRejected`]), a client id in use, a bad address.
+        /// Attempts are paced like the reconnect (1, 2, 3, 5 s ... up to 30 s
+        /// apart), and the last wait is cut so the last attempt starts as
+        /// `budget` ends. Each attempt runs to its own limits (a startup reply
+        /// waits up to 30 s). When the budget ends, the last attempt's error is
+        /// returned; a 10141 there means a paper TWS is waiting for a person to
+        /// accept its disclaimer. `budget` must be longer than zero, or the
+        /// connect fails with [`Error::InvalidArgument`]. A notice stream from
+        /// `connect_with_notice_stream` also receives each failed attempt's
+        /// handshake notices, such as each 10141.
         ///
-        /// How the close after a 10141 presents on Linux and Windows, how an
-        /// untrusted host and a disabled API present, and what a live account's
-        /// restart sends, are not yet probed; see `docs/block-issues.md`.
+        /// A paper TWS restart has shown three forms, live: the port refused
+        /// for 11 to 19 s, then a connect; the same, then 10141 for under 15 s;
+        /// and after a weekend restart, 10141 until a person accepted the
+        /// disclaimer (at least 19 minutes). See
+        /// `docs/wire-facts/protocol.md#tws-restart-and-reconnect`. How a
+        /// disabled API, an untrusted host, and the reset on Linux and Windows
+        /// present is not yet probed; see `docs/block-issues.md`.
         ///
         /// # Examples
         ///

@@ -205,30 +205,43 @@ fn dispatch_unsolicited_notice_warning_invokes_notice_sink() {
     assert_eq!(got.message, "Market data farm OK");
 }
 
-/// 326 ends the handshake with `ClientIdInUse`; any other handshake error
-/// is only a notice. Both reach the notice sink.
+/// What ends the handshake: 326 as `ClientIdInUse`, 10141 as that notice.
+/// Any other handshake error is only a notice. All reach the notice sink.
 #[test]
 fn parse_account_info_error_frames() {
-    // (name, code, client id in use)
-    let cases = [("client id in use", 326, true), ("farm warning", 2104, false), ("hard error", 504, false)];
+    #[derive(Debug, PartialEq)]
+    enum Ends {
+        No,
+        ClientIdInUse,
+        Notice,
+    }
+    let cases = [
+        ("client id in use", 326, Ends::ClientIdInUse),
+        ("paper disclaimer not accepted", 10141, Ends::Notice),
+        ("farm warning", 2104, Ends::No),
+        ("hard error", 504, Ends::No),
+    ];
 
-    for (name, code, in_use) in cases {
+    for (name, code, expected) in cases {
         let message = proto_error_response(-1, code, "msg");
         let sink = CapturingSink::default();
 
-        let result = ConnectionHandler::default().parse_account_info(&message, &notice_sink_ctx(&sink));
-
-        match result {
+        let ends = match ConnectionHandler::default().parse_account_info(&message, &notice_sink_ctx(&sink)) {
             Err(Error::ClientIdInUse { client_id }) => {
-                assert!(in_use, "{name}: unexpected ClientIdInUse");
                 assert_eq!(client_id, CLIENT_ID, "{name}");
+                Ends::ClientIdInUse
+            }
+            Err(Error::Notice(notice)) => {
+                assert_eq!(notice.code, code, "{name}");
+                Ends::Notice
             }
             Ok(info) => {
-                assert!(!in_use, "{name}: expected ClientIdInUse");
                 assert_eq!(info.next_order_id, None, "{name}");
+                Ends::No
             }
             Err(e) => panic!("{name}: unexpected error {e:?}"),
-        }
+        };
+        assert_eq!(ends, expected, "{name}");
         assert_eq!(sink.last_notice().map(|n| n.code), Some(code), "{name}: notice still delivered");
     }
 }
@@ -1140,62 +1153,44 @@ const FIRST_CONNECT_DURING_STARTUP: &str = "ASSUMED: start a client with connect
 const API_DISABLED_OR_UNTRUSTED_HOST: &str =
     "ASSUMED: connect to TWS with its API disabled, and from a host it does not trust, and record each error";
 const CLIENT_ID_IN_USE: &str = "protocol.md#duplicate-client-id-326";
-const DISCLAIMER_SAYS_MORE: &str = "LIBRARY: a reset or end of file after notice 10141 says less than the notice";
 
 /// The budget the policy table runs with.
 const BUDGET_SECS: f64 = 10.0;
-
-/// Which attempt delivered notice 10141.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Seen {
-    No,
-    ThisAttempt,
-    /// An earlier attempt, failed with a reset, and not this one.
-    Earlier,
-}
 
 /// What the policy does after the failed attempt.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Then {
     /// Wait this many seconds, then try again.
     Wait(f64),
+    /// Fail with the attempt's error.
     Fail,
-    /// Fail with the 10141 an attempt delivered.
-    FailWithDisclaimer,
 }
 
 /// One row of [`connect_retry_rows`].
-type RetryRow = (&'static str, Error, Seen, f64, Then, &'static [&'static str]);
+type RetryRow = (&'static str, Error, f64, Then, &'static [&'static str]);
 
-fn disclaimer() -> crate::messages::Notice {
-    crate::common::test_utils::helpers::test_notice(10141, "Paper trading disclaimer must first be accepted for API connection.")
+fn notice(code: i32) -> Error {
+    Error::Notice(crate::common::test_utils::helpers::test_notice(code, "msg"))
 }
 
 /// The first connect's retry policy, `ConnectRetry::delay` with a
-/// [`BUDGET_SECS`] budget: the error, which attempt delivered notice 10141,
-/// the time since the first attempt began, what follows, and the evidence.
+/// [`BUDGET_SECS`] budget: the error, the time since the first attempt began,
+/// what follows, and the evidence.
 fn connect_retry_rows() -> Vec<RetryRow> {
     use std::io::{Error as IoError, ErrorKind};
 
     let io = |kind: ErrorKind| Error::Io(IoError::from(kind));
     vec![
         (
-            "port refused (also TWS not running, or its API disabled)",
+            "port refused (also TWS not running)",
             io(ErrorKind::ConnectionRefused),
-            Seen::No,
             0.0,
             Then::Wait(1.0),
-            &[
-                RESTART,
-                DISCLAIMER_WAITING,
-                RESTART_REFUSED_THEN_CONNECTED,
-                API_DISABLED_OR_UNTRUSTED_HOST,
-            ],
+            &[RESTART, DISCLAIMER_WAITING, RESTART_REFUSED_THEN_CONNECTED],
         ),
         (
             "reset in the handshake",
             io(ErrorKind::ConnectionReset),
-            Seen::No,
             0.0,
             Then::Wait(1.0),
             &[RESTART, FIRST_CONNECT_DURING_STARTUP],
@@ -1203,7 +1198,6 @@ fn connect_retry_rows() -> Vec<RetryRow> {
         (
             "the reset met on a write",
             io(ErrorKind::BrokenPipe),
-            Seen::No,
             0.0,
             Then::Wait(1.0),
             &[FIRST_CONNECT_DURING_STARTUP],
@@ -1211,39 +1205,27 @@ fn connect_retry_rows() -> Vec<RetryRow> {
         (
             "a broken socket (the async socket after a write the reset cut off)",
             Error::ConnectionReset,
-            Seen::No,
             0.0,
             Then::Wait(1.0),
             &[FIRST_CONNECT_DURING_STARTUP],
         ),
         (
-            "reset in the handshake",
-            io(ErrorKind::ConnectionReset),
-            Seen::ThisAttempt,
+            "notice 10141 (paper disclaimer not accepted)",
+            notice(10141),
             0.0,
             Then::Wait(1.0),
-            &[DISCLAIMER_WAITING],
+            &[RESTART, DISCLAIMER_WAITING],
         ),
         (
-            "end of file",
-            io(ErrorKind::UnexpectedEof),
-            Seen::ThisAttempt,
+            "another notice",
+            notice(504),
             0.0,
-            Then::Wait(1.0),
-            &[RESTART, FIRST_CONNECT_DURING_STARTUP],
-        ),
-        (
-            "handshake closed",
-            Error::ConnectionRejected("eof".into()),
-            Seen::ThisAttempt,
-            0.0,
-            Then::Wait(1.0),
-            &[RESTART, FIRST_CONNECT_DURING_STARTUP],
+            Then::Fail,
+            &["LIBRARY: only 10141 was seen from a restarting TWS"],
         ),
         (
             "handshake closed",
             Error::ConnectionRejected("eof".into()),
-            Seen::No,
             0.0,
             Then::Fail,
             &[API_DISABLED_OR_UNTRUSTED_HOST],
@@ -1251,7 +1233,6 @@ fn connect_retry_rows() -> Vec<RetryRow> {
         (
             "end of file after the handshake ack",
             io(ErrorKind::UnexpectedEof),
-            Seen::No,
             0.0,
             Then::Fail,
             &[FIRST_CONNECT_DURING_STARTUP],
@@ -1259,7 +1240,6 @@ fn connect_retry_rows() -> Vec<RetryRow> {
         (
             "connection aborted",
             io(ErrorKind::ConnectionAborted),
-            Seen::No,
             0.0,
             Then::Fail,
             &[FIRST_CONNECT_DURING_STARTUP],
@@ -1267,23 +1247,13 @@ fn connect_retry_rows() -> Vec<RetryRow> {
         (
             "client id in use (326)",
             Error::ClientIdInUse { client_id: 100 },
-            Seen::No,
             0.0,
             Then::Fail,
             &[CLIENT_ID_IN_USE],
         ),
         (
-            "client id in use (326)",
-            Error::ClientIdInUse { client_id: 100 },
-            Seen::Earlier,
-            0.0,
-            Then::Fail,
-            &[CLIENT_ID_IN_USE, "LIBRARY: an error not retried is this attempt's, whatever came before"],
-        ),
-        (
             "bad address",
             io(ErrorKind::InvalidInput),
-            Seen::No,
             0.0,
             Then::Fail,
             &["LIBRARY: waiting does not fix it"],
@@ -1291,7 +1261,6 @@ fn connect_retry_rows() -> Vec<RetryRow> {
         (
             "no startup reply in time",
             io(ErrorKind::TimedOut),
-            Seen::No,
             0.0,
             Then::Fail,
             &[FIRST_CONNECT_DURING_STARTUP],
@@ -1299,7 +1268,6 @@ fn connect_retry_rows() -> Vec<RetryRow> {
         (
             "port refused, wait ends at the budget",
             io(ErrorKind::ConnectionRefused),
-            Seen::No,
             9.0,
             Then::Wait(1.0),
             &["LIBRARY: the budget bounds when attempts start"],
@@ -1307,7 +1275,6 @@ fn connect_retry_rows() -> Vec<RetryRow> {
         (
             "port refused, last wait cut to the budget",
             io(ErrorKind::ConnectionRefused),
-            Seen::No,
             9.5,
             Then::Wait(0.5),
             &[
@@ -1318,72 +1285,39 @@ fn connect_retry_rows() -> Vec<RetryRow> {
         (
             "port refused, no budget left",
             io(ErrorKind::ConnectionRefused),
-            Seen::No,
             10.0,
             Then::Fail,
             &["LIBRARY: the budget is spent; the error is the last attempt's"],
         ),
         (
-            "end of file, no budget left",
-            io(ErrorKind::UnexpectedEof),
-            Seen::ThisAttempt,
+            "notice 10141, no budget left",
+            notice(10141),
             10.0,
-            Then::FailWithDisclaimer,
-            &[DISCLAIMER_SAYS_MORE, FIRST_CONNECT_DURING_STARTUP],
-        ),
-        (
-            "reset in the handshake, no budget left",
-            io(ErrorKind::ConnectionReset),
-            Seen::ThisAttempt,
-            10.0,
-            Then::FailWithDisclaimer,
-            &[DISCLAIMER_WAITING, DISCLAIMER_SAYS_MORE],
-        ),
-        (
-            "port refused, no budget left",
-            io(ErrorKind::ConnectionRefused),
-            Seen::Earlier,
-            10.0,
-            Then::FailWithDisclaimer,
-            &[DISCLAIMER_SAYS_MORE],
+            Then::Fail,
+            &[DISCLAIMER_WAITING, "LIBRARY: the budget is spent; the error is the last attempt's"],
         ),
     ]
 }
 
-/// What `ConnectRetry::delay` does for `error` after the attempts `seen` says,
-/// `elapsed` seconds after the first began, and the error it fails with.
-fn retry_then(error: Error, seen: Seen, elapsed: f64) -> (Then, Option<Error>) {
-    use std::time::Duration;
-
-    let mut retry = ConnectRetry::new(Duration::from_secs_f64(BUDGET_SECS));
-    if seen == Seen::Earlier {
-        let reset = Error::Io(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
-        retry
-            .delay(reset, Some(disclaimer()), Duration::ZERO)
-            .expect("a reset after 10141 is retried");
-    }
-    let this = (seen == Seen::ThisAttempt).then(disclaimer);
-    match retry.delay(error, this, Duration::from_secs_f64(elapsed)) {
-        Ok(wait) => (Then::Wait(wait.as_secs_f64()), None),
-        Err(Error::Notice(notice)) if notice == disclaimer() => (Then::FailWithDisclaimer, None),
-        Err(e) => (Then::Fail, Some(e)),
-    }
-}
-
 #[test]
 fn connect_retry_retries_startup_refusals_within_the_budget() {
-    for (name, error, seen, elapsed, expected, _) in connect_retry_rows() {
+    use std::time::Duration;
+
+    for (name, error, elapsed, expected, _) in connect_retry_rows() {
         let shown = format!("{error:?}");
-        let (then, failed_with) = retry_then(error, seen, elapsed);
-        assert_eq!(then, expected, "{name}, 10141 {seen:?}");
-        // A failure other than the 10141 is the attempt's own error.
-        assert_eq!(failed_with.map(|e| format!("{e:?}")), (then == Then::Fail).then_some(shown), "{name}");
+        let result = ConnectRetry::new(Duration::from_secs_f64(BUDGET_SECS)).delay(error, Duration::from_secs_f64(elapsed));
+        match (result, expected) {
+            (Ok(wait), Then::Wait(secs)) => assert_eq!(wait.as_secs_f64(), secs, "{name}"),
+            // A failure is the attempt's own error.
+            (Err(e), Then::Fail) => assert_eq!(format!("{e:?}"), shown, "{name}"),
+            (got, _) => panic!("{name}: expected {expected:?}, got {got:?}"),
+        }
     }
 }
 
 #[test]
 fn connect_retry_rows_cite_evidence() {
-    for (name, _, _, _, _, evidence) in connect_retry_rows() {
+    for (name, _, _, _, evidence) in connect_retry_rows() {
         crate::common::test_utils::spec_evidence::check(name, evidence);
     }
 }
@@ -1392,21 +1326,14 @@ fn connect_retry_rows_cite_evidence() {
 fn docs_mirror_the_connect_retry_table() {
     use crate::common::test_utils::spec_evidence;
 
-    let mut table = format!(
-        "| Attempt failed with | Notice 10141 | Seconds since the first attempt (budget {BUDGET_SECS} s) | Then | Evidence |\n| --- | --- | --- | --- | --- |\n"
-    );
-    for (name, _, seen, elapsed, then, evidence) in connect_retry_rows() {
-        let seen = match seen {
-            Seen::No => "none",
-            Seen::ThisAttempt => "this attempt",
-            Seen::Earlier => "an earlier attempt",
-        };
+    let mut table =
+        format!("| Attempt failed with | Seconds since the first attempt (budget {BUDGET_SECS} s) | Then | Evidence |\n| --- | --- | --- | --- |\n");
+    for (name, _, elapsed, then, evidence) in connect_retry_rows() {
         let then = match then {
             Then::Wait(secs) => format!("wait {secs} s, try again"),
             Then::Fail => "fail with the error".to_string(),
-            Then::FailWithDisclaimer => "fail with notice 10141".to_string(),
         };
-        table += &format!("| {name} | {seen} | {elapsed} | {then} | {} |\n", spec_evidence::cell(evidence));
+        table += &format!("| {name} | {elapsed} | {then} | {} |\n", spec_evidence::cell(evidence));
     }
     spec_evidence::assert_mirrored("connect retry", &table);
 }
@@ -1417,6 +1344,6 @@ fn connect_retry_paces_like_the_reconnect() {
 
     let mut retry = ConnectRetry::new(Duration::from_secs(600));
     let refused = || Error::Io(std::io::Error::from(std::io::ErrorKind::ConnectionRefused));
-    let delays: Vec<u64> = (0..9).map(|_| retry.delay(refused(), None, Duration::ZERO).unwrap().as_secs()).collect();
+    let delays: Vec<u64> = (0..9).map(|_| retry.delay(refused(), Duration::ZERO).unwrap().as_secs()).collect();
     assert_eq!(delays, [1, 2, 3, 5, 8, 13, 21, 30, 30]);
 }

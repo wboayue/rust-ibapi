@@ -519,11 +519,9 @@ restarting (a scheduled restart, a supervisor bringing both up) can let the buil
 let client = Client::builder()
     .address("127.0.0.1:7497")
     .client_id(100)
-    // Retries a refused port, a handshake TWS resets, and any failure after notice 10141 (the
-    // paper disclaimer, sent while a paper TWS restarts), paced like the reconnect, starting
-    // attempts for up to 60 s. A refused port looks the same when TWS is not running or its API
-    // is disabled. A handshake TWS closes without a 10141, and a client id in use, fail at once.
-    // If the budget ends after a 10141, the error is that notice: accept the disclaimer in TWS.
+    // Retries a refused port, a reset handshake and notice 10141 (a paper TWS not yet taking
+    // sessions), paced like the reconnect, starting attempts for up to 60 s. Anything else fails
+    // at once. If the budget ends on a 10141, accept the paper disclaimer in TWS.
     .connect_retry_for(Duration::from_secs(60))
     .connect()?;
 ```

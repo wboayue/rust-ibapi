@@ -7,12 +7,11 @@ use log::{debug, info};
 
 use super::common::{
     parse_handshake_ack, parse_raw_message, require_protobuf_support, startup_stall_error, AccountInfo, ConnectRetry, ConnectionConfig,
-    ConnectionHandler, ConnectionProtocol, Endpoint, StartupCallback, StartupHandshakeContext, MAX_ACCOUNT_INFO_ATTEMPTS, PAPER_DISCLAIMER_CODE,
+    ConnectionHandler, ConnectionProtocol, Endpoint, StartupCallback, StartupHandshakeContext, MAX_ACCOUNT_INFO_ATTEMPTS,
 };
 use super::ConnectionMetadata;
 use crate::errors::Error;
-use crate::messages::{encode_raw_length, Notice, ResponseMessage};
-use crate::notices::NoticeEvent;
+use crate::messages::{encode_raw_length, ResponseMessage};
 use crate::transport::common::{lock, FibonacciBackoff, MAX_RECONNECT_ATTEMPTS, RECONNECT_BACKOFF_MAX_SECS};
 use crate::transport::recorder::MessageRecorder;
 use crate::transport::sync::{Connector, NoticeBroadcaster, ShutdownSignal, Socket, Stream, STARTUP_TIMEOUT_LIMIT};
@@ -89,20 +88,10 @@ impl Connection<Socket> {
         let Some(budget) = retry_for else {
             return Self::connect(config, notice_broadcaster);
         };
-        let notices = notice_broadcaster.subscribe();
         let started = Instant::now();
         retry_connect(
             budget,
             || Self::connect(config.clone(), notice_broadcaster.clone()),
-            || {
-                notices
-                    .try_iter()
-                    .filter_map(|event| match event {
-                        NoticeEvent::Notice(notice) if notice.code == PAPER_DISCLAIMER_CODE => Some(notice),
-                        _ => None,
-                    })
-                    .last()
-            },
             std::thread::sleep,
             || started.elapsed(),
         )
@@ -111,11 +100,10 @@ impl Connection<Socket> {
 
 /// The first connect's retry loop, with the sleep and the clock passed in:
 /// connect, and after an error [`ConnectRetry`] allows, sleep and connect
-/// again. `disclaimer` returns the 10141 the last attempt delivered, if any.
+/// again.
 fn retry_connect<C>(
     budget: Duration,
     mut connect: impl FnMut() -> Result<C, Error>,
-    mut disclaimer: impl FnMut() -> Option<Notice>,
     mut sleep: impl FnMut(Duration),
     elapsed: impl Fn() -> Duration,
 ) -> Result<C, Error> {
@@ -126,7 +114,7 @@ fn retry_connect<C>(
             Err(e) => e,
         };
         let message = error.to_string();
-        let delay = retry.delay(error, disclaimer(), elapsed())?;
+        let delay = retry.delay(error, elapsed())?;
         info!("connect failed: {message}; retrying in {delay:?}");
         sleep(delay);
     }
