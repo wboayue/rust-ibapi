@@ -2,6 +2,24 @@
 
 Thank you for your interest in contributing! This guide will help you get started.
 
+## Table of Contents
+
+- [Important: Feature Flags](#important-feature-flags)
+- [Quick Start](#quick-start)
+- [Contribution Flow](#contribution-flow)
+- [Branches](#branches)
+- [Development Setup](#development-setup)
+- [Making Changes](#making-changes)
+- [Testing](#testing)
+- [Code Style](#code-style)
+- [Submitting Pull Requests](#submitting-pull-requests)
+- [Documentation](#documentation)
+- [Advanced Topics](#advanced-topics)
+- [Domain Type Pattern](#domain-type-pattern)
+- [Troubleshooting](#troubleshooting)
+- [Getting Help](#getting-help)
+- [Creating Releases](#creating-releases)
+
 ## Important: Feature Flags
 
 `rust-ibapi` enables the asynchronous client by default.
@@ -64,19 +82,9 @@ graph TD
 |--------|---------|
 | `main` | 6.x: minors and patches; no breaking changes |
 | `release/7.x` | Breaking changes for 7.0; target it, not `main`, for a breaking PR |
+| `release/5.x` | 5.x releases; critical fixes only |
 | `v2-stable` | Frozen; changed only to backport a specific bug fix on request |
 | `v1-stable` | Not maintained |
-
-## Table of Contents
-
-- [Branches](#branches)
-- [Development Setup](#development-setup)
-- [Making Changes](#making-changes)
-- [Testing](#testing)
-- [Code Style](#code-style)
-- [Submitting Pull Requests](#submitting-pull-requests)
-- [Documentation](#documentation)
-- [Advanced Topics](#advanced-topics)
 
 ## Development Setup
 
@@ -334,7 +342,6 @@ IBAPI_RECORDING_DIR=/tmp/tws-messages cargo run --no-default-features --features
 ### Common Issues
 
 - **"You must enable at least one of the 'sync' or 'async' features"** - `--no-default-features` drops the async client; add `--features sync` or `--features async` after it
-- **"mutually exclusive features"** - Update to the latest `main`; older commits required choosing only one feature
 - **Tests failing** - Ensure you're running the suite for every relevant feature combination
 - **Clippy warnings** - Run clippy for default, sync-only, and `--all-features`
 
