@@ -9,7 +9,7 @@ triggers:
   - about to write Error::InvalidArgument(format!(..))
 symbols: [Error::Validation, Error::InvalidArgument, ValidationError, ibapi::builder]
 related: [builder-enum-coverage, param-budget, id-partition]
-precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428", "#1444", "#1467", "#1482", "#1495"]
+precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428", "#1444", "#1467", "#1482", "#1495", "#1483"]
 ---
 
 Classify by what the check rejects, not by where the value probably came from or who is likely
@@ -40,6 +40,11 @@ error; a defaulted parameter (`= Missing`) keeps callers that don't name the typ
 `InvalidArgument` is for what the type can't track, such as a price that depends on the
 `OrderType` value passed to `OrderBuilder::order_type(..)`. `ValidationError` has no
 missing-field variant.
+
+The exception is `ClientBuilder`: a missing `address` or `client_id`, or `address` with
+`connector`, stays `InvalidArgument` from `connect()`. It fires once, at startup, before any
+request, so typestate would buy little, and it would break callers that set the builder up
+conditionally from config.
 
 `Error::Parse` is for text that came from TWS: decoders, and the `impl_wire_enum!` and
 `BarTimestamp` parsers they call. A `FromStr` whose text comes from the caller returns
@@ -144,3 +149,7 @@ fields still pays for typestate only in the setters that change the state.
 - #1495 — `market_depth` takes its row count as `u16`, and a count of 0 is
   `ValidationError::InvalidField` from `subscribe()`: a data value TWS rejects with 321, checked
   in the builder as `HistoricalTicksBuilder::count` is.
+- #1483 — counter-example to the typestate preference: `ClientBuilder` keeps `InvalidArgument`
+  from `connect()` for a missing `address` or `client_id` and for `address` with `connector`.
+  The owner declined typestate there for 6.0, because the error fires once at startup and the
+  change would break callers that set the builder up conditionally from config.

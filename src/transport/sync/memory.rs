@@ -70,7 +70,7 @@ impl MemoryStream {
     }
 
     /// Signal EOF. Subsequent `read_message` calls return `Error::Io(UnexpectedEof)`,
-    /// matching `TcpSocket::read_message`'s behavior on a closed peer.
+    /// matching `Socket::read_message`'s behavior on a closed peer.
     pub fn hang_up(&self) {
         let (mutex, cv) = &*self.inner;
         mutex.lock().unwrap().hung_up = true;

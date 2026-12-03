@@ -1,5 +1,5 @@
 use super::common::stream_decoders::{ImpliedVolatilityRequest, OptionPriceRequest};
-use super::common::{decoders, encoders};
+use super::common::{decoders, encoders, front_month};
 use super::*;
 use crate::client::blocking::{ClientRequestBuilders, Subscription};
 use crate::client::ids::RequestId;
@@ -152,6 +152,47 @@ impl Client {
         )
     }
 
+    /// The contract IB currently treats as the front month of a continuous future.
+    ///
+    /// Sends two `contract_details` requests. TWS answers the first, on `continuous_future`, with
+    /// one row: IB's front contract, by IB's own roll rule, still typed
+    /// [`ContinuousFuture`](SecurityType::ContinuousFuture). The second looks that row's
+    /// `contract_id` up and returns it as a [`Future`](SecurityType::Future), ready to trade or
+    /// request data for (live: 2026-12-02). Like
+    /// [`contract_details(..).fetch()`](ContractDetailsBuilder::fetch), neither request has a time
+    /// bound.
+    ///
+    /// IB's roll is not the earliest listing: on 2026-12-02 it returned GCG7 and ZNH7 while GCZ6
+    /// and ZNZ6 were still listed. To roll by your own rule, list every month with
+    /// [`FuturesBuilder::any_month`](crate::contracts::FuturesBuilder::any_month).
+    ///
+    /// # Errors
+    /// - [`Error::InvalidArgument`] if `continuous_future` isn't a
+    ///   [`ContinuousFuture`](SecurityType::ContinuousFuture), before anything is sent.
+    /// - [`Error::Notice`] with the error TWS sends, such as code 200 when it lists no such
+    ///   product on that exchange.
+    /// - [`Error::UnexpectedResponse`] if either answer isn't exactly one contract.
+    /// - The errors of [`contract_details(..).fetch()`](ContractDetailsBuilder::fetch).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    ///
+    /// let crude = Contract::continuous_futures("CL").on_exchange("NYMEX").build();
+    /// let front = client.front_month(&crude).expect("request failed");
+    /// println!("{} expires {:?}", front.contract.local_symbol, front.contract.last_trade_date);
+    /// ```
+    pub fn front_month(&self, continuous_future: &Contract) -> Result<ContractDetails, Error> {
+        front_month::check_continuous_future(continuous_future)?;
+        let row = front_month::single_row(self.contract_details(continuous_future).fetch()?, "continuous future")?;
+        let by_id = front_month::by_id_query(&row);
+        front_month::single_row(self.contract_details(&by_id).fetch()?, "contract id lookup")
+    }
+
     /// Requests matching stock symbols.
     ///
     /// # Arguments
@@ -249,7 +290,11 @@ impl Client {
     /// exchange the options trade on.
     ///
     /// Terminals: [`OptionChainBuilder::subscribe`] to read the chain as it arrives,
-    /// [`OptionChainBuilder::fetch`] to collect it. Optional narrowing via [`OptionChainBuilder::exchange`].
+    /// [`OptionChainBuilder::fetch`] to collect it.
+    ///
+    /// For a futures underlying use [`futures_option_chain`](Self::futures_option_chain),
+    /// which names the exchange TWS requires; here TWS answers
+    /// `SecurityType::Future` with 321 ("Missing exchange for security type FUT").
     ///
     /// # Arguments
     /// * `symbol` - Symbol of the underlying.
@@ -281,7 +326,57 @@ impl Client {
         security_type: SecurityType,
         contract_id: impl Into<ContractId>,
     ) -> OptionChainBuilder<'a, Self> {
-        OptionChainBuilder::new(self, symbol, security_type, contract_id, self.mint_request_id())
+        OptionChainBuilder::new(self, symbol, security_type, contract_id, None, self.mint_request_id())
+    }
+
+    /// Build a request for a futures underlying's option chain: one [`OptionChain`] per
+    /// trading class of the futures options listed on `exchange`.
+    ///
+    /// `exchange` is TWS's `futFopExchange`, which a futures underlying requires (321
+    /// "Missing exchange for security type FUT" without it). A stock underlying goes
+    /// through [`option_chain`](Self::option_chain), which leaves it unset: a named
+    /// exchange there returns no chain (live: 2026-11-15, paper; see
+    /// `docs/wire-facts/contracts.md#option-chain-futfopexchange-required-for-futures-empty-chain-for-stocks`).
+    ///
+    /// Terminals: [`OptionChainBuilder::subscribe`] to read the chain as it arrives,
+    /// [`OptionChainBuilder::fetch`] to collect it.
+    ///
+    /// # Arguments
+    /// * `symbol` - Symbol of the underlying future, e.g. `"ES"`.
+    /// * `contract_id` - Contract id of the underlying future.
+    /// * `exchange` - Exchange the futures options list on, e.g. `"CME"`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    ///
+    /// // The id is the underlying future's; look a current one up with `contract_details`.
+    /// let es_contract_id = 495512563;
+    /// let chains = client
+    ///     .futures_option_chain("ES", es_contract_id, "CME")
+    ///     .fetch()
+    ///     .expect("request option chain failed");
+    /// for chain in &chains {
+    ///     println!("{} {}: {} expirations", chain.exchange, chain.trading_class, chain.expirations.len());
+    /// }
+    /// ```
+    pub fn futures_option_chain<'a>(
+        &'a self,
+        symbol: impl Into<Symbol>,
+        contract_id: impl Into<ContractId>,
+        exchange: impl Into<Exchange>,
+    ) -> OptionChainBuilder<'a, Self> {
+        OptionChainBuilder::new(
+            self,
+            symbol,
+            SecurityType::Future,
+            contract_id,
+            Some(exchange.into()),
+            self.mint_request_id(),
+        )
     }
 }
 
@@ -302,13 +397,13 @@ pub(in crate::contracts) fn contract_details(
 pub(in crate::contracts) fn option_chain(
     client: &Client,
     symbol: &str,
-    exchange: Option<&str>,
+    fut_fop_exchange: Option<&str>,
     security_type: SecurityType,
     contract_id: i32,
     request_id: RequestId,
     buffer_limit: Option<usize>,
 ) -> Result<Subscription<OptionChain>, Error> {
-    let packet = encoders::encode_request_option_chain(request_id.raw(), symbol, exchange, security_type, contract_id)?;
+    let packet = encoders::encode_request_option_chain(request_id.raw(), symbol, fut_fop_exchange, security_type, contract_id)?;
     client.request_with_id(request_id).send_capped(packet, buffer_limit)
 }
 

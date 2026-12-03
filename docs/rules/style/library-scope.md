@@ -12,7 +12,7 @@ triggers:
   - triaging open PRs by where their code belongs
 symbols: [Quote, account_summary_snapshots, resubscribing, between, Notice]
 related: [review-claims, restrict-after-callers, narrow-reexports, param-budget]
-precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1272", "#1385", "#1401", "#1408"]
+precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1272", "#1385", "#1401", "#1408", "#1525"]
 ---
 
 A public item belongs in `ibapi` when at least one holds:
@@ -98,3 +98,7 @@ for the wire facts it rests on.
   since only the crate knows the connection's handshake `nextValidId`, which tells an older
   order's refused modify from a new order TWS never created. The lookup it runs is the one
   `wait_for_fill` already did.
+- #1525 — `Client::front_month`: in as a wire fact with no policy. TWS answers a continuous
+  future's `contract_details` with IB's front contract, and IB picks the roll; the method only
+  chains that answer to a lookup by id. A roll rule of the caller's own (days before expiry,
+  volume) stays out: `any_month()` lists the months for it.
