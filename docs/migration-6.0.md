@@ -107,7 +107,7 @@ rows and notes.
 | [`contract_details` returns a builder; `contract_details_stream` is removed](#contract_details-returns-a-builder-contract_details_stream-is-removed) | compile |  |
 | [Contract builders drop the symbol type parameter](#contract-builders-drop-the-symbol-type-parameter) | compile |  |
 | [`SecurityType::Other` is `SecurityType::Unknown`](#securitytypeother-is-securitytypeunknown) | compile |  |
-| [`front_month()` and `ContractMonth::front()` are removed](#front_month-and-contractmonthfront-are-removed) | compile |  |
+| [`FuturesBuilder::front_month()` and `ContractMonth::front()` are removed](#futuresbuilderfront_month-and-contractmonthfront-are-removed) | compile |  |
 
 **[Orders and executions](#orders-and-executions)**
 
@@ -1306,7 +1306,7 @@ let es = Contract::futures("ES").expires_in(ContractMonth::new(2026, 12)?).build
 compiler finds every `new` call; it does not find an `expires_on` date that used to pass and now
 fails at `build()`. `ExpirationDate::next_friday()`, `third_friday_of_month()` and
 `ContractMonth::next_quarter()` are unchanged; `ContractMonth::front()` is removed
-([`front_month()` and `ContractMonth::front()` are removed](#front_month-and-contractmonthfront-are-removed)).
+([`FuturesBuilder::front_month()` and `ContractMonth::front()` are removed](#futuresbuilderfront_month-and-contractmonthfront-are-removed)).
 
 ### `ContractDetails` gains the event-contract fields
 
@@ -1802,7 +1802,7 @@ arm compiles unchanged and behaves as before. Serialized, the rename changes not
 schema is a string. `Display` and `as_str()` are unchanged; only `Debug` output reads
 `Unknown("XYZ")` where it read `Other("XYZ")`.
 
-### `front_month()` and `ContractMonth::front()` are removed
+### `FuturesBuilder::front_month()` and `ContractMonth::front()` are removed
 
 `FuturesBuilder::front_month()` and `ContractMonth::front()` picked a month from today's date:
 the current month through the 15th, then the next. That month often has no live contract. ES

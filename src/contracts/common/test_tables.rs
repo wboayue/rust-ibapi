@@ -985,6 +985,28 @@ pub fn front_month_cases() -> Vec<FrontMonthCase> {
             expected: Err("unexpected response"),
         },
         FrontMonthCase {
+            name: "TWS rejects the contract id lookup",
+            responses: vec![
+                vec![contfut(), end(TEST_REQ_ID_FIRST)],
+                vec![proto_error_response(
+                    BY_ID_REQ,
+                    200,
+                    "No security definition has been found for the request",
+                )],
+            ],
+            requests: 2,
+            expected: Err("notice 200"),
+        },
+        FrontMonthCase {
+            name: "two rows for the contract id",
+            responses: vec![
+                vec![contfut(), end(TEST_REQ_ID_FIRST)],
+                vec![cl_row(BY_ID_REQ, "FUT"), cl_row(BY_ID_REQ, "FUT"), end(BY_ID_REQ)],
+            ],
+            requests: 2,
+            expected: Err("unexpected response"),
+        },
+        FrontMonthCase {
             name: "no row for the contract id",
             responses: vec![vec![contfut(), end(TEST_REQ_ID_FIRST)], vec![end(BY_ID_REQ)]],
             requests: 2,

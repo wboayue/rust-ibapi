@@ -798,7 +798,7 @@ fn front_month() {
 #[test]
 fn front_month_rejects_a_dated_future_before_sending() {
     let message_bus = Arc::new(MessageBusStub::with_responses_per_request(vec![]));
-    let client = Client::stubbed(message_bus.clone(), server_versions::CANCEL_CONTRACT_DATA);
+    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
 
     let err = client.front_month(&Contract::futures("CL").next_quarter().build()).unwrap_err();
 

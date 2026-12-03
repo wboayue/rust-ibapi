@@ -186,8 +186,8 @@ let front = client.front_month(&crude).await?.contract;
 
 ### Continuous Futures
 
-Continuous futures cannot be used with real time data or to place orders, only for historical data and
-`contract_details`, and for `Client::front_month` (see [The front month](#the-front-month)).
+Continuous futures cannot be used with real time data or to place orders, only for historical data,
+`contract_details` and `Client::front_month` (see [The front month](#the-front-month)).
 
 ```rust
 use ibapi::contracts::Contract;

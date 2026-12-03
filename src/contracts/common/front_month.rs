@@ -20,12 +20,9 @@ pub(in crate::contracts) fn check_continuous_future(contract: &Contract) -> Resu
 
 /// The one row TWS answers with; any other count is unexpected.
 pub(in crate::contracts) fn single_row(rows: Vec<ContractDetails>, lookup: &str) -> Result<ContractDetails, Error> {
-    let count = rows.len();
-    let mut rows = rows.into_iter();
-    match (rows.next(), count) {
-        (Some(row), 1) => Ok(row),
-        _ => Err(Error::UnexpectedResponse(format!("{lookup}: expected 1 contract, TWS sent {count}"))),
-    }
+    <[ContractDetails; 1]>::try_from(rows)
+        .map(|[row]| row)
+        .map_err(|rows| Error::UnexpectedResponse(format!("{lookup}: expected 1 contract, TWS sent {}", rows.len())))
 }
 
 /// The query that turns the continuous future's row into the `FUT`: its contract id and exchange.
