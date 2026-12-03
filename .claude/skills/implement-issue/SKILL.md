@@ -17,10 +17,11 @@ Placeholders:
 
 - `$N` is the issue number; substitute it in the templates below, including `#$N`.
 - `$S` is your scratchpad directory.
-- `$W` is the worktree, created in step 3.
-- `$P` is the main checkout's `plans/` directory: `$(git worktree list | head -1 | awk '{print $1}')/plans`.
-  `plans/` is git-ignored and `git worktree remove` deletes ignored files, so plans and live
-  checks never go in `$W/plans/`.
+- `$W` is the worktree, created in step 3 under `$WT`, your worktree root (the maintainer's
+  is `/Users/wboayue/projects/worktrees/rust-ibapi`).
+- `$P` is the main checkout's `plans/` directory: `$(git worktree list | head -1 | awk '{print $1}')/plans`;
+  `mkdir -p "$P"` once. `plans/` is git-ignored and `git worktree remove` deletes ignored
+  files, so plans and live checks never go in `$W/plans/`.
 
 ## Parallel agents
 
@@ -43,13 +44,14 @@ Fan out where the work is independent and read-only; keep writes to `$W` in this
 ## 0. Intake
 
 ```bash
-gh issue view $N --comments
-gh pr list --state all --search "$N in:body,title"
+gh issue view $N --json title,body,labels,state,comments,closedByPullRequestsReferences
+gh pr list --state open --search "\"#$N\""
 git worktree list
 ```
 
-Stop if an open PR already addresses it, or the issue is closed. Check `ListAgents` for
-another session on the same issue; message it on overlap.
+Stop if an open PR already addresses it, the issue is closed, or it is labeled `blocked`
+([blocked issues](../../../docs/block-issues.md)) or `scope:application`. Check `ListAgents`,
+if available, for another session on the same issue; message it on overlap.
 
 Steps 1–2 are read-only: read files on `origin/main` (`git show origin/main:<path>`) or the
 shared checkout's files without switching its branch. No worktree yet, so a stop leaves
@@ -66,9 +68,13 @@ fixtures reach states production can't. Fan out, each agent reporting evidence w
 - **Prior art**: related issues and PRs, `git log -S`, rule nodes in `docs/rules/` the change
   would touch, and their `precedents:`.
 
-If only the gateway can settle it, probe with [`/live-probe`](../live-probe/SKILL.md) now,
-all of §1–5: a durable finding goes to `docs/wire-facts/` in this PR (§4), and the probe's
-orders and positions are cleaned up (§5).
+If only the gateway can settle it, probe now per [`/live-probe`](../live-probe/SKILL.md)
+§1–5. A probe that needs a tree edit (a temp `#[ignore]` test) or a path dependency runs in a
+throwaway worktree, never the shared checkout:
+`git worktree add --detach $WT/probe-$N origin/main`, removed after. Record the finding in the
+plan file; it moves into `docs/wire-facts/` in step 4. If the probe needs market hours and it
+isn't, write the `- [ ]` line to `$P/live-checks.md` and stop: an unproven problem isn't
+planned.
 
 If the problem isn't real, stop: draft an issue comment with the evidence and show it to the
 owner. Don't post it.
@@ -86,7 +92,8 @@ Write `$P/issue-$N-<slug>.md` ([plans and issues](../../../docs/rules/workflow/p
   changes a default the compiler can't flag (keep that non-breaking).
   Usually one is the smallest change that fixes the issue; consider it seriously.
 - **Breaking?** for each alternative; it decides the base branch.
-- **Recommendation** and why.
+- **Recommendation** and why. If no alternative passes library scope, stop with a drafted
+  issue comment, as in step 1.
 - **Tests and smoke**: what pins the fix, and what the smoke test will show a caller.
 
 Porting a C# request or field follows [`/add-tws-feature`](../add-tws-feature/SKILL.md).
@@ -98,12 +105,11 @@ non-breaking; otherwise still stop.
 ## 3. Worktree
 
 Base: `main`, or `release/7.x` when the chosen approach is breaking (`main` is 6.x; a breaking
-change needs the owner's go-ahead, which the checkpoint gave). Worktree path is the
-maintainer's layout; adapt it to yours:
+change needs the owner's go-ahead, which the checkpoint gave):
 
 ```bash
 git fetch origin
-git worktree add /Users/wboayue/projects/worktrees/rust-ibapi/issue-$N -b issue-$N-<slug> origin/<base>
+git worktree add $WT/issue-$N -b issue-$N-<slug> origin/<base>
 ```
 
 ## 4. Implement
@@ -116,10 +122,12 @@ In `$W`, on the chosen approach:
   (`/add-tws-feature` §7).
 - A doc example per new `pub fn`; a `CHANGELOG.md` entry under `## [Unreleased]` for a change
   users would notice.
+- Wire facts from a step-1 probe, moved from the plan file into `docs/wire-facts/`.
 
-Commit before step 5 so the reviewer sees a fixed tree. Message `<area>: <change>`, no AI
-attribution; anything longer than one line goes through `git commit -F $S/msg.txt`
-(`/ship` §4).
+Then `cargo fmt`, the `/ship` §3 self-review checklist (leftovers: temp `#[ignore]` probe
+tests, `plans/` paths, `file.rs:NNN`), and commit so the reviewer sees a fixed tree. Message
+`<area>: <change>`, no AI attribution; anything longer than one line goes through
+`git commit -F $S/msg.txt` (`/ship` §4).
 
 ## 5–7. Gates, smoke test, review — in parallel
 
@@ -131,8 +139,9 @@ filtered tail hides failures.
 **Smoke test** (this session or one agent): [`/live-probe`](../live-probe/SKILL.md) §1–5,
 paper only, client id outside 200–399. A scratchpad bin crate in `$S` with
 `ibapi = { path = "$W" }` and its own target dir, calling the API as a user would and showing
-the fix. Record the server version and observed result. Wire facts it establishes go in
-`docs/wire-facts/` in this PR; cancel and flatten whatever it opened. If the gateway is down
+the fix. Record the server version and observed result; cancel and flatten whatever it
+opened. An agent reports wire facts back rather than writing them; this session adds them to
+`docs/wire-facts/` with the review fixes. If the gateway is down
 or the check needs market hours, add a `- [ ]` line to `$P/live-checks.md` under
 `## #$N <title>`, mark smoke "pending" in the PR, and continue.
 
@@ -143,7 +152,9 @@ it", and "don't run cargo in the worktree". No plan, no rationale.
 Then:
 
 - Fix critical and suggestion findings, and nitpicks that are cheap. One round only: rerun the
-  gates after fixing, don't re-review. Commit the fixes.
+  gates after fixing (`just rules-check` too if wire facts or rule nodes changed), don't
+  re-review. Rerun the smoke test if a fix touched the path it exercised.
+- Commit everything; `git status` is clean before step 8.
 - Bring back to the owner, unfixed: `[scope]` findings, and findings that question the chosen
   approach, widen scope, or need a breaking change.
 - Keep the full findings list for the final report.
@@ -188,7 +199,7 @@ gh pr create --base <base> --title "<area>: <change>" --body-file $S/pr-$N.md
 ```
 
 Rule nodes the change proves or contradicts: append the new PR number to their `precedents:`
-with one line on how it ended, commit, push.
+with one line on how it ended, `just rules-check`, commit, push.
 
 Wait for CI on the head SHA (`/ship` §5). A red leg: reproduce with that leg's flags, fix,
 push.
