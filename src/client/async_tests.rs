@@ -488,11 +488,7 @@ fn ended(result: &Result<Client, Error>) -> Ended {
         }
         Err(Error::ConnectionRejected(_)) => Ended::Rejected,
         Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => Ended::Refused,
-        Err(Error::Notice(notice))
-            if notice.code == 10141 && notice.message == "Paper trading disclaimer must first be accepted for API connection." =>
-        {
-            Ended::Disclaimer
-        }
+        Err(Error::PaperDisclaimerNotAccepted) => Ended::Disclaimer,
         Err(e) => {
             assert_startup_stall(e);
             Ended::Stalled
@@ -540,7 +536,7 @@ async fn connect_retry_for_against_a_scripted_tws() {
             3,
         ),
         (
-            "notice 10141 to the budget's end: the error is the notice",
+            "notice 10141 to the budget's end: the error is the disclaimer",
             &[Disclaimer; 4],
             Some(Duration::from_millis(2500)),
             Ended::Disclaimer,
@@ -555,7 +551,7 @@ async fn connect_retry_for_against_a_scripted_tws() {
         ),
         ("without retry, a refusal fails", &[Refuse, Handshake], None, Ended::Refused, 1),
         (
-            "without retry, notice 10141 fails with the notice",
+            "without retry, notice 10141 fails with the disclaimer",
             &[Disclaimer, Handshake],
             None,
             Ended::Disclaimer,

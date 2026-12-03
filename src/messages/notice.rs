@@ -315,24 +315,13 @@ pub(crate) const CLIENT_ID_IN_USE_CODE: i32 = 326;
 
 /// "Paper trading disclaimer must first be accepted for API connection.": a
 /// paper TWS is not taking API sessions yet. Sent during the handshake, then
-/// TWS resets the socket; the connect fails with this notice as
-/// [`Error::Notice`](crate::Error::Notice). A restarting paper TWS sent it for
-/// under 15 s, and one waiting at its disclaimer dialog on every attempt until
-/// a person accepted it (`docs/wire-facts/protocol.md#tws-restart-and-reconnect`).
-/// A live account never sends it.
-///
-/// # Examples
-///
-/// ```
-/// use ibapi::notices::PAPER_DISCLAIMER_CODE;
-/// use ibapi::Error;
-///
-/// /// Whether a failed connect met a paper TWS not yet taking sessions.
-/// fn paper_disclaimer_pending(error: &Error) -> bool {
-///     matches!(error, Error::Notice(notice) if notice.code == PAPER_DISCLAIMER_CODE)
-/// }
-/// ```
-pub const PAPER_DISCLAIMER_CODE: i32 = 10141;
+/// TWS resets the socket; the handshake turns it into
+/// [`Error::PaperDisclaimerNotAccepted`](crate::Error::PaperDisclaimerNotAccepted).
+/// A restarting paper TWS sent it for under 15 s, and one waiting at its
+/// disclaimer dialog on every attempt until a person accepted it
+/// (`docs/wire-facts/protocol.md#tws-restart-and-reconnect`). A live account
+/// never sends it.
+pub(crate) const PAPER_DISCLAIMER_CODE: i32 = 10141;
 
 /// Every data-farm status code, with the farm kind and connectivity state it
 /// reports. The one source for [`ConnectivityStatus::from_code`] and

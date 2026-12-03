@@ -69,6 +69,23 @@ TWS allows one connection per client id. It answers a second one with error 326 
 
 After a dropped connection, TWS can keep the old session until it notices the socket is dead. The automatic reconnect retries 326 for that reason. If its attempts run out, the client fails with `ConnectionFailed`, and the error log names the cause.
 
+### Paper Trading Disclaimer Not Accepted
+
+**Error:**
+```
+Error: PaperDisclaimerNotAccepted
+TWS has not accepted the paper trading disclaimer (notice 10141); accept it in TWS, or wait for TWS to finish starting
+```
+
+A paper TWS sends notice 10141 during the handshake, then resets the socket, until it takes API
+sessions. A restarting paper TWS sent it for under 15 s; after a weekend restart one showed its
+disclaimer dialog and sent it on every attempt until a person accepted it.
+
+**Solutions:**
+1. Accept the paper trading disclaimer in TWS
+2. Start the client with `ClientBuilder::connect_retry_for`, which retries it (and a refused port)
+   while TWS starts
+
 ### Gateway Maintenance Windows
 
 **Symptom:** the TCP connect succeeds but `Client::connect` fails after 30 seconds with

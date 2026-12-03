@@ -779,12 +779,7 @@ fn retry_connect_paces_startup_refusals_within_the_budget() {
     type Outcome = fn() -> Result<u8, Error>;
     type Case = (&'static str, Vec<Outcome>, Duration, &'static str, Vec<Duration>);
     let refused: Outcome = || Err(Error::Io(std::io::Error::from(ErrorKind::ConnectionRefused)));
-    let disclaimer: Outcome = || {
-        Err(Error::Notice(crate::common::test_utils::helpers::test_notice(
-            10141,
-            "Paper trading disclaimer must first be accepted for API connection.",
-        )))
-    };
+    let disclaimer: Outcome = || Err(Error::PaperDisclaimerNotAccepted);
     let cases: [Case; 6] = [
         (
             "refused, reset, then connected",
@@ -808,10 +803,10 @@ fn retry_connect_paces_startup_refusals_within_the_budget() {
             vec![secs(1.0)],
         ),
         (
-            "notice 10141 on every attempt until the budget ends: the error is the notice",
+            "notice 10141 on every attempt until the budget ends: the error is the disclaimer",
             vec![disclaimer; 4],
             secs(2.5),
-            "[10141] Paper trading disclaimer must first be accepted for API connection.",
+            "paper trading disclaimer",
             vec![secs(1.0), secs(1.5)],
         ),
         (

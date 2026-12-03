@@ -107,6 +107,19 @@ pub enum Error {
         client_id: i32,
     },
 
+    /// A paper TWS is not taking API sessions yet: it sent notice 10141
+    /// ("Paper trading disclaimer must first be accepted for API connection.")
+    /// during the handshake, then reset the socket. Accept the disclaimer in
+    /// TWS, or wait: a restarting paper TWS sent it for under 15 s, and one
+    /// showing its disclaimer dialog sent it until a person accepted it. A
+    /// live account never sends it.
+    ///
+    /// Returned by `Client::connect`, which doesn't retry;
+    /// `ClientBuilder::connect_retry_for` does, and so does the automatic
+    /// reconnect, like any failure.
+    #[error("TWS has not accepted the paper trading disclaimer (notice 10141); accept it in TWS, or wait for TWS to finish starting")]
+    PaperDisclaimerNotAccepted,
+
     /// IB Gateway sent a timezone name that could not be mapped to an IANA zone.
     #[error("unrecognized IB Gateway timezone {0:?}; register a mapping with `ibapi::register_timezone_alias({0:?}, \"<IANA-name>\")` before connecting, or set `IBAPI_TIMEZONE_ALIASES={0}=<IANA-name>` in the environment. See https://github.com/wboayue/rust-ibapi/blob/main/docs/troubleshooting.md#gateway-time-zone. To request it as a built-in, file an issue at https://github.com/wboayue/rust-ibapi/issues")]
     UnsupportedTimeZone(String),
@@ -450,7 +463,7 @@ impl Error {
     /// Returns `false` for failures reconnecting cannot recover, so a read loop can
     /// branch on them separately to stop retrying: intentional teardown
     /// ([`Error::Shutdown`]), handshake refusal ([`Error::ConnectionRejected`],
-    /// [`Error::ClientIdInUse`]), and
+    /// [`Error::ClientIdInUse`], [`Error::PaperDisclaimerNotAccepted`]), and
     /// a session the client gave up on ([`Error::ConnectionFailed`]: reconnection
     /// exhausted, or a read error reconnecting cannot fix).
     ///
@@ -582,6 +595,7 @@ impl Error {
             | Error::ConnectionFailed
             | Error::ConnectionRejected(_)
             | Error::ClientIdInUse { .. }
+            | Error::PaperDisclaimerNotAccepted
             | Error::UnsupportedTimeZone(_)
             | Error::ConnectionReset
             | Error::Cancelled
@@ -643,6 +657,7 @@ impl Clone for Error {
             Error::ConnectionFailed => Error::ConnectionFailed,
             Error::ConnectionRejected(s) => Error::ConnectionRejected(s.clone()),
             Error::ClientIdInUse { client_id } => Error::ClientIdInUse { client_id: *client_id },
+            Error::PaperDisclaimerNotAccepted => Error::PaperDisclaimerNotAccepted,
             Error::UnsupportedTimeZone(s) => Error::UnsupportedTimeZone(s.clone()),
             Error::ConnectionReset => Error::ConnectionReset,
             Error::Reconnecting => Error::Reconnecting,
