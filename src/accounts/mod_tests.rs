@@ -53,3 +53,19 @@ fn server_log_level_round_trip() {
         0,
     );
 }
+
+/// Unset serializes as `null`; 6.x JSON, which wrote `0.0` for a figure TWS left out, loads as a
+/// value, not `None`.
+#[test]
+fn unrealized_pnl_serde() {
+    use serde_json::{json, Value};
+
+    let unset = AccountPortfolioValue::default();
+    let json = serde_json::to_value(&unset).unwrap();
+    assert_eq!(json["unrealized_pnl"], Value::Null);
+    assert_eq!(serde_json::from_value::<AccountPortfolioValue>(json).unwrap(), unset);
+
+    let mut stored = serde_json::to_value(&unset).unwrap();
+    stored["unrealized_pnl"] = json!(0.0);
+    assert_eq!(serde_json::from_value::<AccountPortfolioValue>(stored).unwrap().unrealized_pnl, Some(0.0));
+}

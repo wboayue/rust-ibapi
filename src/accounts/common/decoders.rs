@@ -98,7 +98,7 @@ pub(crate) fn decode_account_portfolio_value_proto(p: crate::proto::PortfolioVal
         market_price: p.market_price.unwrap_or_default(),
         market_value: p.market_value.unwrap_or_default(),
         average_cost: p.average_cost.unwrap_or_default(),
-        unrealized_pnl: p.unrealized_pnl.unwrap_or_default(),
+        unrealized_pnl: proto::decoders::optional_f64(p.unrealized_pnl),
         realized_pnl: p.realized_pnl.unwrap_or_default(),
         account: p.account_name,
     })
