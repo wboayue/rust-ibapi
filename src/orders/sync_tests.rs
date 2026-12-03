@@ -653,7 +653,7 @@ fn exercise_options() {
     let subscription = client
         .exercise_options(&contract)
         .exercise(1)
-        .submit()
+        .place()
         .expect("failed to exercise options");
 
     let exercise_response = subscription.next_data();
@@ -684,7 +684,7 @@ fn exercise_options_reads_past_preset_tif_warning_to_executions() {
         OptionRight::Call,
     );
 
-    let subscription = client.exercise_options(&contract).exercise(1).submit().expect("exercise_options failed");
+    let subscription = client.exercise_options(&contract).exercise(1).place().expect("exercise_options failed");
 
     let items: Vec<_> = (0..frame_count)
         .map(|_| subscription.next().expect("stream ended early").expect("exercise item failed"))
@@ -1600,7 +1600,7 @@ fn order_entry_points_reject_request_range_ids() {
     rejected(client.find_order(floor, std::time::Duration::ZERO).map(|_| ()), "find_order");
 
     client.id_manager().raise_order_id(OrderId::from(floor));
-    rejected(client.exercise_options(&contract).exercise(1).submit().map(|_| ()), "exercise_options");
+    rejected(client.exercise_options(&contract).exercise(1).place().map(|_| ()), "exercise_options");
 
     assert_eq!(request_message_count(&message_bus), 0, "nothing reaches the wire");
 }
@@ -1928,7 +1928,7 @@ fn is_unsent_implies_the_order_call_wrote_nothing() {
             client.order(&Contract::stock("AAPL").build()).buy(-100).market().analyze().map(drop)
         }),
         ("exercise_options, zero quantity", Sends::Succeed, true, |client| {
-            client.exercise_options(&Contract::stock("AAPL").build()).exercise(0).submit().map(drop)
+            client.exercise_options(&Contract::stock("AAPL").build()).exercise(0).place().map(drop)
         }),
         (
             "bracket submit_all, a later leg's id in the request range",

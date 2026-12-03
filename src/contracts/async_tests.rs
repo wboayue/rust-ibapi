@@ -179,10 +179,14 @@ async fn option_chain() {
         let message_bus = Arc::new(MessageBusStub::with_ordered_responses(test_case.ordered_responses.clone()));
 
         let client = Client::stubbed(message_bus.clone(), server_versions::SEC_DEF_OPT_PARAMS_REQ);
-        let mut builder = client.option_chain(test_case.symbol, test_case.security_type.clone(), test_case.contract_id);
-        if let Some(exchange) = test_case.exchange {
-            builder = builder.exchange(exchange);
-        }
+        let builder = match test_case.fut_fop_exchange {
+            Some(exchange) => {
+                // `futures_option_chain` always sends FUT; the table must agree.
+                assert_eq!(test_case.security_type, SecurityType::Future, "Test '{}'", test_case.name);
+                client.futures_option_chain(test_case.symbol, test_case.contract_id, exchange)
+            }
+            None => client.option_chain(test_case.symbol, test_case.security_type.clone(), test_case.contract_id),
+        };
         let result = builder.subscribe().await;
 
         assert_eq!(request_message_count(&message_bus), 1);
@@ -192,7 +196,7 @@ async fn option_chain() {
             &option_chain_request()
                 .request_id(TEST_REQ_ID_FIRST)
                 .symbol(test_case.symbol)
-                .exchange(test_case.exchange)
+                .fut_fop_exchange(test_case.fut_fop_exchange)
                 .security_type(test_case.security_type.clone())
                 .contract_id(test_case.contract_id),
         );
@@ -743,7 +747,7 @@ async fn option_chain_request_id_known_before_send() {
         &option_chain_request()
             .request_id(request_id)
             .symbol("AAPL")
-            .exchange(None)
+            .fut_fop_exchange(None)
             .security_type(SecurityType::Stock)
             .contract_id(265598),
     );
@@ -778,10 +782,14 @@ async fn option_chain_fetch_collects_to_end() {
         let client = Client::stubbed(message_bus.clone(), server_versions::SEC_DEF_OPT_PARAMS_REQ);
 
         // Owned strings, which `impl Into<Symbol>` / `impl Into<Exchange>` take.
-        let mut builder = client.option_chain(test_case.symbol.to_string(), test_case.security_type.clone(), test_case.contract_id);
-        if let Some(exchange) = test_case.exchange {
-            builder = builder.exchange(exchange.to_string());
-        }
+        let builder = match test_case.fut_fop_exchange {
+            Some(exchange) => {
+                // `futures_option_chain` always sends FUT; the table must agree.
+                assert_eq!(test_case.security_type, SecurityType::Future, "Test '{}'", test_case.name);
+                client.futures_option_chain(test_case.symbol.to_string(), test_case.contract_id, exchange.to_string())
+            }
+            None => client.option_chain(test_case.symbol.to_string(), test_case.security_type.clone(), test_case.contract_id),
+        };
         let chains = builder.fetch().await.unwrap_or_else(|e| panic!("Test '{}' failed: {e}", test_case.name));
 
         assert_eq!(chains.len(), test_case.expected_count, "Test '{}' count mismatch", test_case.name);
@@ -791,7 +799,7 @@ async fn option_chain_fetch_collects_to_end() {
             &option_chain_request()
                 .request_id(TEST_REQ_ID_FIRST)
                 .symbol(test_case.symbol)
-                .exchange(test_case.exchange)
+                .fut_fop_exchange(test_case.fut_fop_exchange)
                 .security_type(test_case.security_type.clone())
                 .contract_id(test_case.contract_id),
         );
@@ -813,12 +821,12 @@ async fn option_chain_fetch_times_out_without_end_marker() {
 async fn option_chain_takes_references_to_newtypes() {
     let message_bus = Arc::new(MessageBusStub::default());
     let client = Client::stubbed(message_bus, server_versions::SEC_DEF_OPT_PARAMS_REQ);
-    let contract = Contract::stock("AAPL").build();
+    let stock = crate::contracts::Symbol::from("AAPL");
+    let future = crate::contracts::Symbol::from("ES");
+    let exchange = crate::contracts::Exchange::from("CME");
 
-    let builder = client
-        .option_chain(&contract.symbol, SecurityType::Stock, 265598)
-        .exchange(&contract.exchange);
-    assert!(builder.subscribe().await.is_ok());
+    assert!(client.option_chain(&stock, SecurityType::Stock, 265598).subscribe().await.is_ok());
+    assert!(client.futures_option_chain(&future, 495512563, &exchange).subscribe().await.is_ok());
 }
 
 #[tokio::test]
@@ -839,4 +847,50 @@ async fn contract_details_out_of_range_buffer_limit_sends_nothing() {
             assert_eq!(request_message_count(&message_bus), 0, "{terminal} with limit {limit} sent a request");
         }
     }
+}
+
+// ---- front_month ----------------------------------------------------------
+
+#[tokio::test]
+async fn front_month() {
+    for case in front_month_cases() {
+        let message_bus = Arc::new(MessageBusStub::with_responses_per_request(case.responses));
+        // Below CANCEL_CONTRACT_DATA, so a TWS error sends no native cancel to count.
+        let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+        let result = client.front_month(&front_month_query()).await;
+
+        assert_eq!(request_message_count(&message_bus), case.requests, "{}: requests", case.name);
+        assert_request(
+            &message_bus,
+            0,
+            &contract_data_request().request_id(TEST_REQ_ID_FIRST).contract(&front_month_query()),
+        );
+        if case.requests == 2 {
+            assert_request(
+                &message_bus,
+                1,
+                &contract_data_request().request_id(BY_ID_REQ).contract(&front_month_by_id()),
+            );
+        }
+        match (result, case.expected) {
+            (Ok(details), Ok(id)) => {
+                assert_eq!(details.contract.contract_id, id, "{}", case.name);
+                assert_eq!(details.contract.security_type, Some(SecurityType::Future), "{}", case.name);
+            }
+            (Err(e), Err(label)) => assert_eq!(front_month_error_label(&e), label, "{}", case.name),
+            (got, want) => panic!("{}: got {got:?}, want {want:?}", case.name),
+        }
+    }
+}
+
+#[tokio::test]
+async fn front_month_rejects_a_dated_future_before_sending() {
+    let message_bus = Arc::new(MessageBusStub::with_responses_per_request(vec![]));
+    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let err = client.front_month(&Contract::futures("CL").next_quarter().build()).await.unwrap_err();
+
+    assert!(matches!(err, crate::Error::InvalidArgument(_)), "got {err:?}");
+    assert_eq!(request_message_count(&message_bus), 0);
 }

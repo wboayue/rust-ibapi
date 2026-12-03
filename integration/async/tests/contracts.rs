@@ -169,6 +169,19 @@ async fn contract_details_continuous_futures() {
 }
 
 #[tokio::test]
+async fn front_month_resolves_the_future() {
+    let client_id = ClientId::get();
+    let client = connect(&client_id).await;
+
+    let es = Contract::continuous_futures("ES").on_exchange("CME").build();
+    let front = client.front_month(&es).await.expect("front_month failed");
+
+    assert_eq!(front.contract.symbol.0, "ES");
+    assert_eq!(front.contract.security_type, Some(SecurityType::Future));
+    assert!(front.contract.contract_id > 0);
+}
+
+#[tokio::test]
 async fn contract_details_forex() {
     let client_id = ClientId::get();
     let client = connect(&client_id).await;

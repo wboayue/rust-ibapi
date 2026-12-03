@@ -13,7 +13,7 @@ use crate::errors::Error;
 use crate::messages::{encode_raw_length, ResponseMessage};
 use crate::transport::common::{lock, FibonacciBackoff, MAX_RECONNECT_ATTEMPTS};
 use crate::transport::recorder::MessageRecorder;
-use crate::transport::sync::{NoticeBroadcaster, ShutdownSignal, Stream, TcpSocket, STARTUP_TIMEOUT_LIMIT};
+use crate::transport::sync::{Connector, NoticeBroadcaster, ShutdownSignal, Socket, Stream, STARTUP_TIMEOUT_LIMIT};
 
 type Response = Result<ResponseMessage, Error>;
 
@@ -54,19 +54,22 @@ impl<S: Stream> std::fmt::Debug for Connection<S> {
     }
 }
 
-impl Connection<TcpSocket> {
-    /// Open the socket and run the TWS handshake. Settings come from the
+impl Connection<Socket> {
+    /// Open the stream and run the TWS handshake. Settings come from the
     /// builder's validated `ConnectionConfig`.
     ///
     /// `notice_broadcaster` is shared with any pre-bound `NoticeStream`; the
     /// builder allocates it (and the matching receiver) before calling here.
     /// Persists across reconnects.
     pub(crate) fn connect(config: ConnectionConfig, notice_broadcaster: Arc<NoticeBroadcaster>) -> Result<Self, Error> {
-        let socket = match config.endpoint {
-            Endpoint::Tcp { address, tcp_no_delay } => TcpSocket::connect(&address, tcp_no_delay)?,
+        let connector = match config.endpoint {
+            Endpoint::Tcp { address, tcp_no_delay } => Connector::tcp(address, tcp_no_delay),
+            Endpoint::BlockingStream(connector) => connector,
+            // The blocking builder only sets a blocking connector.
             #[cfg(feature = "async")]
-            Endpoint::Stream(_) => return Err(Error::InvalidArgument("ClientBuilder: the blocking client has no connector".into())),
+            Endpoint::Stream(_) => return Err(Error::InvalidArgument("internal: an async connector reached the blocking client".into())),
         };
+        let socket = Socket::connect(connector)?;
         let mut connection = Self::with_socket(socket, config.client_id, config.startup_callback, notice_broadcaster);
         connection.max_reconnect_attempts = config.max_reconnect_attempts;
         connection.establish_connection()?;

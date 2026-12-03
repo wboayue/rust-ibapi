@@ -107,6 +107,8 @@ rows and notes.
 | [`contract_details` returns a builder; `contract_details_stream` is removed](#contract_details-returns-a-builder-contract_details_stream-is-removed) | compile |  |
 | [Contract builders drop the symbol type parameter](#contract-builders-drop-the-symbol-type-parameter) | compile |  |
 | [`SecurityType::Other` is `SecurityType::Unknown`](#securitytypeother-is-securitytypeunknown) | compile |  |
+| [`OptionChainBuilder::exchange` is `futures_option_chain`](#optionchainbuilderexchange-is-futures_option_chain) | compile |  |
+| [`FuturesBuilder::front_month()` and `ContractMonth::front()` are removed](#futuresbuilderfront_month-and-contractmonthfront-are-removed) | compile |  |
 
 **[Orders and executions](#orders-and-executions)**
 
@@ -152,6 +154,7 @@ rows and notes.
 | [`wait_for_fill` returns a failed order lookup](#wait_for_fill-returns-a-failed-order-lookup) | runtime | `wait_for_fill` returns lookup errors |
 | [Order and time-condition times are `OffsetDateTime`](#order-and-time-condition-times-are-offsetdatetime) | compile |  |
 | [`attach_adjustable_stop` takes the parent's order id](#attach_adjustable_stop-takes-the-parents-order-id) | compile |  |
+| [`ExerciseOptionsBuilder::submit` is `place`](#exerciseoptionsbuildersubmit-is-place) | compile |  |
 
 **[Market data](#market-data)**
 
@@ -207,8 +210,8 @@ rows and notes.
 | [`historical_news` returns a builder](#historical_news-returns-a-builder) | mixed | the time bound now applies, and TWS uses only one |
 | [`ScannerSubscription::new` takes the instrument and scan code; filters move into the struct](#scannersubscriptionnew-takes-the-instrument-and-scan-code-filters-move-into-the-struct) | mixed | blank instrument or scan code is a local `Error::Validation`; serde |
 | [`ScannerSubscription::number_of_rows` is `Option<u16>`](#scannersubscriptionnumber_of_rows-is-optionu16) | mixed | `Some(0)` is a local `Error::Validation`; serde: stored `-1` and counts above `u16::MAX` load as `None`, other negatives fail |
-| [WSH `limit` takes `u16`; `AutoFill::is_specified` and `DisplayGroupUpdate::new` are removed](#wsh-limit-takes-u16-autofillis_specified-and-displaygroupupdatenew-are-removed) | compile |  |
 | [`ScannerData` drops `contract_details`; `leg` is `combo_key`](#scannerdata-drops-contract_details-leg-is-combo_key) | compile + serde | serde: `contract`, `market_name` and `combo_key` keys; 5.x JSON no longer loads |
+| [WSH `limit` takes `u16`; `AutoFill::is_specified` and `DisplayGroupUpdate::new` are removed](#wsh-limit-takes-u16-autofillis_specified-and-displaygroupupdatenew-are-removed) | compile |  |
 
 ## Crate-wide and serde
 
@@ -563,7 +566,7 @@ It gains two variants: `InvalidField { field, value, reason }` and `InvalidDate 
 
 These now return `Error::Validation` where they returned `Error::InvalidArgument` with the message text:
 
-- `OrderBuilder::submit` and `analyze`, the bracket and attached-order submits and `ExerciseOptionsBuilder::submit`, with the `ValidationError` that `OrderBuilder::build` already returned: `InvalidQuantity`, `InvalidPrice`, `InvalidCombination`, `InvalidStopPrice`, `InvalidLimitPrice`, `InvalidBracketOrder` or `InvalidPercentage`.
+- `OrderBuilder::submit` and `analyze`, the bracket and attached-order submits and `ExerciseOptionsBuilder::place`, with the `ValidationError` that `OrderBuilder::build` already returned: `InvalidQuantity`, `InvalidPrice`, `InvalidCombination`, `InvalidStopPrice`, `InvalidLimitPrice`, `InvalidBracketOrder` or `InvalidPercentage`.
 - `place_order`, `submit_order`, `cancel_order_with` and `global_cancel_with` (sync and async), for an `ext_operator` TWS would reject: `InvalidField { field: "Order::ext_operator" | "OrderCancel::ext_operator", .. }`.
 - Option `build()` and `ContractBuilder::build()` for a bad strike (`InvalidPrice`) or expiry (`InvalidDate`); see [`OptionBuilder::build()` returns `Result`](#optionbuilderbuild-returns-result), [`Option<Expiry>` expiry](#contractlast_trade_date_or_contract_month-is-optionexpiry) and [`ExpirationDate::new`](#expirationdatenew-and-contractmonthnew-return-result). `ContractBuilder::build()` rejected only a negative strike; it now also rejects NaN and infinite ones for an option, and zero unless a `contract_id` or `local_symbol` identifies the contract (a strike of 0 is unset and not sent; see [`Contract::strike` is `Option<f64>`](#contractstrike-is-optionf64)).
 
@@ -1304,8 +1307,9 @@ let es = Contract::futures("ES").expires_in(ContractMonth::new(2026, 12)?).build
 `OptionBuilder::expires_on(year, month, day)` still chains: `build()`, which already returns
 `Result` ([`OptionBuilder::build()` returns `Result`](#optionbuilderbuild-returns-result)), now also returns `ValidationError::InvalidDate { .. }` for a date that isn't real. The
 compiler finds every `new` call; it does not find an `expires_on` date that used to pass and now
-fails at `build()`. `ExpirationDate::next_friday()`, `third_friday_of_month()`,
-`ContractMonth::front()` and `next_quarter()` are unchanged.
+fails at `build()`. `ExpirationDate::next_friday()`, `third_friday_of_month()` and
+`ContractMonth::next_quarter()` are unchanged; `ContractMonth::front()` is removed
+([`FuturesBuilder::front_month()` and `ContractMonth::front()` are removed](#futuresbuilderfront_month-and-contractmonthfront-are-removed)).
 
 ### `ContractDetails` gains the event-contract fields
 
@@ -1801,6 +1805,54 @@ arm compiles unchanged and behaves as before. Serialized, the rename changes not
 schema is a string. `Display` and `as_str()` are unchanged; only `Debug` output reads
 `Unknown("XYZ")` where it read `Other("XYZ")`.
 
+### `OptionChainBuilder::exchange` is `futures_option_chain`
+
+The option-chain `exchange` setter is removed. It set TWS's `futFopExchange`, which a futures
+underlying requires (TWS answers 321 "Missing exchange for security type FUT" without it) and a
+stock underlying must leave unset (a named exchange, `SMART` included, returns no chain). A
+futures chain now has its own entry point that takes the exchange, and `option_chain` never sends
+one. The exchange takes the same types as before (`&str`, `String`, `&String`, `Exchange`,
+`&Exchange`), and the request sent is the same.
+
+```rust,ignore
+// 5.x
+let subscription = client.option_chain("ES", SecurityType::Future, es_contract_id).exchange("CME").subscribe()?;
+
+// 6.0
+let subscription = client.futures_option_chain("ES", es_contract_id, "CME").subscribe()?;
+```
+
+The compiler finds every `.exchange(..)` call. A stock underlying that called it got no chain;
+drop the call. See
+[wire facts](wire-facts/contracts.md#option-chain-futfopexchange-required-for-futures-empty-chain-for-stocks).
+
+### `FuturesBuilder::front_month()` and `ContractMonth::front()` are removed
+
+`FuturesBuilder::front_month()` and `ContractMonth::front()` picked a month from today's date:
+the current month through the 15th, then the next. That month often has no live contract. ES
+lists only March, June, September and December, so on about two days in three it named an
+unlisted month (TWS error 200). CL's contracts expire the month before their contract month, so
+on 2026-12-02 it named December, already expired (error 200). Both are removed.
+
+```rust,ignore
+// 5.x
+let es = Contract::futures("ES").front_month().build();
+
+// 6.0, a quarterly product: the next March, June, September or December
+let es = Contract::futures("ES").next_quarter().build();
+
+// 6.0, any product: the contract IB treats as the front month
+let cl = client
+    .front_month(&Contract::continuous_futures("CL").on_exchange("NYMEX").build())
+    .await?
+    .contract;
+```
+
+`next_quarter()` still picks from the date alone and doesn't check the month is listed.
+`Client::front_month` follows IB's roll, which can be later than the earliest listing: on
+2026-12-02 it returned GCG7 and ZNH7 while GCZ6 and ZNZ6 were still listed. To roll by your
+own rule, list every month with `Contract::futures(..).any_month()` and `contract_details`.
+
 ## Orders and executions
 
 ### `CommissionReport` is now `CommissionAndFeesReport`
@@ -2130,7 +2182,7 @@ exercise action. They are now typestate builders, and `MissingRequiredField` is 
 |---|---|---|
 | `OrderBuilder<T, S, O>` | side `S`: `buy` / `sell` / `sell_short` / `sell_long` make it `Action`; order type `O`: `market`, `limit`, ..., `order_type(..)` make it `OrderType` | `build`, `submit`, `analyze`, `preset_stop_loss`, `preset_profit_taker` need both; `bracket` needs the side and no order type |
 | `BracketOrderBuilder<'a, C, E, P, L>` | entry `E` (`entry_limit` / `entry_market`), `take_profit` `P`, `stop_loss` `L` | `submit_all` |
-| `ExerciseOptionsBuilder<'a, C, A>` | `exercise` / `lapse` make `A` an `ExerciseAction` | `submit` |
+| `ExerciseOptionsBuilder<'a, C, A>` | `exercise` / `lapse` make `A` an `ExerciseAction` | `place` |
 
 Each parameter starts as `ibapi::builder::Missing`. Setters still come in any order
 (`.limit(150.0).buy(100)` works), and a later order-type setter still replaces an earlier one.
@@ -2139,7 +2191,7 @@ Each parameter starts as `ibapi::builder::Missing`. Setters still come in any or
 let order = Order::builder().buy(100).limit(150.0).build()?; // 5.x and 6.0
 let order = Order::builder().buy(100).build();               // 5.x: Err(MissingRequiredField("order_type")); 6.0: does not compile
 client.order(&contract).buy(100).bracket().take_profit(160.0).stop_loss(145.0).submit_all(); // 5.x: Err; 6.0: does not compile
-client.exercise_options(&contract).account("DU123").submit(); // 5.x: Err; 6.0: does not compile
+client.exercise_options(&contract).account("DU123").place(); // 5.x (.submit()): Err; 6.0: does not compile
 ```
 
 `OrderBuilder::build()` returns `Result<Order, ibapi::Error>`, where it returned
@@ -2969,6 +3021,24 @@ let stop = attach_adjustable_stop(&parent, 29.0, adjustment);
 // 6.0
 let stop = attach_adjustable_stop(parent_id, &parent, 29.0, adjustment);
 ```
+
+### `ExerciseOptionsBuilder::submit` is `place`
+
+`ExerciseOptionsBuilder::submit` (async and blocking) returned the exercise's order event stream,
+while `OrderBuilder::submit` returns an order id and no stream. It is renamed `place`, after
+`place_order`, which returns the same `Subscription<PlaceOrder>`. The arguments do not change. It
+returns `Subscription<PlaceOrder>`, where 5.x returned `Subscription<ExerciseOptions>`; see
+[`exercise_options` yields `PlaceOrder`](#exercise_options-yields-placeorder-exerciseoptions-is-removed).
+
+```rust,ignore
+// 5.x
+let subscription = client.exercise_options(&contract).exercise(1).submit()?;
+
+// 6.0
+let subscription = client.exercise_options(&contract).exercise(1).place()?;
+```
+
+The compiler flags every call; the rename changes nothing else.
 
 ## Market data
 
@@ -4109,23 +4179,6 @@ The compiler reports a bare integer. What it does not catch:
   stored scan still gets TWS's maximum; so does a stored count above `u16::MAX` (TWS returns 50
   rows for a count above 50; probed up to 2147483646). Another negative count fails to deserialize.
 
-### WSH `limit` takes `u16`; `AutoFill::is_specified` and `DisplayGroupUpdate::new` are removed
-
-`WshEventDataBuilder::limit` and `WshEventFilterBuilder::limit` take `u16` instead of `i32`, as
-`HistoricalNewsBuilder::limit` does, so a negative limit no longer compiles; it was sent to TWS
-unchecked. An `i32` variable needs a conversion; a non-negative literal compiles as before.
-
-```rust,ignore
-// 5.x
-client.wsh_event_data_by_filter(filter).limit(n)        // n: i32
-// 6.0
-client.wsh_event_data_by_filter(filter).limit(u16::try_from(n)?) // in a fn returning Box<dyn Error>
-```
-
-`AutoFill::is_specified()` is removed; nothing in the crate called it. Test the three fields
-directly: `fill.competitors || fill.portfolio || fill.watchlist`. `DisplayGroupUpdate::new` is
-removed; construct it with the public field, `DisplayGroupUpdate { contract_info }`.
-
 ### `ScannerData` drops `contract_details`; `leg` is `combo_key`
 
 A scanner row carries a rank, a contract, a market name and a combo key. `ScannerData` held the
@@ -4160,3 +4213,20 @@ names them. What it does not catch: the serialized form. A row serializes `contr
 `contract_details` object and `leg`; JSON written by 5.x no longer deserializes. The `utoipa`
 schema changes the same way: a `contract` object and nullable `market_name` and `combo_key`
 strings in place of `contract_details` and `leg`.
+
+### WSH `limit` takes `u16`; `AutoFill::is_specified` and `DisplayGroupUpdate::new` are removed
+
+`WshEventDataBuilder::limit` and `WshEventFilterBuilder::limit` take `u16` instead of `i32`, as
+`HistoricalNewsBuilder::limit` does, so a negative limit no longer compiles; it was sent to TWS
+unchecked. An `i32` variable needs a conversion; a non-negative literal compiles as before.
+
+```rust,ignore
+// 5.x
+client.wsh_event_data_by_filter(filter).limit(n)        // n: i32
+// 6.0
+client.wsh_event_data_by_filter(filter).limit(u16::try_from(n)?) // in a fn returning Box<dyn Error>
+```
+
+`AutoFill::is_specified()` is removed; nothing in the crate called it. Test the three fields
+directly: `fill.competitors || fill.portfolio || fill.watchlist`. `DisplayGroupUpdate::new` is
+removed; construct it with the public field, `DisplayGroupUpdate { contract_info }`.
