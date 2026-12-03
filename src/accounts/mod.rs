@@ -35,11 +35,8 @@ pub struct AccountSummary {
     pub currency: String,
 }
 
-/// Constants for account summary tags used in account summary requests.
-/// These tags define which account information fields to retrieve.
-///
-/// A namespace for the constants; it has no values. A misspelled tag (`ReqTEquity` for
-/// `RegTEquity`) draws no row and no error (live: 2026-11-15, paper).
+/// Namespace (it has no values) for the account summary tags passed to account summary
+/// requests; each tag names one account field to retrieve.
 pub enum AccountSummaryTags {}
 
 impl AccountSummaryTags {
@@ -62,6 +59,10 @@ impl AccountSummaryTags {
     /// Gross market value of all positions.
     pub const GROSS_POSITION_VALUE: &'static str = "GrossPositionValue";
     /// Regulation-T equity available in the account.
+    ///
+    /// The C# client and IB's tag reference spell this and [`REG_T_MARGIN`](Self::REG_T_MARGIN)
+    /// `ReqT...`; TWS draws no row and no error for that spelling and answers only `RegT...`
+    /// (live: 2026-11-15, paper). See `docs/wire-facts/accounts.md`.
     pub const REG_T_EQUITY: &'static str = "RegTEquity";
     /// Regulation-T margin requirement.
     pub const REG_T_MARGIN: &'static str = "RegTMargin";

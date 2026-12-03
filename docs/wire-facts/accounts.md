@@ -72,7 +72,9 @@ Positions, PnL and account updates by model. End-marker behavior for account str
 - IB's documentation disagrees: `interactivebrokers.com/docs/tws-api/ref/account-summary-tags`
   spells the tags `ReqTEquity` / `ReqTMargin`, and the tag table of
   `interactivebrokers.com/docs/tws-api/doc/accounts/summary` gives `RegTEquity` / `RegTMargin`
-  (its Java sample passes `ReqTEquity,ReqTMargin`). TWS answers only the `RegT` form.
+  (its Java sample passes `ReqTEquity,ReqTMargin`). The C# client's `AccountSummaryTags.cs`
+  defines `ReqTEquity` / `ReqTMargin` and sends them from `GetAllTags()`. TWS answers only the
+  `RegT` form.
 - **Not probed:** other misspelled tags; whether TWS ever reports an unknown tag.
 
 ### A positions request during an internet outage gets 2151, then nothing
