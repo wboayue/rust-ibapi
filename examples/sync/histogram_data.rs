@@ -17,7 +17,7 @@ fn main() {
     let contract = Contract::stock("GM").build();
 
     let histogram = client
-        .histogram_data(&contract, TradingHours::Regular, HistoricalBarSize::Week)
+        .histogram_data(&contract, 1.weeks(), TradingHours::Regular)
         .expect("histogram request failed");
 
     for item in &histogram {

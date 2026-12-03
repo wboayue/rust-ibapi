@@ -101,8 +101,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut total_spread = 0.0;
 
     for tick in &ticks {
+        // A side with no quote arrives as a 0 x 0 placeholder; bid()/ask() return None for it.
+        let (Some(bid), Some(ask)) = (tick.bid(), tick.ask()) else {
+            continue;
+        };
         quote_count += 1;
-        let spread = tick.price_ask - tick.price_bid;
+        let spread = ask.price - bid.price;
         total_spread += spread;
 
         if quote_count <= 5 {

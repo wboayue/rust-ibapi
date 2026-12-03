@@ -10,11 +10,11 @@
 //!
 //! // Create conditions using helper functions
 //! let price_cond = price(265598, "SMART").greater_than(150.0);
-//! let time_cond = time().greater_than("20251230 14:30:00 US/Eastern");
+//! let time_cond = time().greater_than(time::macros::datetime!(2025-12-30 14:30 -5));
 //! let margin_cond = margin().less_than(30);
 //! ```
 
-use crate::contracts::ContractId;
+use crate::contracts::{ContractId, SecurityType};
 use crate::orders::conditions::*;
 use crate::orders::OrderCondition;
 
@@ -54,9 +54,11 @@ pub fn price(contract_id: impl Into<ContractId>, exchange: impl Into<String>) ->
 ///
 /// ```no_run
 /// use ibapi::orders::builder::time;
+/// use time::macros::datetime;
 ///
+/// // Sent in UTC: "20251230 19:30:00 UTC".
 /// let condition = time()
-///     .greater_than("20251230 14:30:00 US/Eastern")
+///     .greater_than(datetime!(2025-12-30 14:30 -5))
 ///     .build();
 /// ```
 pub fn time() -> TimeConditionBuilder {
@@ -106,20 +108,21 @@ pub fn volume(contract_id: impl Into<ContractId>, exchange: impl Into<String>) -
 /// # Parameters
 ///
 /// - `symbol`: Symbol of the contract
-/// - `security_type`: Security type (e.g., "STK", "OPT")
+/// - `security_type`: Security type (e.g., [`SecurityType::Stock`])
 /// - `exchange`: Exchange where execution is monitored
 ///
 /// # Examples
 ///
 /// ```no_run
+/// use ibapi::contracts::SecurityType;
 /// use ibapi::orders::builder::execution;
 ///
-/// let condition = execution("MSFT", "STK", "SMART");
+/// let condition = execution("MSFT", SecurityType::Stock, "SMART");
 /// ```
-pub fn execution(symbol: impl Into<String>, security_type: impl Into<String>, exchange: impl Into<String>) -> OrderCondition {
+pub fn execution(symbol: impl Into<String>, security_type: SecurityType, exchange: impl Into<String>) -> OrderCondition {
     OrderCondition::Execution(ExecutionCondition {
         symbol: symbol.into(),
-        security_type: security_type.into(),
+        security_type: Some(security_type),
         exchange: exchange.into(),
         is_conjunction: true,
     })

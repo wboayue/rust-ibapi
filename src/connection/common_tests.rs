@@ -4,7 +4,7 @@ use crate::common::test_utils::helpers::assert_rejects_text_framing;
 use crate::common::test_utils::helpers::{binary_text, proto_error_response, proto_response, CapturingSink};
 use crate::messages::IncomingMessages;
 use crate::messages::MESSAGE_ID_LEN;
-use crate::subscriptions::{DroppedFrame, NoticeEvent};
+use crate::notices::{DroppedFrame, NoticeEvent};
 use crate::testdata::builders::orders::next_valid_id;
 use crate::testdata::builders::ResponseProtoEncoder;
 use std::sync::{Arc, Mutex};
@@ -678,7 +678,7 @@ fn startup_message_message_type_typed_variants() {
         IncomingMessages::AccountDownloadEnd
     );
     assert_eq!(
-        StartupMessage::Execution(ExecutionData::default()).message_type(),
+        StartupMessage::ExecutionData(ExecutionData::default()).message_type(),
         IncomingMessages::ExecutionData
     );
     assert_eq!(
@@ -686,7 +686,7 @@ fn startup_message_message_type_typed_variants() {
         IncomingMessages::CommissionsAndFeesReport
     );
     assert_eq!(
-        StartupMessage::CompletedOrder(OrderData::default()).message_type(),
+        StartupMessage::CompletedOrder(crate::orders::CompletedOrder::default()).message_type(),
         IncomingMessages::CompletedOrder
     );
     assert_eq!(StartupMessage::ExecutionDataEnd.message_type(), IncomingMessages::ExecutionDataEnd);
@@ -832,8 +832,8 @@ fn dispatch_unsolicited_execution_typed() {
     let captured: Arc<Mutex<Option<crate::orders::ExecutionData>>> = Arc::new(Mutex::new(None));
     let captured_clone = captured.clone();
     let cb = move |msg: StartupMessage| match msg {
-        StartupMessage::Execution(e) => *captured.lock().unwrap() = Some(e),
-        other => panic!("expected Execution, got {other:?}"),
+        StartupMessage::ExecutionData(e) => *captured.lock().unwrap() = Some(e),
+        other => panic!("expected ExecutionData, got {other:?}"),
     };
 
     dispatch_unsolicited_message(&message, &startup_ctx(&cb));
@@ -867,10 +867,10 @@ fn dispatch_unsolicited_commission_and_fees_report_typed() {
 fn dispatch_unsolicited_completed_order_typed() {
     use crate::testdata::builders::orders::CompletedOrderResponse;
 
-    let builder = CompletedOrderResponse::default();
+    let builder = CompletedOrderResponse::default().order_id(17);
     let message = proto_frame(IncomingMessages::CompletedOrder, &builder);
 
-    let captured: Arc<Mutex<Option<crate::orders::OrderData>>> = Arc::new(Mutex::new(None));
+    let captured: Arc<Mutex<Option<crate::orders::CompletedOrder>>> = Arc::new(Mutex::new(None));
     let captured_clone = captured.clone();
     let cb = move |msg: StartupMessage| match msg {
         StartupMessage::CompletedOrder(o) => *captured.lock().unwrap() = Some(o),
@@ -879,8 +879,7 @@ fn dispatch_unsolicited_completed_order_typed() {
 
     dispatch_unsolicited_message(&message, &startup_ctx(&cb));
     let got = captured_clone.lock().unwrap().take().expect("callback didn't fire");
-    // Completed orders carry the sentinel order_id = -1 per decode_completed_order_proto.
-    assert_eq!(got.order_id, -1);
+    assert_eq!(got.order.order_id, 17);
 }
 
 #[test]

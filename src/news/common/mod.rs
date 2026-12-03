@@ -6,7 +6,7 @@ use crate::messages::OutgoingMessages;
 use crate::subscriptions::DecoderContext;
 
 /// Decoder context for news subscribed through `reqMktData` (generic tick 292),
-/// so `NewsArticle`'s cancel sends `cancelMktData`.
+/// so `NewsHeadline`'s cancel sends `cancelMktData`.
 pub(crate) fn tick_news_context(context: DecoderContext) -> DecoderContext {
     context.with_request_type(OutgoingMessages::RequestMarketData)
 }

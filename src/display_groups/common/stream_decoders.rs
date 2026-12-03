@@ -1,29 +1,12 @@
 //! StreamDecoder implementations for display group subscriptions
 
 use crate::common::error_helpers;
+use crate::display_groups::DisplayGroupUpdate;
 use crate::messages::{IncomingMessages, ResponseMessage};
 use crate::subscriptions::{DecoderContext, StreamDecoder};
 use crate::Error;
 
 use super::{decoders, encoders};
-
-/// Represents a display group update event from TWS.
-///
-/// When subscribed to a display group, this type is returned whenever the user
-/// changes the contract displayed in that group within TWS.
-#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DisplayGroupUpdate {
-    /// Contract information string (e.g., "265598@SMART")
-    pub contract_info: String,
-}
-
-impl DisplayGroupUpdate {
-    /// Creates a new DisplayGroupUpdate
-    pub fn new(contract_info: String) -> Self {
-        Self { contract_info }
-    }
-}
 
 impl StreamDecoder<DisplayGroupUpdate> for DisplayGroupUpdate {
     const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages] = &[IncomingMessages::DisplayGroupUpdated];

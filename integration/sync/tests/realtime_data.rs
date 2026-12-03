@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use ibapi::contracts::Contract;
+use ibapi::market_data::realtime::GenericTick;
 use ibapi::market_data::{IgnoreSize, MarketDataType, TradingHours};
 use ibapi::subscriptions::SubscriptionItem;
 use ibapi_integration_sync::connect;
@@ -44,7 +45,7 @@ fn market_data_generic_ticks() {
     let contract = Contract::stock("AAPL").build();
     let subscription = client
         .market_data(&contract)
-        .generic_ticks(&["233"])
+        .generic_ticks([GenericTick::RT_VOLUME])
         .subscribe()
         .expect("market_data generic_ticks failed");
 
@@ -87,7 +88,7 @@ fn tick_by_tick_all_last() {
     let client = connect(&client_id);
 
     let contract = Contract::stock("AAPL").build();
-    let subscription = client.tick_by_tick(&contract, 0).all_last().expect("tick_by_tick_all_last failed");
+    let subscription = client.tick_by_tick(&contract).all_last().expect("tick_by_tick_all_last failed");
 
     if let Some(Ok(SubscriptionItem::Data(trade))) = subscription.next_timeout(Duration::from_secs(15)) {
         assert!(trade.price > 0.0, "trade price should be positive");
@@ -101,7 +102,7 @@ fn tick_by_tick_bid_ask() {
 
     let contract = Contract::stock("AAPL").build();
     let subscription = client
-        .tick_by_tick(&contract, 0)
+        .tick_by_tick(&contract)
         .bid_ask(IgnoreSize::No)
         .expect("tick_by_tick_bid_ask failed");
 
@@ -117,7 +118,7 @@ fn tick_by_tick_midpoint() {
     let client = connect(&client_id);
 
     let contract = Contract::stock("AAPL").build();
-    let subscription = client.tick_by_tick(&contract, 0).mid_point().expect("tick_by_tick_midpoint failed");
+    let subscription = client.tick_by_tick(&contract).mid_point().expect("tick_by_tick_midpoint failed");
 
     if let Some(Ok(SubscriptionItem::Data(mp))) = subscription.next_timeout(Duration::from_secs(15)) {
         assert!(mp.price > 0.0, "midpoint should be positive");

@@ -9,11 +9,15 @@ use crate::subscriptions::sync::Subscription;
 use crate::{common::request_helpers, Error};
 
 use super::builder::{WshEventDataBuilder, WshEventFilterBuilder};
+use super::common::encoders::EventTarget;
 use super::common::stream_decoders::{WshEventDataRequest, WshMetadataRequest};
 use super::{encoders, AutoFill, WshEventData, WshMetadata};
 
 impl Client {
     /// Requests metadata from the WSH calendar.
+    ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
     ///
     /// # Examples
     ///
@@ -55,7 +59,8 @@ impl Client {
 
     /// Build a request for Wall Street Horizon events matching a JSON filter.
     ///
-    /// Terminal: [`WshEventFilterBuilder::subscribe`].
+    /// Terminals: [`WshEventFilterBuilder::fetch`] for TWS's first answer, or
+    /// [`WshEventFilterBuilder::subscribe`] for every answer, a stream with no end marker.
     ///
     /// # Arguments
     ///
@@ -69,28 +74,29 @@ impl Client {
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     ///
     /// let filter = "{}"; // see https://www.interactivebrokers.com/campus/ibkr-api-page/twsapi-doc/#wsheventdata-object
-    /// let subscription = client.wsh_event_data_by_filter(filter).subscribe().expect("request wsh event data failed");
-    /// for event in subscription.iter_data() {
-    ///     println!("{:?}", event.expect("decode error"));
-    /// }
+    /// let events = client.wsh_event_data_by_filter(filter).fetch().expect("request wsh event data failed");
+    /// println!("{}", events.data_json);
     /// ```
     pub fn wsh_event_data_by_filter<'a>(&'a self, filter: &'a str) -> WshEventFilterBuilder<'a, Self> {
         WshEventFilterBuilder::new(self, filter)
     }
 }
 
-/// Request events for one contract. Reached through
-/// [`WshEventDataBuilder::fetch`](super::builder::WshEventDataBuilder::fetch).
-pub(crate) fn wsh_event_data_by_contract(
+/// Request events for one contract or a filter and return the first answer, which ends the
+/// request: no cancel is sent after it. Reached through
+/// [`WshEventDataBuilder::fetch`](super::builder::WshEventDataBuilder::fetch) and
+/// [`WshEventFilterBuilder::fetch`](super::builder::WshEventFilterBuilder::fetch): both send the
+/// same request message, and TWS answers both with the same message.
+pub(crate) fn fetch_event_data(
     client: &Client,
-    contract_id: i32,
+    target: EventTarget<'_>,
     start_date: Option<Date>,
     end_date: Option<Date>,
-    limit: Option<i32>,
+    limit: Option<u16>,
     auto_fill: Option<AutoFill>,
 ) -> Result<WshEventData, Error> {
     request_helpers::blocking::one_shot_cancelling::<WshEventDataRequest>(client, |request_id| {
-        encoders::encode_request_wsh_event_data(request_id, Some(contract_id), None, start_date, end_date, limit, auto_fill)
+        encoders::encode_request_wsh_event_data(request_id, target, start_date, end_date, limit, auto_fill)
     })
 }
 
@@ -99,19 +105,13 @@ pub(crate) fn wsh_event_data_by_contract(
 pub(crate) fn wsh_event_data_by_filter(
     client: &Client,
     filter: &str,
-    limit: Option<i32>,
+    start_date: Option<Date>,
+    end_date: Option<Date>,
+    limit: Option<u16>,
     auto_fill: Option<AutoFill>,
 ) -> Result<Subscription<WshEventData>, Error> {
     let builder = client.request();
-    let request = encoders::encode_request_wsh_event_data(
-        builder.request_id(),
-        None,
-        Some(filter),
-        None, // start_date
-        None, // end_date
-        limit,
-        auto_fill,
-    )?;
+    let request = encoders::encode_request_wsh_event_data(builder.request_id(), EventTarget::Filter(filter), start_date, end_date, limit, auto_fill)?;
     builder.send(request)
 }
 

@@ -6,7 +6,7 @@
 //! cargo run --no-default-features --features sync --example account_summary
 //! ```
 
-use ibapi::accounts::{types::AccountGroup, AccountSummaryResult, AccountSummaryTags};
+use ibapi::accounts::{AccountSummaryResult, AccountSummaryTags};
 use ibapi::client::blocking::Client;
 
 fn main() {
@@ -25,9 +25,7 @@ fn main() {
         AccountSummaryTags::BUYING_POWER,
     ];
 
-    let subscription = client
-        .account_summary(&AccountGroup("All".to_string()), tags)
-        .expect("error requesting account summary");
+    let subscription = client.account_summary("All", tags).expect("error requesting account summary");
 
     for update in subscription.iter_data() {
         let update = match update {

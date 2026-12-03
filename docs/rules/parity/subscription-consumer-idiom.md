@@ -11,7 +11,7 @@ triggers:
   - collecting a Subscription into a Vec inside a Client method
 symbols: [Subscription, filter_data, SubscriptionItem, FilterDataStream, DisplayGroupSubscription]
 related: [dual-feature-types, no-parity-wrappers, exercise-production-code]
-precedents: ["#550", "#598", "#735", "#1081"]
+precedents: ["#550", "#598", "#735", "#1081", "#1515"]
 ---
 
 Two forms, chosen by whether the subscription outlives the loop:
@@ -59,6 +59,12 @@ loop exit and returns an empty `Vec`, so a TWS rejection looks like "nothing mat
 `matching_symbols` shipped that while its async twin returned the `Err`; `OrderBuilder::analyze`
 had it on both sides, on the one API where rejection is routine.
 
+The `Subscription` collectors pass it on: `collect_to_end_within` and `next_batch` return the
+error, and `collect_for` / `collect_until`, which keep a partial window, return it as a
+`CollectError` holding the rows read before it. None of them logs an `Err` and returns `Ok`. A
+`Client` method built on them gets the error; one with its own `while let Some(Ok(..))` loop
+does not.
+
 **No shared layer answers this.** The dispatcher produces the `Err`; whether it reaches the caller
 is decided per public entry point, so it is a per-method review question and a per-method test.
 See [exercise production code](../testing/exercise-production-code.md).
@@ -72,3 +78,6 @@ See [exercise production code](../testing/exercise-production-code.md).
 - #735 — swept `Some(Ok(..))` consumption sites after finding two that dropped routed errors.
 - #1081 — finished #598's sweep in sync doc examples, where `for x in &sub` had survived: thirteen
   sites moved to `iter_data()` with an explicit `Err` arm.
+- #1515 — `collect_for` / `collect_until` logged a terminal error, a TWS rejection included, at
+  `warn!` and returned the rows read before it as a plain `Vec`, while their siblings returned
+  the error. They now return `Result<Vec<T>, CollectError<T>>`, the rows kept in the error.
