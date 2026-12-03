@@ -32,10 +32,12 @@ use crate::{Error, ToField};
 pub(crate) mod common;
 
 mod builder;
+mod pacer;
 pub use builder::{
     date_spec, tick_anchor, HistoricalDataBuilder, HistoricalScheduleBuilder, HistoricalTicksBetweenBuilder, HistoricalTicksBuilder, PagingStop,
     TicksBetween, TicksBetweenError,
 };
+pub use pacer::HistoricalPacer;
 
 pub use super::{QuoteSide, TickAttributeBidAsk, TickAttributeLast, TickBidAsk, TickLast, TickMidpoint};
 
@@ -242,6 +244,33 @@ pub enum BarSize {
     Week,
     /// One-month bars.
     Month,
+}
+
+impl BarSize {
+    /// Whether IB's pacing rules for small bars, and so a [`HistoricalPacer`], count a request
+    /// for these bars: 30 seconds or smaller. Exhaustive so a new size forces a decision.
+    pub(crate) fn is_paced(self) -> bool {
+        match self {
+            BarSize::Sec | BarSize::Sec5 | BarSize::Sec10 | BarSize::Sec15 | BarSize::Sec30 => true,
+            BarSize::Min
+            | BarSize::Min2
+            | BarSize::Min3
+            | BarSize::Min4
+            | BarSize::Min5
+            | BarSize::Min10
+            | BarSize::Min15
+            | BarSize::Min20
+            | BarSize::Min30
+            | BarSize::Hour
+            | BarSize::Hour2
+            | BarSize::Hour3
+            | BarSize::Hour4
+            | BarSize::Hour8
+            | BarSize::Day
+            | BarSize::Week
+            | BarSize::Month => false,
+        }
+    }
 }
 
 impl Display for BarSize {
@@ -580,6 +609,47 @@ pub struct HistoricalData {
     pub bars: Vec<Bar>,
 }
 
+/// A failed request after the first in a split
+/// [`between`](HistoricalDataBuilder::between)`(..).fetch()` of 1-second bars, with the bars
+/// fetched before it. Carried by [`Error::BarsBetween`].
+///
+/// The fetched bars are complete from `fetched.start` to the range's end, so the rest of the
+/// range is `[start, fetched.start)`.
+///
+/// # Examples
+///
+/// ```
+/// use ibapi::market_data::historical::HistoricalData;
+/// use ibapi::Error;
+/// use time::OffsetDateTime;
+///
+/// /// The bars fetched, and the end of the part still to fetch when the fetch stopped early.
+/// fn bars_and_rest(result: Result<HistoricalData, Error>) -> Result<(HistoricalData, Option<OffsetDateTime>), Error> {
+///     match result {
+///         Ok(data) => Ok((data, None)),
+///         Err(Error::BarsBetween(partial)) => {
+///             eprintln!("stopped at {}: {}", partial.fetched.start, partial.error);
+///             // Fetch `between(start, rest_end)` later (after a pacing violation, once IB's
+///             // ten-minute window allows) and prepend its bars.
+///             let rest_end = partial.fetched.start;
+///             Ok((partial.fetched, Some(rest_end)))
+///         }
+///         Err(e) => Err(e),
+///     }
+/// }
+/// # let _ = bars_and_rest;
+/// ```
+#[derive(Clone, Debug, thiserror::Error)]
+#[error("{error} ({} bars fetched before the failed request)", .fetched.bars.len())]
+pub struct BarsBetweenError {
+    /// Why the request failed.
+    #[source]
+    pub error: Error,
+    /// The bars of the requests before it, oldest first: every bar in
+    /// `[fetched.start, fetched.end)`, where `fetched.end` is the range's end.
+    pub fetched: HistoricalData,
+}
+
 impl HistoricalData {
     /// Keeps the bars in `[start, end)` and reports that range as the window.
     ///
@@ -696,6 +766,11 @@ impl BarRequest<'_> {
             self.trading_hours.use_rth(),
             keep_up_to_date,
         )
+    }
+
+    /// Whether a [`HistoricalPacer`] counts this request; see [`BarSize::is_paced`].
+    pub(crate) fn is_paced(&self) -> bool {
+        self.bar_size.is_paced()
     }
 }
 
