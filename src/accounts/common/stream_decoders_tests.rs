@@ -238,7 +238,7 @@ mod position_update_multi_tests {
                 assert_eq!(pos.contract.contract_id, 12345);
                 assert_eq!(pos.position as i32, 100);
                 assert_eq!(pos.average_cost, 50.25);
-                assert_eq!(pos.model_code.as_deref(), Some(TEST_MODEL_CODE));
+                assert_eq!(pos.model_code, TEST_MODEL_CODE);
             }
             _ => panic!("Expected Position variant"),
         }
@@ -391,7 +391,7 @@ mod account_update_multi_tests {
         match result {
             AccountUpdateMulti::AccountMultiValue(val) => {
                 assert_eq!(val.account, TEST_ACCOUNT);
-                assert_eq!(val.model_code.as_deref(), Some(TEST_MODEL_CODE));
+                assert_eq!(val.model_code, TEST_MODEL_CODE);
                 assert_eq!(val.key, "NetLiquidation");
                 assert_eq!(val.value, "123456.78");
                 assert_eq!(val.currency, "USD");

@@ -70,19 +70,28 @@ Scanner subscriptions and their data rows. Format: [README](README.md).
   above `u16::MAX`), whether the 50-row cap differs by account type or subscription, RTH, refreshes after
   the first frame.
 
-### Row fields: bond rows carry no `market_name`
+### Row fields: bond and index rows carry no `market_name`
 
-*Live 2026-11-15 weekend (Sunday 08:08 and 12:03 ET), paper, server 226.*
+*Live 2026-12-03 00:56 ET (Thursday, off-hours), paper, server 226.*
 
-- `reqScannerSubscription`, the `ScannerDataElement`s of the `ScannerData` frames, 5 rows per
-  scan:
-  - two stock scans (`STK`, `MOST_ACTIVE`, with and without a location code), 10 rows:
-    `rank`, `contract` and `market_name`. `market_name` equalled the contract's
-    `trading_class` in all 10 (`SCM`, `NMS`, `SOXL`).
-  - three bond scans (`BOND`, `BOND.US`, `NEAR_MATURITY_DATE`), 15 rows: `rank` and `contract`
-    only.
-  - `combo_key` was absent in all 25.
+- `reqScannerSubscription` with `numberOfRows` 10, the raw `ScannerDataElement`s of the first
+  `ScannerData` frame of each scan, 60 rows over 6 scans:
+  - stock scans (`STK`, `MOST_ACTIVE` with `STK.US.MAJOR` and with no location code;
+    `TOP_PERC_GAIN` with `STK.US.MAJOR`) and an ETF scan (`ETF.EQ.US`, `ETF.EQ.US.MAJOR`,
+    `MOST_ACTIVE`), 40 rows: `rank`, `contract` and `market_name`. `market_name` equalled the
+    contract's `trading_class` in all 40 (`NMS`, `SCM`, `SOXL`, `SPY`, ...).
+  - a bond scan (`BOND`, `BOND.US`, `NEAR_MATURITY_DATE`), 10 rows, and an index scan
+    (`IND.US`, `IND.US`, `TOP_PERC_GAIN`), 10 rows: `rank` and `contract` only. The index rows'
+    contracts carried no `trading_class` either.
+  - every row carried a `contract`; `combo_key`, `distance`, `benchmark` and `projection` were
+    absent from all 60.
 - A row holds nothing else the crate decodes, so `ScannerData` carries `contract`,
   `market_name: Option<String>` and `combo_key: Option<String>`, not a `ContractDetails`.
-- **Not probed:** futures and option scans (not requested in these runs; `FUT.US` drew 492 in
-  the #1234 run) and combo/EFP scans, so what a `combo_key` holds is unknown.
+- No row arrived without a contract. The C# client skips such a row, and so does
+  `decode_scanner_data_proto`, rather than return one with an empty `Contract`.
+- `FUT.US` / `MOST_ACTIVE` and `STOCK.EU` / `STK.EU.IBIS` / `MOST_ACTIVE` drew 492 (market
+  data permissions) and no rows.
+- Earlier, 2026-11-15 weekend, server 226: 2 stock scans and 3 bond scans, 25 rows, the same
+  pattern (`market_name` on stock rows only, no `combo_key`).
+- **Not probed:** futures, European stock and option scans (492 on this account), combo/EFP
+  scans, so what a `combo_key` holds is unknown; RTH; refreshes after the first frame.

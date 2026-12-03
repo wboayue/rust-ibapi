@@ -54,59 +54,8 @@ fn server_log_level_round_trip() {
     );
 }
 
-#[test]
-fn model_code_serde() {
-    use serde_json::{json, Value};
-
-    // (case, field value, serialized value); loading the serialized value gives the row back
-    let rows: [(&str, Option<&str>, Value); 2] = [("none is null", None, Value::Null), ("some is a string", Some("Tech"), json!("Tech"))];
-    for (case, value, serialized) in rows {
-        let position = PositionMulti {
-            model_code: value.map(String::from),
-            ..Default::default()
-        };
-        let json = serde_json::to_value(&position).unwrap();
-        assert_eq!(json["model_code"], serialized, "PositionMulti {case}");
-        assert_eq!(serde_json::from_value::<PositionMulti>(json).unwrap(), position, "PositionMulti {case}");
-
-        let row = AccountMultiValue {
-            model_code: value.map(String::from),
-            ..Default::default()
-        };
-        let json = serde_json::to_value(&row).unwrap();
-        assert_eq!(json["model_code"], serialized, "AccountMultiValue {case}");
-        assert_eq!(
-            serde_json::from_value::<AccountMultiValue>(json).unwrap(),
-            row,
-            "AccountMultiValue {case}"
-        );
-    }
-
-    // 5.x wrote `""` for no model code; it loads as `None`, as do `null` and a missing key.
-    let loads: [(&str, Option<Value>); 3] = [("missing key", None), ("null", Some(Value::Null)), ("empty string", Some(json!("")))];
-    for (case, stored) in loads {
-        let mut position = serde_json::to_value(PositionMulti::default()).unwrap();
-        let mut row = serde_json::to_value(AccountMultiValue::default()).unwrap();
-        for json in [&mut position, &mut row] {
-            let fields = json.as_object_mut().unwrap();
-            match &stored {
-                Some(value) => fields.insert("model_code".into(), value.clone()),
-                None => fields.remove("model_code"),
-            };
-        }
-        assert_eq!(
-            serde_json::from_value::<PositionMulti>(position).unwrap().model_code,
-            None,
-            "PositionMulti {case}"
-        );
-        assert_eq!(
-            serde_json::from_value::<AccountMultiValue>(row).unwrap().model_code,
-            None,
-            "AccountMultiValue {case}"
-        );
-    }
-}
-
+/// Unset serializes as `null`; 6.x JSON, which wrote `0.0` for a figure TWS left out, loads as a
+/// value, not `None`.
 #[test]
 fn unrealized_pnl_serde() {
     use serde_json::{json, Value};
@@ -116,7 +65,6 @@ fn unrealized_pnl_serde() {
     assert_eq!(json["unrealized_pnl"], Value::Null);
     assert_eq!(serde_json::from_value::<AccountPortfolioValue>(json).unwrap(), unset);
 
-    // 5.x wrote `0.0` for a figure TWS left out; it loads as a value, not `None`.
     let mut stored = serde_json::to_value(&unset).unwrap();
     stored["unrealized_pnl"] = json!(0.0);
     assert_eq!(serde_json::from_value::<AccountPortfolioValue>(stored).unwrap().unrealized_pnl, Some(0.0));

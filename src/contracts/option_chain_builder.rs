@@ -65,7 +65,17 @@ impl<'a, C> OptionChainBuilder<'a, C> {
     /// - `SecurityType::Future` with no exchange, i.e. built by `option_chain`, which never
     ///   sets one, is a request shape no value fixes: [`Error::InvalidArgument`].
     /// - An empty exchange given to `futures_option_chain` is a bad value: [`Error::Validation`].
+    ///
+    /// TWS answers contract id `0` with 321 "Invalid contract id" (live: 2026-11-23, server 223,
+    /// and 2026-12-03, server 226, paper; AAPL). Also a bad value: [`Error::Validation`].
     fn check_request(&self) -> Result<(), Error> {
+        if self.contract_id == 0 {
+            return Err(Error::Validation(ValidationError::InvalidField {
+                field: "OptionChainBuilder::contract_id",
+                value: "0".to_owned(),
+                reason: format!("TWS needs the contract id of the underlying {}; it rejects 0", self.symbol),
+            }));
+        }
         match &self.fut_fop_exchange {
             None if self.security_type == SecurityType::Future => Err(Error::InvalidArgument(
                 "option_chain: a futures underlying needs an exchange; use futures_option_chain".into(),
@@ -159,6 +169,8 @@ impl<'a> OptionChainBuilder<'a, crate::client::sync::Client> {
     ///   exchange for it, which only `futures_option_chain` sends.
     /// - [`Error::Validation`] for `futures_option_chain` with an empty exchange, which TWS
     ///   rejects as it does a missing one.
+    /// - [`Error::Validation`] for contract id `0`, which TWS rejects with code 321
+    ///   "Invalid contract id".
     ///
     /// # Examples
     ///
@@ -248,6 +260,8 @@ impl<'a> OptionChainBuilder<'a, crate::client::r#async::Client> {
     ///   exchange for it, which only `futures_option_chain` sends.
     /// - [`Error::Validation`] for `futures_option_chain` with an empty exchange, which TWS
     ///   rejects as it does a missing one.
+    /// - [`Error::Validation`] for contract id `0`, which TWS rejects with code 321
+    ///   "Invalid contract id".
     ///
     /// # Examples
     ///

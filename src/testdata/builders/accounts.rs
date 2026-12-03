@@ -306,7 +306,7 @@ impl ResponseProtoEncoder for AccountDownloadEndResponse {
 pub struct AccountUpdateMultiResponse {
     pub request_id: i32,
     pub account: String,
-    pub model_code: Option<String>,
+    pub model_code: String,
     pub key: String,
     pub value: String,
     pub currency: String,
@@ -317,7 +317,7 @@ impl Default for AccountUpdateMultiResponse {
         Self {
             request_id: TEST_TICKER_ID,
             account: TEST_ACCOUNT.to_string(),
-            model_code: None,
+            model_code: String::new(),
             key: "CashBalance".to_string(),
             value: "94629.71".to_string(),
             currency: "USD".to_string(),
@@ -331,7 +331,7 @@ impl AccountUpdateMultiResponse {
         self
     }
     pub fn model_code(mut self, v: impl Into<String>) -> Self {
-        self.model_code = Some(v.into());
+        self.model_code = v.into();
         self
     }
     pub fn key(mut self, v: impl Into<String>) -> Self {
@@ -355,7 +355,7 @@ impl ResponseProtoEncoder for AccountUpdateMultiResponse {
         proto::AccountUpdateMulti {
             req_id: Some(self.request_id),
             account: Some(self.account.clone()),
-            model_code: self.model_code.clone(),
+            model_code: Some(self.model_code.clone()),
             key: Some(self.key.clone()),
             value: Some(self.value.clone()),
             currency: Some(self.currency.clone()),

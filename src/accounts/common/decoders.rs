@@ -144,14 +144,14 @@ pub(crate) fn decode_position_multi_proto(p: crate::proto::PositionMulti) -> Res
         contract,
         position: required_decimal(p.position.as_deref(), "position", "PositionMulti")?,
         average_cost: p.avg_cost.unwrap_or_default(),
-        model_code: p.model_code.filter(|m| !m.is_empty()),
+        model_code: p.model_code.unwrap_or_default(),
     })
 }
 
 pub(crate) fn decode_account_multi_value_proto(p: crate::proto::AccountUpdateMulti) -> Result<AccountMultiValue, Error> {
     Ok(AccountMultiValue {
         account: p.account.unwrap_or_default(),
-        model_code: p.model_code.filter(|m| !m.is_empty()),
+        model_code: p.model_code.unwrap_or_default(),
         key: p.key.unwrap_or_default(),
         value: p.value.unwrap_or_default(),
         currency: p.currency.unwrap_or_default(),

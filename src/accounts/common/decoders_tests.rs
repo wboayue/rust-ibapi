@@ -137,43 +137,23 @@ fn decode_account_portfolio_value_proto_works() {
     assert_eq!(result.account, Some("DU1234".into()));
 }
 
-/// TWS left `unrealized_pnl` out of a flat crypto position's row (live 2026-11-15,
+/// TWS left `unrealized_pnl` out of a flat position's row (live 2026-11-15,
 /// `docs/wire-facts/accounts.md`). Absent decodes as `None`; an explicit `0.0` stays a value.
 #[test]
 fn decode_account_portfolio_value_unrealized_pnl() {
     use crate::testdata::builders::accounts::portfolio_value;
     use crate::testdata::builders::ResponseProtoEncoder;
 
-    for (wire, expected) in [(None, None), (Some(f64::MAX), None), (Some(0.0), Some(0.0)), (Some(-44.54), Some(-44.54))] {
+    let cases = [
+        ("absent", None, None),
+        ("f64::MAX sentinel", Some(f64::MAX), None),
+        ("explicit zero", Some(0.0), Some(0.0)),
+        ("loss", Some(-44.54), Some(-44.54)),
+    ];
+    for (name, wire, expected) in cases {
         let p = portfolio_value().unrealized_pnl(wire).to_proto();
         let result = super::decode_account_portfolio_value_proto(p).unwrap();
-        assert_eq!(result.unrealized_pnl, expected, "{wire:?}");
-    }
-}
-
-/// TWS left `model_code` out of every row of requests that named none, on an account
-/// without models (live 2026-11-15, `docs/wire-facts/accounts.md`). Absent and empty both
-/// decode as `None`.
-#[test]
-fn decode_multi_rows_model_code() {
-    use crate::testdata::builders::accounts::account_update_multi;
-    use crate::testdata::builders::positions::position_multi;
-    use crate::testdata::builders::ResponseProtoEncoder;
-
-    for (wire, expected) in [(None, None), (Some(""), None), (Some("Tech"), Some("Tech"))] {
-        let p = crate::proto::PositionMulti {
-            model_code: wire.map(String::from),
-            ..position_multi().to_proto()
-        };
-        let result = super::decode_position_multi_proto(p).unwrap();
-        assert_eq!(result.model_code.as_deref(), expected, "PositionMulti {wire:?}");
-
-        let p = crate::proto::AccountUpdateMulti {
-            model_code: wire.map(String::from),
-            ..account_update_multi().to_proto()
-        };
-        let result = super::decode_account_multi_value_proto(p).unwrap();
-        assert_eq!(result.model_code.as_deref(), expected, "AccountUpdateMulti {wire:?}");
+        assert_eq!(result.unrealized_pnl, expected, "{name}");
     }
 }
 
@@ -265,7 +245,7 @@ fn decode_position_multi_proto_works() {
     assert_eq!(result.contract.contract_id, 265598);
     assert_eq!(result.position, 50.0);
     assert_eq!(result.average_cost, 148.5);
-    assert_eq!(result.model_code.as_deref(), Some("Tech"));
+    assert_eq!(result.model_code, "Tech");
 }
 
 #[test]
@@ -281,7 +261,7 @@ fn decode_account_multi_value_proto_works() {
 
     let result = super::decode_account_multi_value_proto(proto_msg).unwrap();
     assert_eq!(result.account, "DU1234");
-    assert_eq!(result.model_code.as_deref(), Some("Tech"));
+    assert_eq!(result.model_code, "Tech");
     assert_eq!(result.key, "NetLiquidation");
     assert_eq!(result.value, "100000");
     assert_eq!(result.currency, "USD");
@@ -317,7 +297,7 @@ fn decode_position_multi_proto_via_builder() {
     assert_eq!(result.contract.symbol.to_string(), "AAPL");
     assert_eq!(result.position, 50.0);
     assert_eq!(result.average_cost, 148.5);
-    assert_eq!(result.model_code.as_deref(), Some("Tech"));
+    assert_eq!(result.model_code, "Tech");
 }
 
 #[test]
@@ -377,7 +357,7 @@ fn decode_account_multi_value_proto_via_builder() {
     let result = super::decode_account_multi_value_proto(p).unwrap();
 
     assert_eq!(result.account, "DU1");
-    assert_eq!(result.model_code.as_deref(), Some("Tech"));
+    assert_eq!(result.model_code, "Tech");
     assert_eq!(result.key, "NetLiquidation");
     assert_eq!(result.value, "100000");
     assert_eq!(result.currency, "USD");

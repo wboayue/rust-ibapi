@@ -333,12 +333,8 @@ pub struct PositionMulti {
     pub position: f64,
     /// Average cost of shares
     pub average_cost: f64,
-    /// Model code for the position. `None` when the frame has none: TWS left it out of every row of a
-    /// request that named no model code (live: 2026-11-15, paper; see
-    /// `docs/wire-facts/accounts.md#modelcode-omitted-when-no-model-is-requested`). An empty
-    /// one also reads as `None`, and serde loads a stored `""` as `None`.
-    #[serde(default, deserialize_with = "crate::messages::deserialize_non_empty")]
-    pub model_code: Option<String>,
+    /// Model code for the position
+    pub model_code: String,
 }
 
 /// Family code assigned to a group of accounts.
@@ -403,9 +399,10 @@ pub struct AccountPortfolioValue {
     pub market_value: f64,
     /// Average cost per share
     pub average_cost: f64,
-    /// Unrealized profit and loss. `None` when TWS leaves the figure out, as seen on a flat
-    /// crypto position (live: 2026-11-15, paper; see
-    /// `docs/wire-facts/accounts.md#flat-position-sends-0`).
+    /// Unrealized profit and loss. `None` when TWS leaves the figure out, as it did for a flat
+    /// position (live: 2026-11-15, paper; see
+    /// `docs/wire-facts/accounts.md#flat-position-sends-0`): nothing is unrealized there.
+    /// IB's C# client reads the missing figure as `0`.
     pub unrealized_pnl: Option<f64>,
     /// Realized profit and loss
     pub realized_pnl: f64,
@@ -446,12 +443,8 @@ pub enum AccountUpdateMulti {
 pub struct AccountMultiValue {
     /// Account ID
     pub account: String,
-    /// Model code. `None` when the frame has none: TWS left it out of every row of a
-    /// request that named no model code (live: 2026-11-15, paper; see
-    /// `docs/wire-facts/accounts.md#modelcode-omitted-when-no-model-is-requested`). An empty
-    /// one also reads as `None`, and serde loads a stored `""` as `None`.
-    #[serde(default, deserialize_with = "crate::messages::deserialize_non_empty")]
-    pub model_code: Option<String>,
+    /// Model code
+    pub model_code: String,
     /// Key describing the value, with the [`LEDGER_PREFIX`] on per-currency ledger rows when
     /// the TWS setting is on
     pub key: String,

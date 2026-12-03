@@ -1,11 +1,10 @@
 # Migration Guide: 5.x to 6.0
 
-This guide covers the breaking changes in `ibapi` 6.0, which is in development on `main`. The
-sections are grouped by area. Each breaking change adds its section at the end of its area, and
-its row to that area's table in [Contents](#contents) with its class, in the PR that makes it.
+This guide covers the breaking changes in `ibapi` 6.0.0. The sections are grouped by area,
+and each has a row in its area's table in [Contents](#contents) with its class.
 For 4.x → 5.0, see [`migration-5.0.md`](migration-5.0.md).
 
-Planned changes are tracked on the
+The changes were tracked on the
 [6.0 milestone](https://github.com/wboayue/rust-ibapi/milestone/11).
 
 ## Contents
@@ -111,6 +110,8 @@ rows and notes.
 | [`SecurityType::Other` is `SecurityType::Unknown`](#securitytypeother-is-securitytypeunknown) | compile |  |
 | [`OptionChainBuilder::exchange` is `futures_option_chain`](#optionchainbuilderexchange-is-futures_option_chain) | mixed | `option_chain` with `SecurityType::Future` is `InvalidArgument`, not TWS's 321 |
 | [`FuturesBuilder::front_month()` and `ContractMonth::front()` are removed](#futuresbuilderfront_month-and-contractmonthfront-are-removed) | compile |  |
+| [`Contract::multiplier` is `Option<f64>`](#contractmultiplier-is-optionf64) | compile + serde | serde: a number or `null`, was a string; 5.x `""` and numeric strings load |
+| [`ContractDetails::under_symbol` and `under_security_type` are `underlying_symbol` and `underlying_security_type`](#contractdetailsunder_symbol-and-under_security_type-are-underlying_symbol-and-underlying_security_type) | compile + serde | serde keys renamed |
 
 **[Orders and executions](#orders-and-executions)**
 
@@ -200,7 +201,6 @@ rows and notes.
 | [`PositionUpdate::End`, `PositionUpdateMulti::End` and `FamilyCode::account`](#positionupdateend-positionupdatemultiend-and-familycodeaccount) | compile + serde | serde key `account` |
 | [Account newtypes live at `accounts::`; `account_summary` takes `impl Into<AccountGroup>`](#account-newtypes-live-at-accounts-account_summary-takes-impl-intoaccountgroup) | compile |  |
 | [`AccountSummaryTags::REQ_T_EQUITY` and `REQ_T_MARGIN` are `REG_T_EQUITY` and `REG_T_MARGIN`](#accountsummarytagsreq_t_equity-and-req_t_margin-are-reg_t_equity-and-reg_t_margin) | compile |  |
-| [`AccountPortfolioValue::unrealized_pnl`, `PositionMulti::model_code` and `AccountMultiValue::model_code` are `Option`](#accountportfoliovalueunrealized_pnl-positionmultimodel_code-and-accountmultivaluemodel_code-are-option) | compile + serde | serde: unset is `null`; a stored `""` model code loads as `None` |
 
 **[News, scanner and WSH](#news-scanner-and-wsh)**
 
@@ -1445,14 +1445,17 @@ doesn't model is `SecurityType::Unknown`.
 if details.under_security_type == "FUT" { /* futures option */ }
 
 // 6.0
-if details.under_security_type == Some(SecurityType::Future) { /* futures option */ }
-let code = details.under_security_type.as_ref().map_or("", SecurityType::as_str); // the 5.x text
+if details.underlying_security_type == Some(SecurityType::Future) { /* futures option */ }
+let code = details.underlying_security_type.as_ref().map_or("", SecurityType::as_str); // the 5.x text
 ```
+
+The field is also renamed `underlying_security_type` ([`underlying_` names](#contractdetailsunder_symbol-and-under_security_type-are-underlying_symbol-and-underlying_security_type)).
 
 The compiler finds every use as a `String`. It doesn't catch the serialized form:
 `ContractDetails` derives `Serialize` / `Deserialize`, and an unset field now serializes as
-`null` where it was `""`. A set field is the wire code (`"STK"`, [wire enums](#wire-enums-serialize-in-their-wire-form)) as in 5.x, so 5.x JSON with
-a code still deserializes; one with `""` doesn't.
+`null` where it was `""`. A set field is the wire code (`"STK"`, [wire enums](#wire-enums-serialize-in-their-wire-form)) as in 5.x.
+5.x `ContractDetails` JSON no longer loads
+([`underlying_` names](#contractdetailsunder_symbol-and-under_security_type-are-underlying_symbol-and-underlying_security_type)).
 
 ### `ContractDescription::derivative_security_types` is `Vec<SecurityType>`
 
@@ -1495,7 +1498,7 @@ An unset security type had two spellings. A `Contract` built without one, by
 `Contract::default()` or by a `ContractBuilder` with no `.security_type(..)`, held
 `SecurityType::Stock`, the enum's `Default`, and sent `STK`. A contract TWS sent without a
 `secType` decoded as `SecurityType::Other("")`. Both are now `None`, as for
-`ContractDetails::under_security_type` ([`under_security_type`](#contractdetailsunder_security_type-is-optionsecuritytype)). `SecurityType` no longer implements `Default`.
+`ContractDetails::underlying_security_type` ([`under_security_type`](#contractdetailsunder_security_type-is-optionsecuritytype)). `SecurityType` no longer implements `Default`.
 
 ```rust,ignore
 // 5.x
@@ -1774,7 +1777,8 @@ let btc = Contract::crypto("BTC").build();
 ```
 
 Each builds the same `Contract` as the 5.x line except for an option's multiplier, which is
-`"100"` where the 5.x constructor left it empty unless `.multiplier(..)` set it. Set
+`Some(100.0)` where the 5.x constructor left it empty unless `.multiplier(..)` set it (see
+[`Contract::multiplier` is `Option<f64>`](#contractmultiplier-is-optionf64)). Set
 `.multiplier(..)` on the option builder for another value.
 
 At the call site, `build()` cannot fail for stocks, futures, continuous futures and crypto, so
@@ -1938,6 +1942,73 @@ let cl = client
 `Client::front_month` follows IB's roll, which can be later than the earliest listing: on
 2026-12-02 it returned GCG7 and ZNH7 while GCZ6 and ZNZ6 were still listed. To roll by your
 own rule, list every month with `Contract::futures(..).any_month()` and `contract_details`.
+
+### `Contract::multiplier` is `Option<f64>`
+
+The field was a `String`, `""` when unset, over a request field TWS reads as a number. The client
+parsed the text when it sent a request, and left text that did not parse (`"100x"`, `"1,000"`,
+`" 50"`) out of the request without an error. It is now `Option<f64>`, `None` when unset, like
+`strike`. A contract TWS sends without a multiplier (stocks, bonds, crypto, indexes) decodes to
+`None`, as it decoded to `""`. Fractional values exist: MBT and MET use `0.1`
+([wire facts](wire-facts/contracts.md#multiplier-is-fractional-mbt-and-met-use-01)).
+
+`ContractBuilder::multiplier` takes `impl Into<f64>` instead of `impl Into<String>`, as the
+option, futures and continuous futures builders already do. `ContractBuilder::build` returns
+`ValidationError::InvalidField` for a multiplier that is not positive and finite, as
+`OptionBuilder::build` does. `OptionChain::multiplier` stays a
+`String` (TWS sends it as text); to copy it into a `Contract`, parse it:
+`multiplier: chain.multiplier.parse().ok()`.
+
+```rust,ignore
+// 5.x
+let fop = Contract { multiplier: "50".to_string(), ..contract };
+let es = ContractBuilder::new().symbol("ES").multiplier("50");
+if details.contract.multiplier.is_empty() { /* no multiplier */ }
+if details.contract.multiplier == "100" { /* ... */ }
+println!("{}", details.contract.multiplier);
+
+// 6.0
+let fop = Contract { multiplier: Some(50.0), ..contract };
+let es = ContractBuilder::new().symbol("ES").multiplier(50);
+if details.contract.multiplier.is_none() { /* no multiplier */ }
+if details.contract.multiplier == Some(100.0) { /* ... */ }
+if let Some(multiplier) = details.contract.multiplier {
+    println!("{multiplier}");
+}
+```
+
+The compiler finds every read or write of the field as a `String` and every
+`ContractBuilder::multiplier` call with text; integer arguments (`.multiplier(50)`) compile. `Debug`
+output of a `Contract` shows `Some(100.0)` where it showed `"100"`. The
+wire is unchanged for anything that compiles: 5.x text that parsed was sent as the same number,
+and `None` sends no multiplier, as `""` did.
+
+A serialized `Contract`, and every type that holds one (positions, orders, executions), writes the
+multiplier as a number, or `null` when unset, where it wrote a string (`"100"`, `""`).
+Deserializing a human-readable format such as JSON also reads the 5.x string: `""` as `None` and
+numeric text as the number, so 5.x JSON loads; text that is not a number fails to load. The
+`utoipa` schema is a nullable number.
+
+### `ContractDetails::under_symbol` and `under_security_type` are `underlying_symbol` and `underlying_security_type`
+
+`ContractDetails::under_symbol` is `underlying_symbol` and `under_security_type` is
+`underlying_security_type`, the prefix of `ContractDetails::underlying_contract_id`
+([field renames](#contractdetails-and-optioncomputation-field-renames)) and
+`OptionChain::underlying_contract_id`. Types and values are unchanged.
+
+```rust,ignore
+// 5.x
+println!("{} {}", details.under_symbol, details.under_security_type);
+
+// 6.0
+println!("{} {:?}", details.underlying_symbol, details.underlying_security_type);
+```
+
+The compiler finds every use. It doesn't catch the serialized form: `ContractDetails` derives
+`Serialize` / `Deserialize`, so its JSON keys are now `underlying_symbol` and
+`underlying_security_type`, with no alias for the old ones, as for `underlying_contract_id`.
+JSON written by 5.x already fails to load (it has no `underlying_contract_id`). The `utoipa`
+schema renames both properties.
 
 ## Orders and executions
 
@@ -3450,7 +3521,7 @@ for d in client.market_depth_exchanges()? {
 ```
 
 A security type code the crate doesn't model is `SecurityType::Unknown`, as for
-`ContractDetails::under_security_type` ([`under_security_type`](#contractdetailsunder_security_type-is-optionsecuritytype)). The compiler finds every use. It doesn't catch the
+`ContractDetails::underlying_security_type` ([`under_security_type`](#contractdetailsunder_security_type-is-optionsecuritytype)). The compiler finds every use. It doesn't catch the
 `utoipa` schema: its `exchange_name` property is now `exchange`, `security_type` is nullable,
 and `aggregated_group` is an integer. `DepthMarketDataDescription` had no serde derive in 5.x.
 
@@ -4052,46 +4123,6 @@ let summary = client.account_summary("All", tags)?;
 The compiler finds every use. Nothing changes on the wire, and `AccountSummaryTags::ALL` holds
 the same 30 tags: every constant except `LEDGER`, with `LEDGER_ALL` in its place.
 
-### `AccountPortfolioValue::unrealized_pnl`, `PositionMulti::model_code` and `AccountMultiValue::model_code` are `Option`
-
-`AccountPortfolioValue::unrealized_pnl` was `f64`, and a figure TWS left out of the
-`PortfolioValue` frame decoded as `0.0`, indistinguishable from a real zero. TWS left it out of a
-flat crypto position's row ([wire facts](wire-facts/accounts.md#flat-position-sends-0)). It is
-now `Option<f64>`, `None` for a figure TWS left out, as the [PnL figures](#pnl-figures-are-optionf64)
-are.
-
-`PositionMulti::model_code` and `AccountMultiValue::model_code` were `String`, empty when the row
-had no model code. TWS left the field out of every row of two requests that named no model
-code, on a single account without models
-([wire facts](wire-facts/accounts.md#modelcode-omitted-when-no-model-is-requested)). They are now
-`Option<String>`, `None` when TWS sends the field absent or empty, as
-[`Notice::advanced_order_reject_json`](#noticeadvanced_order_reject_json-is-optionstring) is.
-
-```rust,ignore
-// 5.x
-println!("unrealized {:.2}", row.unrealized_pnl);
-if !position.model_code.is_empty() {
-    by_model(&position.model_code);
-}
-
-// 6.0
-if let Some(unrealized) = row.unrealized_pnl {
-    println!("unrealized {unrealized:.2}");
-}
-let unrealized = row.unrealized_pnl.unwrap_or(0.0); // where the old numeric reading is wanted
-if let Some(model) = &position.model_code {
-    by_model(model);
-}
-```
-
-The compiler finds every use of the three fields as `f64` or `String`, struct literals included.
-
-It does not catch the serialized form. `AccountPortfolioValue`, `PositionMulti` and
-`AccountMultiValue` derive `Serialize` / `Deserialize`, and an unset field now serializes as
-`null`, where it was `0.0` or `""`. JSON
-written by 5.x still deserializes: a stored `""` model code reads back as `None`, and a stored
-`0.0` unrealized PnL as `Some(0.0)`, not `None`.
-
 ## News, scanner and WSH
 
 ### `ArticleType` keeps unrecognized codes
@@ -4364,8 +4395,8 @@ the row carries:
 | `contract_details.market_name: String` | `market_name: Option<String>` |
 | `leg: String` | `combo_key: Option<String>` |
 
-`market_name` is `None` when TWS leaves it out, as it did in every probed bond scan row
-([wire facts](wire-facts/scanner.md#row-fields-bond-rows-carry-no-market_name)), and
+`market_name` is `None` when TWS leaves it out, as it did in every probed bond and index scan row
+([wire facts](wire-facts/scanner.md#row-fields-bond-and-index-rows-carry-no-market_name)), and
 `combo_key` is `None` for a row without one; both are `None` for an empty string too. For the
 rest of a contract's details, call `contract_details` with the row's contract.
 

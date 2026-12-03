@@ -2991,6 +2991,45 @@ async fn reconnect_refreshes_handshake_state() {
     assert_eq!(server_version.get(), new_version, "server version should be the reconnect handshake's");
 }
 
+/// Listing another client's open order makes TWS raise this client's next
+/// valid order id past it without saying so; the dispatcher raises the local
+/// floor to match. Only another client's `OpenOrder` does: this client's own
+/// order and a completed order leave it, and it never lowers the counter.
+#[tokio::test]
+async fn foreign_open_order_raises_order_id_floor() {
+    use crate::client::id_generator::ClientIdManager;
+    use crate::common::test_utils::listed_orders::{listed_order_cases, next_two_checked};
+
+    for case in listed_order_cases(CLIENT_ID) {
+        let (stream, bus) = make_bus();
+        let order_ids = Arc::new(ClientIdManager::new(case.start).unwrap());
+        bus.set_handshake_state(HandshakeState {
+            order_ids: order_ids.clone(),
+            server_version: Arc::new(ServerVersion::new(server_versions::PROTOBUF_REST_MESSAGES_3)),
+        });
+        // Read last: once it routes, the frame before it has been dispatched.
+        let mut end = bus.send_shared_request(OutgoingMessages::RequestAllOpenOrders, vec![]).await.unwrap();
+
+        stream.push_inbound(case.frame);
+        stream.push_inbound(helpers::binary_proto(
+            IncomingMessages::OpenOrderEnd as i32,
+            &crate::testdata::builders::orders::open_order_end().to_proto(),
+        ));
+        bus.clone().process_messages().expect("process_messages");
+        loop {
+            let item = tokio::time::timeout(Duration::from_secs(2), end.next_routed())
+                .await
+                .expect("open orders reply never ended")
+                .expect("channel closed");
+            if matches!(&item, RoutedItem::Response(m) if m.message_type() == IncomingMessages::OpenOrderEnd) {
+                break;
+            }
+        }
+
+        assert_eq!(next_two_checked(&order_ids, case.label), case.expected, "{}", case.label);
+    }
+}
+
 #[tokio::test]
 async fn send_shared_request_unsupported_returns_error() {
     let (_, bus) = make_bus();

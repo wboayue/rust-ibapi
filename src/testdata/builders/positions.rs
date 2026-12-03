@@ -19,7 +19,7 @@ pub struct PositionResponse {
     pub last_trade_date_or_contract_month: String,
     pub strike: Option<f64>,
     pub right: String,
-    pub multiplier: String,
+    pub multiplier: Option<f64>,
     pub exchange: String,
     pub currency: String,
     pub local_symbol: String,
@@ -38,7 +38,7 @@ impl Default for PositionResponse {
             last_trade_date_or_contract_month: String::new(),
             strike: None,
             right: String::new(),
-            multiplier: String::new(),
+            multiplier: None,
             exchange: "NASDAQ".to_string(),
             currency: "USD".to_string(),
             local_symbol: "TSLA".to_string(),
@@ -89,7 +89,7 @@ impl ResponseProtoEncoder for PositionResponse {
                 last_trade_date_or_contract_month: some_str(&self.last_trade_date_or_contract_month),
                 strike: self.strike,
                 right: some_str(&self.right),
-                multiplier: self.multiplier.parse::<f64>().ok(),
+                multiplier: self.multiplier,
                 exchange: some_str(&self.exchange),
                 currency: some_str(&self.currency),
                 local_symbol: some_str(&self.local_symbol),
@@ -123,14 +123,14 @@ pub struct PositionMultiResponse {
     pub last_trade_date_or_contract_month: String,
     pub strike: Option<f64>,
     pub right: String,
-    pub multiplier: String,
+    pub multiplier: Option<f64>,
     pub exchange: String,
     pub currency: String,
     pub local_symbol: String,
     pub trading_class: String,
     pub position: f64,
     pub average_cost: f64,
-    pub model_code: Option<String>,
+    pub model_code: String,
 }
 
 impl Default for PositionMultiResponse {
@@ -144,14 +144,14 @@ impl Default for PositionMultiResponse {
             last_trade_date_or_contract_month: String::new(),
             strike: None,
             right: String::new(),
-            multiplier: String::new(),
+            multiplier: None,
             exchange: "NASDAQ".to_string(),
             currency: "USD".to_string(),
             local_symbol: "TSLA".to_string(),
             trading_class: "NMS".to_string(),
             position: 500.0,
             average_cost: 196.77,
-            model_code: None,
+            model_code: String::new(),
         }
     }
 }
@@ -186,7 +186,7 @@ impl PositionMultiResponse {
         self
     }
     pub fn model_code(mut self, v: impl Into<String>) -> Self {
-        self.model_code = Some(v.into());
+        self.model_code = v.into();
         self
     }
 }
@@ -205,7 +205,7 @@ impl ResponseProtoEncoder for PositionMultiResponse {
                 last_trade_date_or_contract_month: some_str(&self.last_trade_date_or_contract_month),
                 strike: self.strike,
                 right: some_str(&self.right),
-                multiplier: self.multiplier.parse::<f64>().ok(),
+                multiplier: self.multiplier,
                 exchange: some_str(&self.exchange),
                 currency: some_str(&self.currency),
                 local_symbol: some_str(&self.local_symbol),
@@ -214,7 +214,7 @@ impl ResponseProtoEncoder for PositionMultiResponse {
             }),
             position: Some(self.position.to_string()),
             avg_cost: Some(self.average_cost),
-            model_code: self.model_code.clone(),
+            model_code: some_str(&self.model_code),
         }
     }
 }

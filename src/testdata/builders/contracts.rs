@@ -346,7 +346,7 @@ pub struct ContractDataResponse {
     pub security_type: String,
     pub last_trade_date_or_contract_month: String,
     pub last_trade_date: String,
-    pub multiplier: String,
+    pub multiplier: Option<f64>,
     pub exchange: String,
     pub primary_exchange: String,
     pub currency: String,
@@ -380,7 +380,7 @@ impl Default for ContractDataResponse {
             security_type: "STK".to_string(),
             last_trade_date_or_contract_month: String::new(),
             last_trade_date: String::new(),
-            multiplier: String::new(),
+            multiplier: None,
             exchange: String::new(),
             primary_exchange: String::new(),
             currency: String::new(),
@@ -430,8 +430,8 @@ impl ContractDataResponse {
         self
     }
 
-    pub fn multiplier(mut self, v: impl Into<String>) -> Self {
-        self.multiplier = v.into();
+    pub fn multiplier(mut self, v: Option<f64>) -> Self {
+        self.multiplier = v;
         self
     }
     pub fn exchange(mut self, v: impl Into<String>) -> Self {
@@ -512,11 +512,7 @@ impl ResponseProtoEncoder for ContractDataResponse {
                 sec_type: some_str(&self.security_type),
                 last_trade_date_or_contract_month: some_str(&self.last_trade_date_or_contract_month),
                 last_trade_date: some_str(&self.last_trade_date),
-                multiplier: if self.multiplier.is_empty() {
-                    None
-                } else {
-                    self.multiplier.parse().ok()
-                },
+                multiplier: self.multiplier,
                 exchange: some_str(&self.exchange),
                 primary_exch: some_str(&self.primary_exchange),
                 currency: some_str(&self.currency),

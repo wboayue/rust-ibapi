@@ -194,8 +194,13 @@ pub struct Contract {
     /// Option type (only meaningful when `security_type == Some(SecurityType::Option)`).
     /// `None` on non-option contracts. Wire values are `"C"` (Call) and `"P"` (Put).
     pub right: Option<OptionRight>,
-    /// The instrument's multiplier (i.e. options, futures).
-    pub multiplier: String,
+    /// The instrument's multiplier (options, futures). `None` when unset, and on contracts TWS
+    /// sends without one: stocks, bonds, crypto and indexes (live: 2026-11-15, paper;
+    /// `docs/wire-facts/contracts.md#contractdetails-field-presence-by-security-type`). `None`
+    /// sends no multiplier. Fractional values exist: MBT and MET use `0.1` (live: 2026-12-02,
+    /// paper; `docs/wire-facts/contracts.md#multiplier-is-fractional-mbt-and-met-use-01`).
+    #[serde(default, deserialize_with = "types::deserialize_optional_multiplier")]
+    pub multiplier: Option<f64>,
     /// The destination exchange.
     pub exchange: Exchange,
     /// The underlying's currency.
@@ -246,7 +251,7 @@ impl Default for Contract {
             last_trade_date_or_contract_month: None,
             strike: None,
             right: None,
-            multiplier: String::new(),
+            multiplier: None,
             exchange: Exchange::default(), // "SMART"
             currency: Currency::default(), // "USD"
             local_symbol: String::new(),
@@ -715,12 +720,12 @@ pub struct ContractDetails {
     /// A list of contract identifiers that the customer is allowed to view. CUSIP/ISIN/etc. For US stocks, receiving the ISIN requires the CUSIP market data subscription. For Bonds, the CUSIP or ISIN is input directly into the symbol field of the Contract class.
     pub sec_id_list: Vec<TagValue>,
     /// For derivatives, the symbol of the underlying contract.
-    pub under_symbol: String,
+    pub underlying_symbol: String,
     /// For a derivative, the security type of its underlying: [`Stock`](SecurityType::Stock)
     /// for a stock option, [`Future`](SecurityType::Future) for a futures option,
     /// [`Index`](SecurityType::Index) for a future on an index. `None` when the contract has no
     /// underlying, as for a stock or an index.
-    pub under_security_type: Option<SecurityType>,
+    pub underlying_security_type: Option<SecurityType>,
     /// Market rule ids, one per entry of [`valid_exchanges`](Self::valid_exchanges)
     /// and in the same order: the rule for that exchange. Ids can differ by
     /// exchange, so look one up with [`market_rule_id`](Self::market_rule_id)

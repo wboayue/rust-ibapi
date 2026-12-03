@@ -16,12 +16,17 @@ Positions, PnL and account updates by model. End-marker behavior for account str
 - *Live 2026-11-15 weekend (Sunday 12:05 ET), paper Gateway, server 226; BTC/PAXOS after a buy
   and a sell:* the flat position's PortfolioValue frame carries `position = "0"`,
   `marketPrice`, `marketValue = 0`, `averageCost = 0` and `realizedPNL = -1.99`, and omits
-  `unrealizedPNL`; `AccountPortfolioValue::unrealized_pnl` reads it as `None`. The two held
-  stocks (AAPL, SNOW) carried every figure, `realizedPNL` as an explicit 0. PositionMulti for
-  the flat row carries `avgCost = 0`. A rerun on 2026-12-02 (23:15 ET) found no flat row on
-  the account, so the omission was not seen again.
+  `unrealizedPNL`; `AccountPortfolioValue::unrealized_pnl` reads it as `None` (from 7.0; 6.x
+  read `0.0`). The two held stocks (AAPL, SNOW) carried every figure, `realizedPNL` as an
+  explicit 0, so `realized_pnl` stays `f64`. PositionMulti for the flat row carries
+  `avgCost = 0`. A rerun on 2026-12-02 (23:15 ET) found no flat row on the account, so the
+  omission was not seen again.
+- The same omission on flat futures PnLSingle rows is in
+  [unset PnL figures are omitted](#unset-pnl-figures-are-omitted-not-f64max). For
+  PortfolioValue the C# decoder substitutes `0` for the missing figure (`EDecoder.cs`, not
+  `double.MaxValue` as for PnL), which is the true value on a flat row.
 - **Not probed:** PortfolioValue for a flat forex position (forex is not in the portfolio);
-  whether the omission depends on the instrument. The closed F stock row in
+  a flat stock or futures PortfolioValue row. The closed F stock row in
   [a closed position stays in the account updates](#a-closed-position-stays-in-the-account-updates-as-a-zero-row)
   reads `unrealizedPNL = 0`; that entry does not say whether the 0 was on the wire or the
   crate's decode of an absent figure, which it then read as 0.
@@ -35,8 +40,8 @@ models.*
   `modelCode`.
 - `account_updates_multi(LedgerOnly::Yes)` for the account, no model code: the 75
   AccountUpdateMulti frames omit `modelCode`.
-- `PositionMulti::model_code` and `AccountMultiValue::model_code` read the absent field as
-  `None`.
+- `PositionMulti::model_code` and `AccountMultiValue::model_code` read the absent field as an
+  empty string, as IB's C# client does: an absent and an empty code mean the same.
 - **Not probed:** an account with models, or a request naming one.
 
 ### Unset PnL figures are omitted, not `f64::MAX`
