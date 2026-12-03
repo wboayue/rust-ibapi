@@ -14,8 +14,8 @@ use futures::StreamExt;
 use log::{debug, warn};
 
 use super::common::{
-    cancel_frame, collect_step, continuing_error_as_notice, drain_outcome, filter_notice, is_undeclared, notice_outcome, Bound, CollectStop,
-    DecoderContext, Drained, RoutedItem, SubscriptionItem,
+    cancel_frame, collect_step, continuing_error_as_notice, drain_outcome, filter_notice, is_undeclared, notice_outcome, Bound, CollectError,
+    CollectStop, DecoderContext, Drained, RoutedItem, SubscriptionItem,
 };
 use super::{log_cancel_error, StreamDecoder};
 use crate::messages::Notice;
@@ -279,15 +279,28 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// snapshot-end sentinel is not included in the returned `Vec`, but an end
     /// that carries data is, such as
     /// [`HistoricalDataFrame::End`](crate::market_data::historical::HistoricalDataFrame::End).
-    /// On a terminal error the items collected so far are returned (the error is logged at
-    /// `warn!`). A [`SubscriptionItem::Gap`] counts as one: collection stops at
-    /// the gap, so the rows have no hole.
+    /// A [`SubscriptionItem::Gap`] counts as a terminal error: collection stops
+    /// at the gap, so the rows have no hole.
+    ///
+    /// | Outcome | Result |
+    /// |---|---|
+    /// | `timeout` passed, stream ended, or snapshot end | `Ok(rows)` |
+    /// | Terminal error, such as a TWS rejection ([`Error::Notice`]) | `Err(`[`CollectError`](crate::subscriptions::CollectError)`)` with that error and the rows read before it |
+    /// | Consumer fell behind and frames were dropped | `Err(CollectError)` with [`Error::Gap`] ([`Gap::Lagged`](crate::subscriptions::Gap::Lagged)) |
+    /// | Transport reconnected (`order_update_stream` only) | `Err(CollectError)` with [`Error::Gap`] ([`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected)) |
     ///
     /// This is the one-shot snapshot terminal: combined with
     /// [`MarketDataBuilder::snapshot`](crate::market_data::realtime::MarketDataBuilder::snapshot),
     /// the request returns one round of data ending in a snapshot sentinel, so
     /// `timeout` acts only as a safety bound. Equivalent to
     /// [`collect_until`](Self::collect_until) with a predicate that never fires.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CollectError`](crate::subscriptions::CollectError) when the
+    /// stream ends with a terminal error or a gap: its `error` is that error,
+    /// its `rows` the items collected before it. `?` in a function returning
+    /// [`Error`] converts it to the error and drops the rows.
     ///
     /// # Examples
     ///
@@ -301,11 +314,13 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     ///     let contract = Contract::stock("AAPL").build();
     ///     let mut subscription = client.market_data(&contract).snapshot().subscribe().await.expect("request failed");
     ///
-    ///     let ticks = subscription.collect_for(Duration::from_secs(5)).await;
-    ///     println!("collected {} ticks", ticks.len());
+    ///     match subscription.collect_for(Duration::from_secs(5)).await {
+    ///         Ok(ticks) => println!("collected {} ticks", ticks.len()),
+    ///         Err(failed) => eprintln!("{}; kept {} ticks", failed.error, failed.rows.len()),
+    ///     }
     /// }
     /// ```
-    pub async fn collect_for(&mut self, timeout: Duration) -> Vec<T> {
+    pub async fn collect_for(&mut self, timeout: Duration) -> Result<Vec<T>, CollectError<T>> {
         self.collect_until(timeout, |_| false).await
     }
 
@@ -316,7 +331,14 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// `true` ends collection (the triggering item is included). Use it to stop
     /// as soon as the fields of interest are populated, rather than waiting out
     /// the whole `timeout`. The same timeout / stream-end / snapshot-end /
-    /// terminal-error bounds as `collect_for` still apply.
+    /// terminal-error bounds as `collect_for` still apply, and `stop` returning
+    /// `true` is `Ok(rows)`.
+    ///
+    /// # Errors
+    ///
+    /// As [`collect_for`](Self::collect_for):
+    /// [`CollectError`](crate::subscriptions::CollectError) with the terminal
+    /// error and the rows collected before it.
     ///
     /// # Examples
     ///
@@ -332,20 +354,20 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     ///     let mut subscription = client.market_data(&contract).snapshot().subscribe().await.expect("request failed");
     ///
     ///     // Stop as soon as a price tick has arrived.
-    ///     let ticks = subscription
+    ///     let collected = subscription
     ///         .collect_until(Duration::from_secs(5), |ticks| {
     ///             ticks.iter().any(|t| matches!(t, TickTypes::Price(_) | TickTypes::PriceSize(_)))
     ///         })
     ///         .await;
-    ///     println!("collected {} ticks", ticks.len());
+    ///     match collected {
+    ///         Ok(ticks) => println!("collected {} ticks", ticks.len()),
+    ///         Err(failed) => eprintln!("{}; kept {} ticks", failed.error, failed.rows.len()),
+    ///     }
     /// }
     /// ```
-    pub async fn collect_until(&mut self, timeout: Duration, stop: impl FnMut(&[T]) -> bool) -> Vec<T> {
+    pub async fn collect_until(&mut self, timeout: Duration, stop: impl FnMut(&[T]) -> bool) -> Result<Vec<T>, CollectError<T>> {
         let (rows, stopped) = self.collect_core(Bound::At(tokio::time::Instant::now() + timeout), stop).await;
-        if let CollectStop::Error(e) = stopped {
-            warn!("subscription error during collect: {e}");
-        }
-        rows
+        stopped.into_collected(rows)
     }
 
     /// Collects every data item until TWS's end marker, or fails once `timeout`

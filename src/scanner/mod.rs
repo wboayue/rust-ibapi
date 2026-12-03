@@ -181,15 +181,24 @@ impl ScannerSubscription {
 /// The proto's `distance`, `benchmark` and `projection` are not decoded: IBKR documents
 /// `distance` and `projection` as internal use only and `benchmark` as always empty, and a live
 /// gateway sends none of them (`docs/wire-facts/scanner.md`).
+///
+/// A row carries no other contract details; request them with
+/// [`Client::contract_details`](crate::Client::contract_details).
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct ScannerData {
     /// The ranking position of the contract in the scanner sort.
     pub rank: i32,
     /// The contract matching the scanner subscription.
-    pub contract_details: crate::contracts::ContractDetails,
-    /// Describes the combo legs when the scanner is returning EFP.
-    pub leg: String,
+    pub contract: crate::contracts::Contract,
+    /// The instrument's market name. `None` when TWS leaves it out, as it did in every probed
+    /// bond scan row (live: 2026-11-15, paper), or sends it empty. See
+    /// `docs/wire-facts/scanner.md#row-fields-bond-rows-carry-no-market_name`.
+    pub market_name: Option<String>,
+    /// IBKR documents it as describing the combo legs of an EFP scan row; not observed live.
+    /// `None` when TWS leaves it out or sends it empty; it was absent from every probed row,
+    /// none of them EFP.
+    pub combo_key: Option<String>,
 }
 
 #[cfg(test)]

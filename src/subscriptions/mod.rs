@@ -33,8 +33,8 @@ pub(crate) fn log_cancel_error(what: &str, error: &Error) {
 
 pub(crate) mod common;
 pub use crate::transport::MAX_BUFFER_LIMIT;
+pub use common::{CollectError, Drained, Gap, SubscriptionItem};
 pub(crate) use common::{DecoderContext, StreamDecoder};
-pub use common::{Drained, Gap, SubscriptionItem};
 
 #[cfg(feature = "sync")]
 pub(crate) mod sync;
