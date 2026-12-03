@@ -13,7 +13,7 @@ use std::time::Duration;
 use clap::{arg, ArgMatches, Command};
 
 use ibapi::client::blocking::Client;
-use ibapi::contracts::{Contract, ContractBuilder};
+use ibapi::contracts::Contract;
 use ibapi::market_data::TradingHours;
 
 fn main() -> anyhow::Result<()> {
@@ -61,18 +61,9 @@ fn extract_contract(client: &Client, matches: &ArgMatches) -> anyhow::Result<Opt
         Ok(Some(Contract::stock(symbol.to_uppercase()).build()))
     } else if let Some(symbol) = matches.get_one::<String>("futures") {
         let exchange = matches.get_one::<String>("exchange").expect("exchange has a default");
-        Ok(Some(front_month(client, &symbol.to_uppercase(), exchange)?))
+        let continuous = Contract::continuous_futures(symbol.to_uppercase()).on_exchange(exchange.as_str()).build();
+        Ok(Some(client.front_month(&continuous)?.contract))
     } else {
         Ok(None)
     }
-}
-
-/// The contract IB treats as the front month: `contract_details` on a continuous future
-/// answers with that one contract, then a lookup by its id returns it as a `FUT`.
-fn front_month(client: &Client, symbol: &str, exchange: &str) -> anyhow::Result<Contract> {
-    let query = Contract::continuous_futures(symbol).on_exchange(exchange).build();
-    let rows = client.contract_details(&query).fetch()?;
-    let row = rows.first().ok_or_else(|| anyhow::anyhow!("no front month for {symbol}"))?;
-    let by_id = ContractBuilder::new().contract_id(row.contract.contract_id).exchange(exchange).build()?;
-    Ok(client.contract_details(&by_id).fetch()?.remove(0).contract)
 }

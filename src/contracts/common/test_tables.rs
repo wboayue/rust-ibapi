@@ -1,8 +1,6 @@
 //! Table-driven test data for contracts module tests
 
-#[cfg(feature = "sync")]
-use crate::common::test_utils::helpers::proto_error_response;
-use crate::common::test_utils::helpers::{proto_response, text_response, TEST_REQ_ID_FIRST};
+use crate::common::test_utils::helpers::{proto_error_response, proto_response, text_response, TEST_REQ_ID_FIRST};
 use crate::contracts::{Contract, ContractDetails, Currency, Exchange, OptionRight, SecurityType, Symbol};
 use crate::messages::{IncomingMessages, OutgoingMessages, ResponseMessage};
 use crate::testdata::builders::contracts::{
@@ -905,4 +903,101 @@ pub fn contract_details_error_test_cases() -> Vec<ContractDetailsErrorTestCase> 
             expected_count: 0,
         },
     ]
+}
+
+/// `Client::front_month` case: the answer to each of the two `contract_details` requests, how
+/// many requests go out, and the result (the `FUT`'s contract id, or the error's label).
+pub struct FrontMonthCase {
+    pub name: &'static str,
+    pub responses: Vec<Vec<ResponseMessage>>,
+    pub requests: usize,
+    pub expected: Result<i32, &'static str>,
+}
+
+pub const FRONT_MONTH_ID: i32 = 304037396;
+pub const BY_ID_REQ: i32 = TEST_REQ_ID_FIRST + 1;
+
+/// The continuous future `front_month` cases query.
+pub fn front_month_query() -> Contract {
+    Contract::continuous_futures("CL").on_exchange("NYMEX").build()
+}
+
+/// The by-id query the second request carries.
+pub fn front_month_by_id() -> Contract {
+    Contract {
+        contract_id: FRONT_MONTH_ID,
+        exchange: Exchange::from("NYMEX"),
+        ..Default::default()
+    }
+}
+
+fn cl_row(request_id: i32, security_type: &str) -> ResponseMessage {
+    proto_response(
+        IncomingMessages::ContractData,
+        contract_data()
+            .request_id(request_id)
+            .contract_id(FRONT_MONTH_ID)
+            .symbol("CL")
+            .security_type(security_type)
+            .exchange("NYMEX")
+            .local_symbol("CLF7")
+            .encode_proto(),
+    )
+}
+
+fn end(request_id: i32) -> ResponseMessage {
+    proto_response(
+        IncomingMessages::ContractDataEnd,
+        contract_data_end().request_id(request_id).encode_proto(),
+    )
+}
+
+pub fn front_month_cases() -> Vec<FrontMonthCase> {
+    let contfut = || cl_row(TEST_REQ_ID_FIRST, "CONTFUT");
+    let fut = || vec![cl_row(BY_ID_REQ, "FUT"), end(BY_ID_REQ)];
+    vec![
+        FrontMonthCase {
+            name: "continuous future row, then the FUT by id",
+            responses: vec![vec![contfut(), end(TEST_REQ_ID_FIRST)], fut()],
+            requests: 2,
+            expected: Ok(FRONT_MONTH_ID),
+        },
+        FrontMonthCase {
+            name: "TWS lists no such continuous future",
+            responses: vec![vec![proto_error_response(
+                TEST_REQ_ID_FIRST,
+                200,
+                "No security definition has been found for the request",
+            )]],
+            requests: 1,
+            expected: Err("notice 200"),
+        },
+        FrontMonthCase {
+            name: "no row for the continuous future",
+            responses: vec![vec![end(TEST_REQ_ID_FIRST)]],
+            requests: 1,
+            expected: Err("unexpected response"),
+        },
+        FrontMonthCase {
+            name: "two rows for the continuous future",
+            responses: vec![vec![contfut(), contfut(), end(TEST_REQ_ID_FIRST)]],
+            requests: 1,
+            expected: Err("unexpected response"),
+        },
+        FrontMonthCase {
+            name: "no row for the contract id",
+            responses: vec![vec![contfut(), end(TEST_REQ_ID_FIRST)], vec![end(BY_ID_REQ)]],
+            requests: 2,
+            expected: Err("unexpected response"),
+        },
+    ]
+}
+
+/// The label a `front_month` case expects for `error`.
+pub fn front_month_error_label(error: &crate::Error) -> String {
+    match error {
+        crate::Error::Notice(notice) => format!("notice {}", notice.code),
+        crate::Error::UnexpectedResponse(_) => "unexpected response".into(),
+        other => format!("{other:?}"),
+    }
 }

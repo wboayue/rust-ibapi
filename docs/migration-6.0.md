@@ -1818,17 +1818,14 @@ let es = Contract::futures("ES").front_month().build();
 let es = Contract::futures("ES").next_quarter().build();
 
 // 6.0, any product: the contract IB treats as the front month
-use ibapi::contracts::{Contract, ContractBuilder};
-
-let query = Contract::continuous_futures("CL").on_exchange("NYMEX").build();
-let rows = client.contract_details(&query).fetch().await?;
-let contract_id = rows.first().ok_or("no front month")?.contract.contract_id;
-let by_id = ContractBuilder::new().contract_id(contract_id).exchange("NYMEX").build()?;
-let cl = client.contract_details(&by_id).fetch().await?.into_iter().next().ok_or("no contract for id")?.contract;
+let cl = client
+    .front_month(&Contract::continuous_futures("CL").on_exchange("NYMEX").build())
+    .await?
+    .contract;
 ```
 
-`next_quarter()` still picks from the date alone and doesn't check the month is listed. The
-continuous-future lookup follows IB's roll, which can be later than the earliest listing: on
+`next_quarter()` still picks from the date alone and doesn't check the month is listed.
+`Client::front_month` follows IB's roll, which can be later than the earliest listing: on
 2026-12-02 it returned GCG7 and ZNH7 while GCZ6 and ZNZ6 were still listed. To roll by your
 own rule, list every month with `Contract::futures(..).any_month()` and `contract_details`.
 
