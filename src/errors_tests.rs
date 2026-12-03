@@ -198,7 +198,7 @@ fn from_decoded_error_moves_into_notice_variant() {
         error_code: 321,
         error_message: "rejected".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     let error: Error = decoded.into();
     assert!(matches!(error, Error::Notice(ref n) if n.code == 321 && n.message == "rejected"));

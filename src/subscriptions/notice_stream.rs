@@ -16,7 +16,7 @@ use super::Gap;
 use crate::messages::{IncomingMessages, Notice, ResponseMessage};
 use crate::transport::common::NoticeSink;
 
-/// One item from a [`NoticeStream`](super::NoticeStream).
+/// One item from a [`NoticeStream`](crate::notices::NoticeStream).
 ///
 /// TWS's own unrouted notices arrive as [`Notice`](Self::Notice). The other
 /// variants are client-side events, which earlier releases sent as notices
@@ -32,7 +32,8 @@ use crate::transport::common::NoticeSink;
 /// # Examples
 ///
 /// ```
-/// use ibapi::subscriptions::{Gap, NoticeEvent};
+/// use ibapi::subscriptions::Gap;
+/// use ibapi::notices::NoticeEvent;
 ///
 /// // Called for each event from `client.notice_stream()`.
 /// fn handle(event: NoticeEvent) {
@@ -236,7 +237,7 @@ pub mod sync_impl {
         ///
         /// ```no_run
         /// use ibapi::client::blocking::Client;
-        /// use ibapi::subscriptions::NoticeEvent;
+        /// use ibapi::notices::NoticeEvent;
         ///
         /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
         /// let stream = client.notice_stream();
@@ -266,7 +267,7 @@ pub mod sync_impl {
         ///
         /// ```no_run
         /// use ibapi::client::blocking::Client;
-        /// use ibapi::subscriptions::NoticeEvent;
+        /// use ibapi::notices::NoticeEvent;
         ///
         /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
         /// let stream = client.notice_stream();
@@ -300,7 +301,7 @@ pub mod sync_impl {
         ///
         /// ```no_run
         /// use ibapi::client::blocking::Client;
-        /// use ibapi::subscriptions::NoticeEvent;
+        /// use ibapi::notices::NoticeEvent;
         /// use std::time::Duration;
         ///
         /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
@@ -332,7 +333,7 @@ pub mod sync_impl {
         ///
         /// ```no_run
         /// use ibapi::client::blocking::Client;
-        /// use ibapi::subscriptions::NoticeEvent;
+        /// use ibapi::notices::NoticeEvent;
         ///
         /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
         /// let stream = client.notice_stream();
@@ -439,7 +440,7 @@ pub mod async_impl {
         ///
         /// ```no_run
         /// use ibapi::Client;
-        /// use ibapi::subscriptions::NoticeEvent;
+        /// use ibapi::notices::NoticeEvent;
         ///
         /// #[tokio::main]
         /// async fn main() {
@@ -496,7 +497,7 @@ pub mod async_impl {
         /// ```no_run
         /// use futures::StreamExt;
         /// use ibapi::Client;
-        /// use ibapi::subscriptions::NoticeEvent;
+        /// use ibapi::notices::NoticeEvent;
         ///
         /// #[tokio::main]
         /// async fn main() {

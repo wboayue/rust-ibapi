@@ -194,7 +194,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// # fn main() -> Result<(), ibapi::Error> {
     /// let client = Client::connect("127.0.0.1:4002", 100)?;
     /// let contract = Contract::stock("AAPL").build();
-    /// let subscription = client.contract_details_stream(&contract).subscribe()?;
+    /// let subscription = client.contract_details(&contract).subscribe()?;
     ///
     /// loop {
     ///     match subscription.try_next() {
@@ -298,7 +298,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     ///
     /// let contract = Contract::stock("AAPL").build();
-    /// let subscription = client.contract_details_stream(&contract).subscribe().expect("request failed");
+    /// let subscription = client.contract_details(&contract).subscribe().expect("request failed");
     /// let first = subscription.next_data();
     /// println!("first row: {first:?}");
     ///
@@ -887,7 +887,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     /// let contract = Contract::stock("AAPL").build();
-    /// let subscription = client.contract_details_stream(&contract).subscribe().expect("request failed");
+    /// let subscription = client.contract_details(&contract).subscribe().expect("request failed");
     ///
     /// match subscription.collect_to_end_within(Duration::from_secs(30)) {
     ///     Ok(details) => println!("{} contracts", details.len()),

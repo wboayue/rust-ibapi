@@ -9,8 +9,8 @@ use log::info;
 use crate::client::ids::WireId;
 use crate::errors::Error;
 use crate::messages::{IncomingMessages, ResponseMessage, MESSAGE_ID_LEN};
+use crate::notices::{DroppedFrame, NoticeEvent};
 use crate::subscriptions::common::RoutedItem;
-use crate::subscriptions::{DroppedFrame, NoticeEvent};
 
 // Poison recovery. Locks taken through these helpers guard state that each
 // critical section leaves whole (single map/vec operations, flag stores), so a

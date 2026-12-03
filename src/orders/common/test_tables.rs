@@ -672,7 +672,7 @@ pub(crate) fn unsettled_rejection() -> crate::transport::RoutedItem {
         message: "Error validating request.-'v' : cause - The size value cannot be zero:".to_string(),
         request_id: Some(13),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     })
 }
 

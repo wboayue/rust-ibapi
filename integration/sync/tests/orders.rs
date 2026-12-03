@@ -2,11 +2,12 @@ use std::time::{Duration, Instant};
 
 use ibapi::client::blocking::{Client, Subscription};
 use ibapi::contracts::Contract;
+use ibapi::notices::NoticeCategory;
 use ibapi::orders::{
     Action, ApiOnly, BracketOrderIds, CancelOrder, ExecutionFilter, Order, OrderOutcome, OrderStatusKind, OrderType, OrderUpdate, Orders, PlaceOrder,
 };
 use ibapi::subscriptions::SubscriptionItem;
-use ibapi::{Error, NoticeCategory};
+use ibapi::Error;
 use ibapi_test::{require_globex_open, ClientId};
 use serial_test::serial;
 
@@ -296,7 +297,7 @@ fn place_pegged_to_benchmark() {
 
     let contract = Contract::stock("AAPL").build();
 
-    let details = client.contract_details(&contract).expect("contract_details failed");
+    let details = client.contract_details(&contract).fetch().expect("contract_details failed");
     let reference_id = details[0].contract.contract_id;
 
     let order = Order::builder()
@@ -354,7 +355,7 @@ fn market_order(action: Action, quantity: f64) -> Order {
 /// still more than a week out, so a test never trades into expiry.
 fn front_month_es(client: &Client) -> Contract {
     let query = Contract::futures("ES").on_exchange("CME").any_month().build();
-    let details = client.contract_details(&query).expect("contract_details failed");
+    let details = client.contract_details(&query).fetch().expect("contract_details failed");
     let cutoff = time::OffsetDateTime::now_utc().date() + time::Duration::days(7);
     details
         .into_iter()

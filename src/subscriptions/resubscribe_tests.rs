@@ -415,7 +415,7 @@ fn resubscribing_reopens_after_10182_once_tws_reports_recovery_sync() {
     use crate::connection::sync::Connection;
     use crate::market_data::historical::{BarSize, ToDuration};
     use crate::messages::OutgoingMessages;
-    use crate::subscriptions::NoticeEvent;
+    use crate::notices::NoticeEvent;
     use crate::transport::sync::{MemoryStream, TcpMessageBus};
     use farm_loss::*;
     use std::sync::mpsc;
@@ -525,7 +525,7 @@ async fn resubscribing_reopens_after_10182_once_tws_reports_recovery_async() {
     use crate::connection::r#async::AsyncConnection;
     use crate::market_data::historical::{BarSize, ToDuration};
     use crate::messages::OutgoingMessages;
-    use crate::subscriptions::NoticeEvent;
+    use crate::notices::NoticeEvent;
     use crate::transport::r#async::{AsyncTcpMessageBus, MemoryStream};
     use farm_loss::*;
     use futures::StreamExt;

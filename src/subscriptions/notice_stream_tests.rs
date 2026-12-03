@@ -1,7 +1,8 @@
 //! Unit tests for the sync and async `NoticeStream` impls.
 
 use crate::common::test_utils::helpers;
-use crate::subscriptions::{DroppedFrame, Gap, NoticeEvent};
+use crate::notices::{DroppedFrame, NoticeEvent};
+use crate::subscriptions::Gap;
 
 /// A TWS notice as the broadcaster carries it.
 fn notice_event(code: i32, message: &str) -> NoticeEvent {

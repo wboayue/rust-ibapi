@@ -22,7 +22,7 @@ fn contract_details() {
         let message_bus = Arc::new(MessageBusStub::with_ordered_responses(test_case.ordered_responses.clone()));
 
         let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
-        let result = client.contract_details(&test_case.contract);
+        let result = client.contract_details(&test_case.contract).fetch();
 
         assert_eq!(request_message_count(&message_bus), 1, "Test '{}' request count", test_case.name);
         assert_request(
@@ -352,7 +352,7 @@ fn contract_details_errors() {
         let message_bus = Arc::new(MessageBusStub::with_ordered_responses(test_case.ordered_responses.clone()));
 
         let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
-        let result = client.contract_details(&test_case.contract);
+        let result = client.contract_details(&test_case.contract).fetch();
 
         assert_eq!(request_message_count(&message_bus), 1, "Test '{}' request count", test_case.name);
         assert_request(
@@ -466,7 +466,7 @@ fn calculate_implied_volatility_returns_eof_on_empty_stream() {
     assert!(matches!(err, crate::Error::UnexpectedEndOfStream), "got {err:?}");
 }
 
-// ---- contract_details_stream ----------------------------------------------
+// ---- contract_details(..).subscribe() -----------------------------------
 
 fn detail_row(contract_id: i32) -> crate::messages::ResponseMessage {
     proto_response(
@@ -485,7 +485,7 @@ fn stream_client(responses: Vec<crate::messages::ResponseMessage>, server_versio
 }
 
 #[test]
-fn contract_details_stream_request_id_known_before_send() {
+fn contract_details_subscribe_request_id_known_before_send() {
     let (client, message_bus) = stream_client(
         vec![proto_response(
             IncomingMessages::ContractDataEnd,
@@ -495,7 +495,7 @@ fn contract_details_stream_request_id_known_before_send() {
     );
     let contract = Contract::stock("AAPL").build();
 
-    let request = client.contract_details_stream(&contract);
+    let request = client.contract_details(&contract);
     let request_id = request.request_id();
     assert_eq!(request_message_count(&message_bus), 0, "building the request sends nothing");
 
@@ -505,19 +505,19 @@ fn contract_details_stream_request_id_known_before_send() {
 }
 
 #[test]
-fn contract_details_stream_unsent_builder_sends_nothing() {
+fn contract_details_subscribe_unsent_builder_sends_nothing() {
     let (client, message_bus) = stream_client(vec![], server_versions::CANCEL_CONTRACT_DATA);
     let contract = Contract::stock("AAPL").build();
 
-    let first = client.contract_details_stream(&contract).request_id();
-    let second = client.contract_details_stream(&contract).request_id();
+    let first = client.contract_details(&contract).request_id();
+    let second = client.contract_details(&contract).request_id();
 
     assert!(second > first, "a dropped builder skips its id");
     assert_eq!(request_message_count(&message_bus), 0);
 }
 
 #[test]
-fn contract_details_stream_yields_rows_then_ends_without_cancel() {
+fn contract_details_subscribe_yields_rows_then_ends_without_cancel() {
     let (client, message_bus) = stream_client(
         vec![
             detail_row(1),
@@ -531,7 +531,7 @@ fn contract_details_stream_yields_rows_then_ends_without_cancel() {
     );
     let contract = Contract::stock("AAPL").build();
 
-    let subscription = client.contract_details_stream(&contract).subscribe().unwrap();
+    let subscription = client.contract_details(&contract).subscribe().unwrap();
     let mut ids = Vec::new();
     while let Some(item) = subscription.next() {
         match item.expect("row") {
@@ -547,11 +547,11 @@ fn contract_details_stream_yields_rows_then_ends_without_cancel() {
 }
 
 #[test]
-fn contract_details_stream_early_drop_cancels() {
+fn contract_details_subscribe_early_drop_cancels() {
     let (client, message_bus) = stream_client(vec![detail_row(1), detail_row(2), detail_row(3)], server_versions::CANCEL_CONTRACT_DATA);
     let contract = Contract::stock("AAPL").build();
 
-    let subscription = client.contract_details_stream(&contract).subscribe().unwrap();
+    let subscription = client.contract_details(&contract).subscribe().unwrap();
     let request_id = subscription.request_id().expect("request id");
     assert!(matches!(subscription.next(), Some(Ok(SubscriptionItem::Data(_)))));
     drop(subscription);
@@ -561,11 +561,11 @@ fn contract_details_stream_early_drop_cancels() {
 }
 
 #[test]
-fn contract_details_stream_early_drop_on_old_server_sends_no_cancel() {
+fn contract_details_subscribe_early_drop_on_old_server_sends_no_cancel() {
     let (client, message_bus) = stream_client(vec![detail_row(1), detail_row(2)], server_versions::CANCEL_CONTRACT_DATA - 1);
     let contract = Contract::stock("AAPL").build();
 
-    let subscription = client.contract_details_stream(&contract).subscribe().unwrap();
+    let subscription = client.contract_details(&contract).subscribe().unwrap();
     assert!(matches!(subscription.next(), Some(Ok(SubscriptionItem::Data(_)))));
     drop(subscription);
 
@@ -573,14 +573,14 @@ fn contract_details_stream_early_drop_on_old_server_sends_no_cancel() {
 }
 
 #[test]
-fn contract_details_stream_surfaces_no_definition_error() {
+fn contract_details_subscribe_surfaces_no_definition_error() {
     let (client, _message_bus) = stream_client(
         vec![proto_error_response(TEST_REQ_ID_FIRST, 200, "No security definition found")],
         server_versions::CANCEL_CONTRACT_DATA,
     );
     let contract = Contract::stock("INVALID").build();
 
-    let subscription = client.contract_details_stream(&contract).subscribe().unwrap();
+    let subscription = client.contract_details(&contract).subscribe().unwrap();
     let err = subscription.next().expect("an item").unwrap_err();
     assert_tws_error_message(err, 200, "No security definition found");
     assert!(subscription.next().is_none());
@@ -599,7 +599,7 @@ fn contract_details_writes_no_cancel_after_end() {
         server_versions::CANCEL_CONTRACT_DATA,
     );
 
-    let details = client.contract_details(&Contract::stock("AAPL").build()).unwrap();
+    let details = client.contract_details(&Contract::stock("AAPL").build()).fetch().unwrap();
 
     assert_eq!(details.len(), 1);
     assert_eq!(request_message_count(&message_bus), 1, "only the request");
@@ -614,7 +614,7 @@ fn contract_details_cancels_after_tws_error() {
         server_versions::CANCEL_CONTRACT_DATA,
     );
 
-    let err = client.contract_details(&Contract::stock("INVALID").build()).unwrap_err();
+    let err = client.contract_details(&Contract::stock("INVALID").build()).fetch().unwrap_err();
 
     assert_tws_error_message(err, 200, "No security definition found");
     assert_eq!(request_message_count(&message_bus), 2);
@@ -624,7 +624,7 @@ fn contract_details_cancels_after_tws_error() {
 // ---- buffer_limit ----------------------------------------------------------
 
 #[test]
-fn contract_details_stream_buffer_limit_reaches_the_bus() {
+fn contract_details_subscribe_buffer_limit_reaches_the_bus() {
     let (client, message_bus) = stream_client(
         vec![proto_response(
             IncomingMessages::ContractDataEnd,
@@ -634,8 +634,8 @@ fn contract_details_stream_buffer_limit_reaches_the_bus() {
     );
     let contract = Contract::stock("AAPL").build();
 
-    let _bounded = client.contract_details_stream(&contract).buffer_limit(64).subscribe().unwrap();
-    let _unbounded = client.contract_details_stream(&contract).subscribe().unwrap();
+    let _bounded = client.contract_details(&contract).buffer_limit(64).subscribe().unwrap();
+    let _unbounded = client.contract_details(&contract).subscribe().unwrap();
 
     assert_eq!(
         *message_bus.buffer_limits.read().unwrap(),
@@ -738,4 +738,24 @@ fn option_chain_takes_references_to_newtypes() {
         .option_chain(&contract.symbol, SecurityType::Stock, 265598)
         .exchange(&contract.exchange);
     assert!(builder.subscribe().is_ok());
+}
+
+#[test]
+fn contract_details_out_of_range_buffer_limit_sends_nothing() {
+    let limits = [0, crate::subscriptions::MAX_BUFFER_LIMIT + 1];
+    let contract = Contract::stock("AAPL").build();
+
+    for limit in limits {
+        for terminal in ["fetch", "subscribe"] {
+            let (client, message_bus) = stream_client(vec![], server_versions::CANCEL_CONTRACT_DATA);
+            let builder = client.contract_details(&contract).buffer_limit(limit);
+            let err = match terminal {
+                "fetch" => builder.fetch().unwrap_err(),
+                _ => builder.subscribe().err().expect("subscribe accepted an out-of-range limit"),
+            };
+
+            assert!(matches!(err, crate::Error::InvalidArgument(_)), "{terminal} with limit {limit}: {err:?}");
+            assert_eq!(request_message_count(&message_bus), 0, "{terminal} with limit {limit} sent a request");
+        }
+    }
 }

@@ -6,7 +6,7 @@ use time_tz::{timezones::db::america::NEW_YORK, OffsetDateTimeExt};
 
 pub const GATEWAY: &str = "127.0.0.1:4002";
 
-// Common contract IDs for tests. Verify with `client.contract_details(...)` if
+// Common contract IDs for tests. Verify with `client.contract_details(...).fetch()` if
 // IB ever re-numbers them.
 pub const AAPL_CON_ID: i32 = 265598;
 pub const TSLA_CON_ID: i32 = 76792991;

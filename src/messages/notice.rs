@@ -28,9 +28,19 @@ pub struct Notice {
     /// When TWS raised the notice. `None` when the frame carries no time.
     pub error_time: Option<OffsetDateTime>,
     /// Advanced order-reject JSON payload, present on hard order-rejection
-    /// notices. Empty otherwise.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub advanced_order_reject_json: String,
+    /// notices. `None` when TWS sends it absent or empty; serde loads a stored
+    /// `""` as `None` too.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "deserialize_non_empty")]
+    pub advanced_order_reject_json: Option<String>,
+}
+
+/// `null`, a missing key and `""` all load as `None`, so stored JSON keeps the
+/// decode path's "absent or empty is `None`" invariant.
+fn deserialize_non_empty<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.filter(|value| !value.is_empty()))
 }
 
 /// Error code indicating an order was cancelled (confirmation, not an error).
@@ -72,7 +82,8 @@ pub const POSITIONS_UNAVAILABLE_CODE: i32 = 2151;
 /// # Examples
 ///
 /// ```
-/// use ibapi::{Error, LIVE_UPDATES_DISCONNECTED_CODE};
+/// use ibapi::Error;
+/// use ibapi::notices::LIVE_UPDATES_DISCONNECTED_CODE;
 ///
 /// fn farm_lost<T>(item: &Result<T, Error>) -> bool {
 ///     matches!(item, Err(Error::Notice(notice)) if notice.code == LIVE_UPDATES_DISCONNECTED_CODE)
@@ -411,7 +422,7 @@ pub(crate) fn log_order_lag(skipped: u64) {
 /// # Examples
 ///
 /// ```no_run
-/// use ibapi::{Notice, NoticeCategory};
+/// use ibapi::notices::{Notice, NoticeCategory};
 /// # let notice: Notice = unimplemented!();
 /// match notice.category() {
 ///     NoticeCategory::OrderRejection => eprintln!("rejected: {}", notice),
@@ -493,7 +504,7 @@ pub enum NoticeCategory {
 /// # Examples
 ///
 /// ```no_run
-/// use ibapi::{Notice, ConnectivityStatus};
+/// use ibapi::notices::{Notice, ConnectivityStatus};
 /// # let notice: Notice = unimplemented!();
 /// match notice.connectivity_status() {
 ///     Some(ConnectivityStatus::Ok)         => {/* farm healthy */}
@@ -526,7 +537,7 @@ impl ConnectivityStatus {
     /// # Examples
     ///
     /// ```
-    /// use ibapi::ConnectivityStatus;
+    /// use ibapi::notices::ConnectivityStatus;
     /// assert_eq!(ConnectivityStatus::from_code(2104), Some(ConnectivityStatus::Ok));
     /// assert_eq!(ConnectivityStatus::from_code(2105), Some(ConnectivityStatus::Broken));
     /// assert_eq!(ConnectivityStatus::from_code(500), None);
@@ -566,7 +577,7 @@ impl DataFarmKind {
     /// # Examples
     ///
     /// ```
-    /// use ibapi::DataFarmKind;
+    /// use ibapi::notices::DataFarmKind;
     /// assert_eq!(DataFarmKind::from_code(2104), Some(DataFarmKind::MarketData));
     /// assert_eq!(DataFarmKind::from_code(2105), Some(DataFarmKind::HistoricalData));
     /// assert_eq!(DataFarmKind::from_code(500), None);
@@ -664,7 +675,7 @@ pub enum CancelReply {
     ///
     /// ```
     /// use ibapi::orders::OrderStatusKind;
-    /// use ibapi::CancelReply;
+    /// use ibapi::notices::CancelReply;
     ///
     /// #[derive(Debug, PartialEq)]
     /// enum Order { Working, Ended }
@@ -711,7 +722,7 @@ impl Notice {
             code,
             message,
             error_time: None,
-            advanced_order_reject_json: String::new(),
+            advanced_order_reject_json: None,
         }
     }
 
@@ -781,7 +792,7 @@ impl Notice {
     /// # Examples
     ///
     /// ```no_run
-    /// use ibapi::Notice;
+    /// use ibapi::notices::Notice;
     /// # let notice: Notice = unimplemented!();
     /// if notice.is_order_rejection() {
     ///     eprintln!("rejection: {}", notice);
@@ -800,14 +811,14 @@ impl Notice {
     /// # Examples
     ///
     /// ```
-    /// use ibapi::Notice;
+    /// use ibapi::notices::Notice;
     ///
     /// let notice = Notice {
     ///     request_id: Some(7),
     ///     code: 10148,
     ///     message: "OrderId 7 that needs to be cancelled cannot be cancelled, state: Filled.".into(),
     ///     error_time: None,
-    ///     advanced_order_reject_json: String::new(),
+    ///     advanced_order_reject_json: None,
     /// };
     /// assert!(notice.is_order_change_rejection());
     /// assert!(!notice.is_order_rejection());
@@ -822,7 +833,7 @@ impl Notice {
     /// # Examples
     ///
     /// ```no_run
-    /// use ibapi::Notice;
+    /// use ibapi::notices::Notice;
     /// # let notice: Notice = unimplemented!();
     /// if notice.is_request_error() {
     ///     eprintln!("request failed: {}", notice);
@@ -839,7 +850,7 @@ impl Notice {
     /// # Examples
     ///
     /// ```no_run
-    /// use ibapi::{Notice, NoticeCategory};
+    /// use ibapi::notices::{Notice, NoticeCategory};
     /// # let notice: Notice = unimplemented!();
     /// let kind = match notice.category() {
     ///     NoticeCategory::Cancellation
@@ -869,7 +880,7 @@ impl Notice {
     /// # Examples
     ///
     /// ```no_run
-    /// use ibapi::{Notice, ConnectivityStatus};
+    /// use ibapi::notices::{Notice, ConnectivityStatus};
     /// # let notice: Notice = unimplemented!();
     /// if notice.connectivity_status() == Some(ConnectivityStatus::Broken) {
     ///     eprintln!("data farm down: {notice}");
@@ -886,7 +897,7 @@ impl Notice {
     /// # Examples
     ///
     /// ```no_run
-    /// use ibapi::{ConnectivityStatus, DataFarm, DataFarmKind, Notice};
+    /// use ibapi::notices::{ConnectivityStatus, DataFarm, DataFarmKind, Notice};
     /// # let notice: Notice = unimplemented!();
     /// if let Some(DataFarm { kind: DataFarmKind::MarketData, status: ConnectivityStatus::Ok, name }) = notice.data_farm() {
     ///     println!("market data farm {name:?} is back");
@@ -931,14 +942,14 @@ impl Notice {
     /// # Examples
     ///
     /// ```
-    /// use ibapi::{Notice, ORDER_CREATION_PENDING_CODE};
+    /// use ibapi::notices::{Notice, ORDER_CREATION_PENDING_CODE};
     ///
     /// let notice = Notice {
     ///     request_id: None,
     ///     code: ORDER_CREATION_PENDING_CODE,
     ///     message: "Pending to create 2 orders: 55, 57".into(),
     ///     error_time: None,
-    ///     advanced_order_reject_json: String::new(),
+    ///     advanced_order_reject_json: None,
     /// };
     /// assert_eq!(notice.pending_order_ids(), Some(vec![55, 57]));
     /// ```
@@ -962,14 +973,14 @@ impl Notice {
     ///
     /// ```
     /// use ibapi::orders::OrderStatusKind;
-    /// use ibapi::{CancelReply, Notice};
+    /// use ibapi::notices::{CancelReply, Notice};
     ///
     /// let notice = Notice {
     ///     request_id: Some(7),
     ///     code: 10148,
     ///     message: "OrderId 7 that needs to be cancelled cannot be cancelled, state: Filled.".into(),
     ///     error_time: None,
-    ///     advanced_order_reject_json: String::new(),
+    ///     advanced_order_reject_json: None,
     /// };
     /// match notice.cancel_reply() {
     ///     Some(CancelReply::InState { state: Some(OrderStatusKind::Filled) }) => println!("order 7 is filled"),

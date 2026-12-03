@@ -35,8 +35,9 @@ use super::{
     SubscriptionBuilder, UnansweredReplies,
 };
 use crate::messages::{is_cancel_frame, shared_channel_configuration, IncomingMessages, OutgoingMessages, ResponseMessage};
+use crate::notices::NoticeEvent;
 use crate::subscriptions::notice_stream::sync_impl::NoticeStream;
-use crate::subscriptions::{Gap, NoticeEvent};
+use crate::subscriptions::Gap;
 use crate::Error;
 
 const TWS_READ_TIMEOUT: Duration = Duration::from_secs(1);

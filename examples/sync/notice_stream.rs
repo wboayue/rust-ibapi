@@ -11,7 +11,8 @@
 //! ```
 
 use ibapi::client::blocking::Client;
-use ibapi::subscriptions::{DroppedFrame, Gap, NoticeEvent};
+use ibapi::notices::{DroppedFrame, NoticeEvent};
+use ibapi::subscriptions::Gap;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::init();

@@ -247,7 +247,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// async fn main() {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///     let contract = Contract::stock("AAPL").build();
-    ///     let mut subscription = client.contract_details_stream(&contract).subscribe().await.expect("request failed");
+    ///     let mut subscription = client.contract_details(&contract).subscribe().await.expect("request failed");
     ///
     ///     // Read the first few rows, then decide whether to keep the subscription.
     ///     for _ in 0..5 {
@@ -383,7 +383,7 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// async fn main() {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///     let contract = Contract::stock("AAPL").build();
-    ///     let mut subscription = client.contract_details_stream(&contract).subscribe().await.expect("request failed");
+    ///     let mut subscription = client.contract_details(&contract).subscribe().await.expect("request failed");
     ///
     ///     match subscription.collect_to_end_within(Duration::from_secs(30)).await {
     ///         Ok(details) => println!("{} contracts", details.len()),
@@ -547,7 +547,7 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///
     ///     let contract = Contract::stock("AAPL").build();
-    ///     let mut subscription = client.contract_details_stream(&contract).subscribe().await.expect("request failed");
+    ///     let mut subscription = client.contract_details(&contract).subscribe().await.expect("request failed");
     ///     let first = subscription.next().await;
     ///     println!("first row: {first:?}");
     ///
