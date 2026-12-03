@@ -16,8 +16,8 @@ precedents: ["#549", "#771", "#884", "#1487", "#1489", "#1535"]
 ---
 
 Treat `README.md` and the **next major's** migration guide as public API: a breaking change
-updates both in the same PR. `main` is 6.x and takes no breaking changes until a 7.0 is
-opened, so there is no live guide: `docs/migration-6.0.md` (shipped with 6.0.0) and
+updates both in the same PR. `main` is 6.x and takes no breaking changes; they park on
+`release/7.x` until a 7.0 is opened, so there is no live guide yet: `docs/migration-6.0.md` (shipped with 6.0.0) and
 `docs/migration-5.0.md` are frozen records like `docs/migration-4.0.md`,
 `docs/migration-3.0.md`, and `MIGRATION.md`.
 Frozen guides get no new sections, but a rename can still strand their prose, so they stay in

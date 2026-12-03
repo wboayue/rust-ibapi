@@ -39,7 +39,7 @@ git diff --name-only origin/main...HEAD
 | Behavior a user would notice | [changelog entry](../../../docs/rules/docs/changelog-entry.md) under `## [Unreleased]`, same PR |
 | Removed or renamed public item | [user docs sync](../../../docs/rules/docs/user-docs-sync.md); `grep -rn <old name> README.md docs/ examples/` |
 | Deleted or renamed any symbol | `grep -rn <symbol> docs/rules/ docs/wire-facts/ .claude/skills/` |
-| A breaking change | stop and ask (`main` is 6.x: breaking changes wait until a 7.0 is opened). Once one is, its migration-guide section: unnumbered, at the end of its area, with a classed Contents row, cited by anchor link ([user docs sync](../../../docs/rules/docs/user-docs-sync.md)) |
+| A breaking change | stop and ask; it never lands on `main` (6.x). If the owner approves it, the PR targets `release/7.x`. Once 7.0 is opened, its migration-guide section: unnumbered, at the end of its area, with a classed Contents row, cited by anchor link ([user docs sync](../../../docs/rules/docs/user-docs-sync.md)) |
 
 Docs-only diffs (`*.md`, skills) skip the cargo gates but not `rules-check`.
 
@@ -73,7 +73,7 @@ Fix what you find before opening the PR, not in review rounds.
 gh pr checks <N> --watch --interval 30
 ```
 
-- CI runs only on PRs whose base is `main` (or `v2-stable`). A stacked child gets **no CI**
+- CI runs only on PRs whose base is `main`, `release/7.x` or `v2-stable`. A stacked child gets **no CI**
   until retargeted; rely on local gates meanwhile.
 - **Retargeting does not start CI.** After `gh pr edit <N> --base main`, push something:
   `git merge origin/main && git push` on the branch.
