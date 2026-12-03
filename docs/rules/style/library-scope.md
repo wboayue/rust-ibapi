@@ -10,6 +10,7 @@ triggers:
   - adding a timer, retry budget, grace window or polling cadence to a public API
   - reviewing a PR motivated by a downstream framework's needs
   - triaging open PRs by where their code belongs
+  - reviewing any PR that adds a public item
 symbols: [Quote, account_summary_snapshots, resubscribing, between, Notice]
 related: [review-claims, restrict-after-callers, narrow-reexports, param-budget]
 precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1272", "#1385", "#1401", "#1408", "#1525"]
@@ -64,6 +65,10 @@ change to revise, and its tests and docs are maintained here.
 "Every consumer writes this" is evidence of demand, not of placement. A companion crate serves
 the same demand without binding the client's release cycle to it, and can depend on `ibapi`
 for the wire facts it rests on.
+
+The 6.x line raises the stakes: with no breaking changes until 7.0 is opened, a public item that
+turns out to be policy cannot be removed or thinned until then. Thin a `scope:borderline` PR
+before it merges, not in a follow-up.
 
 ## Precedents
 
