@@ -1984,8 +1984,9 @@ impl Execution {
     }
 }
 
-/// The gateway's UTC rendering, with or without a trailing `Z`, as an instant:
-/// `Execution::time` carries the `Z`, `OrderState::completed_time` does not.
+/// The gateway's UTC rendering, with or without a trailing `Z`, as an instant. Live,
+/// `Execution::time` carried the `Z` and `OrderState::completed_time` did not; both fields
+/// accept either, since `completed_orders()` under UTC format is unprobed.
 fn parse_utc_date_time(text: &str) -> Option<OffsetDateTime> {
     crate::common::timezone::parse_utc_rendering(text.strip_suffix('Z').unwrap_or(text))
 }

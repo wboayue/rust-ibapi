@@ -895,8 +895,8 @@ One run with `executions()` 4 s after each fill; 20 runs with 40 `executions()` 
   orders, 8 ES/NQ fills as `20261203 09:21:43 US/Central`, 4 cancelled EUR.USD orders as
   `20261203 12:40:19 US/Eastern` (the instrument zone, with the cancel time). The 8 executions
   of the same day read `20261203 09:02:43 US/Central`.
-- **Not probed:** `completed_orders()` under UTC format, so whether its `completed_time` drops
-  the `Z` like the table row above is unconfirmed; TWS desktop.
+- **Not probed:** `completed_orders()` under UTC format (so whether its `completed_time` drops
+  the `Z`, as in the table above, is unconfirmed), and TWS desktop.
 
 *Live 2026-11-16 Mon 09:18 ET, paper Gateway, server 226, handshake zone "Greenwich Mean
 Time"; four BTC (PAXOS) fills of 2026-11-15 at 15:37:22Z, 15:50:40Z, 15:53:03Z and 15:53:23Z,
