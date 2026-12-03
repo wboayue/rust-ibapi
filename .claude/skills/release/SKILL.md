@@ -77,13 +77,25 @@ In `$WT`: `git switch -c release-X.Y.Z`.
    - Link refs at the bottom: `[Unreleased]` → `compare/vX.Y.Z...HEAD`; add
      `[X.Y.Z]: https://github.com/wboayue/rust-ibapi/compare/vPREV...vX.Y.Z`.
 3. Install snippets: replace the old `"A.B"` with `"X.Y"` wherever it appears. Find them by
-   grep, not a fixed list — `grep -rn '"A\.B"' README.md docs/`. A patch release leaves
-   these unchanged.
-4. Commit, checking the branch first — `cargo publish --dry-run` below refuses a dirty tree:
+   grep, not a fixed list — `grep -rn '"A\.B"' README.md docs/`. The pattern also matches the
+   `version = "A.B"` table form. A patch release leaves these unchanged.
+4. Major release only: step 3 doesn't touch the in-development wording for `N.0`. Rewrite it:
+   - `README.md` migration list: drop "(in development)" from the `vN.0` line.
+   - `docs/migration-N.0.md` intro: "which is in development on `main`" and "adds its section
+     ... in the PR that makes it" become released wording (the guide covers `N.0.0`); the
+     milestone paragraph says the changes were tracked there.
+   - `AGENTS.md` "Versioning and branches" and `docs/rules/docs/user-docs-sync.md`: `main` is
+     no longer `N.0` development. Ask the owner what `main` is now (`N.x`, or `N+1.0`
+     development with a new guide) and write that; don't infer it.
+
+   Then check nothing is left:
+   `grep -rnE 'in development|N\.0\.0-dev|N\.0 development' README.md AGENTS.md docs/`.
+   Hits in `precedents:` lists are history; leave them.
+5. Commit, checking the branch first — `cargo publish --dry-run` below refuses a dirty tree:
    ```bash
    [ "$(git branch --show-current)" = release-X.Y.Z ] && git commit -am "Release X.Y.Z"
    ```
-5. Checks. The legs mirror the `flags` matrix in `.github/workflows/ci.yml`; re-read it in case
+6. Checks. The legs mirror the `flags` matrix in `.github/workflows/ci.yml`; re-read it in case
    it changed. Rustdoc runs per leg, as in CI: intra-doc links to feature-gated paths break
    only under some legs.
    ```bash
@@ -96,8 +108,8 @@ In `$WT`: `git switch -c release-X.Y.Z`.
    cargo publish --dry-run
    ```
    Fixes found here are follow-up commits on the branch; re-run the checks after.
-6. Push, open the PR (body via `--body-file`), wait for CI green.
-7. Ask, then `gh pr merge N --squash` — the bump is one change.
+7. Push, open the PR (body via `--body-file`), wait for CI green.
+8. Ask, then `gh pr merge N --squash` — the bump is one change.
 
 ## 4. Tag
 
