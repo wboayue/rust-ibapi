@@ -4908,6 +4908,23 @@ async fn shared_request_from_an_ended_session_is_refused_unsent() {
     assert_eq!(bus.shared_channels.unanswered(crate::messages::IncomingMessages::PositionEnd), 0);
 }
 
+/// A session-bound write whose session has ended is refused with `Error::Reconnecting`, unsent.
+/// Request and order routes use it, so a reset between registering and writing cannot send one
+/// into the next session.
+#[tokio::test]
+async fn write_from_an_ended_session_is_refused_unsent() {
+    const MARKER: &[u8] = b"write-across-reset";
+    let (stream, bus) = make_bus();
+    let session = bus.session_generation();
+    bus.reset_channels().await;
+
+    let refused = bus.write_in_session(session, MARKER, None).await;
+
+    assert!(matches!(refused, Err(Error::Reconnecting)), "got {refused:?}");
+    assert!(refused.is_err_and(|e| e.is_unsent()), "a refusal before the write must read as unsent");
+    assert_eq!(count_frames(&stream.captured(), MARKER), 0);
+}
+
 // ---- cancel_order ends at the cancel's outcome ----
 
 /// Each cancel sequence TWS sends, through the production dispatcher: the

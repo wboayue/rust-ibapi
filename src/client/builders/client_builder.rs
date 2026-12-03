@@ -40,8 +40,12 @@ use std::time::Duration;
 use crate::common::request_helpers::OneShotTimeout;
 use crate::connection::common::{ConnectionConfig, Endpoint, StartupCallback};
 use crate::errors::Error;
+use crate::market_data::historical::HistoricalPacer;
 use crate::transport::common::MAX_RECONNECT_ATTEMPTS;
 use crate::transport::rate_limiter::RateLimiter;
+
+/// The longest `HistoricalPacer` window accepted; IB's pacing windows are minutes.
+const MAX_PACER_WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Configuration state shared by [`sync_impl::ClientBuilder`] and
 /// [`async_impl::ClientBuilder`]. Centralizes the field set and the
@@ -63,6 +67,8 @@ pub(super) struct BuilderState {
     pub(super) max_reconnect_attempts: Option<u32>,
     /// `None` (the default) sends without limit.
     pub(super) rate_limiter: Option<RateLimiter>,
+    /// `None` (the default) paces no historical request.
+    pub(super) historical_pacer: Option<HistoricalPacer>,
     pub(super) one_shot_timeout: OneShotTimeout,
 }
 
@@ -79,6 +85,7 @@ impl Default for BuilderState {
             startup_callback: None,
             max_reconnect_attempts: Some(MAX_RECONNECT_ATTEMPTS),
             rate_limiter: None,
+            historical_pacer: None,
             one_shot_timeout: OneShotTimeout::Unset,
         }
     }
@@ -89,6 +96,7 @@ impl Default for BuilderState {
 pub(crate) struct ClientConfig {
     pub(crate) connection: ConnectionConfig,
     pub(crate) rate_limiter: Option<RateLimiter>,
+    pub(crate) historical_pacer: Option<HistoricalPacer>,
     pub(crate) one_shot_timeout: OneShotTimeout,
 }
 
@@ -98,6 +106,19 @@ impl BuilderState {
             return Err(Error::InvalidArgument(
                 "ClientBuilder: rate_limiter must allow at least 1 message per second".into(),
             ));
+        }
+        if let Some(pacer) = &self.historical_pacer {
+            if pacer.requests() == 0 {
+                return Err(Error::InvalidArgument(
+                    "ClientBuilder: historical_pacer must allow at least 1 request per window".into(),
+                ));
+            }
+            // Zero would pace nothing; a day bounds the `Instant` arithmetic well clear of overflow.
+            if pacer.window().is_zero() || pacer.window() > MAX_PACER_WINDOW {
+                return Err(Error::InvalidArgument(
+                    "ClientBuilder: historical_pacer window must be longer than zero and at most a day".into(),
+                ));
+            }
         }
         if self.one_shot_timeout == OneShotTimeout::Fixed(Duration::ZERO) {
             return Err(Error::InvalidArgument(
@@ -115,6 +136,7 @@ impl BuilderState {
                 max_reconnect_attempts: self.max_reconnect_attempts,
             },
             rate_limiter: self.rate_limiter,
+            historical_pacer: self.historical_pacer,
             one_shot_timeout: self.one_shot_timeout,
         })
     }
@@ -161,6 +183,7 @@ pub mod sync_impl {
     use crate::client::sync::Client;
     use crate::connection::common::StartupMessage;
     use crate::errors::Error;
+    use crate::market_data::historical::HistoricalPacer;
     use crate::subscriptions::notice_stream::sync_impl::NoticeStream;
     use crate::transport::rate_limiter::RateLimiter;
     use crate::transport::sync::NoticeBroadcaster;
@@ -328,6 +351,28 @@ pub mod sync_impl {
             self
         }
 
+        /// Pace historical bar requests of 30-second bars or smaller with a
+        /// [`HistoricalPacer`]. Default: no pacing. Pass clones of one pacer to
+        /// every client connected to the same account; see [`HistoricalPacer`]
+        /// for what is counted and how.
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// # use ibapi::client::blocking::Client;
+        /// use ibapi::market_data::historical::HistoricalPacer;
+        ///
+        /// let _ = Client::builder()
+        ///     .address("127.0.0.1:4002")
+        ///     .client_id(100)
+        ///     .historical_pacer(HistoricalPacer::default())
+        ///     .connect();
+        /// ```
+        pub fn historical_pacer(mut self, pacer: HistoricalPacer) -> Self {
+            self.state.historical_pacer = Some(pacer);
+            self
+        }
+
         /// Fail a one-shot request, one that returns a value rather than a
         /// subscription, with [`Error::Timeout`] when TWS hasn't answered
         /// within `timeout`. Default: historical downloads (bars, ticks,
@@ -492,6 +537,7 @@ pub mod async_impl {
     use crate::client::r#async::Client;
     use crate::connection::common::StartupMessage;
     use crate::errors::Error;
+    use crate::market_data::historical::HistoricalPacer;
     use crate::notices::NoticeEvent;
     use crate::subscriptions::notice_stream::async_impl::NoticeStream;
     use crate::transport::r#async::{Connector, BROADCAST_CHANNEL_CAPACITY};
@@ -702,6 +748,31 @@ pub mod async_impl {
         /// ```
         pub fn rate_limiter(mut self, limiter: RateLimiter) -> Self {
             self.state.rate_limiter = Some(limiter);
+            self
+        }
+
+        /// Pace historical bar requests of 30-second bars or smaller with a
+        /// [`HistoricalPacer`]. Default: no pacing. Pass clones of one pacer to
+        /// every client connected to the same account; see [`HistoricalPacer`]
+        /// for what is counted and how.
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// # async fn run() -> Result<(), ibapi::Error> {
+        /// use ibapi::market_data::historical::HistoricalPacer;
+        /// use ibapi::Client;
+        ///
+        /// let _client = Client::builder()
+        ///     .address("127.0.0.1:4002")
+        ///     .client_id(100)
+        ///     .historical_pacer(HistoricalPacer::default())
+        ///     .connect()
+        ///     .await?;
+        /// # Ok(()) }
+        /// ```
+        pub fn historical_pacer(mut self, pacer: HistoricalPacer) -> Self {
+            self.state.historical_pacer = Some(pacer);
             self
         }
 
