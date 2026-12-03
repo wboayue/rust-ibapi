@@ -741,7 +741,7 @@ historical ticks and bars.*
 - A historical K200 request echoed its window in `+09:00`.
 - **Not probed:** KSE stocks (005930 on KSE drew 200).
 
-### Multiplier is decimal text; MBT and MET use `0.1`
+### Multiplier is fractional; MBT and MET use `0.1`
 
 *Live 2026-12-02 09:54 ET (US RTH), paper Gateway, server 226; #1453.*
 
@@ -751,8 +751,7 @@ historical ticks and bars.*
 - The request side compares the value numerically: an MBT query sent with `0.1` or `.1`
   resolved all 10 months, and one sent with `1` drew 200 "No security definition has been
   found". A `u32` multiplier can't express a contract that exists.
-- **Not probed:** other fractional multipliers (`0.01`, `2.5`); whether the decoded text is
-  ever sent with trailing zeros (`0.10`).
+- **Not probed:** other fractional multipliers (`0.01`, `2.5`).
 
 ### Contract-details date fields
 

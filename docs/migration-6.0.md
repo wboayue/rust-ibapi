@@ -1861,10 +1861,12 @@ parsed the text when it sent a request, and left text that did not parse (`"100x
 `" 50"`) out of the request without an error. It is now `Option<f64>`, `None` when unset, like
 `strike`. A contract TWS sends without a multiplier (stocks, bonds, crypto, indexes) decodes to
 `None`, as it decoded to `""`. Fractional values exist: MBT and MET use `0.1`
-([wire facts](wire-facts/contracts.md#multiplier-is-decimal-text-mbt-and-met-use-01)).
+([wire facts](wire-facts/contracts.md#multiplier-is-fractional-mbt-and-met-use-01)).
 
 `ContractBuilder::multiplier` takes `impl Into<f64>` instead of `impl Into<String>`, as the
-option, futures and continuous futures builders already do. `OptionChain::multiplier` stays a
+option, futures and continuous futures builders already do. `ContractBuilder::build` returns
+`ValidationError::InvalidField` for a multiplier that is not positive and finite, as
+`OptionBuilder::build` does. `OptionChain::multiplier` stays a
 `String` (TWS sends it as text); to copy it into a `Contract`, parse it:
 `multiplier: chain.multiplier.parse().ok()`.
 

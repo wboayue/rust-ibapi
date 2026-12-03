@@ -198,7 +198,7 @@ pub struct Contract {
     /// sends without one: stocks, bonds, crypto and indexes (live: 2026-11-15, paper;
     /// `docs/wire-facts/contracts.md#contractdetails-field-presence-by-security-type`). `None`
     /// sends no multiplier. Fractional values exist: MBT and MET use `0.1` (live: 2026-12-02,
-    /// paper; `docs/wire-facts/contracts.md#multiplier-is-decimal-text-mbt-and-met-use-01`).
+    /// paper; `docs/wire-facts/contracts.md#multiplier-is-fractional-mbt-and-met-use-01`).
     #[serde(default, deserialize_with = "types::deserialize_optional_multiplier")]
     pub multiplier: Option<f64>,
     /// The destination exchange.

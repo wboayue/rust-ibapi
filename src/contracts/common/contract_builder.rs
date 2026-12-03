@@ -316,8 +316,7 @@ impl ContractBuilder {
     ///
     /// For example, options on futures often have a multiplier that differs from
     /// the underlying future's multiplier. Takes an integer or a decimal (`0.1`).
-    /// It must be positive and finite: [`build`](ContractBuilder::build) doesn't check, and
-    /// sends `NaN`, `inf` or a negative as written.
+    /// [`build`](ContractBuilder::build) rejects one that is not positive and finite.
     ///
     /// # Examples
     ///
@@ -698,6 +697,9 @@ impl ContractBuilder {
     ///   the contract, and builds `strike: None`
     /// - The [`last_trade_date_or_contract_month`](Self::last_trade_date_or_contract_month)
     ///   text is neither `YYYYMMDD` nor `YYYYMM` ([`ValidationError::InvalidDate`](crate::builder::ValidationError::InvalidDate))
+    /// - The [`multiplier`](Self::multiplier) is not positive and finite
+    ///   ([`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField)), as
+    ///   [`OptionBuilder::build`](crate::contracts::OptionBuilder::build) checks
     ///
     /// # Examples
     ///
@@ -783,6 +785,15 @@ impl ContractBuilder {
             Some(ExpiryInput::Typed(expiry)) => Some(expiry),
             Some(ExpiryInput::Text(text)) => Some(text.parse::<Expiry>()?),
         };
+
+        if let Some(multiplier) = self.multiplier.filter(|m| !m.is_finite() || *m <= 0.0) {
+            return Err(crate::builder::ValidationError::InvalidField {
+                field: "Contract::multiplier",
+                value: multiplier.to_string(),
+                reason: "must be positive and finite".to_owned(),
+            }
+            .into());
+        }
 
         Ok(Contract {
             contract_id: self.contract_id.unwrap_or(0),

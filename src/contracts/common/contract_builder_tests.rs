@@ -700,3 +700,42 @@ fn contract_id_takes_a_typed_or_raw_id() {
     assert_eq!(typed.contract_id, 265598);
     assert_eq!(typed, raw);
 }
+
+#[test]
+fn build_rejects_multiplier_not_positive_and_finite() {
+    let build = |multiplier: f64| {
+        chain("ES", SecurityType::Future, "CME", "USD")
+            .expiry(ContractMonth::new(2026, 12).unwrap())
+            .multiplier(multiplier)
+            .build()
+    };
+
+    for (label, bad) in [
+        ("zero", 0.0),
+        ("negative", -50.0),
+        ("nan", f64::NAN),
+        ("inf", f64::INFINITY),
+        ("neg inf", f64::NEG_INFINITY),
+    ] {
+        assert!(
+            matches!(
+                build(bad),
+                Err(Error::Validation(ValidationError::InvalidField {
+                    field: "Contract::multiplier",
+                    ..
+                }))
+            ),
+            "{label}"
+        );
+    }
+
+    for (label, good) in [("integer", 50.0), ("fractional", 0.1)] {
+        assert_eq!(build(good).unwrap().multiplier, Some(good), "{label}");
+    }
+    // Unset stays unset.
+    let unset = chain("ES", SecurityType::Future, "CME", "USD")
+        .expiry(ContractMonth::new(2026, 12).unwrap())
+        .build()
+        .unwrap();
+    assert_eq!(unset.multiplier, None);
+}

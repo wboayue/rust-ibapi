@@ -91,7 +91,7 @@ fn encode_contract_omits_an_index_currency_left_unset() {
 
 #[test]
 fn encode_contract_sends_the_multiplier_as_set() {
-    // MBT and MET use 0.1 (docs/wire-facts/contracts.md#multiplier-is-decimal-text-mbt-and-met-use-01).
+    // MBT and MET use 0.1 (docs/wire-facts/contracts.md#multiplier-is-fractional-mbt-and-met-use-01).
     // A 0 is sent as set: unlike `strike`, the multiplier has no "0 is unset" rule.
     for multiplier in [None, Some(100.0), Some(50.0), Some(0.1), Some(0.0)] {
         let contract = Contract {
