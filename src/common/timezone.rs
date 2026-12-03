@@ -117,7 +117,9 @@ fn check_alias(name: &str, iana: &str) -> Result<(), String> {
         return Err(format!("time zone alias {name:?} has an empty IANA zone"));
     }
     if timezones::get_by_name(iana).is_none() {
-        return Err(format!("time zone alias {name:?}: {iana:?} is not a time zone name"));
+        return Err(format!(
+            "time zone alias {name:?}: {iana:?} is not a time zone name (expected an IANA name such as \"America/New_York\" or a Windows zone id)"
+        ));
     }
     Ok(())
 }

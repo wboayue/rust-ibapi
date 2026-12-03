@@ -112,17 +112,6 @@ fn find_timezone_us_abbreviations() {
 }
 
 #[test]
-fn find_timezone_registry_value_is_exact() {
-    // A registered alias resolves its target exactly too: a partial IANA name
-    // is not completed to some zone that contains it, so it is refused.
-    assert!(matches!(
-        register_timezone_alias("__rust_ibapi_test_alias_partial", "New_York"),
-        Err(Error::InvalidArgument(_))
-    ));
-    assert_eq!(resolved_name("__rust_ibapi_test_alias_partial"), None);
-}
-
-#[test]
 fn registry_overrides_builtin() {
     let mut reg = HashMap::new();
     reg.insert("China Standard Time".to_string(), "Europe/London".to_string());
@@ -192,13 +181,19 @@ fn register_timezone_alias_rejects_empty_and_unresolvable() {
         (
             "__rust_ibapi_test_alias_typo",
             "America/New_Yrok",
-            "time zone alias \"__rust_ibapi_test_alias_typo\": \"America/New_Yrok\" is not a time zone name",
+            "time zone alias \"__rust_ibapi_test_alias_typo\": \"America/New_Yrok\" is not a time zone name (expected an IANA name such as \"America/New_York\" or a Windows zone id)",
+        ),
+        // A partial IANA name is not completed to a zone that contains it.
+        (
+            "__rust_ibapi_test_alias_partial",
+            "New_York",
+            "time zone alias \"__rust_ibapi_test_alias_partial\": \"New_York\" is not a time zone name (expected an IANA name such as \"America/New_York\" or a Windows zone id)",
         ),
         // Targets are not resolved through the alias tables.
         (
             "__rust_ibapi_test_alias_to_alias",
             "BRT",
-            "time zone alias \"__rust_ibapi_test_alias_to_alias\": \"BRT\" is not a time zone name",
+            "time zone alias \"__rust_ibapi_test_alias_to_alias\": \"BRT\" is not a time zone name (expected an IANA name such as \"America/New_York\" or a Windows zone id)",
         ),
     ];
     for (name, iana, expected) in cases {

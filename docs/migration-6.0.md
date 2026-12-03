@@ -1154,10 +1154,10 @@ Add `?` or `.expect(..)`. A call used as a statement still compiles, with an `un
 warning (an error under `-D warnings`, `#![deny(warnings)]` or `#![deny(unused_must_use)]`). A
 call where `()` is expected (the tail of a function or closure that returns `()`, such as a
 `for_each` closure) stops compiling. A valid alias registers and resolves as before. Only calls
-with an empty argument or an unresolvable target change. Such a call is refused where 5.x stored
-it (or dropped it with a log line), and a lookup of its name now gives what it gives without that
-call. In 5.x that call broke any name that already resolved (a built-in such as `EST`, a zone
-name, an earlier alias for the same name); that name now keeps resolving.
+with an empty argument or an unresolvable target change: such a call is refused where 5.x stored
+it (or dropped it with a log line). In 5.x a call with an unresolvable target overwrote any
+mapping that already resolved (a built-in such as `EST`, a zone name, an earlier alias for the
+same name); that name now keeps resolving.
 
 `IBAPI_TIMEZONE_ALIASES` entries get the same check: an entry with an empty side or an
 unresolvable target is logged at warn level and skipped, as malformed entries were. 5.x stored an

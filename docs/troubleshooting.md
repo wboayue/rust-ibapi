@@ -162,7 +162,7 @@ let client = Client::connect("127.0.0.1:4002", 100).await?;
 Call `register_timezone_alias` before `Client::connect`. User-registered
 aliases override the built-ins, so you can correct a default you disagree
 with as well as add new ones. It returns `Error::InvalidArgument`, and stores
-nothing, for an empty name or a target that is not an IANA name or Windows
+nothing, for an empty name or target, or a target that is not an IANA name or Windows
 registry id (item 4 of the lookup order; a target is not resolved through
 other aliases).
 
