@@ -131,6 +131,8 @@ never converts your data with it.
 
 Setting the gateway's "Send instrument-specific attributes ... in" option to
 UTC format makes `HistoricalDataEnd` timestamps zone-less, so they need no lookup.
+Under that setting `Execution::time_utc()` and `OrderState::completed_time_utc()`
+also return the text fields as instants; the fields themselves stay unparsed.
 
 **Lookup order** (first match wins, names are matched exactly):
 1. Aliases you register (`register_timezone_alias`, `IBAPI_TIMEZONE_ALIASES`)
