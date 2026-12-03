@@ -72,6 +72,55 @@ fn expect_proto_narrows_to_the_payloads_own_message_id() {
     assert_eq!(crate::proto::ReceiveFa::MESSAGE_ID, IncomingMessages::ReceiveFA);
 }
 
+/// `Instant + Duration::MAX` overflows. A wait past the clock's range is no
+/// deadline at all, not a panic (#1549).
+mod unrepresentable_timeout {
+    use crate::messages::IncomingMessages;
+    use crate::stubs::MessageBusStub;
+    use crate::testdata::builders::accounts::current_time;
+    use crate::testdata::builders::ResponseProtoEncoder;
+    use crate::{common::test_utils::helpers::proto_response, server_versions};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    fn stub() -> Arc<MessageBusStub> {
+        Arc::new(MessageBusStub::with_ordered_responses(vec![proto_response(
+            IncomingMessages::CurrentTime,
+            current_time().encode_proto(),
+        )]))
+    }
+
+    #[cfg(feature = "sync")]
+    #[test]
+    fn sync_duration_max_has_no_deadline_and_shared_one_shot_answers() {
+        use crate::client::blocking::Client;
+        use crate::common::request_helpers::blocking::one_shot_deadline;
+        use crate::common::request_helpers::OneShotKind;
+
+        let message_bus = stub();
+        let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES).with_one_shot_timeout(Duration::MAX);
+
+        assert_eq!(one_shot_deadline(&client, OneShotKind::Lookup), None);
+        client.server_time().expect("answered");
+        assert_eq!(message_bus.request_messages().len(), 1);
+    }
+
+    #[cfg(feature = "async")]
+    #[tokio::test]
+    async fn async_duration_max_has_no_deadline_and_shared_one_shot_answers() {
+        use crate::common::request_helpers::one_shot_deadline;
+        use crate::common::request_helpers::OneShotKind;
+        use crate::Client;
+
+        let message_bus = stub();
+        let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES).with_one_shot_timeout(Duration::MAX);
+
+        assert_eq!(one_shot_deadline(&client, OneShotKind::Lookup), None);
+        client.server_time().await.expect("answered");
+        assert_eq!(message_bus.request_messages().len(), 1);
+    }
+}
+
 /// The retry wiring, exercised through a public one-shot rather than through
 /// the combinator.
 ///

@@ -290,6 +290,14 @@ pub(crate) enum Bound<I> {
     Idle(Duration),
 }
 
+impl<I: crate::common::deadline::Clock> Bound<I> {
+    /// [`Bound::At`] `timeout` from now, or [`Bound::None`] for a timeout past
+    /// the clock's range (such as `Duration::MAX`).
+    pub(crate) fn within(timeout: Duration) -> Self {
+        crate::common::deadline::deadline_after(timeout).map_or(Bound::None, Bound::At)
+    }
+}
+
 /// Applies one item to `rows`. Returns `Some` when collection ends: on a
 /// terminal error, a snapshot end (appended only when it carries data,
 /// [`StreamDecoder::SNAPSHOT_END_CARRIES_DATA`]), or once `stop` fires on the

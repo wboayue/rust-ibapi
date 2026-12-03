@@ -3,13 +3,14 @@ use std::time::{Duration, Instant};
 
 use super::common::fill::FillTracker;
 use super::common::lookup::{lookup_wait, recheck_delay, OrderKey};
-use super::common::what_if::{reply_deadline, WhatIfReply};
+use super::common::what_if::WhatIfReply;
 use super::common::{decoders, encoders, verify};
 use super::{
     ApiOnly, AutoBind, CancelOrder, ClientBound, ExecutionFilter, Executions, ExerciseOptionsBuilder, OcaType, OrderBuilder, OrderCancel,
     OrderLookup, OrderOutcome, OrderState, OrderStatus, OrderUpdate, Orders, PlaceOrder,
 };
 use crate::client::blocking::Subscription;
+use crate::common::deadline::deadline_after;
 use crate::common::request_helpers::{self, expect_proto};
 use crate::contracts::Contract;
 use crate::messages::OutgoingMessages;
@@ -667,7 +668,7 @@ impl Client {
 
         // `?` propagates a rejected what-if order (#735), including the 201 that follows the
         // margins of an order the account cannot carry.
-        let deadline = reply_deadline(Instant::now(), self.one_shot_wait());
+        let deadline: Option<Instant> = deadline_after(self.one_shot_wait());
         let mut reply = WhatIfReply::default();
         loop {
             let response = match deadline {
@@ -1159,7 +1160,7 @@ impl Client {
         let statuses = self.order_status_stream(order_id)?;
         let mut tracker = FillTracker::default();
         // `None` for a timeout too large to represent: wait without one.
-        let deadline = Instant::now().checked_add(timeout);
+        let deadline: Option<Instant> = deadline_after(timeout);
         // Nothing queued: this client has no status for the order (e.g.
         // placed on an earlier connection). Look it up.
         let mut first = statuses.try_next();
@@ -1354,6 +1355,7 @@ impl Client {
                 None => subscription.collect_to_end(),
             }
         }
+        // Not `deadline_after`: `start` also paces the rechecks.
         let start = Instant::now();
         let deadline = start.checked_add(within);
         if let Some(working) = key.working(read(self.open_orders()?, reply_wait())?) {

@@ -619,7 +619,9 @@ impl Client {
     }
 
     /// How long a shared one-shot (answered without a request id) waits for
-    /// TWS's answer. Never unbounded: a TWS error can't end the wait.
+    /// TWS's answer. `no_one_shot_timeout` keeps the default bound, since a TWS
+    /// error can't end the wait. Callers treat a value past the clock's range
+    /// (such as `Duration::MAX`) as no deadline.
     pub(crate) fn one_shot_wait(&self) -> Duration {
         self.one_shot_timeout.shared()
     }

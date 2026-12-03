@@ -1,7 +1,5 @@
 //! The answer to a what-if order, for the sync and async `analyze`.
 
-use std::time::{Duration, Instant};
-
 use crate::orders::OrderState;
 use crate::Error;
 
@@ -45,10 +43,6 @@ impl WhatIfReply {
     pub(crate) fn at_deadline(self) -> Result<OrderState, Error> {
         self.warning.ok_or(Error::Timeout)
     }
-}
-
-pub(crate) fn reply_deadline(start: Instant, wait: Duration) -> Option<Instant> {
-    start.checked_add(wait)
 }
 
 #[cfg(test)]

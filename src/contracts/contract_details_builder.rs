@@ -6,6 +6,7 @@
 //! before anything is written; `fetch` and `subscribe` send once and never retry.
 
 use crate::client::ids::RequestId;
+use crate::common::deadline::deadline_after;
 use crate::contracts::{Contract, ContractDetails};
 use crate::Error;
 
@@ -177,7 +178,7 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
     /// }
     /// ```
     pub fn fetch(self) -> Result<Vec<ContractDetails>, Error> {
-        let deadline = self.client.one_shot_fixed().map(|timeout| std::time::Instant::now() + timeout);
+        let deadline = self.client.one_shot_fixed().and_then(deadline_after::<std::time::Instant>);
         let subscription = self.subscribe()?;
         match deadline {
             Some(deadline) => subscription.collect_to_end_before(deadline),
@@ -275,7 +276,7 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
     /// }
     /// ```
     pub async fn fetch(self) -> Result<Vec<ContractDetails>, Error> {
-        let deadline = self.client.one_shot_fixed().map(|timeout| tokio::time::Instant::now() + timeout);
+        let deadline = self.client.one_shot_fixed().and_then(deadline_after::<tokio::time::Instant>);
         let mut subscription = self.subscribe().await?;
         match deadline {
             Some(deadline) => subscription.collect_to_end_before(deadline).await,
