@@ -2,7 +2,7 @@ use super::*;
 use crate::client::ids::{OrderId, RequestId};
 use crate::messages::{encode_protobuf_message, IncomingMessages, OutgoingMessages, ResponseMessage};
 use crate::stubs::MessageBusStub;
-use crate::subscriptions::{CollectError, Drained, SubscriptionItem};
+use crate::subscriptions::{CollectError, Drained, Gap, SubscriptionItem};
 use crate::transport::common::Lease;
 use std::sync::Arc;
 
@@ -284,6 +284,19 @@ fn collect_until_returns_rejection_with_prefix() {
             assert_eq!(rows, vec![CollectItem(10), CollectItem(20)]);
         }
         other => panic!("expected the rejection with the prefix, got {other:?}"),
+    }
+}
+
+#[test]
+fn collect_for_returns_reconnect_gap_with_prefix() {
+    let (sub, _keep) = collect_subscription(vec![data(10), RoutedItem::Gap(Gap::Reconnected), data(20)], true);
+
+    match sub.collect_for(Duration::from_secs(30)) {
+        Err(CollectError {
+            error: Error::Gap(Gap::Reconnected),
+            rows,
+        }) => assert_eq!(rows, vec![CollectItem(10)]),
+        other => panic!("expected the reconnect gap with the prefix, got {other:?}"),
     }
 }
 

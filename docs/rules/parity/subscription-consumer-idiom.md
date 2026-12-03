@@ -61,7 +61,9 @@ had it on both sides, on the one API where rejection is routine.
 
 The `Subscription` collectors pass it on: `collect_to_end_within` and `next_batch` return the
 error, and `collect_for` / `collect_until`, which keep a partial window, return it as a
-`CollectError` holding the rows read before it. None of them logs an `Err` and returns `Ok`.
+`CollectError` holding the rows read before it. None of them logs an `Err` and returns `Ok`. A
+`Client` method built on them gets the error; one with its own `while let Some(Ok(..))` loop
+does not.
 
 **No shared layer answers this.** The dispatcher produces the `Err`; whether it reaches the caller
 is decided per public entry point, so it is a per-method review question and a per-method test.

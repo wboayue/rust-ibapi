@@ -1164,6 +1164,8 @@ let ticks = match subscription.collect_for(Duration::from_secs(5)) {
 let ticks = subscription.collect_for(Duration::from_secs(5))?;
 ```
 
+The async client is the same with `.await` after the call: `collect_for(t).await?`.
+
 The compiler finds every call that uses the result as a `Vec` (`len`, indexing, a `for` loop
 over its items as `T`, passing it on). It does not catch three forms that still compile:
 `collect_for(t).iter().count()` counts the `Result` (1 on `Ok`, 0 on `Err`), not the rows;
