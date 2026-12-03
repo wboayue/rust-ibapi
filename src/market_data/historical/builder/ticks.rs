@@ -1,7 +1,7 @@
 use time::OffsetDateTime;
 
 use crate::contracts::Contract;
-use crate::market_data::historical::common::tick_pages::{PagedTick, MAX_TICKS_PER_REQUEST};
+use crate::market_data::historical::common::tick_pages::{PagedTick, MAX_TICKS_PER_REQUEST, MAX_TICKS_PER_REQUEST_COUNT};
 use crate::market_data::historical::{TickBidAsk, TickDecoder, TickLast, TickMidpoint};
 use crate::market_data::{IgnoreSize, TradingHours};
 use crate::Error;
@@ -47,20 +47,20 @@ mod tests;
 /// - [`Error::UnexpectedTickKind`] if TWS answers with ticks of another kind,
 ///   as it does when the contract has none of the requested kind.
 /// - [`Error::Timeout`] if the reply isn't complete within the client's
-///   `one_shot_timeout`.
+///   one-shot bound (`ClientBuilder::one_shot_timeout`).
 /// - [`Error::ConnectionReset`] or [`Error::Reconnecting`] if the connection
 ///   is still down after the request is resent.
 /// - [`Error::Gap`] (async only) if the client fell behind and lost a frame of
 ///   the reply.
 ///
-/// Without a `one_shot_timeout`, a terminal waits without a time limit. Any
+/// After `no_one_shot_timeout`, a terminal waits without a time limit. Any
 /// error before the reply is complete cancels the request at TWS.
 #[must_use = "HistoricalTicksBuilder does nothing until you anchor it with .starting()/.ending() (or page with .between()/.latest()) and call a terminal"]
 pub struct HistoricalTicksBuilder<'a, C, A = Missing> {
     client: &'a C,
     contract: &'a Contract,
     anchor: A,
-    number_of_ticks: i32,
+    number_of_ticks: usize,
     trading_hours: TradingHours,
 }
 
@@ -70,7 +70,7 @@ impl<'a, C> HistoricalTicksBuilder<'a, C> {
             client,
             contract,
             anchor: Missing,
-            number_of_ticks: MAX_TICKS_PER_REQUEST,
+            number_of_ticks: MAX_TICKS_PER_REQUEST_COUNT,
             trading_hours: TradingHours::Regular,
         }
     }
@@ -90,6 +90,23 @@ impl<'a, C> HistoricalTicksBuilder<'a, C> {
     ///     .ending(datetime!(2026-11-13 14:35 UTC));
     /// # }
     /// ```
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // The first 100 ticks at or after the open; `.last()`, `.mid_point()` or
+    /// // `.bid_ask(..)` sends the request.
+    /// let request = client
+    ///     .historical_ticks(&contract)
+    ///     .starting(datetime!(2026-11-13 14:30 UTC))
+    ///     .count(100);
+    /// # }
+    /// ```
     pub fn starting(self, start: OffsetDateTime) -> HistoricalTicksBuilder<'a, C, Starting> {
         self.with_anchor(Starting(start))
     }
@@ -100,6 +117,22 @@ impl<'a, C> HistoricalTicksBuilder<'a, C> {
     /// returns ticks up to 14:29:59. A reply holds whole seconds, so it can carry more ticks
     /// than requested, except that a bid/ask or midpoint reply holds one tick of its earliest
     /// second. To fetch every tick in a range, use [`between`](Self::between).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // The last 100 ticks before the close.
+    /// let request = client
+    ///     .historical_ticks(&contract)
+    ///     .ending(datetime!(2026-11-13 21:00 UTC))
+    ///     .count(100);
+    /// # }
+    /// ```
     pub fn ending(self, end: OffsetDateTime) -> HistoricalTicksBuilder<'a, C, Ending> {
         self.with_anchor(Ending(end))
     }
@@ -118,8 +151,9 @@ impl<'a, C> HistoricalTicksBuilder<'a, C> {
     ///   (at over 1000 ticks a second, one per second of range), and TWS may slow its answers
     ///   or reject one for pacing; resume from `from` as above.
     /// - Each request is resent after a connection reset. It fails with [`Error::Timeout`] when
-    ///   TWS has not finished its answer within the client's `one_shot_timeout`, and is then
-    ///   cancelled at TWS; without a `one_shot_timeout`, it waits without a limit.
+    ///   TWS has not finished its answer within the client's one-shot bound
+    ///   (`ClientBuilder::one_shot_timeout`), and is then cancelled at TWS; after
+    ///   `no_one_shot_timeout`, it waits without a limit.
     /// - [`limit`](HistoricalTicksBetweenBuilder::limit) keeps only the latest ticks;
     ///   [`latest`](Self::latest) pages with no start.
     /// - The range is complete: `between` takes no anchor or count.
@@ -264,6 +298,23 @@ async fn main() {
 
 impl<'a, C, A> HistoricalTicksBuilder<'a, C, A> {
     /// Override regular- vs extended-hours (defaults to `TradingHours::Regular`).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::TradingHours;
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // Include ticks from outside regular trading hours.
+    /// let request = client
+    ///     .historical_ticks(&contract)
+    ///     .ending(datetime!(2026-11-13 23:00 UTC))
+    ///     .trading_hours(TradingHours::Extended);
+    /// # }
+    /// ```
     pub fn trading_hours(mut self, trading_hours: TradingHours) -> Self {
         self.trading_hours = trading_hours;
         self
@@ -345,7 +396,7 @@ async fn main() {
 ```
 "#
     )]
-    pub fn count(mut self, number_of_ticks: i32) -> Self {
+    pub fn count(mut self, number_of_ticks: usize) -> Self {
         self.number_of_ticks = number_of_ticks;
         self
     }
@@ -353,14 +404,16 @@ async fn main() {
     /// The count, checked before anything is sent: TWS rejects 0 (error 321) and more than
     /// 1000 (error 10187).
     fn checked_count(&self) -> Result<i32, Error> {
-        if (1..=MAX_TICKS_PER_REQUEST).contains(&self.number_of_ticks) {
-            return Ok(self.number_of_ticks);
-        }
-        Err(Error::Validation(ValidationError::InvalidField {
-            field: "HistoricalTicksBuilder::count",
-            value: self.number_of_ticks.to_string(),
-            reason: "TWS serves 1 to 1000 ticks a request".to_owned(),
-        }))
+        i32::try_from(self.number_of_ticks)
+            .ok()
+            .filter(|n| (1..=MAX_TICKS_PER_REQUEST).contains(n))
+            .ok_or_else(|| {
+                Error::Validation(ValidationError::InvalidField {
+                    field: "HistoricalTicksBuilder::count",
+                    value: self.number_of_ticks.to_string(),
+                    reason: "TWS serves 1 to 1000 ticks a request".to_owned(),
+                })
+            })
     }
 }
 
@@ -369,7 +422,9 @@ async fn main() {
 ///
 /// Its terminals page backward and return the ticks in `[start, end)`, or the latest ones
 /// before `end` under a [`limit`](Self::limit), oldest first. A `start` not before `end` fails
-/// with [`Error::InvalidArgument`] and nothing is sent.
+/// with [`Error::Validation`] holding
+/// [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange), and nothing
+/// is sent.
 ///
 /// A terminal returns [`TicksBetween`] once paging stops, and [`TicksBetweenError`] when a
 /// request fails. `?` converts the error into [`Error`], dropping the ticks it holds.
@@ -386,6 +441,22 @@ pub struct HistoricalTicksBetweenBuilder<'a, C> {
 impl<C> HistoricalTicksBetweenBuilder<'_, C> {
     /// Override regular- vs extended-hours (defaults to the value set on
     /// [`HistoricalTicksBuilder`], which defaults to `TradingHours::Regular`).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::TradingHours;
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// let request = client
+    ///     .historical_ticks(&contract)
+    ///     .between(datetime!(2026-11-13 13:00 UTC), datetime!(2026-11-13 14:30 UTC))
+    ///     .trading_hours(TradingHours::Extended);
+    /// # }
+    /// ```
     pub fn trading_hours(mut self, trading_hours: TradingHours) -> Self {
         self.trading_hours = trading_hours;
         self

@@ -57,6 +57,19 @@ impl<'a, C> HistoricalNewsBuilder<'a, C> {
     /// To read the next page, pass the oldest headline's `time`. The bound is exclusive, so that
     /// headline is not repeated, but others with the same timestamp are skipped too: TWS
     /// timestamps are often whole minutes.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// // AAPL headlines published before November; `.page()` or `.subscribe()` sends the request.
+    /// let request = client
+    ///     .historical_news(265598, &["DJ-N", "BRFG"])
+    ///     .before(datetime!(2026-11-01 0:00 UTC));
+    /// # }
+    /// ```
     pub fn before(mut self, time: OffsetDateTime) -> Self {
         self.bound = Some(NewsBound::Before(time));
         self
@@ -66,6 +79,19 @@ impl<'a, C> HistoricalNewsBuilder<'a, C> {
     ///
     /// When more than [`limit`](Self::limit) match, TWS returns the newest of them and sets
     /// [`HistoricalNewsPage::has_more`].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// // AAPL headlines published since November 1.
+    /// let request = client
+    ///     .historical_news(265598, &["DJ-N", "BRFG"])
+    ///     .since(datetime!(2026-11-01 0:00 UTC));
+    /// # }
+    /// ```
     pub fn since(mut self, time: OffsetDateTime) -> Self {
         self.bound = Some(NewsBound::Since(time));
         self
@@ -73,6 +99,15 @@ impl<'a, C> HistoricalNewsBuilder<'a, C> {
 
     /// The most headlines to return, 1 – 300 (default 300). TWS returns at most 300 for a
     /// larger value, without a notice, and rejects 0 with error 321 (live: 2026-11-05).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(client: &ibapi::Client) {
+    /// // The 20 newest AAPL headlines.
+    /// let request = client.historical_news(265598, &["DJ-N", "BRFG"]).limit(20);
+    /// # }
+    /// ```
     pub fn limit(mut self, limit: u16) -> Self {
         self.limit = limit;
         self
@@ -92,7 +127,7 @@ impl HistoricalNewsBuilder<'_, crate::client::sync::Client> {
     /// # Errors
     /// A TWS rejection as [`Error::Notice`]; [`Error::UnexpectedEndOfStream`] if the
     /// request's channel closes before the end frame; [`Error::Timeout`] if the page has
-    /// not fully arrived within the one-shot timeout (30 seconds by default);
+    /// not fully arrived within the client's one-shot bound (`ClientBuilder::one_shot_timeout`);
     /// [`Error::ConnectionReset`] if the connection drops on every retry (three), or
     /// [`Error::Reconnecting`] if every attempt is refused while it reconnects;
     /// [`Error::Shutdown`] if the client shuts down.
@@ -112,8 +147,8 @@ impl HistoricalNewsBuilder<'_, crate::client::sync::Client> {
     ///     .limit(50)
     ///     .page()?;
     ///
-    /// for article in &page.articles {
-    ///     println!("{:?}: {}", article.time, article.headline);
+    /// for headline in &page.headlines {
+    ///     println!("{:?}: {}", headline.time, headline.headline);
     /// }
     /// if page.has_more {
     ///     println!("more headlines are available");
@@ -143,14 +178,14 @@ impl HistoricalNewsBuilder<'_, crate::client::sync::Client> {
     ///     .since(datetime!(2026-11-13 0:00 UTC))
     ///     .subscribe()?;
     ///
-    /// for article in headlines.iter_data() {
-    ///     let article = article?;
-    ///     println!("{:?}: {}", article.time, article.headline);
+    /// for headline in headlines.iter_data() {
+    ///     let headline = headline?;
+    ///     println!("{:?}: {}", headline.time, headline.headline);
     /// }
     /// # Ok(())
     /// # }
     /// ```
-    pub fn subscribe(self) -> Result<crate::subscriptions::sync::Subscription<super::NewsArticle>, Error> {
+    pub fn subscribe(self) -> Result<crate::subscriptions::sync::Subscription<super::NewsHeadline>, Error> {
         super::sync::historical_news_subscription(&self)
     }
 }
@@ -163,7 +198,7 @@ impl HistoricalNewsBuilder<'_, crate::client::r#async::Client> {
     /// # Errors
     /// A TWS rejection as [`Error::Notice`]; [`Error::UnexpectedEndOfStream`] if the
     /// request's channel closes before the end frame; [`Error::Timeout`] if the page has
-    /// not fully arrived within the one-shot timeout (30 seconds by default);
+    /// not fully arrived within the client's one-shot bound (`ClientBuilder::one_shot_timeout`);
     /// [`Error::ConnectionReset`] if the connection drops on every retry (three), or
     /// [`Error::Reconnecting`] if every attempt is refused while it reconnects;
     /// [`Error::Shutdown`] if the client shuts down. A request channel that overflows
@@ -187,8 +222,8 @@ impl HistoricalNewsBuilder<'_, crate::client::r#async::Client> {
     ///         .page()
     ///         .await?;
     ///
-    ///     for article in &page.articles {
-    ///         println!("{:?}: {}", article.time, article.headline);
+    ///     for headline in &page.headlines {
+    ///         println!("{:?}: {}", headline.time, headline.headline);
     ///     }
     ///     if page.has_more {
     ///         println!("more headlines are available");
@@ -222,14 +257,14 @@ impl HistoricalNewsBuilder<'_, crate::client::r#async::Client> {
     ///         .await?
     ///         .filter_data();
     ///
-    ///     while let Some(article) = headlines.next().await {
-    ///         let article = article?;
-    ///         println!("{:?}: {}", article.time, article.headline);
+    ///     while let Some(headline) = headlines.next().await {
+    ///         let headline = headline?;
+    ///         println!("{:?}: {}", headline.time, headline.headline);
     ///     }
     ///     Ok(())
     /// }
     /// ```
-    pub async fn subscribe(self) -> Result<crate::subscriptions::r#async::Subscription<super::NewsArticle>, Error> {
+    pub async fn subscribe(self) -> Result<crate::subscriptions::r#async::Subscription<super::NewsHeadline>, Error> {
         super::r#async::historical_news_subscription(&self).await
     }
 }

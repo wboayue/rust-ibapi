@@ -10,7 +10,7 @@ triggers:
   - a plan says a narrowing is "transparent" to callers
 symbols: [non_exhaustive, must_use, private_interfaces, pub(crate)]
 related: [integration-crate-builds, modernize-touched-modules, floor-ratchet-splits]
-precedents: ["#547", "#548", "#581", "#665", "#1081", "#1232", "#1234", "#1251", "#1317"]
+precedents: ["#547", "#548", "#581", "#665", "#1081", "#1232", "#1234", "#1251", "#1317", "#1463", "#1464", "#1462", "#1503"]
 ---
 
 A PR that adds a compile-time restriction to a public type — `#[non_exhaustive]`, `#[must_use]`,
@@ -51,7 +51,7 @@ trips `-D warnings`.
 permanently. Justify each application; one added "for headroom" is the likeliest to be reverted.
 
 The deciding question: **where does an unrecognized input land?** If it maps to `None` or an
-`Unknown` / `Other` variant, the set is closed from the caller's side however the wire grows,
+`Unknown` variant, the set is closed from the caller's side however the wire grows,
 and the attribute only forces a dead `_` arm. `ConnectivityStatus::from_code` returns `None` for
 unknown codes, so `ConnectivityStatus` stays exhaustive (#689) though its sibling
 `NoticeCategory` is not. Sibling consistency is not a reason.
@@ -100,3 +100,20 @@ probe found only the event-contract strings worth decoding, and they fit in the 
   The event-contract strings did carry data and were added in 6.0 directly, so nothing was left
   to come and the attribute came off `ContractDetails` and `TickRequestParameters`. Probe the
   named fields before applying the attribute, not after.
+- #1463 — `orders::builder::{Quantity, Price}` narrowed to `pub(crate)` with no
+  `private_interfaces` fallout: no public fn, field, trait or `Error` payload named them. The
+  only other public surface was the `ValidationError` rustdoc citing `Quantity::new`.
+- #1464 — `#[non_exhaustive]` on `subscriptions::Gap` and `IncomingMessages`, in one PR with
+  no PR-A: the caller fixes were a few `match` arms (two doctests, two examples, two `docs/`
+  snippets) and one import, the mechanical-noise exception. `Gap` qualified because the crate
+  produces every variant and every arm is the same resync, so a `_` arm costs a caller nothing;
+  `Gap::LiveUpdatesLost` had already broken the documented exhaustive match. `IncomingMessages`
+  qualified because supporting a new TWS message adds a variant; unknown ids already decode as
+  `NotValid`, so the set only grows across releases.
+- #1462 — follow-up to #1251: the pre-6.0 API review (#1443) added `min_algo_size` and the
+  two precision fields to `ContractDetails`, and the precisions to `TickRequestParameters`, as
+  `Option<f64>`, though the probe had not settled what they mean.
+- #1503 — finished the #547/#548 arc: removed `ContractBuilder::{stock, option, futures,
+  continuous_futures, crypto}`, which duplicated the typed `Contract` constructors with three
+  same-typed string arguments. #547 had already moved the callers, so only rustdoc and tests
+  needed migrating.

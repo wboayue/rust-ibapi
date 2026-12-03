@@ -1,8 +1,6 @@
 //! Table-driven test data for contracts module tests
 
-#[cfg(feature = "sync")]
-use crate::common::test_utils::helpers::proto_error_response;
-use crate::common::test_utils::helpers::{proto_response, text_response, TEST_REQ_ID_FIRST};
+use crate::common::test_utils::helpers::{proto_error_response, proto_response, text_response, TEST_REQ_ID_FIRST};
 use crate::contracts::{Contract, ContractDetails, Currency, Exchange, OptionRight, SecurityType, Symbol};
 use crate::messages::{IncomingMessages, OutgoingMessages, ResponseMessage};
 use crate::testdata::builders::contracts::{
@@ -63,7 +61,7 @@ pub struct OptionCalculationTestCase {
 pub struct OptionChainTestCase {
     pub name: &'static str,
     pub symbol: &'static str,
-    pub exchange: Option<&'static str>,
+    pub fut_fop_exchange: Option<&'static str>,
     pub security_type: SecurityType,
     pub contract_id: i32,
     pub ordered_responses: Vec<ResponseMessage>,
@@ -173,7 +171,7 @@ pub fn contract_details_test_cases() -> Vec<ContractDetailsTestCase> {
                         .symbol("ES")
                         .security_type("FUT")
                         .last_trade_date_or_contract_month("20240621")
-                        .multiplier("50")
+                        .multiplier(Some(50.0))
                         .exchange("CME")
                         .currency("USD")
                         .local_symbol("ESM4")
@@ -198,7 +196,7 @@ pub fn contract_details_test_cases() -> Vec<ContractDetailsTestCase> {
                 assert_eq!(contracts[0].contract.security_type, Some(SecurityType::Future));
                 assert_eq!(contracts[0].contract.exchange, Exchange::from("CME"));
                 assert_eq!(contracts[0].contract.contract_id, 551318584);
-                assert_eq!(contracts[0].contract.multiplier, "50");
+                assert_eq!(contracts[0].contract.multiplier, Some(50.0));
                 assert_eq!(contracts[0].contract.last_trade_date_or_contract_month, Some("20240621".parse().unwrap()));
                 assert_eq!(contracts[0].long_name, "E-mini S&P 500");
                 assert_eq!(contracts[0].category, "Indices");
@@ -251,6 +249,42 @@ pub fn contract_details_test_cases() -> Vec<ContractDetailsTestCase> {
                 assert_eq!(contracts[0].maturity, "20420815");
                 assert_eq!(contracts[0].contract.exchange, Exchange::from("SMART"));
                 assert_eq!(contracts[0].market_name, "US Treasury Bond");
+            }),
+        },
+        ContractDetailsTestCase {
+            // ICE Europe's zone name holds a `-` (Z 202612, paper TWS, server 223, 2026-11-23).
+            name: "ice europe future with a hyphenated zone",
+            contract: Contract {
+                symbol: Symbol::from("Z"),
+                security_type: Some(SecurityType::Future),
+                exchange: Exchange::from("ICEEU"),
+                last_trade_date_or_contract_month: Some("202612".parse().unwrap()),
+                currency: Currency::from("GBP"),
+                ..Default::default()
+            },
+            ordered_responses: vec![
+                proto_response(
+                    IncomingMessages::ContractData,
+                    contract_data()
+                        .request_id(9001)
+                        .contract_id(841228424)
+                        .symbol("Z")
+                        .security_type("FUT")
+                        .last_trade_date_or_contract_month("20261218 10:15:00 GB-Eire")
+                        .multiplier(Some(1000.0))
+                        .exchange("ICEEU")
+                        .currency("GBP")
+                        .local_symbol("ZZ6")
+                        .time_zone_id("GB-Eire")
+                        .encode_proto(),
+                ),
+                proto_response(IncomingMessages::ContractDataEnd, contract_data_end().request_id(9001).encode_proto()),
+            ],
+            expected_count: 1,
+            validations: Box::new(|contracts| {
+                assert_eq!(contracts[0].contract.last_trade_date_or_contract_month, Some("20261218".parse().unwrap()));
+                assert_eq!(contracts[0].last_trade_time, "10:15:00");
+                assert_eq!(contracts[0].time_zone_id, "GB-Eire");
             }),
         },
         ContractDetailsTestCase {
@@ -543,11 +577,11 @@ pub fn option_calculation_test_cases() -> Vec<OptionCalculationTestCase> {
                 symbol: Symbol::from("AAPL"),
                 security_type: Some(SecurityType::Option),
                 last_trade_date_or_contract_month: Some("20231215".parse().unwrap()),
-                strike: 150.0,
+                strike: Some(150.0),
                 right: Some(OptionRight::Call),
                 exchange: Exchange::from("SMART"),
                 currency: Currency::from("USD"),
-                multiplier: "100".to_string(),
+                multiplier: Some(100.0),
                 ..Default::default()
             },
             volatility: Some(0.3),
@@ -577,11 +611,11 @@ pub fn option_calculation_test_cases() -> Vec<OptionCalculationTestCase> {
                 symbol: Symbol::from("AAPL"),
                 security_type: Some(SecurityType::Option),
                 last_trade_date_or_contract_month: Some("20231215".parse().unwrap()),
-                strike: 150.0,
+                strike: Some(150.0),
                 right: Some(OptionRight::Call),
                 exchange: Exchange::from("SMART"),
                 currency: Currency::from("USD"),
-                multiplier: "100".to_string(),
+                multiplier: Some(100.0),
                 ..Default::default()
             },
             volatility: None,
@@ -614,7 +648,7 @@ pub fn option_chain_test_cases() -> Vec<OptionChainTestCase> {
         OptionChainTestCase {
             name: "stock option chain",
             symbol: "AAPL",
-            exchange: None,
+            fut_fop_exchange: None,
             security_type: SecurityType::Stock,
             contract_id: 265598,
             ordered_responses: vec![
@@ -646,10 +680,10 @@ pub fn option_chain_test_cases() -> Vec<OptionChainTestCase> {
             expected_count: 1,
         },
         OptionChainTestCase {
-            // `exchange` is TWS's futFopExchange: only a futures underlying names one.
+            // Sent through `futures_option_chain`, the only path that sets `fut_fop_exchange`.
             name: "futures option chain on one exchange",
             symbol: "ES",
-            exchange: Some("CME"),
+            fut_fop_exchange: Some("CME"),
             security_type: SecurityType::Future,
             contract_id: 495512563,
             ordered_responses: vec![
@@ -893,7 +927,7 @@ pub fn contract_details_error_test_cases() -> Vec<ContractDetailsErrorTestCase> 
             contract: Contract::stock("AAPL").build(),
             ordered_responses: vec![text_response("79|9000|0|")],
             should_error: true,
-            error_contains: Some("UnexpectedEndOfStream"),
+            error_contains: Some("unexpected end of stream"),
             expected_count: 0,
         },
         ContractDetailsErrorTestCase {
@@ -901,8 +935,138 @@ pub fn contract_details_error_test_cases() -> Vec<ContractDetailsErrorTestCase> 
             contract: Contract::stock("AAPL").build(),
             ordered_responses: vec![],
             should_error: true,
-            error_contains: Some("UnexpectedEndOfStream"),
+            error_contains: Some("unexpected end of stream"),
             expected_count: 0,
         },
     ]
+}
+
+/// `Client::front_month` case: the answer to each of the two `contract_details` requests, how
+/// many requests go out, and the result (the `FUT`'s contract id, or the error's label).
+pub struct FrontMonthCase {
+    pub name: &'static str,
+    pub responses: Vec<Vec<ResponseMessage>>,
+    pub requests: usize,
+    pub expected: Result<i32, &'static str>,
+}
+
+pub const FRONT_MONTH_ID: i32 = 304037396;
+pub const BY_ID_REQ: i32 = TEST_REQ_ID_FIRST + 1;
+
+/// The continuous future `front_month` cases query.
+pub fn front_month_query() -> Contract {
+    Contract::continuous_futures("CL").on_exchange("NYMEX").build()
+}
+
+/// The by-id query the second request carries.
+pub fn front_month_by_id() -> Contract {
+    Contract {
+        contract_id: FRONT_MONTH_ID,
+        exchange: Exchange::from("NYMEX"),
+        ..Default::default()
+    }
+}
+
+fn cl_row(request_id: i32, security_type: &str) -> ResponseMessage {
+    proto_response(
+        IncomingMessages::ContractData,
+        contract_data()
+            .request_id(request_id)
+            .contract_id(FRONT_MONTH_ID)
+            .symbol("CL")
+            .security_type(security_type)
+            .exchange("NYMEX")
+            .local_symbol("CLF7")
+            .encode_proto(),
+    )
+}
+
+fn end(request_id: i32) -> ResponseMessage {
+    proto_response(
+        IncomingMessages::ContractDataEnd,
+        contract_data_end().request_id(request_id).encode_proto(),
+    )
+}
+
+pub fn front_month_cases() -> Vec<FrontMonthCase> {
+    let contfut = || cl_row(TEST_REQ_ID_FIRST, "CONTFUT");
+    let fut = || vec![cl_row(BY_ID_REQ, "FUT"), end(BY_ID_REQ)];
+    vec![
+        FrontMonthCase {
+            name: "continuous future row, then the FUT by id",
+            responses: vec![vec![contfut(), end(TEST_REQ_ID_FIRST)], fut()],
+            requests: 2,
+            expected: Ok(FRONT_MONTH_ID),
+        },
+        FrontMonthCase {
+            name: "TWS lists no such continuous future",
+            responses: vec![vec![proto_error_response(
+                TEST_REQ_ID_FIRST,
+                200,
+                "No security definition has been found for the request",
+            )]],
+            requests: 1,
+            expected: Err("notice 200"),
+        },
+        FrontMonthCase {
+            name: "no row for the continuous future",
+            responses: vec![vec![end(TEST_REQ_ID_FIRST)]],
+            requests: 1,
+            expected: Err("unexpected response"),
+        },
+        FrontMonthCase {
+            name: "two rows for the continuous future",
+            responses: vec![vec![contfut(), contfut(), end(TEST_REQ_ID_FIRST)]],
+            requests: 1,
+            expected: Err("unexpected response"),
+        },
+        FrontMonthCase {
+            name: "TWS rejects the contract id lookup",
+            responses: vec![
+                vec![contfut(), end(TEST_REQ_ID_FIRST)],
+                vec![proto_error_response(
+                    BY_ID_REQ,
+                    200,
+                    "No security definition has been found for the request",
+                )],
+            ],
+            requests: 2,
+            expected: Err("notice 200"),
+        },
+        FrontMonthCase {
+            name: "two rows for the contract id",
+            responses: vec![
+                vec![contfut(), end(TEST_REQ_ID_FIRST)],
+                vec![cl_row(BY_ID_REQ, "FUT"), cl_row(BY_ID_REQ, "FUT"), end(BY_ID_REQ)],
+            ],
+            requests: 2,
+            expected: Err("unexpected response"),
+        },
+        FrontMonthCase {
+            name: "no row for the contract id",
+            responses: vec![vec![contfut(), end(TEST_REQ_ID_FIRST)], vec![end(BY_ID_REQ)]],
+            requests: 2,
+            expected: Err("unexpected response"),
+        },
+    ]
+}
+
+/// The label a `front_month` case expects for `error`.
+pub fn front_month_error_label(error: &crate::Error) -> String {
+    match error {
+        crate::Error::Notice(notice) => format!("notice {}", notice.code),
+        crate::Error::UnexpectedResponse(_) => "unexpected response".into(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// BAG contracts TWS answers with 321 for contract details (live 2026-12-03, server 226): no legs,
+/// a stock combo and a futures calendar.
+pub fn bag_contract_cases() -> Vec<(&'static str, Contract)> {
+    let mut no_legs = Contract::stock("AAPL").build();
+    no_legs.security_type = Some(SecurityType::Spread);
+    let stock_combo = Contract::spread("AAPL").vertical(265598, 272093).build().expect("stock combo");
+    let mut calendar = Contract::spread("ES").long_calendar(515416632, 649180684).build().expect("calendar");
+    calendar.exchange = Exchange::from("CME");
+    vec![("no legs", no_legs), ("stock combo", stock_combo), ("futures calendar", calendar)]
 }

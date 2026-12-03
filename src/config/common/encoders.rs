@@ -21,8 +21,8 @@ pub(in crate::config) fn encode_update_config(request: &proto::UpdateConfigReque
 pub(in crate::config) fn to_proto_lock_and_exit(d: &LockAndExit) -> proto::LockAndExitConfig {
     proto::LockAndExitConfig {
         auto_logoff_time: d.auto_logoff_time.clone(),
-        auto_logoff_period: d.auto_logoff_period.clone(),
-        auto_logoff_type: d.auto_logoff_type.clone(),
+        auto_logoff_period: d.auto_logoff_period.as_ref().map(ToString::to_string),
+        auto_logoff_type: d.auto_logoff_type.as_ref().map(ToString::to_string),
     }
 }
 
@@ -31,7 +31,7 @@ pub(in crate::config) fn to_proto_message(d: &MessageSetting) -> proto::MessageC
         id: d.id,
         title: d.title.clone(),
         message: d.message.clone(),
-        default_action: d.default_action.clone(),
+        default_action: d.default_action.as_ref().map(ToString::to_string),
         enabled: d.enabled,
     }
 }
@@ -74,7 +74,7 @@ fn to_proto_settings(d: &ApiSettings) -> proto::ApiSettingsConfig {
         include_virtual_fx_positions: d.include_virtual_fx_positions,
         prepare_daily_pn_l: d.prepare_daily_pnl,
         send_status_updates_for_volatility_orders: d.send_status_updates_for_volatility_orders,
-        encode_api_messages: d.encode_api_messages.clone(),
+        encode_api_messages: d.encode_api_messages.as_ref().map(ToString::to_string),
         socket_port: d.socket_port,
         use_negative_auto_range: d.use_negative_auto_range,
         create_api_message_log_file: d.create_api_message_log_file,
@@ -84,7 +84,7 @@ fn to_proto_settings(d: &ApiSettings) -> proto::ApiSettingsConfig {
         send_zero_positions_for_today_only: d.send_zero_positions_for_today_only,
         let_api_account_requests_switch_subscription: d.let_api_account_requests_switch_subscription,
         use_account_groups_with_allocation_methods: d.use_account_groups_with_allocation_methods,
-        logging_level: d.logging_level.clone(),
+        logging_level: d.logging_level.as_ref().map(ToString::to_string),
         master_client_id: d.master_client_id,
         bulk_data_timeout: d.bulk_data_timeout,
         component_exch_separator: d.component_exch_separator.clone(),
@@ -96,7 +96,7 @@ fn to_proto_settings(d: &ApiSettings) -> proto::ApiSettingsConfig {
         reject_messages_above_max_rate: d.reject_messages_above_max_rate,
         maintain_connection_on_incorrect_fields: d.maintain_connection_on_incorrect_fields,
         compatibility_mode_nasdaq_stocks: d.compatibility_mode_nasdaq_stocks,
-        send_instrument_timezone: d.send_instrument_timezone.clone(),
+        send_instrument_timezone: d.send_instrument_timezone.as_ref().map(ToString::to_string),
         send_forex_data_in_compatibility_mode: d.send_forex_data_in_compatibility_mode,
         maintain_and_resubmit_orders_on_reconnect: d.maintain_and_resubmit_orders_on_reconnect,
         historical_data_max_size: d.historical_data_max_size,

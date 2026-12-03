@@ -213,6 +213,32 @@ mod account_group {
     }
 
     #[test]
+    fn from_string_ref() {
+        let owned_string = "All".to_string();
+        let group = AccountGroup::from(&owned_string);
+        assert_eq!(group.0, "All");
+    }
+
+    #[test]
+    fn from_account_group_ref() {
+        let group = AccountGroup::from("All");
+        assert_eq!(AccountGroup::from(&group), group);
+    }
+
+    #[test]
+    fn into_string() {
+        let raw: String = AccountGroup::from("All").into();
+        assert_eq!(raw, "All");
+    }
+
+    #[test]
+    fn deref() {
+        let group = AccountGroup::from("All");
+        assert_eq!(&*group, "All");
+        assert_eq!(group.len(), 3);
+    }
+
+    #[test]
     fn empty_group() {
         let group = AccountGroup::from("");
         assert_eq!(group.as_str(), "");
@@ -294,4 +320,36 @@ fn model_code_string_operations() {
     assert!(code.starts_with("model"));
     assert!(code.ends_with("test"));
     assert_eq!(code.split('_').count(), 2);
+}
+
+fn bare_string_round_trip<T>(value: T) -> (String, T)
+where
+    T: serde::Serialize + serde::de::DeserializeOwned,
+{
+    let json = serde_json::to_string(&value).unwrap();
+    let back = serde_json::from_str(&json).unwrap();
+    (json, back)
+}
+
+#[test]
+fn ids_serialize_as_bare_strings() {
+    let cases: [(&str, String, String); 3] = [
+        ("AccountId", {
+            let (json, back) = bare_string_round_trip(AccountId::from("DU123"));
+            (json, back.0)
+        }),
+        ("ModelCode", {
+            let (json, back) = bare_string_round_trip(ModelCode::from("DU123"));
+            (json, back.0)
+        }),
+        ("AccountGroup", {
+            let (json, back) = bare_string_round_trip(AccountGroup::from("DU123"));
+            (json, back.0)
+        }),
+    ]
+    .map(|(name, (json, back))| (name, json, back));
+    for (name, json, back) in cases {
+        assert_eq!(json, "\"DU123\"", "{name}");
+        assert_eq!(back, "DU123", "{name}");
+    }
 }

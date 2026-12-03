@@ -85,7 +85,7 @@ check is a read: list variants, list setters, compare. Do it when you touch eith
   Superseded in 6.0: the three variants, and `ComboLimit` / `ComboMarket`, shared a wire code
   with `Market` / `Limit` / `MarketToLimit` and were removed when `OrderType` became the
   `Order::order_type` field's type; `market_on_open()`, `limit_on_open()` and `at_auction()` set
-  the type and TIF themselves (`docs/migration-6.0.md` §32).
+  the type and TIF themselves ([migration guide](../../migration-6.0.md#orders-order-type-fields-are-optionordertype-not-string)).
 - #1076 — `.relative_limit_combo()` / `.relative_market_combo()`, the `OrderType` gaps the
   cross-check recipe was added to surface. No offset argument, matching C# `OrderSamples`.
 - #1082 — `.volatility_order(volatility, VolatilityType)` for `OrderType::Volatility`.
