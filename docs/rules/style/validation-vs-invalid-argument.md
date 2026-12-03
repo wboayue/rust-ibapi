@@ -159,4 +159,6 @@ fields still pays for typestate only in the setters that change the state.
 - #1527 — `option_chain` with `SecurityType::Future` is `InvalidArgument` from `subscribe` and
   `fetch`, with nothing sent. Since #1513 only `futures_option_chain` sends the exchange TWS
   requires for a futures underlying, so no value makes that request valid (TWS answered 321),
-  the same shape as `WhatToShow::Schedule` in #1482.
+  the same shape as `WhatToShow::Schedule` in #1482. The same check gives an empty exchange passed
+  to `futures_option_chain` `ValidationError::InvalidField`: there the request shape is right and
+  the value is bad, though TWS answers both with the same 321.

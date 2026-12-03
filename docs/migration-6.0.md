@@ -1903,10 +1903,11 @@ let subscription = client.futures_option_chain("ES", es_contract_id, "CME").subs
 The compiler finds every `.exchange(..)` call. A stock underlying that called it got no chain;
 drop the call.
 
-`option_chain` with `SecurityType::Future` now returns `Error::InvalidArgument` from `subscribe`
-and `fetch`, with nothing sent. TWS answered it with 321 "Missing exchange for security type
-FUT", since `option_chain` sends no exchange; code matching that 321 matches the
-`InvalidArgument` instead, and the fix is `futures_option_chain`. See
+`option_chain` with `SecurityType::Future` now returns `Error::InvalidArgument` from
+`subscribe()` and `fetch()` themselves, with nothing sent. It used to send, `subscribe()`
+returned `Ok`, and TWS's 321 "Missing exchange for security type FUT" arrived in the stream as an
+`Error::Notice`. Move that handling to the `subscribe()` call, or switch to `futures_option_chain`.
+An empty exchange there (`""`), which TWS rejects the same way, is `Error::Validation`. See
 [wire facts](wire-facts/contracts.md#option-chain-futfopexchange-required-for-futures-empty-chain-for-stocks).
 
 ### `FuturesBuilder::front_month()` and `ContractMonth::front()` are removed

@@ -345,7 +345,8 @@ impl Client {
     /// # Arguments
     /// * `symbol` - Symbol of the underlying future, e.g. `"ES"`.
     /// * `contract_id` - Contract id of the underlying future.
-    /// * `exchange` - Exchange the futures options list on, e.g. `"CME"`.
+    /// * `exchange` - Exchange the futures options list on, e.g. `"CME"`. An empty one makes
+    ///   the terminal return [`Error::Validation`] with nothing sent; TWS rejects it as missing.
     ///
     /// # Examples
     ///

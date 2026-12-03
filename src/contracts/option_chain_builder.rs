@@ -9,6 +9,7 @@
 //! it is not a setter: `futures_option_chain` takes it, and `option_chain` never
 //! sends it. See `docs/wire-facts/contracts.md#option-chain-futfopexchange-required-for-futures-empty-chain-for-stocks`.
 
+use crate::builder::ValidationError;
 use crate::client::ids::RequestId;
 use crate::common::request_helpers::OneShotKind;
 use crate::contracts::{ContractId, Exchange, OptionChain, SecurityType, Symbol};
@@ -58,17 +59,24 @@ impl<'a, C> OptionChainBuilder<'a, C> {
         self.request_id.raw()
     }
 
-    /// TWS answers a futures underlying with no `futFopExchange` with 321 "Missing exchange
-    /// for security type FUT" (live: 2026-11-15, paper, server 226), and only
-    /// `futures_option_chain` sets one, so `option_chain` with `SecurityType::Future` can't
-    /// succeed. Refused before anything is sent.
-    fn check_request_shape(&self) -> Result<(), Error> {
-        if self.security_type == SecurityType::Future && self.fut_fop_exchange.is_none() {
-            return Err(Error::InvalidArgument(
+    /// TWS answers a futures underlying with no `futFopExchange`, or an empty one, with 321
+    /// "Missing exchange for security type FUT" (live: 2026-11-15, paper, server 226; probed on
+    /// ES/CME). Both are refused before anything is sent:
+    /// - `SecurityType::Future` with no exchange, i.e. built by `option_chain`, which never
+    ///   sets one, is a request shape no value fixes: [`Error::InvalidArgument`].
+    /// - An empty exchange given to `futures_option_chain` is a bad value: [`Error::Validation`].
+    fn check_request(&self) -> Result<(), Error> {
+        match &self.fut_fop_exchange {
+            None if self.security_type == SecurityType::Future => Err(Error::InvalidArgument(
                 "option_chain: a futures underlying needs an exchange; use futures_option_chain".into(),
-            ));
+            )),
+            Some(exchange) if exchange.is_empty() => Err(Error::Validation(ValidationError::InvalidField {
+                field: "futures_option_chain::exchange",
+                value: String::new(),
+                reason: "TWS requires the exchange the futures options list on, e.g. \"CME\"".to_owned(),
+            })),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// Fail the stream instead of queueing more than `limit` unread chains.
@@ -146,9 +154,11 @@ impl<'a> OptionChainBuilder<'a, crate::client::sync::Client> {
     /// new request (new id).
     ///
     /// # Errors
-    /// [`Error::InvalidArgument`], with nothing sent, for `option_chain` with
-    /// `SecurityType::Future`: TWS needs an exchange for it, which only
-    /// `futures_option_chain` sends.
+    /// With nothing sent:
+    /// - [`Error::InvalidArgument`] for `option_chain` with `SecurityType::Future`: TWS needs an
+    ///   exchange for it, which only `futures_option_chain` sends.
+    /// - [`Error::Validation`] for `futures_option_chain` with an empty exchange, which TWS
+    ///   rejects as it does a missing one.
     ///
     /// # Examples
     ///
@@ -176,7 +186,7 @@ impl<'a> OptionChainBuilder<'a, crate::client::sync::Client> {
     ///     .expect("request option chain failed");
     /// ```
     pub fn subscribe(self) -> Result<crate::subscriptions::sync::Subscription<OptionChain>, Error> {
-        self.check_request_shape()?;
+        self.check_request()?;
         crate::contracts::sync::option_chain(
             self.client,
             self.symbol.as_str(),
@@ -194,8 +204,10 @@ impl<'a> OptionChainBuilder<'a, crate::client::sync::Client> {
     /// # Errors
     /// [`Error::Timeout`] if TWS hasn't sent the whole chain within the client's one-shot bound;
     /// see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout). There is no retry, after a timeout or a connection
-    /// reset: build a new request (new id). [`Error::InvalidArgument`], with nothing sent,
-    /// as for [`subscribe`](Self::subscribe).
+    /// reset: build a new request (new id).
+    ///
+    /// [`Error::InvalidArgument`] or [`Error::Validation`], with nothing sent, as for
+    /// [`subscribe`](Self::subscribe).
     ///
     /// # Examples
     ///
@@ -231,9 +243,11 @@ impl<'a> OptionChainBuilder<'a, crate::client::r#async::Client> {
     /// new request (new id).
     ///
     /// # Errors
-    /// [`Error::InvalidArgument`], with nothing sent, for `option_chain` with
-    /// `SecurityType::Future`: TWS needs an exchange for it, which only
-    /// `futures_option_chain` sends.
+    /// With nothing sent:
+    /// - [`Error::InvalidArgument`] for `option_chain` with `SecurityType::Future`: TWS needs an
+    ///   exchange for it, which only `futures_option_chain` sends.
+    /// - [`Error::Validation`] for `futures_option_chain` with an empty exchange, which TWS
+    ///   rejects as it does a missing one.
     ///
     /// # Examples
     ///
@@ -266,7 +280,7 @@ impl<'a> OptionChainBuilder<'a, crate::client::r#async::Client> {
     /// }
     /// ```
     pub async fn subscribe(self) -> Result<crate::subscriptions::r#async::Subscription<OptionChain>, Error> {
-        self.check_request_shape()?;
+        self.check_request()?;
         crate::contracts::r#async::option_chain(
             self.client,
             self.symbol.as_str(),
@@ -285,8 +299,10 @@ impl<'a> OptionChainBuilder<'a, crate::client::r#async::Client> {
     /// # Errors
     /// [`Error::Timeout`] if TWS hasn't sent the whole chain within the client's one-shot bound;
     /// see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout). There is no retry, after a timeout or a connection
-    /// reset: build a new request (new id). [`Error::InvalidArgument`], with nothing sent,
-    /// as for [`subscribe`](Self::subscribe).
+    /// reset: build a new request (new id).
+    ///
+    /// [`Error::InvalidArgument`] or [`Error::Validation`], with nothing sent, as for
+    /// [`subscribe`](Self::subscribe).
     ///
     /// # Examples
     ///
