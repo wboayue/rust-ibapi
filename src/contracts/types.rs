@@ -661,7 +661,7 @@ impl ContractMonth {
     /// 16th, up to five days before a third-Friday expiry; on the 15th it can name a contract
     /// expiring that day. It doesn't check that TWS lists the month; for the contract IB treats as
     /// the front month, see
-    /// [`Contract::continuous_futures`](crate::contracts::Contract::continuous_futures).
+    /// [`Client::front_month`](crate::Client::front_month).
     ///
     /// # Examples
     ///

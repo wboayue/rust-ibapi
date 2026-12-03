@@ -107,7 +107,7 @@ rows and notes.
 | [`contract_details` returns a builder; `contract_details_stream` is removed](#contract_details-returns-a-builder-contract_details_stream-is-removed) | compile |  |
 | [Contract builders drop the symbol type parameter](#contract-builders-drop-the-symbol-type-parameter) | compile |  |
 | [`SecurityType::Other` is `SecurityType::Unknown`](#securitytypeother-is-securitytypeunknown) | compile |  |
-| [`front_month()` and `ContractMonth::front()` are removed](#front_month-and-contractmonthfront-are-removed) | compile |  |
+| [`FuturesBuilder::front_month()` and `ContractMonth::front()` are removed](#futuresbuilderfront_month-and-contractmonthfront-are-removed) | compile |  |
 
 **[Orders and executions](#orders-and-executions)**
 
@@ -1306,7 +1306,7 @@ let es = Contract::futures("ES").expires_in(ContractMonth::new(2026, 12)?).build
 compiler finds every `new` call; it does not find an `expires_on` date that used to pass and now
 fails at `build()`. `ExpirationDate::next_friday()`, `third_friday_of_month()` and
 `ContractMonth::next_quarter()` are unchanged; `ContractMonth::front()` is removed
-([`front_month()` and `ContractMonth::front()` are removed](#front_month-and-contractmonthfront-are-removed)).
+([`FuturesBuilder::front_month()` and `ContractMonth::front()` are removed](#futuresbuilderfront_month-and-contractmonthfront-are-removed)).
 
 ### `ContractDetails` gains the event-contract fields
 
@@ -1802,7 +1802,7 @@ arm compiles unchanged and behaves as before. Serialized, the rename changes not
 schema is a string. `Display` and `as_str()` are unchanged; only `Debug` output reads
 `Unknown("XYZ")` where it read `Other("XYZ")`.
 
-### `front_month()` and `ContractMonth::front()` are removed
+### `FuturesBuilder::front_month()` and `ContractMonth::front()` are removed
 
 `FuturesBuilder::front_month()` and `ContractMonth::front()` picked a month from today's date:
 the current month through the 15th, then the next. That month often has no live contract. ES
@@ -1818,17 +1818,14 @@ let es = Contract::futures("ES").front_month().build();
 let es = Contract::futures("ES").next_quarter().build();
 
 // 6.0, any product: the contract IB treats as the front month
-use ibapi::contracts::{Contract, ContractBuilder};
-
-let query = Contract::continuous_futures("CL").on_exchange("NYMEX").build();
-let rows = client.contract_details(&query).fetch().await?;
-let contract_id = rows.first().ok_or("no front month")?.contract.contract_id;
-let by_id = ContractBuilder::new().contract_id(contract_id).exchange("NYMEX").build()?;
-let cl = client.contract_details(&by_id).fetch().await?.into_iter().next().ok_or("no contract for id")?.contract;
+let cl = client
+    .front_month(&Contract::continuous_futures("CL").on_exchange("NYMEX").build())
+    .await?
+    .contract;
 ```
 
-`next_quarter()` still picks from the date alone and doesn't check the month is listed. The
-continuous-future lookup follows IB's roll, which can be later than the earliest listing: on
+`next_quarter()` still picks from the date alone and doesn't check the month is listed.
+`Client::front_month` follows IB's roll, which can be later than the earliest listing: on
 2026-12-02 it returned GCG7 and ZNH7 while GCZ6 and ZNZ6 were still listed. To roll by your
 own rule, list every month with `Contract::futures(..).any_month()` and `contract_details`.
 

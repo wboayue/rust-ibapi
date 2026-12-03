@@ -23,7 +23,6 @@
 use std::sync::Arc;
 
 use clap::{Parser, ValueEnum};
-use ibapi::contracts::ContractBuilder;
 use ibapi::market_data::historical::{BarTimestamp, HistoricalDataFrame};
 use ibapi::prelude::*;
 use time::OffsetDateTime;
@@ -75,14 +74,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         AssetType::Stock => Contract::stock("AAPL").build(),
         AssetType::Forex => Contract::forex("EUR", "USD").build(),
         AssetType::Futures => {
-            // contract_details on a continuous future answers with the contract IB
-            // treats as the front month; look its id up again to get the FUT.
+            // The contract IB treats as the front month of the ES continuous future.
             println!("Resolving front-month contract for ES...");
-            let query = Contract::continuous_futures("ES").on_exchange("CME").build();
-            let rows = client.contract_details(&query).fetch().await?;
-            let contract_id = rows.first().ok_or("No front-month contract found for ES")?.contract.contract_id;
-            let by_id = ContractBuilder::new().contract_id(contract_id).exchange("CME").build()?;
-            let front = client.contract_details(&by_id).fetch().await?.remove(0);
+            let front = client.front_month(&Contract::continuous_futures("ES").on_exchange("CME").build()).await?;
             println!(
                 "  Found front-month: local_symbol='{}', contract_month='{}'",
                 front.contract.local_symbol,

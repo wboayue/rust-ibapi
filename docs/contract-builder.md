@@ -171,19 +171,14 @@ let es_query = Contract::futures("ES")
 
 The crate can't tell the front month from the date: ES lists only quarterly months, CL's
 contracts expire the month before their contract month, and on 2026-12-02 IB had already
-rolled GC and ZN while December was still listed. Ask TWS instead. `contract_details` on a
-continuous future answers with one row, the contract IB treats as the front month. Its
-security type is still `CONTFUT`, so look its id up again for the `FUT`:
+rolled GC and ZN while December was still listed. Ask TWS instead: `client.front_month`
+takes a continuous future and returns the contract IB treats as its front month, as a `FUT`.
 
 ```rust
-use ibapi::contracts::{Contract, ContractBuilder};
+use ibapi::contracts::Contract;
 
-let query = Contract::continuous_futures("CL").on_exchange("NYMEX").build();
-let rows = client.contract_details(&query).fetch().await?;
-let contract_id = rows.first().ok_or("no front month")?.contract.contract_id;
-
-let by_id = ContractBuilder::new().contract_id(contract_id).exchange("NYMEX").build()?;
-let front = client.contract_details(&by_id).fetch().await?.into_iter().next().ok_or("no contract for id")?.contract;
+let crude = Contract::continuous_futures("CL").on_exchange("NYMEX").build();
+let front = client.front_month(&crude).await?.contract;
 // CLF7 on 2026-12-02
 ```
 
@@ -191,8 +186,8 @@ let front = client.contract_details(&by_id).fetch().await?.into_iter().next().ok
 
 ### Continuous Futures
 
-Continuous futures cannot be used with real time data or to place orders, only for historical data and
-`contract_details`, which resolves the front month (see [The front month](#the-front-month)).
+Continuous futures cannot be used with real time data or to place orders, only for historical data,
+`contract_details` and `Client::front_month` (see [The front month](#the-front-month)).
 
 ```rust
 use ibapi::contracts::Contract;
