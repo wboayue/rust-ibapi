@@ -195,7 +195,7 @@ pub fn decode_contract(proto: &proto::Contract) -> Result<Contract, Error> {
         last_trade_date_or_contract_month: proto.last_trade_date_or_contract_month.as_deref().and_then(Expiry::from_wire),
         strike: crate::contracts::nonzero_strike(proto.strike),
         right: parse_optional(proto.right.as_deref(), "right")?,
-        multiplier: proto.multiplier.map(|m| m.to_string()).unwrap_or_default(),
+        multiplier: proto.multiplier,
         exchange: Exchange::from(s(&proto.exchange)),
         primary_exchange: Exchange::from(s(&proto.primary_exch)),
         currency: Currency::from(s(&proto.currency)),

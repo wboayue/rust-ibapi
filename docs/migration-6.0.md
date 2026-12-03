@@ -111,6 +111,7 @@ rows and notes.
 | [`SecurityType::Other` is `SecurityType::Unknown`](#securitytypeother-is-securitytypeunknown) | compile |  |
 | [`OptionChainBuilder::exchange` is `futures_option_chain`](#optionchainbuilderexchange-is-futures_option_chain) | mixed | `option_chain` with `SecurityType::Future` is `InvalidArgument`, not TWS's 321 |
 | [`FuturesBuilder::front_month()` and `ContractMonth::front()` are removed](#futuresbuilderfront_month-and-contractmonthfront-are-removed) | compile |  |
+| [`Contract::multiplier` is `Option<f64>`](#contractmultiplier-is-optionf64) | compile + serde | serde: a number or `null`, was a string; 5.x `""` and numeric strings load |
 | [`ContractDetails::under_symbol` and `under_security_type` are `underlying_symbol` and `underlying_security_type`](#contractdetailsunder_symbol-and-under_security_type-are-underlying_symbol-and-underlying_security_type) | compile + serde | serde keys renamed |
 
 **[Orders and executions](#orders-and-executions)**
@@ -1777,7 +1778,8 @@ let btc = Contract::crypto("BTC").build();
 ```
 
 Each builds the same `Contract` as the 5.x line except for an option's multiplier, which is
-`"100"` where the 5.x constructor left it empty unless `.multiplier(..)` set it. Set
+`Some(100.0)` where the 5.x constructor left it empty unless `.multiplier(..)` set it (see
+[`Contract::multiplier` is `Option<f64>`](#contractmultiplier-is-optionf64)). Set
 `.multiplier(..)` on the option builder for another value.
 
 At the call site, `build()` cannot fail for stocks, futures, continuous futures and crypto, so
@@ -1941,6 +1943,52 @@ let cl = client
 `Client::front_month` follows IB's roll, which can be later than the earliest listing: on
 2026-12-02 it returned GCG7 and ZNH7 while GCZ6 and ZNZ6 were still listed. To roll by your
 own rule, list every month with `Contract::futures(..).any_month()` and `contract_details`.
+
+### `Contract::multiplier` is `Option<f64>`
+
+The field was a `String`, `""` when unset, over a request field TWS reads as a number. The client
+parsed the text when it sent a request, and left text that did not parse (`"100x"`, `"1,000"`,
+`" 50"`) out of the request without an error. It is now `Option<f64>`, `None` when unset, like
+`strike`. A contract TWS sends without a multiplier (stocks, bonds, crypto, indexes) decodes to
+`None`, as it decoded to `""`. Fractional values exist: MBT and MET use `0.1`
+([wire facts](wire-facts/contracts.md#multiplier-is-fractional-mbt-and-met-use-01)).
+
+`ContractBuilder::multiplier` takes `impl Into<f64>` instead of `impl Into<String>`, as the
+option, futures and continuous futures builders already do. `ContractBuilder::build` returns
+`ValidationError::InvalidField` for a multiplier that is not positive and finite, as
+`OptionBuilder::build` does. `OptionChain::multiplier` stays a
+`String` (TWS sends it as text); to copy it into a `Contract`, parse it:
+`multiplier: chain.multiplier.parse().ok()`.
+
+```rust,ignore
+// 5.x
+let fop = Contract { multiplier: "50".to_string(), ..contract };
+let es = ContractBuilder::new().symbol("ES").multiplier("50");
+if details.contract.multiplier.is_empty() { /* no multiplier */ }
+if details.contract.multiplier == "100" { /* ... */ }
+println!("{}", details.contract.multiplier);
+
+// 6.0
+let fop = Contract { multiplier: Some(50.0), ..contract };
+let es = ContractBuilder::new().symbol("ES").multiplier(50);
+if details.contract.multiplier.is_none() { /* no multiplier */ }
+if details.contract.multiplier == Some(100.0) { /* ... */ }
+if let Some(multiplier) = details.contract.multiplier {
+    println!("{multiplier}");
+}
+```
+
+The compiler finds every read or write of the field as a `String` and every
+`ContractBuilder::multiplier` call with text; integer arguments (`.multiplier(50)`) compile. `Debug`
+output of a `Contract` shows `Some(100.0)` where it showed `"100"`. The
+wire is unchanged for anything that compiles: 5.x text that parsed was sent as the same number,
+and `None` sends no multiplier, as `""` did.
+
+A serialized `Contract`, and every type that holds one (positions, orders, executions), writes the
+multiplier as a number, or `null` when unset, where it wrote a string (`"100"`, `""`).
+Deserializing a human-readable format such as JSON also reads the 5.x string: `""` as `None` and
+numeric text as the number, so 5.x JSON loads; text that is not a number fails to load. The
+`utoipa` schema is a nullable number.
 
 ### `ContractDetails::under_symbol` and `under_security_type` are `underlying_symbol` and `underlying_security_type`
 

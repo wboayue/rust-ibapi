@@ -171,7 +171,7 @@ pub fn contract_details_test_cases() -> Vec<ContractDetailsTestCase> {
                         .symbol("ES")
                         .security_type("FUT")
                         .last_trade_date_or_contract_month("20240621")
-                        .multiplier("50")
+                        .multiplier(Some(50.0))
                         .exchange("CME")
                         .currency("USD")
                         .local_symbol("ESM4")
@@ -196,7 +196,7 @@ pub fn contract_details_test_cases() -> Vec<ContractDetailsTestCase> {
                 assert_eq!(contracts[0].contract.security_type, Some(SecurityType::Future));
                 assert_eq!(contracts[0].contract.exchange, Exchange::from("CME"));
                 assert_eq!(contracts[0].contract.contract_id, 551318584);
-                assert_eq!(contracts[0].contract.multiplier, "50");
+                assert_eq!(contracts[0].contract.multiplier, Some(50.0));
                 assert_eq!(contracts[0].contract.last_trade_date_or_contract_month, Some("20240621".parse().unwrap()));
                 assert_eq!(contracts[0].long_name, "E-mini S&P 500");
                 assert_eq!(contracts[0].category, "Indices");
@@ -545,7 +545,7 @@ pub fn option_calculation_test_cases() -> Vec<OptionCalculationTestCase> {
                 right: Some(OptionRight::Call),
                 exchange: Exchange::from("SMART"),
                 currency: Currency::from("USD"),
-                multiplier: "100".to_string(),
+                multiplier: Some(100.0),
                 ..Default::default()
             },
             volatility: Some(0.3),
@@ -579,7 +579,7 @@ pub fn option_calculation_test_cases() -> Vec<OptionCalculationTestCase> {
                 right: Some(OptionRight::Call),
                 exchange: Exchange::from("SMART"),
                 currency: Currency::from("USD"),
-                multiplier: "100".to_string(),
+                multiplier: Some(100.0),
                 ..Default::default()
             },
             volatility: None,
