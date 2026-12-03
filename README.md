@@ -11,7 +11,7 @@ An unofficial Rust client for the Interactive Brokers [TWS API](https://ibkrcamp
 Use it to retrieve account information, request real-time and historical market data, place and monitor orders, run market scans, and read news and Wall Street Horizon (WSH) event data. Contract builders check required fields at compile time, subscriptions cancel themselves when dropped, and the client reconnects automatically after a dropped connection.
 
 > **📚 Migrating?**
-> - [v5.x → v6.0](docs/migration-6.0.md) (in development)
+> - [v5.x → v6.0](docs/migration-6.0.md)
 > - [v4.x → v5.0](docs/migration-5.0.md)
 > - [v3.x → v4.x](docs/migration-4.0.md)
 > - [v2.x → v3.0](docs/migration-3.0.md): `Subscription` shape and notification handling
@@ -28,13 +28,13 @@ Add to your `Cargo.toml`:
 
 ```toml
 # Async only (default features)
-ibapi = "5.8"
+ibapi = "6.0"
 
 # Blocking only
-ibapi = { version = "5.8", default-features = false, features = ["sync"] }
+ibapi = { version = "6.0", default-features = false, features = ["sync"] }
 
 # Async + blocking together
-ibapi = { version = "5.8", default-features = false, features = ["sync", "async"] }
+ibapi = { version = "6.0", default-features = false, features = ["sync", "async"] }
 ```
 
 When both features are enabled, `ibapi::Client` is the async client; alias the blocking one to use both in the same module:
@@ -107,9 +107,9 @@ let option = Contract::call("AAPL")
     .expires_on(2024, 12, 20)
     .build()?; // Err if the strike isn't positive and finite
 
-// Futures with convenience methods
+// Futures: the next quarterly month (ES lists Mar/Jun/Sep/Dec)
 let futures = Contract::futures("ES")
-    .front_month()  // Next expiring contract
+    .next_quarter()
     .build();
 
 // Forex pairs
@@ -311,7 +311,7 @@ fn main() {
 
 #### One-Shot Snapshot
 
-For a single snapshot rather than a streaming subscription, `snapshot_once(timeout)` requests snapshot mode, collects the ticks until the snapshot completes (or the timeout elapses), and returns them as a `Vec<TickTypes>` — no hand-written collect loop. `Quote::from_ticks` folds them into one value (bid, ask, last, sizes, volume, greeks); on a streaming subscription, `quote.apply(&tick)` keeps a `Quote` current.
+For a single snapshot rather than a streaming subscription, `fetch_snapshot(timeout)` requests snapshot mode, collects the ticks until the snapshot completes, and returns them as a `Vec<TickTypes>` — no hand-written collect loop. A rejection (such as 354, no market data permission) or a snapshot that doesn't end within `timeout` is an `Err`. TWS ends a snapshot itself within about 11 s (an option, live), so give `timeout` more than that. `Quote::from_ticks` folds them into one value (bid, ask, last, sizes, volume, greeks); on a streaming subscription, `quote.apply(&tick)` keeps a `Quote` current.
 
 ```rust
 use ibapi::client::blocking::Client;
@@ -324,7 +324,7 @@ fn main() {
 
     let ticks = client
         .market_data(&contract)
-        .snapshot_once(Duration::from_secs(5))
+        .fetch_snapshot(Duration::from_secs(15))
         .expect("snapshot request failed!");
 
     let quote = Quote::from_ticks(&ticks);
@@ -334,9 +334,9 @@ fn main() {
 
 #### Collecting Results
 
-Any `Subscription<T>` can also be collected without a loop: `collect_for(timeout)` returns whatever arrived in time, and `collect_until(timeout, stop)` returns early once the `stop` predicate accepts the items collected so far. For requests that end, such as contract details, `collect_to_end_within(timeout)` collects the whole result or fails with `Error::Timeout`.
+Any `Subscription<T>` can also be collected without a loop: `collect_for(timeout)` returns whatever arrived in time, and `collect_until(timeout, stop)` returns early once the `stop` predicate accepts the items collected so far. If the stream ends with an error first, such as a TWS rejection, both return a `CollectError` holding the error and the items read before it (see the [6.0 migration guide](docs/migration-6.0.md#collect_for-and-collect_until-return-a-terminal-error-with-the-rows)). For requests that end, such as contract details, `collect_to_end_within(timeout)` collects the whole result or fails with `Error::Timeout`.
 
-Requests that return a value rather than a subscription, such as `historical_data(..).fetch()` or `head_timestamp`, are bounded client-wide instead: set `Client::builder().one_shot_timeout(duration)`, and such a request that TWS hasn't answered in time fails with `Error::Timeout`.
+Requests that return a value rather than a subscription, such as `historical_data(..).fetch()` or `head_timestamp`, are bounded client-wide instead: such a request that TWS hasn't answered in time fails with `Error::Timeout`. The bound is 30 minutes for historical downloads (bars, ticks, histograms, `head_timestamp`, schedules, news headlines) and 30 seconds for the rest; `Client::builder().one_shot_timeout(duration)` sets one bound for all, and `no_one_shot_timeout()` lets requests answered on their own request id wait without a limit (see the [6.0 migration guide](docs/migration-6.0.md#request-id-one-shots-time-out-by-default-30-s-for-a-lookup-30-minutes-for-a-download)).
 
 Explore the [Subscription documentation](https://docs.rs/ibapi/latest/ibapi/subscriptions/struct.Subscription.html) for more details.
 
@@ -451,7 +451,7 @@ fn main() {
                 }
                 Ok(OrderUpdate::OpenOrder(data)) => {
                     println!("Open Order {}: {} {}",
-                             data.order_id, data.order.action, data.contract.symbol);
+                             data.order.order_id, data.order.action, data.contract.symbol);
                 }
                 Ok(OrderUpdate::ExecutionData(exec)) => {
                     println!("Execution: {} shares @ {}",
@@ -517,7 +517,7 @@ async fn main() {
                 }
                 Ok(OrderUpdate::OpenOrder(data)) => {
                     println!("Open Order {}: {} {}",
-                             data.order_id, data.order.action, data.contract.symbol);
+                             data.order.order_id, data.order.action, data.contract.symbol);
                 }
                 Ok(OrderUpdate::ExecutionData(exec)) => {
                     println!("Execution: {} shares @ {}",
@@ -650,8 +650,7 @@ Farm-status codes typically arrive *before* `Client::connect` returns, so a `not
 
 ```rust
 use ibapi::client::blocking::Client;
-use ibapi::subscriptions::NoticeEvent;
-use ibapi::ConnectivityStatus;
+use ibapi::notices::{ConnectivityStatus, NoticeEvent};
 
 fn main() {
     let (client, notices) = Client::builder()

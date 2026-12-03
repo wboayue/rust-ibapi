@@ -1,4 +1,4 @@
-use crate::accounts::types::{AccountGroup, AccountId};
+use crate::accounts::{AccountGroup, AccountId};
 use crate::accounts::{FaDataType, LedgerOnly, ServerLogLevel};
 use crate::common::test_utils::helpers::assert_proto_msg_id;
 use crate::contracts::ContractId;
@@ -43,7 +43,7 @@ fn encode_cancel_account_summary_works() {
 
 #[test]
 fn encode_request_pnl_works() {
-    use crate::accounts::types::ModelCode;
+    use crate::accounts::ModelCode;
 
     let account = AccountId("DU123".to_string());
     let model = ModelCode("MyModel".to_string());
@@ -86,7 +86,7 @@ fn encode_cancel_pnl_single_works() {
 
 #[test]
 fn encode_request_positions_multi_works() {
-    use crate::accounts::types::ModelCode;
+    use crate::accounts::ModelCode;
 
     let account = AccountId("U1234567".to_string());
     let model_code = ModelCode("TARGET2024".to_string());
@@ -131,7 +131,7 @@ fn encode_cancel_account_updates_works() {
 
 #[test]
 fn encode_request_account_updates_multi_works() {
-    use crate::accounts::types::ModelCode;
+    use crate::accounts::ModelCode;
 
     let account = AccountId("DU1234567".to_string());
     let model_code = ModelCode("MODEL_X".to_string());

@@ -38,7 +38,7 @@ mod sync_tests {
         let (client, bus) = client_with_schedule();
         let contract = Contract::stock("AAPL").build();
 
-        client.historical_schedules(&contract, 7.days()).fetch().expect("fetch failed");
+        client.historical_schedule(&contract, 7.days()).fetch().expect("fetch failed");
 
         assert_eq!(request_message_count(&bus), 1);
         assert_request(
@@ -61,7 +61,7 @@ mod sync_tests {
         let end = datetime!(2026-04-15 0:00 UTC);
 
         client
-            .historical_schedules(&contract, 30.days())
+            .historical_schedule(&contract, 30.days())
             .ending(end)
             .fetch()
             .expect("fetch failed");
@@ -85,7 +85,7 @@ mod sync_tests {
         let contract = Contract::continuous_futures("ES").build();
 
         let result = client
-            .historical_schedules(&contract, 5.days())
+            .historical_schedule(&contract, 5.days())
             .ending(datetime!(2026-11-13 20:00 UTC))
             .fetch();
 
@@ -103,7 +103,7 @@ mod sync_tests {
             let contract = Contract::stock("AAPL").build();
 
             client
-                .historical_schedules(&contract, 7.days())
+                .historical_schedule(&contract, 7.days())
                 .trading_hours(trading_hours)
                 .fetch()
                 .unwrap_or_else(|e| panic!("{name}: fetch failed: {e}"));
@@ -150,7 +150,7 @@ mod async_tests {
         let (client, bus) = client_with_schedule();
         let contract = Contract::stock("AAPL").build();
 
-        client.historical_schedules(&contract, 7.days()).fetch().await.expect("fetch failed");
+        client.historical_schedule(&contract, 7.days()).fetch().await.expect("fetch failed");
 
         assert_request(
             &bus,
@@ -172,7 +172,7 @@ mod async_tests {
         let end = datetime!(2026-04-15 0:00 UTC);
 
         client
-            .historical_schedules(&contract, 30.days())
+            .historical_schedule(&contract, 30.days())
             .ending(end)
             .fetch()
             .await
@@ -197,7 +197,7 @@ mod async_tests {
         let contract = Contract::continuous_futures("ES").build();
 
         let result = client
-            .historical_schedules(&contract, 5.days())
+            .historical_schedule(&contract, 5.days())
             .ending(datetime!(2026-11-13 20:00 UTC))
             .fetch()
             .await;
@@ -216,7 +216,7 @@ mod async_tests {
             let contract = Contract::stock("AAPL").build();
 
             client
-                .historical_schedules(&contract, 7.days())
+                .historical_schedule(&contract, 7.days())
                 .trading_hours(trading_hours)
                 .fetch()
                 .await

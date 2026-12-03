@@ -1,5 +1,5 @@
 use futures::StreamExt;
-use ibapi::accounts::types::{AccountGroup, AccountId};
+use ibapi::accounts::AccountId;
 use ibapi::accounts::LedgerOnly;
 use ibapi::contracts::Contract;
 use ibapi::orders::{Action, Order, OrderStatusKind, OrderType, PlaceOrder};
@@ -93,7 +93,7 @@ async fn account_summary_all_tags() {
     let (client, _account, _client_id) = connect_and_get_account().await;
 
     let mut subscription = client
-        .account_summary(&AccountGroup::from("All"), &["NetLiquidation", "TotalCashValue"])
+        .account_summary("All", &["NetLiquidation", "TotalCashValue"])
         .await
         .expect("account_summary failed");
 
@@ -107,10 +107,7 @@ async fn account_summary_all_tags() {
 async fn account_summary_specific_tag() {
     let (client, _account, _client_id) = connect_and_get_account().await;
 
-    let mut subscription = client
-        .account_summary(&AccountGroup::from("All"), &["NetLiquidation"])
-        .await
-        .expect("account_summary failed");
+    let mut subscription = client.account_summary("All", &["NetLiquidation"]).await.expect("account_summary failed");
 
     let item = tokio::time::timeout(tokio::time::Duration::from_secs(10), subscription.next()).await;
     assert!(item.is_ok(), "account_summary timed out");
@@ -152,7 +149,7 @@ async fn pnl_single_receives_updates() {
 
     // Resolve AAPL contract_id
     let contract = Contract::stock("AAPL").build();
-    let details = client.contract_details(&contract).await.expect("contract_details failed");
+    let details = client.contract_details(&contract).fetch().await.expect("contract_details failed");
     let con_id = details[0].contract.contract_id;
 
     // Buy 1 share to create a position
@@ -226,13 +223,13 @@ async fn set_server_log_level_succeeds() {
 /// an error code 321 "Server error when validating an API client request".
 #[tokio::test]
 #[ignore]
-async fn request_fa_groups() {
+async fn fa_config_groups() {
     use ibapi::accounts::FaDataType;
 
     let client_id = ClientId::get();
     let client = connect(&client_id).await;
 
-    let cfg = client.request_fa(FaDataType::Groups).await.expect("request_fa failed");
+    let cfg = client.fa_config(FaDataType::Groups).await.expect("fa_config failed");
     assert_eq!(cfg.fa_data_type, FaDataType::Groups);
 }
 
@@ -246,7 +243,7 @@ async fn replace_fa_round_trip() {
     let client_id = ClientId::get();
     let client = connect(&client_id).await;
 
-    let original = client.request_fa(FaDataType::Groups).await.expect("request_fa failed");
+    let original = client.fa_config(FaDataType::Groups).await.expect("fa_config failed");
 
     let result = client.replace_fa(FaDataType::Groups, &original.xml).await.expect("replace_fa failed");
     assert!(!result.text.is_empty());

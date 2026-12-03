@@ -33,7 +33,7 @@ fn historical_news() {
 
     // Get AAPL contract_id
     let contract = Contract::stock("AAPL").build();
-    let details = client.contract_details(&contract).expect("contract_details failed");
+    let details = client.contract_details(&contract).fetch().expect("contract_details failed");
     let con_id = details[0].contract.contract_id;
 
     let since = time::OffsetDateTime::now_utc() - time::Duration::days(7);

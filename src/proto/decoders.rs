@@ -98,7 +98,8 @@ pub(crate) fn parse_optional_decimal(opt: Option<&str>) -> Result<Option<f64>, E
 ///
 /// **Transitional.** The fields whose absent value was reachable and meaningful
 /// use [`parse_optional_decimal`] and are `Option<f64>`: the histogram sizes,
-/// `ContractDetails::{min_size, size_increment, suggested_size_increment}`, and
+/// `ContractDetails::{min_size, size_increment, suggested_size_increment, min_algo_size,
+/// last_price_precision, last_size_precision}`, and
 /// the realtime and historical `Bar::{volume, wap}`, which TWS omits or sends as
 /// `-1` on a bar without trade data (`docs/wire-facts/market-data.md`). The C#
 /// reference client guards several remaining call sites with `HasX ?
@@ -192,9 +193,9 @@ pub fn decode_contract(proto: &proto::Contract) -> Result<Contract, Error> {
         symbol: Symbol::from(s(&proto.symbol)),
         security_type: parse_optional(proto.sec_type.as_deref(), "sec_type")?,
         last_trade_date_or_contract_month: proto.last_trade_date_or_contract_month.as_deref().and_then(Expiry::from_wire),
-        strike: proto.strike.unwrap_or_default(),
+        strike: crate::contracts::nonzero_strike(proto.strike),
         right: parse_optional(proto.right.as_deref(), "right")?,
-        multiplier: proto.multiplier.map(|m| m.to_string()).unwrap_or_default(),
+        multiplier: proto.multiplier,
         exchange: Exchange::from(s(&proto.exchange)),
         primary_exchange: Exchange::from(s(&proto.primary_exch)),
         currency: Currency::from(s(&proto.currency)),
@@ -233,8 +234,7 @@ pub fn decode_combo_leg(proto: &proto::ComboLeg) -> Result<ComboLeg, Error> {
         action: parse_required::<LegAction>(proto.action.as_deref(), "action")?,
         exchange: s(&proto.exchange),
         open_close: ComboLegOpenClose::from(proto.open_close.unwrap_or_default()),
-        short_sale_slot: ShortSaleSlot::from(proto.short_sales_slot.unwrap_or_default()),
-        designated_location: s(&proto.designated_location),
+        short_sale_slot: ShortSaleSlot::from_wire(proto.short_sales_slot.unwrap_or_default(), s(&proto.designated_location)),
         exempt_code: proto.exempt_code.unwrap_or_default(),
     })
 }

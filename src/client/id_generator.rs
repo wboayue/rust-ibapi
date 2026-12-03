@@ -32,9 +32,11 @@ impl IdGenerator {
         Self::new(start)
     }
 
-    /// Gets the next ID, incrementing the internal counter
+    /// Gets the next ID, advancing the counter until it reaches `i32::MAX`.
+    /// Repeating `i32::MAX` from there is safe only because it is above
+    /// `REQUEST_ID_FLOOR`, so `OrderId::checked` refuses it as an order id.
     pub(crate) fn next(&self) -> i32 {
-        self.next_id.fetch_add(1, Ordering::Relaxed)
+        self.next_up_to(i32::MAX - 1).unwrap_or(i32::MAX)
     }
 
     /// Like [`next`](Self::next), but `None` once the next ID would exceed
@@ -64,8 +66,9 @@ impl IdGenerator {
     /// locally — including IDs whose request has not reached the server yet —
     /// stay reserved, so a stale or racing server value can never make `next`
     /// reissue an ID.
-    pub(crate) fn raise(&self, value: i32) {
-        self.next_id.fetch_max(value, Ordering::Relaxed);
+    /// Returns the value before the raise.
+    pub(crate) fn raise(&self, value: i32) -> i32 {
+        self.next_id.fetch_max(value, Ordering::Relaxed)
     }
 }
 
@@ -125,16 +128,17 @@ impl ClientIdManager {
         self.order_ids.raise(order_id.value());
     }
 
-    /// Raises the order ID from a reconnect handshake's next valid ID. A value
-    /// in the request range is still applied — the server will not accept
-    /// lower ids — but logged, since every order placed from it will be
-    /// rejected ([`OrderId::checked`]).
+    /// Raises the order ID to a floor the server enforces: a reconnect
+    /// handshake's next valid ID, or one past an order TWS listed for another
+    /// client. A value in the request range is still applied — the server will
+    /// not accept lower ids — but logged when it moves the counter, since every
+    /// order placed from it will be rejected ([`OrderId::checked`]). Logging
+    /// only on a move keeps a listing of many such orders to one line.
     pub(crate) fn raise_order_id_from_server(&self, next_valid_id: i32) {
-        let order_id = OrderId::from(next_valid_id);
-        if order_id.checked().is_err() {
+        let previous = self.order_ids.raise(next_valid_id);
+        if next_valid_id > previous && OrderId::from(next_valid_id).checked().is_err() {
             log::error!("server's next valid order id {next_valid_id} is at or above {REQUEST_ID_FLOOR}, which is reserved for request ids; orders will be rejected");
         }
-        self.raise_order_id(order_id);
     }
 
     /// Gets the current order ID without incrementing

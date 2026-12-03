@@ -442,9 +442,9 @@ fn decode_family_codes_proto_works() {
 
     let result = super::decode_family_codes_proto(proto_msg).unwrap();
     assert_eq!(result.len(), 2);
-    assert_eq!(result[0].account_id, "DU1111");
+    assert_eq!(result[0].account, "DU1111");
     assert_eq!(result[0].family_code, "FAM_A");
-    assert_eq!(result[1].account_id, "DU2222");
+    assert_eq!(result[1].account, "DU2222");
     assert_eq!(result[1].family_code, "FAM_B");
 }
 

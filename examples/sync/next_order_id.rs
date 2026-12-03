@@ -8,7 +8,7 @@
 //! - `next_valid_order_id()` round-trips to TWS to fetch the server-side starting id
 //!   (useful right after connect, or after a manual id reset).
 //! - `next_order_id()` (in-memory) returns subsequent ids without contacting TWS.
-//! - `OrderBuilder::build_order()` returns the bare `Order` from the fluent builder
+//! - `OrderBuilder::build()` returns the bare `Order` from the fluent builder
 //!   so you can submit with your own id via `place_order` / `submit_order`.
 //!
 //! # Usage
@@ -32,7 +32,7 @@ fn main() {
 
     // Build the order with the fluent builder, but stop short of submitting.
     let contract = Contract::stock("AAPL").build();
-    let order = client.order(&contract).buy(100).market().build_order().expect("order build failed");
+    let order = client.order(&contract).buy(100).market().build().expect("order build failed");
 
     // Submit with the externally-allocated id.
     client.submit_order(order_id, &contract, &order).expect("submit failed");
