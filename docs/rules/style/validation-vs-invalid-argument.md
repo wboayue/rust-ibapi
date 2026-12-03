@@ -9,7 +9,7 @@ triggers:
   - about to write Error::InvalidArgument(format!(..))
 symbols: [Error::Validation, Error::InvalidArgument, ValidationError, ibapi::builder]
 related: [builder-enum-coverage, param-budget, id-partition]
-precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428", "#1444", "#1467", "#1482", "#1495", "#1483"]
+precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428", "#1444", "#1467", "#1482", "#1495", "#1483", "#1518"]
 ---
 
 Classify by what the check rejects, not by where the value probably came from or who is likely
@@ -153,3 +153,6 @@ fields still pays for typestate only in the setters that change the state.
   from `connect()` for a missing `address` or `client_id` and for `address` with `connector`.
   The owner declined typestate there for 6.0, because the error fires once at startup and the
   change would break callers that set the builder up conditionally from config.
+- #1518 — `register_timezone_alias` returns `InvalidArgument` for an empty name or a target the
+  tz database does not resolve: an alias configures how the client reads TWS's zone names and is
+  part of no request, like a `ClientBuilder` setting.

@@ -77,6 +77,7 @@ rows and notes.
 | [Config vocabulary fields are open enums](#config-vocabulary-fields-are-open-enums) | mixed | an empty value is no longer written back by `update_config`; serde: stored `""` loads as `None` |
 | [`Subscription::cancel_and_drain` takes a `Duration`](#subscriptioncancel_and_drain-takes-a-duration) | compile |  |
 | [`StartupMessage::Execution` is `StartupMessage::ExecutionData`](#startupmessageexecution-is-startupmessageexecutiondata) | compile |  |
+| [`register_timezone_alias` returns `Result`](#register_timezone_alias-returns-result) | mixed | a call used as a statement is only an `unused_must_use` warning; an empty or unresolvable alias is `Err` and not stored |
 | [`collect_for` and `collect_until` return a terminal error with the rows](#collect_for-and-collect_until-return-a-terminal-error-with-the-rows) | mixed | `.iter().count()`, `{:?}` and a generic `for` loop over the result see the `Result`, not the rows |
 
 **[Contracts](#contracts)**
@@ -1134,6 +1135,37 @@ if let StartupMessage::ExecutionData(data) = msg { /* data.execution, data.contr
 The compiler finds every use of the old name. `StartupMessage` is `#[non_exhaustive]`, so a
 `match` already has a `_` arm: an `Execution` arm that is deleted rather than renamed compiles,
 and executions then fall to the `_` arm without a report. `StartupMessage` has no serde derive.
+
+### `register_timezone_alias` returns `Result`
+
+`register_timezone_alias(name, iana)` returned `()`. An empty or blank argument was dropped with
+a log line, and a target the time zone database does not have (`"America/New_Yrok"`) was stored,
+so the gateway name stayed unrecognized and `Error::UnsupportedTimeZone` told you to register the
+alias you had just registered. It now returns `Result<(), Error>`: `Error::InvalidArgument` for an
+empty or blank argument, or for a target that is not an IANA name, a backward link (`US/Eastern`)
+or a Windows registry id, checked before anything is stored. A target is looked up as given, not
+through other aliases, as before.
+
+```rust,ignore
+// 5.x
+ibapi::register_timezone_alias("Some Standard Time", "America/New_York");
+
+// 6.0
+ibapi::register_timezone_alias("Some Standard Time", "America/New_York")?;
+```
+
+Add `?` or `.expect(..)`. A call used as a statement still compiles, with an `unused_must_use`
+warning (an error under `-D warnings`, `#![deny(warnings)]` or `#![deny(unused_must_use)]`). A
+call where `()` is expected (the tail of a function or closure that returns `()`, such as a
+`for_each` closure) stops compiling. A valid alias registers and resolves as before. Only calls
+with an empty argument or an unresolvable target change: such a call is refused where 5.x stored
+it (or dropped it with a log line). In 5.x a call with an unresolvable target overwrote any
+mapping that already resolved (a built-in such as `EST`, a zone name, an earlier alias for the
+same name); that name now keeps resolving.
+
+`IBAPI_TIMEZONE_ALIASES` entries get the same check: an entry with an empty side or an
+unresolvable target is logged at warn level and skipped, as malformed entries were. 5.x stored an
+entry with an unresolvable target.
 
 ### `collect_for` and `collect_until` return a terminal error with the rows
 
