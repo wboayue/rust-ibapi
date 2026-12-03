@@ -95,7 +95,8 @@ precedents.
   [builder enum coverage](docs/rules/style/builder-enum-coverage.md) — exhaustiveness checking
   does not reach "one setter per variant"
 - **Adding a tracker, matcher or state machine a caller feeds, or a timer/retry policy, a PR
-  motivated by "every consumer writes this", or reviewing any PR that adds public API** → [library scope](docs/rules/style/library-scope.md):
+  motivated by "every consumer writes this", or adding (or reviewing a PR that adds) a public
+  item** → [library scope](docs/rules/style/library-scope.md):
   in only if it needs crate-private access, the crate uses it, or it states a wire fact with no
   policy; otherwise a companion crate or the consumer. Triaging PRs against it: label
   `scope:library` / `scope:borderline` / `scope:application`
