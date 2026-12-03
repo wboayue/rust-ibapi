@@ -978,8 +978,8 @@ impl Client {
     ///
     /// Both [`ExecutionData`] and
     /// [`CommissionAndFeesReport`] are delivered on this
-    /// stream. Join a commission to its execution by `execution_id`
-    /// (see the [`CommissionAndFeesReport`] docs) — the commission follows its execution.
+    /// stream. To join each commission to its execution, read the reply with
+    /// `collect_to_end_within` and pass it to [`pair_executions`](crate::orders::pair_executions).
     ///
     /// The reply reaches only this subscription, never `place_order` or
     /// `order_update_stream`, even for an order whose `place_order` subscription

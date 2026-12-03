@@ -41,6 +41,7 @@ pub mod builder;
 pub mod conditions;
 mod delta_neutral;
 mod exercise_options_builder;
+mod fills;
 mod order_type;
 
 /// Convenience re-export for low-level order builder helpers.
@@ -53,6 +54,7 @@ pub use builder::order_builder::{AttachedOrdersBuilder, BracketOrderBuilder, Cli
 pub use builder::types::{AttachedOrderIds, BracketOrderIds};
 pub use delta_neutral::{DeltaNeutralHedge, HedgeShortSale};
 pub use exercise_options_builder::ExerciseOptionsBuilder;
+pub use fills::{pair_executions, Fill, Unpaired};
 pub use order_type::OrderType;
 
 // Re-export condition types and builders
@@ -1769,6 +1771,8 @@ impl_wire_enum!(OrderOpenClose, fallback Unknown);
 /// [`place_order`](crate::Client::place_order), and
 /// [`order_update_stream`](crate::Client::order_update_stream)); index
 /// commissions by `execution_id` rather than by position in the stream.
+/// [`pair_executions`] does the join for a whole `executions` reply. TWS sends no report
+/// for some executions; [`ExecutionData::expects_commission_report`] tells which.
 ///
 /// A combo fill is one combo-level execution and then one per leg, and only the leg
 /// executions get a report, live or in the [`executions`](crate::Client::executions) replay.

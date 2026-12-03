@@ -309,8 +309,8 @@ impl Client {
     /// [`ExecutionFilter::last_n_days`] or [`ExecutionFilter::specific_dates`]
     /// to reach earlier days.
     /// Along with the [`crate::orders::ExecutionData`], the [`crate::orders::CommissionAndFeesReport`] will also be returned.
-    /// Join a commission to its execution by `execution_id` (see the
-    /// [`CommissionAndFeesReport`](crate::orders::CommissionAndFeesReport) docs) — the commission follows its execution.
+    /// To join each commission to its execution, read the reply with
+    /// `collect_to_end_within` and pass it to [`pair_executions`](crate::orders::pair_executions).
     /// When requesting executions, a filter can be specified to receive only a subset of them.
     ///
     /// The reply reaches only this subscription, never `place_order` or
