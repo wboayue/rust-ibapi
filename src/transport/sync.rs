@@ -22,6 +22,7 @@ use crate::connection::sync::Connection;
 
 use super::account_snapshot::AccountSnapshot;
 use super::common::{lock, log_orphan, report_unroutable_frame, validate_frame_length, write_lock, Lease, LeaseRef, LiveExecutions};
+use super::link_state::{LinkState, LinkWatch};
 use super::order_taps::{NewTap, OrderTaps};
 use super::rate_limiter::RateLimiter;
 use super::raw_capture::RawFrameTap;
@@ -379,6 +380,9 @@ impl SharedChannels {
 pub(crate) struct NoticeBroadcaster {
     /// `None` once closed.
     senders: Mutex<Option<Vec<Sender<NoticeEvent>>>>,
+    /// Fed every TWS notice before the fan-out, here; the connection reports
+    /// each socket it opens (`transport_up`), the bus each drop (`transport_lost`).
+    pub(crate) link: LinkWatch,
 }
 
 impl super::common::NoticeSink for NoticeBroadcaster {
@@ -391,6 +395,7 @@ impl NoticeBroadcaster {
     pub(crate) fn new() -> Self {
         Self {
             senders: Mutex::new(Some(Vec::new())),
+            link: LinkWatch::default(),
         }
     }
 
@@ -406,6 +411,9 @@ impl NoticeBroadcaster {
 
     pub(crate) fn broadcast(&self, event: impl Into<NoticeEvent>) {
         let event = event.into();
+        if let NoticeEvent::Notice(notice) = &event {
+            self.link.observe(notice);
+        }
         if let Some(senders) = lock(&self.senders).as_mut() {
             senders.retain(|s| {
                 let sent = s.send(event.clone()).is_ok();
@@ -633,7 +641,8 @@ impl<S: Stream> TcpMessageBus<S> {
         debug!("reset message bus");
         // Before failing the routes, so a subscription that reads the reset
         // already sees the new generation.
-        self.session_generation.fetch_add(1, Ordering::AcqRel);
+        let session = self.session_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        self.connection.notice_broadcaster.link.transport_lost(session);
 
         self.requests.fail_all(|| Error::ConnectionReset.into());
         self.orders.fail_all(|| Error::ConnectionReset.into());
@@ -1265,6 +1274,10 @@ impl<S: Stream> MessageBus for TcpMessageBus<S> {
 
     fn session_generation(&self) -> u64 {
         self.session_generation.load(Ordering::Acquire)
+    }
+
+    fn link_state(&self) -> LinkState {
+        self.connection.notice_broadcaster.link.state()
     }
 }
 

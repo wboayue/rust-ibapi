@@ -3844,6 +3844,53 @@ fn tws_frame(message: IncomingMessages, proto: &impl prost::Message) -> Vec<u8> 
     encode_raw_length(&helpers::binary_proto(message as i32, proto))
 }
 
+/// The order-id route selects the what-if's frames by the top-level id; the decoder fills a
+/// missing nested id from it, so `analyze_order` does no id matching of its own.
+#[tokio::test]
+async fn analyze_order_reads_only_its_order_route() {
+    use crate::contracts::Contract;
+    use crate::orders::{order_builder, Action, OrderStatusKind};
+    use crate::testdata::builders::orders::open_order;
+    use tokio::io::AsyncWriteExt;
+
+    let order_id = 9090;
+    let answer = open_order()
+        .order_id(order_id)
+        .client_id(CLIENT_ID)
+        .status(OrderStatusKind::PreSubmitted)
+        .initial_margin_before(1234.5);
+    let unrelated = answer.clone().order_id(order_id + 1).initial_margin_before(5678.0).to_proto();
+    let later = answer.clone().initial_margin_before(6789.0).to_proto();
+
+    for nested_id in [None, Some(order_id)] {
+        let mut answer = answer.to_proto();
+        answer.order.as_mut().unwrap().order_id = nested_id;
+        let (client, _bus, mut peer) = tcp_client_with_peer().await;
+        let client = client.with_one_shot_timeout(Duration::from_secs(2));
+
+        let frames = [
+            tws_frame(IncomingMessages::OpenOrder, &unrelated),
+            tws_frame(IncomingMessages::OpenOrder, &answer),
+            tws_frame(IncomingMessages::OpenOrder, &later),
+        ];
+        let tws = tokio::spawn(async move {
+            read_frame(&mut peer).await;
+            for frame in frames {
+                peer.write_all(&frame).await.unwrap();
+            }
+            peer
+        });
+
+        let contract = Contract::stock("AAPL").build();
+        let order = order_builder::limit_order(Action::Buy, 1.0, 100.0);
+        let state = client.analyze_order(order_id, &contract, &order).await.unwrap();
+        drop(tws.await.unwrap());
+
+        assert_eq!(state.status, OrderStatusKind::PreSubmitted, "nested id {nested_id:?}");
+        assert_eq!(state.initial_margin_before, Some(1234.5), "nested id {nested_id:?}");
+    }
+}
+
 fn open_orders_end_frame() -> Vec<u8> {
     tws_frame(
         IncomingMessages::OpenOrderEnd,
@@ -4850,4 +4897,56 @@ async fn cancel_order_reads_past_an_earlier_modify_refusal() {
     for (label, sub) in [("place", &mut place), ("modify", &mut modify)] {
         assert_eq!(routed_labels(sub), ["notice 388", "OrderStatus", "notice 202"], "{label}");
     }
+}
+
+/// The link state follows the transport: a dropped connection clears the
+/// farms and counts the session (the same count as `session_generation`), and
+/// the reconnect's socket opens before its handshake, so a 2110 and a farm
+/// notice in that handshake land in the new session.
+#[tokio::test]
+async fn link_state_follows_a_reconnect_and_its_handshake() {
+    use crate::notices::{ConnectivityStatus, DataFarm, DataFarmKind, TwsLink};
+
+    let (stream, bus) = make_bus();
+    let mut notices = bus.connection.notice_broadcaster.subscribe();
+
+    stream.push_inbound(helpers::error_frame(-1, 2104, "Market data farm connection is OK:usfarm"));
+    stream.push_inbound(b"xx".to_vec());
+    let mut handshake = handshake_frames(server_versions::PROTOBUF_REST_MESSAGES_3, "EST", 5000);
+    handshake.insert(
+        1,
+        helpers::error_frame(
+            -1,
+            2110,
+            "Connectivity between Trader Workstation and server is broken. It will be restored automatically.",
+        ),
+    );
+    handshake.insert(2, helpers::error_frame(-1, 2106, "HMDS data farm connection is OK:ushmds"));
+    for frame in handshake {
+        stream.push_inbound(frame);
+    }
+
+    bus.clone().process_messages().expect("process_messages");
+
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(2), notices.recv())
+            .await
+            .expect("no reconnect gap on the notice stream")
+            .expect("notice stream closed");
+        if event == NoticeEvent::Gap(Gap::Reconnected) {
+            break;
+        }
+    }
+
+    let after = bus.link_state();
+    assert!(matches!(after.tws, TwsLink::Lost { .. }), "{:?}", after.tws);
+    assert_eq!(
+        after.farms,
+        vec![DataFarm {
+            kind: DataFarmKind::HistoricalData,
+            status: ConnectivityStatus::Ok,
+            name: Some("ushmds".to_string()),
+        }]
+    );
+    assert_eq!((after.session, bus.session_generation()), (1, 1));
 }

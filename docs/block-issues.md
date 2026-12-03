@@ -119,7 +119,8 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
 
 ### A broken HMDS farm that goes inactive (2107) instead of OK
 
-- **Rows:** resubscribing after 10182: a 2107 for a broken HMDS farm counts as its recovery.
+- **Rows:** resubscribing after 10182: a 2107 for a broken HMDS farm counts as its recovery; link
+  state: a broken historical-data farm going inactive.
 - **Probe:** open keep-up-to-date bars, cut the gateway host's internet until 10182, restore it,
   and record whether the broken farm reports 2106 or 2107, and whether a request sent at a 2107
   is answered. No run has shown a 2107 after a 2105
@@ -133,6 +134,101 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
   whether a request sent at the 1101 is answered. No run has shown a 1101
   ([internet cut](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)).
 - **When:** any session with HMDS data; the cut must be at the gateway host.
+
+### An outage that ends in 1101
+
+- **Rows:** link state: `Lost` or `Unknown` and a 1101.
+- **Run on paper TWS:** cut the network long enough for TWS to drop the farms (longer than 20
+  minutes, or across IB's server reset), then restore it. Record whether TWS sends 1101 rather than
+  1102. A 20-minute cut on 2026-11-26, a 12-minute cut on 2026-11-28 and run F (20 minutes) on
+  2026-11-30 ended in 1102; run E (25 minutes) the same day drew no restore notice in the 140 s
+  after the network returned.
+- **When:** needs an outage, on a weekday.
+
+### A 1101 or 1102 with no 1100 before it on the session
+
+- **Rows:** link state: `Up` and a 1101 or 1102, counted as a gap; `Unknown` and a 1101 or 1102.
+- **Run on paper TWS:** cuts of 5 s and 10 s bring no link or farm notice, and a 15 s cut brought
+  1100 as the network returned
+  ([Internet cut](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)).
+  Cut the network for 11 to 16 s, and connect a client after a cut but before TWS sends 1100;
+  record whether a 1101 or 1102 comes with no 1100 or 2110 before it.
+- **When:** needs an outage; a weekend is fine.
+
+### An outage that drops the API socket
+
+- **Rows:** link state: `Lost` and a lost connection go to `Unknown`.
+- **Run on paper TWS:** during an outage, end the API socket (restart TWS, or close the client's
+  socket from TWS) and record whether the next session's handshake brings a 1100 or a 2110. The
+  outage alone does not end it: the socket stayed up through a 12-minute cut.
+- **When:** needs an outage; a weekend is fine.
+
+### Record every data-farm notice through outages and TWS restarts
+
+- **Rows:** link state: farm transitions never seen (a repeated status, a farm going inactive or
+  connecting, and what follows an inactive farm that never reported broken).
+- **Run on paper TWS:** log every farm notice with the farm's previous status through the outage
+  and restart runs, and add each new pair to
+  [data-farm notices](wire-facts/protocol.md#data-farm-notices).
+- **When:** a weekend is fine.
+
+### A 1300 during an outage or a TWS restart
+
+- **Rows:** link state: 1300 changes nothing.
+- **Run on paper TWS:** record whether TWS sends 1300 (socket port reset) in the outage and restart
+  runs, and what follows. None came in the 2026-11-28 outages, nor before the socket closed at
+  the restart that night.
+- **When:** needs an outage; a weekend is fine.
+
+### A 2110 on a session whose link a notice already reported
+
+- **Rows:** link state: `Lost` and a 2110 keep the loss and its time; `Up` and a 2110 go to
+  `Lost`, counted as a gap.
+- **Run on paper TWS:** TWS sent 2110 only in the handshake of a session that connected during an
+  outage
+  ([A session that connects during an internet outage](wire-facts/protocol.md#a-session-that-connects-during-an-internet-outage)).
+  In the outage runs, record every 2110 with the 1100, 1101 or 1102 the session had before it,
+  including a session that connects during an outage and stays connected through a second one.
+- **When:** needs an outage; a weekend is fine.
+
+### Start a client with connect_retry_for while TWS restarts, and record each attempt's error
+
+- **Rows:** connect retry: a reset handshake is retried, and how other failures of a restarting
+  TWS present.
+- **Run on paper TWS:** on macOS a first connect met the refusals and the reset after 10141, and
+  ended on notice 10141 when the budget ran out at a disclaimer that waited
+  ([A paper TWS waiting at its disclaimer after a restart](wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart)),
+  and at a restart without 10141 it retried two refusals and connected after 5.8 s
+  ([A paper TWS restart that refuses the port, then connects](wire-facts/protocol.md#a-paper-tws-restart-that-refuses-the-port-then-connects)).
+  Repeat on Linux or Windows: restart TWS, start a client with `connect_retry_for(60 s)` during
+  it, log each attempt's error, and record how the reset surfaces (a reset, a broken pipe or end
+  of file) and whether a startup reply can time out.
+- **Run, live account:** connect to a live TWS while it restarts, and record that no 10141
+  arrives, so only the refused port and the reset are retried there.
+- **When:** a weekend is fine.
+
+### Subscriptions and orders after a restart that waited at the disclaimer
+
+- **Rows:** none yet; [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect)
+  records a restart that cleared by itself.
+- **Run on paper TWS:** keep streams in `Client::resubscribing`, plain subscriptions, a held order
+  and a resting order open across a weekend restart. Accept the disclaimer after some minutes and
+  record which streams reopen, whether both orders are listed, and whether 1100, 1101 or 1102
+  arrive on the new session. The 2026-11-29 00:30 run could not connect again before the disclaimer
+  was accepted. What decides whether the dialog appears is not known: the same paper TWS showed it
+  at that restart and not at the 07:07 one ([A paper TWS restart that refuses the port, then
+  connects](wire-facts/protocol.md#a-paper-tws-restart-that-refuses-the-port-then-connects)), so
+  the run needs a restart that shows it. A held order did not survive the 07:07 restart
+  ([Orders across a TWS restart](wire-facts/orders.md#orders-across-a-tws-restart)).
+- **When:** a weekend, with a person to accept the disclaimer.
+
+### Connect to TWS with its API disabled, and from a host it does not trust, and record each error
+
+- **Rows:** connect retry: a closed handshake is not retried. Also record whether a disabled API
+  refuses the port as a stopped TWS does, which the retry would retry for its whole budget.
+- **Run on paper TWS:** disable "Enable ActiveX and Socket Clients" and connect; then connect from
+  a host missing from "Trusted IPs" (TWS asks, or refuses); record the error each gives.
+- **When:** a weekend is fine.
 
 ## WSH event data (#1468)
 

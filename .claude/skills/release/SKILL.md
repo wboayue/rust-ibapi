@@ -8,8 +8,10 @@ disable-model-invocation: true
 # Release ibapi
 
 Releases are cut from `main`, except while `main` develops the next major: then minor and patch
-releases of the current major come from its `release/N.x` branch (see
-[Maintenance releases](#maintenance-releases-releasenx)). `v2-stable` / `v1-stable` are out of scope.
+releases of the current major come from its `release/N.x` branch, and after the next major
+ships, that branch carries the previous major's critical fixes (see
+[Maintenance releases](#maintenance-releases-releasenx) and the README's Supported Versions).
+`v2-stable` / `v1-stable` are not maintained.
 
 Every outward-facing step (merge, tag push, draft release) is **asked before it runs**. The
 owner publishes the GitHub release and runs `cargo publish`; this skill never does either.
@@ -179,7 +181,9 @@ Not `release/7.x`: that branch runs ahead of `main`, parking breaking changes fo
 merges from `main` rather than cherry-picks. Nothing releases from it.
 
 Used while `main` is on the next major (for example 5.7.0 from `release/5.x` while `main` is
-6.0-dev, #1192). The steps above apply, with these differences:
+6.0-dev, #1192), and after that major ships for the previous major's critical-fix patches (for
+example a 5.8.x from `release/5.x` while `main` is 6.x). The steps above apply, with these
+differences:
 
 - **Branch.** `release/N.x` is cut from the last N.x tag on `main` and pushed once. A new one
   needs its name added to the `pull_request` and `push` branches in

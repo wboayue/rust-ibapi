@@ -63,7 +63,9 @@ impl Client {
     /// # Errors
     ///
     /// [`Error::ClientIdInUse`] when another connection holds `client_id`;
-    /// connect with a different id. Not retried here.
+    /// connect with a different id. [`Error::PaperDisclaimerNotAccepted`] when
+    /// a paper TWS is not taking API sessions yet; accept its disclaimer, or
+    /// use `ClientBuilder::connect_retry_for`. Neither is retried here.
     ///
     /// # Examples
     ///
@@ -107,7 +109,7 @@ impl Client {
     /// Builds the `Connection`, wraps it in a `TcpMessageBus`, and kicks off
     /// the dispatcher thread.
     pub(crate) fn connect_with_config(config: ClientConfig, notice_broadcaster: Arc<NoticeBroadcaster>) -> Result<Client, Error> {
-        let connection = Connection::connect(config.connection, notice_broadcaster)?;
+        let connection = Connection::connect_retrying(config.connection, notice_broadcaster, config.connect_retry)?;
         let connection_metadata = connection.connection_metadata();
 
         let message_bus = Arc::new(TcpMessageBus::new(connection));
@@ -202,6 +204,12 @@ impl Client {
     /// TWS's answer. Never unbounded: a TWS error can't end the wait.
     pub(crate) fn one_shot_wait(&self) -> Duration {
         self.one_shot_timeout.shared()
+    }
+
+    /// The bound set with `ClientBuilder::one_shot_timeout`; `None` when the
+    /// client keeps the defaults or set `no_one_shot_timeout`.
+    pub(crate) fn one_shot_fixed(&self) -> Option<Duration> {
+        self.one_shot_timeout.fixed()
     }
 
     /// Allocates a request ID for a request this crate sends.
@@ -330,6 +338,46 @@ impl Client {
         self.message_bus.is_connected()
     }
 
+    /// TWS's link to IB and the data farms, as TWS's notices and the transport
+    /// report them: a snapshot of [`LinkState`](crate::notices::LinkState).
+    ///
+    /// The client applies each global notice before the notice stream
+    /// delivers it, so on a notice from the stream the state already includes
+    /// it; the notice stream is the way to be told of a change. A link in
+    /// `TwsLink::Unknown` has reported nothing since the session began, which
+    /// is what a healthy session looks like: how long to distrust it is the
+    /// caller's choice. A session that connects during an outage reads
+    /// `TwsLink::Lost` from the 2110 TWS sends in its handshake. Key a cache of
+    /// conclusions on `(session, epoch)`; see [`LinkState`](crate::notices::LinkState).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::notices::TwsLink;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// let mut learned_at = None;
+    ///
+    /// for event in client.notice_stream().iter() {
+    ///     let link = client.link_state();
+    ///     if learned_at.is_some_and(|key| key != (link.session, link.epoch)) {
+    ///         println!("[{event}] link changed: drop what the old link taught");
+    ///     }
+    ///     learned_at = Some((link.session, link.epoch));
+    ///     match link.tws {
+    ///         TwsLink::Up => println!("TWS reports its link to IB up"),
+    ///         TwsLink::Lost { since } => println!("link to IB lost {:?} ago", since.elapsed()),
+    ///         TwsLink::Unknown { since } => println!("nothing reported for {:?}", since.elapsed()),
+    ///         _ => println!("{:?}", link.tws),
+    ///     }
+    ///     println!("farms: {:?}, data lost {} times", link.farms, link.data_losses);
+    /// }
+    /// ```
+    pub fn link_state(&self) -> crate::notices::LinkState {
+        self.message_bus.link_state()
+    }
+
     /// Blocks until the client is connected to TWS/IB Gateway again, so a
     /// stream loop can resubscribe after [`Error::is_connection_lost`].
     ///
@@ -393,6 +441,8 @@ impl Client {
     /// request's first item. Its `Bars` hold the outage's bars and overlap the bars already
     /// received: replace them, don't append. The recoveries probed are the 1102 and the HMDS
     /// farm's OK; a 1101, or a broken farm going inactive, is treated the same, unprobed.
+    /// It reads them from [`link_state`](Self::link_state), so a lagging notice stream
+    /// does not hide one.
     ///
     /// The wait has no time limit: a request sent before TWS recovers is held until it does,
     /// and in the probe where TWS reported no recovery it answered no request for 27 minutes.
