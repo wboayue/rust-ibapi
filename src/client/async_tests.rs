@@ -259,7 +259,7 @@ async fn server_version_follows_reconnect_handshake() {
         ..Default::default()
     };
 
-    client.handshake_state().refresh(&metadata);
+    client.server_assigned().refresh(&metadata);
 
     assert_eq!(client.server_version(), server_versions::CONDITIONS_INCLUDE_OVERNIGHT);
     assert_eq!(client.decoder_context().server_version, server_versions::CONDITIONS_INCLUDE_OVERNIGHT);

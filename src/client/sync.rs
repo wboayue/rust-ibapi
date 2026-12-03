@@ -23,9 +23,9 @@ use crate::messages::OutgoingMessages;
 use crate::transport::sync::NoticeBroadcaster;
 use crate::transport::{InternalSubscription, MessageBus, TcpMessageBus};
 
-use super::handshake_state::{HandshakeState, ServerVersion};
 use super::id_generator::ClientIdManager;
 use super::ids::{OrderId, RequestId};
+use super::server_assigned::{ServerAssigned, ServerVersion};
 
 // Client
 
@@ -118,10 +118,10 @@ impl Client {
         client.one_shot_timeout = config.one_shot_timeout;
         client.historical_pacer = config.historical_pacer;
 
-        // Share the state a reconnect's handshake refreshes (order-id floor,
-        // server version) with the bus; must be installed before the
+        // Share the state TWS assigns (order-id floor, server version) with the
+        // bus, which refreshes it; must be installed before the
         // dispatcher thread starts.
-        message_bus.set_handshake_state(client.handshake_state());
+        message_bus.set_server_assigned(client.server_assigned());
         if let Some(limiter) = config.rate_limiter {
             message_bus.set_rate_limiter(limiter);
         }
@@ -148,9 +148,9 @@ impl Client {
         Ok(client)
     }
 
-    /// The state the transport refreshes on reconnect, sharing this client's.
-    fn handshake_state(&self) -> HandshakeState {
-        HandshakeState {
+    /// The state TWS assigns, sharing this client's, for the transport to refresh.
+    fn server_assigned(&self) -> ServerAssigned {
+        ServerAssigned {
             order_ids: self.id_manager.clone(),
             server_version: self.server_version.clone(),
         }
@@ -201,7 +201,9 @@ impl Client {
     }
 
     /// How long a shared one-shot (answered without a request id) waits for
-    /// TWS's answer. Never unbounded: a TWS error can't end the wait.
+    /// TWS's answer. `no_one_shot_timeout` keeps the default bound, since a TWS
+    /// error can't end the wait. Callers treat a value past the clock's range
+    /// (such as `Duration::MAX`) as no deadline.
     pub(crate) fn one_shot_wait(&self) -> Duration {
         self.one_shot_timeout.shared()
     }

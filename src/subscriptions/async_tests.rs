@@ -1535,3 +1535,34 @@ async fn drain_without_request_id_returns_unconfirmed() {
 
     assert_eq!(f.subscription.cancel_and_drain(DRAIN_TIMEOUT).await.unwrap(), Drained::Unconfirmed);
 }
+
+/// A timeout past the clock's range (`Duration::MAX`) is no deadline, not a
+/// panic, on every method that takes the caller's timeout (#1549).
+#[tokio::test]
+async fn unrepresentable_timeouts_wait_without_a_deadline() {
+    let fresh = || collect_subscription(vec![int_frame(10), end_frame()], true);
+
+    let (mut sub, _keep) = fresh();
+    assert_eq!(
+        sub.collect_until(Duration::MAX, |_| false).await.unwrap(),
+        vec![IntItem(10)],
+        "collect_until"
+    );
+    let (mut sub, _keep) = fresh();
+    assert_eq!(
+        sub.collect_to_end_within(Duration::MAX).await.unwrap(),
+        vec![IntItem(10)],
+        "collect_to_end_within"
+    );
+    let (mut sub, _keep) = fresh();
+    assert_eq!(sub.next_batch(Duration::MAX).await.unwrap().unwrap(), vec![IntItem(10)], "next_batch");
+
+    let f = drain_fixture();
+    f.tx.send(int_frame(1)).unwrap();
+    f.tx.send(end_frame()).unwrap();
+    assert_eq!(
+        f.subscription.cancel_and_drain(Duration::MAX).await.unwrap(),
+        Drained::Ended,
+        "cancel_and_drain"
+    );
+}

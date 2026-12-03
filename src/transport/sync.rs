@@ -15,8 +15,8 @@ use crossbeam::channel::{self, Receiver, Sender};
 use log::{debug, error, info, trace, warn};
 
 use crate::accounts::AccountId;
-use crate::client::handshake_state::HandshakeState;
 use crate::client::ids::{OrderId, RequestId, WireId};
+use crate::client::server_assigned::ServerAssigned;
 use crate::connection::common::STARTUP_STALL;
 use crate::connection::sync::Connection;
 
@@ -450,11 +450,11 @@ pub struct TcpMessageBus<S: Stream> {
     shutdown_recv: Receiver<()>,
     /// Shared with the connection so a reconnect in progress sees the request.
     shutdown: Arc<ShutdownSignal>,
-    /// The client state a reconnect's handshake refreshes (order-id floor,
-    /// server version). Installed once via [`Self::set_handshake_state`]
-    /// before the dispatcher thread starts; absent in bus-only test fixtures,
-    /// which never reconnect a client.
-    handshake_state: OnceLock<HandshakeState>,
+    /// The client state TWS assigns (order-id floor, server version), refreshed
+    /// by a reconnect's handshake and a listed foreign order. Installed once
+    /// via [`Self::set_server_assigned`] before the dispatcher thread starts; absent in
+    /// bus-only test fixtures, which never reconnect a client.
+    server_assigned: OnceLock<ServerAssigned>,
     /// See [`MessageBus::session_generation`]; bumped in `reset`.
     session_generation: AtomicU64,
     /// Outbound rate limiter, if the client was built with one. Installed
@@ -494,7 +494,7 @@ impl<S: Stream> TcpMessageBus<S> {
             shutdown_send,
             shutdown_recv,
             shutdown,
-            handshake_state: OnceLock::new(),
+            server_assigned: OnceLock::new(),
             session_generation: AtomicU64::new(0),
             rate_limiter: OnceLock::new(),
             order_taps,
@@ -503,10 +503,11 @@ impl<S: Stream> TcpMessageBus<S> {
         }
     }
 
-    /// Installs the client state a successful reconnect refreshes from its
-    /// handshake. Called exactly once, before the dispatcher thread starts.
-    pub(crate) fn set_handshake_state(&self, state: HandshakeState) {
-        self.handshake_state.set(state).expect("handshake state installed twice");
+    /// Installs the client state TWS assigns (order-id floor, server version),
+    /// which a reconnect's handshake and a listed foreign order refresh. Called
+    /// exactly once, before the dispatcher thread starts.
+    pub(crate) fn set_server_assigned(&self, state: ServerAssigned) {
+        self.server_assigned.set(state).expect("server-assigned state installed twice");
     }
 
     /// Installs the outbound rate limiter. Called at most once, before the
@@ -761,8 +762,8 @@ impl<S: Stream> TcpMessageBus<S> {
                 }
 
                 // Before reporting the session as live; see
-                // `HandshakeState::refresh`.
-                if let Some(state) = self.handshake_state.get() {
+                // `ServerAssigned::refresh`.
+                if let Some(state) = self.server_assigned.get() {
                     state.refresh(&self.connection.connection_metadata());
                 }
 
@@ -921,7 +922,7 @@ impl<S: Stream> TcpMessageBus<S> {
 
         if !foreign {
             self.order_taps.publish_status(&message);
-        } else if let (Some(state), Some(order_id)) = (self.handshake_state.get(), listed_foreign_order(&message, foreign)) {
+        } else if let (Some(state), Some(order_id)) = (self.server_assigned.get(), listed_foreign_order(&message, foreign)) {
             state.raise_past_listed_order(order_id);
         }
 

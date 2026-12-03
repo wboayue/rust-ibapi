@@ -453,8 +453,9 @@ pub mod sync_impl {
         /// lengthens every lookup's wait.
         /// Subscriptions are not affected: bound those with
         /// `collect_to_end_within`. `timeout` must be longer than zero, or the
-        /// connect fails with [`Error::InvalidArgument`]. Overrides an earlier
-        /// `no_one_shot_timeout`.
+        /// connect fails with [`Error::InvalidArgument`]. A `timeout` past the
+        /// clock's range (such as `Duration::MAX`) waits without a limit.
+        /// Overrides an earlier `no_one_shot_timeout`.
         ///
         /// # Examples
         ///
@@ -918,8 +919,9 @@ pub mod async_impl {
         /// lengthens every lookup's wait.
         /// Subscriptions are not affected: bound those with
         /// `collect_to_end_within`. `timeout` must be longer than zero, or the
-        /// connect fails with [`Error::InvalidArgument`]. Overrides an earlier
-        /// `no_one_shot_timeout`.
+        /// connect fails with [`Error::InvalidArgument`]. A `timeout` past the
+        /// clock's range (such as `Duration::MAX`) waits without a limit.
+        /// Overrides an earlier `no_one_shot_timeout`.
         ///
         /// # Examples
         ///
