@@ -38,10 +38,10 @@
 //! re-exports with `as` aliasing, not separate types.
 
 // Core client
+pub use crate::notices::{CancelReply, ConnectivityStatus, DataFarm, DataFarmKind, DroppedFrame, Notice, NoticeCategory, NoticeEvent, NoticeStream};
 pub use crate::Client;
 pub use crate::ClientBuilder;
 pub use crate::Error;
-pub use crate::{CancelReply, ConnectivityStatus, DataFarm, DataFarmKind, Notice, NoticeCategory};
 
 // Contract types
 pub use crate::contracts::{
@@ -81,7 +81,7 @@ pub use crate::orders::OrderId;
 pub use crate::subscriptions::SubscriptionItemIterExt;
 #[cfg(feature = "async")]
 pub use crate::subscriptions::SubscriptionItemStreamExt;
-pub use crate::subscriptions::{Drained, DroppedFrame, Gap, NoticeEvent, NoticeStream, Subscription, SubscriptionItem};
+pub use crate::subscriptions::{Drained, Gap, Subscription, SubscriptionItem};
 
 // Async-specific imports
 #[cfg(feature = "async")]

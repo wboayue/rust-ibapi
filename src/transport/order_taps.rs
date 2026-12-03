@@ -306,11 +306,11 @@ impl<S: TapSender> OrderTaps<S> {
     /// rejection is kept as [`Latest::Unsettled`] and sent as a notice, which
     /// ends no stream.
     ///
-    /// Only a [`NoticeCategory::OrderRejection`](crate::NoticeCategory::OrderRejection)
+    /// Only a [`NoticeCategory::OrderRejection`](crate::notices::NoticeCategory::OrderRejection)
     /// counts, so the stream and [`Notice::category`] give one answer. Any other
     /// error says nothing settled about the order and is ignored here (it still
     /// reaches the order's subscriptions): a refused cancel or modify
-    /// ([`NoticeCategory::OrderChangeRejection`](crate::NoticeCategory::OrderChangeRejection))
+    /// ([`NoticeCategory::OrderChangeRejection`](crate::notices::NoticeCategory::OrderChangeRejection))
     /// changed nothing, so a 10148 or 10147 for an order filled before this
     /// connection must not end a wait that would find the fill; and an
     /// uncategorized code (161, 100, 10363) has no recording that shows TWS

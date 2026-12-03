@@ -36,7 +36,8 @@ use crate::client::handshake_state::HandshakeState;
 use crate::client::ids::{OrderId, RequestId, WireId};
 use crate::connection::r#async::AsyncConnection;
 use crate::messages::{is_cancel_frame, IncomingMessages, OutgoingMessages, ResponseMessage};
-use crate::subscriptions::{Gap, NoticeEvent};
+use crate::notices::NoticeEvent;
+use crate::subscriptions::Gap;
 use crate::Error;
 
 use super::common::{lock, log_orphan, report_unroutable_frame, Lease, LeaseRef, LiveExecutions};

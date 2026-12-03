@@ -1,5 +1,5 @@
 //! When `Client::resubscribing` may reopen a request TWS ended with
-//! [`LIVE_UPDATES_DISCONNECTED_CODE`](crate::LIVE_UPDATES_DISCONNECTED_CODE) (10182).
+//! [`LIVE_UPDATES_DISCONNECTED_CODE`](crate::notices::LIVE_UPDATES_DISCONNECTED_CODE) (10182).
 //!
 //! TWS sends 10182 when the request's HMDS farm breaks, and never serves the
 //! request again. A new request is answered once TWS confirms recovery: the
@@ -20,7 +20,8 @@ use std::collections::BTreeSet;
 use crate::messages::{
     ConnectivityStatus, DataFarmKind, CONNECTIVITY_LOST_CODE, CONNECTIVITY_RESTORED_DATA_LOST_CODE, CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE,
 };
-use crate::subscriptions::{Gap, NoticeEvent};
+use crate::notices::NoticeEvent;
+use crate::subscriptions::Gap;
 
 /// The notices seen since a request was opened, reduced to whether TWS has
 /// reported a recovery since its last HMDS break.

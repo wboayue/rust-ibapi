@@ -127,7 +127,8 @@ pub struct Order {
     /// [`OcaType::None`] is not sent, and TWS echoes such an order with
     /// [`OcaType::ReduceWithoutBlock`]: read an empty [`oca_group`](Self::oca_group) as "not in a
     /// group", whatever the type says. With a group set, `None` is
-    /// [`Error::Validation`](crate::Error::Validation) when the order is sent.
+    /// [`Error::Validation`](crate::Error::Validation) when the order is sent, or from
+    /// [`OrderBuilder::build`].
     pub oca_type: OcaType,
     /// The order reference.
     /// Intended for institutional customers only, although all customers may use it to identify the API client that sent the order when multiple API clients are running.
@@ -1963,12 +1964,12 @@ pub enum OrderOutcome {
     /// you no longer want it.
     TimedOut(Option<OrderStatus>),
     /// TWS refused the order with an order rejection
-    /// ([`NoticeCategory::OrderRejection`](crate::NoticeCategory::OrderRejection))
+    /// ([`NoticeCategory::OrderRejection`](crate::notices::NoticeCategory::OrderRejection))
     /// and no status, so it never worked (e.g. 110, a price off the minimum
     /// tick). An error in another category ends no wait. A rejection TWS
     /// reports with an [`Inactive`](OrderStatusKind::Inactive) status, such as
     /// 201 for insufficient margin, is [`Ended`](Self::Ended).
-    Rejected(crate::Notice),
+    Rejected(crate::notices::Notice),
     /// TWS lost its connection to IB (notice 1100) and named the order in a
     /// 1104, "Pending to create N orders: …": it has neither created nor
     /// refused it. In paper probes, an order placed before the 1100 was never
@@ -1976,7 +1977,7 @@ pub enum OrderOutcome {
     /// connectivity returns (1101 or 1102), look the order up in open orders,
     /// completed orders and executions before re-sending it. The order is left
     /// alone; cancel it by id if you no longer want it.
-    PendingCreation(crate::Notice),
+    PendingCreation(crate::notices::Notice),
 }
 
 /// What TWS reports about one order, as `Client::find_order` and

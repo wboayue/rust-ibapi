@@ -8,7 +8,7 @@ use crate::contracts::ContractId;
 use crate::contracts::TagValue;
 use crate::market_data::TradingHours;
 use crate::orders::common::order_builder::non_guaranteed_params;
-use crate::orders::common::verify::verify_order_ext_operator;
+use crate::orders::common::verify::{verify_oca_type, verify_order_ext_operator};
 use crate::orders::conditions::TriggerMethod;
 use crate::orders::{
     Action, DeltaNeutralHedge, OcaType, Order, OrderComboLeg, OrderCondition, OrderOpenClose, OrderOrigin, ReferencePriceType, Rule80A,
@@ -1321,8 +1321,9 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     ///
     /// `oca_type` tells TWS what to do with the rest of the group when one order fills;
     /// see [`OcaType`]. [`OcaType::None`] is left off the wire, and TWS echoes a group sent with
-    /// no type as [`ReduceWithoutBlock`](OcaType::ReduceWithoutBlock), so sending the order
-    /// returns [`Error::Validation`](crate::Error::Validation) for it, with nothing sent.
+    /// no type as [`ReduceWithoutBlock`](OcaType::ReduceWithoutBlock), so
+    /// [`build`](OrderBuilder::build) returns [`Error::Validation`](crate::Error::Validation) for
+    /// it, and so `submit` and `analyze` fail with nothing sent.
     ///
     /// # Examples
     ///
@@ -2505,7 +2506,9 @@ impl<T> OrderBuilder<T, Action, OrderType> {
     ///
     /// [`Error::Validation`](crate::Error::Validation) with
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for an
-    /// [`ext_operator`](OrderBuilder::ext_operator) TWS rejects.
+    /// [`ext_operator`](OrderBuilder::ext_operator) TWS rejects, or for an
+    /// [`oca_group`](OrderBuilder::oca_group) with [`OcaType::None`], the same error sending
+    /// such an order returns.
     ///
     /// # Examples
     ///
@@ -2654,6 +2657,7 @@ impl<T> OrderBuilder<T, Action, OrderType> {
         if let Some(group) = self.fields.oca_group {
             order.oca_group = group;
             order.oca_type = self.fields.oca_type;
+            verify_oca_type(&order.oca_group, order.oca_type)?;
         }
 
         if let Some(account) = self.fields.account {

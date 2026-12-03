@@ -13,7 +13,7 @@ use super::common::{
 use super::ConnectionMetadata;
 use crate::errors::Error;
 use crate::messages::{encode_raw_length, ResponseMessage};
-use crate::subscriptions::NoticeEvent;
+use crate::notices::NoticeEvent;
 use crate::transport::common::{FibonacciBackoff, MAX_RECONNECT_ATTEMPTS};
 use crate::transport::r#async::{AsyncSocket, AsyncStream, NoticeBroadcaster, ShutdownSignal};
 use crate::transport::recorder::MessageRecorder;

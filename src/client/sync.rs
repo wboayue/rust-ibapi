@@ -245,6 +245,10 @@ impl Client {
 
     /// Returns the time zone of the gateway host, from the connection handshake.
     ///
+    /// The type is [`ibapi::Tz`](crate::Tz), a re-export of `time_tz::Tz`; its name and time
+    /// conversions are on the [`ibapi::TimeZone`](crate::TimeZone) trait, also re-exported, so a
+    /// caller needs no `time_tz` dependency of its own.
+    ///
     /// Informational: the crate does not convert any data with it. `None` if
     /// the gateway sent a name that no alias or IANA zone matches (logged as a
     /// warning at connect). Map such a name with
@@ -257,10 +261,11 @@ impl Client {
     ///
     /// ```no_run
     /// use ibapi::client::blocking::Client;
+    /// use ibapi::TimeZone; // for name()
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     /// match client.time_zone() {
-    ///     Some(tz) => println!("gateway time zone: {tz:?}"),
+    ///     Some(tz) => println!("gateway time zone: {}", tz.name()),
     ///     None => println!("gateway time zone not recognized"),
     /// }
     /// ```
@@ -371,7 +376,7 @@ impl Client {
     /// Historical bars with live updates (`subscribe_with_updates`) also come back after an
     /// outage that ends the request without dropping the connection. When the request's HMDS
     /// farm breaks, TWS sends error 10182
-    /// ([`LIVE_UPDATES_DISCONNECTED_CODE`](crate::LIVE_UPDATES_DISCONNECTED_CODE)) and never
+    /// ([`LIVE_UPDATES_DISCONNECTED_CODE`](crate::notices::LIVE_UPDATES_DISCONNECTED_CODE)) and never
     /// serves that request again. The wrapper logs the 10182 at `warn`, waits until TWS reports
     /// a recovery, calls `open` again, and yields
     /// [`Gap::LiveUpdatesLost`](crate::subscriptions::Gap::LiveUpdatesLost) before the new
@@ -470,11 +475,11 @@ impl Client {
     /// connectivity codes 1100/1101/1102, farm-status 2104/2105/2106/2107/2108,
     /// and any other unrouted error/warning).
     ///
-    /// Each call returns a fresh, independent [`NoticeStream`](crate::subscriptions::NoticeStream);
+    /// Each call returns a fresh, independent [`NoticeStream`](crate::notices::NoticeStream);
     /// late subscribers do not see prior notices. The stream ends when the client shuts
     /// down; one created after shutdown is already ended.
     ///
-    /// It yields [`NoticeEvent`](crate::subscriptions::NoticeEvent): TWS's notices, plus
+    /// It yields [`NoticeEvent`](crate::notices::NoticeEvent): TWS's notices, plus
     /// the client's own events, a gap in the stream (reconnect, or async lag) and a
     /// frame it could not deliver.
     ///
@@ -496,7 +501,7 @@ impl Client {
     ///
     /// ```no_run
     /// use ibapi::client::blocking::Client;
-    /// use ibapi::subscriptions::NoticeEvent;
+    /// use ibapi::notices::NoticeEvent;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     /// let stream = client.notice_stream();

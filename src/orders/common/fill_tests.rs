@@ -1,6 +1,6 @@
 use super::*;
+use crate::notices::Notice;
 use crate::orders::OrderStatusKind;
-use crate::Notice;
 
 fn status(kind: OrderStatusKind, filled: f64, remaining: f64) -> OrderStatus {
     OrderStatus {
@@ -64,7 +64,7 @@ fn error_of_a_notice_is_a_rejection() {
         message: "The price does not conform to the minimum price variation for this contract.".into(),
         request_id: Some(13),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
 
     assert_eq!(FillTracker::error(Error::Notice(notice.clone())).unwrap(), OrderOutcome::Rejected(notice));
@@ -78,7 +78,7 @@ fn notice_ends_the_wait_only_for_1104() {
         message: format!("notice {code}"),
         request_id: None,
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     let pending = notice(crate::messages::ORDER_CREATION_PENDING_CODE);
 

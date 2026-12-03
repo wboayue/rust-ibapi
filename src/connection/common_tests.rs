@@ -4,7 +4,7 @@ use crate::common::test_utils::helpers::assert_rejects_text_framing;
 use crate::common::test_utils::helpers::{binary_text, proto_error_response, proto_response, CapturingSink};
 use crate::messages::IncomingMessages;
 use crate::messages::MESSAGE_ID_LEN;
-use crate::subscriptions::{DroppedFrame, NoticeEvent};
+use crate::notices::{DroppedFrame, NoticeEvent};
 use crate::testdata::builders::orders::next_valid_id;
 use crate::testdata::builders::ResponseProtoEncoder;
 use std::sync::{Arc, Mutex};

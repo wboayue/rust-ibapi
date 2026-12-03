@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ibapi::subscriptions::NoticeEvent;
+use ibapi::notices::NoticeEvent;
 use ibapi::{Error, StartupMessage};
 use ibapi_integration_async::{client_builder, connect};
 use ibapi_test::ClientId;

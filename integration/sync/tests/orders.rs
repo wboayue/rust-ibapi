@@ -2,11 +2,12 @@ use std::time::{Duration, Instant};
 
 use ibapi::client::blocking::{Client, Subscription};
 use ibapi::contracts::Contract;
+use ibapi::notices::NoticeCategory;
 use ibapi::orders::{
     Action, ApiOnly, BracketOrderIds, CancelOrder, ExecutionFilter, Order, OrderOutcome, OrderStatusKind, OrderType, OrderUpdate, Orders, PlaceOrder,
 };
 use ibapi::subscriptions::SubscriptionItem;
-use ibapi::{Error, NoticeCategory};
+use ibapi::Error;
 use ibapi_test::{require_globex_open, ClientId};
 use serial_test::serial;
 

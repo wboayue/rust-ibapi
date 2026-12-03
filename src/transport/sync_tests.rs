@@ -3760,7 +3760,7 @@ fn unknown_message_id_reaches_the_notice_stream() -> Result<(), Error> {
     // The id survives the protobuf path, where `kind` alone would have lost it.
     assert_eq!(
         notice,
-        NoticeEvent::DroppedFrame(crate::subscriptions::DroppedFrame::UnknownType {
+        NoticeEvent::DroppedFrame(crate::notices::DroppedFrame::UnknownType {
             message_id: Some(helpers::UNKNOWN_MESSAGE_ID)
         })
     );

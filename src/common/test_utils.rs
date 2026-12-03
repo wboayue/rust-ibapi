@@ -326,22 +326,22 @@ pub mod helpers {
     /// every delivered event.
     #[derive(Default)]
     pub struct CapturingSink {
-        events: std::sync::Mutex<Vec<crate::subscriptions::NoticeEvent>>,
+        events: std::sync::Mutex<Vec<crate::notices::NoticeEvent>>,
     }
 
     impl CapturingSink {
         /// Snapshot of every event delivered so far.
-        pub fn events(&self) -> Vec<crate::subscriptions::NoticeEvent> {
+        pub fn events(&self) -> Vec<crate::notices::NoticeEvent> {
             self.events.lock().unwrap().clone()
         }
         /// Most recently delivered event, if any.
-        pub fn last(&self) -> Option<crate::subscriptions::NoticeEvent> {
+        pub fn last(&self) -> Option<crate::notices::NoticeEvent> {
             self.events.lock().unwrap().last().cloned()
         }
         /// The most recent event's notice; `None` when nothing was delivered.
         /// Panics when the most recent event is not a notice.
         pub fn last_notice(&self) -> Option<crate::messages::Notice> {
-            self.last().map(crate::subscriptions::NoticeEvent::expect_notice)
+            self.last().map(crate::notices::NoticeEvent::expect_notice)
         }
         /// Number of events delivered so far.
         pub fn count(&self) -> usize {
@@ -350,7 +350,7 @@ pub mod helpers {
     }
 
     impl crate::transport::common::NoticeSink for CapturingSink {
-        fn deliver(&self, event: crate::subscriptions::NoticeEvent) {
+        fn deliver(&self, event: crate::notices::NoticeEvent) {
             self.events.lock().unwrap().push(event);
         }
     }
