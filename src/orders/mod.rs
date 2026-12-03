@@ -2007,45 +2007,6 @@ pub struct ExecutionData {
     pub execution: Execution,
 }
 
-impl ExecutionData {
-    /// Whether TWS sends a [`CommissionAndFeesReport`] for this execution.
-    ///
-    /// `false` for:
-    /// - a combo-level execution (contract `security_type` [`SecurityType::Spread`], wire
-    ///   `BAG`): only the leg executions get a report, live or in `executions` (live
-    ///   2026-11-23, paper TWS, server 223; `docs/wire-facts/orders.md`, "Combo (BAG)
-    ///   executions and commissions").
-    /// - an option exercise ([`OptionExerciseType::Exercise`]): TWS sent no report for either
-    ///   execution of an exercise, within 40 s or from `executions` later the same day (live
-    ///   2026-11-13, paper TWS, server 223; "`exercise_options` replies").
-    ///
-    /// `true` for every other execution. Lapses, assignments and the other exercise types
-    /// have not been checked.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use ibapi::contracts::{Contract, SecurityType};
-    /// use ibapi::orders::{Execution, ExecutionData, OptionExerciseType};
-    ///
-    /// let exercise = ExecutionData {
-    ///     execution: Execution { option_exercise_type: OptionExerciseType::Exercise, ..Default::default() },
-    ///     ..Default::default()
-    /// };
-    /// assert!(!exercise.expects_commission_report());
-    ///
-    /// let combo = ExecutionData {
-    ///     contract: Contract { security_type: Some(SecurityType::Spread), ..Default::default() },
-    ///     ..Default::default()
-    /// };
-    /// assert!(!combo.expects_commission_report());
-    /// assert!(ExecutionData::default().expects_commission_report());
-    /// ```
-    pub fn expects_commission_report(&self) -> bool {
-        self.contract.security_type != Some(SecurityType::Spread) && self.execution.option_exercise_type != OptionExerciseType::Exercise
-    }
-}
-
 /// Responses from placing an order.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -2,7 +2,47 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use super::{CommissionAndFeesReport, ExecutionData, Executions};
+use super::{CommissionAndFeesReport, ExecutionData, Executions, OptionExerciseType};
+use crate::contracts::SecurityType;
+
+impl ExecutionData {
+    /// Whether TWS sends a [`CommissionAndFeesReport`] for this execution.
+    ///
+    /// `false` for:
+    /// - a combo-level execution (contract `security_type` [`SecurityType::Spread`], wire
+    ///   `BAG`): only the leg executions get a report, live or in `executions` (live
+    ///   2026-11-23, paper TWS, server 223; `docs/wire-facts/orders.md`, "Combo (BAG)
+    ///   executions and commissions").
+    /// - an option exercise ([`OptionExerciseType::Exercise`]): TWS sent no report for either
+    ///   execution of an exercise, within 40 s or from `executions` later the same day (live
+    ///   2026-11-13, paper TWS, server 223; "`exercise_options` replies").
+    ///
+    /// `true` for every other execution. Lapses, assignments and the other exercise types
+    /// have not been checked.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, SecurityType};
+    /// use ibapi::orders::{Execution, ExecutionData, OptionExerciseType};
+    ///
+    /// let exercise = ExecutionData {
+    ///     execution: Execution { option_exercise_type: OptionExerciseType::Exercise, ..Default::default() },
+    ///     ..Default::default()
+    /// };
+    /// assert!(!exercise.expects_commission_report());
+    ///
+    /// let combo = ExecutionData {
+    ///     contract: Contract { security_type: Some(SecurityType::Spread), ..Default::default() },
+    ///     ..Default::default()
+    /// };
+    /// assert!(!combo.expects_commission_report());
+    /// assert!(ExecutionData::default().expects_commission_report());
+    /// ```
+    pub fn expects_commission_report(&self) -> bool {
+        self.contract.security_type != Some(SecurityType::Spread) && self.execution.option_exercise_type != OptionExerciseType::Exercise
+    }
+}
 
 /// An execution with its commission report, joined by `execution_id`.
 ///
@@ -68,7 +108,9 @@ pub struct Unpaired {
 ///
 /// Returns the fills, in the order their executions appear in the reply, and the rows that
 /// found no partner. An execution that [expects no report](ExecutionData::expects_commission_report)
-/// is a fill with no commission. A repeated execution or report is dropped.
+/// and has none in the reply is a fill with no commission. A repeated execution or report is
+/// dropped and the first in the reply kept; a corrected report reusing an `execution_id` has
+/// not been seen live.
 ///
 /// Pass the whole reply: read it with `collect_to_end_within`, which fails rather than return
 /// a partial reply. A reply carries a report for each execution it lists before its end
