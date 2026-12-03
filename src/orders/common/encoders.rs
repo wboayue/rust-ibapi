@@ -215,7 +215,7 @@ pub(crate) fn encode_order(order: &Order) -> proto::Order {
         delta_neutral_settling_firm: hedge.and_then(|h| some_str(&h.settling_firm)),
         delta_neutral_clearing_account: hedge.and_then(|h| some_str(&h.clearing_account)),
         delta_neutral_clearing_intent: hedge.and_then(|h| some_str(&h.clearing_intent)),
-        discretionary_amt: some_f64_ne(order.discretionary_amt, 0.0),
+        discretionary_amt: crate::orders::nonzero_discretionary_amt(order.discretionary_amt),
         opt_out_smart_routing: some_bool(order.opt_out_smart_routing),
         starting_price: order.starting_price,
         stock_ref_price: order.stock_ref_price,

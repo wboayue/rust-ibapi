@@ -276,6 +276,28 @@ fn encode_order_default_fields_omitted() {
 }
 
 #[test]
+fn encode_order_omits_unset_or_zero_discretionary_amt() {
+    assert_eq!(encode_order(&Order::default()).discretionary_amt, None);
+
+    // 5.x sent `some_f64_ne(amount, 0.0)`: anything within `f64::EPSILON` of zero is unset.
+    let cases = [
+        (None, None),
+        (Some(0.0), None),
+        (Some(-0.0), None),
+        (Some(1e-17), None),
+        (Some(0.1), Some(0.1)),
+        (Some(-0.05), Some(-0.05)),
+    ];
+    for (amount, expected) in cases {
+        let order = Order {
+            discretionary_amt: amount,
+            ..Order::default()
+        };
+        assert_eq!(encode_order(&order).discretionary_amt, expected, "{amount:?}");
+    }
+}
+
+#[test]
 fn encode_soft_dollar_tier_empty() {
     let tier = SoftDollarTier::default();
     assert!(encode_soft_dollar_tier(&tier).is_none());

@@ -291,8 +291,15 @@ pub struct Order {
     /// Only available with IB Execution-Only accounts with applicable securities.
     /// Mark order as exempt from short sale uptick rule.
     pub exempt_code: i32,
-    /// The amount off the limit price allowed for discretionary orders.
-    pub discretionary_amt: f64,
+    /// The amount off the limit price allowed for discretionary orders. `None` when unset.
+    ///
+    /// A `0.0` is unset, as in 5.x: [`OrderBuilder::discretionary`] and
+    /// [`order_builder::discretionary`] store it as `None`, and a request sends no amount for
+    /// `None` or `Some(0.0)`. TWS leaves the field out of the echo of an order that set none
+    /// (live: 2026-11-15, paper; `docs/wire-facts/orders.md#open-order-fields-tws-leaves-out`);
+    /// an echo of a set amount was not probed.
+    #[serde(default, deserialize_with = "deserialize_optional_discretionary_amt")]
+    pub discretionary_amt: Option<f64>,
     /// Use to opt out of default SmartRouting for orders routed directly to ASX.
     /// This attribute defaults to false unless explicitly set to true.
     /// When set to false, orders routed directly to ASX will NOT use SmartRouting.
@@ -665,7 +672,7 @@ impl Default for Order {
             origin: OrderOrigin::Customer,
             short_sale_slot: ShortSaleSlot::None,
             exempt_code: -1,
-            discretionary_amt: 0.0,
+            discretionary_amt: None,
             opt_out_smart_routing: false,
             starting_price: None,
             stock_ref_price: None,
@@ -2253,6 +2260,20 @@ pub enum ExerciseAction {
     Exercise = 1,
     /// Let the option lapse.
     Lapse = 2,
+}
+
+/// A discretionary amount within `f64::EPSILON` of zero is unset: 5.x left it out of a
+/// request, and so does 6.0.
+/// The decoder, the serde deserializer, the encoder and the builders all read
+/// `Order::discretionary_amt` through this.
+pub(crate) fn nonzero_discretionary_amt(amount: Option<f64>) -> Option<f64> {
+    amount.and_then(|amount| crate::proto::encoders::some_f64_ne(amount, 0.0))
+}
+
+/// `Order::discretionary_amt` deserializer: `null` and `0.0` are `None`. 5.x serialized an
+/// unset amount as `0.0`, so its JSON still loads.
+fn deserialize_optional_discretionary_amt<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<f64>, D::Error> {
+    Ok(nonzero_discretionary_amt(Option::<f64>::deserialize(deserializer)?))
 }
 
 // Feature-specific implementations

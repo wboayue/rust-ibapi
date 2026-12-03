@@ -83,6 +83,8 @@ pub fn at_auction(action: Action, quantity: f64, price: f64) -> Order {
 /// may be used to increase the price range over which the limit order is eligible to execute. The market sees only the limit price.
 /// Products: STK
 ///
+/// A `discretionary_amount` of `0.0` is unset: the order stores `None` and sends no amount.
+///
 /// # Examples
 ///
 /// ```
@@ -97,7 +99,7 @@ pub fn discretionary(action: Action, quantity: f64, price: f64, discretionary_am
         order_type: Some(OrderType::Limit),
         total_quantity: quantity,
         limit_price: Some(price),
-        discretionary_amt: discretionary_amount,
+        discretionary_amt: crate::orders::nonzero_discretionary_amt(Some(discretionary_amount)),
         ..Order::default()
     }
 }

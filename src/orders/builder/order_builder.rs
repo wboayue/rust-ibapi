@@ -719,6 +719,8 @@ impl<T, S, O> OrderBuilder<T, S, O> {
 
     /// Discretionary order - limit order with hidden discretionary amount
     ///
+    /// A `discretionary_amt` of `0.0` is unset: the order stores `None` and sends no amount.
+    ///
     /// # Examples
     ///
     /// ```
@@ -726,7 +728,7 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     ///
     /// let order = Order::builder().buy(100).discretionary(150.0, 0.10).build()?;
     /// assert_eq!(order.order_type, Some(OrderType::Limit));
-    /// assert_eq!(order.discretionary_amt, 0.10);
+    /// assert_eq!(order.discretionary_amt, Some(0.10));
     /// # Ok::<(), ibapi::Error>(())
     /// ```
     pub fn discretionary(mut self, limit_price: impl Into<f64>, discretionary_amt: f64) -> OrderBuilder<T, S, OrderType> {
@@ -2681,9 +2683,7 @@ impl<T> OrderBuilder<T, Action, OrderType> {
         order.what_if_type = self.fields.what_if_type;
 
         // Set advanced fields
-        if let Some(amt) = self.fields.discretionary_amt {
-            order.discretionary_amt = amt;
-        }
+        order.discretionary_amt = crate::orders::nonzero_discretionary_amt(self.fields.discretionary_amt);
 
         if let Some(vol) = self.fields.volatility {
             order.volatility = Some(vol);

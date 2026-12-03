@@ -1436,8 +1436,13 @@ slot `Broker`; `ThirdParty` with location `XYZ`; `ThirdParty` with no location; 
   delta-neutral order) omits `delta_neutral_open_close`, so absent decodes as `None`.
 - A hedged VOL what-if echoes a set `delta_neutral_open_close` as sent (live 2026-11-29; see
   [delta-neutral hedge fields](#delta-neutral-hedge-fields-echo)).
+- *Live 2026-11-15 to 2026-12-03 (several sessions), paper, server 226; decoded raw
+  captures:* all 240 OpenOrder frames (8 of them echoes of filled orders) and 29 CompletedOrder
+  frames omit `discretionary_amt`, and no order placed in those runs set one, so absent
+  decodes as `None`.
 - **Not probed:** a futures or EFP order, where `refFuturesConId` would be set; a filled or
-  partially filled order.
+  partially filled order; the echo of an order with a discretionary amount set; an explicit
+  `discretionary_amt` 0 on the wire.
 
 ### Order rejections outside the 200-399 band
 

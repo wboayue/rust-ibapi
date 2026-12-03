@@ -371,7 +371,10 @@ mod specialized_order_tests {
         assert_eq!(order.order_type, Some(OrderType::Limit));
         assert_eq!(order.total_quantity, 100.0);
         assert_eq!(order.limit_price, Some(50.0));
-        assert_eq!(order.discretionary_amt, 0.1);
+        assert_eq!(order.discretionary_amt, Some(0.1));
+
+        // A zero amount is unset, as in 5.x.
+        assert_eq!(discretionary(Action::Buy, 100.0, 50.0, 0.0).discretionary_amt, None);
     }
 
     #[test]

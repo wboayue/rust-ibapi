@@ -157,6 +157,7 @@ rows and notes.
 | [Order and time-condition times are `OffsetDateTime`](#order-and-time-condition-times-are-offsetdatetime) | compile |  |
 | [`attach_adjustable_stop` takes the parent's order id](#attach_adjustable_stop-takes-the-parents-order-id) | compile |  |
 | [`ExerciseOptionsBuilder::submit` is `place`](#exerciseoptionsbuildersubmit-is-place) | compile |  |
+| [`Order::discretionary_amt` is `Option<f64>`](#orderdiscretionary_amt-is-optionf64) | compile + serde | serde: an unset amount is `null`, was `0.0` |
 
 **[Market data](#market-data)**
 
@@ -3124,6 +3125,41 @@ let subscription = client.exercise_options(&contract).exercise(1).place()?;
 ```
 
 The compiler flags every call; the rename changes nothing else.
+
+### `Order::discretionary_amt` is `Option<f64>`
+
+The field was an `f64` with `0.0` for "no discretionary amount": the client left a `0.0` out
+of a request, and read an order TWS echoed without the field as `0.0`. It is now
+`Option<f64>`, `None` when unset, like `Order::limit_price` and the other optional prices. TWS
+leaves the field out of the echo of an order that set none
+([wire facts](wire-facts/orders.md#open-order-fields-tws-leaves-out)), which decodes to
+`None`. The decoder also reads a `0.0` as `None`, the 5.x meaning; no capture shows TWS
+sending one.
+
+```rust,ignore
+// 5.x
+let order = Order { discretionary_amt: 0.10, ..order };
+if order.discretionary_amt == 0.0 { /* no discretionary amount */ }
+println!("{}", order.discretionary_amt);
+
+// 6.0
+let order = Order { discretionary_amt: Some(0.10), ..order };
+if order.discretionary_amt.is_none() { /* no discretionary amount */ }
+if let Some(amount) = order.discretionary_amt {
+    println!("{amount}");
+}
+```
+
+`OrderBuilder::discretionary(limit_price, discretionary_amt)` and
+`order_builder::discretionary(..)` still take an `f64`, and a `0.0` there still means unset:
+the order stores `None` and the request sends no amount. A struct literal or assignment with
+`Some(0.0)` is sent the same way, as no amount, so an explicit amount of `0.0` can't be sent,
+as in 5.x.
+
+The compiler finds every read or write of the field as an `f64`; the wire is unchanged. A
+serialized `Order` writes `null` for an unset amount where it wrote `0.0`. Deserializing reads
+`0.0`, `null` and a missing key as `None`, so 5.x JSON loads. The `utoipa` schema is a
+nullable number.
 
 ## Market data
 

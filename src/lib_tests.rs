@@ -119,4 +119,15 @@ fn utoipa_schemas_resolve() {
         !contract["required"].as_array().unwrap().contains(&json!("strike")),
         "Contract::strike is not required: {contract}"
     );
+
+    let order = to_json(orders::Order::schema());
+    assert_eq!(
+        order["properties"]["discretionary_amt"]["type"],
+        json!(["number", "null"]),
+        "Order::discretionary_amt schema"
+    );
+    assert!(
+        !order["required"].as_array().unwrap().contains(&json!("discretionary_amt")),
+        "Order::discretionary_amt is not required: {order}"
+    );
 }

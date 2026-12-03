@@ -745,6 +745,19 @@ fn decode_order_keeps_the_up_to_mid_sentinel() {
     assert_eq!(order.compete_against_best_offset, Some(f64::INFINITY));
 }
 
+#[test]
+fn decode_order_reads_absent_or_zero_discretionary_amt_as_none() {
+    // TWS leaves the field out of the echo of an order that set none.
+    for (raw, expected) in [(None, None), (Some(0.0), None), (Some(0.1), Some(0.1))] {
+        let order = decode_order(&proto::Order {
+            discretionary_amt: raw,
+            ..proto_order()
+        })
+        .unwrap();
+        assert_eq!(order.discretionary_amt, expected, "{raw:?}");
+    }
+}
+
 // === decode_order deactivate ===
 
 #[test]

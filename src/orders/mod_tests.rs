@@ -244,6 +244,44 @@ fn delta_neutral_serde_unset_is_null_and_set_nests() {
 }
 
 #[test]
+fn order_deserializes_unset_discretionary_amt_as_none() {
+    let mut json = serde_json::to_value(Order::default()).unwrap();
+    assert_eq!(json["discretionary_amt"], serde_json::Value::Null);
+
+    // (label, field value or None to drop the key, expected)
+    let cases = [
+        ("null", Some(serde_json::json!(null)), None),
+        ("5.x unset", Some(serde_json::json!(0.0)), None),
+        ("5.x unset as an integer", Some(serde_json::json!(0)), None),
+        ("absent", None, None),
+        ("amount", Some(serde_json::json!(0.1)), Some(0.1)),
+    ];
+    for (label, value, expected) in cases {
+        match value {
+            Some(value) => json["discretionary_amt"] = value,
+            None => {
+                json.as_object_mut().unwrap().remove("discretionary_amt");
+            }
+        }
+        let order: Order = serde_json::from_value(json.clone()).expect(label);
+        assert_eq!(order.discretionary_amt, expected, "{label}");
+    }
+}
+
+#[test]
+fn order_discretionary_amt_round_trips_through_serde() {
+    for amount in [None, Some(0.1)] {
+        let order = Order {
+            discretionary_amt: amount,
+            ..Order::default()
+        };
+        let json = serde_json::to_value(&order).unwrap();
+        assert_eq!(json["discretionary_amt"], serde_json::json!(amount), "{amount:?}");
+        assert_eq!(serde_json::from_value::<Order>(json).unwrap(), order);
+    }
+}
+
+#[test]
 fn oca_type_round_trips_every_wire_code() {
     check_wire_code_round_trip(
         &[

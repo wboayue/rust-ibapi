@@ -268,7 +268,7 @@ pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     order.exempt_code = proto.exempt_code.unwrap_or(-1);
 
     // SMART routing
-    order.discretionary_amt = proto.discretionary_amt.unwrap_or_default();
+    order.discretionary_amt = crate::orders::nonzero_discretionary_amt(proto.discretionary_amt);
     order.opt_out_smart_routing = proto.opt_out_smart_routing.unwrap_or_default();
 
     // BOX orders

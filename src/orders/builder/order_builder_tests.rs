@@ -229,7 +229,11 @@ fn discretionary_amount() {
 
     let order = builder.build().unwrap();
     assert_eq!(order.limit_price, Some(50.00));
-    assert_eq!(order.discretionary_amt, 0.25);
+    assert_eq!(order.discretionary_amt, Some(0.25));
+
+    // A zero amount is unset, as in 5.x.
+    let order = OrderBuilder::new(&client, &contract).buy(100).discretionary(50.00, 0.0).build().unwrap();
+    assert_eq!(order.discretionary_amt, None);
 }
 
 #[test]
