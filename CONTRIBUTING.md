@@ -79,7 +79,8 @@ graph TD
 
 | Branch | Purpose |
 |--------|---------|
-| `main` | 6.x: minors and patches; breaking changes wait until a 7.0 is opened |
+| `main` | 6.x: minors and patches; no breaking changes |
+| `release/7.x` | Breaking changes for 7.0; target it, not `main`, for a breaking PR |
 | `v2-stable` | Maintenance branch for v2.x releases |
 | `v1-stable` | Maintenance branch for v1.x releases |
 
