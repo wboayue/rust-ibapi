@@ -47,6 +47,7 @@ rows and notes.
 | [`OutgoingMessages` is crate-private; `IncomingMessages` is `#[non_exhaustive]`](#outgoingmessages-is-crate-private-incomingmessages-is-non_exhaustive) | compile |  |
 | [The hidden `sync` / `r#async` modules are crate-private](#the-hidden-sync--rasync-modules-are-crate-private) | compile |  |
 | [Notice types move to `ibapi::notices`](#notice-types-move-to-ibapinotices) | compile |  |
+| [`SYSTEM_MESSAGE_CODES` is a slice](#system_message_codes-is-a-slice) | compile |  |
 
 **[Errors](#errors)**
 
@@ -75,6 +76,7 @@ rows and notes.
 | [`Gap` is `#[non_exhaustive]`](#gap-is-non_exhaustive) | none | `Gap` is new in 6.0 ([`SubscriptionItem::Gap`](#stream-gaps-are-subscriptionitemgap-not-negative-code-notices)), so no 5.x code breaks; earlier 6.0 code adds a `_` arm |
 | [Config vocabulary fields are open enums](#config-vocabulary-fields-are-open-enums) | mixed | an empty value is no longer written back by `update_config`; serde: stored `""` loads as `None` |
 | [`Subscription::cancel_and_drain` takes a `Duration`](#subscriptioncancel_and_drain-takes-a-duration) | compile |  |
+| [`StartupMessage::Execution` is `StartupMessage::ExecutionData`](#startupmessageexecution-is-startupmessageexecutiondata) | compile |  |
 
 **[Contracts](#contracts)**
 
@@ -92,7 +94,7 @@ rows and notes.
 | [`OptionChain::expirations` is `Vec<Expiry>`](#optionchainexpirations-is-vecexpiry) | compile |  |
 | [`ContractDetails::under_security_type` is `Option<SecurityType>`](#contractdetailsunder_security_type-is-optionsecuritytype) | compile + serde | serde: unset is `null` |
 | [`ContractDescription::derivative_security_types` is `Vec<SecurityType>`](#contractdescriptionderivative_security_types-is-vecsecuritytype) | compile |  |
-| [`SecurityType` gains `StructuredProduct` and `EventContract`](#securitytype-gains-structuredproduct-and-eventcontract) | mixed | `Other("IOPT")` / `Other("EC")` no longer match |
+| [`SecurityType` gains `StructuredProduct` and `EventContract`](#securitytype-gains-structuredproduct-and-eventcontract) | mixed | `Unknown("IOPT")` / `Unknown("EC")` never match |
 | [`Contract::security_type` is `Option<SecurityType>`; `SecurityType` has no `Default`](#contractsecurity_type-is-optionsecuritytype-securitytype-has-no-default) | mixed | an unset type no longer means `STK`; serde `null` |
 | [`Contract::index` returns an `IndexBuilder` that requires the exchange; `index` and `option` take `impl Into<Symbol>`](#contractindex-returns-an-indexbuilder-that-requires-the-exchange-index-and-option-take-impl-intosymbol) | mixed | no exchange table; currency unset |
 | [`contracts::MAX_BUFFER_LIMIT` is removed](#contractsmax_buffer_limit-is-removed) | compile |  |
@@ -103,6 +105,9 @@ rows and notes.
 | [`Contract::strike` is `Option<f64>`](#contractstrike-is-optionf64) | compile + serde | serde: an unset strike is `null`, was `0.0` |
 | [`ContractBuilder::stock` and its siblings are removed; `symbol`, `exchange` and `currency` take newtypes](#contractbuilderstock-and-its-siblings-are-removed-symbol-exchange-and-currency-take-newtypes) | compile |  |
 | [`contract_details` returns a builder; `contract_details_stream` is removed](#contract_details-returns-a-builder-contract_details_stream-is-removed) | compile |  |
+| [Contract builders drop the symbol type parameter](#contract-builders-drop-the-symbol-type-parameter) | compile |  |
+| [`SecurityType::Other` is `SecurityType::Unknown`](#securitytypeother-is-securitytypeunknown) | compile |  |
+| [`front_month()` and `ContractMonth::front()` are removed](#front_month-and-contractmonthfront-are-removed) | compile |  |
 
 **[Orders and executions](#orders-and-executions)**
 
@@ -256,7 +261,7 @@ use ibapi::contracts::Missing;
 use ibapi::builder::Missing;
 ```
 
-Only code that names a builder's type needs the import, such as `OptionBuilder<Symbol, Missing, Missing>` in a signature.
+Only code that names a builder's type needs the import, such as `OptionBuilder<Missing, Missing>` in a signature.
 
 ### Bool fields keep the protobuf `is_` prefix
 
@@ -439,8 +444,9 @@ historical `WhatToShow`, `FaDataType`, `ServerLogLevel`) rejects a variant name,
 enum rejects a name or a tagged object. An open string enum (`SecurityType`, `SecurityIdType`,
 `Rule80A`, `OrderOpenClose`, the fund enums) does *not* reject one: it keeps the name as an
 unrecognized code. A `Contract` stored by 5.x with `"security_type":"Stock"` loads as
-`SecurityType::Other("Stock")`, and a request built from it sends `Stock` to TWS. Convert stored JSON before loading it, by mapping each variant name to
-its code (`as_str()` lists the codes for the string enums, `i32::from` for the integer ones).
+`SecurityType::Unknown("Stock")`, and a request built from it sends `Stock` to TWS. Convert
+stored JSON before loading it, by mapping each variant name to its code (`as_str()` lists the
+codes for the string enums, `i32::from` for the integer ones).
 
 ### `OutgoingMessages` is crate-private; `IncomingMessages` is `#[non_exhaustive]`
 
@@ -510,6 +516,30 @@ use ibapi::subscriptions::Gap;
 `NoticeCategory`, `CancelReply`, `ConnectivityStatus`, `DataFarm`, `DataFarmKind`,
 `NoticeEvent`, `DroppedFrame` and `NoticeStream`, so `use ibapi::prelude::*;` code is
 unchanged. The blocking stream is still at `ibapi::client::blocking::NoticeStream`.
+
+### `SYSTEM_MESSAGE_CODES` is a slice
+
+`SYSTEM_MESSAGE_CODES` was an array, `[i32; 4]`, so its type changed with each code added to it
+([1104](#notice-1104-is-a-system-message-and-reaches-the-orders-it-names-orderoutcomependingcreation)
+would have made it `[i32; 5]`). It is now a `&[i32]`, like `DATA_ADVISORY_CODES`,
+`REQUEST_ERROR_CODES` and the order code sets, and a code added later is not a type change. Its
+path also changes in 6.0: see [Notice types move to `ibapi::notices`](#notice-types-move-to-ibapinotices).
+
+```rust,ignore
+// 5.x
+use ibapi::SYSTEM_MESSAGE_CODES;
+let codes: [i32; 4] = SYSTEM_MESSAGE_CODES;
+for code in SYSTEM_MESSAGE_CODES { /* code: i32 */ }
+
+// 6.0
+use ibapi::notices::SYSTEM_MESSAGE_CODES;
+let codes: &[i32] = SYSTEM_MESSAGE_CODES;
+for &code in SYSTEM_MESSAGE_CODES { /* code: i32 */ }
+```
+
+`contains`, `iter`, `len` and indexing compile unchanged. Anything that took the array by value
+stops compiling: a binding or parameter typed as the array, a destructuring pattern, and a `for`
+loop or `into_iter` whose items were used as `i32`. The compiler finds each.
 
 ## Errors
 
@@ -1081,6 +1111,25 @@ a zero timeout, with the same outcome as a past deadline in 5.x.
 The timeout runs from the call. In async that is the first poll of the returned future, so a
 future built ahead of its `.await` no longer loses time before it is polled.
 
+### `StartupMessage::Execution` is `StartupMessage::ExecutionData`
+
+The execution variant of `StartupMessage` (passed to `ClientBuilder::startup_callback`) is renamed
+to match `PlaceOrder::ExecutionData`, `OrderUpdate::ExecutionData` and `Executions::ExecutionData`.
+It still carries an `ExecutionData`.
+
+```rust,ignore
+use ibapi::StartupMessage;
+
+// 5.x
+if let StartupMessage::Execution(data) = msg { /* data.execution, data.contract */ }
+
+// 6.0
+if let StartupMessage::ExecutionData(data) = msg { /* data.execution, data.contract */ }
+```
+
+The compiler finds every use of the old name. `StartupMessage` is `#[non_exhaustive]`, so a
+`match` already has a `_` arm: an `Execution` arm that is deleted rather than renamed compiles,
+and executions then fall to the `_` arm without a report. `StartupMessage` has no serde derive.
 ## Contracts
 
 ### `ComboLegOpenClose` and `MarketDataType` keep unrecognized codes
@@ -1161,7 +1210,7 @@ let option = Contract::call("AAPL").strike(150.0).expires_on(2024, 12, 20).build
 
 Every option `build()` call gains `?` (or handling of the error); the compiler finds each one where a `Contract` is expected.
 
-After `strike()`, the builder's strike type parameter is `f64`, where it was the validated `Strike`. Code that names the type writes `OptionBuilder<Symbol, f64, ExpirationDate>`. `Strike::new` returns `Result<Strike, ValidationError>` (`InvalidPrice`) instead of `Result<Strike, String>`; code that compared the error to its message text matches the variant instead.
+After `strike()`, the builder's strike type parameter is `f64`, where it was the validated `Strike`. Code that names the type writes `OptionBuilder<f64, ExpirationDate>`. `Strike::new` returns `Result<Strike, ValidationError>` (`InvalidPrice`) instead of `Result<Strike, String>`; code that compared the error to its message text matches the variant instead.
 
 ### `ContractDetails::market_rule_ids` is `Vec<i32>`
 
@@ -1256,8 +1305,9 @@ let es = Contract::futures("ES").expires_in(ContractMonth::new(2026, 12)?).build
 `OptionBuilder::expires_on(year, month, day)` still chains: `build()`, which already returns
 `Result` ([`OptionBuilder::build()` returns `Result`](#optionbuilderbuild-returns-result)), now also returns `ValidationError::InvalidDate { .. }` for a date that isn't real. The
 compiler finds every `new` call; it does not find an `expires_on` date that used to pass and now
-fails at `build()`. `ExpirationDate::next_friday()`, `third_friday_of_month()`,
-`ContractMonth::front()` and `next_quarter()` are unchanged.
+fails at `build()`. `ExpirationDate::next_friday()`, `third_friday_of_month()` and
+`ContractMonth::next_quarter()` are unchanged; `ContractMonth::front()` is removed
+([`front_month()` and `ContractMonth::front()` are removed](#front_month-and-contractmonthfront-are-removed)).
 
 ### `ContractDetails` gains the event-contract fields
 
@@ -1306,7 +1356,7 @@ TWS sends the underlying's security type as one of its codes, for example `STK` 
 option, `FUT` for a futures option and `IND` for a future on an index. It sends nothing when
 the contract has no underlying (a stock or an index). The field was a `String`, empty when TWS
 sent nothing. It is now `Option<SecurityType>`, `None` when TWS sends nothing; a code the crate
-doesn't model is `SecurityType::Other`.
+doesn't model is `SecurityType::Unknown`.
 
 ```rust,ignore
 // 5.x
@@ -1326,7 +1376,7 @@ a code still deserializes; one with `""` doesn't.
 
 `matching_symbols` lists the security types of the derivatives on each contract it finds. TWS
 sends them as codes (`OPT`, `WAR`, `FUT`, `CFD`, ...), and the field was a `Vec<String>` of that
-text. It is now `Vec<SecurityType>`. A code the crate doesn't model is `SecurityType::Other`, and
+text. It is now `Vec<SecurityType>`. A code the crate doesn't model is `SecurityType::Unknown`, and
 an empty entry is dropped.
 
 ```rust,ignore
@@ -1350,9 +1400,11 @@ appear among the derivative types `matching_symbols` reports ([`derivative_secur
 `SecurityType::Other("IOPT")` and `Other("EC")`. They are now `SecurityType::StructuredProduct`
 and `SecurityType::EventContract`, and they encode back to the same codes.
 
-The compiler finds an exhaustive `match` on `SecurityType` that lacks the new arms. It doesn't
-catch a comparison or match against `Other("IOPT")` or `Other("EC")`: that code still compiles
-and no longer matches. Serialized, `SecurityType` is the wire code ([wire enums](#wire-enums-serialize-in-their-wire-form)), so a `Contract` with
+The compiler finds an exhaustive `match` on `SecurityType` that lacks the new arms. A
+comparison or match against `Other("IOPT")` or `Other("EC")` stops compiling, since the catch-all
+is now `Unknown` ([`SecurityType::Unknown`](#securitytypeother-is-securitytypeunknown)); renamed to
+`Unknown("IOPT")` or `Unknown("EC")`, it compiles and never matches. Serialized, `SecurityType`
+is the wire code ([wire enums](#wire-enums-serialize-in-their-wire-form)), so a `Contract` with
 one of these types writes `"IOPT"` or `"EC"` and reads back as the new variant.
 
 ### `Contract::security_type` is `Option<SecurityType>`; `SecurityType` has no `Default`
@@ -1693,6 +1745,94 @@ On the async client, add `.fetch().await` where `.await` was. The compiler finds
 `Vec` method or `?` on the builder does not compile, and an unused builder warns through
 `#[must_use]`.
 
+### Contract builders drop the symbol type parameter
+
+`StockBuilder`, `OptionBuilder`, `FuturesBuilder` and `ContinuousFuturesBuilder` had a type
+parameter for the symbol, but every way to get one of them (`Contract::stock`, `call`, `put`,
+`futures`, `continuous_futures` and the builders' own `new`, `call` and `put`) takes the symbol,
+so it was always `Symbol`. The parameter is removed. The strike, expiry and month parameters
+are unchanged.
+
+| 5.x type after `Contract::..` | 6.0 type after `Contract::..` |
+|---|---|
+| `StockBuilder<Symbol>` | `StockBuilder` |
+| `OptionBuilder<Symbol, Missing, Missing>` | `OptionBuilder<Missing, Missing>` |
+| `FuturesBuilder<Symbol, Missing>` | `FuturesBuilder<Missing>` |
+| `ContinuousFuturesBuilder<Symbol>` | `ContinuousFuturesBuilder` |
+
+```rust,ignore
+// 5.x
+fn cboe_call(symbol: &str) -> OptionBuilder<Symbol, Missing, Missing> {
+    Contract::call(symbol).on_exchange("CBOE")
+}
+
+// 6.0
+fn cboe_call(symbol: &str) -> OptionBuilder<Missing, Missing> {
+    Contract::call(symbol).on_exchange("CBOE")
+}
+```
+
+Method chains compile unchanged and build the same `Contract`. A full type such as
+`OptionBuilder<Symbol, Missing, Missing>` fails with a wrong-number-of-arguments error, and a
+`Symbol` import used only for that argument becomes unused. A short form that relied on the
+defaults, such as `OptionBuilder<Symbol>` or `FuturesBuilder<Symbol>`, still parses but reads
+`Symbol` as the strike or month, and fails as a type mismatch where a builder is assigned,
+returned or passed.
+
+### `SecurityType::Other` is `SecurityType::Unknown`
+
+`SecurityType` keeps a security type code the crate doesn't model in its catch-all variant. That
+variant was `Other(String)`; it is now `Unknown(String)`, the name every other open wire enum
+uses for it (`OrderType::Unknown`, `SecurityIdType::Unknown`, ...). It holds the same raw code
+and is sent back to TWS unchanged.
+
+```rust,ignore
+// 5.x
+if let SecurityType::Other(code) = &security_type { println!("unmodeled: {code}"); }
+let security_type = SecurityType::Other("XYZ".into());
+
+// 6.0
+if let SecurityType::Unknown(code) = &security_type { println!("unmodeled: {code}"); }
+let security_type = SecurityType::Unknown("XYZ".into());
+```
+
+The compiler finds every `SecurityType::Other`. A `match` with a wildcard arm and no `Other`
+arm compiles unchanged and behaves as before. Serialized, the rename changes nothing:
+`SecurityType` is its wire string ([wire enums](#wire-enums-serialize-in-their-wire-form)), so
+`Unknown("XYZ")` writes `"XYZ"` (5.x wrote `{"Other":"XYZ"}`, covered there), and the `utoipa`
+schema is a string. `Display` and `as_str()` are unchanged; only `Debug` output reads
+`Unknown("XYZ")` where it read `Other("XYZ")`.
+
+### `front_month()` and `ContractMonth::front()` are removed
+
+`FuturesBuilder::front_month()` and `ContractMonth::front()` picked a month from today's date:
+the current month through the 15th, then the next. That month often has no live contract. ES
+lists only March, June, September and December, so on about two days in three it named an
+unlisted month (TWS error 200). CL's contracts expire the month before their contract month, so
+on 2026-12-02 it named December, already expired (error 200). Both are removed.
+
+```rust,ignore
+// 5.x
+let es = Contract::futures("ES").front_month().build();
+
+// 6.0, a quarterly product: the next March, June, September or December
+let es = Contract::futures("ES").next_quarter().build();
+
+// 6.0, any product: the contract IB treats as the front month
+use ibapi::contracts::{Contract, ContractBuilder};
+
+let query = Contract::continuous_futures("CL").on_exchange("NYMEX").build();
+let rows = client.contract_details(&query).fetch().await?;
+let contract_id = rows.first().ok_or("no front month")?.contract.contract_id;
+let by_id = ContractBuilder::new().contract_id(contract_id).exchange("NYMEX").build()?;
+let cl = client.contract_details(&by_id).fetch().await?.into_iter().next().ok_or("no contract for id")?.contract;
+```
+
+`next_quarter()` still picks from the date alone and doesn't check the month is listed. The
+continuous-future lookup follows IB's roll, which can be later than the earliest listing: on
+2026-12-02 it returned GCG7 and ZNH7 while GCZ6 and ZNZ6 were still listed. To roll by your
+own rule, list every month with `Contract::futures(..).any_month()` and `contract_details`.
+
 ## Orders and executions
 
 ### `CommissionReport` is now `CommissionAndFeesReport`
@@ -2031,8 +2171,7 @@ Each parameter starts as `ibapi::builder::Missing`. Setters still come in any or
 let order = Order::builder().buy(100).limit(150.0).build()?; // 5.x and 6.0
 let order = Order::builder().buy(100).build();               // 5.x: Err(MissingRequiredField("order_type")); 6.0: does not compile
 client.order(&contract).buy(100).bracket().take_profit(160.0).stop_loss(145.0).submit_all(); // 5.x: Err; 6.0: does not compile
-client.exercise_options(&contract).account("DU123").submit(); // 5.x: Err
-client.exercise_options(&contract).account("DU123").place();  // 6.0: does not compile
+client.exercise_options(&contract).account("DU123").place(); // 5.x (.submit()): Err; 6.0: does not compile
 ```
 
 `OrderBuilder::build()` returns `Result<Order, ibapi::Error>`, where it returned
@@ -2156,7 +2295,7 @@ the outage (#1322).
 
 In 6.0:
 
-- 1104 is in `SYSTEM_MESSAGE_CODES` (now `[i32; 5]`), so `Notice::category()` is
+- 1104 is in [`SYSTEM_MESSAGE_CODES`](#system_message_codes-is-a-slice), so `Notice::category()` is
   `NoticeCategory::SystemMessage`, `is_system_message()` is `true` and `is_error()` is `false`.
   It fails no request.
 - The `place_order` subscription and `order_status_stream`s of each order it names yield it
@@ -2735,7 +2874,7 @@ let condition = execution("MSFT", SecurityType::Stock, "SMART");
 let filter = ExecutionFilter { security_type: Some(SecurityType::Stock), ..Default::default() };
 ```
 
-A security type this crate doesn't model is `SecurityType::Other("..".into())`, sent as written.
+A security type this crate doesn't model is `SecurityType::Unknown("..".into())`, sent as written.
 A decoded execution condition reads its type into the enum; one TWS sends without a type is
 `None`. Serialized, a set type is its wire string as before ([wire enums](#wire-enums-serialize-in-their-wire-form)) and an unset one is `null`.
 
@@ -2879,7 +3018,7 @@ let subscription = client.exercise_options(&contract).exercise(1).submit()?;
 let subscription = client.exercise_options(&contract).exercise(1).place()?;
 ```
 
-The compiler flags every call; nothing else changes.
+The compiler flags every call; the rename changes nothing else.
 
 ## Market data
 
@@ -3204,7 +3343,7 @@ for d in client.market_depth_exchanges()? {
 }
 ```
 
-A security type code the crate doesn't model is `SecurityType::Other`, as for
+A security type code the crate doesn't model is `SecurityType::Unknown`, as for
 `ContractDetails::under_security_type` ([`under_security_type`](#contractdetailsunder_security_type-is-optionsecuritytype)). The compiler finds every use. It doesn't catch the
 `utoipa` schema: its `exchange_name` property is now `exchange`, `security_type` is nullable,
 and `aggregated_group` is an integer. `DepthMarketDataDescription` had no serde derive in 5.x.

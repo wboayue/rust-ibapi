@@ -51,7 +51,7 @@ pub mod tick_types;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 /// SecurityType enumerates available security types
 ///
-/// `Other` preserves a wire value this crate does not model; `Display` writes
+/// `Unknown` preserves a wire value this crate does not model; `Display` writes
 /// it back unchanged. Parse a wire string with `s.parse::<SecurityType>()`.
 pub enum SecurityType {
     /// Stock (or ETF)
@@ -89,11 +89,11 @@ pub enum SecurityType {
     /// Event contract (`EC`)
     EventContract,
     /// A security type this crate does not model, holding the raw wire value
-    Other(String),
+    Unknown(String),
 }
 
 impl SecurityType {
-    /// Return the IBKR wire string; for `Other` it borrows the raw value.
+    /// Return the IBKR wire string; for `Unknown` it borrows the raw value.
     pub fn as_str(&self) -> &str {
         match self {
             SecurityType::Stock => "STK",
@@ -113,7 +113,7 @@ impl SecurityType {
             SecurityType::CFD => "CFD",
             SecurityType::StructuredProduct => "IOPT",
             SecurityType::EventContract => "EC",
-            SecurityType::Other(name) => name,
+            SecurityType::Unknown(name) => name,
         }
     }
 
@@ -141,7 +141,7 @@ impl SecurityType {
     }
 }
 
-impl_wire_enum!(SecurityType, fallback Other);
+impl_wire_enum!(SecurityType, fallback Unknown);
 
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -282,7 +282,7 @@ impl Contract {
     ///     .in_currency("JPY")
     ///     .build();
     /// ```
-    pub fn stock(symbol: impl Into<Symbol>) -> StockBuilder<Symbol> {
+    pub fn stock(symbol: impl Into<Symbol>) -> StockBuilder {
         StockBuilder::new(symbol)
     }
 
@@ -299,7 +299,7 @@ impl Contract {
     ///     .build()?;
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn call(symbol: impl Into<Symbol>) -> OptionBuilder<Symbol, Missing, Missing> {
+    pub fn call(symbol: impl Into<Symbol>) -> OptionBuilder<Missing, Missing> {
         OptionBuilder::call(symbol)
     }
 
@@ -316,7 +316,7 @@ impl Contract {
     ///     .build()?;
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn put(symbol: impl Into<Symbol>) -> OptionBuilder<Symbol, Missing, Missing> {
+    pub fn put(symbol: impl Into<Symbol>) -> OptionBuilder<Missing, Missing> {
         OptionBuilder::put(symbol)
     }
 
@@ -341,7 +341,7 @@ impl Contract {
     ///
     /// let es = Contract::futures("ES").build(); // no `build` without a month terminal
     /// ```
-    pub fn futures(symbol: impl Into<Symbol>) -> FuturesBuilder<Symbol, Missing> {
+    pub fn futures(symbol: impl Into<Symbol>) -> FuturesBuilder<Missing> {
         FuturesBuilder::new(symbol)
     }
 
@@ -356,7 +356,48 @@ impl Contract {
     ///     .on_exchange("CME")
     ///     .build();
     /// ```
-    pub fn continuous_futures(symbol: impl Into<Symbol>) -> ContinuousFuturesBuilder<Symbol> {
+    ///
+    /// # Front month
+    ///
+    /// `contract_details` on a continuous future answers with one row: the contract IB
+    /// currently treats as the front month, by IB's own roll rule. That row's security type is
+    /// still [`SecurityType::ContinuousFuture`], so look its `contract_id` up again to get the
+    /// [`SecurityType::Future`] to trade or request data for (live: 2026-12-02).
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client) -> Result<(), Box<dyn std::error::Error>> {
+    /// use ibapi::contracts::{Contract, ContractBuilder};
+    ///
+    /// let query = Contract::continuous_futures("ES").on_exchange("CME").build();
+    /// let rows = client.contract_details(&query).fetch().await?;
+    /// let contract_id = rows.first().ok_or("no front month")?.contract.contract_id;
+    ///
+    /// let by_id = ContractBuilder::new().contract_id(contract_id).exchange("CME").build()?;
+    /// let front = client.contract_details(&by_id).fetch().await?.into_iter().next().ok_or("no contract for id")?.contract;
+    /// println!("front month: {}", front.local_symbol); // ESZ6 on 2026-12-02
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Blocking:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "sync")]
+    /// # fn run(client: &ibapi::client::blocking::Client) -> Result<(), Box<dyn std::error::Error>> {
+    /// use ibapi::contracts::{Contract, ContractBuilder};
+    ///
+    /// let query = Contract::continuous_futures("ES").on_exchange("CME").build();
+    /// let rows = client.contract_details(&query).fetch()?;
+    /// let contract_id = rows.first().ok_or("no front month")?.contract.contract_id;
+    ///
+    /// let by_id = ContractBuilder::new().contract_id(contract_id).exchange("CME").build()?;
+    /// let front = client.contract_details(&by_id).fetch()?.into_iter().next().ok_or("no contract for id")?.contract;
+    /// println!("front month: {}", front.local_symbol);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn continuous_futures(symbol: impl Into<Symbol>) -> ContinuousFuturesBuilder {
         ContinuousFuturesBuilder::new(symbol)
     }
 
@@ -1156,7 +1197,7 @@ pub struct ContractDescription {
     /// Security types of the derivatives listed on this contract, such as
     /// [`Option`](SecurityType::Option), [`Warrant`](SecurityType::Warrant) or
     /// [`Future`](SecurityType::Future). A code the crate doesn't model is
-    /// [`SecurityType::Other`]; an empty entry is dropped.
+    /// [`SecurityType::Unknown`]; an empty entry is dropped.
     pub derivative_security_types: Vec<SecurityType>,
 }
 

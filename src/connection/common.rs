@@ -52,9 +52,9 @@ pub enum StartupMessage {
     AccountUpdate(AccountUpdate),
     /// Execution detail — TWS replays prior fills to the Master Client ID
     /// after `start_api` when the previous session bound them.
-    Execution(ExecutionData),
+    ExecutionData(ExecutionData),
     /// Commission and fees report — TWS replays the per-fill commission to
-    /// the Master Client ID alongside [`Execution`](Self::Execution).
+    /// the Master Client ID alongside [`ExecutionData`](Self::ExecutionData).
     CommissionAndFeesReport(CommissionAndFeesReport),
     /// Completed (terminal-state) order — TWS replays the closed-order history
     /// at handshake time when a prior session requested
@@ -90,7 +90,7 @@ impl StartupMessage {
                 AccountUpdate::UpdateTime(_) => IncomingMessages::AccountUpdateTime,
                 AccountUpdate::End => IncomingMessages::AccountDownloadEnd,
             },
-            StartupMessage::Execution(_) => IncomingMessages::ExecutionData,
+            StartupMessage::ExecutionData(_) => IncomingMessages::ExecutionData,
             StartupMessage::CommissionAndFeesReport(_) => IncomingMessages::CommissionsAndFeesReport,
             StartupMessage::CompletedOrder(_) => IncomingMessages::CompletedOrder,
             StartupMessage::ExecutionDataEnd => IncomingMessages::ExecutionDataEnd,
@@ -125,7 +125,8 @@ pub(crate) struct ConnectionConfig {
 
 /// Where a connection reaches TWS: exactly one of the builder's `address` or
 /// `connector`. The async client turns it into a socket connector with
-/// `Endpoint::into_connector`, in `transport/async/io.rs`, beside the TCP one.
+/// `Endpoint::into_connector`, in `transport/async/io.rs`, beside the TCP one;
+/// the blocking client in `Connection::connect`.
 pub(crate) enum Endpoint {
     /// The built-in TCP socket.
     Tcp {
@@ -134,10 +135,12 @@ pub(crate) enum Endpoint {
         #[cfg_attr(all(target_family = "wasm", not(feature = "sync")), allow(dead_code))]
         tcp_no_delay: bool,
     },
-    /// A caller's stream, opened again on every reconnect. Async client only:
-    /// the blocking builder has no `connector`.
+    /// A caller's stream for the async client, opened again on every reconnect.
     #[cfg(feature = "async")]
     Stream(crate::transport::r#async::Connector),
+    /// A caller's stream for the blocking client, opened again on every reconnect.
+    #[cfg(feature = "sync")]
+    BlockingStream(crate::transport::sync::Connector),
 }
 
 /// How long connect, and each reconnect attempt, waits for each startup frame
@@ -352,7 +355,7 @@ pub(crate) fn dispatch_unsolicited_message(message: &ResponseMessage, ctx: &Star
         | IncomingMessages::PortfolioValue
         | IncomingMessages::AccountUpdateTime
         | IncomingMessages::AccountDownloadEnd => dispatch_typed(ctx, kind, || decode_account_update_message(message), StartupMessage::AccountUpdate),
-        IncomingMessages::ExecutionData => dispatch_typed(ctx, kind, || decode_execution_data(message), StartupMessage::Execution),
+        IncomingMessages::ExecutionData => dispatch_typed(ctx, kind, || decode_execution_data(message), StartupMessage::ExecutionData),
         IncomingMessages::CommissionsAndFeesReport => dispatch_typed(
             ctx,
             kind,

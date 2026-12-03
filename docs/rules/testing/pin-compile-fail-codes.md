@@ -36,7 +36,7 @@ terminals on the condition builders, `SpreadBuilder`, `IndexBuilder`, `Historica
 `HistoricalTicksBuilder`, `OrderBuilder`, `BracketOrderBuilder` and `ExerciseOptionsBuilder`,
 and `Client::resubscribing` refusing order streams on both clients):
 
-- `src/contracts/mod.rs` — `Contract::futures` returns `FuturesBuilder<Symbol, Missing>`, and
+- `src/contracts/mod.rs` — `Contract::futures` returns `FuturesBuilder<Missing>`, and
   `build()` exists only after a month terminal. `E0599` ("no method named `build`") is the
   whole assertion; unpinned, it would also pass if `Contract` were renamed.
 - `src/orders/builder/condition_helpers.rs` — `price(OrderId::new(1), ..)` must fail with

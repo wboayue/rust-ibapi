@@ -654,51 +654,14 @@ impl ContractMonth {
         self.month
     }
 
-    /// Get the front month contract (next expiring)
+    /// The next quarterly contract month (Mar, Jun, Sep, Dec), from today's UTC date alone.
     ///
-    /// # Examples
-    ///
-    /// ```
-    /// use ibapi::contracts::{Contract, ContractMonth};
-    ///
-    /// // The month depends on today's date.
-    /// let front = ContractMonth::front();
-    /// println!("front month: {front}");
-    ///
-    /// let es = Contract::futures("ES").expires_in(front).build();
-    /// assert_eq!(es.last_trade_date_or_contract_month.unwrap().to_string(), front.to_string());
-    /// ```
-    pub fn front() -> Self {
-        let now = OffsetDateTime::now_utc();
-        Self::front_from(now.year() as u16, now.month() as u8, now.day())
-    }
-
-    // Builds the struct directly: `current_month` is 1–12 and every month
-    // computed from it stays in range, so `new` has nothing to reject.
-    fn front_from(current_year: u16, current_month: u8, current_day: u8) -> Self {
-        // Futures typically expire around the third Friday of the month
-        // If we're past the 15th, assume current month has expired
-        if current_day > 15 {
-            if current_month == 12 {
-                ContractMonth {
-                    year: current_year + 1,
-                    month: 1,
-                }
-            } else {
-                ContractMonth {
-                    year: current_year,
-                    month: current_month + 1,
-                }
-            }
-        } else {
-            ContractMonth {
-                year: current_year,
-                month: current_month,
-            }
-        }
-    }
-
-    /// Get the next quarterly contract month (Mar, Jun, Sep, Dec)
+    /// The current quarterly month through the 15th, then the next one. That fits products
+    /// that expire on the third Friday of a quarterly month, such as ES and NQ. It rolls on the
+    /// 16th, up to five days before a third-Friday expiry; on the 15th it can name a contract
+    /// expiring that day. It doesn't check that TWS lists the month; for the contract IB treats as
+    /// the front month, see
+    /// [`Contract::continuous_futures`](crate::contracts::Contract::continuous_futures).
     ///
     /// # Examples
     ///

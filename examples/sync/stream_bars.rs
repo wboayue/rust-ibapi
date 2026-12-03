@@ -3,7 +3,8 @@
 //! # Usage
 //!
 //! ```bash
-//! cargo run --no-default-features --features sync --example stream_bars
+//! cargo run --no-default-features --features sync --example stream_bars -- --stock AAPL
+//! cargo run --no-default-features --features sync --example stream_bars -- --futures CL --exchange NYMEX
 //! ```
 
 use std::thread;
@@ -12,7 +13,7 @@ use std::time::Duration;
 use clap::{arg, ArgMatches, Command};
 
 use ibapi::client::blocking::Client;
-use ibapi::contracts::Contract;
+use ibapi::contracts::{Contract, ContractBuilder};
 use ibapi::market_data::TradingHours;
 
 fn main() -> anyhow::Result<()> {
@@ -25,15 +26,15 @@ fn main() -> anyhow::Result<()> {
         .arg(arg!(--connection_string <VALUE>).default_value("localhost:4002"))
         .arg(arg!(--stock <SYMBOL>))
         .arg(arg!(--futures <SYMBOL>))
+        .arg(arg!(--exchange <EXCHANGE> "futures exchange").default_value("CME"))
         .get_matches();
 
     let connection_string = matches.get_one::<String>("connection_string").expect("connection_string is required");
-    let contract = extract_contract(&matches).expect("error parsing --stock or --future");
-
     println!("connection_string: {connection_string:?}");
-    println!("contract: {contract:?}");
 
     let client = Client::connect("127.0.0.1:4002", 100).unwrap();
+    let contract = extract_contract(&client, &matches)?.expect("error parsing --stock or --future");
+    println!("contract: {contract:?}");
 
     println!("server_version: {}", client.server_version());
     println!("server_time: {:?}", client.connection_time());
@@ -55,12 +56,23 @@ fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn extract_contract(matches: &ArgMatches) -> Option<Contract> {
+fn extract_contract(client: &Client, matches: &ArgMatches) -> anyhow::Result<Option<Contract>> {
     if let Some(symbol) = matches.get_one::<String>("stock") {
-        Some(Contract::stock(symbol.to_uppercase()).build())
+        Ok(Some(Contract::stock(symbol.to_uppercase()).build()))
+    } else if let Some(symbol) = matches.get_one::<String>("futures") {
+        let exchange = matches.get_one::<String>("exchange").expect("exchange has a default");
+        Ok(Some(front_month(client, &symbol.to_uppercase(), exchange)?))
     } else {
-        matches
-            .get_one::<String>("futures")
-            .map(|symbol| Contract::futures(symbol.to_uppercase()).front_month().build())
+        Ok(None)
     }
+}
+
+/// The contract IB treats as the front month: `contract_details` on a continuous future
+/// answers with that one contract, then a lookup by its id returns it as a `FUT`.
+fn front_month(client: &Client, symbol: &str, exchange: &str) -> anyhow::Result<Contract> {
+    let query = Contract::continuous_futures(symbol).on_exchange(exchange).build();
+    let rows = client.contract_details(&query).fetch()?;
+    let row = rows.first().ok_or_else(|| anyhow::anyhow!("no front month for {symbol}"))?;
+    let by_id = ContractBuilder::new().contract_id(row.contract.contract_id).exchange(exchange).build()?;
+    Ok(client.contract_details(&by_id).fetch()?.remove(0).contract)
 }
