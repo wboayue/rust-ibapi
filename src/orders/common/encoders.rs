@@ -246,7 +246,7 @@ pub(crate) fn encode_order(order: &Order) -> proto::Order {
         conditions_include_overnight: some_bool(order.conditions_include_overnight),
         model_code: some_str(&order.model_code),
         ext_operator: some_str(&order.ext_operator),
-        soft_dollar_tier: encode_soft_dollar_tier(&order.soft_dollar_tier),
+        soft_dollar_tier: order.soft_dollar_tier.as_ref().and_then(encode_soft_dollar_tier),
         cash_qty: order.cash_qty,
         mifid2_decision_maker: some_str(&order.mifid2_decision_maker),
         mifid2_decision_algo: some_str(&order.mifid2_decision_algo),
@@ -364,7 +364,7 @@ fn encode_condition(condition: &OrderCondition) -> proto::OrderCondition {
 }
 
 fn encode_soft_dollar_tier(tier: &SoftDollarTier) -> Option<proto::SoftDollarTier> {
-    if tier.name.is_empty() && tier.value.is_empty() && tier.display_name.is_empty() {
+    if tier.is_unset() {
         return None;
     }
     Some(proto::SoftDollarTier {

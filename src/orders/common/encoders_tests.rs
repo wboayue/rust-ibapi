@@ -275,23 +275,41 @@ fn encode_order_default_fields_omitted() {
     assert!(proto.what_if_type.is_none());
 }
 
+/// `None` and a tier of three empty strings (the 5.x "no tier") send no tier; a tier sends its
+/// non-empty strings.
 #[test]
-fn encode_soft_dollar_tier_empty() {
-    let tier = SoftDollarTier::default();
-    assert!(encode_soft_dollar_tier(&tier).is_none());
-}
-
-#[test]
-fn encode_soft_dollar_tier_filled() {
-    let tier = SoftDollarTier {
-        name: "Tier1".to_string(),
-        value: "Val1".to_string(),
-        display_name: "Display1".to_string(),
+fn encode_order_soft_dollar_tier() {
+    let tier = |name: &str, value: &str, display_name: &str| SoftDollarTier {
+        name: name.to_string(),
+        value: value.to_string(),
+        display_name: display_name.to_string(),
     };
-    let proto = encode_soft_dollar_tier(&tier).unwrap();
-    assert_eq!(proto.name.as_deref(), Some("Tier1"));
-    assert_eq!(proto.value.as_deref(), Some("Val1"));
-    assert_eq!(proto.display_name.as_deref(), Some("Display1"));
+    let sent = |name: &str, value: &str, display_name: &str| proto::SoftDollarTier {
+        name: Some(name.to_string()),
+        value: Some(value.to_string()),
+        display_name: Some(display_name.to_string()),
+    };
+    let cases = [
+        ("none", None, None),
+        ("all empty", Some(SoftDollarTier::default()), None),
+        ("tier", Some(tier("Tier1", "Val1", "Display1")), Some(sent("Tier1", "Val1", "Display1"))),
+        (
+            "name only",
+            Some(tier("Tier1", "", "")),
+            Some(proto::SoftDollarTier {
+                name: Some("Tier1".to_string()),
+                value: None,
+                display_name: None,
+            }),
+        ),
+    ];
+    for (label, soft_dollar_tier, expected) in cases {
+        let order = Order {
+            soft_dollar_tier,
+            ..Default::default()
+        };
+        assert_eq!(encode_order(&order).soft_dollar_tier, expected, "{label}");
+    }
 }
 
 #[test]

@@ -318,7 +318,11 @@ pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     // models
     order.model_code = s(&proto.model_code);
     order.ext_operator = s(&proto.ext_operator);
-    order.soft_dollar_tier = proto.soft_dollar_tier.as_ref().map(decode_soft_dollar_tier).unwrap_or_default();
+    order.soft_dollar_tier = proto
+        .soft_dollar_tier
+        .as_ref()
+        .map(decode_soft_dollar_tier)
+        .filter(|tier| !tier.is_unset());
 
     // native cash quantity
     order.cash_qty = optional_f64(proto.cash_qty);

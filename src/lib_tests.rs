@@ -119,4 +119,19 @@ fn utoipa_schemas_resolve() {
         !contract["required"].as_array().unwrap().contains(&json!("strike")),
         "Contract::strike is not required: {contract}"
     );
+    // An unset soft dollar tier serializes as `null`, so the property is nullable and not required.
+    let order = to_json(orders::Order::schema());
+    let tier = &order["properties"]["soft_dollar_tier"];
+    let variants = tier["oneOf"]
+        .as_array()
+        .unwrap_or_else(|| panic!("Order::soft_dollar_tier schema is a oneOf: {tier}"));
+    assert!(variants.contains(&json!({"type": "null"})), "Order::soft_dollar_tier is nullable: {tier}");
+    assert!(
+        variants.iter().any(|variant| variant["$ref"] == "#/components/schemas/SoftDollarTier"),
+        "Order::soft_dollar_tier refers to SoftDollarTier: {tier}"
+    );
+    assert!(
+        !order["required"].as_array().unwrap().contains(&json!("soft_dollar_tier")),
+        "Order::soft_dollar_tier is not required: {order}"
+    );
 }

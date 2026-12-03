@@ -244,6 +244,48 @@ fn delta_neutral_serde_unset_is_null_and_set_nests() {
 }
 
 #[test]
+fn soft_dollar_tier_serde_unset_is_null() {
+    let json = serde_json::to_value(Order::default()).unwrap();
+    assert_eq!(json["soft_dollar_tier"], serde_json::Value::Null);
+
+    let tier = SoftDollarTier {
+        name: "Tier1".to_string(),
+        value: "Val1".to_string(),
+        display_name: "Display1".to_string(),
+    };
+    // (label, field value or None to drop the key, expected)
+    let cases = [
+        ("null", Some(serde_json::json!(null)), None),
+        ("5.x unset", Some(serde_json::json!({"name": "", "value": "", "display_name": ""})), None),
+        ("absent", None, None),
+        (
+            "tier",
+            Some(serde_json::json!({"name": "Tier1", "value": "Val1", "display_name": "Display1"})),
+            Some(tier.clone()),
+        ),
+    ];
+    for (label, value, expected) in cases {
+        let mut json = json.clone();
+        match value {
+            Some(value) => json["soft_dollar_tier"] = value,
+            None => {
+                json.as_object_mut().unwrap().remove("soft_dollar_tier");
+            }
+        }
+        let order: Order = serde_json::from_value(json).expect(label);
+        assert_eq!(order.soft_dollar_tier, expected, "{label}");
+    }
+
+    let order = Order {
+        soft_dollar_tier: Some(tier),
+        ..Default::default()
+    };
+    let json = serde_json::to_value(&order).unwrap();
+    assert_eq!(json["soft_dollar_tier"]["name"], "Tier1");
+    assert_eq!(serde_json::from_value::<Order>(json).unwrap(), order);
+}
+
+#[test]
 fn oca_type_round_trips_every_wire_code() {
     check_wire_code_round_trip(
         &[

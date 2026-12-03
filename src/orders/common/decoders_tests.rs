@@ -4,7 +4,7 @@ use super::*;
 use crate::common::test_utils::helpers::{assert_missing_field, assert_rejects_text_framing};
 use crate::contracts::Symbol;
 use crate::messages::IncomingMessages;
-use crate::orders::{Action, OptionExerciseType, OrderStatusKind, OrderType, UnknownCondition};
+use crate::orders::{Action, OptionExerciseType, OrderStatusKind, OrderType, SoftDollarTier, UnknownCondition};
 use crate::testdata::builders::orders::{order_bound, OrderBoundResponse};
 use crate::testdata::builders::ResponseProtoEncoder;
 
@@ -818,6 +818,38 @@ fn decode_order_tri_state_flags() {
         let order = decode_order(&proto_order).unwrap();
         assert_eq!(order.route_marketable_to_bbo, expected, "route_marketable_to_bbo {wire:?}");
         assert_eq!(order.use_price_mgmt_algo, expected, "use_price_mgmt_algo {wire:?}");
+    }
+}
+
+// === decode_order soft_dollar_tier ===
+
+/// TWS leaves the submessage out of an order with no tier (live: 2026-11-15, paper); absent and a tier of
+/// three empty strings decode to `None`.
+#[test]
+fn decode_order_soft_dollar_tier() {
+    let sent = |name: Option<&str>, value: Option<&str>, display_name: Option<&str>| proto::SoftDollarTier {
+        name: name.map(str::to_string),
+        value: value.map(str::to_string),
+        display_name: display_name.map(str::to_string),
+    };
+    let tier = SoftDollarTier {
+        name: "Tier1".to_string(),
+        value: "Val1".to_string(),
+        display_name: "Display1".to_string(),
+    };
+    let cases = [
+        ("absent", None, None),
+        ("present, no strings", Some(sent(None, None, None)), None),
+        ("present, empty strings", Some(sent(Some(""), Some(""), Some(""))), None),
+        ("tier", Some(sent(Some("Tier1"), Some("Val1"), Some("Display1"))), Some(tier)),
+    ];
+    for (label, wire, expected) in cases {
+        let proto_order = proto::Order {
+            soft_dollar_tier: wire,
+            ..proto_order()
+        };
+        let order = decode_order(&proto_order).unwrap();
+        assert_eq!(order.soft_dollar_tier, expected, "{label}");
     }
 }
 

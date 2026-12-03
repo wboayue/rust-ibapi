@@ -157,6 +157,7 @@ rows and notes.
 | [Order and time-condition times are `OffsetDateTime`](#order-and-time-condition-times-are-offsetdatetime) | compile |  |
 | [`attach_adjustable_stop` takes the parent's order id](#attach_adjustable_stop-takes-the-parents-order-id) | compile |  |
 | [`ExerciseOptionsBuilder::submit` is `place`](#exerciseoptionsbuildersubmit-is-place) | compile |  |
+| [`Order::soft_dollar_tier` is `Option<SoftDollarTier>`](#ordersoft_dollar_tier-is-optionsoftdollartier) | compile + serde | serde: an unset tier is `null`, was an object of three empty strings |
 
 **[Market data](#market-data)**
 
@@ -3124,6 +3125,37 @@ let subscription = client.exercise_options(&contract).exercise(1).place()?;
 ```
 
 The compiler flags every call; the rename changes nothing else.
+
+### `Order::soft_dollar_tier` is `Option<SoftDollarTier>`
+
+The field was a `SoftDollarTier` whose three empty strings meant "no tier": the client sent no
+tier for it, and read an order TWS reported without one as that empty tier. It is now
+`Option<SoftDollarTier>`, `None` when unset, like `Order::delta_neutral`. `SoftDollarTier` itself
+and `soft_dollar_tiers()`, which returns `Vec<SoftDollarTier>`, are unchanged; pass one of its
+tiers as `Some(tier)`.
+
+```rust,ignore
+// 5.x
+let tiers = client.soft_dollar_tiers()?;
+order.soft_dollar_tier = tiers[0].clone();
+if order.soft_dollar_tier.name.is_empty() { /* no tier */ }
+
+// 6.0
+let tiers = client.soft_dollar_tiers()?;
+order.soft_dollar_tier = Some(tiers[0].clone());
+if order.soft_dollar_tier.is_none() { /* no tier */ }
+```
+
+A tier whose three strings are all empty still means unset: `Some(SoftDollarTier::default())` is
+sent as no tier, and an order report carrying such a tier decodes to `None`, as one without a tier
+does.
+
+The compiler finds every assignment of a bare `SoftDollarTier` and every read of its fields
+through the order; `..Default::default()` gives `None`. The wire is unchanged. `Order` derives
+`Serialize`/`Deserialize`: an unset tier now serializes as `null` where it was an object of three
+empty strings. Deserializing reads that object, `null` and a missing key as `None`, though 5.x
+`Order` JSON as a whole already doesn't load ([wire enums](#wire-enums-serialize-in-their-wire-form), [`ShortSaleSlot::ThirdParty`](#shortsaleslotthirdparty-carries-the-designated-location)).
+The `utoipa` schema makes the property nullable.
 
 ## Market data
 

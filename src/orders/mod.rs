@@ -585,7 +585,11 @@ pub struct Order {
     /// without sending.
     pub conditions_include_early: bool,
     /// Define the Soft Dollar Tier used for the order. Only provided for registered professional advisors and hedge and mutual funds.
-    pub soft_dollar_tier: SoftDollarTier,
+    /// Pass a tier from [`Client::soft_dollar_tiers`](crate::Client::soft_dollar_tiers) as
+    /// `Some(tier)`; `None` sends no tier. A tier whose three strings are all empty counts as
+    /// `None`: it is not sent, and decodes and deserializes as `None`.
+    #[serde(default, deserialize_with = "deserialize_optional_soft_dollar_tier")]
+    pub soft_dollar_tier: Option<SoftDollarTier>,
     /// Set to true to create tickets from API orders when TWS is used as an OMS.
     pub is_oms_container: bool,
     /// Set to true to convert order of type 'Primary Peg' to 'D-Peg'.
@@ -749,7 +753,7 @@ impl Default for Order {
             conditions_cancel_order: false,
             conditions_include_overnight: false,
             conditions_include_early: false,
-            soft_dollar_tier: SoftDollarTier::default(),
+            soft_dollar_tier: None,
             is_oms_container: false,
             discretionary_up_to_limit_price: false,
             use_price_mgmt_algo: None,
@@ -1366,6 +1370,9 @@ impl OrderCondition {
 }
 
 /// Stores Soft Dollar Tier information.
+///
+/// A tier whose three strings are all empty (the `Default`) is an unset tier: on
+/// [`Order::soft_dollar_tier`] it is not sent.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SoftDollarTier {
@@ -1375,6 +1382,20 @@ pub struct SoftDollarTier {
     pub value: String,
     /// User-friendly display name.
     pub display_name: String,
+}
+
+impl SoftDollarTier {
+    /// All three strings empty: the 5.x form of "no tier". The decoder, the encoder and the
+    /// serde deserializer of `Order::soft_dollar_tier` read it as `None` through this.
+    pub(crate) fn is_unset(&self) -> bool {
+        self.name.is_empty() && self.value.is_empty() && self.display_name.is_empty()
+    }
+}
+
+/// `Order::soft_dollar_tier` deserializer: `null` and a tier of three empty strings are `None`.
+/// 5.x serialized an unset tier as that object, so its value still loads as unset.
+fn deserialize_optional_soft_dollar_tier<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<SoftDollarTier>, D::Error> {
+    Ok(Option::<SoftDollarTier>::deserialize(deserializer)?.filter(|tier| !tier.is_unset()))
 }
 
 /// Contains order information including the order, contract, and order state.
