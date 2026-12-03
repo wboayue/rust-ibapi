@@ -133,7 +133,28 @@ fn decode_account_portfolio_value_proto_works() {
     assert_eq!(result.contract.contract_id, 265598);
     assert_eq!(result.position, 100.0);
     assert_eq!(result.market_price, 150.0);
+    assert_eq!(result.unrealized_pnl, Some(500.0));
     assert_eq!(result.account, Some("DU1234".into()));
+}
+
+/// TWS left `unrealized_pnl` out of a flat position's row (live 2026-11-15,
+/// `docs/wire-facts/accounts.md`). Absent decodes as `None`; an explicit `0.0` stays a value.
+#[test]
+fn decode_account_portfolio_value_unrealized_pnl() {
+    use crate::testdata::builders::accounts::portfolio_value;
+    use crate::testdata::builders::ResponseProtoEncoder;
+
+    let cases = [
+        ("absent", None, None),
+        ("f64::MAX sentinel", Some(f64::MAX), None),
+        ("explicit zero", Some(0.0), Some(0.0)),
+        ("loss", Some(-44.54), Some(-44.54)),
+    ];
+    for (name, wire, expected) in cases {
+        let p = portfolio_value().unrealized_pnl(wire).to_proto();
+        let result = super::decode_account_portfolio_value_proto(p).unwrap();
+        assert_eq!(result.unrealized_pnl, expected, "{name}");
+    }
 }
 
 #[test]

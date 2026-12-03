@@ -196,6 +196,18 @@ pub(crate) fn is_foreign(message: &ResponseMessage, client_id: i32) -> bool {
     message.client_id().is_some_and(|id| id != client_id)
 }
 
+/// The order id of another client's open order, which TWS raises this
+/// client's next valid order id past (`docs/wire-facts/orders.md`), or `None`
+/// for any other frame. Only `OpenOrder`: a completed order raises nothing.
+/// `foreign` is [`is_foreign`]'s answer for `message`.
+pub(crate) fn listed_foreign_order(message: &ResponseMessage, foreign: bool) -> Option<i32> {
+    if foreign && message.message_type() == IncomingMessages::OpenOrder {
+        message.order_id()
+    } else {
+        None
+    }
+}
+
 /// Determine the routing strategy for an order-related message type.
 ///
 /// `foreign` marks a frame for another client's order (its client id is not

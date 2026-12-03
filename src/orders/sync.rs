@@ -51,6 +51,16 @@ impl Client {
     /// abandoned reply before reading its own, and waits until TWS sends it.
     /// Reconnecting resets the count.
     ///
+    /// The reply lists other clients' orders too. TWS then raises this
+    /// client's next valid order id above the highest order id listed, and
+    /// refuses a lower one with error 103 ("Duplicate order id"), without
+    /// sending the new id. The client raises its own order-id counter past
+    /// each other client's order as the reply arrives, so
+    /// [`next_order_id`](Self::next_order_id) and the order builders allocate
+    /// above it. Read the reply to its end before placing orders: an order
+    /// placed while it is still arriving can get an id TWS refuses. Use
+    /// [`open_orders`](Self::open_orders) when this client's orders are enough.
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -899,8 +909,7 @@ impl Client {
     /// 1. [`Self::open_orders`]: this client's open orders and their statuses.
     ///    Not [`Self::all_open_orders`]: it also lists other clients' orders,
     ///    and TWS raises this client's next valid order id past the highest
-    ///    id it lists, so the client's own counter falls behind and its next
-    ///    order is refused with 103 (duplicate order id).
+    ///    id it lists (the client raises its own counter to match).
     /// 2. [`Self::completed_orders`]`(ApiOnly::No)`: orders that filled or were
     ///    cancelled during the gap.
     /// 3. [`Self::executions`] with a default [`ExecutionFilter`]: fills and

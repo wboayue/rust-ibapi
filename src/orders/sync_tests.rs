@@ -648,7 +648,7 @@ fn exercise_options() {
             .last_trade_date_or_contract_month("20250919")
             .strike(Some(5800.0))
             .right("C")
-            .multiplier("50")
+            .multiplier(Some(50.0))
             .exchange("CME")
             .local_symbol("ESU5C5800")
             .trading_class("ES")

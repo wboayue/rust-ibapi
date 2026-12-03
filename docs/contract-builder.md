@@ -182,7 +182,7 @@ let front = client.front_month(&crude).await?.contract;
 // CLF7 on 2026-12-02
 ```
 
-**Note:** The futures builder leaves the multiplier field empty by default, allowing TWS to determine the correct value. Use `.multiplier()` only when needed for non-standard contracts.
+**Note:** The futures builder leaves the multiplier unset (`None`) by default, allowing TWS to determine the correct value. Use `.multiplier()` only when needed for non-standard contracts.
 
 ### Continuous Futures
 

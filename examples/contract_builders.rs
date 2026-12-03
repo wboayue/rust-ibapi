@@ -55,7 +55,7 @@ fn main() {
     let es_futures = Contract::futures("ES")
         .expires_in(ContractMonth::new(2024, 3).expect("valid month"))
         .build();
-    println!("Futures: {} multiplier '{}'", es_futures.symbol, es_futures.multiplier);
+    println!("Futures: {} multiplier {:?}", es_futures.symbol, es_futures.multiplier);
 
     // Futures with specific month
     let cl_futures = Contract::futures("CL")
@@ -63,7 +63,7 @@ fn main() {
         .multiplier(1000)
         .build();
     println!(
-        "Futures: {} multiplier {} expiry {}",
+        "Futures: {} multiplier {:?} expiry {}",
         cl_futures.symbol,
         cl_futures.multiplier,
         cl_futures

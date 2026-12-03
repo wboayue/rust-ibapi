@@ -62,6 +62,19 @@ next; on this date, December 2026.
   an NT adapter note of 10372 on Gateway 10.51 is neither confirmed nor ruled out; live
   (non-what-if) orders; bonds.
 
+### `GB-Eire` last trade dates
+
+*Live 2026-11-23 18:45 ET off-hours, paper TWS, server 223; contract_details.*
+
+- ICE Europe sends tag 4 with a hyphenated zone: `20261218 16:30:00 GB-Eire` (VOD options,
+  144 contracts), `20261218 10:15:00 GB-Eire` (Z 202612), `20270325 11:00:00 GB-Eire` (R
+  202703), `20270315 10:00:00 GB-Eire` (I 202703). `time_zone_id` is `GB-Eire`, and an LSE
+  stock (VOD, BARC, HSBA) carries it too.
+- C#'s `SetLastTradeDate` splits on `-` whenever the text holds one, so it cuts these inside the
+  zone name: date `20261218 16:30:00 GB`, time `Eire`. The decoder splits text holding
+  whitespace on whitespace and keeps the `-` split for text without it.
+- **Not probed:** whether TWS ever sends the `YYYYMMDD-HH:MM:SS` form the `-` split exists for.
+
 ### Open-order echo of `lastTradeDateOrContractMonth` (tag 4)
 
 *Live 2026-11-14 weekend, paper Gateway, server 226; #1214.*
@@ -360,7 +373,12 @@ the same answer on both routes):
 
 - The field is TWS's `futFopExchange`. Stock underlyings must leave it unset; a named exchange
   returns an empty chain, silently.
-- `contract_id` is required; "0 for underlying" was wrong.
+- `contract_id` is required; "0 for underlying" was wrong. Re-run 2026-11-23 18:43 ET
+  (off-hours), paper TWS, server 223, and 2026-12-03 02:37 ET, paper Gateway, server 226: AAPL
+  with contract id 0 still drew `321 Error validating request.-'ao' : cause - Invalid contract
+  id`. `option_chain` and `futures_option_chain`
+  return `Error::Validation` for contract id 0 without sending
+  (`OptionChainBuilder::check_request`).
 - *Live 2026-11-15 weekend (Sunday 08:07–08:18 ET), paper Gateway, server 226:* ES FUT (conid
   515416632) with `"CME"` → 21 chains, one per trading class (ES, EW1–EW4, E1A, ...); with
   `""` or unset → 321 "Missing exchange for security type FUT". IB's `SecDefOptParamsRequest.proto`
@@ -371,13 +389,66 @@ the same answer on both routes):
 - **Not probed:** FOP underlyings other than ES on CME; index underlyings (`IND`, e.g. SPX) and
   continuous futures (`CONTFUT`) with the field unset or named; the stock-side count difference (22 here, 39 on server 220).
 
+### `ContractDetails` field presence by security type
+
+*Live 2026-11-15 weekend (Sunday 08:07-12:06 ET), paper Gateway, server 226; AAPL STK, ES FUT
+(21 months) and Z FUT, AAPL OPT C250, C260 and C270 (125 frames), ES FOP, nine IND, BTC CRYPTO, 679 bond
+frames.*
+
+| Field | Present | Absent |
+|---|---|---|
+| `min_tick`, `price_magnifier` | all | |
+| `under_con_id` | FUT, OPT, FOP | STK, IND, CRYPTO, BOND |
+| `agg_group` | STK 1, OPT 2, BOND 7 | FUT, FOP, IND, CRYPTO |
+| `contract_month` (`YYYYMM`) | FUT, OPT, FOP, BOND | STK, IND, CRYPTO |
+| `real_expiration_date` (`YYYYMMDD`) | FUT, OPT, FOP | STK, IND, CRYPTO, BOND |
+| `settlement_method` | FUT `Cash`; OPT, FOP `Physical Delivery` | STK, IND, CRYPTO, BOND |
+| `stock_type` | STK `COMMON` | all others |
+| `sec_id_list` | STK (`ISIN`), BOND (`ISIN`, on 588 also `CUSIP`) | FUT, OPT, FOP, IND, CRYPTO |
+| `ev_multiplier`, `md_size_multiplier` | | all |
+
+- `price_magnifier` is 1 except 100 for Z (IND and FUT on ICEEU). `agg_group` is never -1.
+- `minAlgoSize` and the precision fields are in
+  [their own entry](#event-contract-minalgosize-and-precision-fields).
+- The contract's `multiplier` arrives as a double (`100.0` OPT, `50.0` ES FUT and FOP,
+  `1000.0` Z FUT), absent on STK, IND, CRYPTO and BOND. No message in the 2026-11-15 to
+  2026-11-17 captures carried a multiplier of `0`.
+- **Not probed:** FUND, WAR, CFD, event contracts; more than one stock and more than one
+  crypto contract.
+
+### No contract details for a BAG
+
+*Live 2026-11-23 Mon 18:43 ET (off-hours), paper TWS, server 223; re-run 2026-12-03 Thu 02:37 ET
+(off-hours), paper Gateway, server 226.*
+
+- `reqContractDetails` with `secType` `BAG` drew `321 Error validating request.-'y' : cause -
+  'BAG' isn't supported for contract data request. Please enter a valid security type`, and no
+  rows, for every shape tried: AAPL on `SMART` with one combo leg and with none (server 223);
+  AAPL with no legs, an AAPL/MSFT stock combo on `SMART`, and an ES futures calendar on `CME`
+  (legs 515416632 and 649180684) (server 226).
+- `contract_details(..).fetch()` and `.subscribe()` return `Error::InvalidArgument` for a
+  `SecurityType::Spread` contract without sending (`ContractDetailsBuilder::check_request`).
+- **Not probed:** option combos, BAGs on non-US exchanges, and the combo placeholder contract id
+  without a `secType`.
+
+### `f64::MAX` strike is read as unset in contract details
+
+*Live 2026-11-23 Mon 18:43 ET (off-hours), paper TWS, server 223.*
+
+- The Python client marks an unset strike with `UNSET_DOUBLE` (`sys.float_info.max`). This
+  crate leaves a strike unset with `None`; `Some(f64::MAX)` is sent as given.
+- `reqContractDetails` for AAPL `OPT` 20261127 calls on `SMART` returned the same 78 rows
+  (strikes [110, 425]) with no strike sent and with `f64::MAX`. ES `FOP` 20261218 puts on `CME`,
+  trading class `ES`, returned the same 359 rows (strikes [100, 12000]) either way.
+- **Not probed:** `f64::MAX` on orders, market data, or other requests that carry a contract.
+
 ### `underSecType` is a security type code
 
 *Live 2026-11-16 Mon 02:30 ET (US equities closed, CME Globex open), paper, server 223.*
 
 - `reqContractDetails`: AAPL stock and SPX index send none (empty); the ES future sends `IND`;
   680 AAPL options for 202612 all send `STK`; 7582 ES futures options for 202612 all send `FUT`.
-- Settles typing `ContractDetails::under_security_type` as an optional `SecurityType`.
+- Settles typing `ContractDetails::underlying_security_type` as an optional `SecurityType`.
 - **Not probed:** bonds, warrants, CFDs, forex, and futures on other underlyings.
 
 ### `secType` is optional with a `conId`, required without one
@@ -714,7 +785,7 @@ historical ticks and bars.*
 - A historical K200 request echoed its window in `+09:00`.
 - **Not probed:** KSE stocks (005930 on KSE drew 200).
 
-### Multiplier is decimal text; MBT and MET use `0.1`
+### Multiplier is fractional; MBT and MET use `0.1`
 
 *Live 2026-12-02 09:54 ET (US RTH), paper Gateway, server 226; #1453.*
 
@@ -724,8 +795,7 @@ historical ticks and bars.*
 - The request side compares the value numerically: an MBT query sent with `0.1` or `.1`
   resolved all 10 months, and one sent with `1` drew 200 "No security definition has been
   found". A `u32` multiplier can't express a contract that exists.
-- **Not probed:** other fractional multipliers (`0.01`, `2.5`); whether the decoded text is
-  ever sent with trailing zeros (`0.10`).
+- **Not probed:** other fractional multipliers (`0.01`, `2.5`).
 
 ### Contract-details date fields
 
@@ -741,7 +811,7 @@ and CL futures; MBT and ES futures options; AAPL options and stock; 5,723 rows, 
   `real_expiration_date` `20261221`, and `CLG7` `202702` with `20270120`. On every other row the
   two agreed.
 - ES end-of-month and weekly options (`EW3Z6`, `EWZ6`) under a `202612` contract month have
-  `under_symbol` `ESH7`, so the underlying future is a later month than the option.
+  `underlying_symbol` `ESH7`, so the underlying future is a later month than the option.
 - **Not probed:** `issue_date`, `next_option_date` and `maturity` with a value. They are
   bond-only, and the paper account's bonds come back permission-stripped
   ([Bond contract details](#bond-contract-details-on-a-paper-account)). A CUSIP query built by

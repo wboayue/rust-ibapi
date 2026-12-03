@@ -568,6 +568,96 @@ fn contract_strike_round_trips_through_serde() {
 }
 
 #[test]
+fn contract_deserializes_5x_multiplier_text() {
+    let mut json = serde_json::to_value(crate::contracts::Contract::default()).expect("serialize");
+    assert_eq!(json["multiplier"], serde_json::Value::Null);
+
+    // (label, field value or None to drop the key, expected)
+    let cases = [
+        ("null", Some(serde_json::json!(null)), None),
+        ("absent", None, None),
+        ("5.x unset", Some(serde_json::json!("")), None),
+        ("5.x text", Some(serde_json::json!("100")), Some(100.0)),
+        ("5.x fractional text", Some(serde_json::json!("0.1")), Some(0.1)),
+        ("number", Some(serde_json::json!(50.0)), Some(50.0)),
+        ("integer", Some(serde_json::json!(1000)), Some(1000.0)),
+    ];
+    for (label, value, expected) in cases {
+        match value {
+            Some(value) => json["multiplier"] = value,
+            None => {
+                json.as_object_mut().unwrap().remove("multiplier");
+            }
+        }
+        let contract: crate::contracts::Contract = serde_json::from_value(json.clone()).expect(label);
+        assert_eq!(contract.multiplier, expected, "{label}");
+    }
+}
+
+#[test]
+fn contract_rejects_multiplier_text_that_is_not_a_number() {
+    // 5.x sent no multiplier for such text; 6.0 can't hold it.
+    for text in ["100x", "1,000", " 50"] {
+        let mut json = serde_json::to_value(crate::contracts::Contract::default()).expect("serialize");
+        json["multiplier"] = serde_json::json!(text);
+        let err = serde_json::from_value::<crate::contracts::Contract>(json).unwrap_err();
+        assert!(err.to_string().contains(&format!("multiplier {text:?} is not a number")), "{text}: {err}");
+    }
+}
+
+#[test]
+fn contract_multiplier_round_trips_through_serde() {
+    for multiplier in [None, Some(100.0), Some(0.1)] {
+        let contract = crate::contracts::Contract {
+            multiplier,
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&contract).expect("serialize");
+        assert_eq!(json["multiplier"], serde_json::json!(multiplier), "{multiplier:?}");
+        assert_eq!(serde_json::from_value::<crate::contracts::Contract>(json).expect("deserialize"), contract);
+    }
+}
+
+/// A deserializer for one `Option<f64>` that, like bincode, isn't self-describing:
+/// `deserialize_any` fails.
+struct CompactOptionF64(Option<f64>);
+
+impl<'de> serde::Deserializer<'de> for CompactOptionF64 {
+    type Error = serde::de::value::Error;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(self, _visitor: V) -> Result<V::Value, Self::Error> {
+        Err(serde::de::Error::custom("deserialize_any is not supported"))
+    }
+
+    fn deserialize_option<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        match self.0 {
+            None => visitor.visit_none(),
+            Some(value) => visitor.visit_some(serde::de::IntoDeserializer::<Self::Error>::into_deserializer(value)),
+        }
+    }
+
+    fn is_human_readable(&self) -> bool {
+        false
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf unit
+        unit_struct newtype_struct seq tuple tuple_struct map struct enum identifier ignored_any
+    }
+}
+
+#[test]
+fn multiplier_deserializer_reads_a_plain_option_from_a_compact_format() {
+    for multiplier in [None, Some(100.0), Some(0.1)] {
+        assert_eq!(
+            deserialize_optional_multiplier(CompactOptionF64(multiplier)).expect("compact"),
+            multiplier,
+            "{multiplier:?}"
+        );
+    }
+}
+
+#[test]
 fn expiration_date_and_contract_month_order_chronologically() {
     assert!(ExpirationDate::new(2026, 12, 18).unwrap() < ExpirationDate::new(2027, 1, 15).unwrap());
     assert!(ExpirationDate::new(2026, 3, 31).unwrap() < ExpirationDate::new(2026, 12, 1).unwrap());

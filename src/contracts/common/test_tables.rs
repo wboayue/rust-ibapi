@@ -171,7 +171,7 @@ pub fn contract_details_test_cases() -> Vec<ContractDetailsTestCase> {
                         .symbol("ES")
                         .security_type("FUT")
                         .last_trade_date_or_contract_month("20240621")
-                        .multiplier("50")
+                        .multiplier(Some(50.0))
                         .exchange("CME")
                         .currency("USD")
                         .local_symbol("ESM4")
@@ -196,7 +196,7 @@ pub fn contract_details_test_cases() -> Vec<ContractDetailsTestCase> {
                 assert_eq!(contracts[0].contract.security_type, Some(SecurityType::Future));
                 assert_eq!(contracts[0].contract.exchange, Exchange::from("CME"));
                 assert_eq!(contracts[0].contract.contract_id, 551318584);
-                assert_eq!(contracts[0].contract.multiplier, "50");
+                assert_eq!(contracts[0].contract.multiplier, Some(50.0));
                 assert_eq!(contracts[0].contract.last_trade_date_or_contract_month, Some("20240621".parse().unwrap()));
                 assert_eq!(contracts[0].long_name, "E-mini S&P 500");
                 assert_eq!(contracts[0].category, "Indices");
@@ -249,6 +249,42 @@ pub fn contract_details_test_cases() -> Vec<ContractDetailsTestCase> {
                 assert_eq!(contracts[0].maturity, "20420815");
                 assert_eq!(contracts[0].contract.exchange, Exchange::from("SMART"));
                 assert_eq!(contracts[0].market_name, "US Treasury Bond");
+            }),
+        },
+        ContractDetailsTestCase {
+            // ICE Europe's zone name holds a `-` (Z 202612, paper TWS, server 223, 2026-11-23).
+            name: "ice europe future with a hyphenated zone",
+            contract: Contract {
+                symbol: Symbol::from("Z"),
+                security_type: Some(SecurityType::Future),
+                exchange: Exchange::from("ICEEU"),
+                last_trade_date_or_contract_month: Some("202612".parse().unwrap()),
+                currency: Currency::from("GBP"),
+                ..Default::default()
+            },
+            ordered_responses: vec![
+                proto_response(
+                    IncomingMessages::ContractData,
+                    contract_data()
+                        .request_id(9001)
+                        .contract_id(841228424)
+                        .symbol("Z")
+                        .security_type("FUT")
+                        .last_trade_date_or_contract_month("20261218 10:15:00 GB-Eire")
+                        .multiplier(Some(1000.0))
+                        .exchange("ICEEU")
+                        .currency("GBP")
+                        .local_symbol("ZZ6")
+                        .time_zone_id("GB-Eire")
+                        .encode_proto(),
+                ),
+                proto_response(IncomingMessages::ContractDataEnd, contract_data_end().request_id(9001).encode_proto()),
+            ],
+            expected_count: 1,
+            validations: Box::new(|contracts| {
+                assert_eq!(contracts[0].contract.last_trade_date_or_contract_month, Some("20261218".parse().unwrap()));
+                assert_eq!(contracts[0].last_trade_time, "10:15:00");
+                assert_eq!(contracts[0].time_zone_id, "GB-Eire");
             }),
         },
         ContractDetailsTestCase {
@@ -545,7 +581,7 @@ pub fn option_calculation_test_cases() -> Vec<OptionCalculationTestCase> {
                 right: Some(OptionRight::Call),
                 exchange: Exchange::from("SMART"),
                 currency: Currency::from("USD"),
-                multiplier: "100".to_string(),
+                multiplier: Some(100.0),
                 ..Default::default()
             },
             volatility: Some(0.3),
@@ -579,7 +615,7 @@ pub fn option_calculation_test_cases() -> Vec<OptionCalculationTestCase> {
                 right: Some(OptionRight::Call),
                 exchange: Exchange::from("SMART"),
                 currency: Currency::from("USD"),
-                multiplier: "100".to_string(),
+                multiplier: Some(100.0),
                 ..Default::default()
             },
             volatility: None,
@@ -1022,4 +1058,15 @@ pub fn front_month_error_label(error: &crate::Error) -> String {
         crate::Error::UnexpectedResponse(_) => "unexpected response".into(),
         other => format!("{other:?}"),
     }
+}
+
+/// BAG contracts TWS answers with 321 for contract details (live 2026-12-03, server 226): no legs,
+/// a stock combo and a futures calendar.
+pub fn bag_contract_cases() -> Vec<(&'static str, Contract)> {
+    let mut no_legs = Contract::stock("AAPL").build();
+    no_legs.security_type = Some(SecurityType::Spread);
+    let stock_combo = Contract::spread("AAPL").vertical(265598, 272093).build().expect("stock combo");
+    let mut calendar = Contract::spread("ES").long_calendar(515416632, 649180684).build().expect("calendar");
+    calendar.exchange = Exchange::from("CME");
+    vec![("no legs", no_legs), ("stock combo", stock_combo), ("futures calendar", calendar)]
 }

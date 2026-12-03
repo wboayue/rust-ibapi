@@ -372,7 +372,7 @@ async fn request_future_contract_details() {
                 .symbol("ES")
                 .security_type("FUT")
                 .last_trade_date_or_contract_month("20250620")
-                .multiplier("50")
+                .multiplier(Some(50.0))
                 .exchange("CME")
                 .currency("USD")
                 .local_symbol("ESM5")
@@ -417,7 +417,7 @@ async fn request_future_contract_details() {
     assert_eq!(contracts[0].contract.contract_id, 620731015);
     assert_eq!(contracts[0].contract.local_symbol, "ESM5");
     assert_eq!(contracts[0].long_name, "E-mini S&P 500");
-    assert_eq!(contracts[0].contract.multiplier, "50");
+    assert_eq!(contracts[0].contract.multiplier, Some(50.0));
     assert_eq!(contracts[0].min_tick, 0.25);
 }
 
@@ -884,6 +884,60 @@ async fn contract_details_out_of_range_buffer_limit_sends_nothing() {
 
             assert!(matches!(err, crate::Error::InvalidArgument(_)), "{terminal} with limit {limit}: {err:?}");
             assert_eq!(request_message_count(&message_bus), 0, "{terminal} with limit {limit} sent a request");
+        }
+    }
+}
+
+/// TWS answers any BAG with 321; both terminals refuse it before writing.
+#[tokio::test]
+async fn contract_details_for_a_bag_returns_invalid_argument_and_sends_nothing() {
+    for (name, contract) in bag_contract_cases() {
+        for terminal in ["fetch", "subscribe"] {
+            let (client, message_bus) = stream_client(vec![], server_versions::CANCEL_CONTRACT_DATA);
+            let builder = client.contract_details(&contract);
+            let err = match terminal {
+                "fetch" => builder.fetch().await.unwrap_err(),
+                _ => builder.subscribe().await.err().expect("subscribe accepted a BAG"),
+            };
+
+            assert!(
+                matches!(&err, Error::InvalidArgument(m) if m.contains("BAG")),
+                "{name} {terminal}: {err:?}"
+            );
+            assert_eq!(request_message_count(&message_bus), 0, "{name} {terminal} sent a request");
+        }
+    }
+}
+
+/// TWS answers contract id 0 with 321 "Invalid contract id"; every option-chain entry point
+/// and terminal refuses it before writing.
+#[tokio::test]
+async fn option_chain_with_contract_id_0_returns_validation_error_and_sends_nothing() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus.clone(), server_versions::SEC_DEF_OPT_PARAMS_REQ);
+    let builder = |entry: &str| match entry {
+        "option_chain" => client.option_chain("AAPL", SecurityType::Stock, 0),
+        _ => client.futures_option_chain("ES", 0, "CME"),
+    };
+
+    for entry in ["option_chain", "futures_option_chain"] {
+        for terminal in ["fetch", "subscribe"] {
+            let err = match terminal {
+                "fetch" => builder(entry).fetch().await.unwrap_err(),
+                _ => builder(entry).subscribe().await.err().expect("subscribe accepted contract id 0"),
+            };
+
+            assert!(
+                matches!(
+                    &err,
+                    Error::Validation(crate::builder::ValidationError::InvalidField {
+                        field: "OptionChainBuilder::contract_id",
+                        ..
+                    })
+                ),
+                "{entry} {terminal}: {err:?}"
+            );
+            assert_eq!(request_message_count(&message_bus), 0, "{entry} {terminal} sent a request");
         }
     }
 }

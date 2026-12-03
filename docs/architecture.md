@@ -97,6 +97,10 @@ sequenceDiagram
    - An execution row in an `executions` reply carries its request's id and reaches only that
      request, with the commission reports for the executions it lists. Commission reports carry
      only the execution id, so the transport routes them by execution id (`LiveExecutions`).
+   - Another client's `OpenOrder` (an `all_open_orders` reply row) reaches no order route, but
+     the dispatcher raises this client's order-id counter past its order id
+     (`routing::listed_foreign_order`): TWS raises this client's next valid order id above every
+     order id it lists, and refuses lower ones, without sending the new id.
 
 ## Module Structure
 

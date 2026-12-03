@@ -82,7 +82,7 @@ pub struct ContractBuilder {
     pub(crate) last_trade_date_or_contract_month: Option<ExpiryInput>,
     pub(crate) strike: Option<f64>,
     pub(crate) right: Option<OptionRight>,
-    pub(crate) multiplier: Option<String>,
+    pub(crate) multiplier: Option<f64>,
     pub(crate) exchange: Option<String>,
     pub(crate) currency: Option<String>,
     pub(crate) local_symbol: Option<String>,
@@ -315,7 +315,8 @@ impl ContractBuilder {
     /// Sets the contract multiplier
     ///
     /// For example, options on futures often have a multiplier that differs from
-    /// the underlying future's multiplier.
+    /// the underlying future's multiplier. Takes an integer or a decimal (`0.1`).
+    /// [`build`](ContractBuilder::build) rejects one that is not positive and finite.
     ///
     /// # Examples
     ///
@@ -328,12 +329,12 @@ impl ContractBuilder {
     ///     .exchange("CME")
     ///     .currency("USD")
     ///     .last_trade_date_or_contract_month("202612")
-    ///     .multiplier("50")
+    ///     .multiplier(50)
     ///     .build()?;
-    /// assert_eq!(es.multiplier, "50");
+    /// assert_eq!(es.multiplier, Some(50.0));
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn multiplier<S: Into<String>>(mut self, multiplier: S) -> Self {
+    pub fn multiplier(mut self, multiplier: impl Into<f64>) -> Self {
         self.multiplier = Some(multiplier.into());
         self
     }
@@ -696,6 +697,9 @@ impl ContractBuilder {
     ///   the contract, and builds `strike: None`
     /// - The [`last_trade_date_or_contract_month`](Self::last_trade_date_or_contract_month)
     ///   text is neither `YYYYMMDD` nor `YYYYMM` ([`ValidationError::InvalidDate`](crate::builder::ValidationError::InvalidDate))
+    /// - The [`multiplier`](Self::multiplier) is not positive and finite
+    ///   ([`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField)), as
+    ///   [`OptionBuilder::build`](crate::contracts::OptionBuilder::build) checks
     ///
     /// # Examples
     ///
@@ -782,6 +786,15 @@ impl ContractBuilder {
             Some(ExpiryInput::Text(text)) => Some(text.parse::<Expiry>()?),
         };
 
+        if let Some(multiplier) = self.multiplier.filter(|m| !m.is_finite() || *m <= 0.0) {
+            return Err(crate::builder::ValidationError::InvalidField {
+                field: "Contract::multiplier",
+                value: multiplier.to_string(),
+                reason: "must be positive and finite".to_owned(),
+            }
+            .into());
+        }
+
         Ok(Contract {
             contract_id: self.contract_id.unwrap_or(0),
             symbol: Symbol::from(self.symbol.unwrap_or_default()),
@@ -789,7 +802,7 @@ impl ContractBuilder {
             last_trade_date_or_contract_month: expiry,
             strike: crate::contracts::nonzero_strike(self.strike),
             right: self.right,
-            multiplier: self.multiplier.unwrap_or_default(),
+            multiplier: self.multiplier,
             exchange: Exchange::from(self.exchange.unwrap_or_default()),
             currency: Currency::from(self.currency.unwrap_or_default()),
             local_symbol: self.local_symbol.unwrap_or_default(),

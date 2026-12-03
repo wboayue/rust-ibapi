@@ -1,0 +1,96 @@
+# Migration Guide: 6.x to 7.0
+
+This guide covers the breaking changes parked on `release/7.x` for `ibapi` 7.0. The sections are
+grouped by area, and each has a row in its area's table in [Contents](#contents) with its class.
+For 5.x → 6.0, see [`migration-6.0.md`](migration-6.0.md).
+
+## Contents
+
+Each row's class says what code written for 6.x sees:
+
+- **compile**: code that used the changed API stops compiling, so the compiler finds every site.
+- **compile + serde**: the same, and the only runtime difference is the serialized form (serde
+  JSON, `utoipa` schema).
+- **serde**: code compiles unchanged, and the only runtime difference is the serialized form.
+- **runtime**: code compiles unchanged and behaves differently beyond serde; find the sites by hand.
+- **mixed**: a compile break plus a behavior change beyond serde, named in the Audit column.
+- **none**: changes an API new in 7.0, so no 6.x code breaks.
+
+A row counts serde when the serialized form changes, not when the type derives `Serialize`.
+
+**[Orders and executions](#orders-and-executions)**
+
+| Change | Class | Audit |
+|---|---|---|
+| [`ExecutionData::request_id` is `Option<i32>`](#executiondatarequest_id-is-optioni32) | compile + serde | serde: a live fill is `null`; 6.x JSON loads `-1` as `Some(-1)`; `utoipa` schema: the field is nullable |
+
+**[Accounts and portfolio](#accounts-and-portfolio)**
+
+| Change | Class | Audit |
+|---|---|---|
+| [`AccountPortfolioValue::unrealized_pnl` is `Option<f64>`](#accountportfoliovalueunrealized_pnl-is-optionf64) | compile + serde | serde: unset is `null` |
+
+## Orders and executions
+
+### `ExecutionData::request_id` is `Option<i32>`
+
+`ExecutionData::request_id` was an `i32`: the request's id on a row that answers `executions`,
+`-1` on a live fill (TWS's value for "no request"), and `0` when TWS left the field out. It is
+now `Option<i32>`: `Some(id)` on a row that answers `executions`, and `None` on an execution
+that answers no request, such as a live fill on `place_order` or `order_update_stream`
+([wire facts](wire-facts/orders.md#executions-request-id-on-replies-and-live-fills)). An id
+below `1_500_000_000`, where the crate's request ids start, also reads `None`: the same test
+the client uses to route the row.
+
+```rust,ignore
+// 6.x
+if data.request_id == -1 {
+    record_live_fill(&data);
+}
+
+// 7.0
+if data.request_id.is_none() {
+    record_live_fill(&data);
+}
+```
+
+The compiler flags every comparison with an integer, every use as an `i32` and every struct
+literal. It does not catch `{:?}` formatting, which now prints `Some(..)` or `None` where 6.x
+printed the number, including in the `Debug` output of `ExecutionData`.
+
+It does not catch the serialized form either. A live fill's `request_id` now serializes as
+`null`, where it was `-1`, and in the `utoipa` schema the field is nullable and no longer
+required. JSON written by 6.x still deserializes, but as stored: `-1` reads back as `Some(-1)`
+and `0` as `Some(0)`, not `None`. Neither is a value the 7.0 decoder produces, so normalize
+stored rows with `request_id.filter(|id| *id >= 1_500_000_000)` if you compare them with new
+ones.
+
+## Accounts and portfolio
+
+### `AccountPortfolioValue::unrealized_pnl` is `Option<f64>`
+
+`AccountPortfolioValue::unrealized_pnl` was `f64`. TWS leaves the figure out of a flat position's
+`PortfolioValue` frame ([wire facts](wire-facts/accounts.md#flat-position-sends-0)), which read
+as `0.0`. It is now `Option<f64>`, `None` for a figure TWS left out, as the
+[PnL figures](migration-6.0.md#pnl-figures-are-optionf64) are since 6.0. On a flat row, `None`
+means nothing is unrealized; IB's C# client reads it as `0`.
+
+```rust,ignore
+// 6.x
+println!("unrealized {:.2}", row.unrealized_pnl);
+
+// 7.0
+if let Some(unrealized) = row.unrealized_pnl {
+    println!("unrealized {unrealized:.2}");
+}
+let unrealized = row.unrealized_pnl.unwrap_or(0.0); // where the 6.x reading is wanted
+```
+
+The compiler finds every use of the field as `f64`, struct literals included.
+
+It does not catch the serialized form. `AccountPortfolioValue` derives `Serialize` /
+`Deserialize`, and an unset figure now serializes as `null`, where it was `0.0`. JSON written by
+6.x still deserializes: a stored `0.0` reads back as `Some(0.0)`, not `None`.
+
+`realized_pnl` stays `f64`: TWS sent it on every probed row, as an explicit `0` on held
+positions.

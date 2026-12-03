@@ -399,8 +399,11 @@ pub struct AccountPortfolioValue {
     pub market_value: f64,
     /// Average cost per share
     pub average_cost: f64,
-    /// Unrealized profit and loss
-    pub unrealized_pnl: f64,
+    /// Unrealized profit and loss. `None` when TWS leaves the figure out, as it did for a flat
+    /// position (live: 2026-11-15, paper; see
+    /// `docs/wire-facts/accounts.md#flat-position-sends-0`): nothing is unrealized there.
+    /// IB's C# client reads the missing figure as `0`.
+    pub unrealized_pnl: Option<f64>,
     /// Realized profit and loss
     pub realized_pnl: f64,
     /// Account holding the position

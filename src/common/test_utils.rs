@@ -885,6 +885,88 @@ pub mod cancel_outcomes {
     }
 }
 
+/// `OpenOrder` and `CompletedOrder` frames from an `all_open_orders` reply and
+/// the order ids the client allocates after each, shared by the sync and async
+/// dispatcher tests of the order-id raise
+/// (`docs/wire-facts/orders.md#reqallopenorders-raises-the-callers-next-valid-order-id`).
+pub mod listed_orders {
+    use crate::client::id_generator::ClientIdManager;
+    use crate::client::ids::REQUEST_ID_FLOOR;
+    use crate::errors::Error;
+    use crate::messages::IncomingMessages;
+    use crate::testdata::builders::orders::{completed_order, open_order};
+    use crate::testdata::builders::ResponseProtoEncoder;
+
+    const OTHER_CLIENT_ID: i32 = 9420;
+
+    /// A frame and the next two ids allocated from a counter at `start`
+    /// after it is dispatched: `Ok(id)`, or `Err(id)` for an id
+    /// [`OrderId::checked`](crate::orders::OrderId::checked) refuses.
+    pub struct ListedOrderCase {
+        pub label: &'static str,
+        pub start: i32,
+        pub frame: Vec<u8>,
+        pub expected: [Result<i32, i32>; 2],
+    }
+
+    /// Cases for a client connected as `client_id`.
+    pub fn listed_order_cases(client_id: i32) -> Vec<ListedOrderCase> {
+        let open = |order_id: i32, client_id: i32| {
+            super::helpers::binary_proto(
+                IncomingMessages::OpenOrder as i32,
+                &open_order().order_id(order_id).client_id(client_id).to_proto(),
+            )
+        };
+        let completed = super::helpers::binary_proto(
+            IncomingMessages::CompletedOrder as i32,
+            &completed_order().order_id(500001).client_id(OTHER_CLIENT_ID).to_proto(),
+        );
+        let case = |label, start, frame, expected| ListedOrderCase {
+            label,
+            start,
+            frame,
+            expected,
+        };
+        vec![
+            case(
+                "another client's open order",
+                100,
+                open(500001, OTHER_CLIENT_ID),
+                [Ok(500002), Ok(500003)],
+            ),
+            case("this client's open order", 100, open(500001, client_id), [Ok(100), Ok(101)]),
+            case("another client's completed order", 100, completed, [Ok(100), Ok(101)]),
+            case(
+                "counter already past the listed order",
+                600000,
+                open(500001, OTHER_CLIENT_ID),
+                [Ok(600000), Ok(600001)],
+            ),
+            case(
+                "last usable order id",
+                100,
+                open(REQUEST_ID_FLOOR - 2, OTHER_CLIENT_ID),
+                [Ok(REQUEST_ID_FLOOR - 1), Err(REQUEST_ID_FLOOR)],
+            ),
+            case(
+                "foreign order near i32::MAX",
+                100,
+                open(i32::MAX - 1, OTHER_CLIENT_ID),
+                [Err(i32::MAX), Err(i32::MAX)],
+            ),
+        ]
+    }
+
+    /// Allocates the next two order ids and checks each.
+    pub fn next_two_checked(order_ids: &ClientIdManager, label: &str) -> [Result<i32, i32>; 2] {
+        [order_ids.next_order_id(), order_ids.next_order_id()].map(|id| match id.checked() {
+            Ok(id) => Ok(id.value()),
+            Err(Error::OrderIdInRequestRange { order_id }) => Err(order_id),
+            Err(error) => panic!("{label}: unexpected error {error}"),
+        })
+    }
+}
+
 #[cfg(test)]
 #[path = "test_utils_tests.rs"]
 mod tests;

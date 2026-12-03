@@ -870,3 +870,18 @@ fn classify_error_positions_unavailable() {
     };
     assert!(matches!(classify_error(other_warning), ErrorDisposition::NoticeOnly(_)));
 }
+
+#[test]
+fn listed_foreign_order_only_for_another_clients_open_order() {
+    use crate::testdata::builders::orders::{completed_order, open_order};
+    let open = proto_response(IncomingMessages::OpenOrder, open_order().order_id(500001).encode_proto());
+    let completed = proto_response(IncomingMessages::CompletedOrder, completed_order().order_id(500001).encode_proto());
+    let cases = [
+        ("another client's open order", &open, true, Some(500001)),
+        ("this client's open order", &open, false, None),
+        ("another client's completed order", &completed, true, None),
+    ];
+    for (name, message, foreign, expected) in cases {
+        assert_eq!(listed_foreign_order(message, foreign), expected, "{name}");
+    }
+}

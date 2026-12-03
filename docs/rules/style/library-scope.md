@@ -10,9 +10,10 @@ triggers:
   - adding a timer, retry budget, grace window or polling cadence to a public API
   - reviewing a PR motivated by a downstream framework's needs
   - triaging open PRs by where their code belongs
+  - adding a public item, or reviewing a PR that adds one
 symbols: [Quote, account_summary_snapshots, resubscribing, between, Notice]
-related: [review-claims, restrict-after-callers, narrow-reexports, param-budget]
-precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1272", "#1385", "#1401", "#1408", "#1525"]
+related: [review-claims, restrict-after-callers, narrow-reexports, param-budget, user-docs-sync]
+precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1272", "#1385", "#1401", "#1408", "#1525", "#1538"]
 ---
 
 A public item belongs in `ibapi` when at least one holds:
@@ -50,7 +51,8 @@ the machine they bound.
 
 Triage labels: `scope:library` (passes), `scope:borderline` (passes if thinned: a fixed number
 made caller-settable, an uncalled piece dropped), `scope:application` (companion crate or the
-consumer's framework, such as its execution engine).
+consumer's framework, such as its execution engine). A `scope:borderline` PR is thinned before
+it merges, not in a follow-up.
 
 ## Why
 
@@ -64,6 +66,11 @@ change to revise, and its tests and docs are maintained here.
 "Every consumer writes this" is evidence of demand, not of placement. A companion crate serves
 the same demand without binding the client's release cycle to it, and can depend on `ibapi`
 for the wire facts it rests on.
+
+Between majors the stakes rise: `main` takes no breaking changes, which park on `release/7.x` until the next one opens
+([user docs sync](../docs/user-docs-sync.md)), so a public item that turns out to be policy
+cannot be removed, and its built-in policy cannot change, until then. Thinning after merge
+leaves a deprecated shape behind.
 
 ## Precedents
 
@@ -102,3 +109,5 @@ for the wire facts it rests on.
   future's `contract_details` with IB's front contract, and IB picks the roll; the method only
   chains that answer to a lookup by id. A roll rule of the caller's own (days before expiry,
   volume) stays out: `any_month()` lists the months for it.
+- #1538 — the trigger widened from trackers and timers to any added public item, for authors and
+  reviewers alike, after 6.0 shipped and made a misplaced item permanent until the next major.
