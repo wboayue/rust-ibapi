@@ -151,12 +151,14 @@ fn spread_from_legs_accepted_by_what_if() {
     let (_, near, _) = underlying_and_expiries(&client);
     let mut calls = client
         .contract_details(&Contract::option(SYMBOL, near.parse().expect("YYYYMMDD expiry"), 0.0, OptionRight::Call))
+        .fetch()
         .expect("option contract details failed");
-    calls.retain(|d| d.contract.trading_class == SYMBOL);
-    calls.sort_by(|a, b| a.contract.strike.total_cmp(&b.contract.strike));
+    calls.retain(|d| d.contract.trading_class == SYMBOL && d.contract.strike.is_some());
+    calls.sort_by(|a, b| a.contract.strike.partial_cmp(&b.contract.strike).expect("strikes are numbers"));
     let mid = calls.len() / 2;
     let (long, short) = (&calls[mid].contract, &calls[mid + 1].contract);
-    let price = ((short.strike - long.strike) / 2.0).min(1.0);
+    let (long_strike, short_strike) = (long.strike.expect("strike present"), short.strike.expect("strike present"));
+    let price = ((short_strike - long_strike) / 2.0).min(1.0);
 
     let vertical = Contract::spread_from_legs([(long, 1), (short, -1)]).expect("spread_from_legs failed");
     let state = client
@@ -164,6 +166,6 @@ fn spread_from_legs_accepted_by_what_if() {
         .buy(1)
         .limit(price)
         .analyze()
-        .unwrap_or_else(|e| panic!("what-if rejected {}/{} @ {price}: {e}", long.strike, short.strike));
+        .unwrap_or_else(|e| panic!("what-if rejected {long_strike}/{short_strike} @ {price}: {e}"));
     eprintln!("spread_from_legs vertical @ {price}: {:?}", state.status);
 }

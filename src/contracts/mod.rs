@@ -550,8 +550,8 @@ impl Contract {
     /// # Ok::<(), ibapi::Error>(())
     /// ```
     ///
-    /// To use a third-party locate for a short stock leg, set the slot and designated location
-    /// after building the spread:
+    /// To use a third-party locate for a short stock leg, set the slot, which carries the designated
+    /// location, after building the spread:
     ///
     /// ```
     /// use ibapi::contracts::{Contract, LegAction};
@@ -567,8 +567,9 @@ impl Contract {
     ///     .done()
     ///     .build()?;
     /// let short_leg = &mut spread.combo_legs[0];
-    /// short_leg.short_sale_slot = ShortSaleSlot::ThirdParty;
-    /// short_leg.designated_location = locate.into();
+    /// short_leg.short_sale_slot = ShortSaleSlot::ThirdParty {
+    ///     designated_location: locate.into(),
+    /// };
     /// # assert_eq!(short_leg.action, LegAction::SellShort);
     /// # Ok::<(), ibapi::Error>(())
     /// ```
