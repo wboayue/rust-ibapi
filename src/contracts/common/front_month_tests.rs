@@ -32,8 +32,10 @@ fn single_row_takes_exactly_one() {
 
 #[test]
 fn by_id_query_keeps_only_id_and_exchange() {
-    let mut row = ContractDetails::default();
-    row.contract = Contract::continuous_futures("CL").on_exchange("NYMEX").build();
+    let mut row = ContractDetails {
+        contract: Contract::continuous_futures("CL").on_exchange("NYMEX").build(),
+        ..Default::default()
+    };
     row.contract.contract_id = 304037396;
 
     let query = by_id_query(&row);
