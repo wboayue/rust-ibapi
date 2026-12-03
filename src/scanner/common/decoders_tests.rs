@@ -48,24 +48,48 @@ fn decode_scanner_data_proto_works() {
     assert_eq!(results[1].contract.contract_id, 76792991);
 }
 
-/// (case, `market_name` sent, `combo_key` sent, `market_name` decoded, `combo_key` decoded)
-type OptionalFieldCase = (
-    &'static str,
-    Option<&'static str>,
-    Option<&'static str>,
-    Option<&'static str>,
-    Option<&'static str>,
-);
+struct OptionalFieldCase {
+    name: &'static str,
+    sent_market_name: Option<&'static str>,
+    sent_combo_key: Option<&'static str>,
+    want_market_name: Option<&'static str>,
+    want_combo_key: Option<&'static str>,
+}
 
 #[test]
 fn decode_scanner_data_optional_fields() {
-    let cases: &[OptionalFieldCase] = &[
-        ("stock row", Some("NMS"), None, Some("NMS"), None),
-        ("bond row, no market name", None, None, None, None),
-        ("empty strings", Some(""), Some(""), None, None),
-        ("combo key", Some("NMS"), Some("EFP"), Some("NMS"), Some("EFP")),
+    let cases = [
+        OptionalFieldCase {
+            name: "stock row",
+            sent_market_name: Some("NMS"),
+            sent_combo_key: None,
+            want_market_name: Some("NMS"),
+            want_combo_key: None,
+        },
+        OptionalFieldCase {
+            name: "bond row, no market name",
+            sent_market_name: None,
+            sent_combo_key: None,
+            want_market_name: None,
+            want_combo_key: None,
+        },
+        OptionalFieldCase {
+            name: "empty strings",
+            sent_market_name: Some(""),
+            sent_combo_key: Some(""),
+            want_market_name: None,
+            want_combo_key: None,
+        },
+        OptionalFieldCase {
+            name: "combo key",
+            sent_market_name: Some("NMS"),
+            sent_combo_key: Some("EFP"),
+            want_market_name: Some("NMS"),
+            want_combo_key: Some("EFP"),
+        },
     ];
-    for (case, market_name, combo_key, expected_market_name, expected_combo_key) in cases {
+    for c in cases {
+        let case = c.name;
         let proto_msg = crate::proto::ScannerData {
             req_id: Some(1),
             scanner_data_element: vec![crate::proto::ScannerDataElement {
@@ -74,8 +98,8 @@ fn decode_scanner_data_optional_fields() {
                     con_id: Some(265598),
                     ..Default::default()
                 }),
-                market_name: market_name.map(String::from),
-                combo_key: combo_key.map(String::from),
+                market_name: c.sent_market_name.map(String::from),
+                combo_key: c.sent_combo_key.map(String::from),
                 ..Default::default()
             }],
         };
@@ -84,8 +108,8 @@ fn decode_scanner_data_optional_fields() {
         assert_eq!(results.len(), 1, "{case}");
         assert_eq!(results[0].rank, 3, "{case}");
         assert_eq!(results[0].contract.contract_id, 265598, "{case}");
-        assert_eq!(results[0].market_name.as_deref(), *expected_market_name, "{case}");
-        assert_eq!(results[0].combo_key.as_deref(), *expected_combo_key, "{case}");
+        assert_eq!(results[0].market_name.as_deref(), c.want_market_name, "{case}");
+        assert_eq!(results[0].combo_key.as_deref(), c.want_combo_key, "{case}");
     }
 }
 

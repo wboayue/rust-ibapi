@@ -76,7 +76,8 @@ Scanner subscriptions and their data rows. Format: [README](README.md).
 
 - `reqScannerSubscription`, the `ScannerDataElement`s of the `ScannerData` frames, 5 rows per
   scan:
-  - two stock scans (`STK`, `MOST_ACTIVE`, with and without a location code), 10 rows: `rank`, `contract` and `market_name`. `market_name` equalled the contract's
+  - two stock scans (`STK`, `MOST_ACTIVE`, with and without a location code), 10 rows:
+    `rank`, `contract` and `market_name`. `market_name` equalled the contract's
     `trading_class` in all 10 (`SCM`, `NMS`, `SOXL`).
   - three bond scans (`BOND`, `BOND.US`, `NEAR_MATURITY_DATE`), 15 rows: `rank` and `contract`
     only.
@@ -84,4 +85,4 @@ Scanner subscriptions and their data rows. Format: [README](README.md).
 - A row holds nothing else the crate decodes, so `ScannerData` carries `contract`,
   `market_name: Option<String>` and `combo_key: Option<String>`, not a `ContractDetails`.
 - **Not probed:** futures and option scans (not requested in these runs; `FUT.US` drew 492 in
-  the run above) and combo/EFP scans, so what a `combo_key` holds is unknown.
+  the #1234 run) and combo/EFP scans, so what a `combo_key` holds is unknown.

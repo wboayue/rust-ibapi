@@ -195,8 +195,9 @@ pub struct ScannerData {
     /// bond scan row (live: 2026-11-15, paper), or sends it empty. See
     /// `docs/wire-facts/scanner.md#row-fields-bond-rows-carry-no-market_name`.
     pub market_name: Option<String>,
-    /// Describes the combo legs when the scanner is returning EFP. `None` when TWS leaves it out
-    /// or sends it empty; it was absent from every probed row, none of them EFP.
+    /// IBKR documents it as describing the combo legs of an EFP scan row; not observed live.
+    /// `None` when TWS leaves it out or sends it empty; it was absent from every probed row,
+    /// none of them EFP.
     pub combo_key: Option<String>,
 }
 
