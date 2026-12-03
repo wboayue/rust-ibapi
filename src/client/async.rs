@@ -129,7 +129,7 @@ impl Client {
         notice_sender: broadcast::Sender<NoticeEvent>,
         channel_capacity: usize,
     ) -> Result<Client, Error> {
-        let connection = AsyncConnection::connect(config.connection, notice_sender).await?;
+        let connection = AsyncConnection::connect_retrying(config.connection, notice_sender, config.connect_retry).await?;
         let connection_metadata = connection.connection_metadata().await;
 
         let message_bus = Arc::new(AsyncTcpMessageBus::with_channel_capacity(connection, channel_capacity));

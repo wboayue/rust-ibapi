@@ -188,3 +188,50 @@ them. The farm list in a 1102 is not read.
 | historical data | inactive | farm broken | the farm takes the notice's status | ASSUMED: [record every data-farm notice through outages and TWS restarts](block-issues.md#record-every-data-farm-notice-through-outages-and-tws-restarts) |
 | historical data | inactive | farm OK | the farm takes the notice's status | ASSUMED: [record every data-farm notice through outages and TWS restarts](block-issues.md#record-every-data-farm-notice-through-outages-and-tws-restarts) |
 | historical data | inactive | farm inactive | nothing changes | ASSUMED: [record every data-farm notice through outages and TWS restarts](block-issues.md#record-every-data-farm-notice-through-outages-and-tws-restarts) |
+
+## First connect while TWS restarts
+
+[`ClientBuilder::connect_retry_for`](https://docs.rs/ibapi/latest/ibapi/client/struct.ClientBuilder.html#method.connect_retry_for)
+(and the [blocking builder's](https://docs.rs/ibapi/latest/ibapi/client/blocking/struct.ClientBuilder.html#method.connect_retry_for))
+retries the first connect while TWS turns it away as a restarting TWS did: a refused port, a
+reset handshake, and notice 10141 ("Paper trading disclaimer must first be accepted for API
+connection."). A caller gets a connected client, or the error that ended the retry. This is a
+policy rather than a machine: after each failed attempt, `ConnectRetry::delay` in
+`src/connection/common.rs` gives the wait before the next attempt, or the error to fail with.
+Waits follow the reconnect's backoff (1, 2, 3, 5 s ... up to 30 s), the last cut so the last
+attempt starts as the budget ends; each attempt runs to its own limits, and both clients return
+the same error.
+
+The handshake itself, with or without the retry, ends with `Error::Notice` when TWS sends 10141,
+as it ends with `Error::ClientIdInUse` on 326: TWS resets the socket after either, and the reset
+says less than the notice. So the policy reads the error alone. Only a paper account sends 10141;
+a paper TWS restart has shown it for under 15 s, and after a weekend restart until a person
+accepted the disclaimer ([A paper TWS waiting at its disclaimer after a
+restart](wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart)). A
+client cannot tell those two apart, so the budget decides; when it ends on a 10141, that notice
+is the error.
+
+Unlike the machines above, this table does not cover every input: its rows are samples of the
+policy (each kind of error, and the budget's edges), and a test runs each row through `delay`
+(table in `common_tests.rs`). The retry loops are tested on a fake clock (blocking) and a paused
+clock (async).
+
+| Attempt failed with | Seconds since the first attempt (budget 10 s) | Then | Evidence |
+| --- | --- | --- | --- |
+| port refused (also TWS not running) | 0 | wait 1 s, try again | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect)<br>[A paper TWS waiting at its disclaimer after a restart](wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart)<br>[A paper TWS restart that refuses the port, then connects](wire-facts/protocol.md#a-paper-tws-restart-that-refuses-the-port-then-connects) |
+| reset in the handshake | 0 | wait 1 s, try again | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect)<br>ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
+| the reset met on a write | 0 | wait 1 s, try again | ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
+| a broken socket (the async socket after a write the reset cut off) | 0 | wait 1 s, try again | ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
+| notice 10141 (paper disclaimer not accepted) | 0 | wait 1 s, try again | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect)<br>[A paper TWS waiting at its disclaimer after a restart](wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart) |
+| another notice | 0 | fail with the error | LIBRARY: only 10141 was seen from a restarting TWS |
+| handshake closed | 0 | fail with the error | ASSUMED: [connect to TWS with its API disabled, and from a host it does not trust, and record each error](block-issues.md#connect-to-tws-with-its-api-disabled-and-from-a-host-it-does-not-trust-and-record-each-error) |
+| end of file after the handshake ack | 0 | fail with the error | ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
+| connection aborted | 0 | fail with the error | ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
+| client id in use (326) | 0 | fail with the error | [Duplicate client id (326)](wire-facts/protocol.md#duplicate-client-id-326) |
+| bad address | 0 | fail with the error | LIBRARY: waiting does not fix it |
+| no startup reply in time | 0 | fail with the error | ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
+| port refused, wait ends at the budget | 9 | wait 1 s, try again | LIBRARY: the budget bounds when attempts start |
+| port refused, last wait cut to the budget | 9.5 | wait 0.5 s, try again | [A paper TWS waiting at its disclaimer after a restart](wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart)<br>LIBRARY: the last attempt starts as the budget ends, and runs to its own limits |
+| port refused, no budget left | 10 | fail with the error | LIBRARY: the budget is spent; the error is the last attempt's |
+| notice 10141, no budget left | 10 | fail with the error | [A paper TWS waiting at its disclaimer after a restart](wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart)<br>LIBRARY: the budget is spent; the error is the last attempt's |
+

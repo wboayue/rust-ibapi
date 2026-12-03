@@ -107,7 +107,7 @@ impl Client {
     /// Builds the `Connection`, wraps it in a `TcpMessageBus`, and kicks off
     /// the dispatcher thread.
     pub(crate) fn connect_with_config(config: ClientConfig, notice_broadcaster: Arc<NoticeBroadcaster>) -> Result<Client, Error> {
-        let connection = Connection::connect(config.connection, notice_broadcaster)?;
+        let connection = Connection::connect_retrying(config.connection, notice_broadcaster, config.connect_retry)?;
         let connection_metadata = connection.connection_metadata();
 
         let message_bus = Arc::new(TcpMessageBus::new(connection));
