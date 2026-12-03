@@ -42,6 +42,17 @@ async fn accessors_round_trip() {
 }
 
 #[tokio::test]
+async fn debug_shows_server_version_and_client_id() {
+    let client = stubbed_client();
+
+    let debug = format!("{client:?}");
+    assert_eq!(
+        debug,
+        format!("Client {{ server_version: {SERVER_VERSION}, connection_time: None, client_id: 100 }}")
+    );
+}
+
+#[tokio::test]
 async fn decoder_context_is_constructable() {
     let client = stubbed_client();
 
@@ -259,9 +270,9 @@ async fn server_version_follows_reconnect_handshake() {
 async fn link_state_includes_the_notice_in_hand() {
     use crate::common::test_utils::helpers::error_frame;
     use crate::connection::r#async::AsyncConnection;
-    use crate::messages::{ConnectivityStatus, DataFarm, DataFarmKind};
+    use crate::notices::TwsLink;
+    use crate::notices::{ConnectivityStatus, DataFarm, DataFarmKind};
     use crate::transport::r#async::{AsyncTcpMessageBus, MemoryStream};
-    use crate::TwsLink;
 
     let stream = MemoryStream::default();
     let connection = AsyncConnection::stubbed(stream.clone(), 28);
@@ -313,8 +324,8 @@ async fn link_state_includes_the_notice_in_hand() {
 async fn link_state_reads_2110_as_link_lost() {
     use crate::common::test_utils::helpers::error_frame;
     use crate::connection::r#async::AsyncConnection;
+    use crate::notices::TwsLink;
     use crate::transport::r#async::{AsyncTcpMessageBus, MemoryStream};
-    use crate::TwsLink;
 
     let stream = MemoryStream::default();
     let connection = AsyncConnection::stubbed(stream.clone(), 28);
@@ -498,7 +509,7 @@ async fn connect_retry_for_refuses_to_the_budget_end() {
 async fn connect_retry_for_lets_an_attempt_run_to_its_own_limit() {
     let (result, attempts) = connect_scripted(&[Answer::Silent], std::time::Duration::from_secs(5)).await;
 
-    assert_startup_stall(&result.err().expect("the stall fails the connect"));
+    assert_startup_stall(&result.expect_err("the stall fails the connect"));
     assert_eq!(attempts, 1);
 }
 

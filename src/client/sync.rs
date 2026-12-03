@@ -15,6 +15,7 @@ use time_tz::Tz;
 use crate::accounts::common::split_account_list;
 use crate::client::builders::client_builder::sync_impl::ClientBuilder;
 use crate::client::builders::client_builder::ClientConfig;
+use crate::common::request_helpers::{OneShotKind, OneShotTimeout};
 use crate::connection::{sync::Connection, ConnectionMetadata};
 use crate::errors::Error;
 use crate::messages::OutgoingMessages;
@@ -40,8 +41,8 @@ pub struct Client {
 
     client_id: i32,                   // ID of client.
     id_manager: Arc<ClientIdManager>, // Manages request and order ID generation
-    /// `ClientBuilder::one_shot_timeout`; `None` leaves request-id one-shots unbounded.
-    one_shot_timeout: Option<Duration>,
+    /// `ClientBuilder::one_shot_timeout` / `no_one_shot_timeout`.
+    one_shot_timeout: OneShotTimeout,
 }
 
 impl Client {
@@ -134,7 +135,7 @@ impl Client {
             message_bus,
             client_id: connection_metadata.client_id,
             id_manager: Arc::new(ClientIdManager::new(connection_metadata.next_order_id)?),
-            one_shot_timeout: None,
+            one_shot_timeout: OneShotTimeout::Unset,
         };
 
         Ok(client)
@@ -149,26 +150,48 @@ impl Client {
     }
 
     /// Returns the ID assigned to the [Client].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// println!("client id: {}", client.client_id());
+    /// ```
     pub fn client_id(&self) -> i32 {
         self.client_id
     }
 
-    /// Returns and increments the order ID.
+    /// Returns the next order ID and advances the sequence.
     ///
-    /// The client maintains a sequence of order IDs. This function returns the next order ID in the sequence.
+    /// The client maintains a sequence of order IDs. Each call consumes one; a later
+    /// call returns a higher ID.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// let first = client.next_order_id();
+    /// let second = client.next_order_id();
+    /// assert!(second > first, "each call consumes an id");
+    /// ```
     pub fn next_order_id(&self) -> i32 {
         self.id_manager.next_order_id().value()
     }
 
-    /// How long a one-shot request waits for TWS's answer, if the caller bounded it.
-    pub(crate) fn one_shot_timeout(&self) -> Option<Duration> {
-        self.one_shot_timeout
+    /// How long a request-id one-shot of `kind` waits for TWS's answer; `None`
+    /// waits without a limit. Read through `request_helpers::one_shot_deadline`.
+    pub(crate) fn one_shot_bound(&self, kind: OneShotKind) -> Option<Duration> {
+        self.one_shot_timeout.request_id(kind)
     }
 
-    /// How long a one-shot request waits for TWS's answer: the caller's bound, or
-    /// [`ONE_SHOT_TIMEOUT`](crate::common::request_helpers::ONE_SHOT_TIMEOUT).
+    /// How long a shared one-shot (answered without a request id) waits for
+    /// TWS's answer. Never unbounded: a TWS error can't end the wait.
     pub(crate) fn one_shot_wait(&self) -> Duration {
-        self.one_shot_timeout.unwrap_or(crate::common::request_helpers::ONE_SHOT_TIMEOUT)
+        self.one_shot_timeout.shared()
     }
 
     /// Allocates a request ID for a request this crate sends.
@@ -204,11 +227,27 @@ impl Client {
     /// or the reading is malformed.
     ///
     /// From the initial connection; a reconnect doesn't update it.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// match client.connection_time() {
+    ///     Some(time) => println!("gateway clock at connect: {time}"),
+    ///     None => println!("gateway clock unavailable"),
+    /// }
+    /// ```
     pub fn connection_time(&self) -> Option<OffsetDateTime> {
         self.connection_time
     }
 
     /// Returns the time zone of the gateway host, from the connection handshake.
+    ///
+    /// The type is [`ibapi::Tz`](crate::Tz), a re-export of `time_tz::Tz`; its name and time
+    /// conversions are on the [`ibapi::TimeZone`](crate::TimeZone) trait, also re-exported, so a
+    /// caller needs no `time_tz` dependency of its own.
     ///
     /// Informational: the crate does not convert any data with it. `None` if
     /// the gateway sent a name that no alias or IANA zone matches (logged as a
@@ -217,6 +256,19 @@ impl Client {
     /// [Gateway Time Zone](https://github.com/wboayue/rust-ibapi/blob/main/docs/troubleshooting.md#gateway-time-zone).
     ///
     /// From the initial connection; a reconnect doesn't update it.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::TimeZone; // for name()
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// match client.time_zone() {
+    ///     Some(tz) => println!("gateway time zone: {}", tz.name()),
+    ///     None => println!("gateway time zone not recognized"),
+    /// }
+    /// ```
     pub fn time_zone(&self) -> Option<&'static Tz> {
         self.time_zone
     }
@@ -269,7 +321,7 @@ impl Client {
     }
 
     /// TWS's link to IB and the data farms, as TWS's notices and the transport
-    /// report them: a snapshot of [`LinkState`](crate::LinkState).
+    /// report them: a snapshot of [`LinkState`](crate::notices::LinkState).
     ///
     /// The client applies each global notice before the notice stream
     /// delivers it, so on a notice from the stream the state already includes
@@ -277,14 +329,14 @@ impl Client {
     /// `TwsLink::Unknown` has reported nothing since the session began, which
     /// is what a healthy session looks like: how long to distrust it is the
     /// caller's choice. A session that connects during an outage reads
-    /// `TwsLink::Lost` from the 2110 TWS sends in its handshake. Key a cache of conclusions on `(session, epoch)`; see
-    /// [`LinkState`](crate::LinkState).
+    /// `TwsLink::Lost` from the 2110 TWS sends in its handshake. Key a cache of
+    /// conclusions on `(session, epoch)`; see [`LinkState`](crate::notices::LinkState).
     ///
     /// # Examples
     ///
     /// ```no_run
     /// use ibapi::client::blocking::Client;
-    /// use ibapi::TwsLink;
+    /// use ibapi::notices::TwsLink;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     /// let mut learned_at = None;
@@ -304,8 +356,8 @@ impl Client {
     ///     println!("farms: {:?}, data lost {} times", link.farms, link.data_losses);
     /// }
     /// ```
-    pub fn link_state(&self) -> crate::LinkState {
-        self.message_bus.farm_watch().link_state()
+    pub fn link_state(&self) -> crate::notices::LinkState {
+        self.message_bus.link_state()
     }
 
     /// Blocks until the client is connected to TWS/IB Gateway again, so a
@@ -358,36 +410,27 @@ impl Client {
     /// before the new subscription's first item. Data from the outage is missing. A first `open` that
     /// fails with a lost connection is retried too, without a gap.
     ///
-    /// An internet outage leaves the socket up, and TWS resumes most streams on their own. It
-    /// ends a historical bar request with `keep_up_to_date` with error
-    /// [`SUBSCRIPTION_DISCONNECTED_CODE`](crate::SUBSCRIPTION_DISCONNECTED_CODE) (10182) when
-    /// its HMDS farm breaks. The wrapper yields that 10182 as a `SubscriptionItem::Notice`, the
-    /// gap marker, waits until no HMDS farm reports broken (or TWS reports connectivity restored
-    /// with 1101 or 1102, or 15 minutes pass), then calls `open` again. A 10182 that arrives
-    /// with no HMDS farm reported broken waits 30 seconds instead, so a TWS that kept answering
-    /// with 10182 would get one request every 30 seconds. A 10182 on the reopened request starts
-    /// another wait, and a reconnect during the wait reopens as above.
-    ///
-    /// TWS has confirmed the farms back when every HMDS farm that reported broken has reported
-    /// OK since, or a 1101 or 1102 arrived. The wait can also end unconfirmed: at the 15-minute
-    /// limit, after the 30-second wait, or when the broken farms went inactive (2107) instead of
-    /// reporting OK. TWS may hold a request sent while its farm is down and never answer it. So
-    /// after an unconfirmed reopen, if TWS later confirms the farms back before the reopened
-    /// request delivers a bar, the wrapper writes that request's cancel and calls `open` once
-    /// more, without a notice. This happens at most once per 10182. The outage runs exercised
-    /// the 15-minute limit and the second reopen; a farm going inactive and a 10182 with no farm
-    /// broken did not occur, and those paths rest on tests only. The wait can last minutes with
-    /// no bars. A consumer that completes a forming bar on a timer must treat the 10182 notice
-    /// as the signal to stop until the reopened stream's first bars arrive; a bar completed
-    /// during the wait rests on bars from before the outage.
-    ///
     /// It ends after yielding any other error, the error `wait_connected` returns when the
     /// reconnect gave up, or when the subscription itself ends (a snapshot that finished).
     ///
-    /// A notice or error from TWS that no recording describes is passed on the same way, and
-    /// also logged at `warn` with the prefix `spec gap`, its code and its text. Warnings and data
-    /// advisories ([`Notice::category`](crate::Notice::category)) are not logged;
-    /// `docs/state-machines.md` lists the other codes that are not, and the transitions.
+    /// Historical bars with live updates (`subscribe_with_updates`) also come back after an
+    /// outage that ends the request without dropping the connection. When the request's HMDS
+    /// farm breaks, TWS sends error 10182
+    /// ([`LIVE_UPDATES_DISCONNECTED_CODE`](crate::notices::LIVE_UPDATES_DISCONNECTED_CODE)) and never
+    /// serves that request again. The wrapper logs the 10182 at `warn`, waits until TWS reports
+    /// a recovery, calls `open` again, and yields
+    /// [`Gap::LiveUpdatesLost`](crate::subscriptions::Gap::LiveUpdatesLost) before the new
+    /// request's first item. Its `Bars` hold the outage's bars and overlap the bars already
+    /// received: replace them, don't append. The recoveries probed are the 1102 and the HMDS
+    /// farm's OK; a 1101, or a broken farm going inactive, is treated the same, unprobed.
+    ///
+    /// The wait has no time limit: a request sent before TWS recovers is held until it does,
+    /// and in the probe where TWS reported no recovery it answered no request for 27 minutes.
+    /// The blocking iterator waits inside `next()`; to stop it,
+    /// [`disconnect`](Self::disconnect) the client from another thread, which ends the stream
+    /// with an error. A reconnect while waiting reopens with
+    /// [`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected), as above (live:
+    /// 2026-11-30, TWS 223; `docs/wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut`).
     ///
     /// [`filter_data`](crate::subscriptions::SubscriptionItemIterExt::filter_data) drops notices and the gap; match the
     /// items to see it.
@@ -401,7 +444,6 @@ impl Client {
     /// | market depth | the book rebuilt from scratch: reset yours on the gap |
     /// | historical bars, `subscribe_with_updates` | the initial bars again (duplicates) |
     /// | historical bars, `subscribe` | the whole request again, `Bars` then `End`, if cut before `End`; the stream ends after `End` |
-    /// | historical bars, `subscribe_with_updates`, after a 10182 notice | the initial bars again once the HMDS farm is back |
     /// | account, position, PnL, account summary | the initial snapshot again |
     /// | scanner | a fresh scan |
     ///
@@ -409,7 +451,6 @@ impl Client {
     ///
     /// ```no_run
     /// use ibapi::client::blocking::Client;
-    /// use ibapi::SUBSCRIPTION_DISCONNECTED_CODE;
     /// use ibapi::prelude::*;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
@@ -420,7 +461,6 @@ impl Client {
     ///         Ok(SubscriptionItem::Data(bar)) => println!("{bar:?}"),
     ///         Ok(SubscriptionItem::Gap(Gap::Reconnected)) => println!("reconnected; bars from the outage are missing"),
     ///         Ok(SubscriptionItem::Gap(gap)) => println!("gap: {gap}"),
-    ///         Ok(SubscriptionItem::Notice(n)) if n.code == SUBSCRIPTION_DISCONNECTED_CODE => println!("farm outage, reopening later: {n}"),
     ///         Ok(SubscriptionItem::Notice(n)) => println!("notice: {n}"),
     ///         Err(e) => panic!("stream ended: {e}"),
     ///     }
@@ -475,11 +515,11 @@ impl Client {
     /// connectivity codes 1100/1101/1102, farm-status 2104/2105/2106/2107/2108,
     /// and any other unrouted error/warning).
     ///
-    /// Each call returns a fresh, independent [`NoticeStream`](crate::subscriptions::NoticeStream);
+    /// Each call returns a fresh, independent [`NoticeStream`](crate::notices::NoticeStream);
     /// late subscribers do not see prior notices. The stream ends when the client shuts
     /// down; one created after shutdown is already ended.
     ///
-    /// It yields [`NoticeEvent`](crate::subscriptions::NoticeEvent): TWS's notices, plus
+    /// It yields [`NoticeEvent`](crate::notices::NoticeEvent): TWS's notices, plus
     /// the client's own events, a gap in the stream (reconnect, or async lag) and a
     /// frame it could not deliver.
     ///
@@ -501,7 +541,7 @@ impl Client {
     ///
     /// ```no_run
     /// use ibapi::client::blocking::Client;
-    /// use ibapi::subscriptions::NoticeEvent;
+    /// use ibapi::notices::NoticeEvent;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     /// let stream = client.notice_stream();
@@ -531,7 +571,7 @@ impl Client {
             message_bus,
             client_id: 100,
             id_manager: Arc::new(ClientIdManager::new(crate::common::test_utils::helpers::TEST_ORDER_ID_SEED).expect("sub-floor test seed")),
-            one_shot_timeout: None,
+            one_shot_timeout: OneShotTimeout::Unset,
         }
     }
 
@@ -543,8 +583,15 @@ impl Client {
 
     /// [`stubbed`](Self::stubbed) with `ClientBuilder::one_shot_timeout` set.
     #[cfg(test)]
-    pub(crate) fn with_one_shot_timeout(mut self, timeout: Duration) -> Client {
-        self.one_shot_timeout = Some(timeout);
+    pub(crate) fn with_one_shot_timeout(mut self, timeout: std::time::Duration) -> Client {
+        self.one_shot_timeout = OneShotTimeout::Fixed(timeout);
+        self
+    }
+
+    /// [`stubbed`](Self::stubbed) with `ClientBuilder::no_one_shot_timeout` set.
+    #[cfg(test)]
+    pub(crate) fn without_one_shot_timeout(mut self) -> Client {
+        self.one_shot_timeout = OneShotTimeout::Unbounded;
         self
     }
 
@@ -585,7 +632,7 @@ impl Debug for Client {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Client")
             .field("server_version", &self.server_version())
-            .field("server_time", &self.connection_time)
+            .field("connection_time", &self.connection_time)
             .field("client_id", &self.client_id)
             .finish()
     }

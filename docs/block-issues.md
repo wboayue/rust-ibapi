@@ -10,7 +10,9 @@ links from commits, PRs and code comments still lead somewhere.
 
 - [HistoricalDataEnd timestamp renderings](#historicaldataend-timestamp-renderings-904) (#904): needs a raw capture of a new rendering
 - [Preset attached orders: child lifecycle](#preset-attached-orders-child-lifecycle-905) (#905): needs order presets defined on the paper account
+- [Overlapping replies during an internet outage](#overlapping-replies-during-an-internet-outage): needs live runs of the probes below
 - [State machines: open assumptions](#state-machines-open-assumptions): needs live runs of the probes below
+- [WSH event data](#wsh-event-data-1468) (#1468): needs a WSH-entitled account
 
 ## HistoricalDataEnd timestamp renderings (#904)
 
@@ -23,7 +25,7 @@ shape below, with the gateway version and API date/time setting that produced it
 
 | Rendering | Source | Resolution |
 | --- | --- | --- |
-| `20260101 09:30:00 US/Eastern` | default "instrument timezone" setting; fixtures since 2.x | wall clock in the named zone; the zone is everything after the time (`China Standard Time` works) |
+| `20260101 09:30:00 US/Eastern` | default "instrument timezone" setting; fixtures since 2.x; TWS 223 in [`HistoricalDataEnd` timestamps on TWS](wire-facts/market-data.md#historicaldataend-timestamps-on-tws) | wall clock in the named zone; the zone is everything after the time (`China Standard Time` works) |
 | `20260910-04:33:56` | IB Gateway 10.50, "Send instrument-specific attributes ... in: UTC format", raw capture in #808 | UTC |
 
 ### Candidates (rejected today: parse error)
@@ -34,7 +36,7 @@ Promote one only with a capture (`IBAPI_RAW_CAPTURE_DIR`), recording the gateway
 | --- | --- | --- |
 | `20260101 09:30:00` (zone-less) | ib_insync `parseIBDatetime` tolerates it; pre-10.17 TWS | capture, and which zone it means (instrument? gateway host? UTC?). Most likely to be wrong if assumed UTC |
 | `20260101  09:30:00 ...` (two spaces) | ib_insync e286b0b; old text `historicalDataEnd` | capture on protobuf transport; if seen, collapse whitespace rather than special-case |
-| `2026-01-01 09:30:00[.0]` | news `try_parse_time_as_utc` parses this on `NewsArticle`; ib_async#230 | capture; if seen, share the parser with `src/news/common/decoders.rs` |
+| `2026-01-01 09:30:00[.0]` | news `try_parse_time_as_utc` parses this on `NewsHeadline`; ib_async#230 | capture; if seen, share the parser with `src/news/common/decoders.rs` |
 | `2026-01-01 09:30:00 UTC` | dashed date + zone | capture |
 
 ### Consolidation, when triggered
@@ -71,6 +73,29 @@ Define stock presets with an attached stop-loss and profit-taker in TWS (Global 
 
 Rebuild the probe as a temporary `#[ignore]`d in-crate async test: open `order_update_stream()`, place a far-from-market parent via `.preset_stop_loss().preset_profit_taker().submit()`, print every item for ~6 s, cancel the parent, print again, then cancel the child ids.
 
+## Overlapping replies during an internet outage
+
+**Unblocked by:** a live run of each probe below, recorded in `docs/wire-facts/`.
+
+### Two positions requests outstanding at once during an outage
+
+- **Assumes:** one 2151 for each request
+  ([A positions request during an internet outage gets 2151, then nothing](wire-facts/accounts.md#a-positions-request-during-an-internet-outage-gets-2151-then-nothing)).
+  Two requests sent one after the other each drew their own 2151; two outstanding at once have
+  not been tried.
+- **Run on paper TWS:** after the 1100, write two `reqPositions` back to back, one of them from a
+  subscription dropped at once, and count the 2151s and how long each request waits.
+- **When:** needs an outage; a weekend is fine.
+
+### A held order-list reply and the reply to a later request
+
+- **Assumes:** replies sharing an end marker come in the order the requests were sent
+  ([Overlapping open-order requests](wire-facts/orders.md#overlapping-open-order-requests)).
+- **Run on paper TWS:** send `reqOpenOrders` 1 s after the 1100 and a second one 30 s later, both
+  held, and record which reply arrives first. Change a resting order between the two to see
+  whether a held reply lists the orders as they were when it was sent or when it was answered.
+- **When:** needs an outage; a weekend is fine.
+
 ## State machines: open assumptions
 
 **Unblocked by:** a live run of each probe below, recorded in `docs/wire-facts/`.
@@ -82,12 +107,33 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
 ### Cancel from a new connection an order filled on an earlier one (TWS and Gateway), and on Gateway one cancelled on an earlier one
 
 - **Rows:** cancel replies: 10147 is `NotFound`, not "never created".
-- **Run on paper TWS and IB Gateway:** fill 20,000 EUR.USD, flatten it, reconnect with the same
-  client id, and cancel the filled order: 10148 "state: Filled" or 10147? On IB Gateway, also
-  cancel a cancelled order from a new connection; on TWS that drew 10148
+- **Settled on paper TWS (2026-11-30):** a filled EUR.USD or MES order cancelled from a new
+  connection drew 10148 "state: Filled", and another client id drew 10147 for a working and for
+  a filled order
   ([cancel from a new connection](wire-facts/orders.md#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one)).
-  Also cancel a working order from another client id: 10147, as for a held order?
-- **When:** needs FX open.
+- **Still open, IB Gateway only:** fill 20,000 EUR.USD, flatten it, reconnect with the same
+  client id, and cancel the filled order: 10148 "state: Filled" or 10147? Also cancel a cancelled
+  order from a new connection (on TWS that drew 10148), and a working order from another client
+  id (on TWS 10147, as for a held order).
+- **When:** needs FX open and an IB Gateway.
+
+### A broken HMDS farm that goes inactive (2107) instead of OK
+
+- **Rows:** resubscribing after 10182: a 2107 for a broken HMDS farm counts as its recovery; link
+  state: a broken historical-data farm going inactive.
+- **Probe:** open keep-up-to-date bars, cut the gateway host's internet until 10182, restore it,
+  and record whether the broken farm reports 2106 or 2107, and whether a request sent at a 2107
+  is answered. No run has shown a 2107 after a 2105
+  ([data-farm notices](wire-facts/protocol.md#data-farm-notices)).
+- **When:** any session with HMDS data; the cut must be at the gateway host, not the client's.
+
+### Keep-up-to-date bars ended by 10182, then a 1101
+
+- **Rows:** resubscribing after 10182: a 1101 counts as a recovery, as the 1102 does.
+- **Probe:** as above, with a cut long enough for TWS to restore with 1101 "data lost": record
+  whether a request sent at the 1101 is answered. No run has shown a 1101
+  ([internet cut](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)).
+- **When:** any session with HMDS data; the cut must be at the gateway host.
 
 ### An outage that ends in 1101
 
@@ -97,33 +143,12 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
   1102. Cuts of 20 minutes (2026-11-26) and 12 minutes (2026-11-28) ended in 1102.
 - **When:** needs an outage, on a weekday.
 
-### A 10182 with no historical-data farm reported down
-
-- **Rows:** resubscribe: wait 30 s after such a 10182; farm wait: with no farm down at the mark
-  and none broken since, nothing confirms the farms.
-- **Run on paper TWS:** during the outage runs, record each 10182 with the HMDS farm notices
-  before it.
-- **When:** needs an outage.
-
-### 2107 on a historical-data farm that reported broken
-
-- **Rows:** resubscribe: reopen unconfirmed after an inactive farm; link state: a historical-data
-  farm inactive after broken; farm wait: such a farm is not confirmed back.
-- **Run on paper TWS:** make one historical request so an HMDS farm is active, cut the network
-  until 2105 arrives, restore it, and record whether the farm reports 2106 or 2107. Idling does
-  not bring 2107: none came in 35 minutes
-  ([2107 on historical-data farms](wire-facts/protocol.md#2107-on-historical-data-farms)).
-  A 300 s cut does not either: both HMDS farms sent 2105, then 2106 before the 1102
-  ([Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing)).
-  Repeat with a cut of 20 minutes or more, and with the farm idle for 10 minutes before the cut.
-- **When:** needs an outage; a weekend is fine.
-
 ### A 1101 or 1102 with no 1100 before it on the session
 
 - **Rows:** link state: `Up` and a 1101 or 1102, counted as a gap.
 - **Run on paper TWS:** cuts of 5 s and 10 s bring no link or farm notice, and a 15 s cut brought
   1100 as the network returned
-  ([Internet outage: notices and timing](wire-facts/protocol.md#internet-outage-notices-and-timing)).
+  ([Internet cut](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)).
   Cut the network for 11 to 16 s, and connect a client after a cut but before TWS sends 1100;
   record whether a 1101 or 1102 comes with no 1100 or 2110 before it.
 - **When:** needs an outage; a weekend is fine.
@@ -164,13 +189,6 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
   including a session that connects during an outage and stays connected through a second one.
 - **When:** needs an outage; a weekend is fine.
 
-### A 1101 or 1102 while a historical-data farm still reports broken
-
-- **Rows:** farm wait: a 1101 or 1102 confirms the farms back and ends a wait.
-- **Run on paper TWS:** in the outage runs, record whether a 1101 or 1102 ever comes before every
-  HMDS farm has reported OK. In seven runs both HMDS OKs came before the 1102.
-- **When:** needs an outage; a weekend is fine.
-
 ### Start a client with connect_retry_for while TWS restarts, and record each attempt's error
 
 - **Rows:** connect retry: a refused port and a reset handshake are retried, any failure after a
@@ -199,7 +217,7 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
   at that restart and not at the 07:07 one ([A paper TWS restart that refuses the port, then
   connects](wire-facts/protocol.md#a-paper-tws-restart-that-refuses-the-port-then-connects)), so
   the run needs a restart that shows it. A held order did not survive the 07:07 restart
-  ([Held and resting orders across a TWS restart](wire-facts/orders.md#held-and-resting-orders-across-a-tws-restart)).
+  ([Orders across a TWS restart](wire-facts/orders.md#orders-across-a-tws-restart)).
 - **When:** a weekend, with a person to accept the disclaimer.
 
 ### Connect to TWS with its API disabled, and from a host it does not trust, and record each error
@@ -208,3 +226,16 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
 - **Run on paper TWS:** disable "Enable ActiveX and Socket Clients" and connect; then connect from
   a host missing from "Trusted IPs" (TWS asks, or refuses); record the error each gives.
 - **When:** a weekend is fine.
+
+## WSH event data (#1468)
+
+**Unblocked by:** an account entitled to WSH data. The paper account draws 10276 ("News feed is
+not allowed.") for every WSH request. Moved from #1468 and #1496 (closed).
+
+- **Limit cap.** What does TWS do with `WshEventDataBuilder::limit` above 100? If it rejects,
+  `subscribe()` returns a `ValidationError` above the cap; check the runtime-break policy first.
+- **Filter-request frames.** How many `wshEventData` frames does TWS send for
+  `wsh_event_data_by_filter`, and does it push later updates? One frame: deprecate
+  `WshEventFilterBuilder::subscribe()` in 6.x, remove in 7.0. Several: `fetch()` (#1511) cancels
+  after the first answer.
+- **Record** both in `docs/wire-facts/`.

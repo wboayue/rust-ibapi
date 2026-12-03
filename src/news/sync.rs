@@ -4,7 +4,7 @@ use super::common::{self, decoders, encoders};
 use super::*;
 use crate::client::blocking::{ClientRequestBuilders, Subscription, SubscriptionBuilderExt};
 use crate::client::sync::Client;
-use crate::common::request_helpers::{self, expect_proto};
+use crate::common::request_helpers::{self, expect_proto, OneShotKind};
 use crate::common::retry::blocking::retry_on_connection_reset;
 use crate::contracts::Contract;
 use crate::contracts::ContractId;
@@ -52,9 +52,9 @@ impl Client {
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
     ///
-    /// let news_bulletins = client.news_bulletins(AllMessages::Yes).expect("request news providers failed");
-    /// for news_bulletin in &news_bulletins {
-    ///   println!("news bulletin {news_bulletin:?}");
+    /// let subscription = client.news_bulletins(AllMessages::Yes).expect("news_bulletins failed");
+    /// for bulletin in subscription.iter_data() {
+    ///     println!("{bulletin:?}");
     /// }
     /// ```
     pub fn news_bulletins(&self, all_messages: AllMessages) -> Result<Subscription<NewsBulletin>, Error> {
@@ -83,8 +83,8 @@ impl Client {
     /// let client = Client::connect("127.0.0.1:4002", 100)?;
     ///
     /// let page = client.historical_news(265598, &["DJ-N", "BRFG"]).limit(10).page()?; // AAPL
-    /// for article in &page.articles {
-    ///     println!("{:?}: {}", article.time, article.headline);
+    /// for headline in &page.headlines {
+    ///     println!("{:?}: {}", headline.time, headline.headline);
     /// }
     /// # Ok(())
     /// # }
@@ -102,6 +102,9 @@ impl Client {
     ///
     /// An article type this version doesn't model comes back as [`ArticleType::Unknown`], with
     /// `article_text` as TWS sent it.
+    ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
     ///
     /// # Examples
     ///
@@ -151,7 +154,7 @@ impl Client {
     ///     }
     /// }
     /// ```
-    pub fn contract_news(&self, contract: &Contract, provider_codes: &[&str]) -> Result<Subscription<NewsArticle>, Error> {
+    pub fn contract_news(&self, contract: &Contract, provider_codes: &[&str]) -> Result<Subscription<NewsHeadline>, Error> {
         let builder = self.request();
         let request = encoders::encode_contract_news_request(builder.request_id(), contract, provider_codes)?;
         builder.send_with_context(request, common::tick_news_context(self.decoder_context()))
@@ -161,7 +164,9 @@ impl Client {
     ///
     /// # Arguments
     ///
-    /// * `provider_code` - Short codes indicating news provider, e.g. DJ-N.
+    /// * `provider_code` - Short code of a broad tape news source, e.g. BRFG. Not every code
+    ///   `news_providers` lists is one: TWS answers 321 for `DJ-N` (live: 2026-12-02, paper; see
+    ///   `docs/wire-facts/news.md#ticknews-through-reqmktdata-on-a-news-contract`).
     ///
     /// # Examples
     ///
@@ -180,7 +185,7 @@ impl Client {
     ///     }
     /// }
     /// ```
-    pub fn broad_tape_news(&self, provider_code: &str) -> Result<Subscription<NewsArticle>, Error> {
+    pub fn broad_tape_news(&self, provider_code: &str) -> Result<Subscription<NewsHeadline>, Error> {
         let builder = self.request();
         let request = encoders::encode_broad_tape_news_request(builder.request_id(), provider_code)?;
         builder.send_with_context(request, common::tick_news_context(self.decoder_context()))
@@ -188,7 +193,7 @@ impl Client {
 }
 
 /// The headline stream behind [`HistoricalNewsBuilder::subscribe`].
-pub(super) fn historical_news_subscription(request: &HistoricalNewsBuilder<'_, Client>) -> Result<Subscription<NewsArticle>, Error> {
+pub(super) fn historical_news_subscription(request: &HistoricalNewsBuilder<'_, Client>) -> Result<Subscription<NewsHeadline>, Error> {
     let builder = request.client.request();
     let message = request.encode(builder.request_id())?;
     builder.send(message)
@@ -197,7 +202,7 @@ pub(super) fn historical_news_subscription(request: &HistoricalNewsBuilder<'_, C
 /// The page behind [`HistoricalNewsBuilder::page`].
 pub(super) fn historical_news_page(request: &HistoricalNewsBuilder<'_, Client>) -> Result<HistoricalNewsPage, Error> {
     let client = request.client;
-    let deadline = request_helpers::blocking::one_shot_deadline(client);
+    let deadline = request_helpers::blocking::one_shot_deadline(client, OneShotKind::Download);
     retry_on_connection_reset(client, deadline, || {
         request_helpers::blocking::check_deadline(deadline)?;
         let builder = client.request();
@@ -209,7 +214,7 @@ pub(super) fn historical_news_page(request: &HistoricalNewsBuilder<'_, Client>) 
         let mut page = HistoricalNewsPage::default();
         loop {
             match request_helpers::blocking::next_frame(&subscription, deadline)? {
-                HistoricalNewsFrame::Article(article) => page.articles.push(article),
+                HistoricalNewsFrame::Headline(headline) => page.headlines.push(headline),
                 HistoricalNewsFrame::End { has_more } => {
                     page.has_more = has_more;
                     return Ok(page);

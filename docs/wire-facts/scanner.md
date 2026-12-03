@@ -31,8 +31,8 @@ Scanner subscriptions and their data rows. Format: [README](README.md).
 - **Not probed:** whether later refreshes of a bond scan repeat the 165, other instruments, RTH.
   Also not probed: a 165 as the *only* answer to a one-shot (`head_timestamp`, `histogram_data`,
   `historical_schedule`, `historical_ticks`). With 165 a warning, such a call would wait for an
-  answer, and on async without a limit unless `one_shot_timeout` is set. Every 165 seen so far
-  was followed by data or an end marker.
+  answer until the one-shot bound (30 minutes by default for these downloads)
+  runs out. Every 165 seen so far was followed by data or an end marker.
 
 ### Scanner required fields and maturity filters
 
@@ -64,8 +64,34 @@ Scanner subscriptions and their data rows. Format: [README](README.md).
   - `0`, `-2`, `-50` and `-2147483648` → 162 "Historical Market Data Service error
     message:Invalid response size limit".
 - The C# client defaults `NumberOfRows` to `-1` and sends it; leaving the field absent gets the
-  same rows. This is why `number_of_rows` is `Option<i32>` with `None` left off the wire, and
-  why `scanner_subscription` rejects `Some(n)` with `n < 1`.
-- **Not probed:** `2147483647` (`i32::MAX`, which the client left off the wire before #1383 and
-  now sends), whether the 50-row cap differs by account type or subscription, RTH, refreshes after
+  same rows. This is why `number_of_rows` is `Option<u16>` with `None` left off the wire, and
+  why `scanner_subscription` rejects `Some(0)`.
+- **Not probed:** `2147483647` (`i32::MAX`, which 5.x left off the wire; 6.0 can't send a count
+  above `u16::MAX`), whether the 50-row cap differs by account type or subscription, RTH, refreshes after
   the first frame.
+
+### Row fields: bond and index rows carry no `market_name`
+
+*Live 2026-12-03 00:56 ET (Thursday, off-hours), paper, server 226.*
+
+- `reqScannerSubscription` with `numberOfRows` 10, the raw `ScannerDataElement`s of the first
+  `ScannerData` frame of each scan, 60 rows over 6 scans:
+  - stock scans (`STK`, `MOST_ACTIVE` with `STK.US.MAJOR` and with no location code;
+    `TOP_PERC_GAIN` with `STK.US.MAJOR`) and an ETF scan (`ETF.EQ.US`, `ETF.EQ.US.MAJOR`,
+    `MOST_ACTIVE`), 40 rows: `rank`, `contract` and `market_name`. `market_name` equalled the
+    contract's `trading_class` in all 40 (`NMS`, `SCM`, `SOXL`, `SPY`, ...).
+  - a bond scan (`BOND`, `BOND.US`, `NEAR_MATURITY_DATE`), 10 rows, and an index scan
+    (`IND.US`, `IND.US`, `TOP_PERC_GAIN`), 10 rows: `rank` and `contract` only. The index rows'
+    contracts carried no `trading_class` either.
+  - every row carried a `contract`; `combo_key`, `distance`, `benchmark` and `projection` were
+    absent from all 60.
+- A row holds nothing else the crate decodes, so `ScannerData` carries `contract`,
+  `market_name: Option<String>` and `combo_key: Option<String>`, not a `ContractDetails`.
+- No row arrived without a contract. The C# client skips such a row, and so does
+  `decode_scanner_data_proto`, rather than return one with an empty `Contract`.
+- `FUT.US` / `MOST_ACTIVE` and `STOCK.EU` / `STK.EU.IBIS` / `MOST_ACTIVE` drew 492 (market
+  data permissions) and no rows.
+- Earlier, 2026-11-15 weekend, server 226: 2 stock scans and 3 bond scans, 25 rows, the same
+  pattern (`market_name` on stock rows only, no `combo_key`).
+- **Not probed:** futures, European stock and option scans (492 on this account), combo/EFP
+  scans, so what a `combo_key` holds is unknown; RTH; refreshes after the first frame.

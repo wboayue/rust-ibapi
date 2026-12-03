@@ -5,7 +5,7 @@ use super::types::{AttachedOrderIds, BracketOrderIds};
 use crate::client::r#async::Client;
 use crate::errors::Error;
 use crate::orders::PlaceOrder;
-use crate::orders::{Action, OrderId, OrderType};
+use crate::orders::{Action, OrderType};
 use crate::subscriptions::SubscriptionItemStreamExt;
 
 impl OrderBuilder<ClientBound<'_, Client>, Action, OrderType> {
@@ -19,6 +19,17 @@ impl OrderBuilder<ClientBound<'_, Client>, Action, OrderType> {
     /// has reached 1,500,000,000 (reserved for request ids).
     ///
     /// # Examples
+    ///
+    /// ```no_run
+    /// # async fn run(client: &ibapi::Client) -> Result<(), ibapi::Error> {
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let contract = Contract::stock("AAPL").build();
+    /// let order_id = client.order(&contract).buy(100).limit(150.0).submit().await?;
+    /// println!("submitted order {order_id}");
+    /// # Ok(())
+    /// # }
+    /// ```
     ///
     /// `submit` needs a side and an order type. Without the order type:
     ///
@@ -53,6 +64,21 @@ impl OrderBuilder<ClientBound<'_, Client>, Action, OrderType> {
     /// [`OrderBuilder::build`]); [`Error::OrderIdInRequestRange`] if the client's next order id
     /// has reached 1,500,000,000 (reserved for request ids); the error TWS returns if it rejects the what-if order;
     /// [`Error::UnexpectedEndOfStream`] if the reply ends without the order's state.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # async fn run(client: &ibapi::Client) -> Result<(), ibapi::Error> {
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let contract = Contract::stock("AAPL").build();
+    /// // A what-if order: TWS reports its margin and commission impact without placing it.
+    /// let state = client.order(&contract).buy(100).limit(150.0).analyze().await?;
+    /// println!("initial margin after: {:?}", state.initial_margin_after);
+    /// println!("commission: {:?} {}", state.commission_and_fees, state.commission_and_fees_currency);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub async fn analyze(mut self) -> Result<crate::orders::OrderState, Error> {
         self.fields.what_if = true;
         let ClientBound { client, contract } = self.target;
@@ -153,9 +179,7 @@ impl BracketOrderBuilder<'_, Client, OrderType, f64, f64> {
     pub async fn submit_all(self) -> Result<BracketOrderIds, Error> {
         let ClientBound { client, contract } = self.parent_builder.target;
         let (orders, ids) = self.build_with_ids(|| client.next_order_id())?;
-        client
-            .submit_orders(orders.iter().map(|order| (OrderId::from(order.order_id), contract, order)))
-            .await?;
+        client.submit_orders(orders.iter().map(|order| (order.order_id, contract, order))).await?;
         Ok(ids)
     }
 }

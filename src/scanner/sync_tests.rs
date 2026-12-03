@@ -138,21 +138,25 @@ fn scanner_subscription() {
 
     let first = &scanner_data[0][0];
     assert_eq!(first.rank, 0);
-    assert_eq!(first.contract_details.contract.symbol, Symbol::from("SVMH"));
-    assert_eq!(first.contract_details.contract.security_type, Some(SecurityType::Stock));
-    assert_eq!(first.contract_details.contract.exchange, Exchange::from("SMART"));
+    assert_eq!(first.contract.symbol, Symbol::from("SVMH"));
+    assert_eq!(first.contract.security_type, Some(SecurityType::Stock));
+    assert_eq!(first.contract.exchange, Exchange::from("SMART"));
+    assert_eq!(first.market_name.as_deref(), Some("NMS"));
+    assert_eq!(first.combo_key, None);
 
     let second = &scanner_data[0][1];
     assert_eq!(second.rank, 1);
-    assert_eq!(second.contract_details.contract.symbol, Symbol::from("GTI"));
-    assert_eq!(second.contract_details.contract.security_type, Some(SecurityType::Stock));
-    assert_eq!(second.contract_details.contract.exchange, Exchange::from("SMART"));
+    assert_eq!(second.contract.symbol, Symbol::from("GTI"));
+    assert_eq!(second.contract.security_type, Some(SecurityType::Stock));
+    assert_eq!(second.contract.exchange, Exchange::from("SMART"));
 
     let third = &scanner_data[0][2];
     assert_eq!(third.rank, 2);
-    assert_eq!(third.contract_details.contract.symbol, Symbol::from("LITM"));
-    assert_eq!(third.contract_details.contract.security_type, Some(SecurityType::Stock));
-    assert_eq!(third.contract_details.contract.exchange, Exchange::from("SMART"));
+    assert_eq!(third.contract.symbol, Symbol::from("LITM"));
+    assert_eq!(third.contract.security_type, Some(SecurityType::Stock));
+    assert_eq!(third.contract.exchange, Exchange::from("SMART"));
+    assert_eq!(third.market_name.as_deref(), Some("SCM"));
+    assert_eq!(third.combo_key, None);
 
     drop(subscription);
 

@@ -4,7 +4,7 @@ use crate::common::test_utils::helpers::assert_rejects_text_framing;
 use crate::common::test_utils::helpers::{binary_text, proto_error_response, proto_response, CapturingSink};
 use crate::messages::IncomingMessages;
 use crate::messages::MESSAGE_ID_LEN;
-use crate::subscriptions::{DroppedFrame, NoticeEvent};
+use crate::notices::{DroppedFrame, NoticeEvent};
 use crate::testdata::builders::orders::next_valid_id;
 use crate::testdata::builders::ResponseProtoEncoder;
 use std::sync::{Arc, Mutex};
@@ -678,7 +678,7 @@ fn startup_message_message_type_typed_variants() {
         IncomingMessages::AccountDownloadEnd
     );
     assert_eq!(
-        StartupMessage::Execution(ExecutionData::default()).message_type(),
+        StartupMessage::ExecutionData(ExecutionData::default()).message_type(),
         IncomingMessages::ExecutionData
     );
     assert_eq!(
@@ -832,8 +832,8 @@ fn dispatch_unsolicited_execution_typed() {
     let captured: Arc<Mutex<Option<crate::orders::ExecutionData>>> = Arc::new(Mutex::new(None));
     let captured_clone = captured.clone();
     let cb = move |msg: StartupMessage| match msg {
-        StartupMessage::Execution(e) => *captured.lock().unwrap() = Some(e),
-        other => panic!("expected Execution, got {other:?}"),
+        StartupMessage::ExecutionData(e) => *captured.lock().unwrap() = Some(e),
+        other => panic!("expected ExecutionData, got {other:?}"),
     };
 
     dispatch_unsolicited_message(&message, &startup_ctx(&cb));

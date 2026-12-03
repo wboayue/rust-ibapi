@@ -4,7 +4,7 @@ use crate::contracts::Contract;
 use crate::messages::OutgoingMessages;
 use crate::orders::{ApiOnly, AutoBind, ExecutionFilter, ExerciseAction, HedgeShortSale, Order, OrderCancel, OrderCondition, SoftDollarTier};
 use crate::proto;
-use crate::proto::encoders::{some_bool, some_display, some_f64_ne, some_i32_ne, some_i64_ne, some_str, tag_values_to_map};
+use crate::proto::encoders::{some_bool, some_display, some_f64_ne, some_i32_ne, some_i64_ne, some_security_type, some_str, tag_values_to_map};
 use crate::Error;
 use crate::ToField;
 
@@ -134,6 +134,7 @@ pub(crate) fn encode_exercise_options(
 pub(crate) fn encode_order(order: &Order) -> proto::Order {
     let hedge = order.delta_neutral.as_ref();
     let (hedge_short_sale, hedge_slot, hedge_location) = hedge.map_or(&HedgeShortSale::No, |h| &h.short_sale).to_wire();
+    let (slot_code, slot_location) = order.short_sale_slot.to_wire();
     let proto_order = proto::Order {
         client_id: some_i32_ne(order.client_id, 0),
         perm_id: some_i64_ne(order.perm_id, 0),
@@ -180,10 +181,10 @@ pub(crate) fn encode_order(order: &Order) -> proto::Order {
         reference_price_type: order.reference_price_type.map(i32::from),
         delta_neutral_order_type: hedge.and_then(|h| some_str(h.order_type.as_str())),
         delta_neutral_aux_price: hedge.and_then(|h| h.aux_price),
-        delta_neutral_con_id: hedge.and_then(|h| some_i32_ne(h.con_id, 0)),
+        delta_neutral_con_id: hedge.and_then(|h| some_i32_ne(h.contract_id, 0)),
         delta_neutral_open_close: hedge.and_then(|h| h.open_close.as_ref()).and_then(|oc| some_str(oc.as_str())),
         delta_neutral_short_sale: some_bool(hedge_short_sale),
-        delta_neutral_short_sale_slot: some_i32_ne(i32::from(hedge_slot), 0),
+        delta_neutral_short_sale_slot: some_i32_ne(hedge_slot, 0),
         delta_neutral_designated_location: some_str(hedge_location),
         scale_init_level_size: order.scale_init_level_size,
         scale_subs_level_size: order.scale_subs_level_size,
@@ -208,8 +209,8 @@ pub(crate) fn encode_order(order: &Order) -> proto::Order {
         override_percentage_constraints: some_bool(order.override_percentage_constraints),
         open_close: order.open_close.as_ref().and_then(|oc| some_str(oc.as_str())),
         origin: some_i32_ne(i32::from(order.origin), 0),
-        short_sale_slot: some_i32_ne(i32::from(order.short_sale_slot), 0),
-        designated_location: some_str(&order.designated_location),
+        short_sale_slot: some_i32_ne(slot_code, 0),
+        designated_location: some_str(slot_location),
         exempt_code: some_i32_ne(order.exempt_code, 0),
         delta_neutral_settling_firm: hedge.and_then(|h| some_str(&h.settling_firm)),
         delta_neutral_clearing_account: hedge.and_then(|h| some_str(&h.clearing_account)),
@@ -241,6 +242,7 @@ pub(crate) fn encode_order(order: &Order) -> proto::Order {
         conditions: encode_conditions(&order.conditions),
         conditions_cancel_order: some_bool(order.conditions_cancel_order),
         conditions_ignore_rth: some_bool(order.conditions_ignore_rth),
+        #[allow(deprecated)] // upstream: use conditions_include_early
         conditions_include_overnight: some_bool(order.conditions_include_overnight),
         model_code: some_str(&order.model_code),
         ext_operator: some_str(&order.ext_operator),
@@ -266,7 +268,10 @@ pub(crate) fn encode_order(order: &Order) -> proto::Order {
         customer_account: some_str(&order.customer_account),
         professional_customer: some_bool(order.professional_customer),
         bond_accrued_interest: some_str(&order.bond_accrued_interest),
+        #[allow(deprecated)] // upstream: use include_early
         include_overnight: some_bool(order.include_overnight),
+        include_early: some_bool(order.include_early),
+        conditions_include_early: some_bool(order.conditions_include_early),
         manual_order_indicator: order.manual_order_indicator,
         submitter: some_str(&order.submitter),
         auto_cancel_parent: some_bool(order.auto_cancel_parent),
@@ -279,7 +284,7 @@ pub(crate) fn encode_order(order: &Order) -> proto::Order {
         } else {
             Some(order.filled_quantity.to_string())
         },
-        ref_futures_con_id: order.ref_futures_con_id,
+        ref_futures_con_id: order.ref_futures_contract_id,
         shareholder: some_str(&order.shareholder),
         route_marketable_to_bbo: order.route_marketable_to_bbo.map(i32::from),
         parent_perm_id: order.parent_perm_id,
@@ -325,7 +330,7 @@ fn encode_condition(condition: &OrderCondition) -> proto::OrderCondition {
         }
         OrderCondition::Execution(c) => {
             proto_cond.symbol = some_str(&c.symbol);
-            proto_cond.sec_type = some_str(&c.security_type);
+            proto_cond.sec_type = some_security_type(c.security_type.as_ref());
             proto_cond.exchange = some_str(&c.exchange);
         }
         OrderCondition::Volume(c) => {
@@ -374,10 +379,10 @@ fn encode_soft_dollar_tier(tier: &SoftDollarTier) -> Option<proto::SoftDollarTie
 pub(crate) fn encode_execution_filter(filter: &ExecutionFilter) -> proto::ExecutionFilter {
     proto::ExecutionFilter {
         client_id: filter.client_id,
-        acct_code: some_str(&filter.account_code),
+        acct_code: some_str(&filter.account),
         time: filter.time.as_ref().map(ToField::to_field),
         symbol: some_str(&filter.symbol),
-        sec_type: some_str(&filter.security_type),
+        sec_type: some_security_type(filter.security_type.as_ref()),
         exchange: some_str(&filter.exchange),
         side: some_display(filter.side.as_ref()),
         last_n_days: some_i32_ne(filter.last_n_days, 0),
@@ -413,7 +418,7 @@ pub(crate) fn encode_attached_orders(order: &Order) -> Option<proto::AttachedOrd
 
 fn encode_order_cancel(order_cancel: &OrderCancel) -> proto::OrderCancel {
     proto::OrderCancel {
-        manual_order_cancel_time: some_str(&order_cancel.manual_order_cancel_time),
+        manual_order_cancel_time: order_cancel.manual_order_cancel_time.as_ref().map(ToField::to_field),
         ext_operator: some_str(&order_cancel.ext_operator),
         manual_order_indicator: order_cancel.manual_order_indicator,
     }

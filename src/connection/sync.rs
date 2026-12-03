@@ -12,10 +12,10 @@ use super::common::{
 use super::ConnectionMetadata;
 use crate::errors::Error;
 use crate::messages::{encode_raw_length, Notice, ResponseMessage};
-use crate::subscriptions::NoticeEvent;
+use crate::notices::NoticeEvent;
 use crate::transport::common::{lock, FibonacciBackoff, MAX_RECONNECT_ATTEMPTS, RECONNECT_BACKOFF_MAX_SECS};
 use crate::transport::recorder::MessageRecorder;
-use crate::transport::sync::{NoticeBroadcaster, ShutdownSignal, Stream, TcpSocket, STARTUP_TIMEOUT_LIMIT};
+use crate::transport::sync::{Connector, NoticeBroadcaster, ShutdownSignal, Socket, Stream, STARTUP_TIMEOUT_LIMIT};
 
 type Response = Result<ResponseMessage, Error>;
 
@@ -56,19 +56,22 @@ impl<S: Stream> std::fmt::Debug for Connection<S> {
     }
 }
 
-impl Connection<TcpSocket> {
-    /// Open the socket and run the TWS handshake. Settings come from the
+impl Connection<Socket> {
+    /// Open the stream and run the TWS handshake. Settings come from the
     /// builder's validated `ConnectionConfig`.
     ///
     /// `notice_broadcaster` is shared with any pre-bound `NoticeStream`; the
     /// builder allocates it (and the matching receiver) before calling here.
     /// Persists across reconnects.
     pub(crate) fn connect(config: ConnectionConfig, notice_broadcaster: Arc<NoticeBroadcaster>) -> Result<Self, Error> {
-        let socket = match config.endpoint {
-            Endpoint::Tcp { address, tcp_no_delay } => TcpSocket::connect(&address, tcp_no_delay)?,
+        let connector = match config.endpoint {
+            Endpoint::Tcp { address, tcp_no_delay } => Connector::tcp(address, tcp_no_delay),
+            Endpoint::BlockingStream(connector) => connector,
+            // The blocking builder only sets a blocking connector.
             #[cfg(feature = "async")]
-            Endpoint::Stream(_) => return Err(Error::InvalidArgument("ClientBuilder: the blocking client has no connector".into())),
+            Endpoint::Stream(_) => return Err(Error::InvalidArgument("internal: an async connector reached the blocking client".into())),
         };
+        let socket = Socket::connect(connector)?;
         let mut connection = Self::with_socket(socket, config.client_id, config.startup_callback, notice_broadcaster);
         connection.max_reconnect_attempts = config.max_reconnect_attempts;
         connection.establish_connection()?;
@@ -176,6 +179,14 @@ impl<S: Stream> Connection<S> {
         metadata.clone()
     }
 
+    /// This connection's order-id floor: the `nextValidId` its handshake read.
+    /// No earlier connection with this client id used an id at or above it
+    /// (live 2026-11-30, Gateway 226); an exercise's id can repeat after a
+    /// disconnect (live 2026-11-13, TWS 223).
+    pub(crate) fn order_id_floor(&self) -> i32 {
+        lock(&self.connection_metadata).next_order_id
+    }
+
     /// Get the server version
     pub(crate) fn server_version(&self) -> i32 {
         let connection_metadata = self.connection_metadata.lock().unwrap();
@@ -254,7 +265,7 @@ impl<S: Stream> Connection<S> {
     /// Establish connection to TWS
     pub(crate) fn establish_connection(&self) -> Result<(), Error> {
         // The socket is open: the session begins before the handshake's notices.
-        self.notice_broadcaster.farms.transport_up();
+        self.notice_broadcaster.link.transport_up();
         self.handshake()?;
         require_protobuf_support(self.server_version())?;
         self.start_api()?;

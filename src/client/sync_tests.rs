@@ -110,6 +110,22 @@ fn connect_handshakes_against_real_socket() {
     assert_eq!(client.next_order_id(), 9000);
 }
 
+/// The builder's `connector` reaches the handshake over the caller's stream,
+/// with no `address`. Twin of the async test of the same name.
+#[test]
+fn connector_handshakes_over_caller_stream() {
+    let (addr, _h) = spawn_handshake_listener(default_handshake_frames());
+
+    let client = Client::builder()
+        .connector(move || std::net::TcpStream::connect(addr))
+        .client_id(100)
+        .connect()
+        .expect("connect over connector");
+
+    assert_eq!(client.server_version(), SERVER_VERSION);
+    assert_eq!(client.handshake_managed_accounts(), [TEST_ACCOUNT]);
+}
+
 /// `IBAPI_RAW_CAPTURE_DIR` has to reach the production socket, not just the
 /// frame-reading free function, and what it writes has to be the wire bytes
 /// with their length prefixes intact. That prefix is the field
@@ -240,9 +256,9 @@ fn server_version_follows_reconnect_handshake() {
 fn link_state_includes_the_notice_in_hand() {
     use crate::common::test_utils::helpers::error_frame;
     use crate::connection::sync::Connection;
-    use crate::messages::{ConnectivityStatus, DataFarm, DataFarmKind};
+    use crate::notices::TwsLink;
+    use crate::notices::{ConnectivityStatus, DataFarm, DataFarmKind};
     use crate::transport::sync::{MemoryStream, TcpMessageBus};
-    use crate::TwsLink;
 
     let stream = MemoryStream::default();
     let connection = Connection::stubbed(stream.clone(), 28);
@@ -282,8 +298,8 @@ fn link_state_includes_the_notice_in_hand() {
 fn link_state_reads_2110_as_link_lost() {
     use crate::common::test_utils::helpers::error_frame;
     use crate::connection::sync::Connection;
+    use crate::notices::TwsLink;
     use crate::transport::sync::{MemoryStream, TcpMessageBus};
-    use crate::TwsLink;
 
     let stream = MemoryStream::default();
     let connection = Connection::stubbed(stream.clone(), 28);
@@ -359,7 +375,7 @@ fn connect_meets_notice_10141_as_a_paper_disclaimer() {
     let disclaimer = notices
         .try_iter()
         .filter_map(|event| match event {
-            crate::subscriptions::NoticeEvent::Notice(notice) => Some(notice),
+            crate::notices::NoticeEvent::Notice(notice) => Some(notice),
             _ => None,
         })
         .find(|notice| notice.code == PAPER_DISCLAIMER_CODE);

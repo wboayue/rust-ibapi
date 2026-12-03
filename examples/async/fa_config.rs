@@ -3,8 +3,8 @@
 //! Fetches the Financial Advisor groups or aliases XML.
 //!
 //! ```bash
-//! cargo run --example async_request_fa -- groups
-//! cargo run --example async_request_fa -- aliases
+//! cargo run --example async_fa_config -- groups
+//! cargo run --example async_fa_config -- aliases
 //! ```
 
 use ibapi::accounts::FaDataType;
@@ -26,7 +26,7 @@ async fn main() {
 
     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
 
-    let cfg = client.request_fa(fa_data_type).await.expect("request_fa failed");
+    let cfg = client.fa_config(fa_data_type).await.expect("fa_config failed");
 
     println!("FA config ({:?}):\n{}", cfg.fa_data_type, cfg.xml);
 }

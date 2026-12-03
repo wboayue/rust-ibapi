@@ -66,12 +66,12 @@ fn decode_open_order_id_prefers_order_then_top_level() {
 /// TWS leaves `refFuturesConId` out of a stock order's frame (live, server 226); absent
 /// must not read as con id 0.
 #[test]
-fn decode_open_order_ref_futures_con_id_by_presence() {
+fn decode_open_order_ref_futures_contract_id_by_presence() {
     for (label, sent, expected) in [("sent", Some(495512563), Some(495512563)), ("absent", None, None)] {
         let mut proto_msg = crate::testdata::builders::orders::open_order().to_proto();
         proto_msg.order.as_mut().unwrap().ref_futures_con_id = sent;
         let result = decode_open_order_proto(proto_msg).unwrap();
-        assert_eq!(result.order.ref_futures_con_id, expected, "{label}");
+        assert_eq!(result.order.ref_futures_contract_id, expected, "{label}");
     }
 }
 
@@ -191,6 +191,7 @@ fn decode_execution_data_proto_works() {
             price: Some(152.5),
             perm_id: Some(99999),
             is_price_revision_pending: Some(true),
+            order_ref: Some("ref1".into()),
             ..Default::default()
         }),
     };
@@ -199,6 +200,8 @@ fn decode_execution_data_proto_works() {
     assert_eq!(result.request_id, 42);
     assert_eq!(result.contract.contract_id, 265598);
     assert_eq!(result.execution.execution_id, "exec001");
+    assert_eq!(result.execution.account, "DU1234");
+    assert_eq!(result.execution.order_ref, "ref1");
     assert_eq!(result.execution.shares, 50.0);
     assert_eq!(result.execution.price, 152.5);
     assert_eq!(result.execution.perm_id, 99999);
@@ -686,6 +689,28 @@ fn proto_order() -> proto::Order {
 }
 
 #[test]
+fn decode_order_short_sale_slot_keeps_location_only_for_third_party() {
+    for (slot, expected) in [
+        (
+            2,
+            ShortSaleSlot::ThirdParty {
+                designated_location: "XYZ".into(),
+            },
+        ),
+        (1, ShortSaleSlot::Broker),
+        (0, ShortSaleSlot::None),
+    ] {
+        let order = decode_order(&proto::Order {
+            short_sale_slot: Some(slot),
+            designated_location: Some("XYZ".into()),
+            ..proto_order()
+        })
+        .unwrap();
+        assert_eq!(order.short_sale_slot, expected, "slot {slot}");
+    }
+}
+
+#[test]
 fn decode_order_absent_short_sale_slots_are_none() {
     let order = decode_order(&proto_order()).unwrap();
     assert_eq!(order.short_sale_slot, ShortSaleSlot::None);
@@ -799,6 +824,7 @@ fn decode_order_tri_state_flags() {
 // === decode_order conditions_include_overnight ===
 
 #[test]
+#[allow(deprecated)] // upstream deprecated the overnight proto fields
 fn decode_order_maps_conditions_include_overnight() {
     let proto_order = proto::Order {
         conditions_include_overnight: Some(true),
@@ -812,6 +838,31 @@ fn decode_order_maps_conditions_include_overnight() {
 fn decode_order_conditions_include_overnight_absent_is_false() {
     let order = decode_order(&proto_order()).unwrap();
     assert!(!order.conditions_include_overnight);
+}
+
+// === decode_order include_early ===
+
+#[test]
+fn decode_order_maps_include_early() {
+    // (label, include_early, conditions_include_early): one flag at a time, so a crossed mapping fails.
+    let cases = [("include_early only", true, false), ("conditions_include_early only", false, true)];
+    for (label, include_early, conditions_include_early) in cases {
+        let proto_order = proto::Order {
+            include_early: Some(include_early),
+            conditions_include_early: Some(conditions_include_early),
+            ..proto_order()
+        };
+        let order = decode_order(&proto_order).unwrap();
+        assert_eq!(order.include_early, include_early, "{label}");
+        assert_eq!(order.conditions_include_early, conditions_include_early, "{label}");
+    }
+}
+
+#[test]
+fn decode_order_include_early_absent_is_false() {
+    let order = decode_order(&proto_order()).unwrap();
+    assert!(!order.include_early);
+    assert!(!order.conditions_include_early);
 }
 
 // === decode_order order_type ===
@@ -893,6 +944,16 @@ fn decode_order_maps_known_tif() {
         ..proto_order()
     };
     assert_eq!(decode_order(&proto_order).unwrap().tif, TimeInForce::GoodTillCrossing);
+}
+
+// TWS echoes a crypto order's time in force as `Minutes`
+#[test]
+fn decode_order_maps_minutes_tif() {
+    let proto_order = proto::Order {
+        tif: Some("Minutes".to_string()),
+        ..proto_order()
+    };
+    assert_eq!(decode_order(&proto_order).unwrap().tif, TimeInForce::Minutes);
 }
 
 #[test]
@@ -1032,7 +1093,7 @@ fn decode_order_delta_neutral_hedge_round_trips() {
         order.delta_neutral,
         Some(DeltaNeutralHedge {
             aux_price: Some(0.5),
-            con_id: 265598,
+            contract_id: 265598,
             settling_firm: "FIRM".into(),
             clearing_account: "ACCT".into(),
             clearing_intent: "Away".into(),
@@ -1113,7 +1174,13 @@ fn decode_order_preserves_unknown_integer_codes() {
     assert_eq!(order.volatility_type, Some(VolatilityType::Unknown(9)));
     assert_eq!(order.reference_price_type, Some(ReferencePriceType::Unknown(9)));
     assert_eq!(order.origin, OrderOrigin::Unknown(9));
-    assert_eq!(order.short_sale_slot, ShortSaleSlot::Unknown(9));
+    assert_eq!(
+        order.short_sale_slot,
+        ShortSaleSlot::Unknown {
+            slot: 9,
+            designated_location: String::new()
+        }
+    );
     assert_eq!(
         order.delta_neutral.unwrap().short_sale,
         HedgeShortSale::Unknown {
@@ -1197,6 +1264,33 @@ fn decode_order_preserves_unknown_condition_type() {
                 ..Default::default()
             }),
         ]
+    );
+}
+
+#[test]
+fn decode_order_condition_types_execution_security_type() {
+    use crate::contracts::SecurityType;
+    use crate::orders::ExecutionCondition;
+
+    let condition = decode_order_condition(&populated_condition(5)).unwrap();
+    assert_eq!(
+        condition,
+        OrderCondition::Execution(ExecutionCondition {
+            symbol: "AAPL".into(),
+            security_type: Some(SecurityType::Stock),
+            exchange: "SMART".into(),
+            is_conjunction: false,
+        })
+    );
+
+    let unset = decode_order_condition(&proto::OrderCondition {
+        r#type: Some(5),
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(
+        matches!(unset, OrderCondition::Execution(ExecutionCondition { security_type: None, .. })),
+        "{unset:?}"
     );
 }
 
@@ -1287,6 +1381,90 @@ fn decode_order_state_sentinel_suggested_size_is_none() {
         ..Default::default()
     };
     assert_eq!(decode_order_state(&state).unwrap().suggested_size, None);
+}
+
+/// TWS API 1053.01 fields 31–43, each decoded when present.
+#[test]
+fn decode_order_state_api_1053_fields() {
+    let state = proto::OrderState {
+        status: Some("Submitted".into()),
+        average_price: Some(101.25),
+        submitted_quantity: Some("100".into()),
+        current_price: Some(101.5),
+        broker_to_client_assigned_number: Some("B2C-1".into()),
+        exchange_to_fund: Some("NASDAQ".into()),
+        recent_submit_modify_time: Some("20261202 09:31:00".into()),
+        submit_time: Some("20261202 09:30:00".into()),
+        routing_strategy: Some("SMART".into()),
+        assigned_to: Some("desk1".into()),
+        trailing_key: Some("TK1".into()),
+        cross_type: Some("CROSS".into()),
+        ticket_owner_session: Some("session1".into()),
+        scale_progress: Some(3),
+        ..Default::default()
+    };
+    let decoded = decode_order_state(&state).unwrap();
+    assert_eq!(decoded.average_price, Some(101.25));
+    assert_eq!(decoded.submitted_quantity, Some(100.0));
+    assert_eq!(decoded.current_price, Some(101.5));
+    assert_eq!(decoded.broker_to_client_assigned_number, "B2C-1");
+    assert_eq!(decoded.exchange_to_fund, "NASDAQ");
+    assert_eq!(decoded.recent_submit_modify_time, "20261202 09:31:00");
+    assert_eq!(decoded.submit_time, "20261202 09:30:00");
+    assert_eq!(decoded.routing_strategy, "SMART");
+    assert_eq!(decoded.assigned_to, "desk1");
+    assert_eq!(decoded.trailing_key, "TK1");
+    assert_eq!(decoded.cross_type, "CROSS");
+    assert_eq!(decoded.ticket_owner_session, "session1");
+    assert_eq!(decoded.scale_progress, Some(3));
+}
+
+/// Absent, as Gateway 226 sends them (`docs/wire-facts/orders.md`), and the
+/// upstream "unset" values: `None` or empty.
+#[test]
+fn decode_order_state_api_1053_fields_absent_or_unset() {
+    let absent = proto::OrderState {
+        status: Some("Submitted".into()),
+        ..Default::default()
+    };
+    let unset = proto::OrderState {
+        status: Some("Submitted".into()),
+        average_price: Some(f64::MAX),
+        submitted_quantity: Some("2147483647".into()),
+        current_price: Some(f64::MAX),
+        scale_progress: Some(i32::MAX),
+        ..Default::default()
+    };
+    for (label, state) in [("absent", absent), ("unset", unset)] {
+        let decoded = decode_order_state(&state).unwrap();
+        assert_eq!(decoded.average_price, None, "{label}");
+        assert_eq!(decoded.submitted_quantity, None, "{label}");
+        assert_eq!(decoded.current_price, None, "{label}");
+        assert_eq!(decoded.scale_progress, None, "{label}");
+        for (field, value) in [
+            ("broker_to_client_assigned_number", &decoded.broker_to_client_assigned_number),
+            ("exchange_to_fund", &decoded.exchange_to_fund),
+            ("recent_submit_modify_time", &decoded.recent_submit_modify_time),
+            ("submit_time", &decoded.submit_time),
+            ("routing_strategy", &decoded.routing_strategy),
+            ("assigned_to", &decoded.assigned_to),
+            ("trailing_key", &decoded.trailing_key),
+            ("cross_type", &decoded.cross_type),
+            ("ticket_owner_session", &decoded.ticket_owner_session),
+        ] {
+            assert_eq!(value, "", "{label}: {field}");
+        }
+    }
+}
+
+#[test]
+fn decode_order_state_rejects_malformed_submitted_quantity() {
+    let state = proto::OrderState {
+        status: Some("Submitted".into()),
+        submitted_quantity: Some("abc".into()),
+        ..Default::default()
+    };
+    assert_decimal_parse_error(decode_order_state(&state), "abc");
 }
 
 #[test]

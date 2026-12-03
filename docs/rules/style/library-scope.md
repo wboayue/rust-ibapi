@@ -10,9 +10,10 @@ triggers:
   - adding a timer, retry budget, grace window or polling cadence to a public API
   - reviewing a PR motivated by a downstream framework's needs
   - triaging open PRs by where their code belongs
+  - adding a public item, or reviewing a PR that adds one
 symbols: [Quote, account_summary_snapshots, resubscribing, between, Notice]
-related: [review-claims, restrict-after-callers, narrow-reexports, param-budget]
-precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1385"]
+related: [review-claims, restrict-after-callers, narrow-reexports, param-budget, user-docs-sync]
+precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1272", "#1385", "#1401", "#1408", "#1525", "#1538"]
 ---
 
 A public item belongs in `ibapi` when at least one holds:
@@ -50,7 +51,8 @@ the machine they bound.
 
 Triage labels: `scope:library` (passes), `scope:borderline` (passes if thinned: a fixed number
 made caller-settable, an uncalled piece dropped), `scope:application` (companion crate or the
-consumer's framework, such as its execution engine).
+consumer's framework, such as its execution engine). A `scope:borderline` PR is thinned before
+it merges, not in a follow-up.
 
 ## Why
 
@@ -64,6 +66,11 @@ change to revise, and its tests and docs are maintained here.
 "Every consumer writes this" is evidence of demand, not of placement. A companion crate serves
 the same demand without binding the client's release cycle to it, and can depend on `ibapi`
 for the wire facts it rests on.
+
+Between majors the stakes rise: `main` takes no breaking changes, which park on `release/7.x` until the next one opens
+([user docs sync](../docs/user-docs-sync.md)), so a public item that turns out to be policy
+cannot be removed, and its built-in policy cannot change, until then. Thinning after merge
+leaves a deprecated shape behind.
 
 ## Precedents
 
@@ -81,5 +88,26 @@ for the wire facts it rests on.
   observed. In under condition 1 (it needs the reconnect signal). The line runs through its
   extensions: reopening on a notice a probe recorded stays in, but timers and waits layered on
   it are policy and need a caller-settable knob or a companion crate.
+- #1408 (thinned from #1315, `scope:borderline`) — reopening keep-up-to-date bars after 10182.
+  #1315 added a 15-minute limit and a 30 s minimum. #1408 dropped both: the wait ends on a
+  recovery TWS reports, which is the wire fact (a request sent earlier is held, and one sent while
+  TWS never reports recovery goes unanswered). No knob was needed once the probe showed the timers
+  bought nothing. One unprobed choice remains, kept because it fails safe: a lagged notice stream
+  reopens at once (TWS holds a request sent early).
+- #1272 (`scope:borderline`) — `submit_linked_orders` set `transmit` on the last order only, a
+  policy that strands every order but the last when the batch is not one chain. Thinned to a
+  public `submit_orders` that sends each order as built: the all-checked-before-sending preflight
+  needs crate-private checks and id reservation (condition 1), and the crate's OCA and bracket
+  submits call it (condition 2). The policy part became a sentence of rustdoc (#1391).
 - #1385 (open, tagged `scope:application`) — `OrderEvidence` has no in-crate caller and no
   named consumer. Update this line with how it ends.
+- #1401 — settling an order rejection that arrives before any status: in under condition 1,
+  since only the crate knows the connection's handshake `nextValidId`, which tells an older
+  order's refused modify from a new order TWS never created. The lookup it runs is the one
+  `wait_for_fill` already did.
+- #1525 — `Client::front_month`: in as a wire fact with no policy. TWS answers a continuous
+  future's `contract_details` with IB's front contract, and IB picks the roll; the method only
+  chains that answer to a lookup by id. A roll rule of the caller's own (days before expiry,
+  volume) stays out: `any_month()` lists the months for it.
+- #1538 — the trigger widened from trackers and timers to any added public item, for authors and
+  reviewers alike, after 6.0 shipped and made a misplaced item permanent until the next major.

@@ -1,9 +1,9 @@
 //! Table-driven test data for orders module tests
 
-use crate::common::test_utils::helpers::{proto_error_response, proto_response};
+use crate::common::test_utils::helpers::{decode_request_proto, proto_error_response, proto_response, request_message_count};
 use crate::contracts::{Contract, SecurityType};
 use crate::messages::{IncomingMessages, ResponseMessage, ORDER_PRESET_TIF_CODE};
-use crate::orders::{OptionExerciseType, Order, OrderLookup, OrderStatusKind, OrderType, PlaceOrder, WhatIfType};
+use crate::orders::{Action, OptionExerciseType, Order, OrderLookup, OrderStatusKind, OrderType, PlaceOrder, WhatIfType};
 use crate::server_versions;
 use crate::subscriptions::SubscriptionItem;
 use crate::testdata::builders::orders::{
@@ -11,6 +11,7 @@ use crate::testdata::builders::orders::{
 };
 use crate::testdata::builders::ResponseProtoEncoder;
 use crate::Error;
+use crate::{proto, stubs::MessageBusStub};
 use std::time::Duration;
 
 /// An order field gated above the connection floor: the server version it needs and the
@@ -93,6 +94,18 @@ pub(crate) const ORDER_PARAM_GATES: &[ParamGate] = &[
         feature: "conditions include overnight",
         set: |order| order.conditions_include_overnight = true,
     },
+    ParamGate {
+        name: "include_early",
+        version: server_versions::EARLY_SESSION,
+        feature: "include early",
+        set: |order| order.include_early = true,
+    },
+    ParamGate {
+        name: "conditions_include_early",
+        version: server_versions::EARLY_SESSION,
+        feature: "conditions include early",
+        set: |order| order.conditions_include_early = true,
+    },
 ];
 
 const EXERCISE_PERM_ID: i64 = 1995911677;
@@ -107,9 +120,9 @@ fn exercise_open_order(order_id: i32, status: OrderStatusKind) -> ResponseMessag
             .symbol("SPY")
             .security_type("OPT")
             .last_trade_date_or_contract_month("20261120")
-            .strike(EXERCISE_STRIKE)
+            .strike(Some(EXERCISE_STRIKE))
             .right("C")
-            .multiplier("100")
+            .multiplier(Some(100.0))
             .exchange("SMART")
             .action("BUY")
             .total_quantity(1.0)
@@ -636,4 +649,121 @@ pub(crate) fn wait_for_fill_lookup_cases() -> [WaitLookupCase; 2] {
             expected: |result| matches!(result, Err(Error::ProtobufDecode(_))),
         },
     ]
+}
+
+/// A `wait_for_fill` whose status stream starts with an unsettled rejection:
+/// a 321 for order 13 before any status, below the connection's order-id
+/// floor, which `OrderTaps` sends as a notice. The wait looks the order up.
+pub(crate) struct WaitUnsettledCase {
+    pub name: &'static str,
+    /// Open-orders then completed-orders replies, after the status stream's.
+    pub replies: Vec<Vec<ResponseMessage>>,
+    pub expected: fn(&Result<crate::orders::OrderOutcome, Error>) -> bool,
+    /// Lookup requests written: open orders, then completed orders unless
+    /// open orders found the order working.
+    pub requests: usize,
+}
+
+/// The 321 that refused a modify to size 0 from a new connection (live
+/// 2026-11-30, Gateway 226), as the status stream carries it.
+pub(crate) fn unsettled_rejection() -> crate::transport::RoutedItem {
+    crate::transport::RoutedItem::Notice(crate::messages::Notice {
+        code: 321,
+        message: "Error validating request.-'v' : cause - The size value cannot be zero:".to_string(),
+        request_id: Some(13),
+        error_time: None,
+        advanced_order_reject_json: None,
+    })
+}
+
+/// How `wait_for_fill` settles an unsettled rejection, shared by the sync and
+/// async tests (#1398).
+pub(crate) fn wait_for_fill_unsettled_cases() -> [WaitUnsettledCase; 3] {
+    use crate::orders::OrderOutcome;
+    [
+        WaitUnsettledCase {
+            name: "working: a refused modify, the wait goes on",
+            replies: vec![vec![
+                proto_response(
+                    IncomingMessages::OpenOrder,
+                    open_order()
+                        .order_id(13)
+                        .client_id(7)
+                        .perm_id(913)
+                        .status(OrderStatusKind::Submitted)
+                        .encode_proto(),
+                ),
+                open_orders_end(),
+            ]],
+            expected: |result| matches!(result, Ok(OrderOutcome::TimedOut(None))),
+            requests: 1,
+        },
+        WaitUnsettledCase {
+            name: "finished: the completed order decides",
+            replies: vec![
+                vec![open_orders_end()],
+                vec![completed(7, 13, 913, OrderStatusKind::Filled, 1000.0), completed_orders_end()],
+            ],
+            expected: |result| matches!(result, Ok(OrderOutcome::Filled(status)) if status.filled == 1000.0),
+            requests: 2,
+        },
+        WaitUnsettledCase {
+            name: "not found: TWS never created it, the rejection stands",
+            replies: vec![vec![open_orders_end()], vec![completed_orders_end()]],
+            expected: |result| matches!(result, Ok(OrderOutcome::Rejected(notice)) if notice.code == 321),
+            requests: 2,
+        },
+    ]
+}
+
+/// Caller-assigned ids for [`linked_orders`]: a parent and two children, not consecutive.
+pub(crate) const LINKED_ORDER_IDS: [i32; 3] = [9400, 9404, 9409];
+
+/// A parent with two children under [`LINKED_ORDER_IDS`], held except for the last: the batch a
+/// caller passes to `submit_orders` for a chain TWS releases on the last order.
+pub(crate) fn linked_orders() -> Vec<(i32, Contract, Order)> {
+    let [parent, take_profit, stop_loss] = LINKED_ORDER_IDS;
+    let contract = Contract::stock("AAPL").build();
+    let entry = super::order_builder::limit_order(Action::Buy, 1.0, 1.0);
+    let profit = super::order_builder::limit_order(Action::Sell, 1.0, 5.0);
+    let stop = super::order_builder::stop(Action::Sell, 1.0, 0.5);
+    vec![
+        (parent, contract.clone(), Order { transmit: false, ..entry }),
+        (
+            take_profit,
+            contract.clone(),
+            Order {
+                parent_id: parent,
+                transmit: false,
+                ..profit
+            },
+        ),
+        (
+            stop_loss,
+            contract,
+            Order {
+                parent_id: parent,
+                transmit: true,
+                ..stop
+            },
+        ),
+    ]
+}
+
+/// `orders` borrowed in the shape `submit_orders` takes.
+pub(crate) fn as_batch(orders: &[(i32, Contract, Order)]) -> Vec<(i32, &Contract, &Order)> {
+    orders.iter().map(|(id, contract, order)| (*id, contract, order)).collect()
+}
+
+/// The first `count` requests on `bus` are `orders`' place-order frames, in order and as given:
+/// the paired id, the order's own `parent_id` and `transmit` (sent only when true).
+pub(crate) fn assert_batch_requests(bus: &MessageBusStub, orders: &[(i32, Contract, Order)], count: usize) {
+    assert_eq!(request_message_count(bus), count);
+    for (index, (id, _, order)) in orders.iter().take(count).enumerate() {
+        let frame: proto::PlaceOrderRequest = decode_request_proto(bus, index);
+        assert_eq!(frame.order_id, Some(*id), "frame {index}");
+        let sent = frame.order.expect("order");
+        assert_eq!(sent.parent_id, (order.parent_id != 0).then_some(order.parent_id), "frame {index}");
+        assert_eq!(sent.transmit, order.transmit.then_some(true), "frame {index}");
+    }
 }

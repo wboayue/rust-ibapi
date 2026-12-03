@@ -36,10 +36,12 @@ The async client is on by default; features are additive:
 
 ## Versioning and branches
 
-- **`main`** — 6.0 development (`6.0.0-dev`), the only maintained branch. 5.6.0 was the
-  last 5.x release from `main`. Breaking changes (consistent naming, idiomatic API, cleanup;
-  see the 6.0 milestone) land here, each with its section in `docs/migration-6.0.md`.
-  `docs/migration-5.0.md` is frozen.
+- **`main`** — 6.x, the maintained release line. 6.0.0 shipped the breaking changes in
+  `docs/migration-6.0.md`; minors and patches follow from here, with no breaking changes
+  ([user docs sync](docs/rules/docs/user-docs-sync.md)). `docs/migration-6.0.md` and
+  `docs/migration-5.0.md` are frozen.
+- **`release/7.x`** — parking lot for breaking changes. A breaking PR targets it, never `main`.
+  Merge `main` into it to keep it current; nothing releases from it until 7.0 is opened.
 - **`v2-stable`** — frozen. Touch it only to backport a specific named bug on explicit request.
 
 All changes go through pull requests.
@@ -79,18 +81,24 @@ precedents.
 - **Writing a public function that takes four or more parameters** →
   [param budget](docs/rules/style/param-budget.md) — clippy's `too_many_arguments` only fires
   at eight, so nothing gates this
+- **Naming a method or builder terminal that places an order** →
+  [place vs submit](docs/rules/style/place-vs-submit.md): `place*` returns the order's
+  `Subscription<PlaceOrder>`; `submit*` returns `()` or ids and leaves events to
+  `order_update_stream()`
 - **Exposing one or two items from an otherwise-private module** →
   [narrow re-exports](docs/rules/style/narrow-reexports.md)
 - **About to write a `macro_rules!`, or reviewing one** →
   [macros last resort](docs/rules/style/macros-last-resort.md)
 - **Returning an error for a bad input from a builder, constructor, `FromStr` or client method** →
-  [validation vs invalid argument](docs/rules/style/validation-vs-invalid-argument.md): a value
-  the caller can correct is a typed `ValidationError`; a caller bug is `InvalidArgument`
+  [validation vs invalid argument](docs/rules/style/validation-vs-invalid-argument.md): a data
+  value that fails a check (a price, a date range) is a typed `ValidationError`; a wrong request
+  shape or setting is `InvalidArgument`
 - **Adding a named builder method that sets an enum, or adding a variant to such an enum** →
   [builder enum coverage](docs/rules/style/builder-enum-coverage.md) — exhaustiveness checking
   does not reach "one setter per variant"
-- **Adding a tracker, matcher or state machine a caller feeds, or a timer/retry policy, or a PR
-  motivated by "every consumer writes this"** → [library scope](docs/rules/style/library-scope.md):
+- **Adding a tracker, matcher or state machine a caller feeds, or a timer/retry policy, a PR
+  motivated by "every consumer writes this", or adding (or reviewing a PR that adds) a public
+  item** → [library scope](docs/rules/style/library-scope.md):
   in only if it needs crate-private access, the crate uses it, or it states a wire fact with no
   policy; otherwise a companion crate or the consumer. Triaging PRs against it: label
   `scope:library` / `scope:borderline` / `scope:application`
@@ -158,6 +166,9 @@ precedents.
 - **Removing or renaming anything public** →
   [user docs sync](docs/rules/docs/user-docs-sync.md) — `README.md` and the next major's
   migration guide ship with the change; their fenced Rust snippets are compiled by nothing
+- **Adding a migration-guide section, or citing one from the CHANGELOG, another section or a
+  node** → [user docs sync](docs/rules/docs/user-docs-sync.md) — unnumbered, at the end of its
+  area, with a classed Contents row, cited by anchor link
 - **A multi-PR arc concludes** (floor reached, major version, sweep finished) →
   [end-of-arc sweep](docs/rules/docs/user-docs-sync.md#at-the-end-of-an-arc) — one docs-only PR
   over `AGENTS.md`, `docs/rules/`, `README.md` and `docs/`

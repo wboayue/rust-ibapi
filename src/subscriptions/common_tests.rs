@@ -46,19 +46,20 @@ fn decoder_context_builder() {
 }
 
 #[test]
-fn decoder_context_clone() {
+fn decoder_context_copy() {
     let context = DecoderContext {
         server_version: 176,
         is_smart_depth: true,
         keep_up_to_date: false,
+        is_snapshot: false,
         request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
     };
 
-    let cloned = context.clone();
-    assert_eq!(context, cloned);
-    assert_eq!(cloned.server_version, 176);
-    assert!(cloned.is_smart_depth);
-    assert_eq!(cloned.request_type, Some(crate::messages::OutgoingMessages::RequestMarketData));
+    let copied = context;
+    assert_eq!(context, copied);
+    assert_eq!(copied.server_version, 176);
+    assert!(copied.is_smart_depth);
+    assert_eq!(copied.request_type, Some(crate::messages::OutgoingMessages::RequestMarketData));
 }
 
 #[test]
@@ -83,12 +84,14 @@ fn decoder_context_equality() {
                 server_version: 176,
                 is_smart_depth: true,
                 keep_up_to_date: false,
+                is_snapshot: false,
                 request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
             },
             context2: DecoderContext {
                 server_version: 176,
                 is_smart_depth: true,
                 keep_up_to_date: false,
+                is_snapshot: false,
                 request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
             },
             expected: true,
@@ -144,6 +147,7 @@ fn decoder_context_debug_format() {
         server_version: 176,
         is_smart_depth: true,
         keep_up_to_date: false,
+        is_snapshot: false,
         request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
     };
 
@@ -196,6 +200,56 @@ fn collect_stop_into_result() {
         CollectStop::Error(Error::ConnectionReset).into_result(rows()),
         Err(Error::ConnectionReset)
     ));
+}
+
+#[test]
+fn collect_stop_into_collected() {
+    let rows = || vec![1, 2];
+
+    for stop in [CollectStop::EndMarker, CollectStop::Closed, CollectStop::Deadline, CollectStop::Stopped] {
+        assert_eq!(stop.into_collected(rows()).unwrap(), vec![1, 2]);
+    }
+    match CollectStop::Error(Error::Gap(Gap::Lagged { skipped: 2 })).into_collected(rows()) {
+        Err(CollectError {
+            error: Error::Gap(gap),
+            rows,
+        }) => {
+            assert_eq!(gap, Gap::Lagged { skipped: 2 });
+            assert_eq!(rows, vec![1, 2]);
+        }
+        other => panic!("expected a gap with the rows, got {other:?}"),
+    }
+}
+
+#[test]
+fn collect_error_display_counts_rows() {
+    let failed = CollectError {
+        error: Error::Notice(Notice::synthesized(354, "Requested market data is not subscribed.".to_string())),
+        rows: vec![1, 2, 3],
+    };
+    let error = failed.error.to_string();
+
+    assert_eq!(failed.to_string(), format!("{error} (3 rows collected before it)"));
+    assert_eq!(
+        std::error::Error::source(&failed).map(ToString::to_string),
+        Some(error),
+        "the inner error is the source"
+    );
+}
+
+#[test]
+fn collect_error_converts_to_its_error() {
+    let notice = Notice::synthesized(354, "Requested market data is not subscribed.".to_string());
+    let failed = CollectError {
+        error: Error::Notice(notice.clone()),
+        rows: vec![1],
+    };
+
+    // What `?` does in a function returning `Error`: the rows are dropped.
+    match Error::from(failed) {
+        Error::Notice(inner) => assert_eq!(inner, notice),
+        other => panic!("expected the notice, got {other:?}"),
+    }
 }
 
 #[test]
@@ -277,18 +331,18 @@ fn rejection_ends_request_only_for_verified_codes() {
     };
     // Wire literals, not the `notice.rs` constants: the table pins IB's codes
     // independently of the names. `other` is the code a leak would come from
-    // where one is known (10197 on market data).
+    // where one is known (10197 on a market data snapshot).
     let cases = [
-        case("TickTypes", rejection_ends::<TickTypes>, &[200, 354, 10168], 10197),
-        case("Bar", rejection_ends::<Bar>, &[200, 354, 420], 10197),
-        case("TickLast", rejection_ends::<TickLast>, &[200, 10189], 10197),
-        case("TickBidAsk", rejection_ends::<TickBidAsk>, &[200, 10189], 10197),
-        case("TickMidpoint", rejection_ends::<TickMidpoint>, &[200, 10189], 10197),
-        case("MarketDepths", rejection_ends::<MarketDepths>, &[200, 354], 10197),
+        case("TickTypes", rejection_ends::<TickTypes>, &[200, 354, 10089, 10168], 10197),
+        case("Bar", rejection_ends::<Bar>, &[200, 354, 10089], 10197),
+        case("TickLast", rejection_ends::<TickLast>, &[200, 10089, 10189], 10197),
+        case("TickBidAsk", rejection_ends::<TickBidAsk>, &[200, 10089, 10189], 10197),
+        case("TickMidpoint", rejection_ends::<TickMidpoint>, &[200, 10089, 10189], 10197),
+        case("MarketDepths", rejection_ends::<MarketDepths>, &[200, 354, 10089], 10197),
         case(
             "HistoricalDataFrame, keep_up_to_date",
             |code| rejection_ends_with::<HistoricalDataFrame>(code, &DecoderContext::default().with_keep_up_to_date(true)),
-            &[200, 321, 10182],
+            &[200, 321],
             162,
         ),
         case("PnL", rejection_ends::<PnL>, &[321], 200),
@@ -345,40 +399,73 @@ fn drain_outcome_stops_on_a_session_that_is_down() {
     }
 }
 
-/// Only the historical bar decoders read on after 10299: TWS sends their series anyway. Another
-/// terminal code still ends them, and other decoders still end on 10299.
 #[test]
-fn error_continues_request_only_for_10299_on_historical_bars() {
-    use crate::market_data::historical::HistoricalDataFrame;
-    use crate::market_data::realtime::TickTypes;
+fn for_earlier_subscription_turns_only_a_tws_error_into_a_notice() {
+    let notice = Notice {
+        request_id: Some(7),
+        code: 105,
+        message: "Order being modified does not match original order.".to_string(),
+        error_time: None,
+        advanced_order_reject_json: None,
+    };
 
-    let continues = |hook: fn(&Notice, &DecoderContext) -> bool, code| hook(&Notice::synthesized(code, String::new()), &DecoderContext::default());
-    assert!(continues(HistoricalDataFrame::error_continues_request, 10299));
-    assert!(!continues(HistoricalDataFrame::error_continues_request, 162));
-    assert!(!continues(TickTypes::error_continues_request, 10299));
+    let from_error = RoutedItem::Error(Error::Notice(notice.clone())).for_earlier_subscription();
+    let from_notice = RoutedItem::Notice(notice.clone()).for_earlier_subscription();
+    let from_other_error = RoutedItem::Error(Error::Cancelled).for_earlier_subscription();
+    let from_response = RoutedItem::Response(ResponseMessage::from("3\0payload\0")).for_earlier_subscription();
+
+    assert!(matches!(from_error, RoutedItem::Notice(n) if n == notice));
+    assert!(matches!(from_notice, RoutedItem::Notice(n) if n == notice));
+    assert!(matches!(from_other_error, RoutedItem::Error(Error::Cancelled)));
+    assert!(matches!(from_response, RoutedItem::Response(_)));
 }
 
-/// Only market data reads on after 10197: TWS resumes its ticks. Another terminal
-/// code still ends it, and the decoders sharing the market-data path still end on 10197.
+/// Each decoder reads on only after the codes verified live to be followed by data: 10299 on
+/// historical bars, 10197 on a market data stream (not a snapshot). Other codes still end them.
 #[test]
-fn error_continues_request_only_for_10197_on_market_data() {
+fn error_continues_request_only_for_verified_codes() {
     use crate::market_data::historical::HistoricalDataFrame;
-    use crate::market_data::realtime::{Bar, MarketDepths, TickBidAsk, TickLast, TickMidpoint, TickTypes};
+    use crate::market_data::realtime::{Bar, TickTypes};
 
-    type Hook = fn(&Notice, &DecoderContext) -> bool;
-    let continues = |hook: Hook, code| hook(&Notice::synthesized(code, String::new()), &DecoderContext::default());
-    assert!(continues(TickTypes::error_continues_request, 10197));
-    assert!(!continues(TickTypes::error_continues_request, 200));
-    let siblings: [(&str, Hook); 6] = [
-        ("Bar", Bar::error_continues_request),
-        ("TickLast", TickLast::error_continues_request),
-        ("TickBidAsk", TickBidAsk::error_continues_request),
-        ("TickMidpoint", TickMidpoint::error_continues_request),
-        ("MarketDepths", MarketDepths::error_continues_request),
-        ("HistoricalDataFrame", HistoricalDataFrame::error_continues_request),
+    let stream = DecoderContext::default();
+    let snapshot = DecoderContext::default().with_snapshot(true);
+    let continues =
+        |hook: fn(&Notice, &DecoderContext) -> bool, code, context: &DecoderContext| hook(&Notice::synthesized(code, String::new()), context);
+    let cases: [(&str, bool, bool); 7] = [
+        (
+            "historical bars, 10299",
+            continues(HistoricalDataFrame::error_continues_request, 10299, &stream),
+            true,
+        ),
+        (
+            "historical bars, 162",
+            continues(HistoricalDataFrame::error_continues_request, 162, &stream),
+            false,
+        ),
+        (
+            "market data stream, 10197",
+            continues(TickTypes::error_continues_request, 10197, &stream),
+            true,
+        ),
+        (
+            "market data snapshot, 10197",
+            continues(TickTypes::error_continues_request, 10197, &snapshot),
+            false,
+        ),
+        (
+            "market data stream, 10299",
+            continues(TickTypes::error_continues_request, 10299, &stream),
+            false,
+        ),
+        (
+            "market data stream, 354",
+            continues(TickTypes::error_continues_request, 354, &stream),
+            false,
+        ),
+        ("realtime bars, 10197", continues(Bar::error_continues_request, 10197, &stream), false),
     ];
-    for (decoder, hook) in siblings {
-        assert!(!continues(hook, 10197), "{decoder} must still end on 10197");
+    for (name, actual, expected) in cases {
+        assert_eq!(actual, expected, "{name}");
     }
 }
 
@@ -406,5 +493,23 @@ fn notice_outcome_fails_only_an_opted_in_notice_before_batch_end() {
             notice_outcome::<PositionUpdateMulti>(notice(code), batch_ended).is_err()
         };
         assert_eq!(is_error, expect_error, "{label}");
+    }
+}
+
+/// 420 skips the realtime bars cancel only with a probed text; another 420
+/// (a pacing violation, say) keeps it.
+#[test]
+fn realtime_bars_420_ends_request_only_with_probed_text() {
+    use crate::market_data::realtime::Bar;
+
+    let cases = [
+        ("Invalid Real-time Query:No market data permissions for NYSE STK", true),
+        ("Invalid Real-time Query:No historical market data for EUR/CASH@FXSUBPIP Last 0", true),
+        ("Invalid Real-time Query:Historical data request pacing violation", false),
+        ("", false),
+    ];
+    for (message, expected) in cases {
+        let notice = Notice::synthesized(420, message.to_string());
+        assert_eq!(Bar::rejection_ends_request(&notice, &DecoderContext::default()), expected, "{message:?}");
     }
 }

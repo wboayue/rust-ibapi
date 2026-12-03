@@ -8,20 +8,22 @@
 //! moment the session began; how long to distrust it is the caller's policy.
 
 use std::fmt;
+use std::sync::Mutex;
 use std::time::Instant;
 
+use super::common::lock;
 use crate::common::state_machine::warn_spec_gap;
 use crate::messages::{
-    ConnectivityStatus, DataFarm, DataFarmKind, Notice, CONNECTIVITY_LOST_CODE, CONNECTIVITY_RESTORED_DATA_LOST_CODE,
-    CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE, SERVER_CONNECTIVITY_BROKEN_CODE,
+    DataFarm, Notice, CONNECTIVITY_LOST_CODE, CONNECTIVITY_RESTORED_DATA_LOST_CODE, CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE,
+    SERVER_CONNECTIVITY_BROKEN_CODE,
 };
 
 /// TWS's link to IB's servers, as its notices report it; a field of [`LinkState`].
 ///
 /// TWS reports a lost link with 1100 and its return with 1101 (data lost) or 1102
 /// (data maintained), and sends nothing while the link is up
-/// (`docs/wire-facts/protocol.md#internet-outage-notices-and-timing`). A session
-/// that connects during an outage gets 2110 in its handshake instead of 1100
+/// (`docs/wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume`).
+/// A session that connects during an outage gets 2110 in its handshake instead of 1100
 /// (`docs/wire-facts/protocol.md#a-session-that-connects-during-an-internet-outage`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -87,17 +89,10 @@ pub struct LinkState {
     pub session: u64,
 }
 
-/// The machine: the reported [`LinkState`], and what the historical-farm wait
-/// needs besides.
+/// The machine behind [`LinkState`].
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LinkMachine {
     pub(crate) state: LinkState,
-    /// Historical-data farms that went inactive after reporting broken, with
-    /// no OK, 1101 or 1102 since: down, though none reports broken.
-    pub(super) unconfirmed: Vec<Option<String>>,
-    /// Historical-data farms that reported broken while not broken before.
-    pub(super) hmds_breaks: u64,
-    pub(super) closed: bool,
 }
 
 /// What [`LinkMachine::step`] consumes.
@@ -110,8 +105,6 @@ pub(crate) enum LinkEvent<'a> {
     TransportUp,
     /// The transport dropped: the session's requests are gone.
     TransportLost,
-    /// The bus shut down.
-    Closed,
 }
 
 impl fmt::Display for LinkEvent<'_> {
@@ -120,25 +113,8 @@ impl fmt::Display for LinkEvent<'_> {
             Self::Notice(notice) => write!(f, "notice {} {:?}", notice.code, notice.message),
             Self::TransportUp => f.write_str("TransportUp"),
             Self::TransportLost => f.write_str("TransportLost"),
-            Self::Closed => f.write_str("Closed"),
         }
     }
-}
-
-/// What a step changed.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum LinkChange {
-    Lost,
-    Restored {
-        data_lost: bool,
-    },
-    Farm(DataFarm),
-    SessionStarted,
-    SessionEnded,
-    Closed,
-    /// The notice with this code was not expected in the link's state; see
-    /// [`LinkMachine::step`] for what it still changed.
-    Gap(i32),
 }
 
 impl LinkMachine {
@@ -151,32 +127,23 @@ impl LinkMachine {
                 data_losses: 0,
                 session: 0,
             },
-            unconfirmed: Vec::new(),
-            hmds_breaks: 0,
-            closed: false,
         }
     }
 
-    /// Apply `event`, observed at `now`; `None` when no waiter needs waking.
+    /// Apply `event`, observed at `now`.
     ///
-    /// A 1101 or 1102 while the link is up is a gap: it yields
-    /// [`LinkChange::Gap`] and a spec-gap warning, and still counts, since
-    /// whatever the missed 1100, it says the link was restored, and a 1101
-    /// that the data is lost. A 2110 while the link is up is a gap too, and
-    /// still reports the link lost.
-    pub(crate) fn step(&mut self, event: LinkEvent, now: Instant) -> Option<LinkChange> {
+    /// A 1101 or 1102 while the link is up is a gap: it logs a spec-gap
+    /// warning, and still counts, since whatever the missed 1100, it says the
+    /// link was restored, and a 1101 that the data is lost. A 2110 while the
+    /// link is up is a gap too, and still reports the link lost.
+    pub(crate) fn step(&mut self, event: LinkEvent, now: Instant) {
         match event {
             LinkEvent::Notice(notice) => self.notice(notice, now),
-            LinkEvent::TransportUp => {
-                self.begin(now);
-                Some(LinkChange::SessionStarted)
-            }
+            LinkEvent::TransportUp => self.begin(now),
             LinkEvent::TransportLost => {
                 self.begin(now);
                 self.state.session += 1;
-                Some(LinkChange::SessionEnded)
             }
-            LinkEvent::Closed => (!std::mem::replace(&mut self.closed, true)).then_some(LinkChange::Closed),
         }
     }
 
@@ -184,78 +151,87 @@ impl LinkMachine {
     fn begin(&mut self, now: Instant) {
         self.state.tws = TwsLink::Unknown { since: now };
         self.state.farms.clear();
-        self.unconfirmed.clear();
     }
 
-    fn notice(&mut self, notice: &Notice, now: Instant) -> Option<LinkChange> {
+    fn notice(&mut self, notice: &Notice, now: Instant) {
         match notice.code {
             CONNECTIVITY_LOST_CODE => match self.state.tws {
-                TwsLink::Lost { .. } => None,
-                TwsLink::Up | TwsLink::Unknown { .. } => {
-                    self.state.tws = TwsLink::Lost { since: now };
-                    Some(LinkChange::Lost)
-                }
+                TwsLink::Lost { .. } => {}
+                TwsLink::Up | TwsLink::Unknown { .. } => self.state.tws = TwsLink::Lost { since: now },
             },
             SERVER_CONNECTIVITY_BROKEN_CODE => match self.state.tws {
-                TwsLink::Lost { .. } => None,
-                TwsLink::Unknown { .. } => {
-                    self.state.tws = TwsLink::Lost { since: now };
-                    Some(LinkChange::Lost)
-                }
+                TwsLink::Lost { .. } => {}
+                TwsLink::Unknown { .. } => self.state.tws = TwsLink::Lost { since: now },
                 TwsLink::Up => {
                     warn_spec_gap("link state", &"Up", &LinkEvent::Notice(notice));
                     self.state.tws = TwsLink::Lost { since: now };
-                    Some(LinkChange::Gap(notice.code))
                 }
             },
             code @ (CONNECTIVITY_RESTORED_DATA_LOST_CODE | CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE) => {
                 // The farm list in a 1102 is not read: it disagrees with the OKs sent.
-                let data_lost = code == CONNECTIVITY_RESTORED_DATA_LOST_CODE;
-                let before = self.state.tws;
+                if self.state.tws == TwsLink::Up {
+                    warn_spec_gap("link state", &"Up", &LinkEvent::Notice(notice));
+                }
                 self.state.epoch += 1;
-                self.unconfirmed.clear();
-                if data_lost {
+                if code == CONNECTIVITY_RESTORED_DATA_LOST_CODE {
                     self.state.data_losses += 1;
                 }
                 self.state.tws = TwsLink::Up;
-                match before {
-                    TwsLink::Up => {
-                        warn_spec_gap("link state", &format!("{before:?}"), &LinkEvent::Notice(notice));
-                        Some(LinkChange::Gap(code))
-                    }
-                    TwsLink::Lost { .. } | TwsLink::Unknown { .. } => Some(LinkChange::Restored { data_lost }),
+            }
+            _ => {
+                if let Some(farm) = notice.data_farm() {
+                    self.farm(farm);
                 }
             }
-            _ => self.farm(notice.data_farm()?),
         }
     }
 
-    fn farm(&mut self, farm: DataFarm) -> Option<LinkChange> {
+    fn farm(&mut self, farm: DataFarm) {
         let farms = &mut self.state.farms;
-        let index = farms.iter().position(|known| known.kind == farm.kind && known.name == farm.name);
-        let before = index.map(|i| farms[i].status);
-        if before == Some(farm.status) {
-            return None;
+        match farms.iter_mut().find(|known| known.kind == farm.kind && known.name == farm.name) {
+            Some(known) => known.status = farm.status,
+            None => farms.push(farm),
         }
-        match index {
-            Some(i) => farms[i].status = farm.status,
-            None => farms.push(farm.clone()),
+    }
+}
+
+/// The client's [`LinkMachine`]. Each bus's notice broadcaster owns one and
+/// feeds it every notice before fanning it out, so the state is current before
+/// any caller sees the notice; the connection and the bus feed it the
+/// transport's events.
+#[derive(Debug)]
+pub(crate) struct LinkWatch {
+    machine: Mutex<LinkMachine>,
+}
+
+impl Default for LinkWatch {
+    fn default() -> Self {
+        Self {
+            machine: Mutex::new(LinkMachine::new(Instant::now())),
         }
-        if farm.kind == DataFarmKind::HistoricalData {
-            match farm.status {
-                ConnectivityStatus::Broken => {
-                    self.unconfirmed.retain(|name| *name != farm.name);
-                    self.hmds_breaks += 1;
-                }
-                ConnectivityStatus::Ok => self.unconfirmed.retain(|name| *name != farm.name),
-                ConnectivityStatus::Inactive | ConnectivityStatus::Connecting => {
-                    if before == Some(ConnectivityStatus::Broken) {
-                        self.unconfirmed.push(farm.name.clone());
-                    }
-                }
-            }
-        }
-        Some(LinkChange::Farm(farm))
+    }
+}
+
+impl LinkWatch {
+    pub(crate) fn observe(&self, notice: &Notice) {
+        self.step(LinkEvent::Notice(notice));
+    }
+
+    /// A socket to TWS is open, before the handshake: a session begins.
+    pub(crate) fn transport_up(&self) {
+        self.step(LinkEvent::TransportUp);
+    }
+
+    pub(crate) fn transport_lost(&self) {
+        self.step(LinkEvent::TransportLost);
+    }
+
+    pub(crate) fn state(&self) -> LinkState {
+        lock(&self.machine).state.clone()
+    }
+
+    fn step(&self, event: LinkEvent) {
+        lock(&self.machine).step(event, Instant::now());
     }
 }
 

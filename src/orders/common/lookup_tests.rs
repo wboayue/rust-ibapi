@@ -22,7 +22,7 @@ fn order_row(client_id: i32, order_id: i32, kind: OrderStatusKind, filled: f64) 
     data.order.total_quantity = 100.0 - filled;
     data.order.filled_quantity = filled;
     data.order_state.status = kind;
-    Orders::OrderData(data)
+    Orders::OpenOrder(data)
 }
 
 fn status_row(order_id: i32, kind: OrderStatusKind) -> Orders {
@@ -104,7 +104,7 @@ fn working_carries_the_last_order_and_status() {
 
 /// The completed-orders counterpart of [`order_row`], with the same fields.
 fn completed_row(client_id: i32, order_id: i32, kind: OrderStatusKind, filled: f64) -> CompletedOrder {
-    let Orders::OrderData(data) = order_row(client_id, order_id, kind, filled) else {
+    let Orders::OpenOrder(data) = order_row(client_id, order_id, kind, filled) else {
         unreachable!()
     };
     CompletedOrder {
@@ -218,13 +218,15 @@ fn recheck_delay_ends_at_the_deadline_and_slows_after_the_window() {
 }
 
 #[test]
-fn id_refuses_order_id_zero() {
-    let result = OrderKey::id(7, OrderId(0));
-
-    assert!(
-        matches!(&result, Err(Error::Validation(ValidationError::InvalidField { field: "order_id", .. }))),
-        "{result:?}"
-    );
+fn id_refuses_order_id_zero_and_minus_one() {
+    for id in [0, -1] {
+        let result = OrderKey::id(7, OrderId(id));
+        assert!(
+            matches!(&result, Err(Error::Validation(ValidationError::InvalidField { field: "OrderId", value, .. })) if *value == id.to_string()),
+            "{id}: {result:?}"
+        );
+    }
+    // TWS creates delta-neutral hedge children under negative ids (-2, -3, ...).
     assert!(matches!(OrderKey::id(7, OrderId(-3)), Ok(OrderKey::Id { client_id: 7, order_id }) if order_id.value() == -3));
 }
 

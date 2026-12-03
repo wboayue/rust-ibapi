@@ -10,7 +10,7 @@ fn to_proto_settings_maps_renamed_fields() {
         allow_forex_trading_in_1_10_pips: Some(false),
         socket_port: Some(7497),
         trusted_ips: vec!["127.0.0.1".to_string()],
-        logging_level: Some("error".to_string()),
+        logging_level: Some(crate::config::LoggingLevel::Error),
         ..Default::default()
     };
 

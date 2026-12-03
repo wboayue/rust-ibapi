@@ -27,7 +27,7 @@ fn main() {
             for scan_data in scan_results.iter() {
                 println!(
                     "rank: {}, contract_id: {}, symbol: {}",
-                    scan_data.rank, scan_data.contract_details.contract.contract_id, scan_data.contract_details.contract.symbol
+                    scan_data.rank, scan_data.contract.contract_id, scan_data.contract.symbol
                 );
             }
         }
@@ -36,7 +36,7 @@ fn main() {
     }
 }
 
-fn most_active_stocks(number_of_rows: i32) -> scanner::ScannerSubscription {
+fn most_active_stocks(number_of_rows: u16) -> scanner::ScannerSubscription {
     scanner::ScannerSubscription {
         number_of_rows: Some(number_of_rows),
         location_code: Some("STK.US.MAJOR".to_string()),

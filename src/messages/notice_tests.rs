@@ -56,7 +56,7 @@ fn notice_is_cancellation() {
         code: 202,
         message: "Order Cancelled - reason:".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     assert!(cancellation.is_cancellation());
     assert!(cancellation.is_informational());
@@ -68,7 +68,7 @@ fn notice_is_cancellation() {
         code: 200,
         message: "No security definition found".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     assert!(!error.is_cancellation());
 }
@@ -94,7 +94,7 @@ fn notice_is_warning() {
             code: 0,
             message: msg.to_string(),
             error_time: None,
-            advanced_order_reject_json: String::new(),
+            advanced_order_reject_json: None,
         };
         assert!(notice.is_warning(), "code 0 with message {msg:?} should be a warning");
         assert!(notice.is_informational());
@@ -118,7 +118,7 @@ fn notice_classifies_order_message_warning_from_text() {
         message: "Order Message:\nSELL 1 ES DEC'26\nWarning: Your order will not be placed at the exchange until 2026-08-17 08:30:00 US/Central."
             .to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     let rejection = Notice {
         message: "Order Message:\nOrder cannot be transmitted".to_string(),
@@ -166,7 +166,7 @@ fn notice_is_system_message() {
             code,
             message: msg.to_string(),
             error_time: None,
-            advanced_order_reject_json: String::new(),
+            advanced_order_reject_json: None,
         };
         assert!(notice.is_system_message(), "Code {} should be a system message", code);
         assert!(notice.is_informational());
@@ -181,7 +181,7 @@ fn notice_is_system_message() {
             code,
             message: format!("Non-system message with code {}", code),
             error_time: None,
-            advanced_order_reject_json: String::new(),
+            advanced_order_reject_json: None,
         };
         assert!(!notice.is_system_message(), "Code {} should not be a system message", code);
     }
@@ -214,7 +214,7 @@ fn notice_is_error() {
         code: 200,
         message: "No security definition found".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     assert!(error.is_error());
     assert!(!error.is_informational());
@@ -225,7 +225,7 @@ fn notice_is_error() {
         code: 202,
         message: "Order Cancelled".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     assert!(!cancellation.is_error());
     assert!(cancellation.is_informational());
@@ -236,7 +236,7 @@ fn notice_is_error() {
         code: 1100,
         message: "Connectivity lost".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     assert!(!system_msg.is_error());
     assert!(system_msg.is_informational());
@@ -247,7 +247,7 @@ fn notice_is_error() {
         code: 2107,
         message: "HMDS data farm connection is inactive.".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     assert!(!warning.is_error());
     assert!(warning.is_informational());
@@ -360,7 +360,7 @@ fn notice_category_partition() {
         (*ORDER_REJECTION_CODE_RANGE.end(), NoticeCategory::OrderRejection),   // 399
         (317, NoticeCategory::DataAdvisory),                                   // precedence over the 200..=399 band (#806)
         (2188, NoticeCategory::DataAdvisory),                                  // precedence over the 21xx band
-        (10089, NoticeCategory::DataAdvisory),
+        (10089, NoticeCategory::Error),                                        // ends the request: nothing follows it
         (10090, NoticeCategory::DataAdvisory),
         (10091, NoticeCategory::DataAdvisory),
         (10167, NoticeCategory::DataAdvisory),
@@ -381,6 +381,7 @@ fn notice_category_partition() {
         (10318, NoticeCategory::Error),                   // 10317's neighbor: drawn by a fractional EUR cash quantity, but not settled as a rejection
         (ORDER_PRESET_TIF_CODE, NoticeCategory::Warning), // 10349: TWS goes on with the order
         (ORDER_PRESET_TIF_CODE + 1, NoticeCategory::Error),
+        (ORDER_HELD_FOR_LOCATE_CODE, NoticeCategory::Warning), // 404: TWS holds the order for a locate and goes on
         (100, NoticeCategory::Error),
         (502, NoticeCategory::Error),
         (10000, NoticeCategory::Error),
@@ -806,5 +807,43 @@ fn order_code_sets_match_their_category() {
     }
     for &code in ORDER_CHANGE_REJECTION_CODES {
         assert_eq!(classify(code, ""), NoticeCategory::OrderChangeRejection, "{code}");
+    }
+}
+
+#[test]
+fn advanced_order_reject_json_serde() {
+    let base = Notice::synthesized(201, "Order rejected".into());
+    // (case, field value, serialized JSON); loading the JSON gives the notice back
+    let rows: [(&str, Option<&str>, &str); 2] = [
+        ("none omits the key", None, r#"{"code":201,"message":"Order rejected","error_time":null}"#),
+        (
+            "some is a string",
+            Some(r#"{"reason":"x"}"#),
+            r#"{"code":201,"message":"Order rejected","error_time":null,"advanced_order_reject_json":"{\"reason\":\"x\"}"}"#,
+        ),
+    ];
+    for (case, value, json) in rows {
+        let notice = Notice {
+            advanced_order_reject_json: value.map(String::from),
+            ..base.clone()
+        };
+        assert_eq!(serde_json::to_string(&notice).unwrap(), json, "{case}");
+        assert_eq!(serde_json::from_str::<Notice>(json).unwrap(), notice, "{case}");
+    }
+
+    let loads: [(&str, &str); 3] = [
+        ("missing key", r#"{"code":201,"message":"m","error_time":null}"#),
+        (
+            "null",
+            r#"{"code":201,"message":"m","error_time":null,"advanced_order_reject_json":null}"#,
+        ),
+        (
+            "empty string",
+            r#"{"code":201,"message":"m","error_time":null,"advanced_order_reject_json":""}"#,
+        ),
+    ];
+    for (case, json) in loads {
+        let notice: Notice = serde_json::from_str(json).unwrap();
+        assert_eq!(notice.advanced_order_reject_json, None, "{case}");
     }
 }

@@ -16,9 +16,9 @@ use crate::messages::{
     encode_length, encode_protobuf_message, split_message_id, IncomingMessages, Notice, OutgoingMessages, ResponseMessage, CLIENT_ID_IN_USE_CODE,
     PROTOBUF_MSG_ID,
 };
+use crate::notices::DroppedFrame;
 use crate::orders::{CommissionAndFeesReport, CompletedOrder, ExecutionData, OrderData, OrderStatus};
 use crate::server_versions;
-use crate::subscriptions::DroppedFrame;
 use crate::transport::common::{FibonacciBackoff, NoticeSink, RECONNECT_BACKOFF_MAX_SECS};
 
 /// Domain-typed messages delivered to the startup callback during the
@@ -30,10 +30,10 @@ use crate::transport::common::{FibonacciBackoff, NoticeSink, RECONNECT_BACKOFF_M
 /// state worth resending. Frame kinds with no typed variant — and frames whose
 /// typed decoder fails — are routed to the notice stream
 /// ([`Client::notice_stream`](crate::Client::notice_stream)) instead, as
-/// [`DroppedFrame::UnexpectedInHandshake`](crate::subscriptions::DroppedFrame::UnexpectedInHandshake)
-/// and [`DroppedFrame::DecodeFailed`](crate::subscriptions::DroppedFrame::DecodeFailed).
+/// [`DroppedFrame::UnexpectedInHandshake`](crate::notices::DroppedFrame::UnexpectedInHandshake)
+/// and [`DroppedFrame::DecodeFailed`](crate::notices::DroppedFrame::DecodeFailed).
 /// A frame whose message id maps to no kind raises
-/// [`DroppedFrame::UnknownType`](crate::subscriptions::DroppedFrame::UnknownType).
+/// [`DroppedFrame::UnknownType`](crate::notices::DroppedFrame::UnknownType).
 #[derive(Debug)]
 #[non_exhaustive]
 #[allow(clippy::large_enum_variant)]
@@ -52,9 +52,9 @@ pub enum StartupMessage {
     AccountUpdate(AccountUpdate),
     /// Execution detail — TWS replays prior fills to the Master Client ID
     /// after `start_api` when the previous session bound them.
-    Execution(ExecutionData),
+    ExecutionData(ExecutionData),
     /// Commission and fees report — TWS replays the per-fill commission to
-    /// the Master Client ID alongside [`Execution`](Self::Execution).
+    /// the Master Client ID alongside [`ExecutionData`](Self::ExecutionData).
     CommissionAndFeesReport(CommissionAndFeesReport),
     /// Completed (terminal-state) order — TWS replays the closed-order history
     /// at handshake time when a prior session requested
@@ -70,6 +70,15 @@ pub enum StartupMessage {
 impl StartupMessage {
     /// The TWS message type that produced this startup message. Useful for
     /// telemetry / logging without unpacking the typed payload.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::{IncomingMessages, StartupMessage};
+    ///
+    /// let message = StartupMessage::OpenOrderEnd;
+    /// assert_eq!(message.message_type(), IncomingMessages::OpenOrderEnd);
+    /// ```
     pub fn message_type(&self) -> IncomingMessages {
         match self {
             StartupMessage::OpenOrder(_) => IncomingMessages::OpenOrder,
@@ -81,7 +90,7 @@ impl StartupMessage {
                 AccountUpdate::UpdateTime(_) => IncomingMessages::AccountUpdateTime,
                 AccountUpdate::End => IncomingMessages::AccountDownloadEnd,
             },
-            StartupMessage::Execution(_) => IncomingMessages::ExecutionData,
+            StartupMessage::ExecutionData(_) => IncomingMessages::ExecutionData,
             StartupMessage::CommissionAndFeesReport(_) => IncomingMessages::CommissionsAndFeesReport,
             StartupMessage::CompletedOrder(_) => IncomingMessages::CompletedOrder,
             StartupMessage::ExecutionDataEnd => IncomingMessages::ExecutionDataEnd,
@@ -117,7 +126,8 @@ pub(crate) struct ConnectionConfig {
 
 /// Where a connection reaches TWS: exactly one of the builder's `address` or
 /// `connector`. The async client turns it into a socket connector with
-/// `Endpoint::into_connector`, in `transport/async/io.rs`, beside the TCP one.
+/// `Endpoint::into_connector`, in `transport/async/io.rs`, beside the TCP one;
+/// the blocking client in `Connection::connect`.
 #[derive(Clone)]
 pub(crate) enum Endpoint {
     /// The built-in TCP socket.
@@ -127,10 +137,12 @@ pub(crate) enum Endpoint {
         #[cfg_attr(all(target_family = "wasm", not(feature = "sync")), allow(dead_code))]
         tcp_no_delay: bool,
     },
-    /// A caller's stream, opened again on every reconnect. Async client only:
-    /// the blocking builder has no `connector`.
+    /// A caller's stream for the async client, opened again on every reconnect.
     #[cfg(feature = "async")]
     Stream(crate::transport::r#async::Connector),
+    /// A caller's stream for the blocking client, opened again on every reconnect.
+    #[cfg(feature = "sync")]
+    BlockingStream(crate::transport::sync::Connector),
 }
 
 /// Notice 10141, "Paper trading disclaimer must first be accepted for API
@@ -301,7 +313,7 @@ impl Default for ConnectionHandler {
     fn default() -> Self {
         Self {
             min_version: server_versions::PROTOBUF_REST_MESSAGES_3,
-            max_version: server_versions::COMBO_IMPLIED_BID_ASK,
+            max_version: server_versions::EARLY_SESSION,
         }
     }
 }
@@ -421,7 +433,7 @@ pub(crate) fn dispatch_unsolicited_message(message: &ResponseMessage, ctx: &Star
         | IncomingMessages::PortfolioValue
         | IncomingMessages::AccountUpdateTime
         | IncomingMessages::AccountDownloadEnd => dispatch_typed(ctx, kind, || decode_account_update_message(message), StartupMessage::AccountUpdate),
-        IncomingMessages::ExecutionData => dispatch_typed(ctx, kind, || decode_execution_data(message), StartupMessage::Execution),
+        IncomingMessages::ExecutionData => dispatch_typed(ctx, kind, || decode_execution_data(message), StartupMessage::ExecutionData),
         IncomingMessages::CommissionsAndFeesReport => dispatch_typed(
             ctx,
             kind,
