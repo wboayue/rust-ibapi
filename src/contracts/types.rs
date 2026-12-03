@@ -484,9 +484,14 @@ impl ExpirationDate {
         if self.year > 9999 {
             return Err(invalid());
         }
-        let month = Month::try_from(self.month).map_err(|_| invalid())?;
-        Date::from_calendar_date(i32::from(self.year), month, self.day).map_err(|_| invalid())?;
+        self.to_date().ok_or_else(invalid)?;
         Ok(self)
+    }
+
+    /// The calendar date, if the components form one.
+    fn to_date(self) -> Option<Date> {
+        let month = Month::try_from(self.month).ok()?;
+        Date::from_calendar_date(i32::from(self.year), month, self.day).ok()
     }
 
     /// From a calendar date, valid by construction for years 0–9999.
@@ -518,15 +523,12 @@ impl ExpirationDate {
     ///
     /// ```
     /// use ibapi::contracts::ExpirationDate;
-    /// use time::{Date, Month, Weekday};
+    /// use time::{Date, Weekday};
     ///
     /// // The date depends on today's date; it is always a Friday.
     /// let expiry = ExpirationDate::next_friday();
-    /// let month = Month::try_from(expiry.month())?;
-    /// let date = Date::from_calendar_date(i32::from(expiry.year()), month, expiry.day())?;
-    /// assert_eq!(date.weekday(), Weekday::Friday);
+    /// assert_eq!(Date::from(expiry).weekday(), Weekday::Friday);
     /// println!("next weekly expiry: {expiry}");
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn next_friday() -> Self {
         Self::next_friday_from(OffsetDateTime::now_utc().date())
@@ -547,16 +549,13 @@ impl ExpirationDate {
     ///
     /// ```
     /// use ibapi::contracts::ExpirationDate;
-    /// use time::{Date, Month, Weekday};
+    /// use time::{Date, Weekday};
     ///
     /// // The date depends on today's date; it is always the month's third Friday.
     /// let expiry = ExpirationDate::third_friday_of_month();
-    /// let month = Month::try_from(expiry.month())?;
-    /// let date = Date::from_calendar_date(i32::from(expiry.year()), month, expiry.day())?;
-    /// assert_eq!(date.weekday(), Weekday::Friday);
+    /// assert_eq!(Date::from(expiry).weekday(), Weekday::Friday);
     /// assert!((15..=21).contains(&expiry.day()));
     /// println!("monthly expiry: {expiry}");
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn third_friday_of_month() -> Self {
         Self::third_friday_from(OffsetDateTime::now_utc().date())
@@ -587,6 +586,25 @@ impl ExpirationDate {
         } else {
             Self::from_date(third_friday)
         }
+    }
+}
+
+impl From<ExpirationDate> for Date {
+    /// The calendar date. Infallible: an `ExpirationDate` is a real date by construction.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::ExpirationDate;
+    /// use time::macros::date;
+    /// use time::Date;
+    ///
+    /// let expiry: ExpirationDate = "20261218".parse()?;
+    /// assert_eq!(Date::from(expiry), date!(2026-12-18));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    fn from(expiry: ExpirationDate) -> Self {
+        expiry.to_date().expect("ExpirationDate holds a valid date")
     }
 }
 

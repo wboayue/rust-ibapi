@@ -449,12 +449,19 @@ pub struct OpenOrderResponse {
     pub order_type: String,
     pub limit_price: Option<f64>,
     pub aux_price: Option<f64>,
+    pub trailing_percent: Option<f64>,
+    pub trail_stop_price: Option<f64>,
+    pub limit_price_offset: Option<f64>,
     pub tif: String,
     pub account: String,
     pub client_id: i32,
     pub perm_id: i64,
     pub status: OrderStatusKind,
     pub conditions: Vec<proto::OrderCondition>,
+    pub initial_margin_before: Option<f64>,
+    pub commission_and_fees: Option<f64>,
+    pub suggested_size: Option<String>,
+    pub warning_text: String,
 }
 
 impl Default for OpenOrderResponse {
@@ -478,12 +485,19 @@ impl Default for OpenOrderResponse {
             order_type: "MKT".to_string(),
             limit_price: Some(0.0),
             aux_price: Some(0.0),
+            trailing_percent: None,
+            trail_stop_price: None,
+            limit_price_offset: None,
             tif: "DAY".to_string(),
             account: TEST_ACCOUNT.to_string(),
             client_id: 100,
             perm_id: TEST_PERM_ID,
             status: OrderStatusKind::Submitted,
             conditions: Vec::new(),
+            initial_margin_before: None,
+            commission_and_fees: None,
+            suggested_size: None,
+            warning_text: String::new(),
         }
     }
 }
@@ -561,6 +575,22 @@ impl OpenOrderResponse {
         self.limit_price = v;
         self
     }
+    pub fn aux_price(mut self, v: Option<f64>) -> Self {
+        self.aux_price = v;
+        self
+    }
+    pub fn trailing_percent(mut self, v: Option<f64>) -> Self {
+        self.trailing_percent = v;
+        self
+    }
+    pub fn trail_stop_price(mut self, v: Option<f64>) -> Self {
+        self.trail_stop_price = v;
+        self
+    }
+    pub fn limit_price_offset(mut self, v: Option<f64>) -> Self {
+        self.limit_price_offset = v;
+        self
+    }
     pub fn perm_id(mut self, v: i64) -> Self {
         self.perm_id = v;
         self
@@ -571,6 +601,22 @@ impl OpenOrderResponse {
     }
     pub fn conditions(mut self, v: Vec<proto::OrderCondition>) -> Self {
         self.conditions = v;
+        self
+    }
+    pub fn initial_margin_before(mut self, v: f64) -> Self {
+        self.initial_margin_before = Some(v);
+        self
+    }
+    pub fn commission_and_fees(mut self, v: f64) -> Self {
+        self.commission_and_fees = Some(v);
+        self
+    }
+    pub fn suggested_size(mut self, v: impl Into<String>) -> Self {
+        self.suggested_size = Some(v.into());
+        self
+    }
+    pub fn warning_text(mut self, v: impl Into<String>) -> Self {
+        self.warning_text = v.into();
         self
     }
 }
@@ -604,6 +650,9 @@ impl ResponseProtoEncoder for OpenOrderResponse {
                 order_type: Some(self.order_type.clone()),
                 lmt_price: self.limit_price,
                 aux_price: self.aux_price,
+                trailing_percent: self.trailing_percent,
+                trail_stop_price: self.trail_stop_price,
+                lmt_price_offset: self.limit_price_offset,
                 tif: Some(self.tif.clone()),
                 account: Some(self.account.clone()),
                 perm_id: Some(self.perm_id),
@@ -612,6 +661,10 @@ impl ResponseProtoEncoder for OpenOrderResponse {
             }),
             order_state: Some(proto::OrderState {
                 status: Some(self.status.to_string()),
+                init_margin_before: self.initial_margin_before,
+                commission_and_fees: self.commission_and_fees,
+                suggested_size: self.suggested_size.clone(),
+                warning_text: some_str(&self.warning_text),
                 ..Default::default()
             }),
         }
