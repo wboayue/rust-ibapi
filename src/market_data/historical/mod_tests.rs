@@ -61,6 +61,14 @@ const BAR_SIZES: [(BarSize, &str, &str); 22] = [
     (BarSize::Month, "1 month", "Month"),
 ];
 
+/// IB paces bars of 30 seconds or smaller: exactly the sizes whose wire text is in seconds.
+#[test]
+fn bar_size_is_paced_for_second_sizes_only() {
+    for (bar_size, wire, _) in BAR_SIZES {
+        assert_eq!(bar_size.is_paced(), wire.ends_with("secs"), "{wire}");
+    }
+}
+
 /// Exhaustive, so a new variant fails to compile here until it gets a `BAR_SIZES` row.
 fn bar_size_index(bar_size: BarSize) -> usize {
     match bar_size {
@@ -164,6 +172,8 @@ fn duration_parse() {
         ("1S", "needs a space between count and unit"),
         ("1 X", "unit is not S, D, W, M or Y"),
         ("abc S", "count: invalid digit found in string"),
+        ("0 D", "count must be positive"),
+        ("-1 S", "count must be positive"),
     ] {
         let expected = ValidationError::InvalidField {
             field: "Duration",
@@ -458,5 +468,38 @@ fn tick_frame_of_another_kind_keeps_its_done() {
         );
         let frame = TickFrame::<TickLast>::decode(&DecoderContext::default(), &message).expect("a frame of another kind decodes");
         assert_eq!(frame.ends_request(), done, "done = {done}");
+    }
+}
+
+#[test]
+fn duration_check_rejects_zero_and_negative() {
+    for duration in [Duration::seconds(0), Duration::days(-1), 0.weeks(), (-3).months(), Duration::years(0)] {
+        let expected = ValidationError::InvalidField {
+            field: "Duration",
+            value: duration.to_string(),
+            reason: "count must be positive".to_owned(),
+        };
+        assert_eq!(duration.check(), Err(expected), "{duration}");
+    }
+    assert_eq!(Duration::DAY.check(), Ok(Duration::DAY));
+}
+
+/// `reqHistogramData` takes the unit spelled out; the bar request's `"3 D"` draws 321.
+#[test]
+fn duration_histogram_period_spells_the_unit_out() {
+    let cases = [
+        (Duration::seconds(3600), "3600 seconds"),
+        (Duration::SECOND, "1 second"),
+        (Duration::days(3), "3 days"),
+        (Duration::DAY, "1 day"),
+        (Duration::weeks(2), "2 weeks"),
+        (Duration::WEEK, "1 week"),
+        (Duration::months(3), "3 months"),
+        (Duration::MONTH, "1 month"),
+        (Duration::years(2), "2 years"),
+        (Duration::YEAR, "1 year"),
+    ];
+    for (duration, expected) in cases {
+        assert_eq!(duration.histogram_period(), expected, "{duration}");
     }
 }

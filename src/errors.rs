@@ -5,8 +5,8 @@
 
 use thiserror::Error;
 
-use crate::accounts::types::AccountId;
 use crate::builder::ValidationError;
+use crate::market_data::historical::BarsBetweenError;
 use crate::market_data::historical::WhatToShow;
 use crate::messages::{Notice, ResponseMessage};
 use crate::subscriptions::Gap;
@@ -22,10 +22,6 @@ pub enum Error {
     /// I/O error from network operations.
     #[error(transparent)]
     Io(#[from] std::io::Error),
-
-    /// Failed to parse time/date string.
-    #[error(transparent)]
-    ParseTime(#[from] time::error::Parse),
 
     // IBAPI-specific errors
     /// A value from TWS, or a string passed to a `FromStr`, could not be parsed.
@@ -53,30 +49,32 @@ pub enum Error {
         feature: String,
     },
 
-    /// The call itself is wrong, a caller bug no one recovers from at runtime:
-    /// a builder missing a required field (`ContractBuilder` without a symbol,
-    /// `OrderBuilder::order_type(..)` without the price that type needs), a
-    /// `historical_data` range the client rejects before sending (`.between()`
-    /// with an end before the start, `.ending()` on a continuous future), a bad
-    /// `ClientBuilder` setting, `buffer_limit(0)`. Fix the code; the message says
-    /// what to change. Where a builder tracks a required field or a conflicting
+    /// The request's shape or the client's configuration is wrong, which no
+    /// other value fixes: a builder missing a required field (`ContractBuilder` without a symbol,
+    /// `OrderBuilder::order_type(..)` without the price that type needs), a call
+    /// no value makes valid (`historical_data(..).ending()` on a continuous
+    /// future), a bad `ClientBuilder` setting, `buffer_limit(0)`. Fix the code;
+    /// the message says what to change. Where a builder tracks a required field or a conflicting
     /// call in its type (`OrderBuilder`, `Contract::spread`, `historical_data`),
     /// a missing or conflicting one is a compile error instead.
     ///
-    /// A bad *value* a caller may correct at runtime is [`Error::Validation`].
-    #[error("InvalidArgument: {0}")]
+    /// A data value that fails a check on its value is [`Error::Validation`].
+    #[error("invalid argument: {0}")]
     InvalidArgument(String),
 
-    /// A runtime value was rejected before anything was sent: data a caller may
-    /// correct, such as a quantity or price, a strike, a date parsed from user or
-    /// file input, or a field on a caller-built `Order` / `OrderCancel`
-    /// (`ext_operator`). Returned by the order builders' `submit`, by `place_order`,
-    /// `submit_order`, `cancel_order_with` and `global_cancel_with`, by option
-    /// `build()` and `ContractBuilder::build()` for a bad strike or expiry, and by
-    /// `?` on a [`ValidationError`]. Match its variants instead of parsing a message.
+    /// A data value failed a check on its value before anything was sent, such
+    /// as a quantity or price, a strike, a date parsed from user or file input,
+    /// a date range (`between` with an end not after its start), or a field on a
+    /// caller-built `Order` / `OrderCancel` (`ext_operator`). Returned by the
+    /// order builders' `submit`, by `place_order`, `submit_order`,
+    /// `cancel_order_with` and `global_cancel_with`, by option `build()` and
+    /// `ContractBuilder::build()` for a bad strike or expiry, by the
+    /// `historical_data(..).between(..)` and `historical_ticks(..).between(..)`
+    /// terminals for a bad range, and by `?` on a [`ValidationError`]. Match its
+    /// variants instead of parsing a message.
     ///
-    /// A caller bug (wrong call, missing required builder field) is
-    /// [`Error::InvalidArgument`].
+    /// A wrong request shape or setting (wrong call, missing required builder
+    /// field) is [`Error::InvalidArgument`].
     #[error("validation error: {0}")]
     Validation(#[from] ValidationError),
 
@@ -85,7 +83,7 @@ pub enum Error {
     /// way reconnecting cannot fix. Terminal - every later request, and
     /// `Client::wait_connected`, fails with it. Streams open when the
     /// connection dropped already ended with [`Error::ConnectionReset`].
-    #[error("ConnectionFailed")]
+    #[error("connection failed")]
     ConnectionFailed,
 
     /// TWS/Gateway accepted the TCP connection but closed before completing
@@ -117,28 +115,28 @@ pub enum Error {
     /// it dropped end with this, as does a write it cut off, which may have reached TWS in part
     /// or whole. The client reconnects on its own; a request refused before the write while it
     /// reconnects is [`Error::Reconnecting`] instead.
-    #[error("ConnectionReset")]
+    #[error("connection reset")]
     ConnectionReset,
 
-    /// A request refused, before anything was written, while the client reconnects to
-    /// TWS/Gateway: it certainly did not reach TWS. Call `Client::wait_connected`, then send it
-    /// again. Once the reconnect gives up, requests fail with [`Error::ConnectionFailed`] instead.
-    #[error("Reconnecting")]
+    /// A request refused before anything was written because the session it was made in ended:
+    /// the client is reconnecting to TWS/Gateway, or has reconnected since. It certainly did not
+    /// reach TWS. Call `Client::wait_connected`, then send it again. Once the reconnect gives up, requests fail with [`Error::ConnectionFailed`] instead.
+    #[error("reconnecting")]
     Reconnecting,
 
     /// Operation was cancelled by user or system.
-    #[error("Cancelled")]
+    #[error("canceled")]
     Cancelled,
 
     /// Client is shutting down.
-    #[error("Shutdown")]
+    #[error("client shut down")]
     Shutdown,
 
     /// Received unexpected message type. The string carries the `Debug` repr
     /// of the offending wire envelope for diagnostic logging; the structured
     /// payload is no longer exposed (rust-ibapi 3.x retired
     /// `ResponseMessage` from the public surface).
-    #[error("UnexpectedResponse: {0}")]
+    #[error("unexpected response: {0}")]
     UnexpectedResponse(String),
 
     /// A message arrived in the wrong wire format for the reader handling it —
@@ -151,11 +149,11 @@ pub enum Error {
     /// could not be read. At `server_versions::PROTOBUF_REST_MESSAGES_3` this is
     /// unreachable in production, so receiving it means the gateway broke
     /// protocol.
-    #[error("UnexpectedWireFormat: {0}")]
+    #[error("unexpected wire format: {0}")]
     UnexpectedWireFormat(String),
 
     /// Stream ended unexpectedly.
-    #[error("UnexpectedEndOfStream")]
+    #[error("unexpected end of stream")]
     UnexpectedEndOfStream,
 
     /// TWS answered a historical-ticks request with ticks of another kind. It
@@ -178,9 +176,12 @@ pub enum Error {
     /// request at TWS, which may still be running; see
     /// `Subscription::cancel_and_drain`.
     ///
-    /// Also returned by one-shot requests answered without a request id
-    /// (`server_time`, `managed_accounts`, `request_fa`, ...) when TWS sends
-    /// no answer within 30 seconds.
+    /// Also returned by one-shot requests when TWS sends no answer in time:
+    /// within 30 minutes for historical downloads (`historical_data(..).fetch()`,
+    /// `head_timestamp`, `histogram_data`, ...), within 30 seconds for the rest,
+    /// or within `ClientBuilder::one_shot_timeout` when set.
+    /// `ClientBuilder::no_one_shot_timeout` removes the bound for requests
+    /// answered on their own request id; the 30 seconds on the rest stay.
     #[error("timed out before the request ended")]
     Timeout,
 
@@ -208,7 +209,7 @@ pub enum Error {
     ///
     /// Treated as [`is_connection_lost`](Self::is_connection_lost): reconnecting
     /// is the only way to re-anchor the stream.
-    #[error("InvalidFrame: {0}")]
+    #[error("invalid frame: {0}")]
     InvalidFrame(String),
 
     /// An IB notice frame (TWS error/warning/system message) received in
@@ -225,19 +226,24 @@ pub enum Error {
     /// Items are missing from a result this client was assembling, so it
     /// cannot return the result complete. Returned by readers that assemble a
     /// complete result (`collect_to_end_within`, `next_batch` and what is built
-    /// on them); streams yield
+    /// on them), and by `collect_for` / `collect_until` inside a
+    /// [`CollectError`](crate::subscriptions::CollectError) with the rows read
+    /// before the gap; streams yield
     /// [`SubscriptionItem::Gap`](crate::subscriptions::SubscriptionItem::Gap)
     /// in-band instead. Raised by this client, never by TWS.
     ///
     /// Usually [`Gap::Lagged`]: the consumer fell behind its channel (async
     /// only). A reconnect ends a request's subscription with
     /// [`Error::ConnectionReset`] instead, except on `order_update_stream`,
-    /// which survives the reconnect and yields [`Gap::Reconnected`].
+    /// which survives the reconnect and yields [`Gap::Reconnected`]. An async
+    /// shared subscription also ends with [`Gap::Lagged`] when it lags while
+    /// skipping an earlier reply: the dropped frames may hold the end marker
+    /// that separates the two replies.
     #[error("stream gap: {0}")]
     Gap(Gap),
 
     /// Attempted to create a duplicate subscription.
-    #[error("AlreadySubscribed")]
+    #[error("already subscribed")]
     AlreadySubscribed,
 
     /// `account_updates` was called for a different account while one is
@@ -246,9 +252,9 @@ pub enum Error {
     #[error("account updates already streaming {active}; cancel it before requesting {requested}")]
     AccountUpdatesInUse {
         /// The account currently streaming.
-        active: AccountId,
+        active: String,
         /// The account that was refused.
-        requested: AccountId,
+        requested: String,
     },
 
     /// An order id at or above 1,500,000,000, the range reserved for request
@@ -262,7 +268,7 @@ pub enum Error {
         order_id: i32,
     },
 
-    /// A multi-order submit (`submit_oca_orders`, a bracket's `submit_all`) stopped partway
+    /// A multi-order submit (`submit_orders`, `submit_oca_orders`, a bracket's `submit_all`) stopped partway
     /// because sending one order failed with `source`. Every order passed its checks before the
     /// first was sent, so `source` is a transport error, such as [`Error::ConnectionReset`] or
     /// [`Error::Reconnecting`].
@@ -292,6 +298,12 @@ pub enum Error {
     /// `Display`; [`source`](std::error::Error::source) is `None`.
     #[error("protobuf decode error: {0}")]
     ProtobufDecode(ProtobufDecodeError),
+
+    /// A request after the first in a split `historical_data(..).between(..).fetch()` of
+    /// 1-second bars failed. Carries that request's error, which is also its
+    /// [`source`](std::error::Error::source), and the bars fetched before it.
+    #[error(transparent)]
+    BarsBetween(Box<BarsBetweenError>),
 }
 
 /// A protobuf message from TWS failed to decode. Payload of
@@ -450,7 +462,8 @@ impl Error {
     /// before resubscribing: it returns once the session is back, or with
     /// `ConnectionFailed` / `Shutdown` if it never will be.
     ///
-    /// [`Error::OrdersPartiallySent`] returns `true` when its `source` does.
+    /// [`Error::OrdersPartiallySent`] returns `true` when its `source` does, and
+    /// [`Error::BarsBetween`] when the failed request's error does.
     ///
     /// # Examples
     ///
@@ -483,6 +496,7 @@ impl Error {
             ),
             Error::ConnectionReset | Error::Reconnecting | Error::InvalidFrame(_) => true,
             Error::OrdersPartiallySent { source, .. } => source.is_connection_lost(),
+            Error::BarsBetween(partial) => partial.error.is_connection_lost(),
             _ => false,
         }
     }
@@ -503,13 +517,13 @@ impl Error {
     ///
     /// | Variant | Raised by |
     /// |---|---|
-    /// | [`Validation`](Error::Validation) | a value check: an order builder's inputs, an `ext_operator` TWS would reject |
-    /// | [`InvalidArgument`](Error::InvalidArgument) | a caller-bug check before the write |
+    /// | [`Validation`](Error::Validation) | a value check: an order builder's inputs, an `ext_operator` TWS would reject, a reversed date range |
+    /// | [`InvalidArgument`](Error::InvalidArgument) | a request-shape or setting check before the write |
     /// | [`OrderIdInRequestRange`](Error::OrderIdInRequestRange) | an order id at or above the request-id range |
     /// | [`ServerVersion`](Error::ServerVersion) | an order field the connected server does not support |
     /// | [`AlreadySubscribed`](Error::AlreadySubscribed) | a second order update stream (not an order call), which writes nothing |
     /// | [`AccountUpdatesInUse`](Error::AccountUpdatesInUse) | the account-updates slot check (not an order call), before the request is written |
-    /// | [`Reconnecting`](Error::Reconnecting) | the send gate, while the client reconnects |
+    /// | [`Reconnecting`](Error::Reconnecting) | the send gate, when the request's session has ended |
     ///
     /// `false` for every other variant, since none of them guarantees that nothing was written.
     /// The ones an order call, or a retried one-shot request, can get:
@@ -531,8 +545,8 @@ impl Error {
     ///   is, since `sent` is never empty: a submit whose first send is refused before writing
     ///   returns that refusal, not this.
     ///
-    /// The bracket builder's `submit_all` and `submit_oca_orders` check every order before
-    /// sending any, so a `true` error from them means none of their orders was sent; a send
+    /// `submit_orders`, `submit_oca_orders` and the bracket builder's `submit_all` check every
+    /// order before sending any, so a `true` error from them means none of their orders was sent; a send
     /// failing partway returns `OrdersPartiallySent`. `next_valid_order_id` returns
     /// `OrderIdInRequestRange` for an id TWS sent back, after its id request was written; that
     /// request places nothing.
@@ -564,7 +578,6 @@ impl Error {
             | Error::AccountUpdatesInUse { .. }
             | Error::Reconnecting => true,
             Error::Io(_)
-            | Error::ParseTime(_)
             | Error::Parse { .. }
             | Error::ConnectionFailed
             | Error::ConnectionRejected(_)
@@ -583,7 +596,8 @@ impl Error {
             | Error::Notice(_)
             | Error::Gap(_)
             | Error::ProtobufDecode(_)
-            | Error::OrdersPartiallySent { .. } => false,
+            | Error::OrdersPartiallySent { .. }
+            | Error::BarsBetween(_) => false,
         }
     }
 
@@ -614,7 +628,6 @@ impl Clone for Error {
     fn clone(&self) -> Self {
         match self {
             Error::Io(e) => Error::Io(std::io::Error::new(e.kind(), e.to_string())),
-            Error::ParseTime(e) => Error::ParseTime(*e),
             Error::Parse { field, value, reason } => Error::Parse {
                 field: *field,
                 value: value.clone(),
@@ -659,6 +672,7 @@ impl Clone for Error {
                 not_sent: not_sent.clone(),
                 source: source.clone(),
             },
+            Error::BarsBetween(e) => Error::BarsBetween(e.clone()),
         }
     }
 }

@@ -8,6 +8,7 @@ use crate::orders::common::{encode_execution_filter, encode_order};
 use crate::orders::{ExecutionFilter, ExerciseAction, Order, OrderCancel, OrderStatusKind};
 use crate::proto;
 use crate::proto::encoders::{encode_contract, encode_contract_with_order, some_bool, some_str};
+use crate::ToField;
 
 const TEST_PERM_ID: i64 = 1376327563;
 const TEST_EXEC_ID: &str = "00025b46.63f8f39c.01.01";
@@ -277,7 +278,7 @@ pub struct ExecutionDataResponse {
     pub is_liquidation: bool,
     pub cumulative_quantity: f64,
     pub average_price: f64,
-    pub order_reference: String,
+    pub order_ref: String,
     pub ev_rule: String,
     pub ev_multiplier: Option<f64>,
     pub model_code: String,
@@ -309,7 +310,7 @@ impl Default for ExecutionDataResponse {
             is_liquidation: false,
             cumulative_quantity: 100.0,
             average_price: 196.52,
-            order_reference: String::new(),
+            order_ref: String::new(),
             ev_rule: String::new(),
             ev_multiplier: None,
             model_code: String::new(),
@@ -412,7 +413,7 @@ impl ResponseProtoEncoder for ExecutionDataResponse {
                 is_liquidation: Some(self.is_liquidation),
                 cum_qty: Some(self.cumulative_quantity.to_string()),
                 avg_price: Some(self.average_price),
-                order_ref: some_str(&self.order_reference),
+                order_ref: some_str(&self.order_ref),
                 ev_rule: some_str(&self.ev_rule),
                 ev_multiplier: self.ev_multiplier,
                 model_code: some_str(&self.model_code),
@@ -435,9 +436,9 @@ pub struct OpenOrderResponse {
     pub symbol: String,
     pub security_type: String,
     pub last_trade_date_or_contract_month: String,
-    pub strike: f64,
+    pub strike: Option<f64>,
     pub right: String,
-    pub multiplier: String,
+    pub multiplier: Option<f64>,
     pub exchange: String,
     pub currency: String,
     pub local_symbol: String,
@@ -448,12 +449,19 @@ pub struct OpenOrderResponse {
     pub order_type: String,
     pub limit_price: Option<f64>,
     pub aux_price: Option<f64>,
+    pub trailing_percent: Option<f64>,
+    pub trail_stop_price: Option<f64>,
+    pub limit_price_offset: Option<f64>,
     pub tif: String,
     pub account: String,
     pub client_id: i32,
     pub perm_id: i64,
     pub status: OrderStatusKind,
     pub conditions: Vec<proto::OrderCondition>,
+    pub initial_margin_before: Option<f64>,
+    pub commission_and_fees: Option<f64>,
+    pub suggested_size: Option<String>,
+    pub warning_text: String,
 }
 
 impl Default for OpenOrderResponse {
@@ -464,9 +472,9 @@ impl Default for OpenOrderResponse {
             symbol: "TSLA".to_string(),
             security_type: "STK".to_string(),
             last_trade_date_or_contract_month: String::new(),
-            strike: 0.0,
+            strike: None,
             right: String::new(),
-            multiplier: String::new(),
+            multiplier: None,
             exchange: "SMART".to_string(),
             currency: "USD".to_string(),
             local_symbol: "TSLA".to_string(),
@@ -477,12 +485,19 @@ impl Default for OpenOrderResponse {
             order_type: "MKT".to_string(),
             limit_price: Some(0.0),
             aux_price: Some(0.0),
+            trailing_percent: None,
+            trail_stop_price: None,
+            limit_price_offset: None,
             tif: "DAY".to_string(),
             account: TEST_ACCOUNT.to_string(),
             client_id: 100,
             perm_id: TEST_PERM_ID,
             status: OrderStatusKind::Submitted,
             conditions: Vec::new(),
+            initial_margin_before: None,
+            commission_and_fees: None,
+            suggested_size: None,
+            warning_text: String::new(),
         }
     }
 }
@@ -512,7 +527,7 @@ impl OpenOrderResponse {
         self.last_trade_date_or_contract_month = v.into();
         self
     }
-    pub fn strike(mut self, v: f64) -> Self {
+    pub fn strike(mut self, v: Option<f64>) -> Self {
         self.strike = v;
         self
     }
@@ -520,8 +535,8 @@ impl OpenOrderResponse {
         self.right = v.into();
         self
     }
-    pub fn multiplier(mut self, v: impl Into<String>) -> Self {
-        self.multiplier = v.into();
+    pub fn multiplier(mut self, v: Option<f64>) -> Self {
+        self.multiplier = v;
         self
     }
     pub fn exchange(mut self, v: impl Into<String>) -> Self {
@@ -560,6 +575,22 @@ impl OpenOrderResponse {
         self.limit_price = v;
         self
     }
+    pub fn aux_price(mut self, v: Option<f64>) -> Self {
+        self.aux_price = v;
+        self
+    }
+    pub fn trailing_percent(mut self, v: Option<f64>) -> Self {
+        self.trailing_percent = v;
+        self
+    }
+    pub fn trail_stop_price(mut self, v: Option<f64>) -> Self {
+        self.trail_stop_price = v;
+        self
+    }
+    pub fn limit_price_offset(mut self, v: Option<f64>) -> Self {
+        self.limit_price_offset = v;
+        self
+    }
     pub fn perm_id(mut self, v: i64) -> Self {
         self.perm_id = v;
         self
@@ -570,6 +601,22 @@ impl OpenOrderResponse {
     }
     pub fn conditions(mut self, v: Vec<proto::OrderCondition>) -> Self {
         self.conditions = v;
+        self
+    }
+    pub fn initial_margin_before(mut self, v: f64) -> Self {
+        self.initial_margin_before = Some(v);
+        self
+    }
+    pub fn commission_and_fees(mut self, v: f64) -> Self {
+        self.commission_and_fees = Some(v);
+        self
+    }
+    pub fn suggested_size(mut self, v: impl Into<String>) -> Self {
+        self.suggested_size = Some(v.into());
+        self
+    }
+    pub fn warning_text(mut self, v: impl Into<String>) -> Self {
+        self.warning_text = v.into();
         self
     }
 }
@@ -585,9 +632,9 @@ impl ResponseProtoEncoder for OpenOrderResponse {
                 symbol: Some(self.symbol.clone()),
                 sec_type: Some(self.security_type.clone()),
                 last_trade_date_or_contract_month: some_str(&self.last_trade_date_or_contract_month),
-                strike: Some(self.strike),
+                strike: self.strike,
                 right: some_str(&self.right),
-                multiplier: self.multiplier.parse().ok(),
+                multiplier: self.multiplier,
                 exchange: Some(self.exchange.clone()),
                 currency: Some(self.currency.clone()),
                 local_symbol: Some(self.local_symbol.clone()),
@@ -603,6 +650,9 @@ impl ResponseProtoEncoder for OpenOrderResponse {
                 order_type: Some(self.order_type.clone()),
                 lmt_price: self.limit_price,
                 aux_price: self.aux_price,
+                trailing_percent: self.trailing_percent,
+                trail_stop_price: self.trail_stop_price,
+                lmt_price_offset: self.limit_price_offset,
                 tif: Some(self.tif.clone()),
                 account: Some(self.account.clone()),
                 perm_id: Some(self.perm_id),
@@ -611,6 +661,10 @@ impl ResponseProtoEncoder for OpenOrderResponse {
             }),
             order_state: Some(proto::OrderState {
                 status: Some(self.status.to_string()),
+                init_margin_before: self.initial_margin_before,
+                commission_and_fees: self.commission_and_fees,
+                suggested_size: self.suggested_size.clone(),
+                warning_text: some_str(&self.warning_text),
                 ..Default::default()
             }),
         }
@@ -627,9 +681,9 @@ pub struct CompletedOrderResponse {
     pub symbol: String,
     pub security_type: String,
     pub last_trade_date_or_contract_month: String,
-    pub strike: f64,
+    pub strike: Option<f64>,
     pub right: String,
-    pub multiplier: String,
+    pub multiplier: Option<f64>,
     pub exchange: String,
     pub currency: String,
     pub local_symbol: String,
@@ -659,9 +713,9 @@ impl Default for CompletedOrderResponse {
             symbol: "AAPL".to_string(),
             security_type: "STK".to_string(),
             last_trade_date_or_contract_month: String::new(),
-            strike: 0.0,
+            strike: None,
             right: String::new(),
-            multiplier: String::new(),
+            multiplier: None,
             exchange: "SMART".to_string(),
             currency: "USD".to_string(),
             local_symbol: "AAPL".to_string(),
@@ -703,8 +757,8 @@ impl CompletedOrderResponse {
         self.last_trade_date_or_contract_month = v.into();
         self
     }
-    pub fn multiplier(mut self, v: impl Into<String>) -> Self {
-        self.multiplier = v.into();
+    pub fn multiplier(mut self, v: Option<f64>) -> Self {
+        self.multiplier = v;
         self
     }
     pub fn exchange(mut self, v: impl Into<String>) -> Self {
@@ -775,9 +829,9 @@ impl ResponseProtoEncoder for CompletedOrderResponse {
                 symbol: Some(self.symbol.clone()),
                 sec_type: Some(self.security_type.clone()),
                 last_trade_date_or_contract_month: some_str(&self.last_trade_date_or_contract_month),
-                strike: Some(self.strike),
+                strike: self.strike,
                 right: some_str(&self.right),
-                multiplier: self.multiplier.parse().ok(),
+                multiplier: self.multiplier,
                 exchange: Some(self.exchange.clone()),
                 currency: Some(self.currency.clone()),
                 local_symbol: Some(self.local_symbol.clone()),
@@ -916,7 +970,7 @@ impl RequestEncoder for PlaceOrderRequestBuilder {
 fn order_cancel_proto(order_cancel: &OrderCancel) -> proto::OrderCancel {
     let non_empty = |v: &str| (!v.is_empty()).then(|| v.to_owned());
     proto::OrderCancel {
-        manual_order_cancel_time: non_empty(&order_cancel.manual_order_cancel_time),
+        manual_order_cancel_time: order_cancel.manual_order_cancel_time.as_ref().map(ToField::to_field),
         ext_operator: non_empty(&order_cancel.ext_operator),
         manual_order_indicator: order_cancel.manual_order_indicator,
     }

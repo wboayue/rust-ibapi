@@ -47,7 +47,8 @@ use super::common::lock;
 /// still uses its slot.
 ///
 /// Historical-data pacing (error 162) and market-data lines (error 101) are
-/// separate limits this does not enforce.
+/// separate limits this does not enforce; for historical pacing, see
+/// [`HistoricalPacer`](crate::market_data::historical::HistoricalPacer).
 ///
 /// # Examples
 ///
@@ -82,6 +83,25 @@ pub struct RateLimiter {
 impl RateLimiter {
     /// At most `n` messages in any one-second window. `0` is rejected when
     /// the client connects.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::RateLimiter;
+    ///
+    /// // Stay under a limit tighter than the default 50 messages per second.
+    /// let limiter = RateLimiter::per_second(20);
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(limiter: RateLimiter) -> Result<(), ibapi::Error> {
+    /// let client = ibapi::Client::builder()
+    ///     .address("127.0.0.1:4002")
+    ///     .client_id(100)
+    ///     .rate_limiter(limiter)
+    ///     .connect()
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn per_second(n: u32) -> Self {
         Self {
             inner: Arc::new(Mutex::new(Gcra::per_second(n))),

@@ -34,7 +34,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Request tick-by-tick Last trades. `0` requests streaming data; pass
     // 1-1000 for historical ticks.
-    let trades = client.tick_by_tick(&contract, 0).last().await?;
+    let trades = client.tick_by_tick(&contract).last().await?;
 
     println!("Subscription created. Receiving Last trades only...\n");
     println!("Time                     | Price    | Size   | Exchange | Conditions");

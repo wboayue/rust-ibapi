@@ -48,6 +48,15 @@ macro_rules! tick_types {
             /// Looks up a tick type by its TWS API field name, as the reference client's
             /// `TickType.getField` spells it (`"bidSize"`, `"bidPrice"`, `"trades/min"`).
             /// Matching is exact and case-sensitive; `None` for any other name.
+            ///
+            /// # Examples
+            ///
+            /// ```
+            /// use ibapi::contracts::tick_types::TickType;
+            ///
+            /// assert_eq!(TickType::from_name("bidPrice"), Some(TickType::Bid));
+            /// assert_eq!(TickType::from_name("BidPrice"), None);
+            /// ```
             pub fn from_name(name: &str) -> Option<Self> {
                 match name {
                     $( $name => Some(Self::$variant), )*
@@ -57,6 +66,16 @@ macro_rules! tick_types {
 
             /// The TWS API field name of this tick type, the inverse of
             /// [`from_name`](Self::from_name). `None` for [`Unknown`](Self::Unknown).
+            ///
+            /// # Examples
+            ///
+            /// ```
+            /// use ibapi::contracts::tick_types::TickType;
+            ///
+            /// assert_eq!(TickType::Bid.name(), Some("bidPrice"));
+            /// assert_eq!(TickType::Bid.to_string(), "Bid");
+            /// assert_eq!(TickType::from(9999).name(), None);
+            /// ```
             pub fn name(&self) -> Option<&'static str> {
                 match self {
                     $( Self::$variant => Some($name), )*

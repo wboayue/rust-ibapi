@@ -25,12 +25,32 @@ fn encode_contract_sends_expiry_as_wire_text() {
 
 #[test]
 fn encode_contract_omits_unset_or_empty_sec_type() {
-    for security_type in [None, Some(SecurityType::Other(String::new()))] {
+    for security_type in [None, Some(SecurityType::Unknown(String::new()))] {
         let contract = Contract {
             security_type,
             ..Default::default()
         };
         assert_eq!(encode_contract(&contract).sec_type, None);
+    }
+}
+
+#[test]
+fn encode_contract_omits_unset_or_zero_strike() {
+    // A strike of 0 is unset; sent, it matches no contract
+    // (docs/wire-facts/contracts.md#an-explicit-strike-00-matches-no-contract).
+    let cases = [
+        (None, None),
+        (Some(0.0), None),
+        (Some(-0.0), None),
+        (Some(150.0), Some(150.0)),
+        (Some(0.5), Some(0.5)),
+    ];
+    for (strike, expected) in cases {
+        let contract = Contract {
+            strike,
+            ..Default::default()
+        };
+        assert_eq!(encode_contract(&contract).strike, expected, "{strike:?}");
     }
 }
 
@@ -60,21 +80,26 @@ fn encode_contract_basic() {
 }
 
 #[test]
-fn encode_contract_with_multiplier() {
-    let contract = Contract {
-        multiplier: "100".to_string(),
-        ..Default::default()
-    };
+fn encode_contract_omits_an_index_currency_left_unset() {
+    let unset = encode_contract(&Contract::index("SPX").on_exchange("CBOE").build());
+    assert_eq!(unset.currency, None);
+    assert_eq!(unset.exchange.as_deref(), Some("CBOE"));
 
-    let proto = encode_contract(&contract);
-    assert_eq!(proto.multiplier, Some(100.0));
+    let set = encode_contract(&Contract::index("DAX").on_exchange("EUREX").in_currency("EUR").build());
+    assert_eq!(set.currency.as_deref(), Some("EUR"));
 }
 
 #[test]
-fn encode_contract_empty_multiplier() {
-    let contract = Contract::default();
-    let proto = encode_contract(&contract);
-    assert!(proto.multiplier.is_none());
+fn encode_contract_sends_the_multiplier_as_set() {
+    // MBT and MET use 0.1 (docs/wire-facts/contracts.md#multiplier-is-fractional-mbt-and-met-use-01).
+    // A 0 is sent as set: unlike `strike`, the multiplier has no "0 is unset" rule.
+    for multiplier in [None, Some(100.0), Some(50.0), Some(0.1), Some(0.0)] {
+        let contract = Contract {
+            multiplier,
+            ..Default::default()
+        };
+        assert_eq!(encode_contract(&contract).multiplier, multiplier, "{multiplier:?}");
+    }
 }
 
 #[test]
@@ -139,8 +164,9 @@ fn encode_combo_legs_pairs_each_leg_with_its_order_price() {
                 action: LegAction::Buy,
                 exchange: "SMART".into(),
                 open_close: ComboLegOpenClose::Open,
-                short_sale_slot: ShortSaleSlot::ThirdParty,
-                designated_location: "LOC".into(),
+                short_sale_slot: ShortSaleSlot::ThirdParty {
+                    designated_location: "LOC".into(),
+                },
                 exempt_code: 7,
             },
             ComboLeg {
@@ -213,21 +239,37 @@ fn encode_combo_legs_sends_unknown_open_close_code_unchanged() {
 fn encode_combo_legs_short_sale_slot() {
     use crate::contracts::ComboLeg;
 
+    // (slot, expected slot code, expected location)
     let cases = [
-        (ShortSaleSlot::None, None),
-        (ShortSaleSlot::Broker, Some(1)),
-        (ShortSaleSlot::ThirdParty, Some(2)),
-        (ShortSaleSlot::Unknown(7), Some(7)),
+        (ShortSaleSlot::None, None, None),
+        (ShortSaleSlot::Broker, Some(1), None),
+        (
+            ShortSaleSlot::ThirdParty {
+                designated_location: "LOC".into(),
+            },
+            Some(2),
+            Some("LOC"),
+        ),
+        (
+            ShortSaleSlot::Unknown {
+                slot: 7,
+                designated_location: "L".into(),
+            },
+            Some(7),
+            Some("L"),
+        ),
     ];
-    for (short_sale_slot, expected) in cases {
+    for (short_sale_slot, expected_slot, expected_location) in cases {
         let contract = Contract {
             combo_legs: vec![ComboLeg {
-                short_sale_slot,
+                short_sale_slot: short_sale_slot.clone(),
                 ..Default::default()
             }],
             ..Default::default()
         };
-        assert_eq!(encode_combo_legs(&contract, None)[0].short_sales_slot, expected, "{short_sale_slot:?}");
+        let leg = &encode_combo_legs(&contract, None)[0];
+        assert_eq!(leg.short_sales_slot, expected_slot, "{short_sale_slot:?}");
+        assert_eq!(leg.designated_location.as_deref(), expected_location, "{short_sale_slot:?}");
     }
 }
 

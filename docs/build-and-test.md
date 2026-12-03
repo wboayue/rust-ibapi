@@ -187,7 +187,7 @@ cargo flamegraph --no-default-features --features sync --example market_data
 ### Enable Debug Logging
 ```bash
 RUST_LOG=debug cargo test --no-default-features --features sync -- --nocapture
-RUST_LOG=ibapi=trace cargo run --example connect
+RUST_LOG=ibapi=trace cargo run --example async_connect
 ```
 
 ### Record TWS Messages

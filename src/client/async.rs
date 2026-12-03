@@ -11,9 +11,11 @@ use tokio::sync::broadcast;
 use crate::accounts::common::split_account_list;
 use crate::client::builders::client_builder::async_impl::ClientBuilder;
 use crate::client::builders::client_builder::ClientConfig;
+use crate::common::request_helpers::{OneShotKind, OneShotTimeout};
 use crate::connection::{r#async::AsyncConnection, ConnectionMetadata};
+use crate::market_data::historical::HistoricalPacer;
 use crate::messages::OutgoingMessages;
-use crate::subscriptions::NoticeEvent;
+use crate::notices::NoticeEvent;
 use crate::transport::{
     r#async::{AsyncInternalSubscription, AsyncTcpMessageBus},
     AsyncMessageBus,
@@ -35,8 +37,10 @@ pub struct Client {
 
     client_id: i32,                   // ID of client.
     id_manager: Arc<ClientIdManager>, // Manages request and order ID generation
-    /// `ClientBuilder::one_shot_timeout`; `None` leaves request-id one-shots unbounded.
-    one_shot_timeout: Option<Duration>,
+    /// `ClientBuilder::one_shot_timeout` / `no_one_shot_timeout`.
+    one_shot_timeout: OneShotTimeout,
+    /// `ClientBuilder::historical_pacer`; `None` paces nothing.
+    historical_pacer: Option<HistoricalPacer>,
 }
 
 impl Drop for Client {
@@ -44,6 +48,16 @@ impl Drop for Client {
         debug!("dropping async client");
         // Request shutdown of the message bus synchronously
         self.message_bus.request_shutdown_sync();
+    }
+}
+
+impl std::fmt::Debug for Client {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Client")
+            .field("server_version", &self.server_version())
+            .field("connection_time", &self.connection_time)
+            .field("client_id", &self.client_id)
+            .finish()
     }
 }
 
@@ -122,6 +136,7 @@ impl Client {
 
         let mut client = Client::new(connection_metadata, message_bus.clone())?;
         client.one_shot_timeout = config.one_shot_timeout;
+        client.historical_pacer = config.historical_pacer;
 
         // Share the state a reconnect's handshake refreshes (order-id floor,
         // server version) with the bus; must be installed before the
@@ -146,7 +161,8 @@ impl Client {
             message_bus,
             client_id: connection_metadata.client_id,
             id_manager: Arc::new(ClientIdManager::new(connection_metadata.next_order_id)?),
-            one_shot_timeout: None,
+            one_shot_timeout: OneShotTimeout::Unset,
+            historical_pacer: None,
         };
 
         Ok(client)
@@ -185,11 +201,30 @@ impl Client {
     /// or the reading is malformed.
     ///
     /// From the initial connection; a reconnect doesn't update it.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::Client;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///     match client.connection_time() {
+    ///         Some(time) => println!("gateway clock at connect: {time}"),
+    ///         None => println!("gateway clock unavailable"),
+    ///     }
+    /// }
+    /// ```
     pub fn connection_time(&self) -> Option<OffsetDateTime> {
         self.connection_time
     }
 
     /// Returns the time zone of the gateway host, from the connection handshake.
+    ///
+    /// The type is [`ibapi::Tz`](crate::Tz), a re-export of `time_tz::Tz`; its name and time
+    /// conversions are on the [`ibapi::TimeZone`](crate::TimeZone) trait, also re-exported, so a
+    /// caller needs no `time_tz` dependency of its own.
     ///
     /// Informational: the crate does not convert any data with it. `None` if
     /// the gateway sent a name that no alias or IANA zone matches (logged as a
@@ -198,6 +233,21 @@ impl Client {
     /// [Gateway Time Zone](https://github.com/wboayue/rust-ibapi/blob/main/docs/troubleshooting.md#gateway-time-zone).
     ///
     /// From the initial connection; a reconnect doesn't update it.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::{Client, TimeZone}; // TimeZone for name()
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///     match client.time_zone() {
+    ///         Some(tz) => println!("gateway time zone: {}", tz.name()),
+    ///         None => println!("gateway time zone not recognized"),
+    ///     }
+    /// }
+    /// ```
     pub fn time_zone(&self) -> Option<&'static Tz> {
         self.time_zone
     }
@@ -311,6 +361,23 @@ impl Client {
     /// It ends after yielding any other error, the error `wait_connected` returns when the
     /// reconnect gave up, or when the subscription itself ends (a snapshot that finished).
     ///
+    /// Historical bars with live updates (`subscribe_with_updates`) also come back after an
+    /// outage that ends the request without dropping the connection. When the request's HMDS
+    /// farm breaks, TWS sends error 10182
+    /// ([`LIVE_UPDATES_DISCONNECTED_CODE`](crate::notices::LIVE_UPDATES_DISCONNECTED_CODE)) and never
+    /// serves that request again. The wrapper logs the 10182 at `warn`, waits until TWS reports
+    /// a recovery, calls `open` again, and yields
+    /// [`Gap::LiveUpdatesLost`](crate::subscriptions::Gap::LiveUpdatesLost) before the new
+    /// request's first item. Its `Bars` hold the outage's bars and overlap the bars already
+    /// received: replace them, don't append. The recoveries probed are the 1102 and the HMDS
+    /// farm's OK; a 1101, or a broken farm going inactive, is treated the same, unprobed.
+    ///
+    /// The wait has no time limit: a request sent before TWS recovers is held until it does,
+    /// and in the probe where TWS reported no recovery it answered no request for 27 minutes.
+    /// To stop waiting, drop the stream. A reconnect while waiting reopens with
+    /// [`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected), as above (live:
+    /// 2026-11-30, TWS 223; `docs/wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut`).
+    ///
     /// [`filter_data`](crate::subscriptions::SubscriptionItemStreamExt::filter_data) drops notices and the gap; match the
     /// items to see it.
     ///
@@ -406,7 +473,7 @@ impl Client {
     /// connectivity codes 1100/1101/1102, farm-status 2104/2105/2106/2107/2108,
     /// and any other unrouted error/warning).
     ///
-    /// Each call returns a fresh, independent [`NoticeStream`](crate::subscriptions::NoticeStream);
+    /// Each call returns a fresh, independent [`NoticeStream`](crate::notices::NoticeStream);
     /// late subscribers do not see prior notices. The stream ends when the client shuts
     /// down; one created after shutdown is already ended.
     ///
@@ -431,7 +498,7 @@ impl Client {
     /// # Examples
     ///
     /// ```no_run
-    /// use ibapi::subscriptions::NoticeEvent;
+    /// use ibapi::notices::NoticeEvent;
     /// use ibapi::Client;
     ///
     /// #[tokio::main]
@@ -454,18 +521,59 @@ impl Client {
     }
 
     /// Returns the ID assigned to the [Client].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::Client;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///     println!("client id: {}", client.client_id());
+    /// }
+    /// ```
     pub fn client_id(&self) -> i32 {
         self.client_id
     }
 
-    /// Returns the next order ID
+    /// Returns the next order ID and advances the sequence.
+    ///
+    /// The client maintains a sequence of order IDs. Each call consumes one; a later
+    /// call returns a higher ID.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::Client;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///     let first = client.next_order_id();
+    ///     let second = client.next_order_id();
+    ///     assert!(second > first, "each call consumes an id");
+    /// }
+    /// ```
     pub fn next_order_id(&self) -> i32 {
         self.id_manager.next_order_id().value()
     }
 
-    /// How long a one-shot request waits for TWS's answer, if the caller bounded it.
-    pub(crate) fn one_shot_timeout(&self) -> Option<Duration> {
-        self.one_shot_timeout
+    /// The pacer installed with `ClientBuilder::historical_pacer`, if any.
+    pub(crate) fn historical_pacer(&self) -> Option<&HistoricalPacer> {
+        self.historical_pacer.as_ref()
+    }
+
+    /// How long a request-id one-shot of `kind` waits for TWS's answer; `None`
+    /// waits without a limit. Read through `request_helpers::one_shot_deadline`.
+    pub(crate) fn one_shot_bound(&self, kind: OneShotKind) -> Option<Duration> {
+        self.one_shot_timeout.request_id(kind)
+    }
+
+    /// How long a shared one-shot (answered without a request id) waits for
+    /// TWS's answer. Never unbounded: a TWS error can't end the wait.
+    pub(crate) fn one_shot_wait(&self) -> Duration {
+        self.one_shot_timeout.shared()
     }
 
     /// Allocates a request ID for a request this crate sends.
@@ -520,10 +628,30 @@ impl Client {
         Client::new(connection_metadata, message_bus).expect("Failed to create stubbed client")
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_client_id(mut self, client_id: i32) -> Self {
+        self.client_id = client_id;
+        self
+    }
+
     /// [`stubbed`](Self::stubbed) with `ClientBuilder::one_shot_timeout` set.
     #[cfg(test)]
-    pub(crate) fn with_one_shot_timeout(mut self, timeout: Duration) -> Self {
-        self.one_shot_timeout = Some(timeout);
+    pub(crate) fn with_one_shot_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.one_shot_timeout = OneShotTimeout::Fixed(timeout);
+        self
+    }
+
+    /// [`stubbed`](Self::stubbed) with `ClientBuilder::historical_pacer` set.
+    #[cfg(test)]
+    pub(crate) fn with_historical_pacer(mut self, pacer: HistoricalPacer) -> Self {
+        self.historical_pacer = Some(pacer);
+        self
+    }
+
+    /// [`stubbed`](Self::stubbed) with `ClientBuilder::no_one_shot_timeout` set.
+    #[cfg(test)]
+    pub(crate) fn without_one_shot_timeout(mut self) -> Self {
+        self.one_shot_timeout = OneShotTimeout::Unbounded;
         self
     }
 }

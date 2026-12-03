@@ -1,18 +1,13 @@
 use super::*;
 use crate::builder::ValidationError;
 use crate::common::test_utils::helpers::tws_error_notice;
+use crate::market_data::historical::HistoricalData;
 use crate::market_data::historical::WhatToShow;
 use crate::messages::ResponseMessage;
 use crate::proto::decoders::DecodeProto;
 use crate::transport::routing::DecodedError;
 use std::error::Error as StdError;
 use std::io;
-use time::macros::format_description;
-use time::Time;
-
-fn parse_time_error() -> time::error::Parse {
-    Time::parse("2021-13-01", format_description!("[year]-[month]-[day]")).unwrap_err()
-}
 
 fn protobuf_decode_error() -> Error {
     crate::proto::TickPrice::decode_proto(&[0xff, 0xff]).unwrap_err()
@@ -28,7 +23,6 @@ fn error_debug() {
 fn error_display() {
     let cases = vec![
         (Error::Io(io::Error::new(io::ErrorKind::NotFound, "file not found")), "file not found"),
-        (Error::ParseTime(parse_time_error()), "the 'month' component could not be parsed"),
         (
             Error::ServerVersion {
                 required: 2,
@@ -37,16 +31,20 @@ fn error_display() {
             },
             "server version 2 required, got 1: old version",
         ),
-        (Error::InvalidArgument("bad arg".to_string()), "InvalidArgument: bad arg"),
+        (Error::InvalidArgument("bad arg".to_string()), "invalid argument: bad arg"),
         (
             Error::Validation(ValidationError::InvalidQuantity(-1.0)),
             "validation error: Invalid quantity: -1",
         ),
-        (Error::ConnectionFailed, "ConnectionFailed"),
-        (Error::ConnectionReset, "ConnectionReset"),
-        (Error::Cancelled, "Cancelled"),
-        (Error::Shutdown, "Shutdown"),
-        (Error::UnexpectedEndOfStream, "UnexpectedEndOfStream"),
+        (Error::ConnectionFailed, "connection failed"),
+        (Error::ConnectionReset, "connection reset"),
+        (Error::Reconnecting, "reconnecting"),
+        (Error::Cancelled, "canceled"),
+        (Error::Shutdown, "client shut down"),
+        (Error::UnexpectedResponse("frame".into()), "unexpected response: frame"),
+        (Error::UnexpectedWireFormat("frame".into()), "unexpected wire format: frame"),
+        (Error::UnexpectedEndOfStream, "unexpected end of stream"),
+        (Error::InvalidFrame("bad length".into()), "invalid frame: bad length"),
         (
             Error::UnexpectedTickKind {
                 requested: WhatToShow::Trades,
@@ -60,15 +58,15 @@ fn error_display() {
             "subscription buffer limit exceeded (5 unread items)",
         ),
         (tws_error_notice(200, "No security found"), "[200] No security found"),
-        (Error::AlreadySubscribed, "AlreadySubscribed"),
+        (Error::AlreadySubscribed, "already subscribed"),
         (
             Error::OrderIdInRequestRange { order_id: 7 },
             "order id 7 is at or above 1500000000, which is reserved for request ids",
         ),
         (
             Error::AccountUpdatesInUse {
-                active: AccountId("DU1".into()),
-                requested: AccountId("DU2".into()),
+                active: "DU1".into(),
+                requested: "DU2".into(),
             },
             "account updates already streaming DU1; cancel it before requesting DU2",
         ),
@@ -93,14 +91,14 @@ fn unsupported_timezone_display_contains_alias_and_helpers() {
 fn unexpected_response_display_includes_message_debug() {
     let msg = ResponseMessage::from("4\02\0-1\0200\0boom\0");
     let error = Error::unexpected_response(&msg);
-    assert!(error.to_string().starts_with("UnexpectedResponse:"));
+    assert!(error.to_string().starts_with("unexpected response:"));
 }
 
 #[test]
 fn unexpected_wire_format_display_includes_message_debug() {
     let msg = ResponseMessage::from("50\0\09000\0");
     let error = Error::unexpected_wire_format(&msg);
-    assert!(error.to_string().starts_with("UnexpectedWireFormat:"), "got {error}");
+    assert!(error.to_string().starts_with("unexpected wire format:"), "got {error}");
     assert!(error.to_string().contains("raw_bytes: None"), "got {error}");
 }
 
@@ -123,12 +121,6 @@ fn error_source_returns_none_for_invalid_argument() {
 fn from_io_error() {
     let error: Error = io::Error::other("io error").into();
     assert!(matches!(error, Error::Io(_)));
-}
-
-#[test]
-fn from_parse_time_error() {
-    let error: Error = parse_time_error().into();
-    assert!(matches!(error, Error::ParseTime(_)));
 }
 
 #[test]
@@ -207,7 +199,7 @@ fn from_decoded_error_moves_into_notice_variant() {
         error_code: 321,
         error_message: "rejected".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     let error: Error = decoded.into();
     assert!(matches!(error, Error::Notice(ref n) if n.code == 321 && n.message == "rejected"));
@@ -281,10 +273,9 @@ fn clone_preserves_payloaded_variants() {
         Error::InvalidFrame("frame length 0 is shorter than the 4-byte message id".into()),
         tws_error_notice(404, "nope"),
         protobuf_decode_error(),
-        Error::ParseTime(parse_time_error()),
         Error::AccountUpdatesInUse {
-            active: AccountId("DU1".into()),
-            requested: AccountId("DU2".into()),
+            active: "DU1".into(),
+            requested: "DU2".into(),
         },
         Error::BufferLimitExceeded { limit: 5 },
         Error::OrderIdInRequestRange { order_id: 7 },
@@ -299,12 +290,6 @@ fn clone_preserves_payloaded_variants() {
         let cloned = original.clone();
         assert_eq!(original.to_string(), cloned.to_string());
     }
-}
-
-#[test]
-fn clone_preserves_parse_time() {
-    let original = Error::ParseTime(parse_time_error());
-    assert!(matches!(original.clone(), Error::ParseTime(e) if e == parse_time_error()));
 }
 
 fn partially_sent(source: Error) -> Error {
@@ -362,6 +347,24 @@ fn orders_partially_sent_counts_the_orders_and_chains_the_send_failure() {
 fn orders_partially_sent_is_connection_lost_when_its_send_failure_is() {
     assert!(partially_sent(Error::ConnectionReset).is_connection_lost());
     assert!(!partially_sent(Error::Shutdown).is_connection_lost());
+}
+
+fn bars_between(error: Error) -> Error {
+    Error::BarsBetween(Box::new(BarsBetweenError {
+        error,
+        fetched: HistoricalData {
+            start: time::macros::datetime!(2026-11-26 15:00 UTC),
+            end: time::macros::datetime!(2026-11-26 15:30 UTC),
+            bars: Vec::new(),
+        },
+    }))
+}
+
+#[test]
+fn bars_between_is_connection_lost_when_its_failed_request_is() {
+    assert!(bars_between(Error::ConnectionReset).is_connection_lost());
+    assert!(bars_between(Error::Reconnecting).is_connection_lost());
+    assert!(!bars_between(Error::Shutdown).is_connection_lost());
 }
 
 #[test]
@@ -431,13 +434,12 @@ fn is_unsent_only_for_errors_raised_before_a_write() {
         (Error::AlreadySubscribed, true),
         (
             Error::AccountUpdatesInUse {
-                active: AccountId("DU1".into()),
-                requested: AccountId("DU2".into()),
+                active: "DU1".into(),
+                requested: "DU2".into(),
             },
             true,
         ),
         (Error::Io(io::Error::new(io::ErrorKind::BrokenPipe, "write failed")), false),
-        (Error::ParseTime(parse_time_error()), false),
         (
             Error::Parse {
                 field: Some("action"),
@@ -470,6 +472,7 @@ fn is_unsent_only_for_errors_raised_before_a_write() {
         (tws_error_notice(201, "Order rejected"), false),
         (protobuf_decode_error(), false),
         (partially_sent(Error::ConnectionReset), false),
+        (bars_between(Error::InvalidArgument("second page".into())), false),
     ];
 
     for (error, unsent) in cases {

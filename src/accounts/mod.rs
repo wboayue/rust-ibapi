@@ -8,7 +8,8 @@
 pub(crate) mod common;
 
 // Domain types
-pub mod types;
+pub(crate) mod types;
+pub use types::{AccountGroup, AccountId, ModelCode};
 
 mod builders;
 pub use builders::{AccountUpdatesMultiBuilder, PnLBuilder, PnLSingleBuilder, PositionsMultiBuilder};
@@ -34,9 +35,9 @@ pub struct AccountSummary {
     pub currency: String,
 }
 
-/// Constants for account summary tags used in account summary requests.
-/// These tags define which account information fields to retrieve.
-pub struct AccountSummaryTags {}
+/// Namespace (it has no values) for the account summary tags passed to account summary
+/// requests; each tag names one account field to retrieve.
+pub enum AccountSummaryTags {}
 
 impl AccountSummaryTags {
     /// Identifies the account type (e.g. cash, margin, IRA).
@@ -58,9 +59,13 @@ impl AccountSummaryTags {
     /// Gross market value of all positions.
     pub const GROSS_POSITION_VALUE: &'static str = "GrossPositionValue";
     /// Regulation-T equity available in the account.
-    pub const REQ_T_EQUITY: &'static str = "RegTEquity";
+    ///
+    /// The C# client and IB's tag reference spell this and [`REG_T_MARGIN`](Self::REG_T_MARGIN)
+    /// `ReqT...`; TWS draws no row and no error for that spelling and answers only `RegT...`
+    /// (live: 2026-11-15, paper). See `docs/wire-facts/accounts.md`.
+    pub const REG_T_EQUITY: &'static str = "RegTEquity";
     /// Regulation-T margin requirement.
-    pub const REQ_T_MARGIN: &'static str = "RegTMargin";
+    pub const REG_T_MARGIN: &'static str = "RegTMargin";
     /// Special Memorandum Account value as defined by Regulation-T.
     pub const SMA: &'static str = "SMA";
     /// Initial margin requirement for current positions.
@@ -108,7 +113,8 @@ impl AccountSummaryTags {
     /// Available since TWS Build 956 / IB Gateway 956.
     pub const LEDGER_ALL: &'static str = "$LEDGER:ALL";
 
-    /// Convenience slice containing every supported account summary tag.
+    /// Every tag constant above except [`LEDGER`](Self::LEDGER) (base currency only): it
+    /// holds [`LEDGER_ALL`](Self::LEDGER_ALL) instead.
     pub const ALL: &'static [&'static str] = &[
         Self::ACCOUNT_TYPE,
         Self::NET_LIQUIDATION,
@@ -119,8 +125,8 @@ impl AccountSummaryTags {
         Self::EQUITY_WITH_LOAN_VALUE,
         Self::PREVIOUS_EQUITY_WITH_LOAN_VALUE,
         Self::GROSS_POSITION_VALUE,
-        Self::REQ_T_EQUITY,
-        Self::REQ_T_MARGIN,
+        Self::REG_T_EQUITY,
+        Self::REG_T_MARGIN,
         Self::SMA,
         Self::INIT_MARGIN_REQ,
         Self::MAINT_MARGIN_REQ,
@@ -145,7 +151,7 @@ impl AccountSummaryTags {
 
 /// Result of an account summary request emitted by the [Client](crate::client::Client).
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum AccountSummaryResult {
     /// Summary of account details such as net liquidation, cash balance, etc.
     ///
@@ -242,7 +248,7 @@ impl AccountSummarySnapshot {
 
 /// Aggregated profit and loss metrics for the entire account.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PnL {
     /// DailyPnL for the position.
     /// `None` when TWS leaves the figure out.
@@ -257,7 +263,7 @@ pub struct PnL {
 
 /// Real-time profit and loss metrics for a single position.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PnLSingle {
     /// Current size of the position
     pub position: f64,
@@ -278,11 +284,14 @@ pub struct PnLSingle {
 
 /// Open position held within the account.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Position {
     /// Account holding position
     pub account: String,
-    /// Contract
+    /// The position's contract. `exchange` is a listing exchange, not where the position traded
+    /// (AAPL options: `AMEX`; stocks: their primary listing, with `primary_exchange` empty); match
+    /// positions to orders and executions by `contract_id` (live: 2026-11-24, server 223;
+    /// `docs/wire-facts/accounts.md#exchange-on-positions-executions-and-order-echoes`).
     pub contract: Contract,
     /// Number of shares held
     pub position: f64,
@@ -293,28 +302,28 @@ pub struct Position {
 /// Messages emitted while streaming position updates.
 #[allow(clippy::large_enum_variant)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum PositionUpdate {
     /// Update for a position in the account
     Position(Position),
     /// Indicates all positions have been transmitted
-    PositionEnd,
+    End,
 }
 
 /// Messages emitted while streaming model-code scoped position updates.
 #[allow(clippy::large_enum_variant)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum PositionUpdateMulti {
     /// Position update scoped to a specific account/model code pair.
     Position(PositionMulti),
     /// Indicates all positions have been transmitted.
-    PositionEnd,
+    End,
 }
 
 /// Position scoped to a specific account and model code.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PositionMulti {
     /// Account holding position
     pub account: String,
@@ -330,10 +339,10 @@ pub struct PositionMulti {
 
 /// Family code assigned to a group of accounts.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FamilyCode {
     /// Account ID for the account family
-    pub account_id: String,
+    pub account: String,
     /// Account family code
     pub family_code: String,
 }
@@ -341,7 +350,7 @@ pub struct FamilyCode {
 /// Account update events delivered while streaming high-level account data.
 #[allow(clippy::large_enum_variant)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum AccountUpdate {
     /// Key/value update describing an account metric.
     AccountValue(AccountValue),
@@ -363,7 +372,7 @@ pub const LEDGER_PREFIX: &str = "$LEDGER-";
 
 /// Single account value update emitted by the API.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AccountValue {
     /// Key describing the value
     pub key: String,
@@ -377,11 +386,12 @@ pub struct AccountValue {
 
 /// Aggregated valuation details for a single contract within the account.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AccountPortfolioValue {
     /// Contract for the position
     pub contract: Contract,
-    /// Number of shares held
+    /// Number of shares held. `0` after a close: TWS keeps resending a closed position at
+    /// zero, so filter on `position != 0` for open positions (live: 2026-12-01).
     pub position: f64,
     /// Current market price of the contract
     pub market_price: f64,
@@ -399,7 +409,7 @@ pub struct AccountPortfolioValue {
 
 /// Timestamp wrapper for account update streams.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AccountUpdateTime {
     /// Timestamp of the last account update
     pub timestamp: String,
@@ -407,7 +417,7 @@ pub struct AccountUpdateTime {
 
 /// Account update events scoped to an account/model code pair.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum AccountUpdateMulti {
     /// Key/value update for a specific account/model code pair.
     AccountMultiValue(AccountMultiValue),
@@ -426,7 +436,7 @@ pub enum AccountUpdateMulti {
 /// (live: 2026-11-14). IB's TWS 10.47 release notes say the setting is on by default for new
 /// installs and off for upgraded ones; not verified here.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AccountMultiValue {
     /// Account ID
     pub account: String,
@@ -473,7 +483,7 @@ impl AccountMultiValue {
 
 /// User identity information returned by `Client::user_info`.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserInfo {
     /// White branding identifier, if applicable.
     pub white_branding_id: String,
@@ -495,7 +505,7 @@ pub struct UserInfo {
 ///
 /// Sent as TWS's `ledgerAndNLV` flag: `Yes` is `true`.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LedgerOnly {
     /// Only the per-currency ledger keys.
     Yes,
@@ -541,9 +551,9 @@ impl FaDataType {
 
 impl_wire_enum!(FaDataType, integer { Groups, AccountAliases });
 
-/// Financial Advisor configuration data returned by `Client::request_fa`.
+/// Financial Advisor configuration data returned by `Client::fa_config`.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FaConfig {
     /// Which FA dataset this configuration represents (echoed from the request).
     pub fa_data_type: FaDataType,
@@ -553,7 +563,7 @@ pub struct FaConfig {
 
 /// Confirmation returned by `Client::replace_fa`.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplaceFaResult {
     /// Confirmation text from the server.
     pub text: String,
@@ -612,7 +622,7 @@ impl_wire_enum!(
 
 /// API verification data returned by `Client::verify_request`.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerificationChallenge {
     /// The API data string from the verification response.
     pub api_data: String,
@@ -620,7 +630,7 @@ pub struct VerificationChallenge {
 
 /// Result of a `Client::verify_message` call.
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerificationResult {
     /// Whether the verification was successful.
     pub is_successful: bool,

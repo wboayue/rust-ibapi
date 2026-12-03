@@ -25,6 +25,7 @@ const ALL_TIFS: &[(TimeInForce, &str)] = &[
     (TimeInForce::DayTillCanceled, "DTC"),
     (TimeInForce::Auction, "AUC"),
     (TimeInForce::GoodTillCrossing, "GTX"),
+    (TimeInForce::Minutes, "Minutes"),
 ];
 
 #[test]
@@ -153,7 +154,7 @@ fn wire_enum_serde_reads_5x_variant_names_as_documented() {
         Rule80A::Unknown("Individual".into())
     );
     let stock: crate::contracts::SecurityType = serde_json::from_str("\"Stock\"").unwrap();
-    assert_eq!(stock, crate::contracts::SecurityType::Other("Stock".into()));
+    assert_eq!(stock, crate::contracts::SecurityType::Unknown("Stock".into()));
     assert_eq!(stock.as_str(), "Stock", "sent to TWS as the stored name");
     // Integer-coded: the 5.x tagged unknown and variant name both fail.
     assert!(serde_json::from_str::<OcaType>("{\"Unknown\":7}").is_err());
@@ -284,17 +285,35 @@ fn order_origin_round_trips_every_wire_code() {
 }
 
 #[test]
-fn short_sale_slot_round_trips_every_wire_code() {
-    check_wire_code_round_trip(
-        &[
-            (ShortSaleSlot::None, 0),
-            (ShortSaleSlot::Broker, 1),
-            (ShortSaleSlot::ThirdParty, 2),
-            (ShortSaleSlot::Unknown(3), 3),
-            (ShortSaleSlot::Unknown(-1), -1),
-        ],
-        ShortSaleSlot::Unknown,
-    );
+fn short_sale_slot_wire_round_trip() {
+    let unknown = |slot| ShortSaleSlot::Unknown {
+        slot,
+        designated_location: "L".into(),
+    };
+    // (variant, slot code, location)
+    let cases = [
+        (ShortSaleSlot::None, 0, ""),
+        (ShortSaleSlot::Broker, 1, ""),
+        (
+            ShortSaleSlot::ThirdParty {
+                designated_location: "XYZ".into(),
+            },
+            2,
+            "XYZ",
+        ),
+        (unknown(3), 3, "L"),
+        (unknown(-1), -1, "L"),
+    ];
+    for (variant, slot, location) in cases {
+        assert_eq!(variant.to_wire(), (slot, location), "to_wire {variant:?}");
+        assert_eq!(ShortSaleSlot::from_wire(slot, location.into()), variant, "from_wire {variant:?}");
+    }
+}
+
+#[test]
+fn short_sale_slot_from_wire_drops_location_off_third_party() {
+    assert_eq!(ShortSaleSlot::from_wire(0, "XYZ".into()), ShortSaleSlot::None);
+    assert_eq!(ShortSaleSlot::from_wire(1, "XYZ".into()), ShortSaleSlot::Broker);
 }
 
 #[test]
@@ -394,6 +413,7 @@ fn all_tifs_covers_every_variant() {
             TimeInForce::DayTillCanceled => Some(6),
             TimeInForce::Auction => Some(7),
             TimeInForce::GoodTillCrossing => Some(8),
+            TimeInForce::Minutes => Some(9),
             // Unknown carries a raw string, so it has no place in a table of
             // modeled wire values; `time_in_force_preserves_unknown_wire_value`
             // covers it.
@@ -401,7 +421,7 @@ fn all_tifs_covers_every_variant() {
         }
     }
 
-    let mut seen = [false; 9];
+    let mut seen = [false; 10];
     for (variant, _) in ALL_TIFS {
         if let Some(index) = modeled_index(variant) {
             seen[index] = true;
@@ -535,6 +555,152 @@ fn order_type_serde_round_trips_as_plain_string() {
     assert!(serde_json::from_str::<OrderType>("\"\"").is_err());
 }
 
+fn decode_open_order_echo(echo: crate::testdata::builders::orders::OpenOrderResponse) -> Order {
+    use crate::testdata::builders::ResponseProtoEncoder;
+    crate::orders::common::decoders::decode_open_order_proto(echo.to_proto()).unwrap().order
+}
+
+/// Echoes as TWS sent them in the live probes (`docs/wire-facts/orders.md#trailing-order-echo`).
+#[test]
+fn trailing_reads_back_a_decoded_echo() {
+    use crate::testdata::builders::orders::open_order;
+    use builder::TrailBy;
+
+    let trail = |order_type: &str| open_order().order_type(order_type).aux_price(None).limit_price(Some(0.0));
+    let cases = [
+        (
+            "TRAIL by amount, stop trailed",
+            trail("TRAIL").aux_price(Some(0.3)).trail_stop_price(Some(0.79043)),
+            Some(Trailing {
+                trail: TrailBy::Amount(0.3),
+                stop_price: Some(0.79043),
+                limit: None,
+            }),
+        ),
+        (
+            "TRAIL by percent, limit price echoed",
+            trail("TRAIL")
+                .trailing_percent(Some(20.0))
+                .trail_stop_price(Some(0.7))
+                .limit_price(Some(1.09047)),
+            Some(Trailing {
+                trail: TrailBy::Percent(20.0),
+                stop_price: Some(0.7),
+                limit: None,
+            }),
+        ),
+        (
+            "TRAIL LIMIT by amount, offset",
+            trail("TRAIL LIMIT")
+                .aux_price(Some(0.3))
+                .trail_stop_price(Some(0.7))
+                .limit_price_offset(Some(0.007)),
+            Some(Trailing {
+                trail: TrailBy::Amount(0.3),
+                stop_price: Some(0.7),
+                limit: Some(TrailLimit::Offset(0.007)),
+            }),
+        ),
+        (
+            "TRAIL LIMIT by percent, stop trailed, current limit echoed",
+            trail("TRAIL LIMIT")
+                .trailing_percent(Some(20.0))
+                .trail_stop_price(Some(0.86512))
+                .limit_price_offset(Some(0.007))
+                .limit_price(Some(0.85812)),
+            Some(Trailing {
+                trail: TrailBy::Percent(20.0),
+                stop_price: Some(0.86512),
+                limit: Some(TrailLimit::Offset(0.007)),
+            }),
+        ),
+        (
+            "TRAIL LIMIT with an absolute limit, first echo",
+            trail("TRAIL LIMIT")
+                .aux_price(Some(0.3))
+                .trail_stop_price(Some(0.7))
+                .limit_price(Some(0.69)),
+            Some(Trailing {
+                trail: TrailBy::Amount(0.3),
+                stop_price: Some(0.7),
+                limit: Some(TrailLimit::Price(0.69)),
+            }),
+        ),
+        (
+            "TRAIL LIMIT with an absolute limit, stop trailed: TWS echoes an offset",
+            trail("TRAIL LIMIT")
+                .aux_price(Some(0.3))
+                .trail_stop_price(Some(0.78141))
+                .limit_price_offset(Some(0.01))
+                .limit_price(Some(0.77141)),
+            Some(Trailing {
+                trail: TrailBy::Amount(0.3),
+                stop_price: Some(0.78141),
+                limit: Some(TrailLimit::Offset(0.01)),
+            }),
+        ),
+        (
+            "TRAIL LIMIT with no offset and limit price 0: no limit",
+            trail("TRAIL LIMIT").aux_price(Some(0.3)).trail_stop_price(Some(0.7)),
+            Some(Trailing {
+                trail: TrailBy::Amount(0.3),
+                stop_price: Some(0.7),
+                limit: None,
+            }),
+        ),
+        (
+            "both trail fields set: percent wins",
+            trail("TRAIL")
+                .aux_price(Some(0.3))
+                .trailing_percent(Some(20.0))
+                .trail_stop_price(Some(0.7)),
+            Some(Trailing {
+                trail: TrailBy::Percent(20.0),
+                stop_price: Some(0.7),
+                limit: None,
+            }),
+        ),
+        ("TRAIL with no trail", trail("TRAIL").trail_stop_price(Some(0.7)), None),
+        (
+            "LMT echoing a trail stop price",
+            open_order().order_type("LMT").limit_price(Some(1.0)).trail_stop_price(Some(2.0)),
+            None,
+        ),
+    ];
+    for (label, echo, expected) in cases {
+        assert_eq!(decode_open_order_echo(echo).trailing(), expected, "{label}");
+    }
+}
+
+#[test]
+fn trailing_inverts_the_builder() {
+    use builder::TrailBy;
+
+    for trail in [TrailBy::Amount(2.0), TrailBy::Percent(1.5)] {
+        let stop = Order::builder().sell(100).trailing_stop(trail, 148.0).build().unwrap();
+        let stop_limit = Order::builder().sell(100).trailing_stop_limit(trail, 148.0, 0.5).build().unwrap();
+
+        assert_eq!(
+            stop.trailing(),
+            Some(Trailing {
+                trail,
+                stop_price: Some(148.0),
+                limit: None
+            }),
+            "{trail:?}"
+        );
+        assert_eq!(
+            stop_limit.trailing(),
+            Some(Trailing {
+                trail,
+                stop_price: Some(148.0),
+                limit: Some(TrailLimit::Offset(0.5))
+            }),
+            "{trail:?}"
+        );
+    }
+}
+
 #[test]
 fn order_type_fields_serde_unset_is_null_and_reads_legacy_strings() {
     // An unset order-type field serializes as null. 5.x JSON holds "" for an unset
@@ -555,4 +721,24 @@ fn order_type_fields_serde_unset_is_null_and_reads_legacy_strings() {
     let order: Order = serde_json::from_str(&set).unwrap();
     assert_eq!(order.order_type, Some(OrderType::StopLimit));
     assert_eq!(order.adjusted_order_type, Some(OrderType::TrailingStop));
+}
+
+#[test]
+fn soft_dollar_tier_is_unset_only_when_all_strings_empty() {
+    let tier = |name: &str, value: &str, display_name: &str| SoftDollarTier {
+        name: name.into(),
+        value: value.into(),
+        display_name: display_name.into(),
+    };
+    let cases = [
+        ("default", SoftDollarTier::default(), true),
+        ("all empty", tier("", "", ""), true),
+        ("name only", tier("IB", "", ""), false),
+        ("value only", tier("", "1", ""), false),
+        ("display name only", tier("", "", "Tier 1"), false),
+        ("full tier", tier("IB", "1", "Tier 1"), false),
+    ];
+    for (label, tier, expected) in cases {
+        assert_eq!(tier.is_unset(), expected, "{label}");
+    }
 }

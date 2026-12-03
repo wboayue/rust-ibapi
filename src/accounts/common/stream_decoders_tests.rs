@@ -192,7 +192,7 @@ mod position_update_tests {
 
         let result = PositionUpdate::decode(&test_context(), &message).unwrap();
 
-        assert!(matches!(result, PositionUpdate::PositionEnd));
+        assert!(matches!(result, PositionUpdate::End));
     }
 
     #[test]
@@ -250,7 +250,7 @@ mod position_update_multi_tests {
 
         let result = PositionUpdateMulti::decode(&test_context(), &message).unwrap();
 
-        assert!(matches!(result, PositionUpdateMulti::PositionEnd));
+        assert!(matches!(result, PositionUpdateMulti::End));
     }
 
     #[test]
@@ -532,7 +532,7 @@ mod integration_tests {
         assert_eq!(results.len(), 3);
         assert!(matches!(&results[0], PositionUpdate::Position(_)));
         assert!(matches!(&results[1], PositionUpdate::Position(_)));
-        assert!(matches!(&results[2], PositionUpdate::PositionEnd));
+        assert!(matches!(&results[2], PositionUpdate::End));
     }
 }
 
@@ -546,9 +546,9 @@ fn is_batch_end_marks_only_end_markers() {
             AccountSummaryResult::Summary(AccountSummary::default()).is_batch_end(),
             false,
         ),
-        ("positions End", PositionUpdate::PositionEnd.is_batch_end(), true),
+        ("positions End", PositionUpdate::End.is_batch_end(), true),
         ("position", PositionUpdate::Position(Position::default()).is_batch_end(), false),
-        ("positions multi End", PositionUpdateMulti::PositionEnd.is_batch_end(), true),
+        ("positions multi End", PositionUpdateMulti::End.is_batch_end(), true),
         (
             "position multi",
             PositionUpdateMulti::Position(PositionMulti::default()).is_batch_end(),

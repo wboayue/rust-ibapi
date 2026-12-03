@@ -13,7 +13,7 @@ use super::common::{
 use super::ConnectionMetadata;
 use crate::errors::Error;
 use crate::messages::{encode_raw_length, ResponseMessage};
-use crate::subscriptions::NoticeEvent;
+use crate::notices::NoticeEvent;
 use crate::transport::common::{FibonacciBackoff, MAX_RECONNECT_ATTEMPTS};
 use crate::transport::r#async::{AsyncSocket, AsyncStream, NoticeBroadcaster, ShutdownSignal};
 use crate::transport::recorder::MessageRecorder;
@@ -28,6 +28,9 @@ pub struct AsyncConnection<S: AsyncStream = AsyncSocket> {
     pub(crate) socket: S,
     pub(crate) connection_metadata: Mutex<ConnectionMetadata>,
     pub(crate) server_version_cache: AtomicI32,
+    /// [`order_id_floor`](Self::order_id_floor), lock-free: the dispatcher
+    /// reads it for each order error.
+    order_id_floor_cache: AtomicI32,
     pub(crate) recorder: MessageRecorder,
     pub(crate) connection_handler: ConnectionHandler,
     /// Optional typed-message callback supplied via [`ClientBuilder::startup_callback`].
@@ -90,6 +93,7 @@ impl<S: AsyncStream> AsyncConnection<S> {
                 ..Default::default()
             }),
             server_version_cache: AtomicI32::new(0),
+            order_id_floor_cache: AtomicI32::new(0),
             recorder: MessageRecorder::from_env(),
             connection_handler: ConnectionHandler::default(),
             startup_callback,
@@ -136,6 +140,14 @@ impl<S: AsyncStream> AsyncConnection<S> {
         let mut metadata = self.connection_metadata.lock().await.clone();
         metadata.server_version = self.server_version_cache.load(Ordering::Acquire);
         metadata
+    }
+
+    /// This connection's order-id floor: the `nextValidId` its handshake read.
+    /// No earlier connection with this client id used an id at or above it
+    /// (live 2026-11-30, Gateway 226); an exercise's id can repeat after a
+    /// disconnect (live 2026-11-13, TWS 223).
+    pub(crate) fn order_id_floor(&self) -> i32 {
+        self.order_id_floor_cache.load(Ordering::Acquire)
     }
 
     /// Get the server version (lock-free; cached after handshake)
@@ -247,10 +259,15 @@ impl<S: AsyncStream> AsyncConnection<S> {
 
     /// Write a protobuf message to the connection
     pub(crate) async fn write_message(&self, data: &[u8]) -> Result<(), Error> {
+        self.write_message_tracked(data, &std::sync::atomic::AtomicBool::new(false)).await
+    }
+
+    /// [`write_message`](Self::write_message) that sets `started` once any
+    /// byte of the frame reaches the writer.
+    pub(crate) async fn write_message_tracked(&self, data: &[u8], started: &std::sync::atomic::AtomicBool) -> Result<(), Error> {
         self.recorder.record_request(data);
         debug!("-> {:?}", data);
-
-        self.write_raw(data).await
+        self.socket.write_all_tracked(&encode_raw_length(data), started).await
     }
 
     /// Read a message from the connection
@@ -325,7 +342,9 @@ impl<S: AsyncStream> AsyncConnection<S> {
             }
         }
 
-        self.connection_metadata.lock().await.apply_account_info(account_info);
+        let mut metadata = self.connection_metadata.lock().await;
+        metadata.apply_account_info(account_info);
+        self.order_id_floor_cache.store(metadata.next_order_id, Ordering::Release);
 
         Ok(())
     }

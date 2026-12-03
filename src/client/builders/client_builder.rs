@@ -37,10 +37,15 @@
 
 use std::time::Duration;
 
+use crate::common::request_helpers::OneShotTimeout;
 use crate::connection::common::{ConnectionConfig, Endpoint, StartupCallback};
 use crate::errors::Error;
+use crate::market_data::historical::HistoricalPacer;
 use crate::transport::common::MAX_RECONNECT_ATTEMPTS;
 use crate::transport::rate_limiter::RateLimiter;
+
+/// The longest `HistoricalPacer` window accepted; IB's pacing windows are minutes.
+const MAX_PACER_WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// Configuration state shared by [`sync_impl::ClientBuilder`] and
 /// [`async_impl::ClientBuilder`]. Centralizes the field set and the
@@ -52,6 +57,9 @@ pub(super) struct BuilderState {
     /// Set by the async builder's `connector`, in place of `address`.
     #[cfg(feature = "async")]
     pub(super) connector: Option<crate::transport::r#async::Connector>,
+    /// Set by the blocking builder's `connector`, in place of `address`.
+    #[cfg(feature = "sync")]
+    pub(super) blocking_connector: Option<crate::transport::sync::Connector>,
     pub(super) client_id: Option<i32>,
     pub(super) tcp_no_delay: bool,
     pub(super) startup_callback: Option<StartupCallback>,
@@ -59,8 +67,9 @@ pub(super) struct BuilderState {
     pub(super) max_reconnect_attempts: Option<u32>,
     /// `None` (the default) sends without limit.
     pub(super) rate_limiter: Option<RateLimiter>,
-    /// `None` (the default) leaves request-id one-shots unbounded.
-    pub(super) one_shot_timeout: Option<Duration>,
+    /// `None` (the default) paces no historical request.
+    pub(super) historical_pacer: Option<HistoricalPacer>,
+    pub(super) one_shot_timeout: OneShotTimeout,
 }
 
 impl Default for BuilderState {
@@ -69,12 +78,15 @@ impl Default for BuilderState {
             address: None,
             #[cfg(feature = "async")]
             connector: None,
+            #[cfg(feature = "sync")]
+            blocking_connector: None,
             client_id: None,
             tcp_no_delay: true,
             startup_callback: None,
             max_reconnect_attempts: Some(MAX_RECONNECT_ATTEMPTS),
             rate_limiter: None,
-            one_shot_timeout: None,
+            historical_pacer: None,
+            one_shot_timeout: OneShotTimeout::Unset,
         }
     }
 }
@@ -84,7 +96,8 @@ impl Default for BuilderState {
 pub(crate) struct ClientConfig {
     pub(crate) connection: ConnectionConfig,
     pub(crate) rate_limiter: Option<RateLimiter>,
-    pub(crate) one_shot_timeout: Option<Duration>,
+    pub(crate) historical_pacer: Option<HistoricalPacer>,
+    pub(crate) one_shot_timeout: OneShotTimeout,
 }
 
 impl BuilderState {
@@ -94,8 +107,23 @@ impl BuilderState {
                 "ClientBuilder: rate_limiter must allow at least 1 message per second".into(),
             ));
         }
-        if self.one_shot_timeout == Some(Duration::ZERO) {
-            return Err(Error::InvalidArgument("ClientBuilder: one_shot_timeout must be longer than zero".into()));
+        if let Some(pacer) = &self.historical_pacer {
+            if pacer.requests() == 0 {
+                return Err(Error::InvalidArgument(
+                    "ClientBuilder: historical_pacer must allow at least 1 request per window".into(),
+                ));
+            }
+            // Zero would pace nothing; a day bounds the `Instant` arithmetic well clear of overflow.
+            if pacer.window().is_zero() || pacer.window() > MAX_PACER_WINDOW {
+                return Err(Error::InvalidArgument(
+                    "ClientBuilder: historical_pacer window must be longer than zero and at most a day".into(),
+                ));
+            }
+        }
+        if self.one_shot_timeout == OneShotTimeout::Fixed(Duration::ZERO) {
+            return Err(Error::InvalidArgument(
+                "ClientBuilder: one_shot_timeout must be longer than zero; no_one_shot_timeout removes the limit".into(),
+            ));
         }
         let endpoint = self.endpoint()?;
         Ok(ClientConfig {
@@ -108,18 +136,23 @@ impl BuilderState {
                 max_reconnect_attempts: self.max_reconnect_attempts,
             },
             rate_limiter: self.rate_limiter,
+            historical_pacer: self.historical_pacer,
             one_shot_timeout: self.one_shot_timeout,
         })
     }
 
-    /// Exactly one of `address` and `connector`.
+    /// Exactly one of `address` and `connector`. Each builder sets only its
+    /// own client's connector, so at most one of the two is set.
     fn endpoint(&mut self) -> Result<Endpoint, Error> {
         #[cfg(feature = "async")]
         if let Some(connector) = self.connector.take() {
-            if self.address.is_some() {
-                return Err(Error::InvalidArgument("ClientBuilder: set address or connector, not both".into()));
-            }
+            self.refuse_address_with_connector()?;
             return Ok(Endpoint::Stream(connector));
+        }
+        #[cfg(feature = "sync")]
+        if let Some(connector) = self.blocking_connector.take() {
+            self.refuse_address_with_connector()?;
+            return Ok(Endpoint::BlockingStream(connector));
         }
         let address = self
             .address
@@ -130,6 +163,13 @@ impl BuilderState {
             tcp_no_delay: self.tcp_no_delay,
         })
     }
+
+    fn refuse_address_with_connector(&self) -> Result<(), Error> {
+        if self.address.is_some() {
+            return Err(Error::InvalidArgument("ClientBuilder: set address or connector, not both".into()));
+        }
+        Ok(())
+    }
 }
 
 #[cfg(feature = "sync")]
@@ -139,13 +179,15 @@ pub mod sync_impl {
     use std::sync::Arc;
     use std::time::Duration;
 
-    use super::BuilderState;
+    use super::{BuilderState, OneShotTimeout};
     use crate::client::sync::Client;
     use crate::connection::common::StartupMessage;
     use crate::errors::Error;
+    use crate::market_data::historical::HistoricalPacer;
     use crate::subscriptions::notice_stream::sync_impl::NoticeStream;
     use crate::transport::rate_limiter::RateLimiter;
     use crate::transport::sync::NoticeBroadcaster;
+    use crate::transport::sync::{BlockingStream, Connector};
 
     /// Builder for a synchronous [`Client`]. Acquire via
     /// [`Client::builder`](crate::client::blocking::Client::builder).
@@ -160,7 +202,8 @@ pub mod sync_impl {
     }
 
     impl ClientBuilder {
-        /// TWS / IB Gateway address, e.g. `"127.0.0.1:4002"`. Required.
+        /// TWS / IB Gateway address, e.g. `"127.0.0.1:4002"`. Required unless
+        /// [`connector`](Self::connector) opens the stream instead.
         ///
         /// # Examples
         ///
@@ -170,6 +213,54 @@ pub mod sync_impl {
         /// ```
         pub fn address(mut self, addr: impl Into<String>) -> Self {
             self.state.address = Some(addr.into());
+            self
+        }
+
+        /// Connect over a stream you open, in place of [`address`](Self::address).
+        ///
+        /// `open` opens one byte stream to TWS or IB Gateway: a [`TcpStream`]
+        /// from a SOCKS crate or a local SSH port-forward, or one bound to a
+        /// chosen local interface, or your own [`BlockingStream`]. The client calls it to
+        /// connect and again on every reconnect, then sets the stream's read
+        /// timeout. The client speaks the TWS wire protocol over the stream as
+        /// it does over its own TCP socket: framing, handshake, routing, frame
+        /// validation and `IBAPI_RAW_CAPTURE_DIR` capture all apply.
+        /// [`tcp_no_delay`](Self::tcp_no_delay) does not: set socket options in
+        /// `open`. Bound `open` if it can stall: unlike the async client's, a
+        /// reconnect stuck there holds up [`Client::disconnect`] until it returns.
+        ///
+        /// A stream that can't be cloned for concurrent reads and writes, such
+        /// as a TLS stream, doesn't fit [`BlockingStream`]; the async client's
+        /// `connector` takes one.
+        ///
+        /// [`TcpStream`]: std::net::TcpStream
+        ///
+        /// # Errors
+        ///
+        /// [`Error::InvalidArgument`] from the terminal when
+        /// [`address`](Self::address) is also set. An error from `open`, or
+        /// from setting the read timeout, fails [`connect`](Self::connect), or
+        /// counts as one failed reconnect attempt.
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// use std::net::TcpStream;
+        /// use ibapi::client::blocking::Client;
+        ///
+        /// let client = Client::builder()
+        ///     .connector(|| TcpStream::connect("127.0.0.1:4002"))
+        ///     .client_id(100)
+        ///     .connect()
+        ///     .expect("connection failed");
+        /// drop(client);
+        /// ```
+        pub fn connector<F, T>(mut self, open: F) -> Self
+        where
+            F: Fn() -> std::io::Result<T> + Send + Sync + 'static,
+            T: BlockingStream,
+        {
+            self.state.blocking_connector = Some(Connector::from_stream(open));
             self
         }
 
@@ -195,6 +286,7 @@ pub mod sync_impl {
         /// A single request never notices; a burst of orders does, because each
         /// one queues behind the ACK of the one before. Pass `false` only if you
         /// want Nagle's coalescing back.
+        /// Ignored with [`connector`](Self::connector); set socket options there.
         ///
         /// # Examples
         ///
@@ -259,19 +351,46 @@ pub mod sync_impl {
             self
         }
 
+        /// Pace historical bar requests of 30-second bars or smaller with a
+        /// [`HistoricalPacer`]. Default: no pacing. Pass clones of one pacer to
+        /// every client connected to the same account; see [`HistoricalPacer`]
+        /// for what is counted and how.
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// # use ibapi::client::blocking::Client;
+        /// use ibapi::market_data::historical::HistoricalPacer;
+        ///
+        /// let _ = Client::builder()
+        ///     .address("127.0.0.1:4002")
+        ///     .client_id(100)
+        ///     .historical_pacer(HistoricalPacer::default())
+        ///     .connect();
+        /// ```
+        pub fn historical_pacer(mut self, pacer: HistoricalPacer) -> Self {
+            self.state.historical_pacer = Some(pacer);
+            self
+        }
+
         /// Fail a one-shot request, one that returns a value rather than a
         /// subscription, with [`Error::Timeout`] when TWS hasn't answered
-        /// within `timeout`. Default: requests answered on their own request id,
-        /// such as `historical_data(..).fetch()`, `head_timestamp` and the
-        /// option calculations, wait without a limit; the rest fail after 30 s.
+        /// within `timeout`. Default: historical downloads (bars, ticks,
+        /// histograms, `head_timestamp`, schedules and news headlines) fail
+        /// after 30 minutes; every other one-shot fails after 30 s.
+        /// [`no_one_shot_timeout`](Self::no_one_shot_timeout) removes the limit
+        /// for requests answered on their own request id.
         ///
         /// The clock starts when the call does and keeps running across a
         /// reconnect and the resends after it: a reconnect that outlasts the
         /// timeout ends the call with [`Error::Timeout`]. A request TWS can
         /// cancel is cancelled on timeout.
+        /// One bound covers every kind: raising it for a long download also
+        /// lengthens every lookup's wait.
         /// Subscriptions are not affected: bound those with
         /// `collect_to_end_within`. `timeout` must be longer than zero, or the
-        /// connect fails with [`Error::InvalidArgument`].
+        /// connect fails with [`Error::InvalidArgument`]. Overrides an earlier
+        /// `no_one_shot_timeout`.
         ///
         /// # Examples
         ///
@@ -286,7 +405,29 @@ pub mod sync_impl {
         ///     .connect();
         /// ```
         pub fn one_shot_timeout(mut self, timeout: Duration) -> Self {
-            self.state.one_shot_timeout = Some(timeout);
+            self.state.one_shot_timeout = OneShotTimeout::Fixed(timeout);
+            self
+        }
+
+        /// Let one-shots answered on their own request id, such as
+        /// `historical_data(..).fetch()`, `head_timestamp` and
+        /// `matching_symbols`, wait for TWS's answer without a time limit.
+        /// Requests answered without a request id (`server_time`,
+        /// `managed_accounts`, `fa_config`, ...) still fail after 30 s: a TWS
+        /// error can't end their wait.
+        /// Overrides an earlier [`one_shot_timeout`](Self::one_shot_timeout).
+        ///
+        /// A request TWS neither answers nor rejects then blocks the calling
+        /// thread.
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// # use ibapi::client::blocking::Client;
+        /// let _ = Client::builder().address("127.0.0.1:4002").client_id(100).no_one_shot_timeout().connect();
+        /// ```
+        pub fn no_one_shot_timeout(mut self) -> Self {
+            self.state.one_shot_timeout = OneShotTimeout::Unbounded;
             self
         }
 
@@ -305,7 +446,7 @@ pub mod sync_impl {
         ///     .address("127.0.0.1:4002")
         ///     .client_id(100)
         ///     .startup_callback(|msg| if let StartupMessage::OpenOrder(o) = msg {
-        ///         println!("startup open order: {}", o.order_id);
+        ///         println!("startup open order: {}", o.order.order_id);
         ///     })
         ///     .connect();
         /// ```
@@ -390,12 +531,13 @@ pub mod async_impl {
     use tokio::io::{AsyncRead, AsyncWrite};
     use tokio::sync::broadcast;
 
-    use super::BuilderState;
+    use super::{BuilderState, OneShotTimeout};
     use crate::client::r#async::Client;
     use crate::connection::common::StartupMessage;
     use crate::errors::Error;
+    use crate::market_data::historical::HistoricalPacer;
+    use crate::notices::NoticeEvent;
     use crate::subscriptions::notice_stream::async_impl::NoticeStream;
-    use crate::subscriptions::NoticeEvent;
     use crate::transport::r#async::{Connector, BROADCAST_CHANNEL_CAPACITY};
     use crate::transport::rate_limiter::RateLimiter;
 
@@ -607,19 +749,49 @@ pub mod async_impl {
             self
         }
 
+        /// Pace historical bar requests of 30-second bars or smaller with a
+        /// [`HistoricalPacer`]. Default: no pacing. Pass clones of one pacer to
+        /// every client connected to the same account; see [`HistoricalPacer`]
+        /// for what is counted and how.
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// # async fn run() -> Result<(), ibapi::Error> {
+        /// use ibapi::market_data::historical::HistoricalPacer;
+        /// use ibapi::Client;
+        ///
+        /// let _client = Client::builder()
+        ///     .address("127.0.0.1:4002")
+        ///     .client_id(100)
+        ///     .historical_pacer(HistoricalPacer::default())
+        ///     .connect()
+        ///     .await?;
+        /// # Ok(()) }
+        /// ```
+        pub fn historical_pacer(mut self, pacer: HistoricalPacer) -> Self {
+            self.state.historical_pacer = Some(pacer);
+            self
+        }
+
         /// Fail a one-shot request, one that returns a value rather than a
         /// subscription, with [`Error::Timeout`] when TWS hasn't answered
-        /// within `timeout`. Default: requests answered on their own request id,
-        /// such as `historical_data(..).fetch()`, `head_timestamp` and the
-        /// option calculations, wait without a limit; the rest fail after 30 s.
+        /// within `timeout`. Default: historical downloads (bars, ticks,
+        /// histograms, `head_timestamp`, schedules and news headlines) fail
+        /// after 30 minutes; every other one-shot fails after 30 s.
+        /// [`no_one_shot_timeout`](Self::no_one_shot_timeout) removes the limit
+        /// for requests answered on their own request id.
         ///
         /// The clock starts when the call does and keeps running across a
         /// reconnect and the resends after it: a reconnect that outlasts the
         /// timeout ends the call with [`Error::Timeout`]. A request TWS can
         /// cancel is cancelled on timeout.
+        /// One bound covers every kind: raising it for a long download also
+        /// lengthens every lookup's wait.
         /// Subscriptions are not affected: bound those with
         /// `collect_to_end_within`. `timeout` must be longer than zero, or the
-        /// connect fails with [`Error::InvalidArgument`].
+        /// connect fails with [`Error::InvalidArgument`]. Overrides an earlier
+        /// `no_one_shot_timeout`.
         ///
         /// # Examples
         ///
@@ -637,7 +809,31 @@ pub mod async_impl {
         /// # Ok(()) }
         /// ```
         pub fn one_shot_timeout(mut self, timeout: Duration) -> Self {
-            self.state.one_shot_timeout = Some(timeout);
+            self.state.one_shot_timeout = OneShotTimeout::Fixed(timeout);
+            self
+        }
+
+        /// Let one-shots answered on their own request id, such as
+        /// `historical_data(..).fetch()`, `head_timestamp` and
+        /// `matching_symbols`, wait for TWS's answer without a time limit.
+        /// Requests answered without a request id (`server_time`,
+        /// `managed_accounts`, `fa_config`, ...) still fail after 30 s: a TWS
+        /// error can't end their wait.
+        /// Overrides an earlier [`one_shot_timeout`](Self::one_shot_timeout).
+        ///
+        /// A request TWS neither answers nor rejects then never completes; to
+        /// bound one call, wrap its future in `tokio::time::timeout`.
+        ///
+        /// # Examples
+        ///
+        /// ```no_run
+        /// # async fn run() -> Result<(), ibapi::Error> {
+        /// use ibapi::Client;
+        /// let _client = Client::builder().address("127.0.0.1:4002").client_id(100).no_one_shot_timeout().connect().await?;
+        /// # Ok(()) }
+        /// ```
+        pub fn no_one_shot_timeout(mut self) -> Self {
+            self.state.one_shot_timeout = OneShotTimeout::Unbounded;
             self
         }
 
@@ -656,7 +852,7 @@ pub mod async_impl {
         ///     .address("127.0.0.1:4002")
         ///     .client_id(100)
         ///     .startup_callback(|msg| if let StartupMessage::OpenOrder(o) = msg {
-        ///         println!("startup open order: {}", o.order_id);
+        ///         println!("startup open order: {}", o.order.order_id);
         ///     })
         ///     .connect()
         ///     .await?;

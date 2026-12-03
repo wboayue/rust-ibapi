@@ -141,7 +141,7 @@ async fn histogram_data_malformed_size_fails_the_request() {
 
     let client = Client::stubbed(message_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
 
-    let result = client.histogram_data(&test_contract(), TradingHours::Regular, BarSize::Day).await;
+    let result = client.histogram_data(&test_contract(), Duration::DAY, TradingHours::Regular).await;
     assert_decimal_parse_error(result, "abc");
 }
 
@@ -159,9 +159,9 @@ async fn histogram_data() {
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
     let contract = test_contract();
     let trading_hours = TradingHours::Regular;
-    let period = BarSize::Day;
+    let period = Duration::days(3);
 
-    let result = client.histogram_data(&contract, trading_hours, period).await;
+    let result = client.histogram_data(&contract, period, trading_hours).await;
     assert!(result.is_ok(), "histogram_data should succeed");
 
     let entries = result.unwrap();
@@ -187,7 +187,7 @@ async fn histogram_data() {
             .request_id(TEST_REQ_ID_FIRST)
             .contract(&contract)
             .use_rth(trading_hours.use_rth())
-            .period(period),
+            .period("3 days"),
     );
 }
 
@@ -390,7 +390,7 @@ async fn historical_data_unexpected_response() {
 }
 
 #[tokio::test]
-async fn historical_schedules() {
+async fn historical_schedule() {
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![proto_response(
         IncomingMessages::HistoricalSchedule,
         historical_schedule_response()
@@ -410,8 +410,8 @@ async fn historical_schedules() {
     let end_date = datetime!(2023-03-15 16:00:00 UTC);
     let duration = Duration::days(3);
 
-    let result = client.historical_schedules(&contract, duration).ending(end_date).fetch().await;
-    assert!(result.is_ok(), "historical_schedules should succeed");
+    let result = client.historical_schedule(&contract, duration).ending(end_date).fetch().await;
+    assert!(result.is_ok(), "historical_schedule should succeed");
 
     let schedule = result.unwrap();
     assert_eq!(schedule.time_zone, "UTC", "Wrong time zone");
@@ -564,6 +564,53 @@ async fn historical_data_streaming_error_response() {
         panic!("error should arrive as Some(Err(_))");
     };
     assert_tws_error_message(err, 162, "No market data permissions");
+}
+
+/// The codes after which TWS answers a cancel of a `keepUpToDate` request
+/// with 366: the request is already over at TWS.
+const STREAM_ENDING_REJECTIONS: [(i32, &str); 2] = [
+    (200, "No security definition has been found for the request"),
+    (
+        321,
+        "Error validating request.-'D' : cause - Source price not supported with live updates",
+    ),
+];
+
+#[tokio::test]
+async fn historical_data_streaming_rejection_ended_at_tws_writes_no_cancel() {
+    for (code, message) in STREAM_ENDING_REJECTIONS {
+        let (client, bus) = create_test_client_with_ordered_proto_responses(vec![proto_error_response(9000, code, message)]);
+        let mut subscription = client
+            .historical_data(&Contract::stock("SAP").build(), BarSize::Hour)
+            .duration(Duration::days(1))
+            .subscribe_with_updates()
+            .await
+            .expect("streaming request should succeed");
+
+        let Some(Err(err)) = subscription.next().await else {
+            panic!("{code}: error should arrive as Some(Err(_))");
+        };
+        assert_tws_error_message(err, code, message);
+        drop(subscription);
+        assert_eq!(historical_requests_and_cancels(&bus).await, (1, 0), "{code} {message}");
+    }
+}
+
+/// 10197 is terminal on our side but unverified at TWS: the cancel stays.
+#[tokio::test]
+async fn historical_data_streaming_unverified_rejection_still_cancels() {
+    let (client, bus) =
+        create_test_client_with_ordered_proto_responses(vec![proto_error_response(9000, 10197, "No market data during competing live session")]);
+    let mut subscription = client
+        .historical_data(&Contract::stock("AAPL").build(), BarSize::Hour)
+        .duration(Duration::days(1))
+        .subscribe_with_updates()
+        .await
+        .expect("streaming request should succeed");
+
+    assert!(matches!(subscription.next().await, Some(Err(Error::Notice(n))) if n.code == 10197));
+    drop(subscription);
+    assert_eq!(historical_requests_and_cancels(&bus).await, (1, 1));
 }
 
 /// 165 "HMDS server connection was successful" ahead of the bars is a notice:
@@ -857,6 +904,38 @@ async fn historical_data_end_of_stream_is_not_retried() {
     assert_eq!(request_message_count(&message_bus), 1, "a closed stream must not be retried");
 }
 
+/// A resend is a new request to IB, so it takes a pacer slot, but without waiting: a one-slot
+/// pacer would otherwise hold it for the whole window.
+#[tokio::test]
+async fn historical_data_resend_takes_a_pacer_slot_without_waiting() {
+    let message_bus = Arc::new(
+        MessageBusStub::with_ordered_responses(vec![
+            proto_response(
+                IncomingMessages::HistoricalData,
+                historical_data_response()
+                    .bar(historical_data_bar(1_678_886_400).ohlc(185.50, 186.00, 185.25, 185.75))
+                    .encode_proto(),
+            ),
+            proto_response(IncomingMessages::HistoricalDataEnd, historical_data_end_response().encode_proto()),
+        ])
+        .with_connection_resets(1),
+    );
+    let pacer = crate::market_data::historical::HistoricalPacer::new(1, std::time::Duration::from_secs(600));
+    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3).with_historical_pacer(pacer.clone());
+    let started = std::time::Instant::now();
+
+    client
+        .historical_data(&test_contract(), BarSize::Sec5)
+        .duration(Duration::seconds(1800))
+        .fetch()
+        .await
+        .expect("the reset must be retried, not surfaced");
+
+    assert_eq!(request_message_count(&message_bus), 2, "the retry must re-send the request");
+    assert_eq!(pacer.reserved(std::time::Instant::now()), 2, "the resend takes a slot");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
+}
+
 #[tokio::test]
 async fn historical_data_retries_a_connection_reset() {
     // The case the async side never retried: a routed ConnectionReset came back
@@ -887,13 +966,13 @@ async fn historical_data_retries_a_connection_reset() {
 }
 
 #[tokio::test]
-async fn historical_schedules_skips_undeclared_message() {
+async fn historical_schedule_skips_undeclared_message() {
     // 17 = HistoricalData — wrong type for the schedule decoder (expects 106).
     assert_skips_undeclared(
         server_versions::BOND_ISSUERID,
         proto_response(IncomingMessages::HistoricalData, Vec::new()),
         OutgoingMessages::CancelHistoricalData,
-        |c| async move { c.historical_schedules(&test_contract(), Duration::days(3)).fetch().await },
+        |c| async move { c.historical_schedule(&test_contract(), Duration::days(3)).fetch().await },
     )
     .await;
 }
@@ -1369,4 +1448,138 @@ async fn historical_ticks_dropped_future_cancels() {
 
     assert!(elapsed.is_err(), "the stub never answers");
     assert_eq!(tick_requests_and_cancels(&bus).await, (1, 1));
+}
+
+/// With nothing configured, each historical download waits
+/// `DOWNLOAD_ONE_SHOT_TIMEOUT`, not the 30 s lookup bound: pins the
+/// `OneShotKind` each call site passes.
+mod download_default_bound {
+    use super::*;
+    use crate::common::request_helpers::DOWNLOAD_ONE_SHOT_TIMEOUT;
+    use std::future::Future;
+    use tokio::time::Instant;
+
+    async fn assert_times_out_at_download_bound<T: std::fmt::Debug>(call: impl Future<Output = Result<T, Error>>) {
+        let start = Instant::now();
+        let result = call.await;
+        assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+        assert_eq!(start.elapsed(), DOWNLOAD_ONE_SHOT_TIMEOUT);
+    }
+
+    fn silent_client() -> Client {
+        let bus = Arc::new(MessageBusStub::default().keeping_channels_open());
+        Client::stubbed(bus, server_versions::PROTOBUF_REST_MESSAGES_3)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn historical_data_fetch() {
+        let client = silent_client();
+        let contract = test_contract();
+        assert_times_out_at_download_bound(client.historical_data(&contract, BarSize::Hour).duration(Duration::days(1)).fetch()).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn head_timestamp() {
+        let client = silent_client();
+        let contract = test_contract();
+        assert_times_out_at_download_bound(client.head_timestamp(&contract, WhatToShow::Trades, TradingHours::Regular)).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn historical_ticks_last() {
+        let client = silent_client();
+        let contract = test_contract();
+        assert_times_out_at_download_bound(
+            client
+                .historical_ticks(&contract)
+                .ending(datetime!(2023-04-01 16:00 UTC))
+                .count(10)
+                .last(),
+        )
+        .await;
+    }
+}
+
+// One call per terminal, not a table: each terminal is on a different builder type.
+#[tokio::test]
+async fn historical_data_rejects_schedule_before_sending() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
+    let contract = Contract::stock("MSFT").build();
+
+    let fetched = client
+        .historical_data(&contract, BarSize::Day)
+        .what_to_show(WhatToShow::Schedule)
+        .duration(Duration::days(5))
+        .fetch()
+        .await;
+    assert!(matches!(fetched, Err(Error::InvalidArgument(_))), "fetch: {fetched:?}");
+
+    let subscribed = client
+        .historical_data(&contract, BarSize::Day)
+        .what_to_show(WhatToShow::Schedule)
+        .duration(Duration::days(5))
+        .subscribe()
+        .await;
+    assert!(matches!(subscribed, Err(Error::InvalidArgument(_))), "subscribe");
+
+    let updates = client
+        .historical_data(&contract, BarSize::Day)
+        .what_to_show(WhatToShow::Schedule)
+        .duration(Duration::days(5))
+        .subscribe_with_updates()
+        .await;
+    assert!(matches!(updates, Err(Error::InvalidArgument(_))), "subscribe_with_updates");
+
+    assert_eq!(request_message_count(&message_bus), 0);
+}
+
+// One call per terminal, not a table: each terminal is on a different builder type.
+#[tokio::test]
+async fn non_positive_duration_rejected_before_sending() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
+    let contract = Contract::stock("MSFT").build();
+    let is_duration_error = |e: &Error| {
+        matches!(
+            e,
+            Error::Validation(crate::builder::ValidationError::InvalidField { field: "Duration", .. })
+        )
+    };
+
+    let fetched = client.historical_data(&contract, BarSize::Hour).duration(Duration::days(0)).fetch().await;
+    assert!(fetched.as_ref().is_err_and(is_duration_error), "fetch: {fetched:?}");
+
+    let subscribed = client
+        .historical_data(&contract, BarSize::Hour)
+        .duration(Duration::days(-1))
+        .subscribe()
+        .await;
+    // `Subscription` has no `Debug`, so this message can't print the result.
+    assert!(subscribed.as_ref().is_err_and(is_duration_error), "subscribe");
+
+    let schedule = client.historical_schedule(&contract, Duration::days(0)).fetch().await;
+    assert!(schedule.as_ref().is_err_and(is_duration_error), "schedule: {schedule:?}");
+
+    assert_eq!(request_message_count(&message_bus), 0);
+}
+
+/// A zero or negative period is refused before sending: TWS answers it with 321.
+#[tokio::test]
+async fn histogram_data_rejects_a_non_positive_period() {
+    for (label, period) in [("zero days", Duration::days(0)), ("negative weeks", Duration::weeks(-1))] {
+        let message_bus = Arc::new(MessageBusStub::default());
+        let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+        let result = client.histogram_data(&test_contract(), period, TradingHours::Regular).await;
+
+        assert!(
+            matches!(
+                result,
+                Err(Error::Validation(crate::builder::ValidationError::InvalidField { field: "Duration", .. }))
+            ),
+            "{label}: got {result:?}"
+        );
+        assert_eq!(request_message_count(&message_bus), 0, "{label}: nothing sent");
+    }
 }

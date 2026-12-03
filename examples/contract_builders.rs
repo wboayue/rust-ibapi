@@ -30,7 +30,7 @@ fn main() {
         "Call option: {} {} strike {} exp {}",
         call.symbol,
         call.right.map_or("", |r| r.as_str()),
-        call.strike,
+        call.strike.expect("option has a strike"),
         call.last_trade_date_or_contract_month
             .as_ref()
             .map(ToString::to_string)
@@ -48,14 +48,14 @@ fn main() {
         "Put option: {} {} strike {}",
         put.symbol,
         put.right.map_or("", |r| r.as_str()),
-        put.strike
+        put.strike.expect("option has a strike")
     );
 
     // Futures contract with auto-calculated multiplier
     let es_futures = Contract::futures("ES")
         .expires_in(ContractMonth::new(2024, 3).expect("valid month"))
         .build();
-    println!("Futures: {} multiplier '{}'", es_futures.symbol, es_futures.multiplier);
+    println!("Futures: {} multiplier {:?}", es_futures.symbol, es_futures.multiplier);
 
     // Futures with specific month
     let cl_futures = Contract::futures("CL")
@@ -63,7 +63,7 @@ fn main() {
         .multiplier(1000)
         .build();
     println!(
-        "Futures: {} multiplier {} expiry {}",
+        "Futures: {} multiplier {:?} expiry {}",
         cl_futures.symbol,
         cl_futures.multiplier,
         cl_futures
@@ -82,7 +82,7 @@ fn main() {
     println!("Crypto: {} on {}", btc.symbol, btc.exchange);
 
     // Index contract
-    let spx = Contract::index("SPX");
+    let spx = Contract::index("SPX").on_exchange("CBOE").build();
     println!("Index: {} on {}", spx.symbol, spx.exchange);
 
     // Spread contract

@@ -1,6 +1,16 @@
 use super::*;
 
 #[test]
+fn account_summary_tags_all_holds_ledger_all_not_ledger() {
+    let all = AccountSummaryTags::ALL;
+    assert!(all.contains(&AccountSummaryTags::LEDGER_ALL));
+    assert!(!all.contains(&AccountSummaryTags::LEDGER));
+    assert!(all.contains(&AccountSummaryTags::REG_T_EQUITY));
+    assert!(all.contains(&AccountSummaryTags::REG_T_MARGIN));
+    assert_eq!(all.len(), 30, "every tag constant except LEDGER");
+}
+
+#[test]
 fn ledger_prefix_split() {
     // (key, has_ledger_prefix, base_key)
     let cases = [

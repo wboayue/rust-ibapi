@@ -48,11 +48,21 @@ impl From<ContractId> for i32 {
 
 /// Strong type for trading symbols
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Symbol(pub String);
 
 impl Symbol {
     /// Create a symbol from any string-like input.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, Symbol};
+    ///
+    /// let symbol = Symbol::new("AAPL");
+    /// assert_eq!(symbol.as_str(), "AAPL");
+    /// assert_eq!(Contract::stock(symbol).build().symbol, "AAPL");
+    /// ```
     pub fn new(s: impl Into<String>) -> Self {
         Symbol(s.into())
     }
@@ -72,6 +82,12 @@ impl From<&str> for Symbol {
 impl From<String> for Symbol {
     fn from(s: String) -> Self {
         Symbol(s)
+    }
+}
+
+impl From<&Symbol> for Symbol {
+    fn from(symbol: &Symbol) -> Self {
+        symbol.clone()
     }
 }
 
@@ -99,12 +115,34 @@ impl_str_partial_eq!(Symbol);
 ///
 /// IBKR supports 160+ exchanges worldwide. This type provides a lightweight wrapper
 /// around exchange codes.
+///
+/// The default is `SMART`, IB's smart router, which a `Contract` struct literal ending in
+/// `..Default::default()` takes for `exchange` (its `primary_exchange` stays empty).
+/// [`ContractBuilder::new`](crate::contracts::ContractBuilder::new) builds an empty exchange
+/// unless [`exchange`](crate::contracts::ContractBuilder::exchange) sets one.
+///
+/// ```
+/// use ibapi::contracts::{Contract, Exchange};
+///
+/// assert_eq!(Exchange::default().as_str(), "SMART");
+/// assert_eq!(Contract::default().exchange, Exchange::default());
+/// ```
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Exchange(pub String);
 
 impl Exchange {
     /// Create a new exchange
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, Exchange};
+    ///
+    /// let exchange = Exchange::new("NASDAQ");
+    /// assert_eq!(exchange.as_str(), "NASDAQ");
+    /// assert_eq!(Contract::stock("AAPL").on_exchange(exchange).build().exchange, "NASDAQ");
+    /// ```
     pub fn new(s: impl Into<String>) -> Self {
         Exchange(s.into())
     }
@@ -138,6 +176,12 @@ impl From<String> for Exchange {
     }
 }
 
+impl From<&Exchange> for Exchange {
+    fn from(exchange: &Exchange) -> Self {
+        exchange.clone()
+    }
+}
+
 impl From<&String> for Exchange {
     fn from(s: &String) -> Self {
         Exchange(s.clone())
@@ -162,12 +206,36 @@ impl_str_partial_eq!(Exchange);
 ///
 /// IBKR supports trading in many currencies worldwide. This type provides a lightweight
 /// wrapper around currency codes.
+///
+/// The default is `USD`, which a `Contract` struct literal ending in `..Default::default()` takes.
+/// A contract listed only in another currency (an HSI future on HKFE, `700` on SEHK) then draws
+/// error 200 "No security definition has been found". Set its currency, or set an empty one
+/// (`Currency::from("")`) to let TWS resolve a contract whose other fields name one listing.
+/// An empty currency is ambiguous for a stock on `SMART` listed in several currencies (AAPL also
+/// lists in CHF and CAD): market data and orders on it fail with error 200.
+///
+/// ```
+/// use ibapi::contracts::{Contract, Currency};
+///
+/// assert_eq!(Currency::default().as_str(), "USD");
+/// assert_eq!(Contract::default().currency, Currency::default());
+/// ```
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Currency(pub String);
 
 impl Currency {
     /// Create a new currency
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, Currency};
+    ///
+    /// let currency = Currency::new("EUR");
+    /// assert_eq!(currency.as_str(), "EUR");
+    /// assert_eq!(Contract::stock("SAP").in_currency(currency).build().currency, "EUR");
+    /// ```
     pub fn new(s: impl Into<String>) -> Self {
         Currency(s.into())
     }
@@ -199,6 +267,12 @@ impl From<String> for Currency {
 impl From<&String> for Currency {
     fn from(s: &String) -> Self {
         Currency(s.clone())
+    }
+}
+
+impl From<&Currency> for Currency {
+    fn from(currency: &Currency) -> Self {
+        currency.clone()
     }
 }
 
@@ -410,9 +484,14 @@ impl ExpirationDate {
         if self.year > 9999 {
             return Err(invalid());
         }
-        let month = Month::try_from(self.month).map_err(|_| invalid())?;
-        Date::from_calendar_date(i32::from(self.year), month, self.day).map_err(|_| invalid())?;
+        self.to_date().ok_or_else(invalid)?;
         Ok(self)
+    }
+
+    /// The calendar date, if the components form one.
+    fn to_date(self) -> Option<Date> {
+        let month = Month::try_from(self.month).ok()?;
+        Date::from_calendar_date(i32::from(self.year), month, self.day).ok()
     }
 
     /// From a calendar date, valid by construction for years 0–9999.
@@ -437,7 +516,20 @@ impl ExpirationDate {
         }
     }
 
-    /// Get the next Friday from today
+    /// Get the next Friday after today (UTC). On a Friday it returns the following week's
+    /// Friday, not today.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::ExpirationDate;
+    /// use time::{Date, Weekday};
+    ///
+    /// // The date depends on today's date; it is always a Friday.
+    /// let expiry = ExpirationDate::next_friday();
+    /// assert_eq!(Date::from(expiry).weekday(), Weekday::Friday);
+    /// println!("next weekly expiry: {expiry}");
+    /// ```
     pub fn next_friday() -> Self {
         Self::next_friday_from(OffsetDateTime::now_utc().date())
     }
@@ -450,7 +542,21 @@ impl ExpirationDate {
         Self::from_date(today + Duration::days(days_to_add))
     }
 
-    /// Get the third Friday of the current month (standard monthly options expiration)
+    /// This month's third Friday (the standard monthly options expiration), or next month's once
+    /// it has passed. Dates are UTC.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::ExpirationDate;
+    /// use time::{Date, Weekday};
+    ///
+    /// // The date depends on today's date; it is always the month's third Friday.
+    /// let expiry = ExpirationDate::third_friday_of_month();
+    /// assert_eq!(Date::from(expiry).weekday(), Weekday::Friday);
+    /// assert!((15..=21).contains(&expiry.day()));
+    /// println!("monthly expiry: {expiry}");
+    /// ```
     pub fn third_friday_of_month() -> Self {
         Self::third_friday_from(OffsetDateTime::now_utc().date())
     }
@@ -480,6 +586,25 @@ impl ExpirationDate {
         } else {
             Self::from_date(third_friday)
         }
+    }
+}
+
+impl From<ExpirationDate> for Date {
+    /// The calendar date. Infallible: an `ExpirationDate` is a real date by construction.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::ExpirationDate;
+    /// use time::macros::date;
+    /// use time::Date;
+    ///
+    /// let expiry: ExpirationDate = "20261218".parse()?;
+    /// assert_eq!(Date::from(expiry), date!(2026-12-18));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    fn from(expiry: ExpirationDate) -> Self {
+        expiry.to_date().expect("ExpirationDate holds a valid date")
     }
 }
 
@@ -547,38 +672,25 @@ impl ContractMonth {
         self.month
     }
 
-    /// Get the front month contract (next expiring)
-    pub fn front() -> Self {
-        let now = OffsetDateTime::now_utc();
-        Self::front_from(now.year() as u16, now.month() as u8, now.day())
-    }
-
-    // Builds the struct directly: `current_month` is 1–12 and every month
-    // computed from it stays in range, so `new` has nothing to reject.
-    fn front_from(current_year: u16, current_month: u8, current_day: u8) -> Self {
-        // Futures typically expire around the third Friday of the month
-        // If we're past the 15th, assume current month has expired
-        if current_day > 15 {
-            if current_month == 12 {
-                ContractMonth {
-                    year: current_year + 1,
-                    month: 1,
-                }
-            } else {
-                ContractMonth {
-                    year: current_year,
-                    month: current_month + 1,
-                }
-            }
-        } else {
-            ContractMonth {
-                year: current_year,
-                month: current_month,
-            }
-        }
-    }
-
-    /// Get the next quarterly contract month (Mar, Jun, Sep, Dec)
+    /// The next quarterly contract month (Mar, Jun, Sep, Dec), from today's UTC date alone.
+    ///
+    /// The current quarterly month through the 15th, then the next one. That fits products
+    /// that expire on the third Friday of a quarterly month, such as ES and NQ. It rolls on the
+    /// 16th, up to five days before a third-Friday expiry; on the 15th it can name a contract
+    /// expiring that day. It doesn't check that TWS lists the month; for the contract IB treats as
+    /// the front month, see
+    /// [`Client::front_month`](crate::Client::front_month).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::ContractMonth;
+    ///
+    /// // The month depends on today's date; it is always a quarterly month.
+    /// let quarter = ContractMonth::next_quarter();
+    /// assert!([3, 6, 9, 12].contains(&quarter.month()));
+    /// println!("next quarterly contract: {quarter}");
+    /// ```
     pub fn next_quarter() -> Self {
         let now = OffsetDateTime::now_utc();
         Self::next_quarter_from(now.year() as u16, now.month() as u8, now.day())
@@ -718,7 +830,7 @@ impl TryFrom<&str> for ContractMonth {
 /// assert_eq!(date.to_string(), "20261218");
 /// # Ok::<(), ibapi::Error>(())
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Expiry {
     /// Last trading day, `YYYYMMDD`.
     Date(ExpirationDate),
@@ -867,6 +979,49 @@ pub(crate) fn deserialize_optional_expiry<'de, D: serde::Deserializer<'de>>(dese
     Ok(Option::<String>::deserialize(deserializer)?.as_deref().and_then(Expiry::from_wire))
 }
 
+/// A strike of `0.0` is the unset strike: TWS sends it on a contract with no strike, and the
+/// crate never sends it. The decoder, the serde deserializer, the encoder and the
+/// constructors all read `Contract::strike` through this.
+pub(crate) fn nonzero_strike(strike: Option<f64>) -> Option<f64> {
+    strike.filter(|strike| *strike != 0.0)
+}
+
+/// `Contract::strike` deserializer: `null` and `0.0` are `None`. 5.x serialized an
+/// unset strike as `0.0`, so its JSON still loads.
+pub(crate) fn deserialize_optional_strike<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<f64>, D::Error> {
+    use serde::Deserialize;
+    Ok(nonzero_strike(Option::<f64>::deserialize(deserializer)?))
+}
+
+/// `Contract::multiplier` deserializer. 5.x serialized the multiplier as text (`"100"`, `""`
+/// when unset), so a human-readable format also reads a string: `""` is `None`, text that
+/// parses as an `f64` (what the 5.x encoder sent) is `Some`, and other text fails. A number,
+/// `null` and a missing key read as usual. Formats that aren't self-describing (bincode,
+/// postcard) can't hold either type in one field, so they read a plain `Option<f64>`.
+pub(crate) fn deserialize_optional_multiplier<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<f64>, D::Error> {
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum NumberOrText {
+        Number(f64),
+        Text(String),
+    }
+
+    if !deserializer.is_human_readable() {
+        return Option::<f64>::deserialize(deserializer);
+    }
+    match Option::<NumberOrText>::deserialize(deserializer)? {
+        None => Ok(None),
+        Some(NumberOrText::Number(multiplier)) => Ok(Some(multiplier)),
+        Some(NumberOrText::Text(text)) if text.is_empty() => Ok(None),
+        Some(NumberOrText::Text(text)) => text
+            .parse::<f64>()
+            .map(Some)
+            .map_err(|_| serde::de::Error::custom(format!("multiplier {text:?} is not a number; use a number or null"))),
+    }
+}
+
 /// One trading session from [`ContractDetails::trading_sessions`](crate::contracts::ContractDetails::trading_sessions)
 /// or [`liquid_sessions`](crate::contracts::ContractDetails::liquid_sessions).
 ///
@@ -932,6 +1087,15 @@ pub struct Cusip(pub String);
 
 impl Cusip {
     /// Create a CUSIP identifier from any string-like value.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{BondIdentifier, Contract, Cusip};
+    ///
+    /// let bond = Contract::bond(BondIdentifier::Cusip(Cusip::new("912810RN0")));
+    /// assert_eq!(bond.security_id, "912810RN0");
+    /// ```
     pub fn new(s: impl Into<String>) -> Self {
         Cusip(s.into())
     }
@@ -973,6 +1137,16 @@ pub struct Isin(pub String);
 
 impl Isin {
     /// Create an ISIN identifier from any string-like value.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{BondIdentifier, Contract, Isin};
+    ///
+    /// let bond = Contract::bond(BondIdentifier::Isin(Isin::new("DE0001102309")));
+    /// assert_eq!(bond.security_id, "DE0001102309");
+    /// assert_eq!(bond.currency, "EUR");
+    /// ```
     pub fn new(s: impl Into<String>) -> Self {
         Isin(s.into())
     }
