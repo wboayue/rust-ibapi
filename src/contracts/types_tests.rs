@@ -264,30 +264,6 @@ fn contract_month_accessors_return_components() {
 }
 
 #[test]
-fn contract_month_front_is_current_or_next() {
-    let m = ContractMonth::front();
-    assert!((1..=12).contains(&m.month), "month must be 1..=12, got {}", m.month);
-
-    let now = OffsetDateTime::now_utc();
-    let cur_year = now.year() as u16;
-    let cur_month = now.month() as u8;
-    let cur_day = now.day();
-
-    let (expected_year, expected_month) = if cur_day > 15 {
-        if cur_month == 12 {
-            (cur_year + 1, 1)
-        } else {
-            (cur_year, cur_month + 1)
-        }
-    } else {
-        (cur_year, cur_month)
-    };
-
-    assert_eq!(m.year, expected_year);
-    assert_eq!(m.month, expected_month);
-}
-
-#[test]
 fn contract_month_next_quarter_is_quarterly() {
     let m = ContractMonth::next_quarter();
     assert!(matches!(m.month, 3 | 6 | 9 | 12), "next_quarter month must be quarterly, got {}", m.month);
@@ -295,13 +271,6 @@ fn contract_month_next_quarter_is_quarterly() {
     let now = OffsetDateTime::now_utc();
     let cur_year = now.year() as u16;
     assert!(m.year == cur_year || m.year == cur_year + 1);
-}
-
-#[test]
-fn contract_month_front_from_branches() {
-    assert_eq!(format!("{}", ContractMonth::front_from(2025, 6, 10)), "202506");
-    assert_eq!(format!("{}", ContractMonth::front_from(2025, 6, 20)), "202507");
-    assert_eq!(format!("{}", ContractMonth::front_from(2025, 12, 31)), "202601");
 }
 
 #[test]

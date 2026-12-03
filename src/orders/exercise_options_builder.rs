@@ -18,11 +18,11 @@ use crate::orders::OrderId;
 use crate::Error;
 
 /// Builder for an option exercise or lapse request. Start it with `client.exercise_options(&contract)`,
-/// pick [`exercise`](Self::exercise) or [`lapse`](Self::lapse), and `submit` it.
+/// pick [`exercise`](Self::exercise) or [`lapse`](Self::lapse), and `place` it.
 ///
 /// `A` is [`Missing`] until [`exercise`](Self::exercise) or [`lapse`](Self::lapse) makes it an
-/// [`ExerciseAction`]; `submit` exists only then. A later call replaces the earlier one.
-#[must_use = "ExerciseOptionsBuilder does nothing until you call .submit()"]
+/// [`ExerciseAction`]; `place` exists only then. A later call replaces the earlier one.
+#[must_use = "ExerciseOptionsBuilder does nothing until you call .place()"]
 pub struct ExerciseOptionsBuilder<'a, C, A = Missing> {
     client: &'a C,
     contract: &'a Contract,
@@ -66,7 +66,7 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
     /// let mut events = client
     ///     .exercise_options(contract)
     ///     .exercise(1)
-    ///     .submit()
+    ///     .place()
     ///     .await?
     ///     .filter_data();
     /// if let Some(event) = events.next().await {
@@ -89,7 +89,7 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
     /// let subscription = client
     ///     .exercise_options(contract)
     ///     .lapse(1)
-    ///     .submit()
+    ///     .place()
     ///     .await?;
     /// # Ok(())
     /// # }
@@ -120,7 +120,7 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
     ///     .exercise_options(contract)
     ///     .exercise(1)
     ///     .account("DU1234567")
-    ///     .submit()
+    ///     .place()
     ///     .await?;
     /// # Ok(())
     /// # }
@@ -143,7 +143,7 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
     ///     .exercise_options(contract)
     ///     .exercise(1)
     ///     .override_natural_action()
-    ///     .submit()
+    ///     .place()
     ///     .await?;
     /// # Ok(())
     /// # }
@@ -168,7 +168,7 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
     ///     .exercise_options(contract)
     ///     .exercise(1)
     ///     .manual_order_time(datetime!(2026-12-18 15:00 UTC))
-    ///     .submit()
+    ///     .place()
     ///     .await?;
     /// # Ok(())
     /// # }
@@ -192,7 +192,7 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
     ///     .exercise_options(contract)
     ///     .exercise(1)
     ///     .customer_account("CUST001")
-    ///     .submit()
+    ///     .place()
     ///     .await?;
     /// # Ok(())
     /// # }
@@ -215,7 +215,7 @@ impl<'a, C, A> ExerciseOptionsBuilder<'a, C, A> {
     ///     .exercise_options(contract)
     ///     .exercise(1)
     ///     .professional_customer()
-    ///     .submit()
+    ///     .place()
     ///     .await?;
     /// # Ok(())
     /// # }
@@ -286,7 +286,7 @@ impl ExerciseOptionsBuilder<'_, crate::client::sync::Client, ExerciseAction> {
     ///     .exercise_options(&contract)
     ///     .exercise(1)
     ///     .account("DU000001")
-    ///     .submit()
+    ///     .place()
     ///     .expect("exercise_options failed");
     ///
     /// for event in subscription.iter_data() {
@@ -301,7 +301,7 @@ impl ExerciseOptionsBuilder<'_, crate::client::sync::Client, ExerciseAction> {
     ///     }
     /// }
     /// ```
-    pub fn submit(self) -> Result<crate::subscriptions::sync::Subscription<PlaceOrder>, Error> {
+    pub fn place(self) -> Result<crate::subscriptions::sync::Subscription<PlaceOrder>, Error> {
         let (order_id, request) = self.encode(|| self.client.next_order_id())?;
         let subscription = self.client.send_order(order_id, request)?;
 
@@ -348,7 +348,7 @@ impl ExerciseOptionsBuilder<'_, crate::client::r#async::Client, ExerciseAction> 
     ///         .exercise_options(&contract)
     ///         .exercise(1)
     ///         .account("DU000001")
-    ///         .submit()
+    ///         .place()
     ///         .await
     ///         .expect("exercise_options failed");
     ///
@@ -367,15 +367,15 @@ impl ExerciseOptionsBuilder<'_, crate::client::r#async::Client, ExerciseAction> 
     /// }
     /// ```
     ///
-    /// `submit` needs [`exercise`](ExerciseOptionsBuilder::exercise) or
+    /// `place` needs [`exercise`](ExerciseOptionsBuilder::exercise) or
     /// [`lapse`](ExerciseOptionsBuilder::lapse) first:
     ///
     /// ```compile_fail,E0599
     /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) {
-    /// let subscription = client.exercise_options(contract).account("DU000001").submit();
+    /// let subscription = client.exercise_options(contract).account("DU000001").place();
     /// # }
     /// ```
-    pub async fn submit(self) -> Result<crate::subscriptions::r#async::Subscription<PlaceOrder>, Error> {
+    pub async fn place(self) -> Result<crate::subscriptions::r#async::Subscription<PlaceOrder>, Error> {
         let (order_id, request) = self.encode(|| self.client.next_order_id())?;
         let internal_subscription = self.client.send_order(order_id, request).await?;
 

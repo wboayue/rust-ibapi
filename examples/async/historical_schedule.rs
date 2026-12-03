@@ -41,7 +41,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let contracts = vec![
         ("AAPL", Contract::stock("AAPL").build(), "NASDAQ"),
         ("SPY", Contract::stock("SPY").build(), "NYSE"),
-        ("GC", Contract::futures("GC").front_month().on_exchange("COMEX").build(), "COMEX"),
+        (
+            "GC",
+            client
+                .front_month(&Contract::continuous_futures("GC").on_exchange("COMEX").build())
+                .await?
+                .contract,
+            "COMEX",
+        ),
     ];
 
     // Request trading schedule for each contract

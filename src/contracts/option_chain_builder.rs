@@ -4,11 +4,10 @@
 //! type, `mut self`-returning setters, per-feature terminal `impl` blocks: `subscribe`
 //! to read the chain as it arrives, `fetch` to collect it.
 //!
-//! `option_chain` took four positional arguments. `exchange` was the one with a
-//! default — `""` for all exchanges — and both it and `contract_id` were being
-//! passed as sentinels (`"SMART"`, `0`) by examples in this tree that TWS answers
-//! with an empty chain or a rejection. See
-//! [param budget](../../docs/rules/style/param-budget.md).
+//! TWS's `futFopExchange` is required for a futures underlying (321 without it)
+//! and must be left unset for a stock one (a named exchange returns no chain), so
+//! it is not a setter: `futures_option_chain` takes it, and `option_chain` never
+//! sends it. See `docs/wire-facts/contracts.md#option-chain-futfopexchange-required-for-futures-empty-chain-for-stocks`.
 
 use crate::client::ids::RequestId;
 use crate::common::request_helpers::OneShotKind;
@@ -16,7 +15,7 @@ use crate::contracts::{ContractId, Exchange, OptionChain, SecurityType, Symbol};
 use crate::Error;
 
 /// Builder for an underlying's option chain: one [`OptionChain`] per exchange the
-/// options trade on.
+/// options trade on (stock), or per trading class on the named exchange (futures).
 ///
 /// The request id is allocated when the builder is made, so a caller can record
 /// it before anything is written; `subscribe` sends once and never retries. TWS
@@ -28,7 +27,7 @@ pub struct OptionChainBuilder<'a, C> {
     symbol: Symbol,
     security_type: SecurityType,
     contract_id: i32,
-    exchange: Option<Exchange>,
+    fut_fop_exchange: Option<Exchange>,
     request_id: RequestId,
     buffer_limit: Option<usize>,
 }
@@ -39,6 +38,7 @@ impl<'a, C> OptionChainBuilder<'a, C> {
         symbol: impl Into<Symbol>,
         security_type: SecurityType,
         contract_id: impl Into<ContractId>,
+        fut_fop_exchange: Option<Exchange>,
         request_id: RequestId,
     ) -> Self {
         Self {
@@ -46,7 +46,7 @@ impl<'a, C> OptionChainBuilder<'a, C> {
             symbol: symbol.into(),
             security_type,
             contract_id: contract_id.into().value(),
-            exchange: None,
+            fut_fop_exchange,
             request_id,
             buffer_limit: None,
         }
@@ -56,69 +56,6 @@ impl<'a, C> OptionChainBuilder<'a, C> {
     /// made; nothing has been written yet. A dropped builder skips the id.
     pub fn request_id(&self) -> i32 {
         self.request_id.raw()
-    }
-
-    /// Restrict the chain to options trading on one exchange.
-    ///
-    /// This is TWS's `futFopExchange`: it selects the exchange for **futures
-    /// options**. For a stock underlying leave it unset — TWS then returns one
-    /// [`OptionChain`] per listing exchange (twenty for AAPL), whereas naming any
-    /// of them, `SMART` included, returns an empty chain.
-    ///
-    /// # Examples
-    #[cfg_attr(
-        feature = "sync",
-        doc = r#"
-```no_run
-use ibapi::client::blocking::Client;
-use ibapi::contracts::SecurityType;
-
-let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
-
-// Options on the ES future, listed on CME. The id is the underlying future's contract id.
-let es_contract_id = 495512563; // replace with a current ES contract id from `contract_details`
-let subscription = client
-    .option_chain("ES", SecurityType::Future, es_contract_id)
-    .exchange("CME")
-    .subscribe()
-    .expect("request option chain failed");
-for chain in subscription.iter_data() {
-    let chain = chain.expect("option chain error");
-    println!("{} {}: {} expirations", chain.exchange, chain.trading_class, chain.expirations.len());
-}
-```
-"#
-    )]
-    #[cfg_attr(
-        feature = "async",
-        doc = r#"
-```no_run
-use ibapi::prelude::*;
-
-#[tokio::main]
-async fn main() {
-    let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
-
-    // Options on the ES future, listed on CME. The id is the underlying future's contract id.
-    let es_contract_id = 495512563; // replace with a current ES contract id from `contract_details`
-    let subscription = client
-        .option_chain("ES", SecurityType::Future, es_contract_id)
-        .exchange("CME")
-        .subscribe()
-        .await
-        .expect("request option chain failed");
-    let mut chains = subscription.filter_data();
-    while let Some(chain) = chains.next().await {
-        let chain = chain.expect("option chain error");
-        println!("{} {}: {} expirations", chain.exchange, chain.trading_class, chain.expirations.len());
-    }
-}
-```
-"#
-    )]
-    pub fn exchange(mut self, exchange: impl Into<Exchange>) -> Self {
-        self.exchange = Some(exchange.into());
-        self
     }
 
     /// Fail the stream instead of queueing more than `limit` unread chains.
@@ -191,8 +128,8 @@ async fn main() {
 #[cfg(feature = "sync")]
 impl<'a> OptionChainBuilder<'a, crate::client::sync::Client> {
     /// Submit the request once and return a subscription yielding one
-    /// [`OptionChain`] per exchange. The subscription ends when TWS has sent
-    /// every exchange. There is no retry: after a connection reset, build a
+    /// [`OptionChain`] per exchange (stock) or trading class (futures). The
+    /// subscription ends when TWS has sent the last one. There is no retry: after a connection reset, build a
     /// new request (new id).
     ///
     /// # Examples
@@ -216,8 +153,7 @@ impl<'a> OptionChainBuilder<'a, crate::client::sync::Client> {
     ///
     /// // Futures options on one exchange:
     /// let subscription = client
-    ///     .option_chain("ES", SecurityType::Future, 495512563)
-    ///     .exchange("CME")
+    ///     .futures_option_chain("ES", 495512563, "CME")
     ///     .subscribe()
     ///     .expect("request option chain failed");
     /// ```
@@ -225,7 +161,7 @@ impl<'a> OptionChainBuilder<'a, crate::client::sync::Client> {
         crate::contracts::sync::option_chain(
             self.client,
             self.symbol.as_str(),
-            self.exchange.as_ref().map(Exchange::as_str),
+            self.fut_fop_exchange.as_ref().map(Exchange::as_str),
             self.security_type,
             self.contract_id,
             self.request_id,
@@ -270,8 +206,8 @@ impl<'a> OptionChainBuilder<'a, crate::client::sync::Client> {
 #[cfg(feature = "async")]
 impl<'a> OptionChainBuilder<'a, crate::client::r#async::Client> {
     /// Submit the request once and return a subscription yielding one
-    /// [`OptionChain`] per exchange. The subscription ends when TWS has sent
-    /// every exchange. There is no retry: after a connection reset, build a
+    /// [`OptionChain`] per exchange (stock) or trading class (futures). The
+    /// subscription ends when TWS has sent the last one. There is no retry: after a connection reset, build a
     /// new request (new id).
     ///
     /// # Examples
@@ -298,8 +234,7 @@ impl<'a> OptionChainBuilder<'a, crate::client::r#async::Client> {
     ///
     ///     // Futures options on one exchange:
     ///     let subscription = client
-    ///         .option_chain("ES", SecurityType::Future, 495512563)
-    ///         .exchange("CME")
+    ///         .futures_option_chain("ES", 495512563, "CME")
     ///         .subscribe()
     ///         .await
     ///         .expect("request option chain failed");
@@ -309,7 +244,7 @@ impl<'a> OptionChainBuilder<'a, crate::client::r#async::Client> {
         crate::contracts::r#async::option_chain(
             self.client,
             self.symbol.as_str(),
-            self.exchange.as_ref().map(Exchange::as_str),
+            self.fut_fop_exchange.as_ref().map(Exchange::as_str),
             self.security_type,
             self.contract_id,
             self.request_id,

@@ -53,7 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .exercise(1)
         .account(account)
         .override_natural_action() // exercise even if out of the money
-        .submit()
+        .place()
         .await?
         .filter_data();
 

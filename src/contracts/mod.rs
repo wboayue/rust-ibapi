@@ -356,6 +356,12 @@ impl Contract {
     ///     .on_exchange("CME")
     ///     .build();
     /// ```
+    ///
+    /// # Front month
+    ///
+    /// [`Client::front_month`](crate::Client::front_month) turns a continuous future into the
+    /// contract IB currently treats as its front month, typed
+    /// [`Future`](SecurityType::Future).
     pub fn continuous_futures(symbol: impl Into<Symbol>) -> ContinuousFuturesBuilder {
         ContinuousFuturesBuilder::new(symbol)
     }
