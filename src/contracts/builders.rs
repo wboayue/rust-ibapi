@@ -505,22 +505,12 @@ impl FuturesBuilder<Missing> {
         }
     }
 
-    /// Shortcut for selecting the current front-month contract.
+    /// Shortcut for [`ContractMonth::next_quarter`]: the next March, June, September or December,
+    /// picked from today's date alone.
     ///
-    /// # Examples
-    ///
-    /// ```
-    /// use ibapi::contracts::Contract;
-    ///
-    /// // The month depends on today's date.
-    /// let es = Contract::futures("ES").front_month().build();
-    /// println!("contract month {}", es.last_trade_date_or_contract_month.unwrap());
-    /// ```
-    pub fn front_month(self) -> FuturesBuilder<ContractMonth> {
-        self.expires_in(ContractMonth::front())
-    }
-
-    /// Shortcut for selecting the next quarterly contract.
+    /// Suits quarterly products that expire on the third Friday, such as ES and NQ. It doesn't
+    /// ask TWS whether that month is listed. To get the contract IB itself treats as the front
+    /// month, see [`Contract::continuous_futures`](crate::contracts::Contract::continuous_futures).
     ///
     /// # Examples
     ///
@@ -538,8 +528,11 @@ impl FuturesBuilder<Missing> {
     /// Leave the contract month unspecified for an open `contract_details` query.
     ///
     /// Use this when the month is what you are discovering: pass the resulting contract to
-    /// `contract_details(..)` to enumerate every listing, then pick or roll the front month
-    /// yourself from each `real_expiration_date`.
+    /// `contract_details(..)` to enumerate every listing, then pick the month by your own roll
+    /// rule. The earliest listing isn't always the one IB rolls to: on 2026-12-02 the earliest GC
+    /// and ZN listings were December, while IB's continuous future had moved on to February (GC)
+    /// and March (ZN). For IB's choice, see
+    /// [`Contract::continuous_futures`](crate::contracts::Contract::continuous_futures).
     ///
     /// # Examples
     ///

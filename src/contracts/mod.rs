@@ -356,6 +356,48 @@ impl Contract {
     ///     .on_exchange("CME")
     ///     .build();
     /// ```
+    ///
+    /// # Front month
+    ///
+    /// `contract_details` on a continuous future answers with one row: the contract IB
+    /// currently treats as the front month, by IB's own roll rule. That row's security type is
+    /// still [`SecurityType::ContinuousFuture`], so look its `contract_id` up again to get the
+    /// [`SecurityType::Future`] to trade or request data for (live: 2026-12-02, see
+    /// `docs/wire-facts/contracts.md#front-month-futures-ask-tws-not-the-calendar`).
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client) -> Result<(), Box<dyn std::error::Error>> {
+    /// use ibapi::contracts::{Contract, ContractBuilder};
+    ///
+    /// let query = Contract::continuous_futures("ES").on_exchange("CME").build();
+    /// let rows = client.contract_details(&query).fetch().await?;
+    /// let contract_id = rows.first().ok_or("no front month")?.contract.contract_id;
+    ///
+    /// let by_id = ContractBuilder::new().contract_id(contract_id).exchange("CME").build()?;
+    /// let front = client.contract_details(&by_id).fetch().await?.remove(0).contract;
+    /// println!("front month: {}", front.local_symbol); // ESZ6 on 2026-12-02
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Blocking:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "sync")]
+    /// # fn run(client: &ibapi::client::blocking::Client) -> Result<(), Box<dyn std::error::Error>> {
+    /// use ibapi::contracts::{Contract, ContractBuilder};
+    ///
+    /// let query = Contract::continuous_futures("ES").on_exchange("CME").build();
+    /// let rows = client.contract_details(&query).fetch()?;
+    /// let contract_id = rows.first().ok_or("no front month")?.contract.contract_id;
+    ///
+    /// let by_id = ContractBuilder::new().contract_id(contract_id).exchange("CME").build()?;
+    /// let front = client.contract_details(&by_id).fetch()?.remove(0).contract;
+    /// println!("front month: {}", front.local_symbol);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn continuous_futures(symbol: impl Into<Symbol>) -> ContinuousFuturesBuilder {
         ContinuousFuturesBuilder::new(symbol)
     }

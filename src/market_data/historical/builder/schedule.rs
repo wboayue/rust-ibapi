@@ -83,7 +83,7 @@ impl<'a, C> HistoricalScheduleBuilder<'a, C> {
     /// use ibapi::market_data::TradingHours;
     ///
     /// # fn example(client: &ibapi::Client) {
-    /// let contract = Contract::futures("ES").front_month().build();
+    /// let contract = Contract::futures("ES").next_quarter().build();
     /// // The full product session (17:00-16:00 for ES), not just regular hours.
     /// let request = client
     ///     .historical_schedule(&contract, 7.days())
