@@ -189,11 +189,12 @@ impl ScannerSubscription {
 pub struct ScannerData {
     /// The ranking position of the contract in the scanner sort.
     pub rank: i32,
-    /// The contract matching the scanner subscription.
+    /// The contract matching the scanner subscription. A row TWS sends without one is skipped,
+    /// as the C# client does.
     pub contract: crate::contracts::Contract,
     /// The instrument's market name. `None` when TWS leaves it out, as it did in every probed
-    /// bond scan row (live: 2026-11-15, paper), or sends it empty. See
-    /// `docs/wire-facts/scanner.md#row-fields-bond-rows-carry-no-market_name`.
+    /// bond and index scan row (live: 2026-12-03, paper), or sends it empty. See
+    /// `docs/wire-facts/scanner.md#row-fields-bond-and-index-rows-carry-no-market_name`.
     pub market_name: Option<String>,
     /// IBKR documents it as describing the combo legs of an EFP scan row; not observed live.
     /// `None` when TWS leaves it out or sends it empty; it was absent from every probed row,

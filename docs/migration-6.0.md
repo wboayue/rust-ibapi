@@ -4371,8 +4371,8 @@ the row carries:
 | `contract_details.market_name: String` | `market_name: Option<String>` |
 | `leg: String` | `combo_key: Option<String>` |
 
-`market_name` is `None` when TWS leaves it out, as it did in every probed bond scan row
-([wire facts](wire-facts/scanner.md#row-fields-bond-rows-carry-no-market_name)), and
+`market_name` is `None` when TWS leaves it out, as it did in every probed bond and index scan row
+([wire facts](wire-facts/scanner.md#row-fields-bond-and-index-rows-carry-no-market_name)), and
 `combo_key` is `None` for a row without one; both are `None` for an empty string too. For the
 rest of a contract's details, call `contract_details` with the row's contract.
 
