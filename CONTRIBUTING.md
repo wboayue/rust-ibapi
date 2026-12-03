@@ -83,8 +83,9 @@ graph TD
 | `main` | 6.x: minors and patches; no breaking changes |
 | `release/7.x` | Breaking changes for 7.0; target it, not `main`, for a breaking PR |
 | `release/5.x` | 5.x releases; critical fixes only |
-| `v2-stable` | Frozen; changed only to backport a specific bug fix on request |
-| `v1-stable` | Not maintained |
+| `v2-stable`, `v1-stable` | Not maintained |
+
+Which releases get fixes is in [Supported Versions](README.md#supported-versions).
 
 ## Development Setup
 

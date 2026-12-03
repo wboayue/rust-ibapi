@@ -73,8 +73,8 @@ Fix what you find before opening the PR, not in review rounds.
 gh pr checks <N> --watch --interval 30
 ```
 
-- CI runs only on PRs whose base is `main`, `release/7.x` or `v2-stable`. A stacked child gets **no CI**
-  until retargeted; rely on local gates meanwhile.
+- CI runs only on PRs whose base is `main`, `release/7.x` or `release/5.x`. A stacked child gets
+  **no CI** until retargeted; rely on local gates meanwhile.
 - **Retargeting does not start CI.** After `gh pr edit <N> --base <base>`, push something:
   `git merge origin/<base> && git push` on the branch.
 - A red leg: reproduce locally with that leg's exact flags before pushing a fix.
