@@ -140,7 +140,9 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
 - **Rows:** link state: `Lost` or `Unknown` and a 1101.
 - **Run on paper TWS:** cut the network long enough for TWS to drop the farms (longer than 20
   minutes, or across IB's server reset), then restore it. Record whether TWS sends 1101 rather than
-  1102. Cuts of 20 minutes (2026-11-26) and 12 minutes (2026-11-28) ended in 1102.
+  1102. A 20-minute cut on 2026-11-26, a 12-minute cut on 2026-11-28 and run F (20 minutes) on
+  2026-11-30 ended in 1102; run E (25 minutes) the same day drew no restore notice in the 140 s
+  after the network returned.
 - **When:** needs an outage, on a weekday.
 
 ### A 1101 or 1102 with no 1100 before it on the session

@@ -116,7 +116,8 @@ impl ChannelClass {
 pub(crate) struct NoticeBroadcaster {
     /// `None` once closed.
     sender: std::sync::Mutex<Option<broadcast::Sender<NoticeEvent>>>,
-    /// Fed every TWS notice before the fan-out; told of a transport drop by the bus.
+    /// Fed every TWS notice before the fan-out, here; the connection reports
+    /// each socket it opens (`transport_up`), the bus each drop (`transport_lost`).
     pub(crate) link: LinkWatch,
 }
 
@@ -936,7 +937,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         debug!("resetting message bus channels");
         // Before failing the routes, so a subscription that reads the reset
         // already sees the new generation.
-        self.session_generation.fetch_add(1, Ordering::AcqRel);
+        let session = self.session_generation.fetch_add(1, Ordering::AcqRel) + 1;
 
         self.requests.fail_all(|| Error::ConnectionReset.into());
         self.orders.fail_all(|| Error::ConnectionReset.into());
@@ -949,7 +950,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         self.connection.socket.sever();
         self.shared_channels.reset_counts().await;
         self.order_taps.reset();
-        self.connection.notice_broadcaster.link.transport_lost();
+        self.connection.notice_broadcaster.link.transport_lost(session);
     }
 
     /// Shut down, then release the socket, which retained clients and

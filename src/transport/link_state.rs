@@ -6,13 +6,19 @@
 //! [`LinkMachine::step`] is pure apart from a warning on a gap: it takes the
 //! time, and holds no timers. A link of unknown state is reported with the
 //! moment the session began; how long to distrust it is the caller's policy.
+//!
+//! The client keeps this state because a consumer of the notice stream cannot
+//! rebuild it: the connect's handshake notices (farm statuses, a 2110) arrive
+//! before `connect` returns, so a stream opened afterwards never sees them;
+//! `Gap::Reconnected` reaches the stream after the new session's handshake, so
+//! a consumer would clear that session's notices; and the async stream can lag
+//! and drop notices, while the machine is fed before the fan-out.
 
 use std::fmt;
 use std::sync::Mutex;
 use std::time::Instant;
 
 use super::common::lock;
-use crate::common::state_machine::warn_spec_gap;
 use crate::messages::{
     DataFarm, Notice, CONNECTIVITY_LOST_CODE, CONNECTIVITY_RESTORED_DATA_LOST_CODE, CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE,
     SERVER_CONNECTIVITY_BROKEN_CODE,
@@ -25,6 +31,9 @@ use crate::messages::{
 /// (`docs/wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume`).
 /// A session that connects during an outage gets 2110 in its handshake instead of 1100
 /// (`docs/wire-facts/protocol.md#a-session-that-connects-during-an-internet-outage`).
+///
+/// `#[non_exhaustive]`: TWS may report a state no recording has shown yet (a
+/// Gateway-only state, say), which becomes a variant without a breaking change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TwsLink {
@@ -42,11 +51,12 @@ pub enum TwsLink {
     /// choice. A session that connects during an outage leaves it on the 2110
     /// in its handshake.
     Unknown {
-        /// When the session began: the client opened its socket to TWS, on the
-        /// connect (its last attempt, with `ClientBuilder::connect_retry_for`)
-        /// or a reconnect, before the handshake. Between a transport
-        /// loss and the next socket, when the transport dropped; `farms` is
-        /// then empty and `session` already counts the lost one.
+        /// When the client last opened a socket to TWS, before the handshake:
+        /// on the connect (each attempt, with `ClientBuilder::connect_retry_for`)
+        /// or the latest reconnect attempt, so a connect or reconnect that
+        /// takes several attempts moves it each time. Between a transport loss
+        /// and the next socket, when the transport dropped; `farms` is then
+        /// empty and `session` already counts the lost one.
         since: Instant,
     },
 }
@@ -68,14 +78,19 @@ pub enum TwsLink {
 /// `docs/wire-facts`, or a probe listed in `docs/block-issues.md`; see
 /// `docs/state-machines.md`. A notice the table does not expect is logged at
 /// `warn` with the prefix `spec gap`.
+///
+/// A snapshot: `Client::link_state` copies it under a lock the dispatcher also
+/// takes for each notice. Reading it on each notice is fine; in a per-tick
+/// loop, read it once and keep the copy.
 #[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
 pub struct LinkState {
     /// TWS's link to IB.
     pub tws: TwsLink,
     /// The last status each data farm reported in this transport session, in
     /// the order the farms first reported. The farm list in a 1102 is not read:
-    /// it disagreed with the farm OKs TWS sent.
+    /// it disagreed with the farm OKs TWS sent. In each recorded restore,
+    /// every farm that came back sent its own OK; a farm that did not keeps
+    /// its last status here, `Broken` included.
     pub farms: Vec<DataFarm>,
     /// 1101 and 1102 notices seen since the client connected: each begins a
     /// new epoch of TWS's link.
@@ -85,7 +100,8 @@ pub struct LinkState {
     /// live run has seen one yet.
     pub data_losses: u64,
     /// Transport sessions ended since the client connected: each ends every
-    /// request of its session.
+    /// request of its session. The same count the transport keeps to tell a
+    /// request's session from the current one.
     pub session: u64,
 }
 
@@ -103,8 +119,9 @@ pub(crate) enum LinkEvent<'a> {
     Notice(&'a Notice),
     /// The transport opened a socket to TWS, before the handshake: a session begins.
     TransportUp,
-    /// The transport dropped: the session's requests are gone.
-    TransportLost,
+    /// The transport dropped: the session's requests are gone. `session` is
+    /// the transport's count of sessions ended, this one included.
+    TransportLost { session: u64 },
 }
 
 impl fmt::Display for LinkEvent<'_> {
@@ -112,7 +129,7 @@ impl fmt::Display for LinkEvent<'_> {
         match self {
             Self::Notice(notice) => write!(f, "notice {} {:?}", notice.code, notice.message),
             Self::TransportUp => f.write_str("TransportUp"),
-            Self::TransportLost => f.write_str("TransportLost"),
+            Self::TransportLost { session } => write!(f, "TransportLost (session {session})"),
         }
     }
 }
@@ -140,9 +157,9 @@ impl LinkMachine {
         match event {
             LinkEvent::Notice(notice) => self.notice(notice, now),
             LinkEvent::TransportUp => self.begin(now),
-            LinkEvent::TransportLost => {
+            LinkEvent::TransportLost { session } => {
                 self.begin(now);
-                self.state.session += 1;
+                self.state.session = session;
             }
         }
     }
@@ -163,14 +180,14 @@ impl LinkMachine {
                 TwsLink::Lost { .. } => {}
                 TwsLink::Unknown { .. } => self.state.tws = TwsLink::Lost { since: now },
                 TwsLink::Up => {
-                    warn_spec_gap("link state", &"Up", &LinkEvent::Notice(notice));
+                    warn_spec_gap(&self.state.tws, &LinkEvent::Notice(notice));
                     self.state.tws = TwsLink::Lost { since: now };
                 }
             },
             code @ (CONNECTIVITY_RESTORED_DATA_LOST_CODE | CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE) => {
                 // The farm list in a 1102 is not read: it disagrees with the OKs sent.
                 if self.state.tws == TwsLink::Up {
-                    warn_spec_gap("link state", &"Up", &LinkEvent::Notice(notice));
+                    warn_spec_gap(&self.state.tws, &LinkEvent::Notice(notice));
                 }
                 self.state.epoch += 1;
                 if code == CONNECTIVITY_RESTORED_DATA_LOST_CODE {
@@ -222,8 +239,10 @@ impl LinkWatch {
         self.step(LinkEvent::TransportUp);
     }
 
-    pub(crate) fn transport_lost(&self) {
-        self.step(LinkEvent::TransportLost);
+    /// The transport dropped; `session` is its count of sessions ended, this
+    /// one included.
+    pub(crate) fn transport_lost(&self, session: u64) {
+        self.step(LinkEvent::TransportLost { session });
     }
 
     pub(crate) fn state(&self) -> LinkState {
@@ -233,6 +252,28 @@ impl LinkWatch {
     fn step(&self, event: LinkEvent) {
         lock(&self.machine).step(event, Instant::now());
     }
+}
+
+/// Log an event the transition table does not expect in `state`, as a
+/// proposed table row:
+/// `spec gap: link state: state <state>, event <event>`.
+fn warn_spec_gap(state: &TwsLink, event: &LinkEvent) {
+    let message = format!("spec gap: link state: state {state:?}, event {event}");
+    #[cfg(test)]
+    GAPS.with(|gaps| gaps.borrow_mut().push(message.clone()));
+    log::warn!("{message}");
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The gaps this thread logged, for the table's test.
+    static GAPS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The gaps this thread logged since the last call.
+#[cfg(test)]
+fn take_gaps() -> Vec<String> {
+    GAPS.with(|gaps| std::mem::take(&mut *gaps.borrow_mut()))
 }
 
 #[cfg(test)]
