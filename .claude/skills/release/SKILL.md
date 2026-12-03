@@ -29,11 +29,10 @@ PREV=$(git describe --tags --abbrev=0)   # last release tag
 
 - CI green on `origin/main` HEAD: `gh run list --branch main --limit 3`.
 - Pick the version (or confirm `$ARGUMENTS`) from `## [Unreleased]` in `CHANGELOG.md`:
-  - `Removed`, or a breaking `Changed` → major. Ask first: a major starts a new
-    `docs/migration-N.0.md`, its sections unnumbered and grouped under `## Area` headings, with
-    a Contents table per area classing each section by what the compiler catches (see
-    `docs/rules/docs/user-docs-sync.md`); the previous migration guide is frozen. Point `GUIDE`
-    in `tools/check-rules-graph.sh` at the new guide; checks 7 and 8 follow it.
+  - `Removed`, or a breaking `Changed` → major. Ask first. Its migration guide
+    `docs/migration-N.0.md` already exists: breaking PRs added their sections during
+    development. §3 step 4 releases it and, if the owner opens the next major, starts the next
+    guide.
   - Any `Added`, `Changed` or `Deprecated` → minor.
   - Only `Fixed` / `Security` → patch.
 
@@ -62,7 +61,7 @@ awk -F'\t' 'NR==FNR { cited[$1] = 1; next }
     if (!hit) print }' "$S/cited.txt" "$S/prs.tsv"
 ```
 
-For each uncovered PR, read it (`gh pr view N`) and either add a bullet per
+For each uncovered PR, read it (`gh pr view PR`) and either add a bullet per
 [changelog entry](../../../docs/rules/docs/changelog-entry.md) or confirm it is internal
 ("would a downstream user notice?"). Missing bullets go into the bump PR.
 
@@ -79,19 +78,34 @@ In `$WT`: `git switch -c release-X.Y.Z`.
 3. Install snippets: replace the old `"A.B"` with `"X.Y"` wherever it appears. Find them by
    grep, not a fixed list — `grep -rn '"A\.B"' README.md docs/`. The pattern also matches the
    `version = "A.B"` table form. A patch release leaves these unchanged.
-4. Major release only: step 3 doesn't touch the in-development wording for `N.0`. Rewrite it:
+4. Major release only (`N` is the major being released): step 3 doesn't touch the
+   in-development wording for `N.0`. Rewrite it:
    - `README.md` migration list: drop "(in development)" from the `vN.0` line.
-   - `docs/migration-N.0.md` intro: "which is in development on `main`" and "adds its section
-     ... in the PR that makes it" become released wording (the guide covers `N.0.0`); the
+   - `docs/migration-N.0.md` intro: "which is in development on `main`" and "Each breaking
+     change adds its section" become released wording (the guide covers `N.0.0`); the
      milestone paragraph says the changes were tracked there.
    - `AGENTS.md` "Versioning and branches", `docs/rules/docs/user-docs-sync.md` and the
      breaking-change row in `.claude/skills/ship/SKILL.md`: `main` is no longer `N.0`
-     development. Ask the owner what `main` is now (`N.x`, or `N+1.0`
-     development with a new guide) and write that; don't infer it.
+     development. Ask the owner what `main` is now (`N.x`, or `N+1.0` development) and write
+     that; don't infer it.
 
-   Then check nothing is left:
-   `grep -rnE 'in development|N\.0\.0-dev|N\.0 development' README.md AGENTS.md docs/`.
+   This grep covers those sites; expect no hits after the rewrite:
+   ```bash
+   grep -rnE 'in development|N\.0\.0-dev|N\.0 development|for N\.0\)' \
+     README.md AGENTS.md docs/ .claude/skills/ship/
+   ```
    Hits in `precedents:` lists are history; leave them.
+
+   If the owner opens `N+1.0` development, also:
+   - Start `docs/migration-<N+1>.0.md`: sections unnumbered and grouped under `## Area`
+     headings, a Contents table per area classing each section by what the compiler catches
+     ([user docs sync](../../../docs/rules/docs/user-docs-sync.md)). `git add` it: step 5's
+     `commit -am` skips untracked files, and check-rules-graph.sh skips checks 7 and 8 without
+     failing when `GUIDE` names a missing file.
+   - Repoint every reference that names the live guide, including `GUIDE` in
+     `tools/check-rules-graph.sh`. Find them with
+     `git grep -n 'migration-N\.0' AGENTS.md docs/rules/ tools/ .claude/`. Anchor links into
+     `migration-N.0.md` sections stay; they cite the frozen guide.
 5. Commit, checking the branch first — `cargo publish --dry-run` below refuses a dirty tree:
    ```bash
    [ "$(git branch --show-current)" = release-X.Y.Z ] && git commit -am "Release X.Y.Z"
@@ -107,10 +121,11 @@ In `$WT`: `git switch -c release-X.Y.Z`.
    done
    just test
    cargo publish --dry-run
+   just rules-check   # major release: step 4 touched AGENTS.md, docs/rules/, .claude/skills/
    ```
    Fixes found here are follow-up commits on the branch; re-run the checks after.
 7. Push, open the PR (body via `--body-file`), wait for CI green.
-8. Ask, then `gh pr merge N --squash` — the bump is one change.
+8. Ask, then `gh pr merge PR --squash` — the bump is one change.
 
 ## 4. Tag
 
@@ -118,8 +133,8 @@ Tag the squash commit by SHA, not whatever HEAD happens to be:
 
 ```bash
 git fetch origin
-SHA=$(gh pr view N --json mergeCommit -q .mergeCommit.oid)
-git log -1 --oneline "$SHA"   # expect "Release X.Y.Z (#N)" on origin/main
+SHA=$(gh pr view PR --json mergeCommit -q .mergeCommit.oid)
+git log -1 --oneline "$SHA"   # expect "Release X.Y.Z (#PR)" on origin/main
 ```
 
 Then ask, and run `git tag -a vX.Y.Z "$SHA" -m "Release X.Y.Z" && git push origin vX.Y.Z`.
@@ -175,7 +190,7 @@ Used while `main` is on the next major (for example 5.7.0 from `release/5.x` whi
   commit. Resolve conflicts to the N.x names, and drop the CHANGELOG hunks a pick drags in for
   commits that weren't picked. The changelog audit (§2) covers the picked PRs, not
   `gh pr list --base main`. Open the PR with `--base release/N.x`.
-- **Merge.** `gh pr merge N --rebase --match-head-commit <sha>`, not squash, so each pick
+- **Merge.** `gh pr merge PR --rebase --match-head-commit <sha>`, not squash, so each pick
   keeps its own commit and `(cherry picked from ...)` trailer. Tag the `release/N.x` head
   after the merge (§4 assumes a squash commit on `main`).
 - **Notes.** Link the changelog at the tag (`blob/vX.Y.Z/CHANGELOG.md#...`), since `main`
