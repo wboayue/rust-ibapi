@@ -180,8 +180,8 @@ async fn option_chain() {
 
         let client = Client::stubbed(message_bus.clone(), server_versions::SEC_DEF_OPT_PARAMS_REQ);
         let mut builder = client.option_chain(test_case.symbol, test_case.security_type.clone(), test_case.contract_id);
-        if let Some(exchange) = test_case.exchange {
-            builder = builder.exchange(exchange);
+        if let Some(exchange) = test_case.fut_fop_exchange {
+            builder = builder.fut_fop_exchange(exchange);
         }
         let result = builder.subscribe().await;
 
@@ -192,7 +192,7 @@ async fn option_chain() {
             &option_chain_request()
                 .request_id(TEST_REQ_ID_FIRST)
                 .symbol(test_case.symbol)
-                .exchange(test_case.exchange)
+                .fut_fop_exchange(test_case.fut_fop_exchange)
                 .security_type(test_case.security_type.clone())
                 .contract_id(test_case.contract_id),
         );
@@ -743,7 +743,7 @@ async fn option_chain_request_id_known_before_send() {
         &option_chain_request()
             .request_id(request_id)
             .symbol("AAPL")
-            .exchange(None)
+            .fut_fop_exchange(None)
             .security_type(SecurityType::Stock)
             .contract_id(265598),
     );
@@ -779,8 +779,8 @@ async fn option_chain_fetch_collects_to_end() {
 
         // Owned strings, which `impl Into<Symbol>` / `impl Into<Exchange>` take.
         let mut builder = client.option_chain(test_case.symbol.to_string(), test_case.security_type.clone(), test_case.contract_id);
-        if let Some(exchange) = test_case.exchange {
-            builder = builder.exchange(exchange.to_string());
+        if let Some(exchange) = test_case.fut_fop_exchange {
+            builder = builder.fut_fop_exchange(exchange.to_string());
         }
         let chains = builder.fetch().await.unwrap_or_else(|e| panic!("Test '{}' failed: {e}", test_case.name));
 
@@ -791,7 +791,7 @@ async fn option_chain_fetch_collects_to_end() {
             &option_chain_request()
                 .request_id(TEST_REQ_ID_FIRST)
                 .symbol(test_case.symbol)
-                .exchange(test_case.exchange)
+                .fut_fop_exchange(test_case.fut_fop_exchange)
                 .security_type(test_case.security_type.clone())
                 .contract_id(test_case.contract_id),
         );
@@ -817,7 +817,7 @@ async fn option_chain_takes_references_to_newtypes() {
 
     let builder = client
         .option_chain(&contract.symbol, SecurityType::Stock, 265598)
-        .exchange(&contract.exchange);
+        .fut_fop_exchange(&contract.exchange);
     assert!(builder.subscribe().await.is_ok());
 }
 

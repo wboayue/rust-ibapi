@@ -28,7 +28,7 @@ pub struct OptionChainBuilder<'a, C> {
     symbol: Symbol,
     security_type: SecurityType,
     contract_id: i32,
-    exchange: Option<Exchange>,
+    fut_fop_exchange: Option<Exchange>,
     request_id: RequestId,
     buffer_limit: Option<usize>,
 }
@@ -46,7 +46,7 @@ impl<'a, C> OptionChainBuilder<'a, C> {
             symbol: symbol.into(),
             security_type,
             contract_id: contract_id.into().value(),
-            exchange: None,
+            fut_fop_exchange: None,
             request_id,
             buffer_limit: None,
         }
@@ -58,12 +58,12 @@ impl<'a, C> OptionChainBuilder<'a, C> {
         self.request_id.raw()
     }
 
-    /// Restrict the chain to options trading on one exchange.
+    /// Restrict the chain to options trading on one exchange: TWS's `futFopExchange`.
     ///
-    /// This is TWS's `futFopExchange`: it selects the exchange for **futures
-    /// options**. For a stock underlying leave it unset — TWS then returns one
-    /// [`OptionChain`] per listing exchange (twenty for AAPL), whereas naming any
-    /// of them, `SMART` included, returns an empty chain.
+    /// A futures underlying needs it: left unset, TWS answers 321 ("Missing exchange
+    /// for security type FUT"). For a stock underlying leave it unset: naming an
+    /// exchange, `SMART` included, returns no chain (live: 2026-11-15, paper; see
+    /// `docs/wire-facts/contracts.md#option-chain-fut_fop_exchange-is-a-futures-options-filter`).
     ///
     /// # Examples
     #[cfg_attr(
@@ -79,7 +79,7 @@ let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
 let es_contract_id = 495512563; // replace with a current ES contract id from `contract_details`
 let subscription = client
     .option_chain("ES", SecurityType::Future, es_contract_id)
-    .exchange("CME")
+    .fut_fop_exchange("CME")
     .subscribe()
     .expect("request option chain failed");
 for chain in subscription.iter_data() {
@@ -103,7 +103,7 @@ async fn main() {
     let es_contract_id = 495512563; // replace with a current ES contract id from `contract_details`
     let subscription = client
         .option_chain("ES", SecurityType::Future, es_contract_id)
-        .exchange("CME")
+        .fut_fop_exchange("CME")
         .subscribe()
         .await
         .expect("request option chain failed");
@@ -116,8 +116,8 @@ async fn main() {
 ```
 "#
     )]
-    pub fn exchange(mut self, exchange: impl Into<Exchange>) -> Self {
-        self.exchange = Some(exchange.into());
+    pub fn fut_fop_exchange(mut self, exchange: impl Into<Exchange>) -> Self {
+        self.fut_fop_exchange = Some(exchange.into());
         self
     }
 
@@ -217,7 +217,7 @@ impl<'a> OptionChainBuilder<'a, crate::client::sync::Client> {
     /// // Futures options on one exchange:
     /// let subscription = client
     ///     .option_chain("ES", SecurityType::Future, 495512563)
-    ///     .exchange("CME")
+    ///     .fut_fop_exchange("CME")
     ///     .subscribe()
     ///     .expect("request option chain failed");
     /// ```
@@ -225,7 +225,7 @@ impl<'a> OptionChainBuilder<'a, crate::client::sync::Client> {
         crate::contracts::sync::option_chain(
             self.client,
             self.symbol.as_str(),
-            self.exchange.as_ref().map(Exchange::as_str),
+            self.fut_fop_exchange.as_ref().map(Exchange::as_str),
             self.security_type,
             self.contract_id,
             self.request_id,
@@ -299,7 +299,7 @@ impl<'a> OptionChainBuilder<'a, crate::client::r#async::Client> {
     ///     // Futures options on one exchange:
     ///     let subscription = client
     ///         .option_chain("ES", SecurityType::Future, 495512563)
-    ///         .exchange("CME")
+    ///         .fut_fop_exchange("CME")
     ///         .subscribe()
     ///         .await
     ///         .expect("request option chain failed");
@@ -309,7 +309,7 @@ impl<'a> OptionChainBuilder<'a, crate::client::r#async::Client> {
         crate::contracts::r#async::option_chain(
             self.client,
             self.symbol.as_str(),
-            self.exchange.as_ref().map(Exchange::as_str),
+            self.fut_fop_exchange.as_ref().map(Exchange::as_str),
             self.security_type,
             self.contract_id,
             self.request_id,

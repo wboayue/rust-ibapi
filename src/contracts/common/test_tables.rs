@@ -63,7 +63,7 @@ pub struct OptionCalculationTestCase {
 pub struct OptionChainTestCase {
     pub name: &'static str,
     pub symbol: &'static str,
-    pub exchange: Option<&'static str>,
+    pub fut_fop_exchange: Option<&'static str>,
     pub security_type: SecurityType,
     pub contract_id: i32,
     pub ordered_responses: Vec<ResponseMessage>,
@@ -614,7 +614,7 @@ pub fn option_chain_test_cases() -> Vec<OptionChainTestCase> {
         OptionChainTestCase {
             name: "stock option chain",
             symbol: "AAPL",
-            exchange: None,
+            fut_fop_exchange: None,
             security_type: SecurityType::Stock,
             contract_id: 265598,
             ordered_responses: vec![
@@ -646,10 +646,10 @@ pub fn option_chain_test_cases() -> Vec<OptionChainTestCase> {
             expected_count: 1,
         },
         OptionChainTestCase {
-            // `exchange` is TWS's futFopExchange: only a futures underlying names one.
+            // Only a futures underlying sets `fut_fop_exchange`.
             name: "futures option chain on one exchange",
             symbol: "ES",
-            exchange: Some("CME"),
+            fut_fop_exchange: Some("CME"),
             security_type: SecurityType::Future,
             contract_id: 495512563,
             ordered_responses: vec![

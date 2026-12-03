@@ -249,7 +249,11 @@ impl Client {
     /// exchange the options trade on.
     ///
     /// Terminals: [`OptionChainBuilder::subscribe`] to read the chain as it arrives,
-    /// [`OptionChainBuilder::fetch`] to collect it. Optional narrowing via [`OptionChainBuilder::exchange`].
+    /// [`OptionChainBuilder::fetch`] to collect it.
+    ///
+    /// A futures underlying needs [`OptionChainBuilder::fut_fop_exchange`]: without it TWS
+    /// answers 321 ("Missing exchange for security type FUT"). Leave it unset for a stock
+    /// underlying: a named exchange returns no chain (live: 2026-11-15, paper).
     ///
     /// # Arguments
     /// * `symbol` - Symbol of the underlying.
