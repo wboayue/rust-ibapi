@@ -927,11 +927,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
     /// progress, whatever the state signal says yet, so the write is refused
     /// as `ensure_connected` would refuse it once the signal catches up.
     async fn write_now(&self, message: &[u8]) -> Result<(), Error> {
-        let Ok(_session) = self.session.try_read() else {
-            return Err(self.ended_reason(Error::Reconnecting));
-        };
-        self.ensure_connected()?;
-        self.connection.write_message(message).await
+        self.write_gated(None, message, &AtomicBool::new(false)).await
     }
 
     /// Fail all registered channels with `Error::ConnectionReset`, before a
@@ -1179,8 +1175,8 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         // makes no difference.
         self.ensure_connected()?;
         self.throttle(&message).await;
-        // Read before the gate: a reset after this read leaves the
-        // subscription in the old session, which is where its request went.
+        // Read before the gate: a reset after this read ends the subscription
+        // with the old session, and `write_in_session` refuses the write.
         let session = self.session_generation();
         self.ensure_connected()?;
 
@@ -1209,11 +1205,11 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
             None => subscription,
         };
 
-        // The gate can close between `ensure_connected` and the write, so take
-        // the registration back out on failure rather than leave a channel no
-        // reset will clear. `remove_if_same` so a newer registration under the
-        // same id survives.
-        if let Err(e) = self.write_now(&message).await {
+        // The gate can close, or the session move on, between
+        // `ensure_connected` and the write, so take the registration back out
+        // on failure rather than leave a channel no reset will clear.
+        // `remove_if_same` so a newer registration under the same id survives.
+        if let Err(e) = self.write_in_session(session, &message).await {
             routes.remove_if_same(id, &lease_ref);
             return Err(e);
         }
@@ -1251,12 +1247,14 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         account: Option<&AccountId>,
         message: Vec<u8>,
     ) -> Result<AsyncInternalSubscription, Error> {
-        // See `open_route`.
+        // Read before the throttle, unlike `open_route`: the shared counts
+        // are per session, so a reset during the wait refuses the request
+        // with `Reconnecting` rather than send it into the new session.
         let session = self.session_generation();
         self.ensure_connected()?;
         self.throttle(&message).await;
         let started = AtomicBool::new(false);
-        let write = || self.write_shared(session, &message, &started);
+        let write = || self.write_in_session_tracked(session, &message, &started);
         let shared = self.shared_channels.subscribe(message_type, account, &started, write).await?;
 
         Ok(AsyncInternalSubscription::with_cleanup(shared.receiver, self.cleanup_sender.clone())
@@ -1266,16 +1264,32 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
             .class(ChannelClass::of_shared(message_type)))
     }
 
-    /// Writes a shared request for `send_shared`; `started` is set once a
-    /// byte reaches the writer. `write_now`'s checks, plus the session: the
-    /// request was counted against `session`'s replies, so it must not go
-    /// out on a later one.
-    async fn write_shared(&self, session: u64, message: &[u8], started: &AtomicBool) -> Result<(), Error> {
-        let Ok(_session) = self.session.try_read() else {
+    /// [`write_now`](Self::write_now) for a request whose subscription belongs to `session`:
+    /// once a reset has started a later session, the write is refused with
+    /// `Error::Reconnecting`, as a write during the reconnect is. Nothing is written, and the
+    /// reset already ended the subscription, so a request written into the new session would
+    /// stay live at TWS with no subscription to read or cancel it.
+    async fn write_in_session(&self, session: u64, message: &[u8]) -> Result<(), Error> {
+        self.write_in_session_tracked(session, message, &AtomicBool::new(false)).await
+    }
+
+    /// [`write_in_session`](Self::write_in_session) that sets `started` once a byte reaches
+    /// the writer, for `send_shared`.
+    async fn write_in_session_tracked(&self, session: u64, message: &[u8], started: &AtomicBool) -> Result<(), Error> {
+        self.write_gated(Some(session), message, started).await
+    }
+
+    /// The write under the `session` gate. A reset can still move the session on after the
+    /// check, but the new socket is not dialed until the dispatcher holds the gate for write, so
+    /// a write that passed the check reaches only the old session's socket.
+    async fn write_gated(&self, session: Option<u64>, message: &[u8], started: &AtomicBool) -> Result<(), Error> {
+        let Ok(_gate) = self.session.try_read() else {
             return Err(self.ended_reason(Error::Reconnecting));
         };
+        // Before the session compare, so `ConnectionFailed` and `Shutdown` win over
+        // `Reconnecting`.
         self.ensure_connected()?;
-        if session != self.session_generation() {
+        if session.is_some_and(|session| session != self.session_generation()) {
             return Err(Error::Reconnecting);
         }
         self.connection.write_message_tracked(message, started).await
