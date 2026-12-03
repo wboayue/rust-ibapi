@@ -33,10 +33,10 @@ fn call_option_builder() {
 
     assert_eq!(call.symbol, Symbol::from("AAPL"));
     assert_eq!(call.security_type, Some(SecurityType::Option));
-    assert_eq!(call.strike, 150.0);
+    assert_eq!(call.strike, Some(150.0));
     assert_eq!(call.right, Some(OptionRight::Call));
     assert_eq!(call.last_trade_date_or_contract_month, Some("20241220".parse().unwrap()));
-    assert_eq!(call.multiplier, "100");
+    assert_eq!(call.multiplier, Some(100.0));
 }
 
 #[test]
@@ -54,11 +54,11 @@ fn put_option_builder() {
 
     assert_eq!(put.symbol, Symbol::from("SPY"));
     assert_eq!(put.security_type, Some(SecurityType::Option));
-    assert_eq!(put.strike, 450.0);
+    assert_eq!(put.strike, Some(450.0));
     assert_eq!(put.right, Some(OptionRight::Put));
     assert_eq!(put.last_trade_date_or_contract_month, Some("20240315".parse().unwrap()));
     assert_eq!(put.exchange, Exchange::from("CBOE"));
-    assert_eq!(put.multiplier, "100");
+    assert_eq!(put.multiplier, Some(100.0));
     assert_eq!(put.primary_exchange, Exchange::from("CBOE"));
     assert_eq!(put.trading_class, "SPXW");
 }
@@ -82,7 +82,7 @@ fn invalid_strike_price() {
 fn option_build_rejects_invalid_expires_on() {
     let result = Contract::call("AAPL").strike(150.0).expires_on(2026, 2, 30).build();
     assert!(
-        matches!(result, Err(Error::Validation(ValidationError::InvalidDate { ref value, .. })) if value == "2026-02-30"),
+        matches!(result, Err(ValidationError::InvalidDate { ref value, .. }) if value == "2026-02-30"),
         "got {result:?}"
     );
 
@@ -107,7 +107,7 @@ fn option_build_rejects_invalid_strike() {
         for builder in [Contract::call("AAPL"), Contract::put("AAPL")] {
             let result = builder.strike(strike).expires_on(2024, 12, 20).build();
             match result {
-                Err(Error::Validation(ValidationError::InvalidPrice(price))) => {
+                Err(ValidationError::InvalidPrice(price)) => {
                     assert!(price == strike || (price.is_nan() && strike.is_nan()), "{label}: {price}")
                 }
                 other => panic!("{label}: expected InvalidPrice, got {other:?}"),
@@ -130,7 +130,7 @@ fn futures_builder_with_manual_expiry() {
     assert_eq!(futures.last_trade_date_or_contract_month, Some("202403".parse().unwrap()));
     assert_eq!(futures.exchange, Exchange::from("CME"));
     assert_eq!(futures.currency, Currency::from("USD"));
-    assert_eq!(futures.multiplier, "50");
+    assert_eq!(futures.multiplier, Some(50.0));
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn futures_builder_any_month() {
     assert_eq!(query.last_trade_date_or_contract_month, None);
     assert_eq!(query.exchange, Exchange::from("NYMEX"));
     assert_eq!(query.currency, Currency::from("EUR"));
-    assert_eq!(query.multiplier, "");
+    assert_eq!(query.multiplier, None);
 
     // Defaults are copied through .any_month() when no setters are applied.
     let defaults = Contract::futures("ES").any_month().build();
@@ -155,30 +155,30 @@ fn futures_builder_any_month() {
     // Setters also compose *after* .any_month() (on the AnyMonth state).
     let with_multiplier = Contract::futures("ES").any_month().multiplier(50).build();
     assert_eq!(with_multiplier.last_trade_date_or_contract_month, None);
-    assert_eq!(with_multiplier.multiplier, "50");
+    assert_eq!(with_multiplier.multiplier, Some(50.0));
 }
 
 #[test]
 fn futures_multiplier() {
-    // Default: no multiplier set (empty string)
+    // Default: no multiplier set
     let es = Contract::futures("ES").expires_in(ContractMonth::new(2024, 3).unwrap()).build();
-    assert_eq!(es.multiplier, "");
+    assert_eq!(es.multiplier, None);
 
     let nq = Contract::futures("NQ").expires_in(ContractMonth::new(2024, 3).unwrap()).build();
-    assert_eq!(nq.multiplier, "");
+    assert_eq!(nq.multiplier, None);
 
     // Explicit multiplier is used when specified
     let custom = Contract::futures("ES")
         .expires_in(ContractMonth::new(2024, 3).unwrap())
         .multiplier(50)
         .build();
-    assert_eq!(custom.multiplier, "50");
+    assert_eq!(custom.multiplier, Some(50.0));
 
     let cl = Contract::futures("CL")
         .expires_in(ContractMonth::new(2024, 3).unwrap())
         .multiplier(1000)
         .build();
-    assert_eq!(cl.multiplier, "1000");
+    assert_eq!(cl.multiplier, Some(1000.0));
 }
 
 #[test]
@@ -193,24 +193,24 @@ fn continuous_futures_builder() {
     assert_eq!(es.security_type, Some(SecurityType::ContinuousFuture));
     assert_eq!(es.exchange, Exchange::from("CME"));
     assert_eq!(es.currency, Currency::from("USD"));
-    assert_eq!(es.multiplier, "50");
+    assert_eq!(es.multiplier, Some(50.0));
 }
 
 #[test]
 fn continuous_futures_multiplier() {
-    // Default: no multiplier set (empty string)
+    // Default: no multiplier set
     let es = Contract::continuous_futures("ES").on_exchange("CME").build();
-    assert_eq!(es.multiplier, "");
+    assert_eq!(es.multiplier, None);
 
     let nq = Contract::continuous_futures("NQ").on_exchange("CME").build();
-    assert_eq!(nq.multiplier, "");
+    assert_eq!(nq.multiplier, None);
 
     // Explicit multiplier is used when specified
     let custom = Contract::continuous_futures("ES").on_exchange("CME").multiplier(50).build();
-    assert_eq!(custom.multiplier, "50");
+    assert_eq!(custom.multiplier, Some(50.0));
 
     let cl = Contract::continuous_futures("CL").on_exchange("CME").multiplier(1000).build();
-    assert_eq!(cl.multiplier, "1000");
+    assert_eq!(cl.multiplier, Some(1000.0));
 }
 
 #[test]
@@ -233,32 +233,45 @@ fn crypto_builder() {
     assert_eq!(btc.currency, Currency::from("USD"));
 }
 
+/// (case, built contract, expected exchange, expected currency)
+type IndexCase = (&'static str, Contract, &'static str, &'static str);
+
 #[test]
-fn index_contract() {
-    // SPX should get CBOE and USD
-    let spx = Contract::index("SPX");
-    assert_eq!(spx.symbol, Symbol::from("SPX"));
-    assert_eq!(spx.security_type, Some(SecurityType::Index));
-    assert_eq!(spx.exchange, Exchange::from("CBOE"));
-    assert_eq!(spx.currency, Currency::from("USD"));
+fn index_builder() {
+    let cases: Vec<IndexCase> = vec![
+        ("exchange only", Contract::index("SPX").on_exchange("CBOE").build(), "CBOE", ""),
+        (
+            "exchange and currency",
+            Contract::index("SPX").on_exchange("EUREX").in_currency("EUR").build(),
+            "EUREX",
+            "EUR",
+        ),
+        (
+            "currency before exchange",
+            Contract::index("SPX").in_currency("EUR").on_exchange("EUREX").build(),
+            "EUREX",
+            "EUR",
+        ),
+        (
+            "second on_exchange replaces the first",
+            Contract::index("SPX").on_exchange("CBOE").on_exchange("NASDAQ").build(),
+            "NASDAQ",
+            "",
+        ),
+        (
+            "IndexBuilder::new",
+            IndexBuilder::new(String::from("SPX")).on_exchange("CBOE").build(),
+            "CBOE",
+            "",
+        ),
+    ];
 
-    // DAX should get EUREX and EUR
-    let dax = Contract::index("DAX");
-    assert_eq!(dax.symbol, Symbol::from("DAX"));
-    assert_eq!(dax.exchange, Exchange::from("EUREX"));
-    assert_eq!(dax.currency, Currency::from("EUR"));
-
-    // FTSE should get LSE and GBP
-    let ftse = Contract::index("FTSE");
-    assert_eq!(ftse.symbol, Symbol::from("FTSE"));
-    assert_eq!(ftse.exchange, Exchange::from("LSE"));
-    assert_eq!(ftse.currency, Currency::from("GBP"));
-
-    // Unknown should get SMART and USD
-    let unknown = Contract::index("XYZ");
-    assert_eq!(unknown.symbol, Symbol::from("XYZ"));
-    assert_eq!(unknown.exchange, Exchange::from("SMART"));
-    assert_eq!(unknown.currency, Currency::from("USD"));
+    for (case, contract, exchange, currency) in cases {
+        assert_eq!(contract.symbol, Symbol::from("SPX"), "{case}: symbol");
+        assert_eq!(contract.security_type, Some(SecurityType::Index), "{case}: security_type");
+        assert_eq!(contract.exchange, Exchange::from(exchange), "{case}: exchange");
+        assert_eq!(contract.currency, Currency::from(currency), "{case}: currency");
+    }
 }
 
 #[test]
@@ -543,16 +556,51 @@ fn option_convenience_date_methods() {
     // Monthly expiration should be set
     assert!(matches!(monthly_option.last_trade_date_or_contract_month, Some(Expiry::Date(_))));
 
-    // Test front_month for futures
-    let front_month_future = Contract::futures("ES").front_month().build();
-
-    // Front month should be set (actual value depends on current date)
-    // Should be in YYYYMM format for futures
-    assert!(matches!(front_month_future.last_trade_date_or_contract_month, Some(Expiry::Month(_))));
-
     // Test next_quarter for futures
     let next_quarter_future = Contract::futures("ES").next_quarter().build();
 
     // Next quarter should be set
     assert!(matches!(next_quarter_future.last_trade_date_or_contract_month, Some(Expiry::Month(_))));
+}
+
+#[test]
+fn multiplier_keeps_the_value() {
+    let month = ContractMonth::new(2026, 12).unwrap();
+    let expiry = ExpirationDate::new(2026, 12, 24).unwrap();
+    // MBT / MET list 0.1 (docs/wire-facts/contracts.md); the value reaches the
+    // proto double unchanged.
+    for value in [0.1, 0.01, 2.5, 50.0, 1000.0] {
+        let futures = Contract::futures("MBT").multiplier(value).expires_in(month).build();
+        assert_eq!(futures.multiplier, Some(value));
+        assert_eq!(crate::proto::encoders::encode_contract(&futures).multiplier, Some(value));
+        assert_eq!(Contract::futures("MBT").multiplier(value).any_month().build().multiplier, Some(value));
+        assert_eq!(Contract::continuous_futures("MBT").multiplier(value).build().multiplier, Some(value));
+        let option = Contract::call("MBT").strike(100_000.0).expires(expiry).multiplier(value).build().unwrap();
+        assert_eq!(option.multiplier, Some(value));
+    }
+    // An integer still works, as with the old u32 parameter.
+    assert_eq!(Contract::continuous_futures("ES").multiplier(50u32).build().multiplier, Some(50.0));
+}
+
+#[test]
+fn option_build_rejects_non_positive_or_non_finite_multiplier() {
+    let expiry = ExpirationDate::new(2026, 12, 24).unwrap();
+    for multiplier in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        let err = Contract::call("MBT")
+            .strike(100_000.0)
+            .expires(expiry)
+            .multiplier(multiplier)
+            .build()
+            .unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                ValidationError::InvalidField {
+                    field: "Contract::multiplier",
+                    ..
+                }
+            ),
+            "multiplier {multiplier}: {err:?}"
+        );
+    }
 }

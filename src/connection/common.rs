@@ -13,10 +13,11 @@ use crate::accounts::AccountUpdate;
 use crate::common::timezone::{find_timezone, resolve_local};
 use crate::errors::Error;
 use crate::messages::{
-    encode_length, encode_protobuf_message, split_message_id, unknown_message_type_notice, IncomingMessages, Notice, OutgoingMessages,
-    ResponseMessage, CLIENT_ID_IN_USE_CODE, HANDSHAKE_DECODE_FAILURE_CODE, HANDSHAKE_UNKNOWN_FRAME_CODE, PROTOBUF_MSG_ID,
+    encode_length, encode_protobuf_message, split_message_id, IncomingMessages, Notice, OutgoingMessages, ResponseMessage, CLIENT_ID_IN_USE_CODE,
+    PROTOBUF_MSG_ID,
 };
-use crate::orders::{CommissionAndFeesReport, ExecutionData, OrderData, OrderStatus};
+use crate::notices::DroppedFrame;
+use crate::orders::{CommissionAndFeesReport, CompletedOrder, ExecutionData, OrderData, OrderStatus};
 use crate::server_versions;
 use crate::transport::common::NoticeSink;
 
@@ -28,12 +29,11 @@ use crate::transport::common::NoticeSink;
 /// replays), or when the previous session left outstanding orders / account
 /// state worth resending. Frame kinds with no typed variant — and frames whose
 /// typed decoder fails — are routed to the notice stream
-/// ([`Client::notice_stream`](crate::Client::notice_stream)) instead, using
-/// the synthesized codes
-/// [`HANDSHAKE_UNKNOWN_FRAME_CODE`](crate::HANDSHAKE_UNKNOWN_FRAME_CODE) and
-/// [`HANDSHAKE_DECODE_FAILURE_CODE`](crate::HANDSHAKE_DECODE_FAILURE_CODE). A
-/// frame whose message id maps to no kind raises
-/// [`UNKNOWN_MESSAGE_TYPE_CODE`](crate::UNKNOWN_MESSAGE_TYPE_CODE).
+/// ([`Client::notice_stream`](crate::Client::notice_stream)) instead, as
+/// [`DroppedFrame::UnexpectedInHandshake`](crate::notices::DroppedFrame::UnexpectedInHandshake)
+/// and [`DroppedFrame::DecodeFailed`](crate::notices::DroppedFrame::DecodeFailed).
+/// A frame whose message id maps to no kind raises
+/// [`DroppedFrame::UnknownType`](crate::notices::DroppedFrame::UnknownType).
 #[derive(Debug)]
 #[non_exhaustive]
 #[allow(clippy::large_enum_variant)]
@@ -52,15 +52,15 @@ pub enum StartupMessage {
     AccountUpdate(AccountUpdate),
     /// Execution detail — TWS replays prior fills to the Master Client ID
     /// after `start_api` when the previous session bound them.
-    Execution(ExecutionData),
+    ExecutionData(ExecutionData),
     /// Commission and fees report — TWS replays the per-fill commission to
-    /// the Master Client ID alongside [`Execution`](Self::Execution).
+    /// the Master Client ID alongside [`ExecutionData`](Self::ExecutionData).
     CommissionAndFeesReport(CommissionAndFeesReport),
     /// Completed (terminal-state) order — TWS replays the closed-order history
     /// at handshake time when a prior session requested
-    /// `reqCompletedOrders`. The contained [`OrderData::order_id`] is the
-    /// legacy sentinel `-1` (no live order id for completed orders).
-    CompletedOrder(OrderData),
+    /// `reqCompletedOrders`. The order's id is `order.order_id`, which can be `0`;
+    /// `order.perm_id` identifies the order.
+    CompletedOrder(CompletedOrder),
     /// End-of-executions marker. No payload.
     ExecutionDataEnd,
     /// End-of-completed-orders marker. No payload.
@@ -70,6 +70,15 @@ pub enum StartupMessage {
 impl StartupMessage {
     /// The TWS message type that produced this startup message. Useful for
     /// telemetry / logging without unpacking the typed payload.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::{IncomingMessages, StartupMessage};
+    ///
+    /// let message = StartupMessage::OpenOrderEnd;
+    /// assert_eq!(message.message_type(), IncomingMessages::OpenOrderEnd);
+    /// ```
     pub fn message_type(&self) -> IncomingMessages {
         match self {
             StartupMessage::OpenOrder(_) => IncomingMessages::OpenOrder,
@@ -81,7 +90,7 @@ impl StartupMessage {
                 AccountUpdate::UpdateTime(_) => IncomingMessages::AccountUpdateTime,
                 AccountUpdate::End => IncomingMessages::AccountDownloadEnd,
             },
-            StartupMessage::Execution(_) => IncomingMessages::ExecutionData,
+            StartupMessage::ExecutionData(_) => IncomingMessages::ExecutionData,
             StartupMessage::CommissionAndFeesReport(_) => IncomingMessages::CommissionsAndFeesReport,
             StartupMessage::CompletedOrder(_) => IncomingMessages::CompletedOrder,
             StartupMessage::ExecutionDataEnd => IncomingMessages::ExecutionDataEnd,
@@ -116,7 +125,8 @@ pub(crate) struct ConnectionConfig {
 
 /// Where a connection reaches TWS: exactly one of the builder's `address` or
 /// `connector`. The async client turns it into a socket connector with
-/// `Endpoint::into_connector`, in `transport/async/io.rs`, beside the TCP one.
+/// `Endpoint::into_connector`, in `transport/async/io.rs`, beside the TCP one;
+/// the blocking client in `Connection::connect`.
 pub(crate) enum Endpoint {
     /// The built-in TCP socket.
     Tcp {
@@ -125,10 +135,12 @@ pub(crate) enum Endpoint {
         #[cfg_attr(all(target_family = "wasm", not(feature = "sync")), allow(dead_code))]
         tcp_no_delay: bool,
     },
-    /// A caller's stream, opened again on every reconnect. Async client only:
-    /// the blocking builder has no `connector`.
+    /// A caller's stream for the async client, opened again on every reconnect.
     #[cfg(feature = "async")]
     Stream(crate::transport::r#async::Connector),
+    /// A caller's stream for the blocking client, opened again on every reconnect.
+    #[cfg(feature = "sync")]
+    BlockingStream(crate::transport::sync::Connector),
 }
 
 /// How long connect, and each reconnect attempt, waits for each startup frame
@@ -223,7 +235,7 @@ impl Default for ConnectionHandler {
     fn default() -> Self {
         Self {
             min_version: server_versions::PROTOBUF_REST_MESSAGES_3,
-            max_version: server_versions::COMBO_IMPLIED_BID_ASK,
+            max_version: server_versions::EARLY_SESSION,
         }
     }
 }
@@ -296,9 +308,7 @@ impl ConnectionProtocol for ConnectionHandler {
 /// commission / completed-order, plus the corresponding end markers) decode
 /// into typed [`StartupMessage`] values for the optional startup callback.
 /// Decode failures, recognized kinds with no typed variant, and unrecognized
-/// message ids route to the notice sink with synthesized codes
-/// ([`HANDSHAKE_DECODE_FAILURE_CODE`], [`HANDSHAKE_UNKNOWN_FRAME_CODE`] and
-/// [`UNKNOWN_MESSAGE_TYPE_CODE`](crate::UNKNOWN_MESSAGE_TYPE_CODE)) so observers via
+/// message ids route to the notice sink as a [`DroppedFrame`] so observers via
 /// [`Client::notice_stream`](crate::Client::notice_stream) can detect them.
 pub(crate) fn dispatch_unsolicited_message(message: &ResponseMessage, ctx: &StartupHandshakeContext<'_>) {
     use crate::accounts::common::decode_account_update_message;
@@ -307,8 +317,8 @@ pub(crate) fn dispatch_unsolicited_message(message: &ResponseMessage, ctx: &Star
     };
 
     /// Run a typed decoder; fire the callback with the typed payload on
-    /// success, or emit a synthesized decode-failure notice on error. The
-    /// decoder only runs when a callback is present, but the failure notice
+    /// success, or report a [`DroppedFrame::DecodeFailed`] on error. The
+    /// decoder only runs when a callback is present, but the failure event
     /// always fires when a decode is attempted.
     fn dispatch_typed<T>(
         ctx: &StartupHandshakeContext<'_>,
@@ -319,10 +329,7 @@ pub(crate) fn dispatch_unsolicited_message(message: &ResponseMessage, ctx: &Star
         let Some(cb) = ctx.startup else { return };
         match decode() {
             Ok(t) => cb(wrap(t)),
-            Err(e) => ctx.notice_sink.deliver(Notice::synthesized(
-                HANDSHAKE_DECODE_FAILURE_CODE,
-                format!("handshake decoder failed for {kind:?}: {e}"),
-            )),
+            Err(e) => DroppedFrame::DecodeFailed { kind, error: e.to_string() }.report(ctx.notice_sink),
         }
     }
 
@@ -339,7 +346,7 @@ pub(crate) fn dispatch_unsolicited_message(message: &ResponseMessage, ctx: &Star
         IncomingMessages::Error => {
             let notice = Notice::from(message);
             notice.log();
-            ctx.notice_sink.deliver(notice);
+            ctx.notice_sink.deliver(notice.into());
         }
         IncomingMessages::OpenOrder => dispatch_typed(ctx, kind, || decode_open_order(message), StartupMessage::OpenOrder),
         IncomingMessages::OrderStatus => dispatch_typed(ctx, kind, || decode_order_status(message), StartupMessage::OrderStatus),
@@ -348,7 +355,7 @@ pub(crate) fn dispatch_unsolicited_message(message: &ResponseMessage, ctx: &Star
         | IncomingMessages::PortfolioValue
         | IncomingMessages::AccountUpdateTime
         | IncomingMessages::AccountDownloadEnd => dispatch_typed(ctx, kind, || decode_account_update_message(message), StartupMessage::AccountUpdate),
-        IncomingMessages::ExecutionData => dispatch_typed(ctx, kind, || decode_execution_data(message), StartupMessage::Execution),
+        IncomingMessages::ExecutionData => dispatch_typed(ctx, kind, || decode_execution_data(message), StartupMessage::ExecutionData),
         IncomingMessages::CommissionsAndFeesReport => dispatch_typed(
             ctx,
             kind,
@@ -359,18 +366,14 @@ pub(crate) fn dispatch_unsolicited_message(message: &ResponseMessage, ctx: &Star
         IncomingMessages::ExecutionDataEnd => dispatch_unit(ctx, StartupMessage::ExecutionDataEnd),
         IncomingMessages::CompletedOrdersEnd => dispatch_unit(ctx, StartupMessage::CompletedOrdersEnd),
         // An id that maps to no kind is the shape a framing slip takes; it
-        // raises the same code here as in steady-state routing, since a
+        // reports the same `DroppedFrame::UnknownType` here as in steady-state routing, since a
         // reconnect runs through this window.
-        IncomingMessages::NotValid => ctx.notice_sink.deliver(unknown_message_type_notice(message)),
+        IncomingMessages::NotValid => DroppedFrame::unknown_type(message).report(ctx.notice_sink),
         _ => {
-            // Recognized kind with no typed variant: log + emit synthesized
-            // notice. Fires regardless of callback presence (no typed variant
+            // Recognized kind with no typed variant: log + report the dropped
+            // frame. Fires regardless of callback presence (no typed variant
             // to receive).
-            warn!("unrouted handshake frame: {kind:?}");
-            ctx.notice_sink.deliver(Notice::synthesized(
-                HANDSHAKE_UNKNOWN_FRAME_CODE,
-                format!("unsolicited handshake frame with no typed variant: {kind:?}"),
-            ));
+            DroppedFrame::UnexpectedInHandshake { kind }.report(ctx.notice_sink);
         }
     }
 }

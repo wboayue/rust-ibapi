@@ -6,40 +6,41 @@ use crate::config::{
     UpdateConfigResponse,
 };
 use crate::proto;
+use crate::proto::decoders::parse_optional;
 use crate::Error;
 
 pub(in crate::config) fn decode_config_proto(p: crate::proto::ConfigResponse) -> Result<Config, Error> {
     Ok(Config {
-        lock_and_exit: p.lock_and_exit.map(convert_lock_and_exit),
-        messages: p.messages.into_iter().map(convert_message).collect(),
-        api: p.api.map(convert_api),
+        lock_and_exit: p.lock_and_exit.map(convert_lock_and_exit).transpose()?,
+        messages: p.messages.into_iter().map(convert_message).collect::<Result<_, _>>()?,
+        api: p.api.map(convert_api).transpose()?,
         orders: p.orders.map(convert_orders),
     })
 }
 
-fn convert_lock_and_exit(p: proto::LockAndExitConfig) -> LockAndExit {
-    LockAndExit {
+fn convert_lock_and_exit(p: proto::LockAndExitConfig) -> Result<LockAndExit, Error> {
+    Ok(LockAndExit {
         auto_logoff_time: p.auto_logoff_time,
-        auto_logoff_period: p.auto_logoff_period,
-        auto_logoff_type: p.auto_logoff_type,
-    }
+        auto_logoff_period: parse_optional(p.auto_logoff_period.as_deref(), "auto_logoff_period")?,
+        auto_logoff_type: parse_optional(p.auto_logoff_type.as_deref(), "auto_logoff_type")?,
+    })
 }
 
-fn convert_message(p: proto::MessageConfig) -> MessageSetting {
-    MessageSetting {
+fn convert_message(p: proto::MessageConfig) -> Result<MessageSetting, Error> {
+    Ok(MessageSetting {
         id: p.id,
         title: p.title,
         message: p.message,
-        default_action: p.default_action,
+        default_action: parse_optional(p.default_action.as_deref(), "default_action")?,
         enabled: p.enabled,
-    }
+    })
 }
 
-fn convert_api(p: proto::ApiConfig) -> ApiConfig {
-    ApiConfig {
+fn convert_api(p: proto::ApiConfig) -> Result<ApiConfig, Error> {
+    Ok(ApiConfig {
         precautions: p.precautions.map(convert_precautions),
-        settings: p.settings.map(convert_settings),
-    }
+        settings: p.settings.map(convert_settings).transpose()?,
+    })
 }
 
 fn convert_precautions(p: proto::ApiPrecautionsConfig) -> ApiPrecautions {
@@ -57,15 +58,15 @@ fn convert_precautions(p: proto::ApiPrecautionsConfig) -> ApiPrecautions {
     }
 }
 
-fn convert_settings(p: proto::ApiSettingsConfig) -> ApiSettings {
-    ApiSettings {
+fn convert_settings(p: proto::ApiSettingsConfig) -> Result<ApiSettings, Error> {
+    Ok(ApiSettings {
         read_only_api: p.read_only_api,
         total_quantity_for_mutual_funds: p.total_quantity_for_mutual_funds,
         download_open_orders_on_connection: p.download_open_orders_on_connection,
         include_virtual_fx_positions: p.include_virtual_fx_positions,
         prepare_daily_pnl: p.prepare_daily_pn_l,
         send_status_updates_for_volatility_orders: p.send_status_updates_for_volatility_orders,
-        encode_api_messages: p.encode_api_messages,
+        encode_api_messages: parse_optional(p.encode_api_messages.as_deref(), "encode_api_messages")?,
         socket_port: p.socket_port,
         use_negative_auto_range: p.use_negative_auto_range,
         create_api_message_log_file: p.create_api_message_log_file,
@@ -75,7 +76,7 @@ fn convert_settings(p: proto::ApiSettingsConfig) -> ApiSettings {
         send_zero_positions_for_today_only: p.send_zero_positions_for_today_only,
         let_api_account_requests_switch_subscription: p.let_api_account_requests_switch_subscription,
         use_account_groups_with_allocation_methods: p.use_account_groups_with_allocation_methods,
-        logging_level: p.logging_level,
+        logging_level: parse_optional(p.logging_level.as_deref(), "logging_level")?,
         master_client_id: p.master_client_id,
         bulk_data_timeout: p.bulk_data_timeout,
         component_exch_separator: p.component_exch_separator,
@@ -87,7 +88,7 @@ fn convert_settings(p: proto::ApiSettingsConfig) -> ApiSettings {
         reject_messages_above_max_rate: p.reject_messages_above_max_rate,
         maintain_connection_on_incorrect_fields: p.maintain_connection_on_incorrect_fields,
         compatibility_mode_nasdaq_stocks: p.compatibility_mode_nasdaq_stocks,
-        send_instrument_timezone: p.send_instrument_timezone,
+        send_instrument_timezone: parse_optional(p.send_instrument_timezone.as_deref(), "send_instrument_timezone")?,
         send_forex_data_in_compatibility_mode: p.send_forex_data_in_compatibility_mode,
         maintain_and_resubmit_orders_on_reconnect: p.maintain_and_resubmit_orders_on_reconnect,
         historical_data_max_size: p.historical_data_max_size,
@@ -95,7 +96,7 @@ fn convert_settings(p: proto::ApiSettingsConfig) -> ApiSettings {
         option_exercise_request_type: p.option_exercise_request_type,
         allow_localhost_only: p.allow_localhost_only,
         trusted_ips: p.trusted_i_ps,
-    }
+    })
 }
 
 fn convert_orders(p: proto::OrdersConfig) -> OrdersConfig {

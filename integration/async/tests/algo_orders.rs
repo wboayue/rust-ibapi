@@ -20,13 +20,7 @@ async fn connect() -> (Client, ClientId) {
 /// Build an algo-bearing order via the public OrderBuilder path. Far-from-market
 /// limit so it never fills.
 fn algo_order(client: &Client, contract: &Contract, algo: AlgoParams) -> Order {
-    client
-        .order(contract)
-        .buy(1)
-        .limit(1.0)
-        .algo(algo)
-        .build_order()
-        .expect("order builder failed")
+    client.order(contract).buy(1).limit(1.0).algo(algo).build().expect("order builder failed")
 }
 
 /// Submits the order, waits for TWS to acknowledge (OrderStatus / OpenOrder /
@@ -43,6 +37,7 @@ async fn submit_and_cleanup(client: &Client, contract: &Contract, order: &Order)
                 acknowledged = true;
                 break;
             }
+            Ok(SubscriptionItem::Gap(gap)) => panic!("unexpected gap: {gap}"),
             Ok(SubscriptionItem::Notice(notice)) => {
                 if notice.message.contains("rejected") {
                     panic!("TWS rejected algo order: {}", notice.message);

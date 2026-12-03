@@ -55,7 +55,7 @@ async fn example_streaming_with_tick_types(client: &Arc<Client>, contract: &Cont
     // https://www.interactivebrokers.com/campus/ibkr-api-page/twsapi-doc/#available-tick-types
     let mut subscription = client
         .market_data(contract)
-        .generic_ticks(&["233", "236", "293"]) // RTVolume, Shortable, Trade Count
+        .generic_ticks([GenericTick::RT_VOLUME, GenericTick::SHORTABLE, GenericTick::TRADE_COUNT])
         .subscribe()
         .await?;
 
@@ -63,7 +63,7 @@ async fn example_streaming_with_tick_types(client: &Arc<Client>, contract: &Cont
     while let Some(item) = subscription.next().await {
         let tick = match item? {
             SubscriptionItem::Data(tick) => tick,
-            SubscriptionItem::Notice(_) => continue,
+            SubscriptionItem::Notice(_) | SubscriptionItem::Gap(_) => continue,
         };
         match tick {
             TickTypes::Price(price) => {
@@ -106,7 +106,7 @@ async fn example_streaming_with_tick_types(client: &Arc<Client>, contract: &Cont
 async fn example_snapshot(client: &Arc<Client>, contract: &Contract) -> Result<(), Box<dyn std::error::Error>> {
     println!("Example 2: One-time snapshot\n");
 
-    let ticks = client.market_data(contract).snapshot_once(Duration::from_secs(5)).await?;
+    let ticks = client.market_data(contract).fetch_snapshot(Duration::from_secs(15)).await?;
     let quote = Quote::from_ticks(&ticks);
     println!("Snapshot ({} ticks): {quote:#?}", ticks.len());
     Ok(())
@@ -120,7 +120,11 @@ async fn example_builder_chaining(client: &Arc<Client>, contract: &Contract) -> 
     // Later method calls override earlier ones for the same setting.
     let mut subscription = client
         .market_data(contract)
-        .generic_ticks(&["100", "101", "104"]) // Option Volume, Open Interest, Historical Vol
+        .generic_ticks([
+            GenericTick::OPTION_VOLUME,
+            GenericTick::OPTION_OPEN_INTEREST,
+            GenericTick::OPTION_HISTORICAL_VOLATILITY,
+        ])
         .snapshot() // Initially set to snapshot mode
         .streaming() // Override to streaming mode (this takes precedence)
         .subscribe()
@@ -152,7 +156,7 @@ async fn example_builder_chaining(client: &Arc<Client>, contract: &Contract) -> 
 async fn example_observe_notices(client: &Arc<Client>, contract: &Contract) -> Result<(), Box<dyn std::error::Error>> {
     println!("Example 4: Observing notices via SubscriptionItem\n");
 
-    let subscription = client.market_data(contract).generic_ticks(&["233"]).subscribe().await?;
+    let subscription = client.market_data(contract).generic_ticks([GenericTick::RT_VOLUME]).subscribe().await?;
 
     let mut events = subscription.take(8);
     while let Some(event) = events.next().await {
@@ -161,6 +165,7 @@ async fn example_observe_notices(client: &Arc<Client>, contract: &Contract) -> R
             // Common codes: 2104 (Market data farm OK), 2107 (HMDS data farm
             // is inactive), 2108 (market data farm inactive).
             Ok(SubscriptionItem::Notice(n)) => println!("notice [{}] {}", n.code, n.message),
+            Ok(SubscriptionItem::Gap(gap)) => println!("ticks missing: {gap}"),
             Err(e) => {
                 eprintln!("subscription terminated: {e}");
                 break;

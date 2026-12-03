@@ -14,9 +14,9 @@ error: You must enable at least one of the 'sync' or 'async' features to use thi
 **Solution:**
 Default features are off and neither client is enabled. In a dependency, add one back in `Cargo.toml`:
 ```toml
-ibapi = { version = "5.8", default-features = false, features = ["async"] }
+ibapi = { version = "6.0", default-features = false, features = ["async"] }
 # OR
-ibapi = { version = "5.8", default-features = false, features = ["sync"] }
+ibapi = { version = "6.0", default-features = false, features = ["sync"] }
 ```
 When building this repository with `--no-default-features`, add `--features sync` or `--features async` to the command.
 
@@ -93,16 +93,16 @@ Weekend maintenance, all regions: Friday 23:00 ET – Saturday 03:00 ET.
 
 ### Connection Timeout
 
-**Error:**
+**Error** (`Error::Io`, kind `TimedOut`):
 ```
-Error: Connection timeout
+no startup reply from TWS within 30s
 ```
 
 **Solutions:**
 1. Check firewall settings
 2. Verify IB Gateway/TWS is accepting connections
 3. Ensure correct IP address (usually 127.0.0.1 for local)
-4. Try increasing connection timeout in code
+4. Check for a [maintenance window](#gateway-maintenance-windows). The 30-second wait for each startup reply is fixed; no setting lengthens it
 
 ## Time Zones
 
@@ -119,6 +119,9 @@ turn the reading into an instant. The zone is used in three places:
 | `Client::time_zone()`, `Client::connection_time()` | the connection handshake (the gateway host's OS locale) | both `None`, warning logged at connect; the connection succeeds |
 | `HistoricalDataEnd` start/end | each timestamp, when the gateway sends instrument time zone (the default) | `Error::UnsupportedTimeZone` |
 | `HistoricalSchedule` sessions | the schedule's `time_zone` field | `Error::UnsupportedTimeZone` |
+
+`Client::time_zone()` returns an `ibapi::Tz`; with `use ibapi::TimeZone`, `tz.name()` gives the
+IANA name.
 
 It is not used anywhere else. Historical request end dates are always sent in
 UTC, and bar and tick timestamps arrive as epoch seconds. Text time fields such
@@ -152,22 +155,26 @@ Extend the alias table at runtime without rebuilding:
 
 **Option 1 — programmatic (one mapping at a time):**
 ```rust
-ibapi::register_timezone_alias("Some Standard Time", "America/New_York");
+ibapi::register_timezone_alias("Some Standard Time", "America/New_York")?;
 let client = Client::connect("127.0.0.1:4002", 100).await?;
 ```
 
 Call `register_timezone_alias` before `Client::connect`. User-registered
 aliases override the built-ins, so you can correct a default you disagree
-with as well as add new ones.
+with as well as add new ones. It returns `Error::InvalidArgument`, and stores
+nothing, for an empty name or target, or a target that is not an IANA name or Windows
+registry id (item 4 of the lookup order; a target is not resolved through
+other aliases).
 
 **Option 2 — environment variable (multiple mappings, no code change):**
 ```bash
 export IBAPI_TIMEZONE_ALIASES="Some Standard Time=America/New_York;Other=Europe/Berlin"
-cargo run --example connect
+cargo run --example async_connect
 ```
 
 The format is `name=iana` pairs separated by `;`. Whitespace around tokens is
-trimmed. Malformed entries are logged at warn level and skipped.
+trimmed. Malformed entries, including those whose target `register_timezone_alias`
+would refuse, are logged at warn level and skipped.
 
 To verify a mapping is being applied, run with `RUST_LOG=ibapi::common::timezone=debug`
 and look for `timezone alias matched (registry): ...`.

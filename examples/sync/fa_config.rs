@@ -6,8 +6,8 @@
 //! # Usage
 //!
 //! ```bash
-//! cargo run --no-default-features --features sync --example request_fa -- groups
-//! cargo run --no-default-features --features sync --example request_fa -- aliases
+//! cargo run --no-default-features --features sync --example fa_config -- groups
+//! cargo run --no-default-features --features sync --example fa_config -- aliases
 //! ```
 
 use ibapi::accounts::FaDataType;
@@ -28,7 +28,7 @@ fn main() {
 
     let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
 
-    let cfg = client.request_fa(fa_data_type).expect("request_fa failed");
+    let cfg = client.fa_config(fa_data_type).expect("fa_config failed");
 
     println!("FA config ({:?}):\n{}", cfg.fa_data_type, cfg.xml);
 }

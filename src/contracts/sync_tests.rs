@@ -1,5 +1,4 @@
 use super::*;
-use crate::builder::ValidationError;
 use crate::common::request_helpers::OneShot;
 use crate::common::test_utils::helpers::{
     assert_request, assert_tws_error_message, proto_error_response, proto_response, request_message_count, text_response, TEST_REQ_ID_FIRST,
@@ -23,7 +22,7 @@ fn contract_details() {
         let message_bus = Arc::new(MessageBusStub::with_ordered_responses(test_case.ordered_responses.clone()));
 
         let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
-        let result = client.contract_details(&test_case.contract);
+        let result = client.contract_details(&test_case.contract).fetch();
 
         assert_eq!(request_message_count(&message_bus), 1, "Test '{}' request count", test_case.name);
         assert_request(
@@ -174,10 +173,14 @@ fn option_chain() {
         let message_bus = Arc::new(MessageBusStub::with_ordered_responses(test_case.ordered_responses.clone()));
 
         let client = Client::stubbed(message_bus.clone(), server_versions::SEC_DEF_OPT_PARAMS_REQ);
-        let mut builder = client.option_chain(test_case.symbol, test_case.security_type.clone(), test_case.contract_id);
-        if let Some(exchange) = test_case.exchange {
-            builder = builder.exchange(exchange);
-        }
+        let builder = match test_case.fut_fop_exchange {
+            Some(exchange) => {
+                // `futures_option_chain` always sends FUT; the table must agree.
+                assert_eq!(test_case.security_type, SecurityType::Future, "Test '{}'", test_case.name);
+                client.futures_option_chain(test_case.symbol, test_case.contract_id, exchange)
+            }
+            None => client.option_chain(test_case.symbol, test_case.security_type.clone(), test_case.contract_id),
+        };
         let result = builder.subscribe();
 
         assert_eq!(request_message_count(&message_bus), 1, "Test '{}' request count", test_case.name);
@@ -187,7 +190,7 @@ fn option_chain() {
             &option_chain_request()
                 .request_id(TEST_REQ_ID_FIRST)
                 .symbol(test_case.symbol)
-                .exchange(test_case.exchange)
+                .fut_fop_exchange(test_case.fut_fop_exchange)
                 .security_type(test_case.security_type.clone())
                 .contract_id(test_case.contract_id),
         );
@@ -353,7 +356,7 @@ fn contract_details_errors() {
         let message_bus = Arc::new(MessageBusStub::with_ordered_responses(test_case.ordered_responses.clone()));
 
         let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
-        let result = client.contract_details(&test_case.contract);
+        let result = client.contract_details(&test_case.contract).fetch();
 
         assert_eq!(request_message_count(&message_bus), 1, "Test '{}' request count", test_case.name);
         assert_request(
@@ -380,18 +383,6 @@ fn contract_details_errors() {
             assert_eq!(contracts.len(), test_case.expected_count, "Test '{}' count mismatch", test_case.name);
         }
     }
-}
-
-#[test]
-fn cancel_contract_details() {
-    let message_bus = Arc::new(MessageBusStub::default());
-    let client = Client::stubbed(message_bus.clone(), server_versions::CANCEL_CONTRACT_DATA);
-
-    let result = client.cancel_contract_details(42);
-    assert!(result.is_ok(), "cancel_contract_details failed: {:?}", result.err());
-
-    assert_eq!(request_message_count(&message_bus), 1);
-    assert_request(&message_bus, 0, &cancel_contract_data_request().request_id(42));
 }
 
 #[test]
@@ -479,7 +470,7 @@ fn calculate_implied_volatility_returns_eof_on_empty_stream() {
     assert!(matches!(err, crate::Error::UnexpectedEndOfStream), "got {err:?}");
 }
 
-// ---- contract_details_stream ----------------------------------------------
+// ---- contract_details(..).subscribe() -----------------------------------
 
 fn detail_row(contract_id: i32) -> crate::messages::ResponseMessage {
     proto_response(
@@ -498,7 +489,7 @@ fn stream_client(responses: Vec<crate::messages::ResponseMessage>, server_versio
 }
 
 #[test]
-fn contract_details_stream_request_id_known_before_send() {
+fn contract_details_subscribe_request_id_known_before_send() {
     let (client, message_bus) = stream_client(
         vec![proto_response(
             IncomingMessages::ContractDataEnd,
@@ -508,7 +499,7 @@ fn contract_details_stream_request_id_known_before_send() {
     );
     let contract = Contract::stock("AAPL").build();
 
-    let request = client.contract_details_stream(&contract);
+    let request = client.contract_details(&contract);
     let request_id = request.request_id();
     assert_eq!(request_message_count(&message_bus), 0, "building the request sends nothing");
 
@@ -518,19 +509,19 @@ fn contract_details_stream_request_id_known_before_send() {
 }
 
 #[test]
-fn contract_details_stream_unsent_builder_sends_nothing() {
+fn contract_details_subscribe_unsent_builder_sends_nothing() {
     let (client, message_bus) = stream_client(vec![], server_versions::CANCEL_CONTRACT_DATA);
     let contract = Contract::stock("AAPL").build();
 
-    let first = client.contract_details_stream(&contract).request_id();
-    let second = client.contract_details_stream(&contract).request_id();
+    let first = client.contract_details(&contract).request_id();
+    let second = client.contract_details(&contract).request_id();
 
     assert!(second > first, "a dropped builder skips its id");
     assert_eq!(request_message_count(&message_bus), 0);
 }
 
 #[test]
-fn contract_details_stream_yields_rows_then_ends_without_cancel() {
+fn contract_details_subscribe_yields_rows_then_ends_without_cancel() {
     let (client, message_bus) = stream_client(
         vec![
             detail_row(1),
@@ -544,12 +535,13 @@ fn contract_details_stream_yields_rows_then_ends_without_cancel() {
     );
     let contract = Contract::stock("AAPL").build();
 
-    let subscription = client.contract_details_stream(&contract).subscribe().unwrap();
+    let subscription = client.contract_details(&contract).subscribe().unwrap();
     let mut ids = Vec::new();
     while let Some(item) = subscription.next() {
         match item.expect("row") {
             SubscriptionItem::Data(details) => ids.push(details.contract.contract_id),
             SubscriptionItem::Notice(notice) => panic!("unexpected notice {notice:?}"),
+            SubscriptionItem::Gap(gap) => panic!("unexpected gap {gap:?}"),
         }
     }
     assert_eq!(ids, vec![1, 2]);
@@ -559,11 +551,11 @@ fn contract_details_stream_yields_rows_then_ends_without_cancel() {
 }
 
 #[test]
-fn contract_details_stream_early_drop_cancels() {
+fn contract_details_subscribe_early_drop_cancels() {
     let (client, message_bus) = stream_client(vec![detail_row(1), detail_row(2), detail_row(3)], server_versions::CANCEL_CONTRACT_DATA);
     let contract = Contract::stock("AAPL").build();
 
-    let subscription = client.contract_details_stream(&contract).subscribe().unwrap();
+    let subscription = client.contract_details(&contract).subscribe().unwrap();
     let request_id = subscription.request_id().expect("request id");
     assert!(matches!(subscription.next(), Some(Ok(SubscriptionItem::Data(_)))));
     drop(subscription);
@@ -573,11 +565,11 @@ fn contract_details_stream_early_drop_cancels() {
 }
 
 #[test]
-fn contract_details_stream_early_drop_on_old_server_sends_no_cancel() {
+fn contract_details_subscribe_early_drop_on_old_server_sends_no_cancel() {
     let (client, message_bus) = stream_client(vec![detail_row(1), detail_row(2)], server_versions::CANCEL_CONTRACT_DATA - 1);
     let contract = Contract::stock("AAPL").build();
 
-    let subscription = client.contract_details_stream(&contract).subscribe().unwrap();
+    let subscription = client.contract_details(&contract).subscribe().unwrap();
     assert!(matches!(subscription.next(), Some(Ok(SubscriptionItem::Data(_)))));
     drop(subscription);
 
@@ -585,14 +577,14 @@ fn contract_details_stream_early_drop_on_old_server_sends_no_cancel() {
 }
 
 #[test]
-fn contract_details_stream_surfaces_no_definition_error() {
+fn contract_details_subscribe_surfaces_no_definition_error() {
     let (client, _message_bus) = stream_client(
         vec![proto_error_response(TEST_REQ_ID_FIRST, 200, "No security definition found")],
         server_versions::CANCEL_CONTRACT_DATA,
     );
     let contract = Contract::stock("INVALID").build();
 
-    let subscription = client.contract_details_stream(&contract).subscribe().unwrap();
+    let subscription = client.contract_details(&contract).subscribe().unwrap();
     let err = subscription.next().expect("an item").unwrap_err();
     assert_tws_error_message(err, 200, "No security definition found");
     assert!(subscription.next().is_none());
@@ -611,7 +603,7 @@ fn contract_details_writes_no_cancel_after_end() {
         server_versions::CANCEL_CONTRACT_DATA,
     );
 
-    let details = client.contract_details(&Contract::stock("AAPL").build()).unwrap();
+    let details = client.contract_details(&Contract::stock("AAPL").build()).fetch().unwrap();
 
     assert_eq!(details.len(), 1);
     assert_eq!(request_message_count(&message_bus), 1, "only the request");
@@ -626,7 +618,7 @@ fn contract_details_cancels_after_tws_error() {
         server_versions::CANCEL_CONTRACT_DATA,
     );
 
-    let err = client.contract_details(&Contract::stock("INVALID").build()).unwrap_err();
+    let err = client.contract_details(&Contract::stock("INVALID").build()).fetch().unwrap_err();
 
     assert_tws_error_message(err, 200, "No security definition found");
     assert_eq!(request_message_count(&message_bus), 2);
@@ -636,7 +628,7 @@ fn contract_details_cancels_after_tws_error() {
 // ---- buffer_limit ----------------------------------------------------------
 
 #[test]
-fn contract_details_stream_buffer_limit_reaches_the_bus() {
+fn contract_details_subscribe_buffer_limit_reaches_the_bus() {
     let (client, message_bus) = stream_client(
         vec![proto_response(
             IncomingMessages::ContractDataEnd,
@@ -646,8 +638,8 @@ fn contract_details_stream_buffer_limit_reaches_the_bus() {
     );
     let contract = Contract::stock("AAPL").build();
 
-    let _bounded = client.contract_details_stream(&contract).buffer_limit(64).subscribe().unwrap();
-    let _unbounded = client.contract_details_stream(&contract).subscribe().unwrap();
+    let _bounded = client.contract_details(&contract).buffer_limit(64).subscribe().unwrap();
+    let _unbounded = client.contract_details(&contract).subscribe().unwrap();
 
     assert_eq!(
         *message_bus.buffer_limits.read().unwrap(),
@@ -675,7 +667,7 @@ fn option_chain_request_id_known_before_send() {
         &option_chain_request()
             .request_id(request_id)
             .symbol("AAPL")
-            .exchange(None)
+            .fut_fop_exchange(None)
             .security_type(SecurityType::Stock)
             .contract_id(265598),
     );
@@ -702,30 +694,215 @@ fn option_chain_buffer_limit_reaches_the_bus() {
     assert_eq!(request_message_count(&message_bus), 2, "the rejected request sends nothing");
 }
 
-/// Requests TWS answers with 321 fail before anything is sent.
 #[test]
-fn known_invalid_requests_are_rejected_before_sending() {
+fn option_chain_fetch_collects_to_end() {
+    for test_case in option_chain_test_cases() {
+        let message_bus = Arc::new(MessageBusStub::with_ordered_responses(test_case.ordered_responses.clone()));
+        let client = Client::stubbed(message_bus.clone(), server_versions::SEC_DEF_OPT_PARAMS_REQ);
+
+        // Owned strings, which `impl Into<Symbol>` / `impl Into<Exchange>` take.
+        let builder = match test_case.fut_fop_exchange {
+            Some(exchange) => {
+                // `futures_option_chain` always sends FUT; the table must agree.
+                assert_eq!(test_case.security_type, SecurityType::Future, "Test '{}'", test_case.name);
+                client.futures_option_chain(test_case.symbol.to_string(), test_case.contract_id, exchange.to_string())
+            }
+            None => client.option_chain(test_case.symbol.to_string(), test_case.security_type.clone(), test_case.contract_id),
+        };
+        let chains = builder.fetch().unwrap_or_else(|e| panic!("Test '{}' failed: {e}", test_case.name));
+
+        assert_eq!(chains.len(), test_case.expected_count, "Test '{}' count mismatch", test_case.name);
+        assert_request(
+            &message_bus,
+            0,
+            &option_chain_request()
+                .request_id(TEST_REQ_ID_FIRST)
+                .symbol(test_case.symbol)
+                .fut_fop_exchange(test_case.fut_fop_exchange)
+                .security_type(test_case.security_type.clone())
+                .contract_id(test_case.contract_id),
+        );
+    }
+}
+
+#[test]
+fn option_chain_fetch_times_out_without_end_marker() {
+    // The first chain, then silence: no end marker before the one-shot bound.
+    let chain = option_chain_test_cases().remove(0).ordered_responses.remove(0);
+    let bus = Arc::new(MessageBusStub::with_ordered_responses(vec![chain]).keeping_channels_open());
+    let client = Client::stubbed(bus, server_versions::SEC_DEF_OPT_PARAMS_REQ).with_one_shot_timeout(std::time::Duration::from_millis(20));
+
+    let result = client.option_chain("AAPL", SecurityType::Stock, 265598).fetch();
+    assert!(matches!(result, Err(crate::Error::Timeout)), "{result:?}");
+}
+
+/// `option_chain` can't send the exchange a futures underlying needs, so TWS would answer
+/// 321; both terminals refuse it before writing.
+#[test]
+fn option_chain_for_a_future_returns_invalid_argument_and_sends_nothing() {
     let message_bus = Arc::new(MessageBusStub::default());
-    let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
-    let bag = Contract {
-        security_type: Some(SecurityType::Spread),
-        ..Contract::stock("AAPL").build()
+    let client = Client::stubbed(message_bus.clone(), server_versions::SEC_DEF_OPT_PARAMS_REQ);
+
+    let subscribed = client.option_chain("ES", SecurityType::Future, 495512563).subscribe();
+    assert!(
+        matches!(&subscribed, Err(Error::InvalidArgument(m)) if m.contains("futures_option_chain")),
+        "subscribe: {:?}",
+        subscribed.err()
+    );
+    let fetched = client.option_chain("ES", SecurityType::Future, 495512563).fetch();
+    assert!(
+        matches!(&fetched, Err(Error::InvalidArgument(m)) if m.contains("futures_option_chain")),
+        "fetch: {:?}",
+        fetched.err()
+    );
+    assert_eq!(request_message_count(&message_bus), 0, "a refused request was written");
+}
+
+/// An empty exchange gets the same 321 from TWS as none; both terminals refuse it.
+#[test]
+fn futures_option_chain_with_empty_exchange_returns_validation_error_and_sends_nothing() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus.clone(), server_versions::SEC_DEF_OPT_PARAMS_REQ);
+
+    let subscribed = client.futures_option_chain("ES", 495512563, "").subscribe();
+    assert!(
+        matches!(&subscribed, Err(Error::Validation(crate::builder::ValidationError::InvalidField { field, .. })) if field.contains("exchange")),
+        "subscribe: {:?}",
+        subscribed.err()
+    );
+    let fetched = client.futures_option_chain("ES", 495512563, "").fetch();
+    assert!(matches!(&fetched, Err(Error::Validation(_))), "fetch: {:?}", fetched.err());
+    assert_eq!(request_message_count(&message_bus), 0, "a refused request was written");
+}
+
+#[test]
+fn option_chain_takes_references_to_newtypes() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus, server_versions::SEC_DEF_OPT_PARAMS_REQ);
+    let stock = crate::contracts::Symbol::from("AAPL");
+    let future = crate::contracts::Symbol::from("ES");
+    let exchange = crate::contracts::Exchange::from("CME");
+
+    assert!(client.option_chain(&stock, SecurityType::Stock, 265598).subscribe().is_ok());
+    assert!(client.futures_option_chain(&future, 495512563, &exchange).subscribe().is_ok());
+}
+
+#[test]
+fn contract_details_out_of_range_buffer_limit_sends_nothing() {
+    let limits = [0, crate::subscriptions::MAX_BUFFER_LIMIT + 1];
+    let contract = Contract::stock("AAPL").build();
+
+    for limit in limits {
+        for terminal in ["fetch", "subscribe"] {
+            let (client, message_bus) = stream_client(vec![], server_versions::CANCEL_CONTRACT_DATA);
+            let builder = client.contract_details(&contract).buffer_limit(limit);
+            let err = match terminal {
+                "fetch" => builder.fetch().unwrap_err(),
+                _ => builder.subscribe().err().expect("subscribe accepted an out-of-range limit"),
+            };
+
+            assert!(matches!(err, crate::Error::InvalidArgument(_)), "{terminal} with limit {limit}: {err:?}");
+            assert_eq!(request_message_count(&message_bus), 0, "{terminal} with limit {limit} sent a request");
+        }
+    }
+}
+
+/// TWS answers any BAG with 321; both terminals refuse it before writing.
+#[test]
+fn contract_details_for_a_bag_returns_invalid_argument_and_sends_nothing() {
+    for (name, contract) in bag_contract_cases() {
+        for terminal in ["fetch", "subscribe"] {
+            let (client, message_bus) = stream_client(vec![], server_versions::CANCEL_CONTRACT_DATA);
+            let builder = client.contract_details(&contract);
+            let err = match terminal {
+                "fetch" => builder.fetch().unwrap_err(),
+                _ => builder.subscribe().err().expect("subscribe accepted a BAG"),
+            };
+
+            assert!(
+                matches!(&err, Error::InvalidArgument(m) if m.contains("BAG")),
+                "{name} {terminal}: {err:?}"
+            );
+            assert_eq!(request_message_count(&message_bus), 0, "{name} {terminal} sent a request");
+        }
+    }
+}
+
+/// TWS answers contract id 0 with 321 "Invalid contract id"; every option-chain entry point
+/// and terminal refuses it before writing.
+#[test]
+fn option_chain_with_contract_id_0_returns_validation_error_and_sends_nothing() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus.clone(), server_versions::SEC_DEF_OPT_PARAMS_REQ);
+    let builder = |entry: &str| match entry {
+        "option_chain" => client.option_chain("AAPL", SecurityType::Stock, 0),
+        _ => client.futures_option_chain("ES", 0, "CME"),
     };
 
-    let details = client.contract_details(&bag);
-    let stream = client.contract_details_stream(&bag).subscribe();
-    let chain = client.option_chain("AAPL", SecurityType::Stock, 0).subscribe();
+    for entry in ["option_chain", "futures_option_chain"] {
+        for terminal in ["fetch", "subscribe"] {
+            let err = match terminal {
+                "fetch" => builder(entry).fetch().unwrap_err(),
+                _ => builder(entry).subscribe().err().expect("subscribe accepted contract id 0"),
+            };
 
-    assert!(matches!(details, Err(Error::InvalidArgument(_))), "contract_details: {details:?}");
-    assert!(
-        matches!(stream, Err(Error::InvalidArgument(_))),
-        "contract_details_stream: {:?}",
-        stream.err()
-    );
-    assert!(
-        matches!(chain, Err(Error::Validation(ValidationError::InvalidField { field: "contract_id", .. }))),
-        "option_chain: {:?}",
-        chain.err()
-    );
+            assert!(
+                matches!(
+                    &err,
+                    Error::Validation(crate::builder::ValidationError::InvalidField {
+                        field: "OptionChainBuilder::contract_id",
+                        ..
+                    })
+                ),
+                "{entry} {terminal}: {err:?}"
+            );
+            assert_eq!(request_message_count(&message_bus), 0, "{entry} {terminal} sent a request");
+        }
+    }
+}
+
+// ---- front_month ----------------------------------------------------------
+
+#[test]
+fn front_month() {
+    for case in front_month_cases() {
+        let message_bus = Arc::new(MessageBusStub::with_responses_per_request(case.responses));
+        // Below CANCEL_CONTRACT_DATA, so a TWS error sends no native cancel to count.
+        let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+        let result = client.front_month(&front_month_query());
+
+        assert_eq!(request_message_count(&message_bus), case.requests, "{}: requests", case.name);
+        assert_request(
+            &message_bus,
+            0,
+            &contract_data_request().request_id(TEST_REQ_ID_FIRST).contract(&front_month_query()),
+        );
+        if case.requests == 2 {
+            assert_request(
+                &message_bus,
+                1,
+                &contract_data_request().request_id(BY_ID_REQ).contract(&front_month_by_id()),
+            );
+        }
+        match (result, case.expected) {
+            (Ok(details), Ok(id)) => {
+                assert_eq!(details.contract.contract_id, id, "{}", case.name);
+                assert_eq!(details.contract.security_type, Some(SecurityType::Future), "{}", case.name);
+            }
+            (Err(e), Err(label)) => assert_eq!(front_month_error_label(&e), label, "{}", case.name),
+            (got, want) => panic!("{}: got {got:?}, want {want:?}", case.name),
+        }
+    }
+}
+
+#[test]
+fn front_month_rejects_a_dated_future_before_sending() {
+    let message_bus = Arc::new(MessageBusStub::with_responses_per_request(vec![]));
+    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let err = client.front_month(&Contract::futures("CL").next_quarter().build()).unwrap_err();
+
+    assert!(matches!(err, crate::Error::InvalidArgument(_)), "got {err:?}");
     assert_eq!(request_message_count(&message_bus), 0);
 }

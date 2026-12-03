@@ -4,7 +4,7 @@ default-members = ["."]
 
 [package]
 name = "ibapi"
-version = "6.0.0-dev"
+version = "6.0.0"
 edition = "2021"
 rust-version = "1.88"
 authors = ["Wil Boayue <wil@wsblabs.com>"]
@@ -158,8 +158,8 @@ path = "examples/async/user_info.rs"
 required-features = ["async"]
 
 [[example]]
-name = "async_request_fa"
-path = "examples/async/request_fa.rs"
+name = "async_fa_config"
+path = "examples/async/fa_config.rs"
 required-features = ["async"]
 
 [[example]]
@@ -268,8 +268,8 @@ path = "examples/async/head_timestamp.rs"
 required-features = ["async"]
 
 [[example]]
-name = "async_historical_schedules"
-path = "examples/async/historical_schedules.rs"
+name = "async_historical_schedule"
+path = "examples/async/historical_schedule.rs"
 required-features = ["async"]
 
 [[example]]
@@ -285,6 +285,11 @@ required-features = ["async"]
 [[example]]
 name = "async_historical_ticks_trade"
 path = "examples/async/historical_ticks_trade.rs"
+required-features = ["async"]
+
+[[example]]
+name = "async_historical_ticks_between"
+path = "examples/async/historical_ticks_between.rs"
 required-features = ["async"]
 
 [[example]]
@@ -560,13 +565,13 @@ path = "examples/sync/historical_data_options.rs"
 required-features = ["sync"]
 
 [[example]]
-name = "historical_schedules"
-path = "examples/sync/historical_schedules.rs"
+name = "historical_schedule"
+path = "examples/sync/historical_schedule.rs"
 required-features = ["sync"]
 
 [[example]]
-name = "historical_schedules_ending_now"
-path = "examples/sync/historical_schedules_ending_now.rs"
+name = "historical_schedule_ending_now"
+path = "examples/sync/historical_schedule_ending_now.rs"
 required-features = ["sync"]
 
 [[example]]
@@ -577,6 +582,11 @@ required-features = ["sync"]
 [[example]]
 name = "historical_ticks_trade"
 path = "examples/sync/historical_ticks_trade.rs"
+required-features = ["sync"]
+
+[[example]]
+name = "historical_ticks_between"
+path = "examples/sync/historical_ticks_between.rs"
 required-features = ["sync"]
 
 [[example]]
@@ -725,8 +735,8 @@ path = "examples/sync/user_info.rs"
 required-features = ["sync"]
 
 [[example]]
-name = "request_fa"
-path = "examples/sync/request_fa.rs"
+name = "fa_config"
+path = "examples/sync/fa_config.rs"
 required-features = ["sync"]
 
 [[example]]

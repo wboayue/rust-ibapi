@@ -61,18 +61,18 @@ Gate a feature newer than the connection floor with `check_version` (see
 ```rust
 // Sync mode (in domain/sync.rs as impl Client block)
 impl Client {
-    pub fn account_summary(&self, group: &AccountGroup, tags: &[&str]) -> Result<Subscription<AccountSummaryResult>, Error> {
+    pub fn account_summary(&self, group: impl Into<AccountGroup>, tags: &[&str]) -> Result<Subscription<AccountSummaryResult>, Error> {
         let builder = self.request();
-        let request = encoders::encode_request_account_summary(builder.request_id(), group, tags)?;
+        let request = encoders::encode_request_account_summary(builder.request_id(), &group.into(), tags)?;
         builder.send(request)
     }
 }
 
 // Async mode (in domain/async.rs as impl Client block)
 impl Client {
-    pub async fn account_summary(&self, group: &AccountGroup, tags: &[&str]) -> Result<Subscription<AccountSummaryResult>, Error> {
+    pub async fn account_summary(&self, group: impl Into<AccountGroup>, tags: &[&str]) -> Result<Subscription<AccountSummaryResult>, Error> {
         let builder = self.request();
-        let request = encoders::encode_request_account_summary(builder.request_id(), group, tags)?;
+        let request = encoders::encode_request_account_summary(builder.request_id(), &group.into(), tags)?;
         builder.send(request).await
     }
 }
@@ -118,15 +118,17 @@ order's routing entry:
 ```rust
 impl Client {
     pub fn place_order(&self, order_id: impl Into<OrderId>, contract: &Contract, order: &Order) -> Result<Subscription<PlaceOrder>, Error> {
-        let checked_id = verify::verify_order_ids(order_id.into(), order)?;
-        let request = encoders::encode_place_order(checked_id.value(), contract, order)?;
+        // Checks the ids and the order, reserves the ids, and encodes the request
+        let (checked_id, request) =
+            verify::prepare_place_order(self.id_manager(), self.server_version(), order_id.into(), contract, order)?;
         let subscription = self.send_order(checked_id, request)?;  // .await for async
         Ok(Subscription::new(Arc::clone(&self.message_bus), subscription, self.decoder_context()))
     }
 }
 ```
 
-A bare id with nothing attached (`cancel_order`) uses `order_id.into().checked()?`.
+A bare id with nothing attached (`cancel_order`) uses `order_id.into().checked_from_caller()?`,
+which also refuses `-1`. Ids TWS hands out go through `checked()` alone.
 
 ### Subscription Context
 
@@ -134,9 +136,10 @@ A decoder that needs request-time settings (smart depth, the request type) gets
 them through a `DecoderContext` passed with the request:
 
 ```rust
-pub(crate) fn market_depth(client: &Client, contract: &Contract, number_of_rows: i32, is_smart_depth: bool)
+pub(crate) fn market_depth(client: &Client, contract: &Contract, number_of_rows: u16, smart_depth: SmartDepth)
     -> Result<Subscription<MarketDepths>, Error>
 {
+    let is_smart_depth = matches!(smart_depth, SmartDepth::Yes);
     let builder = client.request();
     let request = encoders::encode_request_market_depth(builder.request_id(), contract, number_of_rows, is_smart_depth)?;
     builder.send_with_context(request, client.decoder_context().with_smart_depth(is_smart_depth))
@@ -153,17 +156,19 @@ The library provides a fluent API for building conditional orders with type-safe
 Helper functions provide a concise way to create condition builders:
 
 ```rust
+use ibapi::contracts::SecurityType;
 use ibapi::orders::builder::{price, time, margin, volume, execution, percent_change};
+use time::macros::datetime;
 
 // Helper functions return partially-built condition builders.
 let price_cond = price(265598, "SMART").greater_than(150.0);
-let time_cond = time().greater_than("20251230 14:30:00 US/Eastern");
+let time_cond = time().greater_than(datetime!(2025-12-30 14:30 -5));
 let margin_cond = margin().less_than(30);
 let volume_cond = volume(76792991, "SMART").greater_than(50_000_000);
 let pct_change_cond = percent_change(756733, "SMART").greater_than(2.0);
 
 // Execution condition returns OrderCondition directly (no threshold).
-let exec_cond = execution("TSLA", "STK", "SMART");
+let exec_cond = execution("TSLA", SecurityType::Stock, "SMART");
 
 // Attach a condition via the fluent order builder; submit() allocates the id.
 let order_id = client.order(&contract)
@@ -179,6 +184,7 @@ The `OrderBuilder` provides methods for chaining conditions with AND/OR logic:
 
 ```rust
 use ibapi::orders::builder::{price, time, volume, margin};
+use time::macros::datetime;
 
 // Multiple conditions with AND logic (all must be true).
 let order_id = client.order(&contract)
@@ -186,7 +192,7 @@ let order_id = client.order(&contract)
     .limit(151.0)
     .condition(price(265598, "SMART").greater_than(150.0))
     .and_condition(volume(265598, "SMART").greater_than(80_000_000))
-    .and_condition(time().greater_than("20251230 10:00:00 US/Eastern"))
+    .and_condition(time().greater_than(datetime!(2025-12-30 10:00 -5)))
     .submit()?;
 
 // Multiple conditions with OR logic (any can trigger).
@@ -195,7 +201,7 @@ let order_id = client.order(&contract)
     .market()
     .condition(margin().less_than(25))
     .or_condition(price(265598, "SMART").less_than(140.0))
-    .or_condition(time().greater_than("20251230 15:55:00 US/Eastern"))
+    .or_condition(time().greater_than(datetime!(2025-12-30 15:55 -5)))
     .submit()?;
 
 // Mixed AND/OR logic.
@@ -204,7 +210,7 @@ let order_id = client.order(&contract)
     .limit(452.0)
     .condition(price(265598, "SMART").greater_than(150.0))
     .and_condition(volume(265598, "SMART").greater_than(50_000_000)) // Price AND Volume
-    .or_condition(time().greater_than("20251230 14:00:00 US/Eastern")) // OR Time
+    .or_condition(time().greater_than(datetime!(2025-12-30 14:00 -5))) // OR Time
     .submit()?;
 ```
 
@@ -214,29 +220,33 @@ Each condition builder uses the type-state pattern to ensure valid configuration
 
 ```rust
 use ibapi::orders::conditions::{PriceCondition, TriggerMethod};
+use ibapi::orders::OrderCondition;
 
-// Builder starts with required fields only
+// Builder starts with required fields only; it has no build() yet
 let builder = PriceCondition::builder(265598, "SMART");
 
-// Threshold and direction set together (type-safe)
-let condition = builder.greater_than(150.0);  // Sets price + direction
-// or
-let condition = builder.less_than(140.0);     // Sets price + direction
+// Threshold and direction set together: greater_than() or less_than()
+let builder = builder.greater_than(150.0);
 
 // Optional configuration
-let condition = condition
-    .trigger_method(TriggerMethod::Last)  // Use last price
-    .conjunction(true);                   // AND with next condition
+let builder = builder.trigger_method(TriggerMethod::Last); // Use last price
 
-// Convert to OrderCondition
-let condition = condition.build();
+// build() returns the PriceCondition
+let condition: PriceCondition = builder.build();
+
+// Or convert the builder straight into an OrderCondition
+let condition: OrderCondition = PriceCondition::builder(265598, "SMART").less_than(140.0).into();
 ```
 
 All condition builders follow this pattern:
 - **Required parameters** in the constructor (contract ID, exchange, etc.)
-- **Threshold and direction** set together via `greater_than()` or `less_than()`
+- **Threshold and direction** set together via `greater_than()` or `less_than()`; `build()`
+  doesn't compile before one of them
 - **Optional parameters** via chainable methods
-- **Type conversion** via `.build()` or automatic `Into<OrderCondition>`
+- **Type conversion** via `.build()` to the concrete condition, or `Into<OrderCondition>`, which
+  `OrderBuilder::condition` / `and_condition` / `or_condition` accept directly. Those three set
+  the flag joining each condition to the next, overriding `.conjunction(..)`. Use
+  `.conjunction(..)` only for a condition you put in `Order::conditions` yourself
 
 #### Old vs New API Comparison
 
@@ -266,7 +276,7 @@ let order_id = client.order(&contract)
     .buy(100)
     .market()
     .condition(price(265598, "SMART").greater_than(150.0))
-    .and_condition(time().greater_than("20251230 14:30:00 US/Eastern"))
+    .and_condition(time().greater_than(datetime!(2025-12-30 14:30 -5)))
     .submit()?;
 
 // Or build the condition explicitly, then attach.
@@ -275,7 +285,7 @@ let price_cond = PriceCondition::builder(265598, "SMART")
     .build();
 
 let time_cond = TimeCondition::builder()
-    .greater_than("20251230 14:30:00 US/Eastern")
+    .greater_than(datetime!(2025-12-30 14:30 -5))
     .build();
 ```
 
@@ -330,7 +340,8 @@ Create reusable condition components for common trading scenarios:
 
 ```rust
 use ibapi::orders::builder::{price, time, volume, margin};
-use ibapi::orders::conditions::OrderCondition;
+use time::macros::datetime;
+use ibapi::orders::OrderCondition;
 
 // Reusable condition builders
 fn liquidity_check(contract_id: i32, min_volume: i32) -> impl Into<OrderCondition> {
@@ -338,9 +349,7 @@ fn liquidity_check(contract_id: i32, min_volume: i32) -> impl Into<OrderConditio
 }
 
 fn trading_hours_only() -> impl Into<OrderCondition> {
-    time()
-        .greater_than("20251230 09:30:00 US/Eastern")
-        .conjunction(true)
+    time().greater_than(datetime!(2025-12-30 09:30 -5))
 }
 
 fn risk_guard() -> impl Into<OrderCondition> {
@@ -395,7 +404,7 @@ let positions = client.positions()?;
 for update in positions.iter_data() {
     match update? {
         PositionUpdate::Position(p) => println!("Position: {p:?}"),
-        PositionUpdate::PositionEnd => break,
+        PositionUpdate::End => break,
     }
 }
 ```
@@ -411,7 +420,7 @@ let mut positions = positions.filter_data();   // strips notice items
 while let Some(update) = positions.next().await {
     match update? {
         PositionUpdate::Position(p) => println!("Position: {p:?}"),
-        PositionUpdate::PositionEnd => break,
+        PositionUpdate::End => break,
     }
 }
 ```
@@ -462,26 +471,26 @@ To filter for regular trading hours only, you must filter client-side based on t
 comma-separated values passed via the `genericTickList` parameter on
 `reqMktData`. Each ID opts the stream into one or more *received* tick types
 that arrive on the `tickPrice` / `tickSize` / `tickString` / `tickGeneric`
-callbacks. Prefer the named constants in
-[`market_data::realtime::generic_tick`] over raw numeric strings:
+callbacks. An ID is a [`market_data::realtime::GenericTick`]: use its named
+constants, or pass the number itself for an ID without one (`.generic_ticks([258])`):
 
 ```rust
-use ibapi::market_data::realtime::generic_tick;
+use ibapi::market_data::realtime::GenericTick;
 
 let ticks = client.market_data(&contract)
-    .generic_ticks(&[generic_tick::RT_VOLUME, generic_tick::SHORTABLE])
+    .generic_ticks([GenericTick::RT_VOLUME, GenericTick::SHORTABLE])
     .subscribe()?;
 ```
 
 Generic tick request IDs (e.g. `100`, `233`, `236`) are **not** the same as
 received tick IDs (e.g. `BID_SIZE` = 0, `RT_VOLUME` = 48). Received tick IDs
-live on [`contracts::tick_types::TickType`]; each generic-tick constant's
+live on [`contracts::tick_types::TickType`]; each `GenericTick` constant's
 doc-comment names which received-tick types it subscribes to.
 
 See: <https://www.interactivebrokers.com/docs/tws-api/doc/market-data-live/available-tick-types/introduction> (the
 *Generic tick required* column on the IB docs page).
 
-[`market_data::realtime::generic_tick`]: https://docs.rs/ibapi/latest/ibapi/market_data/realtime/generic_tick/index.html
+[`market_data::realtime::GenericTick`]: https://docs.rs/ibapi/latest/ibapi/market_data/realtime/struct.GenericTick.html
 [`contracts::tick_types::TickType`]: https://docs.rs/ibapi/latest/ibapi/contracts/tick_types/enum.TickType.html
 
 ## Error Handling Patterns
@@ -507,7 +516,9 @@ match client.market_data(contract).subscribe() {
 ```rust
 for result in subscription {
     match result {
-        Ok(data) => process(data),
+        Ok(SubscriptionItem::Data(data)) => process(data),
+        Ok(SubscriptionItem::Notice(n)) => log::warn!("{n}"),
+        Ok(SubscriptionItem::Gap(gap)) => log::warn!("{gap}"),
         Err(e) if e.is_connection_lost() => {
             // Ends before the reconnect starts: wait_connected(), then resubscribe
             break;
@@ -518,16 +529,19 @@ for result in subscription {
 ```
 
 `client.resubscribing(open)` packages that loop for streams: it waits out the reconnect, calls
-`open` again, and yields a `TRANSPORT_RECONNECT_CODE` notice before the new subscription's first
-item. Data from the outage is missing; depth books, `keep_up_to_date` bars and account snapshots
-start over. Order streams are rejected at compile time. `filter_data` drops the gap notice, so match
-the items to see it.
+`open` again, and yields `SubscriptionItem::Gap(Gap::Reconnected)` before the new subscription's
+first item. Data from the outage is missing; depth books, `keep_up_to_date` bars and account
+snapshots start over. Order streams are rejected at compile time. `filter_data` drops the gap, so
+match the items to see it. A `keep_up_to_date` bar request that TWS ends with 10182
+(`LIVE_UPDATES_DISCONNECTED_CODE`) while the connection stays up is reopened too, once TWS reports
+the HMDS farm back; the wrapper yields `Gap::LiveUpdatesLost` before the reopened request's bars,
+which replace the earlier ones.
 
 ```rust
 for item in client.resubscribing(|| client.realtime_bars(&contract).subscribe()) {
     match item {
         Ok(SubscriptionItem::Data(bar)) => process(bar),
-        Ok(SubscriptionItem::Notice(n)) if n.code == TRANSPORT_RECONNECT_CODE => mark_gap(),
+        Ok(SubscriptionItem::Gap(_)) => mark_gap(),
         Ok(SubscriptionItem::Notice(n)) => log::info!("{n}"),
         // Any other error, or the reconnect gave up
         Err(e) => return Err(e),
@@ -539,24 +553,40 @@ for item in client.resubscribing(|| client.realtime_bars(&contract).subscribe())
 
 `order_update_stream()` survives the client's automatic reconnects — the same
 subscription keeps delivering once the connection returns. Updates TWS emitted
-during the outage are **not** replayed, and no marker appears in the stream
-itself, so a quiet stream is indistinguishable from missed activity. Detect
-the gap on the notice stream and reconcile:
+during the outage are **not** replayed. Once the new session is live, the stream
+yields one `SubscriptionItem::Gap(Gap::Reconnected)` to mark the gap; rebuild
+order state from snapshots when it arrives:
 
 ```rust
-let notices = client.notice_stream();
+use ibapi::orders::{ApiOnly, ExecutionFilter};
+use ibapi::subscriptions::{Gap, SubscriptionItem};
 
-for notice in notices.iter() {
-    // 1100: connectivity lost; 1101/1102: restored (data lost / maintained);
-    // 1300: socket port reset.
-    if matches!(notice.code, 1101 | 1102) {
-        // The order update stream did not replay the outage window:
-        // rebuild open-order state and diff against your book.
-        let snapshot = client.open_orders()?;
-        reconcile(snapshot)?;
+let updates = client.order_update_stream()?;
+
+for item in updates.iter() {
+    match item? {
+        SubscriptionItem::Data(update) => apply(update),
+        SubscriptionItem::Gap(Gap::Reconnected) => {
+            // This client's open orders. Not `all_open_orders`: it also lists
+            // other clients' orders and raises this client's next valid order
+            // id past the highest id listed.
+            reconcile_open(client.open_orders()?)?;
+            reconcile_completed(client.completed_orders(ApiOnly::No)?)?;
+            reconcile_fills(client.executions(ExecutionFilter::default())?)?;
+        }
+        // `Lagged` (async only: the consumer fell behind and updates were
+        // dropped), or any other gap. `Gap` is `#[non_exhaustive]`.
+        SubscriptionItem::Gap(_) => resync_all()?,
+        SubscriptionItem::Notice(n) => log::warn!("{n}"),
     }
 }
 ```
+
+An IB-side outage (1100, then 1101/1102) leaves the socket up and yields no gap on
+this stream; watch `notice_stream` for those codes and run the same reconciliation.
+
+The `order_update_stream` rustdoc lists the full recovery steps, including the
+client-id filter and idempotent updates.
 
 ## Common Patterns
 

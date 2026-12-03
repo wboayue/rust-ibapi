@@ -164,6 +164,8 @@ fn duration_parse() {
         ("1S", "needs a space between count and unit"),
         ("1 X", "unit is not S, D, W, M or Y"),
         ("abc S", "count: invalid digit found in string"),
+        ("0 D", "count must be positive"),
+        ("-1 S", "count must be positive"),
     ] {
         let expected = ValidationError::InvalidField {
             field: "Duration",
@@ -383,4 +385,113 @@ fn bar_default_is_zero_at_epoch_with_no_trade_data() {
     assert_eq!(date, BarTimestamp::DateTime(OffsetDateTime::UNIX_EPOCH));
     assert_eq!((open, high, low, close), (0.0, 0.0, 0.0, 0.0));
     assert_eq!((volume, wap, count), (None, None, None));
+}
+
+/// Decodes an empty frame of `message_type` as a `TickFrame<T>`: `Ok` for `T`'s
+/// own kind, the requested and received kinds for another.
+fn tick_frame_kind<T: TickDecoder<T>>(message_type: IncomingMessages) -> Result<(), (WhatToShow, WhatToShow)> {
+    let message = crate::common::test_utils::helpers::proto_response(message_type, vec![]);
+    let frame = TickFrame::<T>::decode(&DecoderContext::default(), &message).unwrap_or_else(|e| panic!("{message_type:?}: {e:?}"));
+    match frame.into_ticks() {
+        Ok(_) => Ok(()),
+        Err(Error::UnexpectedTickKind { requested, received }) => Err((requested, received)),
+        Err(other) => panic!("{message_type:?}: {other:?}"),
+    }
+}
+
+/// TWS answers a request for a contract without ticks of the requested kind
+/// with a frame of another kind and nothing after it, so `TickFrame` reads
+/// every kind and reports a mismatch rather than skipping it.
+#[test]
+fn tick_frame_reports_a_frame_of_another_kind() {
+    use IncomingMessages::{HistoricalTick, HistoricalTickBidAsk, HistoricalTickLast};
+    use WhatToShow::{BidAsk, MidPoint, Trades};
+
+    let cases = [
+        ("last <- last", tick_frame_kind::<TickLast>(HistoricalTickLast), Ok(())),
+        ("last <- midpoint", tick_frame_kind::<TickLast>(HistoricalTick), Err((Trades, MidPoint))),
+        (
+            "last <- bid/ask",
+            tick_frame_kind::<TickLast>(HistoricalTickBidAsk),
+            Err((Trades, BidAsk)),
+        ),
+        ("bid/ask <- bid/ask", tick_frame_kind::<TickBidAsk>(HistoricalTickBidAsk), Ok(())),
+        (
+            "bid/ask <- last",
+            tick_frame_kind::<TickBidAsk>(HistoricalTickLast),
+            Err((BidAsk, Trades)),
+        ),
+        (
+            "bid/ask <- midpoint",
+            tick_frame_kind::<TickBidAsk>(HistoricalTick),
+            Err((BidAsk, MidPoint)),
+        ),
+        ("midpoint <- midpoint", tick_frame_kind::<TickMidpoint>(HistoricalTick), Ok(())),
+        (
+            "midpoint <- last",
+            tick_frame_kind::<TickMidpoint>(HistoricalTickLast),
+            Err((MidPoint, Trades)),
+        ),
+        (
+            "midpoint <- bid/ask",
+            tick_frame_kind::<TickMidpoint>(HistoricalTickBidAsk),
+            Err((MidPoint, BidAsk)),
+        ),
+    ];
+    for (name, actual, expected) in cases {
+        assert_eq!(actual, expected, "{name}");
+    }
+}
+
+/// A frame of another kind keeps its own `done`: the live substitute finishes
+/// the request, so dropping the subscription after it writes no cancel.
+#[test]
+fn tick_frame_of_another_kind_keeps_its_done() {
+    use crate::testdata::builders::market_data::{historical_ticks_response, tick_midpoint};
+    use crate::testdata::builders::ResponseProtoEncoder;
+
+    for done in [true, false] {
+        let message = crate::common::test_utils::helpers::proto_response(
+            IncomingMessages::HistoricalTick,
+            historical_ticks_response()
+                .tick(tick_midpoint(1_795_463_984, 1.09043))
+                .done(done)
+                .encode_proto(),
+        );
+        let frame = TickFrame::<TickLast>::decode(&DecoderContext::default(), &message).expect("a frame of another kind decodes");
+        assert_eq!(frame.ends_request(), done, "done = {done}");
+    }
+}
+
+#[test]
+fn duration_check_rejects_zero_and_negative() {
+    for duration in [Duration::seconds(0), Duration::days(-1), 0.weeks(), (-3).months(), Duration::years(0)] {
+        let expected = ValidationError::InvalidField {
+            field: "Duration",
+            value: duration.to_string(),
+            reason: "count must be positive".to_owned(),
+        };
+        assert_eq!(duration.check(), Err(expected), "{duration}");
+    }
+    assert_eq!(Duration::DAY.check(), Ok(Duration::DAY));
+}
+
+/// `reqHistogramData` takes the unit spelled out; the bar request's `"3 D"` draws 321.
+#[test]
+fn duration_histogram_period_spells_the_unit_out() {
+    let cases = [
+        (Duration::seconds(3600), "3600 seconds"),
+        (Duration::SECOND, "1 second"),
+        (Duration::days(3), "3 days"),
+        (Duration::DAY, "1 day"),
+        (Duration::weeks(2), "2 weeks"),
+        (Duration::WEEK, "1 week"),
+        (Duration::months(3), "3 months"),
+        (Duration::MONTH, "1 month"),
+        (Duration::years(2), "2 years"),
+        (Duration::YEAR, "1 year"),
+    ];
+    for (duration, expected) in cases {
+        assert_eq!(duration.histogram_period(), expected, "{duration}");
+    }
 }

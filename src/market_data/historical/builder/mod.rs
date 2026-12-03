@@ -8,7 +8,8 @@
 pub mod data;
 pub mod date_spec;
 pub mod schedule;
+pub mod tick_anchor;
 pub mod ticks;
 pub use data::HistoricalDataBuilder;
 pub use schedule::HistoricalScheduleBuilder;
-pub use ticks::HistoricalTicksBuilder;
+pub use ticks::{HistoricalTicksBetweenBuilder, HistoricalTicksBuilder, PagingStop, TicksBetween, TicksBetweenError};

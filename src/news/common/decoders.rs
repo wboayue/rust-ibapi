@@ -1,7 +1,7 @@
 use time::macros::format_description;
 use time::{OffsetDateTime, PrimitiveDateTime};
 
-use super::super::{ArticleType, BulletinType, NewsArticle, NewsArticleBody, NewsBulletin, NewsProvider};
+use super::super::{ArticleType, BulletinType, NewsArticleBody, NewsBulletin, NewsHeadline, NewsProvider};
 use crate::messages::ResponseMessage;
 use crate::Error;
 
@@ -26,7 +26,7 @@ pub(in crate::news) fn decode_news_bulletin(message: &ResponseMessage) -> Result
     decode_news_bulletin_proto(message.proto()?)
 }
 
-pub(in crate::news) fn decode_historical_news(message: &ResponseMessage) -> Result<NewsArticle, Error> {
+pub(in crate::news) fn decode_historical_news(message: &ResponseMessage) -> Result<NewsHeadline, Error> {
     decode_historical_news_proto(message.proto()?)
 }
 
@@ -66,17 +66,17 @@ fn try_time_from_millis(millis: i64) -> Option<OffsetDateTime> {
     }
 }
 
-pub(in crate::news) fn decode_tick_news(message: &ResponseMessage) -> Result<NewsArticle, Error> {
+pub(in crate::news) fn decode_tick_news(message: &ResponseMessage) -> Result<NewsHeadline, Error> {
     decode_tick_news_proto(message.proto()?)
 }
 
-pub(crate) fn decode_tick_news_proto(p: crate::proto::TickNews) -> Result<NewsArticle, Error> {
-    Ok(NewsArticle {
+pub(crate) fn decode_tick_news_proto(p: crate::proto::TickNews) -> Result<NewsHeadline, Error> {
+    Ok(NewsHeadline {
         time: p.timestamp.and_then(try_time_from_millis),
         provider_code: p.provider_code.unwrap_or_default(),
         article_id: p.article_id.unwrap_or_default(),
         headline: p.headline.unwrap_or_default(),
-        extra_data: p.extra_data.unwrap_or_default(),
+        extra_data: p.extra_data.filter(|value| !value.is_empty()),
     })
 }
 
@@ -97,14 +97,15 @@ pub(crate) fn decode_news_article_proto(p: crate::proto::NewsArticle) -> Result<
     })
 }
 
-pub(crate) fn decode_historical_news_proto(p: crate::proto::HistoricalNews) -> Result<NewsArticle, Error> {
-    Ok(NewsArticle {
+pub(crate) fn decode_historical_news_proto(p: crate::proto::HistoricalNews) -> Result<NewsHeadline, Error> {
+    Ok(NewsHeadline {
         // Absent or empty (the reference client's default) is unset without a warning.
         time: p.time.as_deref().filter(|t| !t.is_empty()).and_then(try_parse_time_as_utc),
         provider_code: p.provider_code.unwrap_or_default(),
         article_id: p.article_id.unwrap_or_default(),
         headline: p.headline.unwrap_or_default(),
-        extra_data: String::new(),
+        // `HistoricalNews` has no such field.
+        extra_data: None,
     })
 }
 

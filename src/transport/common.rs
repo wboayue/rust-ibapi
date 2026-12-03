@@ -1,5 +1,6 @@
 //! Common utilities shared between sync and async transport implementations
 
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 use std::time::Duration;
 
@@ -7,7 +8,8 @@ use log::info;
 
 use crate::client::ids::WireId;
 use crate::errors::Error;
-use crate::messages::{unknown_message_type_notice, IncomingMessages, Notice, ResponseMessage, MESSAGE_ID_LEN};
+use crate::messages::{IncomingMessages, ResponseMessage, MESSAGE_ID_LEN};
+use crate::notices::{DroppedFrame, NoticeEvent};
 use crate::subscriptions::common::RoutedItem;
 
 // Poison recovery. Locks taken through these helpers guard state that each
@@ -44,12 +46,12 @@ pub(crate) fn poison_with<G>(acquire: impl FnOnce() -> G + Send) {
     });
 }
 
-/// Sink for unrouted notices observed during the handshake. Production impls
-/// forward to the per-feature notice broadcaster owned by `Connection`, so
-/// handshake-time notices reach any pre-bound `NoticeStream` the user obtained
-/// from `ClientBuilder::connect_with_notice_stream`.
+/// Sink for unrouted notice-stream events observed during the handshake.
+/// Production impls forward to the per-feature notice broadcaster owned by
+/// `Connection`, so handshake-time events reach any pre-bound `NoticeStream`
+/// the user obtained from `ClientBuilder::connect_with_notice_stream`.
 pub(crate) trait NoticeSink: Send + Sync {
-    fn deliver(&self, notice: Notice);
+    fn deliver(&self, event: NoticeEvent);
 }
 
 /// Log a routed notice/error that arrived bound to an id with no matching
@@ -58,6 +60,7 @@ pub(crate) trait NoticeSink: Send + Sync {
 pub(crate) fn log_orphan(id: WireId, item: &RoutedItem) {
     match item {
         RoutedItem::Notice(n) => info!("no recipient for notice (id={id}): {n}"),
+        RoutedItem::Gap(gap) => info!("no recipient for gap (id={id}): {gap}"),
         RoutedItem::Error(e) => info!("no recipient for error (id={id}): {e}"),
         RoutedItem::Response(_) => {}
     }
@@ -70,10 +73,10 @@ pub(crate) fn log_orphan(id: WireId, item: &RoutedItem) {
 ///
 /// - **Unknown message kind** ([`IncomingMessages::NotValid`]) — nothing can
 ///   ever route this, and it is the shape a framing slip takes. Published to
-///   the notice stream as [`UNKNOWN_MESSAGE_TYPE_CODE`](crate::messages::UNKNOWN_MESSAGE_TYPE_CODE) so a consumer can react
-///   programmatically rather than by reading logs.
+///   the notice stream as [`DroppedFrame::UnknownType`] so a consumer can
+///   react programmatically rather than by reading logs.
 /// - **Known kind, nobody listening** — an ordinary steady-state condition, so
-///   it stays at `info` and raises no notice.
+///   it stays at `info` and raises no event.
 ///
 /// The blocking transport logged both at `info` and the async transport logged
 /// neither, which is how the incident in
@@ -81,7 +84,7 @@ pub(crate) fn log_orphan(id: WireId, item: &RoutedItem) {
 /// decode error.
 pub(crate) fn report_unroutable_frame(message: &ResponseMessage, notice_sink: &dyn NoticeSink) {
     if message.message_type() == IncomingMessages::NotValid {
-        notice_sink.deliver(unknown_message_type_notice(message));
+        DroppedFrame::unknown_type(message).report(notice_sink);
     } else {
         info!("no recipient found for: {message:?}");
     }
@@ -230,6 +233,68 @@ impl FibonacciBackoff {
             self.current = next;
         }
         Duration::from_secs(self.current)
+    }
+}
+
+/// How many live executions can await their commission report. Past it the
+/// oldest is dropped, and its report reaches no live stream. Bounds the ids
+/// whose report never comes, which otherwise stay until a reset.
+pub(crate) const LIVE_EXECUTIONS_CAPACITY: usize = 10_000;
+
+/// This client's live executions still awaiting their commission report.
+///
+/// A commission report carries an execution id and no request or client id,
+/// and TWS sends one for the live fill plus one inside each `executions`
+/// reply that lists the fill (`docs/wire-facts/orders.md`). Only the first
+/// report for a live execution goes to the order subscriptions and the order
+/// update stream; the copies in replies reach only the requests that asked.
+#[derive(Debug, Default)]
+pub(crate) struct LiveExecutions {
+    state: Mutex<LiveExecutionsState>,
+}
+
+#[derive(Debug, Default)]
+struct LiveExecutionsState {
+    ids: HashSet<String>,
+    /// `ids` in arrival order, oldest first, for eviction. May hold ids
+    /// already taken; eviction skips them.
+    order: VecDeque<String>,
+}
+
+impl LiveExecutions {
+    /// Record a live execution of this client's.
+    pub(crate) fn insert(&self, execution_id: &str) {
+        let mut state = lock(&self.state);
+        if !state.ids.insert(execution_id.to_owned()) {
+            return;
+        }
+        state.order.push_back(execution_id.to_owned());
+        while state.ids.len() > LIVE_EXECUTIONS_CAPACITY {
+            let Some(oldest) = state.order.pop_front() else { break };
+            state.ids.remove(&oldest);
+        }
+        // Taken ids linger in `order`; drop them once they dominate.
+        if state.order.len() > 2 * LIVE_EXECUTIONS_CAPACITY {
+            let LiveExecutionsState { ids, order } = &mut *state;
+            order.retain(|id| ids.contains(id));
+        }
+    }
+
+    /// Whether this is the first commission report for a live execution,
+    /// which the live streams receive. Takes the id, so later reports for it
+    /// (the copies in `executions` replies) return false.
+    pub(crate) fn take(&self, execution_id: &str) -> bool {
+        lock(&self.state).ids.remove(execution_id)
+    }
+
+    /// Forget every execution: a reset ends the session.
+    pub(crate) fn clear(&self) {
+        *lock(&self.state) = LiveExecutionsState::default();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        lock(&self.state).ids.len()
     }
 }
 

@@ -39,13 +39,13 @@ The crate enforces that at least one of the two features is enabled; both may be
 ```toml
 [dependencies]
 # Default async client
-ibapi = "5.8"
+ibapi = "6.0"
 
 # Sync-only (disable defaults)
-ibapi = { version = "5.8", default-features = false, features = ["sync"] }
+ibapi = { version = "6.0", default-features = false, features = ["sync"] }
 
 # Async + blocking together
-ibapi = { version = "5.8", default-features = false, features = ["sync", "async"] }
+ibapi = { version = "6.0", default-features = false, features = ["sync", "async"] }
 ```
 
 ## Testing with Features
@@ -80,7 +80,7 @@ cargo clippy --lib --target wasm32-wasip2 --no-default-features --features async
 - Crossbeam channels for communication
 - Blocking I/O operations
 - Returns `Result<T, Error>`
-- Subscriptions implement `Iterator`
+- Subscriptions implement `IntoIterator` (by value and by reference) and offer `iter()`, `iter_data()` and `next()`
 
 ### Async Mode
 - Uses the `tokio` runtime

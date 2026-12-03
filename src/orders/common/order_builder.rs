@@ -28,7 +28,7 @@
 //!   build the [`Order`](crate::orders::Order) here and submit via the lower-level
 //!   `place_order` / `submit_order` methods on [`Client`](crate::Client). For BYO-id
 //!   with the fluent builder,
-//!   [`OrderBuilder::build_order`](crate::orders::OrderBuilder::build_order)
+//!   [`OrderBuilder::build`](crate::orders::OrderBuilder::build)
 //!   returns the bare [`Order`](crate::orders::Order) without submitting.
 //! - **Offline construction**: tests, fixtures, or examples that illustrate order shapes
 //!   without a live connection.
@@ -45,12 +45,15 @@
 //! trailing stop limit, pegged to stock or benchmark) are only on the builder. The 4-argument
 //! functions left here take two prices in the fluent builder's order (`discretionary`,
 //! `trailing_stop`, `pegged_to_midpoint`) or arguments of distinct types (`volatility`,
-//! `limit_order_with_manual_order_time`).
+//! `limit_order_with_manual_order_time`, `attach_adjustable_stop`).
 
 use crate::builder::ValidationError;
+use crate::orders::builder::types::Price;
 use crate::orders::builder::validation::validate_bracket_prices;
-use crate::orders::builder::{BracketPrices, Price, TrailBy};
+use crate::orders::builder::{BracketPrices, TrailBy};
 use crate::orders::{Action, AdjustableTrailingUnit, OcaType, Order, OrderComboLeg, OrderId, OrderType, TagValue, TimeInForce, VolatilityType};
+use crate::ToField;
+use time::OffsetDateTime;
 
 /// An auction order is entered into the electronic trading system during the pre-market opening period for execution at the
 /// Calculated Opening Price (COP). If your order is not filled on the open, the order is re-submitted as a limit order with
@@ -514,7 +517,12 @@ pub fn pegged_to_midpoint(action: Action, quantity: f64, offset: f64, limit_pric
 /// Products: CFD, BAG, FOP, CASH, FUT, OPT, STK, WAR
 ///
 /// Returns the parent (LMT at `prices.entry`), take-profit (LMT) and stop-loss (STP) orders, with
-/// ids `parent_order_id`, `+1` and `+2`. Fails with [`ValidationError::InvalidPrice`] for a
+/// [`Order::order_id`] `parent_order_id`, `+1` and `+2`, and the children's `parent_id`
+/// `parent_order_id`. `place_order` sends the id it is passed, not `Order::order_id`. Place each
+/// order under its own `order_id`, as in the example; under any other id, the children's
+/// `parent_id` names a different order. The client's bracket builder,
+/// [`BracketOrderBuilder`](crate::orders::BracketOrderBuilder), takes the ids from the client
+/// in `submit_all` and numbers the orders itself. Fails with [`ValidationError::InvalidPrice`] for a
 /// non-finite price, and [`ValidationError::InvalidBracketOrder`] when the take profit and stop
 /// loss are on the wrong side of the entry.
 ///
@@ -529,6 +537,9 @@ pub fn pegged_to_midpoint(action: Action, quantity: f64, offset: f64, limit_pric
 /// let orders = bracket_order(100, Action::Buy, 10.0, prices)?;
 /// assert_eq!(orders.len(), 3);
 /// assert_eq!(orders[2].aux_price, Some(45.0));
+///
+/// // Place each under its own id:
+/// // client.submit_orders(orders.iter().map(|order| (order.order_id, &contract, order))) // .await on async
 /// # Ok::<(), ibapi::builder::ValidationError>(())
 /// ```
 pub fn bracket_order(
@@ -861,6 +872,11 @@ pub fn relative_market_combo(action: Action, quantity: f64) -> Order {
 /// of taking on a single position.
 /// Products: BOND, CASH, FUT, FOP, STK, OPT, WAR
 ///
+/// Pass an explicit `oca_type`. This function does not check it: with [`OcaType::None`] it
+/// returns orders that `place_order`, `submit_order` and `submit_orders` refuse with
+/// [`Error::Validation`](crate::Error::Validation), sending nothing, because the type is left
+/// off the wire and TWS echoes such a group as `ReduceWithoutBlock`.
+///
 /// # Examples
 ///
 /// ```
@@ -868,15 +884,15 @@ pub fn relative_market_combo(action: Action, quantity: f64) -> Order {
 ///
 /// let orders = order_builder::one_cancels_all(
 ///     "MyOCA",
+///     OcaType::CancelWithBlock,
 ///     vec![
 ///         order_builder::limit_order(Action::Buy, 100.0, 50.0),
 ///         order_builder::limit_order(Action::Buy, 100.0, 49.0),
 ///     ],
-///     OcaType::CancelWithBlock,
 /// );
 /// assert!(orders.iter().all(|order| order.oca_group == "MyOCA"));
 /// ```
-pub fn one_cancels_all(oca_group: &str, mut oca_orders: Vec<Order>, oca_type: OcaType) -> Vec<Order> {
+pub fn one_cancels_all(oca_group: &str, oca_type: OcaType, mut oca_orders: Vec<Order>) -> Vec<Order> {
     for order in &mut oca_orders {
         order.oca_group = oca_group.to_owned();
         order.oca_type = oca_type;
@@ -970,6 +986,10 @@ pub struct Adjustment {
 /// A STP order attached to `parent`, on the opposite side, that becomes another STP, a STP LMT
 /// or a TRAIL order once the market reaches the adjustment's trigger price.
 ///
+/// `parent_order_id` is the id `parent` is placed under, and becomes the stop's `parent_id`.
+/// `parent.order_id` is not read: `place_order` doesn't send it, and an order from the fluent
+/// builder leaves it `0`, the unset `parent_id`.
+///
 /// # Examples
 ///
 /// ```
@@ -977,9 +997,9 @@ pub struct Adjustment {
 /// use ibapi::orders::order_builder::{attach_adjustable_stop, limit_order, AdjustTo, Adjustment};
 /// use ibapi::orders::{Action, OrderType, AdjustableTrailingUnit};
 ///
-/// let mut parent = limit_order(Action::Buy, 100.0, 30.0);
-/// parent.order_id = 1;
+/// let parent = limit_order(Action::Buy, 100.0, 30.0);
 /// let stop = attach_adjustable_stop(
+///     1,
 ///     &parent,
 ///     29.0,
 ///     Adjustment {
@@ -991,9 +1011,9 @@ pub struct Adjustment {
 /// assert_eq!(stop.adjusted_order_type, Some(OrderType::TrailingStop));
 /// assert_eq!(stop.adjustable_trailing_unit, AdjustableTrailingUnit::Percent);
 /// ```
-pub fn attach_adjustable_stop(parent: &Order, stop_price: f64, adjustment: Adjustment) -> Order {
+pub fn attach_adjustable_stop(parent_order_id: impl Into<OrderId>, parent: &Order, stop_price: f64, adjustment: Adjustment) -> Order {
     let mut order = stop(parent.action.reverse(), parent.total_quantity, stop_price);
-    order.parent_id = parent.order_id;
+    order.parent_id = parent_order_id.into().value();
     order.trigger_price = Some(adjustment.trigger_price);
 
     match adjustment.to {
@@ -1159,19 +1179,20 @@ pub fn limit_ibkrats(action: Action, quantity: f64, limit_price: f64) -> Order {
     }
 }
 
-/// Build a limit order while overriding the manual order time field.
+/// Build a limit order with a manual order time, sent in UTC as `yyyymmdd hh:mm:ss UTC`.
 ///
 /// # Examples
 ///
 /// ```
 /// use ibapi::orders::{order_builder, Action};
+/// use time::macros::datetime;
 ///
-/// let order = order_builder::limit_order_with_manual_order_time(Action::Buy, 100.0, 50.0, "20240102 09:30:00 US/Eastern");
-/// assert_eq!(order.manual_order_time, "20240102 09:30:00 US/Eastern");
+/// let order = order_builder::limit_order_with_manual_order_time(Action::Buy, 100.0, 50.0, datetime!(2024-01-02 09:30 -5));
+/// assert_eq!(order.manual_order_time, "20240102 14:30:00 UTC");
 /// ```
-pub fn limit_order_with_manual_order_time(action: Action, quantity: f64, limit_price: f64, manual_order_time: &str) -> Order {
+pub fn limit_order_with_manual_order_time(action: Action, quantity: f64, limit_price: f64, manual_order_time: OffsetDateTime) -> Order {
     let mut order = limit_order(action, quantity, limit_price);
-    manual_order_time.clone_into(&mut order.manual_order_time);
+    order.manual_order_time = manual_order_time.to_field();
 
     order
 }

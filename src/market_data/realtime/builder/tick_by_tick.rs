@@ -20,21 +20,94 @@ mod tests;
 /// flag on the trade and mid-point streams — so it lives on the
 /// [`.bid_ask(...)`](Self::bid_ask) terminal alone.
 ///
+/// Defaults: `numberOfTicks` 0, no historical ticks requested (see [`.history(n)`](Self::history)).
+///
 /// [`Subscription`]: crate::subscriptions::Subscription
 #[must_use = "TickByTickBuilder does nothing until you call .last(), .all_last(), .bid_ask(...), or .mid_point()"]
 pub struct TickByTickBuilder<'a, C> {
     client: &'a C,
     contract: &'a Contract,
-    number_of_ticks: i32,
+    history: u16,
 }
 
 impl<'a, C> TickByTickBuilder<'a, C> {
-    pub(crate) fn new(client: &'a C, contract: &'a Contract, number_of_ticks: i32) -> Self {
+    pub(crate) fn new(client: &'a C, contract: &'a Contract) -> Self {
         Self {
             client,
             contract,
-            number_of_ticks,
+            history: 0,
         }
+    }
+
+    /// Sets `numberOfTicks`, the count of recent ticks TWS replays before the live stream
+    /// (defaults to 0).
+    ///
+    /// The subscription yields the replayed ticks first, as the same item type as the live
+    /// ticks; nothing marks where the replay ends. TWS doesn't replay exactly `n`:
+    /// live, `n` of 1 to 10 drew from 0 to 38 ticks and larger `n` a few more than `n`, always
+    /// whole seconds of ticks. With a replay, the first tick came 2-3 s after the request
+    /// rather than under 0.5 s (live 2026-12-02,
+    /// `docs/wire-facts/market-data.md#tick-by-tick-history-arrives-as-a-historical-ticks-frame`).
+    ///
+    /// # Examples
+    #[cfg_attr(
+        feature = "sync",
+        doc = r#"
+```no_run
+use ibapi::client::blocking::Client;
+use ibapi::contracts::Contract;
+
+let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+let contract = Contract::stock("AAPL").build();
+
+let trades = client
+    .tick_by_tick(&contract)
+    .history(10)
+    .last()
+    .expect("tick-by-tick last request failed");
+
+for trade in trades.iter_data().take(20) {
+    match trade {
+        Ok(trade) => println!("{trade:?}"),
+        Err(e) => { eprintln!("error: {e:?}"); break; }
+    }
+}
+```
+"#
+    )]
+    #[cfg_attr(
+        feature = "async",
+        doc = r#"
+```no_run
+use ibapi::prelude::*;
+
+#[tokio::main]
+async fn main() {
+    let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    let contract = Contract::stock("AAPL").build();
+
+    let mut trades = client
+        .tick_by_tick(&contract)
+        .history(10)
+        .last()
+        .await
+        .expect("tick-by-tick last request failed");
+
+    while let Some(item) = trades.next().await {
+        match item {
+            Ok(SubscriptionItem::Data(t)) => println!("{t:?}"),
+            Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+            Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
+            Err(e) => { eprintln!("error: {e}"); break; }
+        }
+    }
+}
+```
+"#
+    )]
+    pub fn history(mut self, n: u16) -> Self {
+        self.history = n;
+        self
     }
 }
 
@@ -52,7 +125,7 @@ impl<'a> TickByTickBuilder<'a, crate::client::sync::Client> {
     /// let contract = Contract::stock("AAPL").build();
     ///
     /// let trades = client
-    ///     .tick_by_tick(&contract, 10)
+    ///     .tick_by_tick(&contract)
     ///     .last()
     ///     .expect("tick-by-tick last request failed");
     ///
@@ -64,7 +137,7 @@ impl<'a> TickByTickBuilder<'a, crate::client::sync::Client> {
     /// }
     /// ```
     pub fn last(self) -> Result<crate::subscriptions::sync::Subscription<TickLast>, Error> {
-        crate::market_data::realtime::sync::tick_by_tick::<TickLast>(self.client, self.contract, "Last", self.number_of_ticks, false)
+        crate::market_data::realtime::sync::tick_by_tick::<TickLast>(self.client, self.contract, "Last", self.history, false)
     }
 
     /// Subscribe to the `AllLast` trade stream (includes special-condition trades).
@@ -79,7 +152,7 @@ impl<'a> TickByTickBuilder<'a, crate::client::sync::Client> {
     /// let contract = Contract::stock("AAPL").build();
     ///
     /// let trades = client
-    ///     .tick_by_tick(&contract, 10)
+    ///     .tick_by_tick(&contract)
     ///     .all_last()
     ///     .expect("tick-by-tick all-last request failed");
     ///
@@ -91,7 +164,7 @@ impl<'a> TickByTickBuilder<'a, crate::client::sync::Client> {
     /// }
     /// ```
     pub fn all_last(self) -> Result<crate::subscriptions::sync::Subscription<TickLast>, Error> {
-        crate::market_data::realtime::sync::tick_by_tick::<TickLast>(self.client, self.contract, "AllLast", self.number_of_ticks, false)
+        crate::market_data::realtime::sync::tick_by_tick::<TickLast>(self.client, self.contract, "AllLast", self.history, false)
     }
 
     /// Subscribe to the `BidAsk` stream. Pass [`IgnoreSize::Yes`] to skip updates
@@ -108,7 +181,7 @@ impl<'a> TickByTickBuilder<'a, crate::client::sync::Client> {
     /// let contract = Contract::stock("AAPL").build();
     ///
     /// let quotes = client
-    ///     .tick_by_tick(&contract, 10)
+    ///     .tick_by_tick(&contract)
     ///     .bid_ask(IgnoreSize::No)
     ///     .expect("tick-by-tick bid/ask request failed");
     ///
@@ -124,7 +197,7 @@ impl<'a> TickByTickBuilder<'a, crate::client::sync::Client> {
             self.client,
             self.contract,
             "BidAsk",
-            self.number_of_ticks,
+            self.history,
             matches!(ignore_size, IgnoreSize::Yes),
         )
     }
@@ -141,7 +214,7 @@ impl<'a> TickByTickBuilder<'a, crate::client::sync::Client> {
     /// let contract = Contract::stock("AAPL").build();
     ///
     /// let midpoints = client
-    ///     .tick_by_tick(&contract, 10)
+    ///     .tick_by_tick(&contract)
     ///     .mid_point()
     ///     .expect("tick-by-tick mid-point request failed");
     ///
@@ -153,7 +226,7 @@ impl<'a> TickByTickBuilder<'a, crate::client::sync::Client> {
     /// }
     /// ```
     pub fn mid_point(self) -> Result<crate::subscriptions::sync::Subscription<TickMidpoint>, Error> {
-        crate::market_data::realtime::sync::tick_by_tick::<TickMidpoint>(self.client, self.contract, "MidPoint", self.number_of_ticks, false)
+        crate::market_data::realtime::sync::tick_by_tick::<TickMidpoint>(self.client, self.contract, "MidPoint", self.history, false)
     }
 }
 
@@ -172,7 +245,7 @@ impl<'a> TickByTickBuilder<'a, crate::client::r#async::Client> {
     ///     let contract = Contract::stock("AAPL").build();
     ///
     ///     let mut trades = client
-    ///         .tick_by_tick(&contract, 10)
+    ///         .tick_by_tick(&contract)
     ///         .last()
     ///         .await
     ///         .expect("tick-by-tick last request failed");
@@ -181,13 +254,14 @@ impl<'a> TickByTickBuilder<'a, crate::client::r#async::Client> {
     ///         match item {
     ///             Ok(SubscriptionItem::Data(t)) => println!("{t:?}"),
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => { eprintln!("error: {e}"); break; }
     ///         }
     ///     }
     /// }
     /// ```
     pub async fn last(self) -> Result<crate::subscriptions::r#async::Subscription<TickLast>, Error> {
-        crate::market_data::realtime::r#async::tick_by_tick::<TickLast>(self.client, self.contract, "Last", self.number_of_ticks, false).await
+        crate::market_data::realtime::r#async::tick_by_tick::<TickLast>(self.client, self.contract, "Last", self.history, false).await
     }
 
     /// Subscribe to the `AllLast` trade stream (includes special-condition trades).
@@ -203,7 +277,7 @@ impl<'a> TickByTickBuilder<'a, crate::client::r#async::Client> {
     ///     let contract = Contract::stock("AAPL").build();
     ///
     ///     let mut trades = client
-    ///         .tick_by_tick(&contract, 10)
+    ///         .tick_by_tick(&contract)
     ///         .all_last()
     ///         .await
     ///         .expect("tick-by-tick all-last request failed");
@@ -212,13 +286,14 @@ impl<'a> TickByTickBuilder<'a, crate::client::r#async::Client> {
     ///         match item {
     ///             Ok(SubscriptionItem::Data(t)) => println!("{t:?}"),
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => { eprintln!("error: {e}"); break; }
     ///         }
     ///     }
     /// }
     /// ```
     pub async fn all_last(self) -> Result<crate::subscriptions::r#async::Subscription<TickLast>, Error> {
-        crate::market_data::realtime::r#async::tick_by_tick::<TickLast>(self.client, self.contract, "AllLast", self.number_of_ticks, false).await
+        crate::market_data::realtime::r#async::tick_by_tick::<TickLast>(self.client, self.contract, "AllLast", self.history, false).await
     }
 
     /// Subscribe to the `BidAsk` stream. Pass [`IgnoreSize::Yes`] to skip updates
@@ -235,7 +310,7 @@ impl<'a> TickByTickBuilder<'a, crate::client::r#async::Client> {
     ///     let contract = Contract::stock("AAPL").build();
     ///
     ///     let mut quotes = client
-    ///         .tick_by_tick(&contract, 10)
+    ///         .tick_by_tick(&contract)
     ///         .bid_ask(IgnoreSize::No)
     ///         .await
     ///         .expect("tick-by-tick bid/ask request failed");
@@ -244,6 +319,7 @@ impl<'a> TickByTickBuilder<'a, crate::client::r#async::Client> {
     ///         match item {
     ///             Ok(SubscriptionItem::Data(q)) => println!("{q:?}"),
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => { eprintln!("error: {e}"); break; }
     ///         }
     ///     }
@@ -254,7 +330,7 @@ impl<'a> TickByTickBuilder<'a, crate::client::r#async::Client> {
             self.client,
             self.contract,
             "BidAsk",
-            self.number_of_ticks,
+            self.history,
             matches!(ignore_size, IgnoreSize::Yes),
         )
         .await
@@ -273,7 +349,7 @@ impl<'a> TickByTickBuilder<'a, crate::client::r#async::Client> {
     ///     let contract = Contract::stock("AAPL").build();
     ///
     ///     let mut midpoints = client
-    ///         .tick_by_tick(&contract, 10)
+    ///         .tick_by_tick(&contract)
     ///         .mid_point()
     ///         .await
     ///         .expect("tick-by-tick mid-point request failed");
@@ -282,12 +358,13 @@ impl<'a> TickByTickBuilder<'a, crate::client::r#async::Client> {
     ///         match item {
     ///             Ok(SubscriptionItem::Data(m)) => println!("{m:?}"),
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => { eprintln!("error: {e}"); break; }
     ///         }
     ///     }
     /// }
     /// ```
     pub async fn mid_point(self) -> Result<crate::subscriptions::r#async::Subscription<TickMidpoint>, Error> {
-        crate::market_data::realtime::r#async::tick_by_tick::<TickMidpoint>(self.client, self.contract, "MidPoint", self.number_of_ticks, false).await
+        crate::market_data::realtime::r#async::tick_by_tick::<TickMidpoint>(self.client, self.contract, "MidPoint", self.history, false).await
     }
 }

@@ -80,13 +80,13 @@ impl StreamDecoder<PositionUpdate> for PositionUpdate {
     fn decode(_context: &DecoderContext, message: &ResponseMessage) -> Result<Self, Error> {
         match message.message_type() {
             IncomingMessages::Position => Ok(PositionUpdate::Position(decoders::decode_position(message)?)),
-            IncomingMessages::PositionEnd => Ok(PositionUpdate::PositionEnd),
+            IncomingMessages::PositionEnd => Ok(PositionUpdate::End),
             _ => Err(Error::unexpected_response(message)),
         }
     }
 
     fn is_batch_end(&self) -> bool {
-        matches!(self, PositionUpdate::PositionEnd)
+        matches!(self, PositionUpdate::End)
     }
 
     /// Live, paper TWS 223: a request sent after a 1100 drew 2151 and then
@@ -107,13 +107,13 @@ impl StreamDecoder<PositionUpdateMulti> for PositionUpdateMulti {
     fn decode(_context: &DecoderContext, message: &ResponseMessage) -> Result<Self, Error> {
         match message.message_type() {
             IncomingMessages::PositionMulti => Ok(PositionUpdateMulti::Position(decoders::decode_position_multi(message)?)),
-            IncomingMessages::PositionMultiEnd => Ok(PositionUpdateMulti::PositionEnd),
+            IncomingMessages::PositionMultiEnd => Ok(PositionUpdateMulti::End),
             _ => Err(Error::unexpected_response(message)),
         }
     }
 
     fn is_batch_end(&self) -> bool {
-        matches!(self, PositionUpdateMulti::PositionEnd)
+        matches!(self, PositionUpdateMulti::End)
     }
 
     fn cancel_message(_server_version: i32, request_id: Option<i32>, _context: Option<&DecoderContext>) -> Result<Option<Vec<u8>>, Error> {

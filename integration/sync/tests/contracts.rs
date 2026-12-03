@@ -11,21 +11,21 @@ fn contract_details_stock() {
     let client = connect(&client_id);
 
     let contract = Contract::stock("AAPL").build();
-    let details = client.contract_details(&contract).expect("contract_details failed");
+    let details = client.contract_details(&contract).fetch().expect("contract_details failed");
 
     assert!(!details.is_empty());
     assert_eq!(details[0].contract.symbol.0, "AAPL");
 }
 
 #[test]
-fn contract_details_stream_matches_collect() {
+fn contract_details_subscribe_matches_fetch() {
     let client_id = ClientId::get();
     let client = connect(&client_id);
     let contract = Contract::stock("AAPL").build();
 
-    let collected = client.contract_details(&contract).expect("contract_details failed");
+    let collected = client.contract_details(&contract).fetch().expect("contract_details failed");
 
-    let request = client.contract_details_stream(&contract);
+    let request = client.contract_details(&contract);
     let request_id = request.request_id();
     let subscription = request.subscribe().expect("subscribe failed");
     assert_eq!(subscription.request_id(), Some(request_id));
@@ -34,6 +34,7 @@ fn contract_details_stream_matches_collect() {
     while let Some(item) = subscription.next() {
         match item.expect("stream item") {
             SubscriptionItem::Data(details) => streamed.push(details.contract.contract_id),
+            SubscriptionItem::Gap(gap) => panic!("unexpected gap: {gap}"),
             SubscriptionItem::Notice(notice) => eprintln!("notice: {notice}"),
         }
     }
@@ -44,19 +45,20 @@ fn contract_details_stream_matches_collect() {
 }
 
 #[test]
-fn contract_details_stream_early_drop_leaves_client_usable() {
+fn contract_details_subscribe_early_drop_leaves_client_usable() {
     let client_id = ClientId::get();
     let client = connect(&client_id);
 
     let broad = spy_calls_one_month();
 
-    let subscription = client.contract_details_stream(&broad).subscribe().expect("subscribe failed");
+    let subscription = client.contract_details(&broad).subscribe().expect("subscribe failed");
     let rows = subscription.iter_data().take(5).collect::<Result<Vec<_>, _>>().expect("rows");
     assert_eq!(rows.len(), 5);
     drop(subscription); // writes cancelContractData
 
     let details = client
         .contract_details(&Contract::stock("AAPL").build())
+        .fetch()
         .expect("client unusable after early drop");
     assert!(!details.is_empty());
 }
@@ -76,12 +78,12 @@ fn spy_calls_one_month() -> Contract {
 }
 
 #[test]
-fn contract_details_stream_buffer_limit_fails_a_stalled_reader() {
+fn contract_details_subscribe_buffer_limit_fails_a_stalled_reader() {
     let client_id = ClientId::get();
     let client = connect(&client_id);
 
     let subscription = client
-        .contract_details_stream(&spy_calls_one_month())
+        .contract_details(&spy_calls_one_month())
         .buffer_limit(5)
         .subscribe()
         .expect("subscribe failed");
@@ -95,22 +97,19 @@ fn contract_details_stream_buffer_limit_fails_a_stalled_reader() {
 }
 
 #[test]
-fn contract_details_stream_cancel_and_drain_ends() {
+fn contract_details_subscribe_cancel_and_drain_ends() {
     // Observed live: TWS sends the rest of the result after the cancel, then
     // the end marker, so the drain ends with `Ended`.
     let client_id = ClientId::get();
     let client = connect(&client_id);
 
-    let subscription = client
-        .contract_details_stream(&spy_calls_one_month())
-        .subscribe()
-        .expect("subscribe failed");
+    let subscription = client.contract_details(&spy_calls_one_month()).subscribe().expect("subscribe failed");
     for _ in 0..3 {
         subscription.next().expect("a row").expect("row");
     }
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    let outcome = subscription.cancel_and_drain(deadline).expect("drain failed");
+    let timeout = std::time::Duration::from_secs(30);
+    let outcome = subscription.cancel_and_drain(timeout).expect("drain failed");
     assert_eq!(outcome, Drained::Ended);
 }
 
@@ -129,7 +128,7 @@ fn contract_details_bond() {
         ..Default::default()
     };
 
-    let details = client.contract_details(&bonds).expect("contract_details failed");
+    let details = client.contract_details(&bonds).fetch().expect("contract_details failed");
 
     assert!(!details.is_empty(), "bond query returned no rows");
     assert!(details.iter().all(|d| d.contract.security_type == Some(SecurityType::Bond)));
@@ -141,7 +140,7 @@ fn contract_details_futures() {
     let client = connect(&client_id);
 
     let contract = Contract::futures("ES").next_quarter().on_exchange("CME").build();
-    let details = client.contract_details(&contract).expect("contract_details failed");
+    let details = client.contract_details(&contract).fetch().expect("contract_details failed");
 
     assert!(!details.is_empty());
     assert_eq!(details[0].contract.symbol.0, "ES");
@@ -153,10 +152,23 @@ fn contract_details_continuous_futures() {
     let client = connect(&client_id);
 
     let contract = Contract::continuous_futures("ES").on_exchange("CME").build();
-    let details = client.contract_details(&contract).expect("contract_details failed");
+    let details = client.contract_details(&contract).fetch().expect("contract_details failed");
 
     assert!(!details.is_empty());
     assert_eq!(details[0].contract.symbol.0, "ES");
+}
+
+#[test]
+fn front_month_resolves_the_future() {
+    let client_id = ClientId::get();
+    let client = connect(&client_id);
+
+    let es = Contract::continuous_futures("ES").on_exchange("CME").build();
+    let front = client.front_month(&es).expect("front_month failed");
+
+    assert_eq!(front.contract.symbol.0, "ES");
+    assert_eq!(front.contract.security_type, Some(SecurityType::Future));
+    assert!(front.contract.contract_id > 0);
 }
 
 #[test]
@@ -165,7 +177,7 @@ fn contract_details_forex() {
     let client = connect(&client_id);
 
     let contract = Contract::forex("EUR", "USD").build();
-    let details = client.contract_details(&contract).expect("contract_details failed");
+    let details = client.contract_details(&contract).fetch().expect("contract_details failed");
 
     assert!(!details.is_empty());
     assert_eq!(details[0].contract.security_type, Some(SecurityType::ForexPair));
@@ -205,23 +217,13 @@ fn market_rule_returns_increments() {
 }
 
 #[test]
-fn cancel_contract_details_succeeds() {
-    let client_id = ClientId::get();
-    let client = connect(&client_id);
-
-    // Cancel with an arbitrary request_id - should not error even if no request is pending
-    let result = client.cancel_contract_details(99999);
-    assert!(result.is_ok(), "cancel_contract_details failed: {:?}", result.err());
-}
-
-#[test]
 fn option_chain_returns_data() {
     let client_id = ClientId::get();
     let client = connect(&client_id);
 
     // Get AAPL contract_id first
     let contract = Contract::stock("AAPL").build();
-    let details = client.contract_details(&contract).expect("contract_details failed");
+    let details = client.contract_details(&contract).fetch().expect("contract_details failed");
     let con_id = details[0].contract.contract_id;
 
     let subscription = client

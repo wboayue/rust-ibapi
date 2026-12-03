@@ -21,14 +21,19 @@ impl Client {
     ///
     /// The stream first replays the full position list and then sends incremental updates.
     ///
+    /// Overlapping requests each read their own reply. A request made after a dropped or
+    /// cancelled one first waits for that request's reply, which TWS still sends: a
+    /// `cancelPositions` written right after the request still drew every position and the
+    /// `PositionEnd`. A request-less 2151 (below) or a reconnect clears the wait.
+    ///
     /// # Errors
     ///
     /// The stream ends with `Err(Error::Notice)` of code
-    /// [`POSITIONS_UNAVAILABLE_CODE`](crate::POSITIONS_UNAVAILABLE_CODE) (2151, "Positions info is
+    /// [`POSITIONS_UNAVAILABLE_CODE`](crate::notices::POSITIONS_UNAVAILABLE_CODE) (2151, "Positions info is
     /// not available yet.") if TWS answers that before the first `PositionEnd`. TWS sends it during
-    /// an internet outage (after a 1100) and then nothing more for the request. A new request
-    /// sent after the 1102 is expected to be answered; that is unverified on a client whose
-    /// earlier request got 2151. A stream that already has its `PositionEnd` yields the 2151 as a notice
+    /// an internet outage (after a 1100), about 30 s after the request, and then nothing more for
+    /// it. A new request sent after the 1102 is answered, including on a client whose earlier
+    /// request got 2151. A stream that already has its `PositionEnd` yields the 2151 as a notice
     /// and stays open. To bound the wait for `PositionEnd` itself, wrap each `next()` in
     /// `tokio::time::timeout`.
     ///
@@ -48,8 +53,9 @@ impl Client {
     ///     while let Some(item) = subscription.next().await {
     ///         match item {
     ///             Ok(SubscriptionItem::Data(PositionUpdate::Position(position))) => println!("{position:?}"),
-    ///             Ok(SubscriptionItem::Data(PositionUpdate::PositionEnd))        => println!("initial set of positions received"),
+    ///             Ok(SubscriptionItem::Data(PositionUpdate::End)) => println!("initial set of positions received"),
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => eprintln!("Error: {e}"),
     ///         }
     ///     }
@@ -188,25 +194,22 @@ impl Client {
     /// ```no_run
     /// use ibapi::Client;
     /// use ibapi::accounts::AccountSummaryTags;
-    /// use ibapi::accounts::types::AccountGroup;
     /// use futures::StreamExt;
     ///
     /// #[tokio::main]
     /// async fn main() {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///
-    ///     let group = AccountGroup("All".to_string());
-    ///
-    ///     let mut subscription = client.account_summary(&group, AccountSummaryTags::ALL).await.expect("error requesting account summary");
+    ///     let mut subscription = client.account_summary("All", AccountSummaryTags::ALL).await.expect("error requesting account summary");
     ///
     ///     while let Some(summary) = subscription.next().await {
     ///         println!("{summary:?}")
     ///     }
     /// }
     /// ```
-    pub async fn account_summary(&self, group: &AccountGroup, tags: &[&str]) -> Result<Subscription<AccountSummaryResult>, Error> {
+    pub async fn account_summary(&self, group: impl Into<AccountGroup>, tags: &[&str]) -> Result<Subscription<AccountSummaryResult>, Error> {
         let builder = self.request();
-        let request = encoders::encode_request_account_summary(builder.request_id(), group, tags)?;
+        let request = encoders::encode_request_account_summary(builder.request_id(), &group.into(), tags)?;
         builder.send(request).await
     }
 
@@ -240,18 +243,16 @@ impl Client {
     /// ```no_run
     /// use ibapi::Client;
     /// use ibapi::accounts::AccountSummaryTags;
-    /// use ibapi::accounts::types::AccountGroup;
     /// use std::time::Duration;
     ///
     /// #[tokio::main]
     /// async fn main() {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     ///
-    ///     let group = AccountGroup("All".to_string());
     ///     let tags = &[AccountSummaryTags::NET_LIQUIDATION];
     ///
     ///     let mut snapshots = client
-    ///         .account_summary_snapshots(&group, tags, Duration::from_secs(1))
+    ///         .account_summary_snapshots("All", tags, Duration::from_secs(1))
     ///         .await
     ///         .expect("error requesting account summary");
     ///
@@ -261,7 +262,12 @@ impl Client {
     ///     }
     /// }
     /// ```
-    pub async fn account_summary_snapshots(&self, group: &AccountGroup, tags: &[&str], quiet: Duration) -> Result<AccountSummarySnapshots, Error> {
+    pub async fn account_summary_snapshots(
+        &self,
+        group: impl Into<AccountGroup>,
+        tags: &[&str],
+        quiet: Duration,
+    ) -> Result<AccountSummarySnapshots, Error> {
         let subscription = self.account_summary(group, tags).await?;
 
         Ok(AccountSummarySnapshots {
@@ -282,6 +288,15 @@ impl Client {
     /// dropped subscription is released by a spawned task, so a request made right
     /// after the drop can still be refused. To stream several accounts at once, use
     /// [`account_updates_multi`](Client::account_updates_multi).
+    ///
+    /// A second subscription to the account already streaming sends no request: TWS answers
+    /// a repeated subscribe with nothing. It starts from the values the client holds for the
+    /// stream (the latest TWS sent for each account value and position), then
+    /// [`AccountUpdate::End`] once the initial dump has ended, then live updates. Existing
+    /// subscriptions see nothing new. The copy holds one item per value and position, in the
+    /// order they first arrived, and one [`AccountUpdate::UpdateTime`], the latest. No fresh
+    /// dump is requested, so an unchanged value may date from up to TWS's 3-minute update
+    /// interval ago.
     ///
     /// # Arguments
     /// * `account` - The account id (i.e. U1234567) for which the information is requested.
@@ -312,6 +327,7 @@ impl Client {
     ///                 }
     ///             }
     ///             Ok(SubscriptionItem::Notice(n)) => eprintln!("notice: {n}"),
+    ///             Ok(SubscriptionItem::Gap(gap)) => eprintln!("gap: {gap}"),
     ///             Err(e) => eprintln!("Error: {e}"),
     ///         }
     ///     }
@@ -365,6 +381,7 @@ impl Client {
     ///                 }
     ///             }
     ///             SubscriptionItem::Notice(n) => eprintln!("notice: {n}"),
+    ///             SubscriptionItem::Gap(gap) => eprintln!("gap: {gap}"),
     ///         }
     ///     }
     ///     Ok(())
@@ -462,6 +479,9 @@ impl Client {
 
     /// Request the configured soft dollar tiers available to the account.
     ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -487,6 +507,9 @@ impl Client {
     }
 
     /// Request white-branding identity information for the logged-in user.
+    ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
     ///
     /// # Examples
     ///
@@ -521,11 +544,11 @@ impl Client {
     /// #[tokio::main]
     /// async fn main() {
     ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
-    ///     let cfg = client.request_fa(FaDataType::Groups).await.expect("request failed");
+    ///     let cfg = client.fa_config(FaDataType::Groups).await.expect("request failed");
     ///     println!("{}", cfg.xml);
     /// }
     /// ```
-    pub async fn request_fa(&self, fa_data_type: FaDataType) -> Result<FaConfig, Error> {
+    pub async fn fa_config(&self, fa_data_type: FaDataType) -> Result<FaConfig, Error> {
         request_helpers::one_shot_shared_matching(
             self,
             OutgoingMessages::RequestFA,
@@ -540,6 +563,9 @@ impl Client {
     /// # Arguments
     /// * `fa_data_type` - which FA dataset to replace.
     /// * `xml`          - the replacement configuration as an XML string.
+    ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout).
     ///
     /// # Examples
     ///
@@ -662,6 +688,29 @@ impl std::fmt::Debug for AccountSummarySnapshots {
 impl AccountSummarySnapshots {
     /// Cancels the underlying subscription. The next call to [`next`](Self::next) returns
     /// `Err(Error::Cancelled)`, then any rows not yet emitted, then `None`.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::Client;
+    /// use ibapi::accounts::AccountSummaryTags;
+    /// use std::time::Duration;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///     let mut snapshots = client
+    ///         .account_summary_snapshots("All", &[AccountSummaryTags::NET_LIQUIDATION], Duration::from_secs(1))
+    ///         .await
+    ///         .expect("error requesting account summary");
+    ///
+    ///     // Stop after the first snapshot.
+    ///     if let Some(snapshot) = snapshots.next().await {
+    ///         println!("{:?}", snapshot.expect("account summary error"));
+    ///         snapshots.cancel().await;
+    ///     }
+    /// }
+    /// ```
     pub async fn cancel(&self) {
         self.subscription.cancel().await;
     }
@@ -674,10 +723,34 @@ impl AccountSummarySnapshots {
     /// Not cancel-safe: dropping the future, as `tokio::select!` does with the branches that lose,
     /// drops the rows of a batch still being read.
     ///
-    /// If the consumer falls behind, frames are dropped and this returns `Error::Notice` with
-    /// [`SUBSCRIPTION_LAG_CODE`](crate::SUBSCRIPTION_LAG_CODE). Later snapshots may then hold
+    /// If the consumer falls behind, frames are dropped and this returns
+    /// [`Error::Gap`] with [`Gap::Lagged`](crate::subscriptions::Gap::Lagged). Later snapshots may then hold
     /// values the dropped frames updated, since TWS resends only changed tags: cancel and
     /// resubscribe for a fresh snapshot.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::Client;
+    /// use ibapi::accounts::AccountSummaryTags;
+    /// use std::time::Duration;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///     let mut snapshots = client
+    ///         .account_summary_snapshots("All", &[AccountSummaryTags::NET_LIQUIDATION], Duration::from_secs(1))
+    ///         .await
+    ///         .expect("error requesting account summary");
+    ///
+    ///     while let Some(snapshot) = snapshots.next().await {
+    ///         match snapshot {
+    ///             Ok(snapshot) => println!("{} rows", snapshot.len()),
+    ///             Err(e) => { eprintln!("error: {e}"); break; }
+    ///         }
+    ///     }
+    /// }
+    /// ```
     pub async fn next(&mut self) -> Option<Result<AccountSummarySnapshot, Error>> {
         loop {
             match self.subscription.next_batch(self.quiet).await {

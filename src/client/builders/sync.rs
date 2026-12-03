@@ -69,15 +69,10 @@ impl<'a> RequestBuilder<'a> {
     where
         T: StreamDecoder<T>,
     {
-        let bound = BufferBound::for_stream::<T>(buffer_limit)?;
+        let bound = BufferBound::for_stream::<T>(buffer_limit, context)?;
         SubscriptionBuilder::new(self.client)
             .with_context(context)
             .send_with_request_id_capped(self.request_id, message, bound)
-    }
-
-    /// Send the request without creating a subscription
-    pub fn send_raw(self, message: Vec<u8>) -> Result<InternalSubscription, Error> {
-        self.client.send_request(self.request_id, message)
     }
 }
 

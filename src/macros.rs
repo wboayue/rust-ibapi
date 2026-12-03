@@ -44,16 +44,16 @@ macro_rules! impl_str_partial_eq {
 /// caller parses directly — it intercepts empty as `field: Some(label)`, reason
 /// `"missing"`, which names the field rather than the type.
 ///
-/// The `fallback $variant` form is for open enums on inbound stream paths,
+/// The `fallback Unknown` form is for open enums on inbound stream paths,
 /// where an unrecognized value must not terminate the subscription: a
 /// non-empty string that `from_wire` does not recognize parses as
-/// `$name::$variant(raw)` instead of `Error::Parse`. Empty input is still
+/// `$name::Unknown(raw)` instead of `Error::Parse`. Empty input is still
 /// rejected — absence of a value stays an error (see
 /// `docs/rules/wire/enum-typing.md`); only an unrecognized *value* is
 /// preserved. `as_str` then borrows from `self`, so such enums implement
 /// `as_str(&self) -> &str`.
 ///
-/// The `$name { .. }` and `fallback $variant` forms also generate serde and utoipa impls that use the wire string
+/// The `$name { .. }` and `fallback Unknown` forms also generate serde and utoipa impls that use the wire string
 /// in both directions, so JSON matches what TWS sends and stays stable against
 /// Rust-side renames, and an open enum's `Unknown("X")` round-trips as `"X"`
 /// rather than the externally tagged `{"Unknown":"X"}` a derive gives the one
@@ -136,7 +136,7 @@ macro_rules! impl_wire_enum {
             }
         }
     };
-    ($name:ident, fallback $variant:ident) => {
+    ($name:ident, fallback Unknown) => {
         impl_wire_enum!(@common $name);
         impl ::std::str::FromStr for $name {
             type Err = $crate::Error;
@@ -144,7 +144,7 @@ macro_rules! impl_wire_enum {
                 if s.is_empty() {
                     return Err($crate::Error::invalid_value(s, concat!("empty ", stringify!($name))));
                 }
-                Ok(Self::from_wire(s).unwrap_or_else(|| $name::$variant(s.to_string())))
+                Ok(Self::from_wire(s).unwrap_or_else(|| $name::Unknown(s.to_string())))
             }
         }
         impl_wire_string_serde!($name);

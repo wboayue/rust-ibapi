@@ -1,4 +1,5 @@
 use super::*;
+use crate::builder::ValidationError;
 use crate::common::test_utils::helpers::{assert_request, proto_response, request_message_count, TEST_REQ_ID_FIRST};
 use crate::contracts::{Exchange, SecurityType, Symbol, TagValue};
 use crate::messages::IncomingMessages;
@@ -12,6 +13,7 @@ use crate::testdata::builders::scanner::{
 use crate::testdata::builders::ResponseProtoEncoder;
 use futures::StreamExt;
 use std::sync::Arc;
+use time::macros::date;
 
 #[tokio::test]
 async fn scanner165_keeps_queued_batches() {
@@ -19,7 +21,7 @@ async fn scanner165_keeps_queued_batches() {
         let message_bus = Arc::new(MessageBusStub::with_ordered_responses(hmds_query_then_batches(message)));
         let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
         let parameters = hmds_query_parameters();
-        let mut subscription = client.scanner_subscription(&parameters, &[]).await.unwrap();
+        let mut subscription = client.scanner_subscription(&parameters).await.unwrap();
 
         match subscription.next().await {
             Some(Ok(SubscriptionItem::Notice(notice))) => assert_hmds_query_notice(&notice, message),
@@ -50,7 +52,10 @@ async fn scanner_errors_remain_terminal() {
     for &(code, message) in TERMINAL_SCANNER_ERRORS {
         let message_bus = Arc::new(MessageBusStub::with_ordered_responses(error_then_empty_batch(code, message)));
         let client = Client::stubbed(message_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
-        let mut subscription = client.scanner_subscription(&ScannerSubscription::default(), &[]).await.unwrap();
+        let mut subscription = client
+            .scanner_subscription(&ScannerSubscription::new("STK", "TOP_PERC_GAIN"))
+            .await
+            .unwrap();
         assert!(
             matches!(subscription.next().await, Some(Err(crate::Error::Notice(notice))) if notice.code == code && notice.message == message),
             "code {code} must end the stream"
@@ -100,10 +105,10 @@ async fn scanner_subscription() {
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
 
     let subscription_params = ScannerSubscription {
-        number_of_rows: 10,
-        instrument: Some("FUT".to_string()),
+        number_of_rows: Some(10),
+        instrument: "FUT".to_string(),
         location_code: Some("FUT.US".to_string()),
-        scan_code: Some("TOP_PERC_GAIN".to_string()),
+        scan_code: "TOP_PERC_GAIN".to_string(),
         above_price: Some(50.0),
         below_price: Some(100.0),
         above_volume: Some(1000),
@@ -114,34 +119,34 @@ async fn scanner_subscription() {
         moody_rating_below: Some("AAA".to_string()),
         sp_rating_above: Some("A".to_string()),
         sp_rating_below: Some("AAA".to_string()),
-        maturity_date_above: Some("20230101".to_string()),
-        maturity_date_below: Some("20231231".to_string()),
+        maturity_date_above: Some(date!(2023 - 01 - 01)),
+        maturity_date_below: Some(date!(2023 - 12 - 31)),
         coupon_rate_above: Some(2.0),
         coupon_rate_below: Some(5.0),
         exclude_convertible: true,
         scanner_setting_pairs: Some("Annual,true".to_string()),
         stock_type_filter: Some("CORP".to_string()),
+        filter_options: vec![
+            TagValue {
+                tag: "scannerType".to_string(),
+                value: "TOP_PERC_GAIN".to_string(),
+            },
+            TagValue {
+                tag: "numberOfRows".to_string(),
+                value: "10".to_string(),
+            },
+        ],
     };
 
-    let filter = vec![
-        TagValue {
-            tag: "scannerType".to_string(),
-            value: "TOP_PERC_GAIN".to_string(),
-        },
-        TagValue {
-            tag: "numberOfRows".to_string(),
-            value: "10".to_string(),
-        },
-    ];
-
     let mut subscription = client
-        .scanner_subscription(&subscription_params, &filter)
+        .scanner_subscription(&subscription_params)
         .await
         .expect("request scanner subscription failed");
 
     let scanner_data = match subscription.next().await {
         Some(Ok(SubscriptionItem::Data(data))) => data,
         Some(Ok(SubscriptionItem::Notice(n))) => panic!("Unexpected notice: {n}"),
+        Some(Ok(SubscriptionItem::Gap(gap))) => panic!("Unexpected gap: {gap}"),
         Some(Err(e)) => panic!("Error getting scanner results: {e}"),
         None => panic!("Unexpected end of stream"),
     };
@@ -150,21 +155,25 @@ async fn scanner_subscription() {
 
     let first = &scanner_data[0];
     assert_eq!(first.rank, 0);
-    assert_eq!(first.contract_details.contract.symbol, Symbol::from("SVMH"));
-    assert_eq!(first.contract_details.contract.security_type, Some(SecurityType::Stock));
-    assert_eq!(first.contract_details.contract.exchange, Exchange::from("SMART"));
+    assert_eq!(first.contract.symbol, Symbol::from("SVMH"));
+    assert_eq!(first.contract.security_type, Some(SecurityType::Stock));
+    assert_eq!(first.contract.exchange, Exchange::from("SMART"));
+    assert_eq!(first.market_name.as_deref(), Some("NMS"));
+    assert_eq!(first.combo_key, None);
 
     let second = &scanner_data[1];
     assert_eq!(second.rank, 1);
-    assert_eq!(second.contract_details.contract.symbol, Symbol::from("GTI"));
-    assert_eq!(second.contract_details.contract.security_type, Some(SecurityType::Stock));
-    assert_eq!(second.contract_details.contract.exchange, Exchange::from("SMART"));
+    assert_eq!(second.contract.symbol, Symbol::from("GTI"));
+    assert_eq!(second.contract.security_type, Some(SecurityType::Stock));
+    assert_eq!(second.contract.exchange, Exchange::from("SMART"));
 
     let third = &scanner_data[2];
     assert_eq!(third.rank, 2);
-    assert_eq!(third.contract_details.contract.symbol, Symbol::from("LITM"));
-    assert_eq!(third.contract_details.contract.security_type, Some(SecurityType::Stock));
-    assert_eq!(third.contract_details.contract.exchange, Exchange::from("SMART"));
+    assert_eq!(third.contract.symbol, Symbol::from("LITM"));
+    assert_eq!(third.contract.security_type, Some(SecurityType::Stock));
+    assert_eq!(third.contract.exchange, Exchange::from("SMART"));
+    assert_eq!(third.market_name.as_deref(), Some("SCM"));
+    assert_eq!(third.combo_key, None);
 
     assert_eq!(request_message_count(&message_bus), 1);
     assert_request(
@@ -172,8 +181,7 @@ async fn scanner_subscription() {
         0,
         &scanner_subscription_request()
             .request_id(TEST_REQ_ID_FIRST)
-            .subscription(&subscription_params)
-            .filter(&filter),
+            .subscription(&subscription_params),
     );
 
     subscription.cancel().await;
@@ -193,13 +201,12 @@ async fn scanner_subscription_drop_sends_cancel() {
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
 
     let subscription_params = ScannerSubscription {
-        number_of_rows: 1,
-        scan_code: Some("TOP_PERC_GAIN".to_string()),
-        ..Default::default()
+        number_of_rows: Some(1),
+        ..ScannerSubscription::new("STK", "TOP_PERC_GAIN")
     };
 
     let mut subscription = client
-        .scanner_subscription(&subscription_params, &[])
+        .scanner_subscription(&subscription_params)
         .await
         .expect("request scanner subscription failed");
 
@@ -226,13 +233,12 @@ async fn scanner_subscription_no_double_cancel() {
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
 
     let subscription_params = ScannerSubscription {
-        number_of_rows: 1,
-        scan_code: Some("TOP_PERC_GAIN".to_string()),
-        ..Default::default()
+        number_of_rows: Some(1),
+        ..ScannerSubscription::new("STK", "TOP_PERC_GAIN")
     };
 
     let subscription = client
-        .scanner_subscription(&subscription_params, &[])
+        .scanner_subscription(&subscription_params)
         .await
         .expect("request scanner subscription failed");
 
@@ -244,4 +250,17 @@ async fn scanner_subscription_no_double_cancel() {
     tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
 
     assert_eq!(request_message_count(&message_bus), 2, "no double cancel");
+}
+
+#[tokio::test]
+async fn scanner_subscription_rejects_an_invalid_subscription_without_sending() {
+    for (subscription, expected) in invalid_subscriptions() {
+        let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![]));
+        let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+        match client.scanner_subscription(&subscription).await.err() {
+            Some(crate::Error::Validation(ValidationError::InvalidField { field, .. })) => assert_eq!(field, expected),
+            other => panic!("{expected}: expected InvalidField, got {other:?}"),
+        }
+        assert_eq!(request_message_count(&message_bus), 0, "{expected}: nothing is sent");
+    }
 }

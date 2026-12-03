@@ -7,7 +7,7 @@ triggers:
   - wrapping a tokio channel in a struct so both sides look alike
   - the async half of a mirrored pair would only delegate
   - deciding whether sync/async duplication is acceptable
-symbols: [BroadcastSender, broadcast::Sender, filter_data, FilterData, FilterDataStream, deliver_to_order_or_request, NoticeBroadcaster]
+symbols: [BroadcastSender, broadcast::Sender, filter_data, FilterData, FilterDataStream, process_orders, route_to_order_channel, order_routing_strategy, LiveExecutions, NoticeBroadcaster]
 related: [dual-feature-types, subscription-consumer-idiom]
 precedents: ["#512", "#872"]
 ---
@@ -24,10 +24,12 @@ callers to assume matching semantics when one half only forwards.
 
 The test is whether **both** sides have real behavior:
 
-- `deliver_to_order_or_request` — both `transport/sync.rs` and `transport/async.rs` implement the
-  routing. Acceptable duplication.
+- Order-frame routing — `process_orders` in `transport/sync.rs` and `route_to_order_channel` in
+  `transport/async.rs` each do their driver's sends; the decisions they share
+  (`order_routing_strategy`, `LiveExecutions`) live in `transport/routing.rs` and
+  `transport/common.rs`. Acceptable duplication.
 - `NoticeBroadcaster` — the sync half needs a wrapper anyway
-  (`Mutex<Option<Vec<crossbeam Sender<Notice>>>>` plus pruning of dropped receivers). tokio's
+  (`Mutex<Option<Vec<crossbeam Sender<NoticeEvent>>>>` plus pruning of dropped receivers). tokio's
   `broadcast` gives async `subscribe()` and auto-prune for free, so the async half earns its
   wrapper only through `close`, which ends every `NoticeStream`, including one subscribed after
   the close (#872).

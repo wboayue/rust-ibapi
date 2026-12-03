@@ -83,8 +83,23 @@ fn utoipa_schemas_resolve() {
     assert_eq!(market_data::realtime::WhatToShow::name(), "RealtimeWhatToShow");
     assert_eq!(orders::Action::name(), "Action");
 
+    // Data-carrying slot enums: derived schemas whose `ThirdParty` holds the location.
     for (name, schema) in [
         ("ShortSaleSlot", to_json(orders::ShortSaleSlot::schema())),
+        ("HedgeShortSale", to_json(orders::HedgeShortSale::schema())),
+    ] {
+        let variants = schema["oneOf"].as_array().unwrap_or_else(|| panic!("{name} schema is a oneOf: {schema}"));
+        let third_party = variants
+            .iter()
+            .find_map(|v| v["properties"].get("ThirdParty"))
+            .unwrap_or_else(|| panic!("{name} schema has a ThirdParty variant: {schema}"));
+        assert_eq!(
+            third_party["properties"]["designated_location"]["type"], "string",
+            "{name} ThirdParty location: {schema}"
+        );
+    }
+
+    for (name, schema) in [
         ("OcaType", to_json(orders::OcaType::schema())),
         ("TickType", to_json(contracts::tick_types::TickType::schema())),
     ] {
@@ -94,4 +109,24 @@ fn utoipa_schemas_resolve() {
 
     let contract = to_json(contracts::Contract::schema());
     assert!(contract["properties"]["symbol"].is_object(), "derived Contract schema: {contract}");
+    // An unset strike serializes as `null`, so the property is nullable and not required.
+    assert_eq!(
+        contract["properties"]["strike"]["type"],
+        json!(["number", "null"]),
+        "Contract::strike schema"
+    );
+    assert!(
+        !contract["required"].as_array().unwrap().contains(&json!("strike")),
+        "Contract::strike is not required: {contract}"
+    );
+    // The multiplier is a nullable number too, where 5.x had a string.
+    assert_eq!(
+        contract["properties"]["multiplier"]["type"],
+        json!(["number", "null"]),
+        "Contract::multiplier schema"
+    );
+    assert!(
+        !contract["required"].as_array().unwrap().contains(&json!("multiplier")),
+        "Contract::multiplier is not required: {contract}"
+    );
 }

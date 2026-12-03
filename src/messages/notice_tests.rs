@@ -56,7 +56,7 @@ fn notice_is_cancellation() {
         code: 202,
         message: "Order Cancelled - reason:".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     assert!(cancellation.is_cancellation());
     assert!(cancellation.is_informational());
@@ -68,7 +68,7 @@ fn notice_is_cancellation() {
         code: 200,
         message: "No security definition found".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     assert!(!error.is_cancellation());
 }
@@ -94,7 +94,7 @@ fn notice_is_warning() {
             code: 0,
             message: msg.to_string(),
             error_time: None,
-            advanced_order_reject_json: String::new(),
+            advanced_order_reject_json: None,
         };
         assert!(notice.is_warning(), "code 0 with message {msg:?} should be a warning");
         assert!(notice.is_informational());
@@ -118,7 +118,7 @@ fn notice_classifies_order_message_warning_from_text() {
         message: "Order Message:\nSELL 1 ES DEC'26\nWarning: Your order will not be placed at the exchange until 2026-08-17 08:30:00 US/Central."
             .to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     let rejection = Notice {
         message: "Order Message:\nOrder cannot be transmitted".to_string(),
@@ -166,7 +166,7 @@ fn notice_is_system_message() {
             code,
             message: msg.to_string(),
             error_time: None,
-            advanced_order_reject_json: String::new(),
+            advanced_order_reject_json: None,
         };
         assert!(notice.is_system_message(), "Code {} should be a system message", code);
         assert!(notice.is_informational());
@@ -181,7 +181,7 @@ fn notice_is_system_message() {
             code,
             message: format!("Non-system message with code {}", code),
             error_time: None,
-            advanced_order_reject_json: String::new(),
+            advanced_order_reject_json: None,
         };
         assert!(!notice.is_system_message(), "Code {} should not be a system message", code);
     }
@@ -214,7 +214,7 @@ fn notice_is_error() {
         code: 200,
         message: "No security definition found".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     assert!(error.is_error());
     assert!(!error.is_informational());
@@ -225,7 +225,7 @@ fn notice_is_error() {
         code: 202,
         message: "Order Cancelled".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     assert!(!cancellation.is_error());
     assert!(cancellation.is_informational());
@@ -236,7 +236,7 @@ fn notice_is_error() {
         code: 1100,
         message: "Connectivity lost".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     assert!(!system_msg.is_error());
     assert!(system_msg.is_informational());
@@ -247,7 +247,7 @@ fn notice_is_error() {
         code: 2107,
         message: "HMDS data farm connection is inactive.".to_string(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     };
     assert!(!warning.is_error());
     assert!(warning.is_informational());
@@ -258,7 +258,7 @@ fn notice_is_order_rejection() {
     let start = *ORDER_REJECTION_CODE_RANGE.start();
     let end = *ORDER_REJECTION_CODE_RANGE.end();
 
-    for code in [201, 203, 355, end - 1, end] {
+    for code in [201, 203, 355, end - 1, end, 103, 110, 461, 10244, 10311, 10317] {
         assert!(
             helpers::test_notice(code, "").is_order_rejection(),
             "code {code} should be order rejection"
@@ -271,6 +271,22 @@ fn notice_is_order_rejection() {
         assert!(
             !helpers::test_notice(code, "").is_order_rejection(),
             "code {code} should not be order rejection"
+        );
+    }
+}
+
+#[test]
+fn notice_is_order_change_rejection() {
+    for code in [104, 105, 10067, 10147, 10148, 10241, 10242] {
+        let notice = helpers::test_notice(code, "");
+        assert!(notice.is_order_change_rejection(), "code {code} should be an order change rejection");
+        assert!(notice.is_error(), "code {code} should still end the request");
+        assert_eq!(notice.log_level(), log::Level::Error, "code {code}");
+    }
+    for code in [103, 110, 161, 201, 202, 10149] {
+        assert!(
+            !helpers::test_notice(code, "").is_order_change_rejection(),
+            "code {code} should not be an order change rejection"
         );
     }
 }
@@ -309,6 +325,7 @@ fn notice_category_predicates_are_disjoint() {
                 (notice.is_system_message(), NoticeCategory::SystemMessage),
                 (notice.is_request_error(), NoticeCategory::RequestError),
                 (notice.is_order_rejection(), NoticeCategory::OrderRejection),
+                (notice.is_order_change_rejection(), NoticeCategory::OrderChangeRejection),
             ]
             .into_iter()
             .filter_map(|(hit, category)| hit.then_some(category))
@@ -343,12 +360,28 @@ fn notice_category_partition() {
         (*ORDER_REJECTION_CODE_RANGE.end(), NoticeCategory::OrderRejection),   // 399
         (317, NoticeCategory::DataAdvisory),                                   // precedence over the 200..=399 band (#806)
         (2188, NoticeCategory::DataAdvisory),                                  // precedence over the 21xx band
-        (10089, NoticeCategory::DataAdvisory),
+        (10089, NoticeCategory::Error),                                        // ends the request: nothing follows it
         (10090, NoticeCategory::DataAdvisory),
         (10091, NoticeCategory::DataAdvisory),
         (10167, NoticeCategory::DataAdvisory),
+        (103, NoticeCategory::OrderRejection),            // duplicate order id: no order created
+        (110, NoticeCategory::OrderRejection),            // price off the minimum tick
+        (10244, NoticeCategory::OrderRejection),          // cash quantity not allowed
+        (10317, NoticeCategory::OrderRejection),          // cash quantity off its minimum variation
+        (461, NoticeCategory::OrderRejection),            // size not a multiple of the board lot
+        (10311, NoticeCategory::OrderRejection),          // direct routing refused by a precautionary setting
+        (104, NoticeCategory::OrderChangeRejection),      // modify of a finished order
+        (105, NoticeCategory::OrderChangeRejection),      // modify changes side or contract
+        (10067, NoticeCategory::OrderChangeRejection),    // trailing stop price changed alone
+        (10241, NoticeCategory::OrderChangeRejection),    // modify of a cash-quantity order
+        (10242, NoticeCategory::OrderChangeRejection),    // modify of a fractional order
+        (10147, NoticeCategory::OrderChangeRejection),    // cancel of an order not found
+        (10148, NoticeCategory::OrderChangeRejection),    // cancel of a finished order
+        (161, NoticeCategory::Error),                     // also follows a cancel that ended the order
+        (10318, NoticeCategory::Error),                   // 10317's neighbor: drawn by a fractional EUR cash quantity, but not settled as a rejection
         (ORDER_PRESET_TIF_CODE, NoticeCategory::Warning), // 10349: TWS goes on with the order
         (ORDER_PRESET_TIF_CODE + 1, NoticeCategory::Error),
+        (ORDER_HELD_FOR_LOCATE_CODE, NoticeCategory::Warning), // 404: TWS holds the order for a locate and goes on
         (100, NoticeCategory::Error),
         (502, NoticeCategory::Error),
         (10000, NoticeCategory::Error),
@@ -498,6 +531,166 @@ fn pending_order_ids_reads_1104() {
     assert_eq!(helpers::test_notice(1100, "Pending to create 1 orders: 55").pending_order_ids(), None);
 }
 
+const CANCEL_REFUSALS: &str = "orders.md#cancel-refusals";
+const EXT_OPERATOR: &str = "orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels";
+const HELD: &str = "orders.md#held-orders-listings-cancel-sequence-other-clients-release";
+const CANCEL_IN_FLIGHT: &str = "orders.md#161-after-a-discard-and-a-cancel-while-one-is-in-flight";
+const NEW_CONNECTION: &str = "orders.md#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one";
+const NOT_FOUND_FOR_FINISHED: &str =
+    "ASSUMED: cancel from a new connection an order filled on an earlier one (TWS and Gateway), and on Gateway one cancelled on an earlier one";
+
+/// One row of [`cancel_reply_rows`]: code, text, whether the text is as TWS
+/// sent it (then a cited wire fact records it), the reply, and the evidence.
+type CancelReplyRow = (i32, &'static str, bool, Option<CancelReply>, &'static [&'static str]);
+
+fn cancel_reply_rows() -> Vec<CancelReplyRow> {
+    use crate::orders::OrderStatusKind;
+
+    let in_state = |state| Some(CancelReply::InState { state });
+    vec![
+        (
+            202,
+            "Order Canceled - reason:Order was discarded.",
+            true,
+            Some(CancelReply::Cancelled { discarded: true }),
+            &[
+                HELD,
+                "orders.md#transmit-absent-means-held",
+                "orders.md#orders-tws-discards-461-and-10311",
+            ],
+        ),
+        (
+            202,
+            "Order Canceled - reason:",
+            true,
+            Some(CancelReply::Cancelled { discarded: false }),
+            &[CANCEL_IN_FLIGHT],
+        ),
+        (
+            10147,
+            "OrderId 52 that needs to be cancelled is not found.",
+            true,
+            Some(CancelReply::NotFound),
+            &[CANCEL_REFUSALS, "orders.md#orders-tws-names-in-1104", NOT_FOUND_FOR_FINISHED],
+        ),
+        (
+            10147,
+            "OrderId 3 that needs to be cancelled is not found.",
+            true,
+            Some(CancelReply::NotFound),
+            &[HELD],
+        ),
+        (
+            10148,
+            "OrderId 1 that needs to be cancelled cannot be cancelled, state: Filled.",
+            true,
+            in_state(Some(OrderStatusKind::Filled)),
+            &[CANCEL_REFUSALS],
+        ),
+        (
+            10148,
+            "OrderId 1 that needs to be cancelled cannot be cancelled, state: Cancelled.",
+            true,
+            in_state(Some(OrderStatusKind::Cancelled)),
+            &[HELD, NEW_CONNECTION],
+        ),
+        (
+            10148,
+            "OrderId 5 that needs to be cancelled cannot be cancelled, state: PendingCancel.",
+            true,
+            in_state(Some(OrderStatusKind::PendingCancel)),
+            &[CANCEL_IN_FLIGHT, EXT_OPERATOR],
+        ),
+        (
+            161,
+            "Cancel attempted when order is not in a cancellable state.  Order permId =1567012359",
+            true,
+            Some(CancelReply::Inconclusive),
+            &[HELD, CANCEL_IN_FLIGHT, EXT_OPERATOR],
+        ),
+        (
+            10363,
+            "Non-ASCII symbol in field CancelOrderRequest.orderCancel.extOperator",
+            false,
+            None,
+            &[EXT_OPERATOR],
+        ),
+        (
+            10363,
+            "Non-ASCII symbol in field PlaceOrderRequest.order.extOperator",
+            true,
+            None,
+            &[EXT_OPERATOR],
+        ),
+        (
+            10242,
+            "Fractional-sized order cannot be modified via API.",
+            false,
+            None,
+            &["orders.md#refused-modifies-leave-the-order-working"],
+        ),
+        (
+            10148,
+            "OrderId 1 that needs to be cancelled cannot be cancelled, state: Filled. Order permId =1",
+            false,
+            in_state(Some(OrderStatusKind::Filled)),
+            &["LIBRARY: the state is the word after \"state:\""],
+        ),
+        (
+            10148,
+            "OrderId 1 that needs to be cancelled cannot be cancelled, state: Frozen.",
+            false,
+            in_state(Some(OrderStatusKind::Unknown("Frozen".to_string()))),
+            &["LIBRARY: a state the crate does not know is kept as Unknown"],
+        ),
+        (
+            10148,
+            "Order 1 cannot be cancelled.",
+            false,
+            in_state(None),
+            &["LIBRARY: a text with no state"],
+        ),
+    ]
+}
+
+#[test]
+fn cancel_reply_reads_what_a_notice_says_about_a_cancel() {
+    for (code, message, _, expected, _) in cancel_reply_rows() {
+        assert_eq!(helpers::test_notice(code, message).cancel_reply(), expected, "{code} {message:?}");
+    }
+}
+
+/// Each row cites evidence, and a text marked as TWS sent it is recorded
+/// under one of its cited headings.
+#[test]
+fn cancel_reply_rows_cite_evidence() {
+    use crate::common::test_utils::spec_evidence;
+
+    for (code, message, recorded, _, evidence) in cancel_reply_rows() {
+        let row = format!("{code} {message}");
+        spec_evidence::check(&row, evidence);
+        if recorded {
+            spec_evidence::check_recorded(&row, message, evidence);
+        }
+    }
+}
+
+#[test]
+fn docs_mirror_the_cancel_reply_table() {
+    use crate::common::test_utils::spec_evidence;
+
+    let mut table = String::from("| Code | Text | As TWS sent it | Reply | Evidence |\n| --- | --- | --- | --- | --- |\n");
+    for (code, message, recorded, reply, evidence) in cancel_reply_rows() {
+        let reply = reply.map_or("none: not a cancel reply".to_string(), |reply| format!("`{reply:?}`"));
+        table += &format!(
+            "| {code} | {message} | {} | {reply} | {} |\n",
+            if recorded { "yes" } else { "no" },
+            spec_evidence::cell(evidence)
+        );
+    }
+    spec_evidence::assert_mirrored("cancel reply", &table);
+}
+
 #[test]
 fn connectivity_status_delegates() {
     // The accessor is a thin wrapper over from_code; assert delegation without
@@ -546,73 +739,6 @@ fn notice_data_advisory() {
                 "code {neighbor} should not be a data advisory"
             );
         }
-    }
-}
-
-#[test]
-fn handshake_synthetic_constants_pinned() {
-    // Hard pin the wire values — these are part of the public API and may not
-    // shift silently. Negative codes never collide with TWS-emitted codes (TWS
-    // uses 0+); -2 is taken by `ResponseMessage::is_shutdown`.
-    assert_eq!(HANDSHAKE_UNKNOWN_FRAME_CODE, -3);
-    assert_eq!(HANDSHAKE_DECODE_FAILURE_CODE, -4);
-    assert_ne!(HANDSHAKE_UNKNOWN_FRAME_CODE, HANDSHAKE_DECODE_FAILURE_CODE);
-}
-
-#[test]
-fn is_handshake_synthetic() {
-    assert!(helpers::test_notice(HANDSHAKE_UNKNOWN_FRAME_CODE, "").is_handshake_synthetic());
-    assert!(helpers::test_notice(HANDSHAKE_DECODE_FAILURE_CODE, "").is_handshake_synthetic());
-
-    // TWS-emitted codes must not pass the predicate.
-    for code in [
-        0,
-        ORDER_CANCELLED_CODE,
-        *WARNING_CODE_RANGE.start(),
-        *WARNING_CODE_RANGE.end(),
-        SYSTEM_MESSAGE_CODES[0],
-        *ORDER_REJECTION_CODE_RANGE.start(),
-        *ORDER_REJECTION_CODE_RANGE.end(),
-        -2, // shutdown sentinel — distinct sentinel, must not be confused with handshake-synthetic
-        -1,
-        UNKNOWN_MESSAGE_TYPE_CODE, // synthesized, but not handshake-specific
-        100,
-    ] {
-        assert!(
-            !helpers::test_notice(code, "").is_handshake_synthetic(),
-            "code {code} should not be flagged handshake-synthetic"
-        );
-    }
-}
-
-#[test]
-fn is_client_synthesized() {
-    for code in [
-        HANDSHAKE_UNKNOWN_FRAME_CODE,
-        HANDSHAKE_DECODE_FAILURE_CODE,
-        UNKNOWN_MESSAGE_TYPE_CODE,
-        SUBSCRIPTION_LAG_CODE,
-        NOTICE_STREAM_LAG_CODE,
-        TRANSPORT_RECONNECT_CODE,
-        // Any negative code, named or not.
-        -1,
-        -2,
-        i32::MIN,
-    ] {
-        assert!(helpers::test_notice(code, "").is_client_synthesized(), "code {code}");
-    }
-
-    // TWS-emitted codes, including the code-less 0.
-    for code in [
-        0,
-        ORDER_CANCELLED_CODE,
-        *WARNING_CODE_RANGE.start(),
-        *WARNING_CODE_RANGE.end(),
-        SYSTEM_MESSAGE_CODES[0],
-        *ORDER_REJECTION_CODE_RANGE.start(),
-        10000,
-    ] {
-        assert!(!helpers::test_notice(code, "").is_client_synthesized(), "code {code}");
     }
 }
 
@@ -671,15 +797,53 @@ fn log_level_follows_category() {
     }
 }
 
+/// The public code sets and `classify` agree: every listed code lands in its
+/// set's category, and no code is in both sets.
 #[test]
-fn unknown_message_type_notice_names_the_id_or_its_absence() {
-    let notice = unknown_message_type_notice(&ResponseMessage::from("9999\0"));
-    assert_eq!(notice.code, UNKNOWN_MESSAGE_TYPE_CODE);
-    assert!(notice.message.contains("message id 9999"), "{:?}", notice.message);
+fn order_code_sets_match_their_category() {
+    for &code in ORDER_REJECTION_CODES {
+        assert_eq!(classify(code, ""), NoticeCategory::OrderRejection, "{code}");
+        assert!(!ORDER_CHANGE_REJECTION_CODES.contains(&code), "{code} in both sets");
+    }
+    for &code in ORDER_CHANGE_REJECTION_CODES {
+        assert_eq!(classify(code, ""), NoticeCategory::OrderChangeRejection, "{code}");
+    }
+}
 
-    // Unreachable off the wire (parse_raw_message always yields an id), but
-    // the notice must not invent one.
-    let notice = unknown_message_type_notice(&ResponseMessage::default());
-    assert_eq!(notice.code, UNKNOWN_MESSAGE_TYPE_CODE);
-    assert!(notice.message.contains("no message id"), "{:?}", notice.message);
+#[test]
+fn advanced_order_reject_json_serde() {
+    let base = Notice::synthesized(201, "Order rejected".into());
+    // (case, field value, serialized JSON); loading the JSON gives the notice back
+    let rows: [(&str, Option<&str>, &str); 2] = [
+        ("none omits the key", None, r#"{"code":201,"message":"Order rejected","error_time":null}"#),
+        (
+            "some is a string",
+            Some(r#"{"reason":"x"}"#),
+            r#"{"code":201,"message":"Order rejected","error_time":null,"advanced_order_reject_json":"{\"reason\":\"x\"}"}"#,
+        ),
+    ];
+    for (case, value, json) in rows {
+        let notice = Notice {
+            advanced_order_reject_json: value.map(String::from),
+            ..base.clone()
+        };
+        assert_eq!(serde_json::to_string(&notice).unwrap(), json, "{case}");
+        assert_eq!(serde_json::from_str::<Notice>(json).unwrap(), notice, "{case}");
+    }
+
+    let loads: [(&str, &str); 3] = [
+        ("missing key", r#"{"code":201,"message":"m","error_time":null}"#),
+        (
+            "null",
+            r#"{"code":201,"message":"m","error_time":null,"advanced_order_reject_json":null}"#,
+        ),
+        (
+            "empty string",
+            r#"{"code":201,"message":"m","error_time":null,"advanced_order_reject_json":""}"#,
+        ),
+    ];
+    for (case, json) in loads {
+        let notice: Notice = serde_json::from_str(json).unwrap();
+        assert_eq!(notice.advanced_order_reject_json, None, "{case}");
+    }
 }
