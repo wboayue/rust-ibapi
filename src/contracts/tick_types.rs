@@ -150,9 +150,13 @@ tick_types! {
     OptionBidExch = 25, "OptionBidExchStr", "Option Bid Exchange";
     /// Exchange code from which the option ask quote originated.
     OptionAskExch = 26, "OptionAskExchStr", "Option Ask Exchange";
-    /// Current open interest for call options.
+    /// Current open interest for call options. On an option, only the tick for its right carries
+    /// its open interest: a put's arrives on [`OptionPutOpenInterest`](Self::OptionPutOpenInterest),
+    /// and this tick reads `0` (live: 2026-11-24; `docs/wire-facts/market-data.md#open-interest-ticks`).
     OptionCallOpenInterest = 27, "OptionCallOpenInterest", "Option Call Open Interest";
-    /// Current open interest for put options.
+    /// Current open interest for put options. On an option, only the tick for its right carries
+    /// its open interest: a call's arrives on [`OptionCallOpenInterest`](Self::OptionCallOpenInterest),
+    /// and this tick reads `0` (live: 2026-11-24; `docs/wire-facts/market-data.md#open-interest-ticks`).
     OptionPutOpenInterest = 28, "OptionPutOpenInterest", "Option Put Open Interest";
     /// Trading volume for call options.
     OptionCallVolume = 29, "OptionCallVolume", "Option Call Volume";
