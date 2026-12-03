@@ -40,8 +40,9 @@ The async client is on by default; features are additive:
   `docs/migration-6.0.md`; minors and patches follow from here, with no breaking changes
   ([user docs sync](docs/rules/docs/user-docs-sync.md)). `docs/migration-6.0.md` and
   `docs/migration-5.0.md` are frozen.
-- **`release/7.x`** — parking lot for breaking changes. A breaking PR targets it, never `main`.
-  Merge `main` into it to keep it current; nothing releases from it until 7.0 is opened.
+- **`release/7.x`** — parking lot for breaking changes. A breaking PR targets it, never `main`,
+  and adds its section to `docs/migration-7.0.md` there. Merge `main` into it to keep it
+  current; nothing releases from it until 7.0 is opened.
 - **`v2-stable`** — frozen. Touch it only to backport a specific named bug on explicit request.
 
 All changes go through pull requests.

@@ -12,7 +12,7 @@ triggers:
   - adding a migration-guide section, or citing one from the CHANGELOG, another section or a node
 symbols: [README.md, migration-6.0.md, migration-7.0.md]
 related: [changelog-entry, public-api-examples, restrict-after-callers, modernize-touched-modules]
-precedents: ["#549", "#771", "#884", "#1487", "#1489", "#1535", "#1539", "#1529"]
+precedents: ["#549", "#771", "#884", "#1487", "#1489", "#1535", "#1539", "#1529", "#1541"]
 ---
 
 Treat `README.md` and the **next major's** migration guide as public API: a breaking change
@@ -53,10 +53,10 @@ section you wrote, not its title.
   order, title or area; a row's link is not its heading's GitHub slug; or a class is not one the
   legend defines;
 - the guide has a numbered `###` heading or a `§N`;
-- an `(#anchor)` link in the guide, or an inline or reference-style `migration-6.0.md#anchor`
+- an `(#anchor)` link in the guide, or an inline or reference-style `migration-7.0.md#anchor`
   link in `CHANGELOG.md`, `README.md`, `docs/` or the skills, resolves to no heading, so renaming
   a heading fails until its citations follow;
-- those files cite the guide by number (`migration-6.0.md §N`, `migration guide §N`), or
+- those files cite the guide by number (`migration-7.0.md §N`, `migration guide §N`), or
   CHANGELOG's `[Unreleased]` holds any `§N`.
 
 A bare `§N` outside `[Unreleased]` is not checked, because it also cites the frozen guides and
@@ -136,3 +136,6 @@ docs-only PR. #656 is the shape.
   `main` is merged in. The four "7.0:" PRs retargeted to it. 7.0 itself is not opened, so still no live guide.
 - #1529 — first parked 7.0 change with a migration section: started `docs/migration-7.0.md` on
   `release/7.x` and pointed `just rules-check` checks 7 and 8 at it, since the 6.0 guide is frozen.
+- #1541 — branch-policy prose follows the live guide #1529 started: AGENTS.md, `/ship`, README,
+  `place-vs-submit` and the 6.0 guide's forward pointer name `docs/migration-7.0.md`. `release/7.x`
+  stays a parking lot; nothing releases from it until 7.0 is opened.
