@@ -709,12 +709,12 @@ pub struct ContractDetails {
     /// A list of contract identifiers that the customer is allowed to view. CUSIP/ISIN/etc. For US stocks, receiving the ISIN requires the CUSIP market data subscription. For Bonds, the CUSIP or ISIN is input directly into the symbol field of the Contract class.
     pub sec_id_list: Vec<TagValue>,
     /// For derivatives, the symbol of the underlying contract.
-    pub under_symbol: String,
+    pub underlying_symbol: String,
     /// For a derivative, the security type of its underlying: [`Stock`](SecurityType::Stock)
     /// for a stock option, [`Future`](SecurityType::Future) for a futures option,
     /// [`Index`](SecurityType::Index) for a future on an index. `None` when the contract has no
     /// underlying, as for a stock or an index.
-    pub under_security_type: Option<SecurityType>,
+    pub underlying_security_type: Option<SecurityType>,
     /// Market rule ids, one per entry of [`valid_exchanges`](Self::valid_exchanges)
     /// and in the same order: the rule for that exchange. Ids can differ by
     /// exchange, so look one up with [`market_rule_id`](Self::market_rule_id)

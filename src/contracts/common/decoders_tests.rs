@@ -401,7 +401,7 @@ fn parse_market_rule_ids_table() {
 }
 
 #[test]
-fn decode_contract_details_types_under_security_type() {
+fn decode_contract_details_types_underlying_security_type() {
     let cases = [
         (Some("STK"), Some(SecurityType::Stock)),
         (Some("FUT"), Some(SecurityType::Future)),
@@ -417,7 +417,7 @@ fn decode_contract_details_types_under_security_type() {
         };
         let decoded = decode_contract_and_details(&stk_contract(), &details).unwrap();
 
-        assert_eq!(decoded.under_security_type, expected, "input {input:?}");
+        assert_eq!(decoded.underlying_security_type, expected, "input {input:?}");
     }
 }
 
