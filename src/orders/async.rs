@@ -1387,6 +1387,7 @@ impl Client {
                 None => subscription.collect_to_end().await,
             }
         }
+        // Not `deadline_after`: `start` also paces the rechecks.
         let start = Instant::now();
         let deadline = start.checked_add(within);
         if let Some(working) = key.working(read(self.open_orders().await?, reply_wait()).await?) {

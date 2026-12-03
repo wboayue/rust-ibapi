@@ -92,7 +92,7 @@ mod unrepresentable_timeout {
 
     #[cfg(feature = "sync")]
     #[test]
-    fn sync_shared_one_shot_answers() {
+    fn sync_duration_max_has_no_deadline_and_shared_one_shot_answers() {
         use crate::client::blocking::Client;
         use crate::common::request_helpers::blocking::one_shot_deadline;
         use crate::common::request_helpers::OneShotKind;
@@ -107,7 +107,7 @@ mod unrepresentable_timeout {
 
     #[cfg(feature = "async")]
     #[tokio::test]
-    async fn async_shared_one_shot_answers() {
+    async fn async_duration_max_has_no_deadline_and_shared_one_shot_answers() {
         use crate::common::request_helpers::one_shot_deadline;
         use crate::common::request_helpers::OneShotKind;
         use crate::Client;

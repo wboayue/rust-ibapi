@@ -368,11 +368,12 @@ impl<T: StreamDecoder<T>> Subscription<T> {
                     }
                 }
                 None if self.ended_natively() => return Ok(Drained::Ended),
-                // Without a deadline, `next` returns `None` only once the
-                // stream ended without an end marker.
-                None if deadline.is_none() => return Ok(Drained::Unconfirmed),
-                // The timeout elapsed; the loop returns `Unconfirmed`. The
-                // channel can't close under us: the subscription holds a sender.
+                // The stream ended without an end marker: nothing more will
+                // come. Without a deadline, that is the only `None` `next` gives.
+                None if deadline.is_none() || self.stream_ended.load(Ordering::Relaxed) => return Ok(Drained::Unconfirmed),
+                // With a deadline, `None` is the timeout; the loop returns
+                // `Unconfirmed`. The channel can't close under us: the
+                // subscription holds a sender.
                 None => {}
             }
         }

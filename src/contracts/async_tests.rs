@@ -765,21 +765,24 @@ async fn contract_details_without_a_set_timeout_waits_past_the_default_bounds() 
 
 #[tokio::test]
 async fn contract_details_within_the_one_shot_timeout_returns_every_row() {
-    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
-        detail_row(1),
-        detail_row(2),
-        proto_response(
-            IncomingMessages::ContractDataEnd,
-            contract_data_end().request_id(TEST_REQ_ID_FIRST).encode_proto(),
-        ),
-    ]));
-    let client = Client::stubbed(message_bus.clone(), server_versions::CANCEL_CONTRACT_DATA).with_one_shot_timeout(std::time::Duration::from_secs(5));
+    // `Duration::MAX` is past the clock's range: no deadline, not a panic.
+    for timeout in [std::time::Duration::from_secs(5), std::time::Duration::MAX] {
+        let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+            detail_row(1),
+            detail_row(2),
+            proto_response(
+                IncomingMessages::ContractDataEnd,
+                contract_data_end().request_id(TEST_REQ_ID_FIRST).encode_proto(),
+            ),
+        ]));
+        let client = Client::stubbed(message_bus.clone(), server_versions::CANCEL_CONTRACT_DATA).with_one_shot_timeout(timeout);
 
-    let details = client.contract_details(&Contract::stock("AAPL").build()).fetch().await.unwrap();
+        let details = client.contract_details(&Contract::stock("AAPL").build()).fetch().await.unwrap();
 
-    let ids: Vec<i32> = details.iter().map(|d| d.contract.contract_id).collect();
-    assert_eq!(ids, vec![1, 2]);
-    assert_eq!(request_message_count(&message_bus), 1, "no cancel after ContractDataEnd");
+        let ids: Vec<i32> = details.iter().map(|d| d.contract.contract_id).collect();
+        assert_eq!(ids, vec![1, 2], "{timeout:?}");
+        assert_eq!(request_message_count(&message_bus), 1, "{timeout:?}: no cancel after ContractDataEnd");
+    }
 }
 
 // ---- buffer_limit ----------------------------------------------------------

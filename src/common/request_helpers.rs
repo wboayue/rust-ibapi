@@ -296,8 +296,7 @@ mod sync_impl {
             let subscription = client.shared_request(message_type).send_raw(request)?;
 
             loop {
-                // Checked before each read: a queued frame is returned even
-                // past the deadline, so a run of foreign frames would overrun it.
+                // `read_before` checks the clock before each read.
                 if let Some(result) = super::fold_one_shot(read_before(&subscription, deadline)?, &processor)? {
                     return Ok(result);
                 }
@@ -444,8 +443,7 @@ mod async_impl {
             let mut subscription = client.shared_request(message_type).send_raw(request).await?;
 
             loop {
-                // Checked before each read: `timeout_at` polls the read first,
-                // so a run of queued foreign frames would overrun the deadline.
+                // `read_before` checks the clock before each read.
                 if let Some(result) = super::fold_one_shot(read_before(&mut subscription, deadline).await?, &processor)? {
                     return Ok(result);
                 }
