@@ -22,7 +22,7 @@ pub struct WshEventDataRequestBuilder {
     pub filter: Option<String>,
     pub start_date: Option<Date>,
     pub end_date: Option<Date>,
-    pub limit: Option<i32>,
+    pub limit: Option<u16>,
     pub auto_fill: Option<AutoFill>,
 }
 
@@ -61,7 +61,7 @@ impl WshEventDataRequestBuilder {
         self.end_date = v;
         self
     }
-    pub fn limit(mut self, v: Option<i32>) -> Self {
+    pub fn limit(mut self, v: Option<u16>) -> Self {
         self.limit = v;
         self
     }
@@ -85,7 +85,7 @@ impl RequestEncoder for WshEventDataRequestBuilder {
             fill_competitors: self.auto_fill.as_ref().map(|af| af.competitors),
             start_date: self.start_date.and_then(|d| d.format(DATE_FORMAT).ok()),
             end_date: self.end_date.and_then(|d| d.format(DATE_FORMAT).ok()),
-            total_limit: self.limit,
+            total_limit: self.limit.map(i32::from),
         }
     }
 }

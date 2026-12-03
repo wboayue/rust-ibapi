@@ -9,6 +9,7 @@
 use crate::client::handshake_state::{HandshakeState, ServerVersion};
 use crate::common::test_utils::helpers::order_status_frame;
 use crate::orders::OrderStatusKind;
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,7 +22,7 @@ use crate::common::test_utils::helpers::{
 };
 use crate::connection::common::ConnectionProtocol;
 use crate::connection::r#async::AsyncConnection;
-use crate::messages::{encode_raw_length, OutgoingMessages};
+use crate::messages::{encode_raw_length, IncomingMessages, OutgoingMessages};
 use crate::server_versions;
 use crate::subscriptions::Gap;
 use crate::testdata::builders::contracts::contract_data;
@@ -244,17 +245,25 @@ async fn order_id_correlation_with_interleaved_responses() {
     assert!(sub_b.try_next_routed().is_none(), "sub_b received an extra message");
 }
 
-/// Shared-channel fan-out: `RequestOpenOrders`, `RequestAllOpenOrders`, and
-/// `RequestAutoOpenOrders` all map to `[OpenOrder, OrderStatus, OpenOrderEnd]`
-/// in `CHANNEL_MAPPINGS`. The `OrderAndShared` strategy fans every `OpenOrder`
-/// out to each shared subscriber, with or without an order id.
+/// Shared-channel fan-out: `RequestOpenOrders` and `RequestAllOpenOrders` map
+/// to `[OpenOrder, OrderStatus, OpenOrderEnd]` in `CHANNEL_MAPPINGS`,
+/// `RequestAutoOpenOrders` to `[OpenOrder, OrderStatus]`. The `OrderAndShared`
+/// strategy fans every `OpenOrder` out to each shared subscriber, with or
+/// without an order id, once none is passing over an earlier request's reply.
 #[tokio::test]
 async fn shared_channel_fan_out_for_open_orders() {
+    use crate::messages::IncomingMessages as M;
     let (stream, bus) = make_bus();
 
     let mut sub_open = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, vec![]).await.unwrap();
     let mut sub_all = bus.send_shared_request(OutgoingMessages::RequestAllOpenOrders, vec![]).await.unwrap();
     let mut sub_auto = bus.send_shared_request(OutgoingMessages::RequestAutoOpenOrders, vec![]).await.unwrap();
+
+    // The end of the open-orders reply, which `sub_all` passes over.
+    stream.push_inbound(binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}));
+    bus.read_and_route_message().await.unwrap();
+    assert_eq!(next_message(&mut sub_open).await.message_type(), M::OpenOrderEnd);
+    assert!(sub_auto.try_next_routed().is_none(), "sub_auto read another request's end marker");
 
     for order_id in [Some(42), None] {
         stream.push_inbound(binary_proto(
@@ -470,7 +479,7 @@ async fn subscriptions_with_executions_end_on_request_shutdown_sync() {
     let mut order = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
     let mut executions = bus.send_request(RequestId::nth(99), vec![]).await.unwrap();
 
-    // Mapped by order id, and by request id where no order channel matches.
+    // A live fill mapped by order id, a reply row by request id.
     stream.push_inbound(execution_data_frame(CLIENT_ID, 0, 7, "exec-order"));
     stream.push_inbound(execution_data_frame(CLIENT_ID, RequestId::nth(99).raw(), 0, "exec-request"));
     bus.read_and_route_message().await.unwrap();
@@ -479,7 +488,8 @@ async fn subscriptions_with_executions_end_on_request_shutdown_sync() {
         let message = next_message(sub).await;
         assert_eq!(message.message_type(), crate::messages::IncomingMessages::ExecutionData, "{name}");
     }
-    assert_eq!(bus.executions.len(), 2, "both executions mapped");
+    assert_eq!(bus.executions.len(), 1, "live execution mapped");
+    assert_eq!(bus.requested_executions.len(), 1, "reply execution mapped");
 
     bus.clone().process_messages().expect("process_messages");
     bus.request_shutdown_sync();
@@ -489,6 +499,7 @@ async fn subscriptions_with_executions_end_on_request_shutdown_sync() {
         assert!(drained.is_ok(), "{name} subscription with an execution did not end");
     }
     assert!(bus.executions.is_empty());
+    assert!(bus.requested_executions.is_empty());
 }
 
 /// A frame with message id `-2` is `IncomingMessages::Shutdown`: the router
@@ -786,15 +797,12 @@ async fn make_order_subscription(order_id: OrderId) -> (MemoryStream, Arc<AsyncT
 
 /// Number of length-prefixed frames in `captured` whose payload is `payload`.
 fn count_frames(captured: &[u8], payload: &[u8]) -> usize {
-    let mut rest = captured;
-    let mut count = 0;
-    while rest.len() >= 4 {
-        let len = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
-        let (frame, tail) = rest[4..].split_at(len);
-        count += usize::from(frame == payload);
-        rest = tail;
-    }
-    count
+    frame_payloads(captured).into_iter().filter(|frame| *frame == payload).count()
+}
+
+/// The payloads of the length-prefixed frames in `captured`, in write order.
+fn frame_payloads(captured: &[u8]) -> Vec<&[u8]> {
+    helpers::captured_frames(captured)
 }
 
 /// Wait until `captured` holds `expected` frames equal to `payload`, or the
@@ -845,13 +853,16 @@ async fn shared_subscription_cancel_waits_for_last_subscriber() {
         "cancel written while a subscription is still live"
     );
 
-    stream.push_inbound(binary_proto(
-        crate::messages::IncomingMessages::PositionEnd as i32,
-        &crate::proto::PositionEnd {},
-    ));
-    bus.read_and_route_message().await.unwrap();
+    // TWS answers each request: the survivor passes over the first reply.
+    for _ in 0..2 {
+        stream.push_inbound(binary_proto(
+            crate::messages::IncomingMessages::PositionEnd as i32,
+            &crate::proto::PositionEnd {},
+        ));
+        bus.read_and_route_message().await.unwrap();
+    }
     let item = next_item(&mut second).await.expect("survivor received nothing").unwrap();
-    assert!(matches!(item, SubscriptionItem::Data(PositionUpdate::PositionEnd)), "got: {item:?}");
+    assert!(matches!(item, SubscriptionItem::Data(PositionUpdate::End)), "got: {item:?}");
 
     drop(second);
     assert_eq!(wait_for_frames(&stream, &cancel, 1).await, 1, "last drop must write exactly one cancel");
@@ -1015,6 +1026,345 @@ async fn stale_shared_handle_neither_cancels_nor_decrements() {
     assert_eq!(wait_for_positions_live(&bus, 0).await, 0);
 }
 
+/// A data frame and the end frame of a reply to each shared request TWS
+/// answers one request at a time (`ChannelMapping::reply_end`).
+struct ReplyFrames {
+    request: OutgoingMessages,
+    data: (IncomingMessages, Vec<u8>),
+    end: (IncomingMessages, Vec<u8>),
+}
+
+fn reply_frames() -> Vec<ReplyFrames> {
+    use crate::messages::IncomingMessages as M;
+    let open_order = || {
+        (
+            M::OpenOrder,
+            binary_proto(
+                M::OpenOrder as i32,
+                &crate::proto::OpenOrder {
+                    order_id: Some(7),
+                    ..Default::default()
+                },
+            ),
+        )
+    };
+    let open_orders_end = || (M::OpenOrderEnd, binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}));
+    vec![
+        ReplyFrames {
+            request: OutgoingMessages::RequestOpenOrders,
+            data: open_order(),
+            end: open_orders_end(),
+        },
+        ReplyFrames {
+            request: OutgoingMessages::RequestAllOpenOrders,
+            data: open_order(),
+            end: open_orders_end(),
+        },
+        ReplyFrames {
+            request: OutgoingMessages::RequestCompletedOrders,
+            data: (
+                M::CompletedOrder,
+                binary_proto(M::CompletedOrder as i32, &crate::proto::CompletedOrder::default()),
+            ),
+            end: (
+                M::CompletedOrdersEnd,
+                binary_proto(M::CompletedOrdersEnd as i32, &crate::proto::CompletedOrdersEnd {}),
+            ),
+        },
+        ReplyFrames {
+            request: OutgoingMessages::RequestPositions,
+            data: (M::Position, binary_proto(M::Position as i32, &crate::proto::Position::default())),
+            end: (M::PositionEnd, binary_proto(M::PositionEnd as i32, &crate::proto::PositionEnd {})),
+        },
+    ]
+}
+
+/// A second request made while the first one's reply is arriving reads its
+/// own full reply, not the tail of the first: TWS answers each request with
+/// a full reply and its own end marker, in the order sent.
+#[tokio::test]
+async fn overlapping_shared_request_reads_its_own_reply() {
+    for ReplyFrames {
+        request,
+        data: (data_type, data),
+        end: (end_type, end),
+    } in reply_frames()
+    {
+        let (stream, bus) = make_bus();
+        let mut first = bus.send_shared_request(request, vec![]).await.unwrap();
+        stream.push_inbound(data.clone());
+        bus.read_and_route_message().await.unwrap();
+
+        let mut second = bus.send_shared_request(request, vec![]).await.unwrap();
+        for frame in [end.clone(), data.clone(), end.clone()] {
+            stream.push_inbound(frame);
+            bus.read_and_route_message().await.unwrap();
+        }
+
+        let mut second_reply = Vec::new();
+        for _ in 0..2 {
+            second_reply.push(next_message(&mut second).await.message_type());
+        }
+        assert_eq!(second_reply, [data_type, end_type], "{request:?}: second request read another reply");
+        assert!(second.try_next_routed().is_none(), "{request:?}: second request read past its reply");
+
+        let mut first_reply = Vec::new();
+        for _ in 0..3 {
+            first_reply.push(next_message(&mut first).await.message_type());
+        }
+        assert_eq!(first_reply, [data_type, end_type, data_type], "{request:?}");
+    }
+}
+
+/// `all_open_orders` overlapping `open_orders` reads its own result set:
+/// both replies carry `OpenOrder` frames and `OpenOrderEnd`, and TWS sends
+/// the own-orders reply first.
+#[tokio::test]
+async fn overlapping_open_orders_and_all_open_orders_read_own_result_sets() {
+    use crate::messages::IncomingMessages as M;
+    let (stream, bus) = make_bus();
+    let open_order = |order_id| {
+        binary_proto(
+            M::OpenOrder as i32,
+            &crate::proto::OpenOrder {
+                order_id: Some(order_id),
+                ..Default::default()
+            },
+        )
+    };
+    let end = || binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {});
+
+    let mut own = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, vec![]).await.unwrap();
+    let mut all = bus.send_shared_request(OutgoingMessages::RequestAllOpenOrders, vec![]).await.unwrap();
+    for frame in [open_order(1), end(), open_order(1), open_order(2), end()] {
+        stream.push_inbound(frame);
+        bus.read_and_route_message().await.unwrap();
+    }
+
+    async fn read(sub: &mut AsyncInternalSubscription, count: usize) -> Vec<(M, Option<i32>)> {
+        let mut reply = Vec::new();
+        for _ in 0..count {
+            let message = next_message(sub).await;
+            reply.push((message.message_type(), message.order_id()));
+        }
+        reply
+    }
+    assert_eq!(read(&mut own, 2).await, [(M::OpenOrder, Some(1)), (M::OpenOrderEnd, None)]);
+    assert_eq!(
+        read(&mut all, 3).await,
+        [(M::OpenOrder, Some(1)), (M::OpenOrder, Some(2)), (M::OpenOrderEnd, None)]
+    );
+    assert!(all.try_next_routed().is_none(), "all_open_orders read past its reply");
+}
+
+/// TWS draws no reply to `reqAutoOpenOrders` and its stream has no end
+/// marker: an `open_orders` reply on the same client ends only that request,
+/// and the auto stream reads on.
+#[tokio::test]
+async fn auto_open_orders_survives_open_orders_reply() {
+    use crate::messages::IncomingMessages as M;
+    let (stream, bus) = make_bus();
+    let open_order = |order_id| {
+        binary_proto(
+            M::OpenOrder as i32,
+            &crate::proto::OpenOrder {
+                order_id: Some(order_id),
+                ..Default::default()
+            },
+        )
+    };
+    let end = || binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {});
+
+    let mut auto = bus.send_shared_request(OutgoingMessages::RequestAutoOpenOrders, vec![]).await.unwrap();
+    let mut own = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, vec![]).await.unwrap();
+    for frame in [open_order(1), end(), open_order(2)] {
+        stream.push_inbound(frame);
+        bus.read_and_route_message().await.unwrap();
+    }
+
+    async fn read(sub: &mut AsyncInternalSubscription, count: usize) -> Vec<(M, Option<i32>)> {
+        let mut items = Vec::new();
+        for _ in 0..count {
+            let message = next_message(sub).await;
+            items.push((message.message_type(), message.order_id()));
+        }
+        items
+    }
+    assert_eq!(read(&mut own, 2).await, [(M::OpenOrder, Some(1)), (M::OpenOrderEnd, None)]);
+    assert_eq!(read(&mut auto, 2).await, [(M::OpenOrder, Some(1)), (M::OpenOrder, Some(2))]);
+    assert!(auto.try_next_routed().is_none(), "auto_open_orders read an end marker");
+}
+
+/// A reset ends every unanswered request with its session: a request made
+/// after it reads the first reply that arrives.
+#[tokio::test]
+async fn reset_forgets_unanswered_replies() {
+    use crate::messages::IncomingMessages as M;
+    let (stream, bus) = make_bus();
+
+    let _unanswered = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, vec![]).await.unwrap();
+    bus.reset_channels().await;
+    let mut after = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, vec![]).await.unwrap();
+    stream.push_inbound(binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}));
+    bus.read_and_route_message().await.unwrap();
+
+    assert_eq!(next_message(&mut after).await.message_type(), M::OpenOrderEnd);
+}
+
+/// A `cancelPositions` written right after `reqPositions` does not stop the reply: live, all
+/// four positions and the `PositionEnd` arrived after it. The cancelled request stays counted,
+/// so a request written next passes over that reply and reads its own.
+#[tokio::test]
+async fn cancelled_positions_request_stays_counted() {
+    use crate::messages::IncomingMessages as M;
+    let ReplyFrames { data, end, .. } = reply_frames()
+        .into_iter()
+        .find(|frames| frames.request == OutgoingMessages::RequestPositions)
+        .expect("positions frames");
+    let (stream, bus) = make_bus();
+
+    let cancelled = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    let ticket = cancelled.shared_ticket().expect("a shared subscription carries its ticket");
+    bus.cancel_shared_subscription(ticket, Some(positions_cancel())).await.unwrap();
+    drop(cancelled);
+    let mut after = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    for frame in [&data.1, &end.1] {
+        stream.push_inbound(frame.clone());
+        bus.read_and_route_message().await.unwrap();
+    }
+    assert!(after.try_next_routed().is_none(), "read the cancelled request's reply");
+    for frame in [&data.1, &end.1] {
+        stream.push_inbound(frame.clone());
+        bus.read_and_route_message().await.unwrap();
+    }
+
+    assert_eq!(next_message(&mut after).await.message_type(), M::Position);
+    assert_eq!(next_message(&mut after).await.message_type(), M::PositionEnd);
+    assert_eq!(bus.shared_channels.unanswered(M::PositionEnd), 0, "both replies answered");
+}
+
+/// A request-less 2151 retires one outstanding positions reply even when no subscription still
+/// waits for it: the first request here was cancelled, so the first 2151 ends only the second
+/// and retires one reply, and the second 2151 retires the other. A request made after them
+/// reads the first `PositionEnd` that arrives instead of waiting for a reply that never comes.
+#[tokio::test]
+async fn positions_unavailable_retires_one_outstanding_reply() {
+    use crate::messages::{IncomingMessages as M, POSITIONS_UNAVAILABLE_CODE};
+    let (stream, bus) = make_bus();
+
+    let cancelled = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    let ticket = cancelled.shared_ticket().expect("a shared subscription carries its ticket");
+    bus.cancel_shared_subscription(ticket, None).await.unwrap();
+    drop(cancelled);
+    let _second = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    let mut counts = Vec::new();
+    for _ in 0..2 {
+        stream.push_inbound(error_frame(-1, POSITIONS_UNAVAILABLE_CODE, POSITIONS_UNAVAILABLE_MSG));
+        bus.read_and_route_message().await.unwrap();
+        counts.push(bus.shared_channels.unanswered(M::PositionEnd));
+    }
+    let mut after = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    stream.push_inbound(position_end_frame());
+    bus.read_and_route_message().await.unwrap();
+
+    assert_eq!(counts, [1, 0]);
+    assert_eq!(next_message(&mut after).await.message_type(), M::PositionEnd);
+}
+
+/// One request-less 2151 ends every positions request still waiting for its `PositionEnd`
+/// (#1359), so it retires one outstanding reply for each request it ends. A request made after
+/// it reads the next `PositionEnd` even when TWS sends a single 2151 for several requests.
+#[tokio::test]
+async fn one_positions_unavailable_retires_every_waiting_request() {
+    use crate::messages::{IncomingMessages as M, POSITIONS_UNAVAILABLE_CODE};
+    let (stream, bus) = make_bus();
+
+    let mut first = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    let mut second = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    stream.push_inbound(error_frame(-1, POSITIONS_UNAVAILABLE_CODE, POSITIONS_UNAVAILABLE_MSG));
+    bus.read_and_route_message().await.unwrap();
+    let count = bus.shared_channels.unanswered(M::PositionEnd);
+    let mut after = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    stream.push_inbound(position_end_frame());
+    bus.read_and_route_message().await.unwrap();
+
+    assert_eq!(count, 0, "a reply of an ended request still counted");
+    for waiting in [&mut first, &mut second] {
+        assert!(
+            matches!(waiting.try_next_routed(), Some(RoutedItem::Notice(notice)) if notice.code == POSITIONS_UNAVAILABLE_CODE),
+            "a waiting request missed the 2151"
+        );
+    }
+    assert_eq!(next_message(&mut after).await.message_type(), M::PositionEnd);
+}
+
+/// A 2151 that arrives while a positions request is still being written
+/// answers an earlier request: it ends the earlier subscription and retires
+/// its reply, but the new subscription passes over it, stays counted, and
+/// reads its own reply.
+#[tokio::test]
+async fn positions_unavailable_during_a_write_spares_the_request_being_written() {
+    use crate::messages::{IncomingMessages as M, POSITIONS_UNAVAILABLE_CODE};
+    use futures::FutureExt;
+    let (stream, bus) = make_bus();
+
+    let mut first = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
+    let (finish_write, can_finish) = tokio::sync::oneshot::channel();
+    let started = AtomicBool::new(false);
+    let mut pending = std::pin::pin!(bus
+        .shared_channels
+        .subscribe(OutgoingMessages::RequestPositions, None, &started, || async {
+            can_finish.await.unwrap();
+            Ok(())
+        }));
+    assert!(pending.as_mut().now_or_never().is_none());
+
+    stream.push_inbound(error_frame(-1, POSITIONS_UNAVAILABLE_CODE, POSITIONS_UNAVAILABLE_MSG));
+    bus.read_and_route_message().await.unwrap();
+    finish_write.send(()).unwrap();
+    let shared = pending.await.unwrap();
+    let mut second = AsyncInternalSubscription::with_cleanup(shared.receiver, bus.cleanup_sender.clone()).shared(shared.ticket, shared.skip);
+
+    assert!(
+        matches!(first.try_next_routed(), Some(RoutedItem::Notice(notice)) if notice.code == POSITIONS_UNAVAILABLE_CODE),
+        "the earlier request missed the 2151"
+    );
+    assert!(second.try_next_routed().is_none(), "the request being written read the 2151");
+    assert_eq!(
+        bus.shared_channels.unanswered(M::PositionEnd),
+        1,
+        "the request being written lost its count"
+    );
+
+    stream.push_inbound(position_end_frame());
+    bus.read_and_route_message().await.unwrap();
+    assert_eq!(next_message(&mut second).await.message_type(), M::PositionEnd);
+    assert_eq!(bus.shared_channels.unanswered(M::PositionEnd), 0);
+}
+
+/// A shared request without a cancel stays counted when its subscription
+/// ends without a cancel: TWS still sends its reply, and a later request
+/// passes over it.
+#[tokio::test]
+async fn ending_without_a_cancel_keeps_the_request_counted() {
+    use crate::messages::IncomingMessages as M;
+    let (stream, bus) = make_bus();
+
+    let dropped = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, vec![]).await.unwrap();
+    let ticket = dropped.shared_ticket().expect("a shared subscription carries its ticket");
+    bus.cancel_shared_subscription(ticket, None).await.unwrap();
+    drop(dropped);
+    let mut after = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, vec![]).await.unwrap();
+    stream.push_inbound(binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}));
+    bus.read_and_route_message().await.unwrap();
+    assert!(after.try_next_routed().is_none(), "read the dropped request's reply");
+    stream.push_inbound(binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}));
+    bus.read_and_route_message().await.unwrap();
+
+    assert_eq!(next_message(&mut after).await.message_type(), M::OpenOrderEnd);
+    assert_eq!(bus.shared_channels.unanswered(M::OpenOrderEnd), 0, "both replies answered");
+}
+
 /// The open-orders channel maps three response types. A reset that walked the
 /// channels by response type failed it three times; it must fail it once.
 #[tokio::test]
@@ -1030,8 +1380,8 @@ async fn reset_fails_a_shared_channel_once() {
 
 type AccountUpdatesSubscription = Subscription<crate::accounts::AccountUpdate>;
 
-fn account(name: &str) -> crate::accounts::types::AccountId {
-    crate::accounts::types::AccountId(name.to_string())
+fn account(name: &str) -> crate::accounts::AccountId {
+    crate::accounts::AccountId(name.to_string())
 }
 
 // The request bytes name the account so each account's writes can be counted.
@@ -1056,7 +1406,7 @@ fn account_updates_cancel() -> Vec<u8> {
         .expect("type has a cancel")
 }
 
-async fn account_updates_slot(bus: &AsyncTcpMessageBus<MemoryStream>) -> Option<crate::accounts::types::AccountId> {
+async fn account_updates_slot(bus: &AsyncTcpMessageBus<MemoryStream>) -> Option<crate::accounts::AccountId> {
     bus.shared_channels.account_updates().await
 }
 
@@ -1069,7 +1419,7 @@ async fn account_updates_same_account_shares() {
 
     let first = account_updates_subscription(&bus, "DU1").await.unwrap();
     let second = account_updates_subscription(&bus, "DU1").await.unwrap();
-    assert_eq!(count_frames(&stream.captured(), &account_updates_request("DU1")), 2);
+    assert_eq!(count_frames(&stream.captured(), &account_updates_request("DU1")), 1);
     assert_eq!(bus.shared_channels.live(OutgoingMessages::RequestAccountData).await, 2);
 
     first.cancel().await;
@@ -1085,6 +1435,465 @@ async fn account_updates_same_account_shares() {
     assert_eq!(account_updates_slot(&bus).await, None);
 }
 
+/// An open-orders reply naming `order_id`: one `OpenOrder`, then `OpenOrderEnd`.
+fn open_orders_reply(order_id: i32) -> [Vec<u8>; 2] {
+    use crate::messages::IncomingMessages as M;
+    [
+        binary_proto(
+            M::OpenOrder as i32,
+            &crate::proto::OpenOrder {
+                order_id: Some(order_id),
+                ..Default::default()
+            },
+        ),
+        binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}),
+    ]
+}
+
+/// What `sub` has queued: the order id of each `OpenOrder`, `None` for each
+/// `OpenOrderEnd`.
+fn queued_open_orders(sub: &mut AsyncInternalSubscription) -> Vec<Option<i32>> {
+    std::iter::from_fn(|| sub.try_next_routed())
+        .map(|item| match item {
+            RoutedItem::Response(message) if message.message_type() == IncomingMessages::OpenOrder => message.order_id(),
+            RoutedItem::Response(message) if message.message_type() == IncomingMessages::OpenOrderEnd => None,
+            other => panic!("unexpected item {other:?}"),
+        })
+        .collect()
+}
+
+async fn open_orders_subscription(bus: &AsyncTcpMessageBus<MemoryStream>) -> AsyncInternalSubscription {
+    bus.send_shared_request(OutgoingMessages::RequestOpenOrders, b"open-orders".to_vec())
+        .await
+        .unwrap()
+}
+
+async fn route_frames(stream: &MemoryStream, bus: &AsyncTcpMessageBus<MemoryStream>, frames: impl IntoIterator<Item = Vec<u8>>) {
+    for frame in frames {
+        stream.push_inbound(frame);
+        bus.read_and_route_message().await.unwrap();
+    }
+}
+
+/// A clone of a subscription still skipping an earlier reply skips what the
+/// original has left to skip, whether or not the earlier end marker was
+/// dispatched before the clone was made, and reads the same own reply.
+#[tokio::test]
+async fn shared_clone_skips_what_its_original_has_left() {
+    for old_end_dispatched in [false, true] {
+        let (stream, bus) = make_bus();
+        let _first = open_orders_subscription(&bus).await;
+        let mut second = open_orders_subscription(&bus).await;
+        let old_reply = open_orders_reply(1);
+        let queued = if old_end_dispatched { old_reply.len() } else { 0 };
+        route_frames(&stream, &bus, old_reply[..queued].to_vec()).await;
+        let mut clone = second.clone();
+        route_frames(&stream, &bus, old_reply.into_iter().skip(queued).chain(open_orders_reply(2))).await;
+
+        for subscriber in [&mut second, &mut clone] {
+            assert_eq!(
+                queued_open_orders(subscriber),
+                [Some(2), None],
+                "old end dispatched: {old_end_dispatched}"
+            );
+        }
+    }
+}
+
+/// A reset ends every receiver of the old session, clones made before or
+/// after it included, with or without replies left to skip; a subscription
+/// made after the reset reads only its own reply.
+#[tokio::test]
+async fn shared_reset_retires_old_receivers() {
+    for skip_pending in [false, true] {
+        let (stream, bus) = make_bus();
+        let first = open_orders_subscription(&bus).await;
+        let mut old = if skip_pending {
+            open_orders_subscription(&bus).await
+        } else {
+            first.clone()
+        };
+        let mut cloned_before_reset = old.clone();
+
+        bus.reset_channels().await;
+        let mut cloned_after_reset = old.clone();
+        let mut fresh = open_orders_subscription(&bus).await;
+        route_frames(&stream, &bus, open_orders_reply(2)).await;
+
+        for old_receiver in [&mut old, &mut cloned_before_reset, &mut cloned_after_reset] {
+            assert!(
+                matches!(old_receiver.try_next_routed(), Some(RoutedItem::Error(Error::ConnectionReset))),
+                "skip pending: {skip_pending}"
+            );
+            assert!(old_receiver.try_next_routed().is_none(), "skip pending: {skip_pending}");
+        }
+        assert_eq!(queued_open_orders(&mut fresh), [Some(2), None], "skip pending: {skip_pending}");
+    }
+}
+
+/// Lag while a subscription still skips an earlier reply ends it: the
+/// dropped frames may hold the end marker that separates the two replies. A
+/// subscription with nothing to skip yields the gap and reads on.
+#[tokio::test]
+async fn shared_lag_before_skipped_end_is_terminal() {
+    let (stream, bus) = make_bus();
+    let capacity = ChannelClass::of_shared(OutgoingMessages::RequestOpenOrders).capacity(bus.channel_capacity);
+    let mut first = open_orders_subscription(&bus).await;
+    let mut second = open_orders_subscription(&bus).await;
+    let mut clone = second.clone();
+    let [_, first_end] = open_orders_reply(1);
+    let [order, second_end] = open_orders_reply(2);
+    // A full channel of the second reply evicts the first reply's end marker
+    // and the second reply's first frame.
+    let second_reply = std::iter::repeat_n(order, capacity).chain([second_end]);
+    route_frames(&stream, &bus, std::iter::once(first_end).chain(second_reply)).await;
+
+    for subscriber in [&mut second, &mut clone] {
+        assert!(matches!(
+            subscriber.try_next_routed(),
+            Some(RoutedItem::Error(Error::Gap(Gap::Lagged { skipped: 2 })))
+        ));
+        assert!(subscriber.try_next_routed().is_none());
+    }
+    assert!(matches!(first.try_next_routed(), Some(RoutedItem::Gap(Gap::Lagged { skipped: 2 }))));
+    // Read in turns: a long `now_or_never` loop runs out of tokio's budget.
+    let mut rest = Vec::new();
+    while let Some(item) = try_next_routed(&mut first).await {
+        match item {
+            RoutedItem::Response(message) => rest.push(message.message_type()),
+            other => panic!("unexpected item {other:?}"),
+        }
+    }
+    assert_eq!(rest.len(), capacity, "the first subscription lost frames after the gap");
+    assert_eq!(rest.last(), Some(&IncomingMessages::OpenOrderEnd));
+}
+
+/// A reset while a shared write is pending ends the existing receivers at
+/// once, refuses the pending subscription when its write returns, and leaves
+/// the next session's subscription its own reply.
+#[tokio::test]
+async fn shared_reset_retires_receivers_during_pending_write() {
+    use futures::FutureExt;
+
+    let (stream, bus) = make_bus();
+    let mut original = open_orders_subscription(&bus).await;
+    let (finish_write, can_finish) = tokio::sync::oneshot::channel();
+    let started = AtomicBool::new(false);
+    let mut pending = std::pin::pin!(bus
+        .shared_channels
+        .subscribe(OutgoingMessages::RequestOpenOrders, None, &started, || async {
+            can_finish.await.unwrap();
+            Ok(())
+        }));
+    assert!(pending.as_mut().now_or_never().is_none());
+
+    let mut reset = std::pin::pin!(bus.reset_channels());
+    assert!(reset.as_mut().now_or_never().is_none());
+    let mut clone = original.clone();
+    for subscriber in [&mut original, &mut clone] {
+        assert!(matches!(subscriber.try_next_routed(), Some(RoutedItem::Error(Error::ConnectionReset))));
+        assert!(subscriber.try_next_routed().is_none());
+    }
+
+    finish_write.send(()).unwrap();
+    assert!(matches!(pending.await, Err(Error::ConnectionReset)));
+    reset.await;
+
+    let mut fresh = open_orders_subscription(&bus).await;
+    route_frames(&stream, &bus, open_orders_reply(2)).await;
+    assert_eq!(queued_open_orders(&mut fresh), [Some(2), None]);
+}
+
+#[derive(Clone, Default)]
+struct StagedFrameWriter {
+    state: Arc<std::sync::Mutex<FrameWriterState>>,
+    wrote: Arc<tokio::sync::Notify>,
+    flushing: Arc<tokio::sync::Notify>,
+    write_pending: Arc<tokio::sync::Notify>,
+    resume: Arc<futures::task::AtomicWaker>,
+}
+
+#[derive(Default)]
+struct FrameWriterState {
+    accepted: Vec<u8>,
+    send_times: Vec<tokio::time::Instant>,
+    remaining: Option<usize>,
+    hold_flush: bool,
+    flushed: usize,
+}
+
+impl tokio::io::AsyncRead for StagedFrameWriter {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        _context: &mut std::task::Context<'_>,
+        _buffer: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Pending
+    }
+}
+
+impl tokio::io::AsyncWrite for StagedFrameWriter {
+    fn poll_write(self: std::pin::Pin<&mut Self>, context: &mut std::task::Context<'_>, bytes: &[u8]) -> std::task::Poll<std::io::Result<usize>> {
+        self.resume.register(context.waker());
+        let mut state = self.state.lock().unwrap();
+        let len = state.remaining.map_or(bytes.len(), |remaining| bytes.len().min(remaining));
+        if len == 0 {
+            self.write_pending.notify_one();
+            return std::task::Poll::Pending;
+        }
+        state.accepted.extend_from_slice(&bytes[..len]);
+        state.send_times.push(tokio::time::Instant::now());
+        if let Some(remaining) = &mut state.remaining {
+            *remaining -= len;
+        }
+        self.wrote.notify_one();
+        std::task::Poll::Ready(Ok(len))
+    }
+
+    fn poll_flush(self: std::pin::Pin<&mut Self>, context: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        self.resume.register(context.waker());
+        let mut state = self.state.lock().unwrap();
+        if state.hold_flush {
+            self.flushing.notify_one();
+            return std::task::Poll::Pending;
+        }
+        state.flushed += 1;
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: std::pin::Pin<&mut Self>, _context: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+async fn staged_writer_bus(writer: &StagedFrameWriter) -> Arc<AsyncTcpMessageBus<AsyncSocket>> {
+    let writer = writer.clone();
+    let connector = Connector::from_stream(move || std::future::ready(Ok(writer.clone())));
+    let socket = AsyncSocket::connect(connector).await.unwrap();
+    let connection = AsyncConnection::stubbed(socket, CLIENT_ID);
+    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+    Arc::new(AsyncTcpMessageBus::new(connection))
+}
+
+#[tokio::test]
+async fn shared_request_dropped_before_write_withdraws_reply() {
+    assert_shared_write_progress(Some(0)).await;
+}
+
+#[tokio::test]
+async fn shared_request_dropped_mid_frame_keeps_reply_until_reset() {
+    assert_shared_write_progress(Some(2)).await;
+}
+
+#[tokio::test]
+async fn shared_request_dropped_during_flush_keeps_reply_until_reset() {
+    assert_shared_write_progress(None).await;
+}
+
+async fn assert_shared_write_progress(limit: Option<usize>) {
+    use futures::FutureExt;
+
+    let writer = StagedFrameWriter::default();
+    {
+        let mut state = writer.state.lock().unwrap();
+        state.remaining = limit;
+        state.hold_flush = true;
+    }
+    let bus = staged_writer_bus(&writer).await;
+    let payload = b"synthetic-open-orders";
+    {
+        let mut request = std::pin::pin!(bus.send_shared_request(OutgoingMessages::RequestOpenOrders, payload.to_vec()));
+        assert!(request.as_mut().now_or_never().is_none());
+    }
+
+    let expected = encode_raw_length(payload);
+    let len = limit.unwrap_or(expected.len());
+    assert_eq!(writer.state.lock().unwrap().accepted, expected[..len]);
+    assert_eq!(bus.shared_channels.unanswered(IncomingMessages::OpenOrderEnd), usize::from(len > 0));
+
+    if len > 0 {
+        assert!(matches!(bus.read_and_route_message().now_or_never(), Some(Err(Error::ConnectionReset))));
+        assert!(matches!(
+            bus.send_shared_request(OutgoingMessages::RequestOpenOrders, payload.to_vec()).await,
+            Err(Error::ConnectionReset)
+        ));
+        bus.reset_channels().await;
+        assert_eq!(bus.shared_channels.unanswered(IncomingMessages::OpenOrderEnd), 0);
+    } else {
+        writer.state.lock().unwrap().remaining = None;
+        writer.state.lock().unwrap().hold_flush = false;
+        let _sub = bus
+            .send_shared_request(OutgoingMessages::RequestOpenOrders, payload.to_vec())
+            .await
+            .unwrap();
+        assert_eq!(writer.state.lock().unwrap().accepted, expected);
+    }
+}
+
+#[tokio::test]
+async fn shared_request_blocked_on_flush_does_not_hold_reset() {
+    use futures::FutureExt;
+
+    let writer = StagedFrameWriter::default();
+    writer.state.lock().unwrap().hold_flush = true;
+    let bus = staged_writer_bus(&writer).await;
+    let request = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, b"pending".to_vec());
+    let mut request = std::pin::pin!(request);
+    assert!(request.as_mut().now_or_never().is_none());
+    assert_eq!(writer.state.lock().unwrap().accepted, encode_raw_length(b"pending"));
+
+    bus.connection_state.set_disconnected();
+    let (result, ()) = tokio::time::timeout(TICK, async { tokio::join!(request, bus.reset_channels()) })
+        .await
+        .unwrap();
+    assert!(matches!(result, Err(Error::ConnectionReset)));
+    assert_eq!(bus.shared_channels.unanswered(IncomingMessages::OpenOrderEnd), 0);
+}
+
+/// A positions cancel whose future is dropped mid-flush is still written
+/// exactly once: the clone yields `Cancelled`, a replacement request goes out
+/// after it, and the cancelled request's reply stays counted ahead of it.
+#[tokio::test]
+async fn dropped_positions_cancel_completes_exactly_once() {
+    use futures::FutureExt;
+
+    let writer = StagedFrameWriter::default();
+    let bus = staged_writer_bus(&writer).await;
+    let client = crate::Client::stubbed(bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+    let positions = client.positions().await.unwrap();
+    let mut clone = positions.clone();
+    writer.state.lock().unwrap().hold_flush = true;
+    {
+        let mut cancel = std::pin::pin!(positions.cancel());
+        assert!(cancel.as_mut().now_or_never().is_none());
+        tokio::time::timeout(TICK, writer.flushing.notified()).await.unwrap();
+    }
+
+    assert!(matches!(clone.next().now_or_never(), Some(Some(Err(Error::Cancelled)))));
+    assert!(matches!(clone.next().now_or_never(), Some(None)));
+    writer.state.lock().unwrap().hold_flush = false;
+    writer.resume.wake();
+    let _replacement = tokio::time::timeout(TICK, client.positions()).await.unwrap().unwrap();
+    drop((positions, clone));
+
+    let accepted = writer.state.lock().unwrap();
+    let expected = [
+        OutgoingMessages::RequestPositions,
+        OutgoingMessages::CancelPositions,
+        OutgoingMessages::RequestPositions,
+    ];
+    let kinds: Vec<_> = frame_payloads(&accepted.accepted)
+        .into_iter()
+        .map(crate::messages::outgoing_message_type)
+        .collect();
+    assert_eq!(kinds, expected.map(Some));
+    assert_eq!(accepted.flushed, 3);
+    assert_eq!(
+        bus.shared_channels.unanswered(IncomingMessages::PositionEnd),
+        2,
+        "the cancelled request's reply stays counted ahead of the replacement's"
+    );
+}
+
+/// The labels of the account updates `subscription` has queued.
+fn queued_account_updates(subscription: &mut AccountUpdatesSubscription) -> Vec<String> {
+    use crate::transport::tests::account_update_label;
+    use futures::FutureExt;
+    std::iter::from_fn(|| subscription.next().now_or_never().flatten())
+        .map(|item| match item {
+            Ok(SubscriptionItem::Data(update)) => account_update_label(&update),
+            other => panic!("unexpected item {other:?}"),
+        })
+        .collect()
+}
+
+/// A second subscription to the live account writes no request and starts
+/// from the stream's latest frames: each value as last sent, then `End` once
+/// the initial dump has ended, whether it subscribed after the dump or
+/// during it. The first subscription gets nothing extra, and a clone of the
+/// second starts after the frames it was seeded with.
+#[tokio::test]
+async fn account_updates_second_subscription_starts_from_the_stream() {
+    use crate::transport::tests::{account_download_end_frame, account_value_frame, portfolio_value_frame};
+    let first_reads = [
+        "NetLiquidation=100",
+        "position 1",
+        "End",
+        "NetLiquidation=150",
+        "position 2",
+        "position 1",
+        "NetLiquidation=200",
+    ];
+    // Frames routed before the second subscription, out of: value 100,
+    // position 1, End, value 150, position 2, an update of position 1, then
+    // value 200 after it.
+    let cases: [(&str, usize, &[&str]); 2] = [
+        (
+            "after the dump",
+            6,
+            &["NetLiquidation=150", "position 1", "position 2", "End", "NetLiquidation=200"],
+        ),
+        ("during the dump", 1, &first_reads),
+    ];
+    for (label, before, second_reads) in cases {
+        let (stream, bus) = make_bus();
+        let frames = [
+            account_value_frame("NetLiquidation", "100"),
+            portfolio_value_frame(1),
+            account_download_end_frame(),
+            account_value_frame("NetLiquidation", "150"),
+            portfolio_value_frame(2),
+            portfolio_value_frame(1),
+            account_value_frame("NetLiquidation", "200"),
+        ];
+        let mut first = account_updates_subscription(&bus, "DU1").await.unwrap();
+        for frame in &frames[..before] {
+            stream.push_inbound(frame.clone());
+            bus.read_and_route_message().await.unwrap();
+        }
+        let mut second = account_updates_subscription(&bus, "DU1").await.unwrap();
+        let mut clone = second.clone();
+        for frame in &frames[before..] {
+            stream.push_inbound(frame.clone());
+            bus.read_and_route_message().await.unwrap();
+        }
+
+        assert_eq!(count_frames(&stream.captured(), &account_updates_request("DU1")), 1, "{label}");
+        assert_eq!(queued_account_updates(&mut first), first_reads, "{label}: first");
+        assert_eq!(queued_account_updates(&mut second), second_reads, "{label}: second");
+        let live = &first_reads[before..];
+        assert_eq!(queued_account_updates(&mut clone), live, "{label}: clone");
+    }
+}
+
+/// The stream's frames are forgotten when its last subscription ends or the
+/// session resets: the next subscription writes its request and starts
+/// empty.
+#[tokio::test]
+async fn account_updates_seed_ends_with_the_stream() {
+    use crate::transport::tests::{account_download_end_frame, account_value_frame};
+    for reset in [false, true] {
+        let (stream, bus) = make_bus();
+        let first = account_updates_subscription(&bus, "DU1").await.unwrap();
+        for frame in [account_value_frame("NetLiquidation", "100"), account_download_end_frame()] {
+            stream.push_inbound(frame);
+            bus.read_and_route_message().await.unwrap();
+        }
+        if reset {
+            bus.reset_channels().await;
+        } else {
+            first.cancel().await;
+        }
+
+        let mut next = account_updates_subscription(&bus, "DU1").await.unwrap();
+        assert_eq!(count_frames(&stream.captured(), &account_updates_request("DU1")), 2, "reset: {reset}");
+        assert!(
+            queued_account_updates(&mut next).is_empty(),
+            "reset: {reset}: started from the ended stream"
+        );
+    }
+}
+
 /// TWS has one account-updates slot: a second account would switch the live
 /// subscription to its data. It is refused before anything is written, and
 /// the live subscription keeps its data.
@@ -1097,7 +1906,7 @@ async fn account_updates_other_account_refused() {
 
     let refused = account_updates_subscription(&bus, "DU2").await.map(|_| ());
     assert!(
-        matches!(&refused, Err(Error::AccountUpdatesInUse { active, requested }) if *active == account("DU1") && *requested == account("DU2")),
+        matches!(&refused, Err(Error::AccountUpdatesInUse { active, requested }) if active == "DU1" && requested == "DU2"),
         "got: {refused:?}"
     );
     assert_eq!(
@@ -1223,7 +2032,7 @@ async fn subscription_10091_preserves_later_option_computation() {
     }
     match next_item(&mut subscription).await {
         Some(Ok(SubscriptionItem::Data(TickTypes::OptionComputation(greeks)))) => {
-            assert_eq!(greeks.field, TickType::DelayedModelOption);
+            assert_eq!(greeks.tick_type, TickType::DelayedModelOption);
             assert_eq!(greeks.tick_attribute, Some(0));
             assert_eq!(greeks.delta, Some(0.5));
             assert_eq!(greeks.implied_volatility, None);
@@ -1440,15 +2249,15 @@ async fn notice_stream_late_subscriber_misses_prior() {
 // ---- order-routing strategy tests ----
 //
 // Mirror of the sync-side `process_orders` strategy tests. `route_to_order_channel`
-// dispatches by `order_routing_strategy(message_type)`; each strategy has a
-// different fallback order (order_id → request_id, by execution_id, shared-only).
+// dispatches by `order_routing_strategy(message_type, ..)`; each strategy has
+// its own route (order_id, request_id, by execution_id, shared-only).
 
 #[tokio::test]
 async fn execution_data_routes_to_order_channel() {
     let (stream, bus) = make_bus();
     let mut sub = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
 
-    stream.push_inbound(execution_data_frame(CLIENT_ID, RequestId::nth(99).raw(), 7, "exec-1"));
+    stream.push_inbound(execution_data_frame(CLIENT_ID, -1, 7, "exec-1"));
     bus.read_and_route_message().await.unwrap();
 
     let msg = next_message(&mut sub).await;
@@ -1456,7 +2265,7 @@ async fn execution_data_routes_to_order_channel() {
 }
 
 #[tokio::test]
-async fn execution_data_falls_back_to_request_channel() {
+async fn execution_data_reply_routes_to_request_channel() {
     let (stream, bus) = make_bus();
     let request_id = RequestId::nth(99);
     let mut sub = bus.send_request(request_id, vec![]).await.unwrap();
@@ -1480,24 +2289,7 @@ async fn execution_data_orphan_dropped() {
 }
 
 #[tokio::test]
-async fn execution_data_end_routes_to_order_channel() {
-    let (stream, bus) = make_bus();
-    let mut sub = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
-
-    stream.push_inbound(binary_proto(
-        crate::messages::IncomingMessages::ExecutionDataEnd as i32,
-        &crate::proto::ExecutionDetailsEnd { req_id: Some(7) },
-    ));
-    bus.read_and_route_message().await.unwrap();
-
-    next_message(&mut sub).await;
-}
-
-/// ExecutionDataEnd's `req_id` doubles as the order_id key for the router; a
-/// request-range id misses the order channel and falls back to the request
-/// channel.
-#[tokio::test]
-async fn execution_data_end_falls_back_to_request_channel() {
+async fn execution_data_end_routes_to_request_channel() {
     let (stream, bus) = make_bus();
     let request_id = RequestId::nth(7);
     let mut sub = bus.send_request(request_id, vec![]).await.unwrap();
@@ -1536,7 +2328,7 @@ async fn commission_and_fees_report_routes_via_execution_id_mapping() {
     let (stream, bus) = make_bus();
     let mut sub = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
 
-    stream.push_inbound(execution_data_frame(CLIENT_ID, RequestId::nth(99).raw(), 7, "exec-abc"));
+    stream.push_inbound(execution_data_frame(CLIENT_ID, -1, 7, "exec-abc"));
     stream.push_inbound(binary_proto(
         crate::messages::IncomingMessages::CommissionsAndFeesReport as i32,
         &crate::proto::CommissionAndFeesReport {
@@ -1582,16 +2374,20 @@ async fn execution_aliases_pruned_when_subscriptions_drop() {
     stream.push_inbound(execution_data_frame(CLIENT_ID, RequestId::nth(99).raw(), 0, "exec-request"));
     bus.read_and_route_message().await.unwrap();
     bus.read_and_route_message().await.unwrap();
-    assert_eq!(bus.executions.len(), 2, "both executions mapped");
+    assert!(bus.executions.contains(&"exec-order".to_string()), "order execution mapped");
+    assert!(bus.requested_executions.contains(&"exec-request".to_string()), "reply execution mapped");
 
     drop(order);
     drain_cleanup_signals(&bus).await;
-    assert!(!bus.executions.contains(&"exec-order".to_string()), "order alias leaked");
-    assert!(bus.executions.contains(&"exec-request".to_string()), "live request alias pruned");
+    assert!(bus.executions.is_empty(), "order alias leaked");
+    assert!(
+        bus.requested_executions.contains(&"exec-request".to_string()),
+        "live request alias pruned"
+    );
 
     drop(executions);
     drain_cleanup_signals(&bus).await;
-    assert!(bus.executions.is_empty(), "request alias leaked");
+    assert!(bus.requested_executions.is_empty(), "request alias leaked");
 }
 
 /// Each clone sends its own cleanup signal; the alias stays while any clone
@@ -1633,6 +2429,87 @@ async fn stale_cleanup_keeps_newer_execution_aliases() {
     drop(sub_b);
     drain_cleanup_signals(&bus).await;
     assert!(bus.executions.is_empty());
+}
+
+/// `cancel_order` registers its own subscription under the order id. The
+/// `place_order` subscription keeps the order's frames that follow, the fill
+/// a cancel races included, and each subscription gets each frame once.
+#[tokio::test]
+async fn order_subscription_keeps_frames_after_a_cancel_subscription_opens() {
+    let (stream, bus) = make_bus();
+    let mut place = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
+    let mut cancel = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
+
+    stream.push_inbound(order_status_frame(CLIENT_ID, 7, OrderStatusKind::PendingCancel));
+    stream.push_inbound(execution_data_frame(CLIENT_ID, -1, 7, "exec-1"));
+    stream.push_inbound(commission_frame("exec-1"));
+    stream.push_inbound(order_status_frame(CLIENT_ID, 7, OrderStatusKind::Cancelled));
+    stream.push_inbound(error_frame(7, 202, "Order Canceled - reason:"));
+    for _ in 0..5 {
+        bus.read_and_route_message().await.unwrap();
+    }
+
+    let expected = ["OrderStatus", "ExecutionData", "CommissionsAndFeesReport", "OrderStatus", "notice 202"];
+    for (name, sub) in [("place", &mut place), ("cancel", &mut cancel)] {
+        let items: Vec<String> = std::iter::from_fn(|| sub.try_next_routed()).map(routed_label).collect();
+        assert_eq!(items, expected, "{name}");
+    }
+}
+
+/// A refused modify draws a TWS error on the order id while the order goes on
+/// working. Only the newest subscription on the id, the modify's, ends on it;
+/// the `place_order` subscription receives it as a notice and keeps the
+/// order's frames that follow.
+#[tokio::test]
+async fn order_error_ends_only_the_newest_subscription_on_the_order_id() {
+    let (stream, bus) = make_bus();
+    let mut place = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
+    let mut modify = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
+
+    stream.push_inbound(error_frame(7, 105, "Order being modified does not match original order."));
+    stream.push_inbound(order_status_frame(CLIENT_ID, 7, OrderStatusKind::Submitted));
+    for _ in 0..2 {
+        bus.read_and_route_message().await.unwrap();
+    }
+
+    let place_items: Vec<String> = std::iter::from_fn(|| place.try_next_routed()).map(routed_label).collect();
+    let modify_first = modify.try_next_routed().map(routed_label);
+    assert_eq!(place_items, ["notice 105", "OrderStatus"]);
+    assert_eq!(
+        modify_first.as_deref(),
+        Some("error [105] Order being modified does not match original order.")
+    );
+}
+
+/// `let _ = client.cancel_order(id).await?;` drops the cancel's subscription
+/// before TWS answers. Its refusal still reaches the `place_order`
+/// subscription as a notice: the later request superseded it, so it does not
+/// end on the error.
+#[tokio::test]
+async fn order_error_after_the_newer_subscription_drops_is_a_notice() {
+    let (stream, bus) = make_bus();
+    let mut place = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
+    let cancel = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
+    drop(cancel);
+    drain_cleanup_signals(&bus).await;
+
+    stream.push_inbound(error_frame(7, 10148, "OrderId 7 that needs to be cancelled can not be cancelled."));
+    stream.push_inbound(order_status_frame(CLIENT_ID, 7, OrderStatusKind::Filled));
+    for _ in 0..2 {
+        bus.read_and_route_message().await.unwrap();
+    }
+
+    let place_items: Vec<String> = std::iter::from_fn(|| place.try_next_routed()).map(routed_label).collect();
+    assert_eq!(place_items, ["notice 10148", "OrderStatus"]);
+}
+
+fn routed_label(item: RoutedItem) -> String {
+    match item {
+        RoutedItem::Response(message) => format!("{:?}", message.message_type()),
+        RoutedItem::Notice(notice) => format!("notice {}", notice.code),
+        RoutedItem::Gap(gap) => format!("gap {gap}"),
+        RoutedItem::Error(e) => format!("error {e}"),
+    }
 }
 
 #[tokio::test]
@@ -1878,7 +2755,7 @@ async fn cleanup_signal_follows_lease_release() {
     let (_, bus) = make_bus();
     let request_id = RequestId::nth(5);
     let mut sub = bus.send_request(request_id, vec![]).await.unwrap();
-    let is_live = || bus.requests.with_route(&request_id, |route| route.lease.is_live());
+    let is_live = || bus.requests.newest(&request_id, |route| route.lease.is_live());
     assert_eq!(is_live(), Some(true));
 
     sub.send_cleanup_signal();
@@ -1945,8 +2822,7 @@ async fn reset_channels_notifies_in_flight_subscriptions() {
     assert!(bus.orders.is_empty());
     assert!(bus.executions.is_empty());
 
-    // A shared subscription created after the reset resubscribes at the
-    // channel's current tail: it must not read the stale ConnectionReset.
+    // A shared subscription created after reset has a fresh channel.
     let mut late = bus.send_shared_request(OutgoingMessages::RequestOpenOrders, vec![]).await.unwrap();
     assert!(late.try_next_routed().is_none(), "post-reset shared subscription read a stale reset");
 }
@@ -2234,7 +3110,7 @@ async fn unknown_message_id_reaches_the_notice_stream() {
     // The id survives the protobuf path, where `kind` alone would have lost it.
     assert_eq!(
         notice,
-        NoticeEvent::DroppedFrame(crate::subscriptions::DroppedFrame::UnknownType {
+        NoticeEvent::DroppedFrame(crate::notices::DroppedFrame::UnknownType {
             message_id: Some(helpers::UNKNOWN_MESSAGE_ID)
         })
     );
@@ -2300,6 +3176,10 @@ async fn sends_are_refused_during_the_reconnect_handshake() {
         Err(Error::Reconnecting)
     ));
     assert!(bus.requests.is_empty(), "a refused request must register nothing");
+    let order = bus.send_order_request(OrderId::from(42), b"order-bytes".to_vec()).await;
+    assert!(matches!(&order, Err(Error::Reconnecting)));
+    assert!(order.err().unwrap().is_unsent());
+    assert!(bus.orders.is_empty(), "a refused order must register nothing");
     assert_eq!(
         stream.captured(),
         handler.format_handshake(),
@@ -2618,11 +3498,11 @@ async fn wait_connected_returns_shutdown_when_the_bus_shuts_down() {
     assert!(matches!(result, Err(Error::Shutdown)), "got: {result:?}");
 }
 
-/// Writes fail, reads delegate to a `MemoryStream`. Stands in for a write
-/// refused after the registration went in: the session went down between the
-/// registering call's first state check and its write.
-#[derive(Clone, Debug, Default)]
-struct FailingWriteStream(MemoryStream);
+/// Writes fail while the flag is set, reads delegate to a `MemoryStream`.
+/// Stands in for a write refused after the registration went in: the session
+/// went down between the registering call's first state check and its write.
+#[derive(Clone, Debug)]
+struct FailingWriteStream(MemoryStream, Arc<AtomicBool>);
 
 #[async_trait::async_trait]
 impl AsyncIo for FailingWriteStream {
@@ -2630,8 +3510,11 @@ impl AsyncIo for FailingWriteStream {
         self.0.read_message().await
     }
 
-    async fn write_all(&self, _buf: &[u8]) -> Result<(), Error> {
-        Err(Error::ConnectionReset)
+    async fn write_all(&self, buf: &[u8]) -> Result<(), Error> {
+        if self.1.load(Ordering::SeqCst) {
+            return Err(Error::ConnectionReset);
+        }
+        self.0.write_all(buf).await
     }
 
     async fn close(&self) {
@@ -2658,7 +3541,8 @@ impl AsyncStream for FailingWriteStream {}
 /// and its write.
 #[tokio::test]
 async fn failed_write_leaves_no_registration() {
-    let connection = AsyncConnection::stubbed(FailingWriteStream::default(), 28);
+    let stream = FailingWriteStream(MemoryStream::default(), Arc::new(AtomicBool::new(true)));
+    let connection = AsyncConnection::stubbed(stream, 28);
     connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
     let bus = Arc::new(AsyncTcpMessageBus::new(connection));
     let mb: &dyn AsyncMessageBus = bus.as_ref();
@@ -2668,6 +3552,38 @@ async fn failed_write_leaves_no_registration() {
 
     assert!(mb.send_order_request(OrderId::from(42), b"order-bytes".to_vec()).await.is_err());
     assert!(bus.orders.is_empty(), "a failed write must leave no order registered");
+
+    assert!(mb
+        .send_shared_request(OutgoingMessages::RequestPositions, b"positions".to_vec())
+        .await
+        .is_err());
+    assert_eq!(
+        bus.shared_channels.unanswered(IncomingMessages::PositionEnd),
+        0,
+        "a failed write must leave no request awaiting a reply"
+    );
+}
+
+/// The fixture fails the modify's socket write before forwarding bytes.
+/// The original placement remains the newest subscription on the order id.
+#[tokio::test]
+async fn failed_order_write_leaves_the_earlier_subscription_not_superseded() {
+    let inbound = MemoryStream::default();
+    let failing = Arc::new(AtomicBool::new(false));
+    let connection = AsyncConnection::stubbed(FailingWriteStream(inbound.clone(), failing.clone()), CLIENT_ID);
+    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+    let bus = Arc::new(AsyncTcpMessageBus::new(connection));
+    let mut place = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
+    failing.store(true, Ordering::SeqCst);
+    let modify = bus.send_order_request(OrderId::from(7), vec![]).await;
+
+    inbound.push_inbound(error_frame(7, 201, "Order rejected - reason:"));
+    bus.read_and_route_message().await.unwrap();
+
+    let place_first = place.try_next_routed().map(routed_label);
+    assert!(matches!(&modify, Err(Error::ConnectionReset)));
+    assert!(!modify.err().unwrap().is_unsent());
+    assert_eq!(place_first.as_deref(), Some("error [201] Order rejected - reason:"));
 }
 
 #[tokio::test]
@@ -2692,6 +3608,8 @@ pub(super) fn bound(limit: usize) -> BufferBound {
     BufferBound {
         limit,
         end: &[IncomingMessages::ContractDataEnd],
+        continues: |_, _| false,
+        context: DecoderContext::default(),
     }
 }
 
@@ -2789,6 +3707,42 @@ async fn reset_skips_overflowed_route() {
     ));
 }
 
+/// A `buffer_limit` route stays open after an error its decoder continues after: the
+/// subscription yields 10299 as a notice, then the bars TWS sends after it.
+#[tokio::test]
+async fn bounded_historical_route_delivers_the_bars_after_10299() {
+    use crate::market_data::historical::HistoricalDataFrame;
+
+    let request_id = RequestId::nth(0);
+    let context = DecoderContext::new(server_versions::PROTOBUF_HISTORICAL_DATA);
+    let (stream, bus) = make_bus();
+    let bound = BufferBound::for_stream::<HistoricalDataFrame>(Some(4), context).unwrap();
+    let internal = bus.send_request_capped(request_id, vec![], bound).await.unwrap();
+    let mut subscription: Subscription<HistoricalDataFrame> =
+        Subscription::new_from_internal(internal, bus.clone(), Some(request_id.raw()), None, context);
+
+    for frame in helpers::substituted_bar_frames(request_id.raw()) {
+        stream.push_inbound(frame);
+        bus.read_and_route_message().await.unwrap();
+    }
+    let notice = next_item(&mut subscription).await;
+    let bars = next_item(&mut subscription).await;
+    let end = next_item(&mut subscription).await;
+
+    assert!(
+        matches!(&notice, Some(Ok(SubscriptionItem::Notice(n))) if n.code == 10299),
+        "got {notice:?}"
+    );
+    assert!(
+        matches!(&bars, Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::Bars(b)))) if b.len() == 1 && b[0].close == 185.75),
+        "got {bars:?}"
+    );
+    assert!(
+        matches!(&end, Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::End { .. })))),
+        "got {end:?}"
+    );
+}
+
 #[tokio::test]
 async fn overflowed_subscription_cancels_on_drop() {
     use crate::contracts::ContractDetails;
@@ -2865,7 +3819,7 @@ async fn drain_reports_shutdown() {
         DecoderContext::new(server_versions::CANCEL_CONTRACT_DATA),
     );
 
-    let drain = tokio::spawn(subscription.cancel_and_drain(tokio::time::Instant::now() + Duration::from_secs(5)));
+    let drain = tokio::spawn(subscription.cancel_and_drain(Duration::from_secs(5)));
     tokio::time::sleep(Duration::from_millis(20)).await;
     bus.request_shutdown();
 
@@ -2988,13 +3942,13 @@ async fn wait_for_fill_lookup_ends_do_not_end_next_requests() {
     let mut orders = client.completed_orders(crate::orders::ApiOnly::No).await.unwrap();
     let first = tokio::time::timeout(Duration::from_secs(1), orders.next()).await.expect("no reply");
     assert!(
-        matches!(&first, Some(Ok(SubscriptionItem::Data(Orders::OrderData(d)))) if d.order.order_id == 9),
+        matches!(&first, Some(Ok(SubscriptionItem::Data(d))) if d.order.order_id == 9),
         "{first:?}"
     );
     let mut orders = client.open_orders().await.unwrap();
     let first = tokio::time::timeout(Duration::from_secs(1), orders.next()).await.expect("no reply");
     assert!(
-        matches!(&first, Some(Ok(SubscriptionItem::Data(Orders::OrderData(d)))) if d.order.order_id == 7),
+        matches!(&first, Some(Ok(SubscriptionItem::Data(Orders::OpenOrder(d)))) if d.order.order_id == 7),
         "{first:?}"
     );
     drop(tws.await.unwrap());
@@ -3109,6 +4063,61 @@ async fn rate_limiter_awaits_without_blocking_runtime() -> Result<(), Error> {
     Ok(())
 }
 
+#[tokio::test(start_paused = true)]
+async fn throttled_modify_leaves_the_sent_order_rejection_terminal() {
+    let (stream, bus) = make_bus();
+    bus.set_rate_limiter(crate::RateLimiter::per_second(1));
+    let order_id = OrderId::from(7);
+    let mut placed = bus.send_order_request(order_id, b"place".to_vec()).await.unwrap();
+    let modify = bus.send_order_request(order_id, b"modify".to_vec());
+    tokio::pin!(modify);
+
+    assert!(futures::poll!(&mut modify).is_pending());
+    assert_eq!(count_frames(&stream.captured(), b"modify"), 0);
+    stream.push_inbound(error_frame(7, 201, "original rejection"));
+    bus.read_and_route_message().await.unwrap();
+
+    assert_eq!(
+        placed.try_next_routed().map(routed_label).as_deref(),
+        Some("error [201] original rejection")
+    );
+}
+
+/// A modify still being written holds a route on the order id, but no error
+/// can answer a request not yet sent: one arriving meanwhile ends the
+/// `place_order` subscription. Once the write is done, the modify takes the
+/// next error and the placement gets it as a notice.
+#[tokio::test]
+async fn order_error_during_a_modify_write_answers_the_earlier_request() {
+    let stream = MemoryStream::default();
+    let socket = HandoffSocket::new(stream.clone(), b"modify");
+    let connection = AsyncConnection::stubbed(socket.clone(), CLIENT_ID);
+    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+    let bus = Arc::new(AsyncTcpMessageBus::new(connection));
+    let order_id = OrderId::from(7);
+    let mut placed = bus.send_order_request(order_id, b"place".to_vec()).await.unwrap();
+    let modify = {
+        let bus = bus.clone();
+        tokio::spawn(async move { bus.send_order_request(order_id, b"modify".to_vec()).await })
+    };
+
+    assert!(socket.wait(TEST_SOCKET_WAIT, |state| state.sender_queued).await);
+    stream.push_inbound(error_frame(7, 201, "original rejection"));
+    bus.read_and_route_message().await.unwrap();
+    socket.release();
+    let mut modified = modify.await.unwrap().unwrap();
+    stream.push_inbound(error_frame(7, 105, "Order being modified does not match original order."));
+    bus.read_and_route_message().await.unwrap();
+
+    let placed_items: Vec<String> = std::iter::from_fn(|| placed.try_next_routed()).map(routed_label).collect();
+    let modified_items: Vec<String> = std::iter::from_fn(|| modified.try_next_routed()).map(routed_label).collect();
+    assert_eq!(placed_items, ["error [201] original rejection", "notice 105"]);
+    assert_eq!(
+        modified_items,
+        ["notice 201", "error [105] Order being modified does not match original order."]
+    );
+}
+
 /// A status that arrived before the stream opened — an order filled between
 /// `submit()` and `wait_for_fill` — is the stream's first item.
 #[tokio::test]
@@ -3134,6 +4143,68 @@ async fn order_status_stream_starts_with_earlier_rejection() {
     let mut statuses = bus.create_order_status_subscription(OrderId::from(7)).await.unwrap();
     let item = tokio::time::timeout(TICK, statuses.next_routed()).await.expect("no item");
     assert!(matches!(&item, Some(RoutedItem::Error(Error::Notice(n))) if n.code == 110), "{item:?}");
+}
+
+/// An error before any status that is not a `NoticeCategory::OrderRejection`
+/// does not start a later stream: `wait_for_fill` goes on to look the order up,
+/// or waits for its status, instead of reporting a rejection (#1382). A refused
+/// cancel (live: 10148 for an order that already filled) changed nothing; the
+/// uncategorized codes have no recording of TWS discarding the order.
+#[tokio::test]
+async fn order_status_stream_skips_earlier_non_rejection_errors() {
+    let cases = [
+        (10148, "cannot be cancelled, state: Filled."),
+        (161, "Cancel attempted when order is not in a cancellable state."),
+        (100, "Max rate of messages per second has been exceeded."),
+        (10363, "Non-ASCII symbol in field PlaceOrderRequest.order.extOperator"),
+    ];
+    for (code, message) in cases {
+        let (stream, bus) = make_bus();
+
+        stream.push_inbound(helpers::error_frame(7, code, message));
+        bus.read_and_route_message().await.unwrap();
+
+        let mut statuses = bus.create_order_status_subscription(OrderId::from(7)).await.unwrap();
+        let item = tokio::time::timeout(TICK, statuses.next_routed()).await;
+        assert!(item.is_err(), "{code} started the stream: {item:?}");
+    }
+}
+
+/// After a reconnect whose handshake read `nextValidId` 10, a 321 before any
+/// status for order 9 may refuse a modify of an order placed on the earlier
+/// connection (live 2026-11-30): a later status stream starts with it as a
+/// notice. For order 10 it is this connection's own, and ends the stream (#1398).
+#[tokio::test]
+async fn order_status_stream_unsettles_rejections_below_the_floor() {
+    let stream = MemoryStream::default();
+    let connection = AsyncConnection::stubbed(stream.clone(), CLIENT_ID);
+    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+    stream.push_inbound(b"xx".to_vec());
+    for frame in handshake_frames(server_versions::PROTOBUF_REST_MESSAGES_3, "EST", 10) {
+        stream.push_inbound(frame);
+    }
+    for id in [9, 10] {
+        stream.push_inbound(helpers::error_frame(id, 321, "The size value cannot be zero:"));
+    }
+    let bus = Arc::new(AsyncTcpMessageBus::new(connection));
+    let mut notices = bus.connection.notice_broadcaster.subscribe();
+    bus.clone().process_messages().expect("process_messages");
+    tokio::time::timeout(Duration::from_secs(2), notices.recv())
+        .await
+        .expect("no reconnect")
+        .expect("notice stream closed");
+
+    let mut below = bus.create_order_status_subscription(OrderId::from(9)).await.unwrap();
+    let mut at = bus.create_order_status_subscription(OrderId::from(10)).await.unwrap();
+    assert!(
+        matches!(next_routed(&mut below).await, RoutedItem::Notice(n) if n.code == 321),
+        "below the floor: a notice"
+    );
+    let item = next_routed(&mut at).await;
+    assert!(
+        matches!(&item, RoutedItem::Error(Error::Notice(n)) if n.code == 321),
+        "at the floor: {item:?}"
+    );
 }
 
 /// The stream gets a copy: the `place_order` subscription for the same order
@@ -3238,7 +4309,8 @@ async fn foreign_execution_answers_requests_only() {
     stream.push_inbound(execution_data_frame(CLIENT_ID + 1, request_id.raw(), 7, "exec-1"));
     stream.push_inbound(commission_frame("exec-1"));
     stream.push_inbound(execution_data_frame(CLIENT_ID + 1, -1, 7, "exec-2"));
-    for _ in 0..3 {
+    stream.push_inbound(commission_frame("exec-2"));
+    for _ in 0..4 {
         bus.read_and_route_message().await.unwrap();
     }
 
@@ -3252,10 +4324,129 @@ async fn foreign_execution_answers_requests_only() {
         "request got the unprompted one"
     );
     assert!(tokio::time::timeout(TICK, order_route.next()).await.is_err(), "order route got it");
-    while let Ok(Some(item)) = tokio::time::timeout(TICK, updates.next()).await {
-        let message_type = item.unwrap().message_type();
-        assert_ne!(message_type, IncomingMessages::ExecutionData, "update stream got it");
+    assert!(updates.try_next_routed().is_none(), "update stream got it");
+}
+
+fn routed_labels(sub: &mut AsyncInternalSubscription) -> Vec<String> {
+    std::iter::from_fn(|| sub.try_next_routed()).map(routed_label).collect()
+}
+
+fn execution_data_end_frame(request_id: RequestId) -> Vec<u8> {
+    binary_proto(
+        IncomingMessages::ExecutionDataEnd as i32,
+        &crate::proto::ExecutionDetailsEnd {
+            req_id: Some(request_id.raw()),
+        },
+    )
+}
+
+/// Mirror of the sync test: how the live fill, its commission report, an
+/// `executions` reply listing the fill (row, report, end marker) and the
+/// order's streams interleave. TWS sends one report for the live fill plus
+/// one inside each reply that lists it; a reply row carries the request's id,
+/// a live fill -1 (`docs/wire-facts/orders.md`). The live streams get the
+/// fill and its first report once; the request gets its rows, the reports for
+/// them, and its end.
+#[tokio::test]
+async fn executions_replies_and_live_fills_reach_their_own_streams() {
+    #[derive(Clone, Copy)]
+    enum Frame {
+        Live,
+        Reply,
+        Commission,
+        End,
     }
+    use Frame::*;
+    let live = ["ExecutionData", "CommissionsAndFeesReport"];
+    // (name, frames, order route and update stream, request)
+    type Case<'a> = (&'a str, &'a [Frame], &'a [&'a str], &'a [&'a str]);
+    let cases: [Case; 5] = [
+        (
+            "reply after the live pair",
+            &[Live, Commission, Reply, Commission, End],
+            &live,
+            &["ExecutionData", "CommissionsAndFeesReport", "ExecutionDataEnd"],
+        ),
+        (
+            // The reply lists the fill without a report; the live report
+            // follows its end marker and still reaches the open request.
+            "reply racing the live report",
+            &[Live, Reply, End, Commission],
+            &live,
+            &["ExecutionData", "ExecutionDataEnd", "CommissionsAndFeesReport"],
+        ),
+        (
+            "reply with no live fill this session",
+            &[Reply, Commission, End],
+            &[],
+            &["ExecutionData", "CommissionsAndFeesReport", "ExecutionDataEnd"],
+        ),
+        ("live pair, no reply", &[Live, Commission], &live, &[]),
+        (
+            // Not seen on the wire; the reply's report is not gated, and the
+            // later live pair still reaches the live streams once.
+            "reply before the live fill",
+            &[Reply, Commission, End, Live, Commission],
+            &live,
+            &[
+                "ExecutionData",
+                "CommissionsAndFeesReport",
+                "ExecutionDataEnd",
+                "CommissionsAndFeesReport",
+            ],
+        ),
+    ];
+    for (name, frames, live_expected, request_expected) in cases {
+        let (stream, bus) = make_bus();
+        let mut order_route = bus.send_order_request(OrderId::from(7), vec![]).await.unwrap();
+        let mut updates = bus.create_order_update_subscription().await.unwrap();
+        let request_id = RequestId::nth(99);
+        let mut request = bus.send_request(request_id, vec![]).await.unwrap();
+
+        for frame in frames {
+            stream.push_inbound(match frame {
+                Live => execution_data_frame(CLIENT_ID, -1, 7, "exec-1"),
+                Reply => execution_data_frame(CLIENT_ID, request_id.raw(), 7, "exec-1"),
+                Commission => commission_frame("exec-1"),
+                End => execution_data_end_frame(request_id),
+            });
+            bus.read_and_route_message().await.unwrap();
+        }
+
+        assert_eq!(routed_labels(&mut order_route), live_expected, "{name}: order route");
+        assert_eq!(routed_labels(&mut updates), live_expected, "{name}: update stream");
+        assert_eq!(routed_labels(&mut request), request_expected, "{name}: request");
+    }
+}
+
+/// Mirror of the sync test: a commission report carries only its execution
+/// id, so two `executions` replies open at once that list one execution each
+/// receive both reports.
+#[tokio::test]
+async fn overlapping_replies_each_receive_both_reports() {
+    let (stream, bus) = make_bus();
+    let (first_id, second_id) = (RequestId::nth(98), RequestId::nth(99));
+    let mut first = bus.send_request(first_id, vec![]).await.unwrap();
+    let mut second = bus.send_request(second_id, vec![]).await.unwrap();
+
+    stream.push_inbound(execution_data_frame(CLIENT_ID, first_id.raw(), 7, "exec-1"));
+    stream.push_inbound(execution_data_frame(CLIENT_ID, second_id.raw(), 7, "exec-1"));
+    stream.push_inbound(commission_frame("exec-1"));
+    stream.push_inbound(commission_frame("exec-1"));
+    stream.push_inbound(execution_data_end_frame(first_id));
+    stream.push_inbound(execution_data_end_frame(second_id));
+    for _ in 0..6 {
+        bus.read_and_route_message().await.unwrap();
+    }
+
+    let expected = [
+        "ExecutionData",
+        "CommissionsAndFeesReport",
+        "CommissionsAndFeesReport",
+        "ExecutionDataEnd",
+    ];
+    assert_eq!(routed_labels(&mut first), expected, "first");
+    assert_eq!(routed_labels(&mut second), expected, "second");
 }
 
 #[tokio::test]
@@ -3506,6 +4697,33 @@ async fn pending_orders_notice_does_not_end_order_subscription() {
     }
 }
 
+/// 404 "Order held while securities are located" holds a short sale for a
+/// locate and TWS goes on with the order (live: TWS 223, 2026-11-30), so it
+/// reaches the order's subscription as a notice and leaves it open: a later
+/// frame on the order still arrives.
+#[tokio::test]
+async fn locate_hold_does_not_end_order_subscription() {
+    use crate::messages::ORDER_HELD_FOR_LOCATE_CODE;
+
+    let (stream, bus, mut subscription) = make_order_subscription(OrderId::from(57)).await;
+
+    stream.push_inbound(error_frame(57, ORDER_HELD_FOR_LOCATE_CODE, "Order held while securities are located."));
+    // A stand-in later frame, not a recorded sequence (TWS sent `Submitted`):
+    // it shows the subscription is still open after the 404.
+    stream.push_inbound(error_frame(57, 201, "Order rejected - reason:"));
+    bus.read_and_route_message().await.unwrap();
+    bus.read_and_route_message().await.unwrap();
+
+    match next_item(&mut subscription).await {
+        Some(Ok(SubscriptionItem::Notice(notice))) => assert_eq!(notice.code, ORDER_HELD_FOR_LOCATE_CODE),
+        other => panic!("expected the 404 notice, got {other:?}"),
+    }
+    match next_item(&mut subscription).await {
+        Some(Err(Error::Notice(notice))) => assert_eq!(notice.code, 201),
+        other => panic!("expected the later 201, got {other:?}"),
+    }
+}
+
 // ---- 2151: positions info not available yet (#1323) ----
 
 const POSITIONS_UNAVAILABLE_MSG: &str = "Positions info is not available yet.";
@@ -3529,7 +4747,7 @@ async fn positions_unavailable_ends_only_pending_positions() {
     bus.read_and_route_message().await.unwrap();
     assert!(matches!(
         next_item(&mut live).await,
-        Some(Ok(SubscriptionItem::Data(PositionUpdate::PositionEnd)))
+        Some(Ok(SubscriptionItem::Data(PositionUpdate::End)))
     ));
 
     let mut pending = positions_subscription(&bus).await;
@@ -3552,7 +4770,7 @@ async fn positions_unavailable_ends_only_pending_positions() {
     stream.push_inbound(position_end_frame());
     bus.read_and_route_message().await.unwrap();
     assert!(
-        matches!(next_item(&mut live).await, Some(Ok(SubscriptionItem::Data(PositionUpdate::PositionEnd)))),
+        matches!(next_item(&mut live).await, Some(Ok(SubscriptionItem::Data(PositionUpdate::End)))),
         "live subscription did not stay open"
     );
 
@@ -3560,4 +4778,108 @@ async fn positions_unavailable_ends_only_pending_positions() {
     assert!(try_next_routed(&mut open_orders).await.is_none(), "2151 reached open orders");
     let notice = tokio::time::timeout(TICK, notice_stream.next()).await.unwrap().unwrap().expect_notice();
     assert_eq!(notice.code, POSITIONS_UNAVAILABLE_CODE);
+}
+
+/// A shared request whose session ended while it waited on the rate limiter is refused with
+/// `Error::Reconnecting`, as a write tried during the reset is: nothing is written, and its
+/// reply is not counted.
+#[tokio::test(start_paused = true)]
+async fn shared_request_from_an_ended_session_is_refused_unsent() {
+    const MARKER: &[u8] = b"shared-request-across-reset";
+    let (stream, bus) = make_bus();
+    // Burst of 1, then one a second: the first send spends it.
+    bus.set_rate_limiter(crate::RateLimiter::per_second(1));
+    bus.send_message(b"spends-the-burst".to_vec()).await.unwrap();
+
+    let mut send = std::pin::pin!(bus.send_shared_request(OutgoingMessages::RequestPositions, MARKER.to_vec()));
+    tokio::select! {
+        biased;
+        result = &mut send => panic!("the send should wait on the rate limiter, got {:?}", result.map(|_| ())),
+        () = tokio::task::yield_now() => {}
+    }
+    // Stands in for a reconnect that completed during the wait: connected
+    // again, in a new session.
+    bus.reset_channels().await;
+    let sent = send.await.map(|_| ());
+
+    assert!(matches!(sent, Err(Error::Reconnecting)), "got {sent:?}");
+    assert!(sent.is_err_and(|e| e.is_unsent()), "a refusal before the write must read as unsent");
+    assert_eq!(count_frames(&stream.captured(), MARKER), 0);
+    assert_eq!(bus.shared_channels.unanswered(crate::messages::IncomingMessages::PositionEnd), 0);
+}
+
+// ---- cancel_order ends at the cancel's outcome ----
+
+/// Each cancel sequence TWS sends, through the production dispatcher: the
+/// subscription yields its frames up to the outcome, then ends, or stays open
+/// while the cancel is unanswered.
+#[tokio::test]
+async fn cancel_order_subscription_ends_at_the_outcome() {
+    use crate::common::test_utils::cancel_outcomes::{cancel_frame_bytes, cancel_outcome_cases, is_frame};
+    use crate::orders::CancelOrder;
+
+    for case in cancel_outcome_cases() {
+        let label = case.label;
+        let (stream, bus) = make_bus();
+        let order_id = OrderId::from(7);
+        let internal = bus.send_order_request(order_id, vec![]).await.unwrap();
+        let mut sub: Subscription<CancelOrder> =
+            Subscription::new_from_internal(internal, bus.clone(), None, Some(order_id.value()), DecoderContext::default());
+
+        for frame in &case.frames {
+            stream.push_inbound(cancel_frame_bytes(CLIENT_ID, order_id.value(), frame));
+            bus.read_and_route_message().await.unwrap();
+        }
+        for i in 0..case.yielded {
+            match next_item(&mut sub).await {
+                Some(Ok(item)) if is_frame(&item, &case.frames[i]) => {}
+                other => panic!("{label}: item {i}: got {other:?}"),
+            }
+        }
+        if case.ends {
+            assert!(next_item(&mut sub).await.is_none(), "{label}: expected the stream to end");
+        } else {
+            assert!(
+                tokio::time::timeout(TICK, sub.next()).await.is_err(),
+                "{label}: expected the stream to stay open"
+            );
+        }
+    }
+}
+
+/// A modify refused (388) after the cancel that follows it was written: the
+/// cancel's route is the newest, so it takes the error, but the error answers
+/// the modify. The `cancel_order` subscription yields it as a notice and reads
+/// on to its outcome; the earlier subscriptions get the same frames (#1422).
+#[tokio::test]
+async fn cancel_order_reads_past_an_earlier_modify_refusal() {
+    use crate::messages::ORDER_CANCELLED_CODE;
+    use crate::orders::CancelOrder;
+
+    let (stream, bus) = make_bus();
+    let order_id = OrderId::from(7);
+    let mut place = bus.send_order_request(order_id, vec![]).await.unwrap();
+    let mut modify = bus.send_order_request(order_id, vec![]).await.unwrap();
+    let internal = bus.send_order_request(order_id, vec![]).await.unwrap();
+    let mut cancel: Subscription<CancelOrder> =
+        Subscription::new_from_internal(internal, bus.clone(), None, Some(order_id.value()), DecoderContext::default());
+
+    stream.push_inbound(error_frame(7, 388, "Order size 50 is smaller than the minimum required size of 100."));
+    stream.push_inbound(order_status_frame(CLIENT_ID, 7, OrderStatusKind::Cancelled));
+    stream.push_inbound(error_frame(7, ORDER_CANCELLED_CODE, "Order Canceled - reason:"));
+    for _ in 0..3 {
+        bus.read_and_route_message().await.unwrap();
+    }
+
+    assert!(matches!(next_item(&mut cancel).await, Some(Ok(SubscriptionItem::Notice(n))) if n.code == 388));
+    assert!(matches!(
+        next_item(&mut cancel).await,
+        Some(Ok(SubscriptionItem::Data(CancelOrder::OrderStatus(s)))) if s.status == OrderStatusKind::Cancelled
+    ));
+    assert!(matches!(next_item(&mut cancel).await, Some(Ok(SubscriptionItem::Notice(n))) if n.code == ORDER_CANCELLED_CODE));
+    assert!(next_item(&mut cancel).await.is_none(), "the 202 ends the cancel");
+
+    for (label, sub) in [("place", &mut place), ("modify", &mut modify)] {
+        assert_eq!(routed_labels(sub), ["notice 388", "OrderStatus", "notice 202"], "{label}");
+    }
 }

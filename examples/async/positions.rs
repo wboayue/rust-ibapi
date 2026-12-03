@@ -35,7 +35,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         position.position, position.contract.symbol, position.contract.exchange, position.average_cost, position.account
                     );
                 }
-                PositionUpdate::PositionEnd => {
+                PositionUpdate::End => {
                     println!("All positions received.");
                     break;
                 }

@@ -2,7 +2,7 @@ use super::*;
 use crate::client::ids::{OrderId, RequestId};
 use crate::messages::{encode_protobuf_message, IncomingMessages, OutgoingMessages, ResponseMessage};
 use crate::stubs::MessageBusStub;
-use crate::subscriptions::{Drained, SubscriptionItem};
+use crate::subscriptions::{CollectError, Drained, Gap, SubscriptionItem};
 use crate::transport::common::Lease;
 use std::sync::Arc;
 
@@ -127,7 +127,7 @@ fn routed_item_notice_surfaces_as_subscription_item() {
             code: 2104,
             message: "Market data farm OK".into(),
             error_time: None,
-            advanced_order_reject_json: String::new(),
+            advanced_order_reject_json: None,
         }))
         .unwrap();
     sender.send(RoutedItem::Response(ResponseMessage::from("1\0data\0"))).unwrap();
@@ -232,9 +232,18 @@ fn collect_for_stops_at_snapshot_end() {
     // 30 is never consumed.
     let (sub, _keep) = collect_subscription(vec![data(10), data(20), data(-1), data(30)], true);
 
-    let collected = sub.collect_for(Duration::from_secs(30));
+    let collected = sub.collect_for(Duration::from_secs(30)).unwrap();
 
     assert_eq!(collected, vec![CollectItem(10), CollectItem(20)]);
+}
+
+#[test]
+fn collect_for_stops_at_end_marker() {
+    let (sub, _keep) = collect_subscription(vec![data(10), end_frame(), data(20)], true);
+
+    let collected = sub.collect_for(Duration::from_secs(30)).unwrap();
+
+    assert_eq!(collected, vec![CollectItem(10)]);
 }
 
 #[test]
@@ -242,19 +251,53 @@ fn collect_until_stops_on_predicate() {
     // No sentinel; the predicate halts collection once two items arrive.
     let (sub, _keep) = collect_subscription(vec![data(10), data(20), data(30), data(40)], true);
 
-    let collected = sub.collect_until(Duration::from_secs(30), |items| items.len() >= 2);
+    let collected = sub.collect_until(Duration::from_secs(30), |items| items.len() >= 2).unwrap();
 
     assert_eq!(collected, vec![CollectItem(10), CollectItem(20)]);
 }
 
 #[test]
-fn collect_for_returns_prefix_on_terminal_error() {
-    // One datum, then a terminal error — the prefix collected so far is returned.
+fn collect_for_returns_terminal_error_with_prefix() {
+    // One datum, then a terminal error — the error comes back with the prefix.
     let (sub, _keep) = collect_subscription(vec![data(10), RoutedItem::Error(Error::ConnectionReset), data(20)], true);
 
-    let collected = sub.collect_for(Duration::from_secs(30));
+    match sub.collect_for(Duration::from_secs(30)) {
+        Err(CollectError {
+            error: Error::ConnectionReset,
+            rows,
+        }) => assert_eq!(rows, vec![CollectItem(10)]),
+        other => panic!("expected ConnectionReset with the prefix, got {other:?}"),
+    }
+}
 
-    assert_eq!(collected, vec![CollectItem(10)]);
+#[test]
+fn collect_until_returns_rejection_with_prefix() {
+    let notice = crate::messages::Notice::synthesized(354, "Requested market data is not subscribed.".to_string());
+    let (sub, _keep) = collect_subscription(vec![data(10), data(20), RoutedItem::Error(Error::Notice(notice.clone()))], true);
+
+    match sub.collect_until(Duration::from_secs(30), |items| items.len() >= 3) {
+        Err(CollectError {
+            error: Error::Notice(inner),
+            rows,
+        }) => {
+            assert_eq!(inner, notice);
+            assert_eq!(rows, vec![CollectItem(10), CollectItem(20)]);
+        }
+        other => panic!("expected the rejection with the prefix, got {other:?}"),
+    }
+}
+
+#[test]
+fn collect_for_returns_reconnect_gap_with_prefix() {
+    let (sub, _keep) = collect_subscription(vec![data(10), RoutedItem::Gap(Gap::Reconnected), data(20)], true);
+
+    match sub.collect_for(Duration::from_secs(30)) {
+        Err(CollectError {
+            error: Error::Gap(Gap::Reconnected),
+            rows,
+        }) => assert_eq!(rows, vec![CollectItem(10)]),
+        other => panic!("expected the reconnect gap with the prefix, got {other:?}"),
+    }
 }
 
 #[test]
@@ -262,7 +305,7 @@ fn collect_for_returns_empty_on_timeout() {
     // Channel stays open with no data; the total timeout bounds the wait.
     let (sub, _keep) = collect_subscription(vec![], true);
 
-    let collected = sub.collect_for(Duration::from_millis(50));
+    let collected = sub.collect_for(Duration::from_millis(50)).unwrap();
 
     assert!(collected.is_empty());
 }
@@ -273,7 +316,7 @@ fn collect_for_zero_timeout_returns_immediately() {
     // even though data is queued.
     let (sub, _keep) = collect_subscription(vec![data(10), data(20)], true);
 
-    let collected = sub.collect_for(Duration::ZERO);
+    let collected = sub.collect_for(Duration::ZERO).unwrap();
 
     assert!(collected.is_empty());
 }
@@ -283,7 +326,7 @@ fn collect_for_drains_to_stream_end() {
     // No sentinel and the sender is dropped, so collection ends at stream end.
     let (sub, _keep) = collect_subscription(vec![data(10), data(20), data(30)], false);
 
-    let collected = sub.collect_for(Duration::from_secs(30));
+    let collected = sub.collect_for(Duration::from_secs(30)).unwrap();
 
     assert_eq!(collected, vec![CollectItem(10), CollectItem(20), CollectItem(30)]);
 }
@@ -297,11 +340,11 @@ fn collect_for_filters_notices() {
         code: 2104,
         message: "Market data farm OK".into(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     });
     let (sub, _keep) = collect_subscription(vec![data(10), notice, data(20)], false);
 
-    let collected = sub.collect_for(Duration::from_secs(30));
+    let collected = sub.collect_for(Duration::from_secs(30)).unwrap();
 
     // Notice is dropped (logged); only data is collected.
     assert_eq!(collected, vec![CollectItem(10), CollectItem(20)]);
@@ -578,7 +621,7 @@ fn collect_to_end_returns_items_and_skips_notices() {
         code: 2104,
         message: "Market data farm OK".into(),
         error_time: None,
-        advanced_order_reject_json: String::new(),
+        advanced_order_reject_json: None,
     });
     let (sub, _keep) = collect_subscription(vec![data(10), notice, data(20), end_frame()], true);
 
@@ -783,16 +826,14 @@ fn drain_cancel_frame() -> Vec<u8> {
     encode_protobuf_message(OutgoingMessages::CancelContractData as i32, &[])
 }
 
-fn deadline() -> Instant {
-    Instant::now() + Duration::from_secs(2)
-}
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[test]
 fn drain_after_end_writes_nothing() {
     let (sub, bus, _signals) = request_subscription::<DrainItem>(vec![data(1), end_frame()]);
     while sub.next().is_some() {}
 
-    assert_eq!(sub.cancel_and_drain(deadline()).unwrap(), Drained::Ended);
+    assert_eq!(sub.cancel_and_drain(DRAIN_TIMEOUT).unwrap(), Drained::Ended);
     assert!(bus.request_messages().is_empty());
 }
 
@@ -800,7 +841,7 @@ fn drain_after_end_writes_nothing() {
 fn drain_cancels_then_sees_end() {
     let (sub, bus, _signals) = request_subscription::<DrainItem>(vec![data(1), data(2), end_frame()]);
 
-    assert_eq!(sub.cancel_and_drain(deadline()).unwrap(), Drained::Ended);
+    assert_eq!(sub.cancel_and_drain(DRAIN_TIMEOUT).unwrap(), Drained::Ended);
     assert_eq!(bus.request_messages(), vec![drain_cancel_frame()], "one cancel, not repeated on drop");
 }
 
@@ -815,21 +856,23 @@ fn drain_reports_tws_error() {
     ]);
 
     assert_eq!(
-        sub.cancel_and_drain(deadline()).unwrap(),
+        sub.cancel_and_drain(DRAIN_TIMEOUT).unwrap(),
         Drained::Rejected(crate::messages::Notice::synthesized(200, "No security definition".to_string()))
     );
 }
 
 #[test]
-fn drain_deadline_is_unconfirmed() {
+fn drain_timeout_is_unconfirmed() {
     let (sub, bus, _signals) = request_subscription::<DrainItem>(vec![data(1)]);
 
+    let timeout = Duration::from_millis(50);
     let started = Instant::now();
-    assert_eq!(
-        sub.cancel_and_drain(Instant::now() + Duration::from_millis(50)).unwrap(),
-        Drained::Unconfirmed
+    assert_eq!(sub.cancel_and_drain(timeout).unwrap(), Drained::Unconfirmed);
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= timeout && elapsed < Duration::from_secs(1),
+        "the timeout runs from the call: {elapsed:?}"
     );
-    assert!(started.elapsed() >= Duration::from_millis(50));
     assert_eq!(bus.request_messages(), vec![drain_cancel_frame()], "one cancel, not repeated on drop");
 }
 
@@ -839,10 +882,7 @@ fn drain_after_collect_timeout() {
     let (sub, bus, _signals) = request_subscription::<DrainItem>(vec![data(1)]);
 
     assert!(matches!(sub.collect_to_end_within(Duration::from_millis(20)), Err(Error::Timeout)));
-    assert_eq!(
-        sub.cancel_and_drain(Instant::now() + Duration::from_millis(20)).unwrap(),
-        Drained::Unconfirmed
-    );
+    assert_eq!(sub.cancel_and_drain(Duration::from_millis(20)).unwrap(), Drained::Unconfirmed);
     assert_eq!(bus.request_messages(), vec![drain_cancel_frame()], "one cancel, not repeated on drop");
 }
 
@@ -852,7 +892,7 @@ fn drain_after_error_is_unconfirmed_and_writes_cancel() {
     assert!(matches!(sub.next(), Some(Err(Error::BufferLimitExceeded { .. }))));
 
     let started = Instant::now();
-    assert_eq!(sub.cancel_and_drain(deadline()).unwrap(), Drained::Unconfirmed);
+    assert_eq!(sub.cancel_and_drain(DRAIN_TIMEOUT).unwrap(), Drained::Unconfirmed);
     assert!(started.elapsed() < Duration::from_secs(1), "no wait for evidence that can't arrive");
     assert_eq!(bus.request_messages(), vec![drain_cancel_frame()], "one cancel, not repeated on drop");
 }
@@ -865,7 +905,7 @@ fn drain_returns_cancel_write_error() {
         vec![],
     );
 
-    assert!(matches!(sub.cancel_and_drain(deadline()), Err(Error::ConnectionReset)));
+    assert!(matches!(sub.cancel_and_drain(DRAIN_TIMEOUT), Err(Error::ConnectionReset)));
     assert_eq!(bus.request_messages().len(), 1, "no second write on drop");
 }
 
@@ -880,7 +920,7 @@ fn drain_after_error_returns_cancel_write_error() {
     );
     assert!(matches!(sub.next(), Some(Err(Error::BufferLimitExceeded { .. }))));
 
-    assert!(matches!(sub.cancel_and_drain(deadline()), Err(Error::ConnectionReset)));
+    assert!(matches!(sub.cancel_and_drain(DRAIN_TIMEOUT), Err(Error::ConnectionReset)));
     assert_eq!(bus.request_messages().len(), 1, "no second write on drop");
 }
 
@@ -892,7 +932,7 @@ fn drain_after_read_rejection_is_rejected() {
     let (sub, bus, _signals) = request_subscription::<DrainItem>(vec![RoutedItem::Error(Error::Notice(notice.clone()))]);
     assert!(matches!(sub.next(), Some(Err(Error::Notice(_)))));
 
-    assert_eq!(sub.cancel_and_drain(deadline()).unwrap(), Drained::Rejected(notice));
+    assert_eq!(sub.cancel_and_drain(DRAIN_TIMEOUT).unwrap(), Drained::Rejected(notice));
     assert_eq!(bus.request_messages(), vec![drain_cancel_frame()], "one cancel, not repeated on drop");
 }
 
@@ -904,14 +944,14 @@ fn drain_after_error_without_request_id_is_unconfirmed() {
     let (sub, _bus, _signals) = routed_subscription::<DrainItem>(SubscriptionBuilder::new(), vec![RoutedItem::Error(Error::Notice(notice))]);
     assert!(matches!(sub.next(), Some(Err(Error::Notice(_)))));
 
-    assert_eq!(sub.cancel_and_drain(deadline()).unwrap(), Drained::Unconfirmed);
+    assert_eq!(sub.cancel_and_drain(DRAIN_TIMEOUT).unwrap(), Drained::Unconfirmed);
 }
 
 #[test]
 fn drain_session_error_is_err() {
     let (sub, _bus, _signals) = request_subscription::<DrainItem>(vec![RoutedItem::Error(Error::ConnectionReset)]);
 
-    assert!(matches!(sub.cancel_and_drain(deadline()), Err(Error::ConnectionReset)));
+    assert!(matches!(sub.cancel_and_drain(DRAIN_TIMEOUT), Err(Error::ConnectionReset)));
 }
 
 #[test]
@@ -919,7 +959,7 @@ fn drain_without_cancel_message_waits_for_natural_end() {
     // CollectItem has no cancel message (like contract details below server 215).
     let (sub, bus, _signals) = request_subscription::<CollectItem>(vec![data(1), end_frame()]);
 
-    assert_eq!(sub.cancel_and_drain(deadline()).unwrap(), Drained::Ended);
+    assert_eq!(sub.cancel_and_drain(DRAIN_TIMEOUT).unwrap(), Drained::Ended);
     assert!(bus.request_messages().is_empty());
 }
 
@@ -929,7 +969,7 @@ fn drain_after_snapshot_end_writes_nothing() {
     assert!(matches!(sub.next(), Some(Ok(SubscriptionItem::Data(DrainItem(-1))))));
 
     let started = Instant::now();
-    assert_eq!(sub.cancel_and_drain(deadline()).unwrap(), Drained::Ended);
+    assert_eq!(sub.cancel_and_drain(DRAIN_TIMEOUT).unwrap(), Drained::Ended);
     assert!(started.elapsed() < Duration::from_secs(1), "no wait after a finished snapshot");
     assert!(bus.request_messages().is_empty());
 }
@@ -940,7 +980,7 @@ fn drain_sees_snapshot_end_after_cancel() {
     let (sub, bus, _signals) = request_subscription::<DrainItem>(vec![data(1), data(-1)]);
 
     let started = Instant::now();
-    assert_eq!(sub.cancel_and_drain(deadline()).unwrap(), Drained::Ended);
+    assert_eq!(sub.cancel_and_drain(DRAIN_TIMEOUT).unwrap(), Drained::Ended);
     assert!(started.elapsed() < Duration::from_secs(1), "no wait past the snapshot end");
     assert_eq!(bus.request_messages(), vec![drain_cancel_frame()], "one cancel, not repeated on drop");
 }
@@ -957,6 +997,6 @@ fn drain_without_request_id_cancels_and_returns_unconfirmed() {
     let bus = Arc::new(MessageBusStub::default());
     let sub: Subscription<DrainItem> = Subscription::new(bus.clone(), internal, DecoderContext::default());
 
-    assert_eq!(sub.cancel_and_drain(deadline()).unwrap(), Drained::Unconfirmed);
+    assert_eq!(sub.cancel_and_drain(DRAIN_TIMEOUT).unwrap(), Drained::Unconfirmed);
     drop(sender);
 }

@@ -4,7 +4,7 @@
 //! between sync and async versions, avoiding code duplication.
 
 use crate::common::error_helpers;
-use crate::common::request_helpers::CancellableOneShot;
+use crate::common::request_helpers::{CancellableOneShot, OneShotKind};
 use crate::contracts::*;
 use crate::messages::{IncomingMessages, ResponseMessage};
 use crate::protocol::Features;
@@ -20,6 +20,7 @@ pub(crate) enum OptionPriceRequest {}
 impl CancellableOneShot for OptionPriceRequest {
     type Proto = crate::proto::TickOptionComputation;
     type Output = OptionComputation;
+    const KIND: OneShotKind = OneShotKind::Lookup;
 
     fn decode(payload: Self::Proto) -> Result<OptionComputation, Error> {
         decoders::decode_tick_option_computation_proto(payload)
@@ -36,6 +37,7 @@ pub(crate) enum ImpliedVolatilityRequest {}
 impl CancellableOneShot for ImpliedVolatilityRequest {
     type Proto = crate::proto::TickOptionComputation;
     type Output = OptionComputation;
+    const KIND: OneShotKind = OneShotKind::Lookup;
 
     fn decode(payload: Self::Proto) -> Result<OptionComputation, Error> {
         decoders::decode_tick_option_computation_proto(payload)

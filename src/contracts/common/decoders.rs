@@ -51,18 +51,21 @@ enum LastTradeDateSplit {
 }
 
 /// Splits `last_trade_date_or_contract_month`, which TWS sends as
-/// `date [time [zone]]` (on `-` if present, otherwise on whitespace), as C#
-/// `EDecoderUtils.SetLastTradeDate` does. The time goes to `last_trade_time`.
+/// `date [time [zone]]`, as C# `EDecoderUtils.SetLastTradeDate` does, except
+/// that text holding whitespace splits on whitespace and only text without it
+/// splits on `-`. C# splits on `-` whenever there is one, which cuts ICE
+/// Europe's `20261218 16:30:00 GB-Eire` inside the zone name
+/// (`docs/wire-facts/contracts.md#gb-eire-last-trade-dates`). The time goes to `last_trade_time`.
 /// A bond's date goes to `maturity` and its zone to `time_zone_id`, and its
 /// contract field is left as sent (a zoned value stays [`Expiry::Unknown`] and
 /// goes back to TWS byte for byte). Any other contract keeps only the date in
 /// that field, so a contract sent back carries what IB's own clients send, and
 /// its zone is dropped, as in C#.
 fn split_last_trade_date(details: &mut ContractDetails, raw: &str, split: LastTradeDateSplit) {
-    let parts: Vec<&str> = if raw.contains('-') {
-        raw.split('-').collect()
-    } else {
+    let parts: Vec<&str> = if raw.contains(char::is_whitespace) {
         raw.split_whitespace().collect()
+    } else {
+        raw.split('-').collect()
     };
     let mut parts = parts.into_iter();
     let (date, time, zone) = (parts.next(), parts.next(), parts.next());
@@ -214,9 +217,9 @@ pub(crate) fn decode_contract_and_details(
             .map(|s| s.split(',').map(|t| t.trim().to_string()).collect())
             .unwrap_or_default(),
         price_magnifier: proto_details.price_magnifier.unwrap_or_default(),
-        under_contract_id: proto_details.under_con_id.unwrap_or_default(),
+        underlying_contract_id: proto_details.under_con_id.unwrap_or_default(),
         long_name: s(&proto_details.long_name),
-        contract_month: s(&proto_details.contract_month),
+        contract_month: proto_details.contract_month.as_deref().and_then(Expiry::from_wire),
         industry: s(&proto_details.industry),
         category: s(&proto_details.category),
         subcategory: s(&proto_details.subcategory),
@@ -235,10 +238,10 @@ pub(crate) fn decode_contract_and_details(
         ev_multiplier: proto_details.ev_multiplier.unwrap_or_default(),
         agg_group: proto_details.agg_group.unwrap_or_default(),
         sec_id_list: tag_values(&proto_details.sec_id_list),
-        under_symbol: s(&proto_details.under_symbol),
-        under_security_type: parse_optional(proto_details.under_sec_type.as_deref(), "under_sec_type")?,
+        underlying_symbol: s(&proto_details.under_symbol),
+        underlying_security_type: parse_optional(proto_details.under_sec_type.as_deref(), "under_sec_type")?,
         market_rule_ids: parse_market_rule_ids(proto_details.market_rule_ids.as_deref())?,
-        real_expiration_date: s(&proto_details.real_expiration_date),
+        real_expiration_date: proto_details.real_expiration_date.as_deref().and_then(Expiry::from_wire),
         stock_type: s(&proto_details.stock_type),
         settlement_method: s(&proto_details.settlement_method),
         // Absent means unset upstream (ContractDetails.cs ctor sets decimal.MaxValue),
@@ -246,6 +249,9 @@ pub(crate) fn decode_contract_and_details(
         min_size: parse_optional_decimal(proto_details.min_size.as_deref())?,
         size_increment: parse_optional_decimal(proto_details.size_increment.as_deref())?,
         suggested_size_increment: parse_optional_decimal(proto_details.suggested_size_increment.as_deref())?,
+        min_algo_size: parse_optional_decimal(proto_details.min_algo_size.as_deref())?,
+        last_price_precision: parse_optional_decimal(proto_details.last_price_precision.as_deref())?,
+        last_size_precision: parse_optional_decimal(proto_details.last_size_precision.as_deref())?,
         // fund fields
         fund_name: s(&proto_details.fund_name),
         fund_family: s(&proto_details.fund_family),
@@ -274,7 +280,7 @@ pub(crate) fn decode_contract_and_details(
         bond_type: s(&proto_details.bond_type),
         coupon_type: s(&proto_details.coupon_type),
         callable: proto_details.callable.unwrap_or_default(),
-        putable: proto_details.puttable.unwrap_or_default(),
+        puttable: proto_details.puttable.unwrap_or_default(),
         coupon: proto_details.coupon.unwrap_or_default(),
         convertible: proto_details.convertible.unwrap_or_default(),
         maturity: String::new(),

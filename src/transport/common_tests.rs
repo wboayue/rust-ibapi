@@ -168,9 +168,9 @@ fn read_and_write_lock_recover_from_a_poisoned_rwlock() {
 fn session_state_verdicts() {
     let cases = [
         (SessionState::Connected, None, None),
-        (SessionState::Disconnected, Some("Reconnecting"), None),
-        (SessionState::ShutDown, Some("Shutdown"), Some("Shutdown")),
-        (SessionState::Failed, Some("ConnectionFailed"), Some("ConnectionFailed")),
+        (SessionState::Disconnected, Some("reconnecting"), None),
+        (SessionState::ShutDown, Some("client shut down"), Some("client shut down")),
+        (SessionState::Failed, Some("connection failed"), Some("connection failed")),
     ];
     for (state, check, check_ended) in cases {
         assert_eq!(state.check().err().map(|e| e.to_string()).as_deref(), check, "{state:?} check");
@@ -181,4 +181,40 @@ fn session_state_verdicts() {
         );
         assert_eq!(state.is_terminal(), check_ended.is_some(), "{state:?} is_terminal");
     }
+}
+
+#[test]
+fn live_executions_pass_only_the_first_report() {
+    let live = LiveExecutions::default();
+    assert!(!live.take("exec-1"), "never seen live");
+
+    live.insert("exec-1");
+    live.insert("exec-1");
+    assert!(live.take("exec-1"), "first report");
+    assert!(!live.take("exec-1"), "a reply's copy");
+
+    live.insert("exec-2");
+    live.clear();
+    assert!(!live.take("exec-2"), "cleared by a reset");
+}
+
+#[test]
+fn live_executions_evict_the_oldest_past_capacity() {
+    let live = LiveExecutions::default();
+    for n in 0..=LIVE_EXECUTIONS_CAPACITY {
+        live.insert(&format!("exec-{n}"));
+    }
+    assert_eq!(live.len(), LIVE_EXECUTIONS_CAPACITY);
+    assert!(!live.take("exec-0"), "oldest evicted");
+    assert!(live.take(&format!("exec-{LIVE_EXECUTIONS_CAPACITY}")), "newest kept");
+
+    // Taken ids linger in arrival order; eviction skips them.
+    for n in 1..=LIVE_EXECUTIONS_CAPACITY {
+        live.take(&format!("exec-{n}"));
+    }
+    for n in 0..LIVE_EXECUTIONS_CAPACITY {
+        live.insert(&format!("next-{n}"));
+    }
+    assert_eq!(live.len(), LIVE_EXECUTIONS_CAPACITY);
+    assert!(live.take("next-0"), "nothing evicted below capacity");
 }

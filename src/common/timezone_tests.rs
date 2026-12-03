@@ -4,7 +4,8 @@ use time::macros::datetime;
 use time::{OffsetDateTime, PrimitiveDateTime};
 use time_tz::{timezones, TimeZone};
 
-use super::{find_timezone, map_timezone_name_with, parse_env_aliases, register_timezone_alias, resolve_local};
+use super::{find_timezone, map_timezone_name_with, parse_env_aliases, register_timezone_alias, resolve_local, TIMEZONE_REGISTRY};
+use crate::Error;
 
 fn resolved_name(name: &str) -> Option<&'static str> {
     find_timezone(name).map(|tz| tz.name())
@@ -111,14 +112,6 @@ fn find_timezone_us_abbreviations() {
 }
 
 #[test]
-fn find_timezone_registry_value_is_exact() {
-    // A registered alias resolves its target exactly too: a partial IANA name
-    // is not completed to some zone that contains it.
-    register_timezone_alias("__rust_ibapi_test_alias_partial", "New_York");
-    assert_eq!(resolved_name("__rust_ibapi_test_alias_partial"), None);
-}
-
-#[test]
 fn registry_overrides_builtin() {
     let mut reg = HashMap::new();
     reg.insert("China Standard Time".to_string(), "Europe/London".to_string());
@@ -153,8 +146,76 @@ fn registry_passthrough_unknown() {
 #[test]
 fn register_timezone_alias_smoke() {
     // Unique key avoids collision with other tests touching the registry.
-    register_timezone_alias("__rust_ibapi_test_alias_xyz", "America/New_York");
+    register_timezone_alias("__rust_ibapi_test_alias_xyz", "America/New_York").unwrap();
     assert_eq!(resolved_name("__rust_ibapi_test_alias_xyz"), Some("America/New_York"));
+}
+
+#[test]
+fn register_timezone_alias_accepts_trimmed_link_and_windows_targets() {
+    let cases = [
+        ("__rust_ibapi_test_alias_trim", " Asia/Tokyo ", "Asia/Tokyo"),
+        ("__rust_ibapi_test_alias_link", "US/Eastern", "US/Eastern"),
+        ("__rust_ibapi_test_alias_windows", "E. South America Standard Time", "America/Sao_Paulo"),
+    ];
+    for (name, iana, expected) in cases {
+        register_timezone_alias(name, iana).unwrap_or_else(|e| panic!("{name} -> {iana:?}: {e}"));
+        assert_eq!(resolved_name(name), Some(expected), "{name}");
+    }
+}
+
+#[test]
+fn register_timezone_alias_rejects_empty_and_unresolvable() {
+    let cases = [
+        ("", "Asia/Tokyo", "time zone alias name is empty"),
+        ("   ", "Asia/Tokyo", "time zone alias name is empty"),
+        (
+            "__rust_ibapi_test_alias_empty_iana",
+            "",
+            "time zone alias \"__rust_ibapi_test_alias_empty_iana\" has an empty IANA zone",
+        ),
+        (
+            "__rust_ibapi_test_alias_blank_iana",
+            " ",
+            "time zone alias \"__rust_ibapi_test_alias_blank_iana\" has an empty IANA zone",
+        ),
+        (
+            "__rust_ibapi_test_alias_typo",
+            "America/New_Yrok",
+            "time zone alias \"__rust_ibapi_test_alias_typo\": \"America/New_Yrok\" is not a time zone name (expected an IANA name such as \"America/New_York\" or a Windows zone id)",
+        ),
+        // A partial IANA name is not completed to a zone that contains it.
+        (
+            "__rust_ibapi_test_alias_partial",
+            "New_York",
+            "time zone alias \"__rust_ibapi_test_alias_partial\": \"New_York\" is not a time zone name (expected an IANA name such as \"America/New_York\" or a Windows zone id)",
+        ),
+        // Targets are not resolved through the alias tables.
+        (
+            "__rust_ibapi_test_alias_to_alias",
+            "BRT",
+            "time zone alias \"__rust_ibapi_test_alias_to_alias\": \"BRT\" is not a time zone name (expected an IANA name such as \"America/New_York\" or a Windows zone id)",
+        ),
+    ];
+    for (name, iana, expected) in cases {
+        match register_timezone_alias(name, iana) {
+            Err(Error::InvalidArgument(message)) => assert_eq!(message, expected, "{name:?} -> {iana:?}"),
+            other => panic!("{name:?} -> {iana:?}: expected InvalidArgument, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn register_timezone_alias_refused_is_not_stored() {
+    let name = "__rust_ibapi_test_alias_refused";
+    register_timezone_alias(name, "Asia/Tokyo").unwrap();
+    assert!(matches!(register_timezone_alias(name, "Asia/Tokio"), Err(Error::InvalidArgument(_))));
+    // The earlier mapping stays in place.
+    assert_eq!(resolved_name(name), Some("Asia/Tokyo"));
+
+    let fresh = "__rust_ibapi_test_alias_refused_fresh";
+    assert!(matches!(register_timezone_alias(fresh, "Asia/Tokio"), Err(Error::InvalidArgument(_))));
+    let registry = TIMEZONE_REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
+    assert!(!registry.contains_key(fresh));
 }
 
 #[test]
@@ -202,6 +263,12 @@ fn parse_env_aliases_empty() {
 #[test]
 fn parse_env_aliases_skips_empty_sides() {
     let pairs = parse_env_aliases("=Asia/Tokyo;Foo=;Bar=Europe/Berlin");
+    assert_eq!(pairs, vec![("Bar".to_string(), "Europe/Berlin".to_string())]);
+}
+
+#[test]
+fn parse_env_aliases_skips_unresolvable_targets() {
+    let pairs = parse_env_aliases("Foo=Asia/Tokio;Bar=Europe/Berlin;Baz=New_York;Qux=BRT");
     assert_eq!(pairs, vec![("Bar".to_string(), "Europe/Berlin".to_string())]);
 }
 
