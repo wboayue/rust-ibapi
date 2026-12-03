@@ -872,9 +872,10 @@ pub fn relative_market_combo(action: Action, quantity: f64) -> Order {
 /// of taking on a single position.
 /// Products: BOND, CASH, FUT, FOP, STK, OPT, WAR
 ///
-/// Pass an explicit `oca_type`: [`OcaType::None`] is left off the wire, and TWS echoes the
-/// orders as `ReduceWithoutBlock`, so sending them returns
-/// [`Error::Validation`](crate::Error::Validation), with nothing sent.
+/// Pass an explicit `oca_type`. This function does not check it: with [`OcaType::None`] it
+/// returns orders that `place_order`, `submit_order` and `submit_orders` refuse with
+/// [`Error::Validation`](crate::Error::Validation), sending nothing, because the type is left
+/// off the wire and TWS echoes such a group as `ReduceWithoutBlock`.
 ///
 /// # Examples
 ///

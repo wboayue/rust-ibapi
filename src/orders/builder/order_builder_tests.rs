@@ -552,6 +552,32 @@ fn oca_group_settings() {
     assert_eq!(order.oca_type, crate::orders::OcaType::ReduceWithBlock);
 }
 
+// The same check, and error, as the send path: TWS echoes a named group sent with no type as
+// `ReduceWithoutBlock` (#1361, #1454).
+#[test]
+fn build_rejects_an_oca_group_without_a_type() {
+    for oca_type in [OcaType::None, OcaType::Unknown(0)] {
+        let err = Order::builder().buy(1).limit(50.0).oca_group("G", oca_type).build().unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::Validation(ValidationError::InvalidField {
+                    field: "Order::oca_type",
+                    ..
+                })
+            ),
+            "{oca_type:?}: {err:?}"
+        );
+    }
+    let order = Order::builder()
+        .buy(1)
+        .limit(50.0)
+        .oca_group("G", OcaType::CancelWithBlock)
+        .build()
+        .expect("a typed group builds");
+    assert_eq!(order.oca_type, OcaType::CancelWithBlock);
+}
+
 #[test]
 fn oca_type_reaches_the_wire() {
     let client = MockClient;
