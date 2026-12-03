@@ -300,8 +300,8 @@ impl Client {
     /// # Arguments
     /// * `symbol` - Symbol of the underlying.
     /// * `security_type` - Security type of the underlying, e.g. `SecurityType::Stock`.
-    /// * `contract_id` - Contract id of the underlying. Required; TWS rejects `0` with
-    ///   code 321 "Invalid contract id".
+    /// * `contract_id` - Contract id of the underlying. Required: `0` makes the terminal return
+    ///   [`Error::Validation`] with nothing sent; TWS rejects it with code 321 "Invalid contract id".
     ///
     /// # Examples
     ///
@@ -344,7 +344,8 @@ impl Client {
     ///
     /// # Arguments
     /// * `symbol` - Symbol of the underlying future, e.g. `"ES"`.
-    /// * `contract_id` - Contract id of the underlying future.
+    /// * `contract_id` - Contract id of the underlying future. `0` makes the terminal return
+    ///   [`Error::Validation`] with nothing sent; TWS rejects it with code 321.
     /// * `exchange` - Exchange the futures options list on, e.g. `"CME"`. An empty one makes
     ///   the terminal return [`Error::Validation`] with nothing sent; TWS rejects it as missing.
     ///

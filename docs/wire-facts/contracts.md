@@ -373,7 +373,12 @@ the same answer on both routes):
 
 - The field is TWS's `futFopExchange`. Stock underlyings must leave it unset; a named exchange
   returns an empty chain, silently.
-- `contract_id` is required; "0 for underlying" was wrong.
+- `contract_id` is required; "0 for underlying" was wrong. Re-run 2026-11-23 18:43 ET
+  (off-hours), paper TWS, server 223, and 2026-12-03 02:37 ET, paper Gateway, server 226: AAPL
+  with contract id 0 still drew `321 Error validating request.-'ao' : cause - Invalid contract
+  id`. `option_chain` and `futures_option_chain`
+  return `Error::Validation` for contract id 0 without sending
+  (`OptionChainBuilder::check_request`).
 - *Live 2026-11-15 weekend (Sunday 08:07–08:18 ET), paper Gateway, server 226:* ES FUT (conid
   515416632) with `"CME"` → 21 chains, one per trading class (ES, EW1–EW4, E1A, ...); with
   `""` or unset → 321 "Missing exchange for security type FUT". IB's `SecDefOptParamsRequest.proto`
@@ -410,6 +415,32 @@ frames.*
   2026-11-17 captures carried a multiplier of `0`.
 - **Not probed:** FUND, WAR, CFD, event contracts; more than one stock and more than one
   crypto contract.
+
+### No contract details for a BAG
+
+*Live 2026-11-23 Mon 18:43 ET (off-hours), paper TWS, server 223; re-run 2026-12-03 Thu 02:37 ET
+(off-hours), paper Gateway, server 226.*
+
+- `reqContractDetails` with `secType` `BAG` drew `321 Error validating request.-'y' : cause -
+  'BAG' isn't supported for contract data request. Please enter a valid security type`, and no
+  rows, for every shape tried: AAPL on `SMART` with one combo leg and with none (server 223);
+  AAPL with no legs, an AAPL/MSFT stock combo on `SMART`, and an ES futures calendar on `CME`
+  (legs 515416632 and 649180684) (server 226).
+- `contract_details(..).fetch()` and `.subscribe()` return `Error::InvalidArgument` for a
+  `SecurityType::Spread` contract without sending (`ContractDetailsBuilder::check_request`).
+- **Not probed:** option combos, BAGs on non-US exchanges, and the combo placeholder contract id
+  without a `secType`.
+
+### `f64::MAX` strike is read as unset in contract details
+
+*Live 2026-11-23 Mon 18:43 ET (off-hours), paper TWS, server 223.*
+
+- The Python client marks an unset strike with `UNSET_DOUBLE` (`sys.float_info.max`). This
+  crate leaves a strike unset with `None`; `Some(f64::MAX)` is sent as given.
+- `reqContractDetails` for AAPL `OPT` 20261127 calls on `SMART` returned the same 78 rows
+  (strikes [110, 425]) with no strike sent and with `f64::MAX`. ES `FOP` 20261218 puts on `CME`,
+  trading class `ES`, returned the same 359 rows (strikes [100, 12000]) either way.
+- **Not probed:** `f64::MAX` on orders, market data, or other requests that carry a contract.
 
 ### `underSecType` is a security type code
 

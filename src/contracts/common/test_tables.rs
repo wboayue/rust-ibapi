@@ -1059,3 +1059,14 @@ pub fn front_month_error_label(error: &crate::Error) -> String {
         other => format!("{other:?}"),
     }
 }
+
+/// BAG contracts TWS answers with 321 for contract details (live 2026-12-03, server 226): no legs,
+/// a stock combo and a futures calendar.
+pub fn bag_contract_cases() -> Vec<(&'static str, Contract)> {
+    let mut no_legs = Contract::stock("AAPL").build();
+    no_legs.security_type = Some(SecurityType::Spread);
+    let stock_combo = Contract::spread("AAPL").vertical(265598, 272093).build().expect("stock combo");
+    let mut calendar = Contract::spread("ES").long_calendar(515416632, 649180684).build().expect("calendar");
+    calendar.exchange = Exchange::from("CME");
+    vec![("no legs", no_legs), ("stock combo", stock_combo), ("futures calendar", calendar)]
+}

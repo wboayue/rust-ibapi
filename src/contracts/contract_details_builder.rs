@@ -9,6 +9,22 @@ use crate::client::ids::RequestId;
 use crate::contracts::{Contract, ContractDetails};
 use crate::Error;
 
+/// Shared by every client's `fetch` and `subscribe`, so it sits outside the per-feature impls.
+impl<C> ContractDetailsBuilder<'_, C> {
+    /// TWS answers a BAG (`SecurityType::Spread`) with 321 "'BAG' isn't supported for contract
+    /// data request", with or without legs, for stock combos and a futures calendar alike (live:
+    /// 2026-11-23, server 223, and 2026-12-03, server 226, paper). No value makes a BAG valid
+    /// here, so it is [`Error::InvalidArgument`], before anything is sent.
+    fn check_request(&self) -> Result<(), Error> {
+        if self.contract.is_bag() {
+            return Err(Error::InvalidArgument(
+                "contract_details: TWS has no contract details for a BAG (spread); request each leg by its contract id".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Builder for a contract-details request that yields one [`ContractDetails`]
 /// per matching contract.
 ///
@@ -135,6 +151,8 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
     /// # Errors
     /// - [`Error::InvalidArgument`] if [`buffer_limit`](Self::buffer_limit) is outside
     ///   `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT), before anything is sent.
+    /// - [`Error::InvalidArgument`] for a [`SecurityType::Spread`](crate::contracts::SecurityType::Spread)
+    ///   (BAG) contract, before anything is sent. TWS rejects a BAG with code 321 (live: 2026-12-03, paper).
     /// - [`Error::Notice`] with the error TWS sends for the request, such as code 200 when no
     ///   contract matches; on server 215+ that error also sends the native cancel.
     /// - [`Error::ConnectionReset`] if the connection resets before TWS's end marker.
@@ -163,6 +181,9 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
     /// them all.
     ///
     /// There is no retry: after a connection reset, build a new request (new id).
+    ///
+    /// # Errors
+    /// [`Error::InvalidArgument`], with nothing sent, as for [`fetch`](Self::fetch).
     ///
     /// # Examples
     ///
@@ -198,6 +219,7 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
     /// }
     /// ```
     pub fn subscribe(self) -> Result<crate::subscriptions::sync::Subscription<ContractDetails>, Error> {
+        self.check_request()?;
         crate::contracts::sync::contract_details(self.client, self.contract, self.request_id, self.buffer_limit)
     }
 }
@@ -216,6 +238,8 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
     /// # Errors
     /// - [`Error::InvalidArgument`] if [`buffer_limit`](Self::buffer_limit) is outside
     ///   `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT), before anything is sent.
+    /// - [`Error::InvalidArgument`] for a [`SecurityType::Spread`](crate::contracts::SecurityType::Spread)
+    ///   (BAG) contract, before anything is sent. TWS rejects a BAG with code 321 (live: 2026-12-03, paper).
     /// - [`Error::Notice`] with the error TWS sends for the request, such as code 200 when no
     ///   contract matches; on server 215+ that error also sends the native cancel.
     /// - [`Error::ConnectionReset`] if the connection resets before TWS's end marker.
@@ -246,6 +270,9 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
     /// them all.
     ///
     /// There is no retry: after a connection reset, build a new request (new id).
+    ///
+    /// # Errors
+    /// [`Error::InvalidArgument`], with nothing sent, as for [`fetch`](Self::fetch).
     ///
     /// # Examples
     ///
@@ -282,6 +309,7 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
     /// }
     /// ```
     pub async fn subscribe(self) -> Result<crate::subscriptions::r#async::Subscription<ContractDetails>, Error> {
+        self.check_request()?;
         crate::contracts::r#async::contract_details(self.client, self.contract, self.request_id, self.buffer_limit).await
     }
 }

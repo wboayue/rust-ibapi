@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `contract_details(..).fetch()` and `.subscribe()` (sync and async) return `Error::InvalidArgument` for a `SecurityType::Spread` (BAG) contract, and `option_chain` and `futures_option_chain` return `Error::Validation` for contract id `0`, without sending. TWS rejects both with error 321, which the caller got only after a round trip, as `Error::Notice` (for a subscription, as a stream item after `subscribe()` returned `Ok`) (#1281).
+
 ### Fixed
 
 - An order placed after `all_open_orders` (sync and async) no longer gets an order id TWS refuses. When the reply lists another client's order, TWS raises this client's next valid order id above the highest order id listed and refuses lower ids with error 103 "Duplicate order id", but sends no new id; the client kept allocating from its old counter, so the next `next_order_id()`, builder `submit()` or bracket was refused (on paper TWS: id 1 refused after another client's open order 500001 was listed). The client now raises its counter past each other client's open order it receives. An id raised into the request ID range is refused as before, with `Error::OrderIdInRequestRange` (#1266).
