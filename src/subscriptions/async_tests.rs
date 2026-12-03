@@ -4,7 +4,7 @@ use crate::messages::{encode_protobuf_message, IncomingMessages, OutgoingMessage
 use crate::stubs::MessageBusStub;
 use crate::subscriptions::common::RoutedItem;
 use crate::subscriptions::SubscriptionItemStreamExt;
-use crate::subscriptions::{Drained, Gap, SubscriptionItem};
+use crate::subscriptions::{CollectError, Drained, Gap, SubscriptionItem};
 use futures::StreamExt;
 use std::time::Duration;
 use tokio::sync::broadcast;
@@ -899,28 +899,58 @@ fn collect_subscription(items: Vec<RoutedItem>, keep_open: bool) -> (Subscriptio
 async fn collect_for_stops_at_snapshot_end() {
     let (mut sub, _keep) = collect_subscription(vec![int_frame(10), int_frame(20), int_frame(-1), int_frame(30)], true);
 
-    let collected = sub.collect_for(Duration::from_secs(30)).await;
+    let collected = sub.collect_for(Duration::from_secs(30)).await.unwrap();
 
     assert_eq!(collected, vec![IntItem(10), IntItem(20)]);
     assert!(sub.request.snapshot_ended.load(Ordering::Relaxed));
 }
 
 #[tokio::test]
+async fn collect_for_stops_at_end_marker() {
+    let (mut sub, _keep) = collect_subscription(vec![int_frame(10), end_frame(), int_frame(20)], true);
+
+    let collected = sub.collect_for(Duration::from_secs(30)).await.unwrap();
+
+    assert_eq!(collected, vec![IntItem(10)]);
+}
+
+#[tokio::test]
 async fn collect_until_stops_on_predicate() {
     let (mut sub, _keep) = collect_subscription(vec![int_frame(10), int_frame(20), int_frame(30), int_frame(40)], true);
 
-    let collected = sub.collect_until(Duration::from_secs(30), |items| items.len() >= 2).await;
+    let collected = sub.collect_until(Duration::from_secs(30), |items| items.len() >= 2).await.unwrap();
 
     assert_eq!(collected, vec![IntItem(10), IntItem(20)]);
 }
 
 #[tokio::test]
-async fn collect_for_returns_prefix_on_terminal_error() {
+async fn collect_for_returns_terminal_error_with_prefix() {
     let (mut sub, _keep) = collect_subscription(vec![int_frame(10), RoutedItem::Error(Error::ConnectionReset), int_frame(20)], true);
 
-    let collected = sub.collect_for(Duration::from_secs(30)).await;
+    match sub.collect_for(Duration::from_secs(30)).await {
+        Err(CollectError {
+            error: Error::ConnectionReset,
+            rows,
+        }) => assert_eq!(rows, vec![IntItem(10)]),
+        other => panic!("expected ConnectionReset with the prefix, got {other:?}"),
+    }
+}
 
-    assert_eq!(collected, vec![IntItem(10)]);
+#[tokio::test]
+async fn collect_until_returns_rejection_with_prefix() {
+    let notice = test_notice(354, "Requested market data is not subscribed.");
+    let (mut sub, _keep) = collect_subscription(vec![int_frame(10), int_frame(20), RoutedItem::Error(Error::Notice(notice.clone()))], true);
+
+    match sub.collect_until(Duration::from_secs(30), |items| items.len() >= 3).await {
+        Err(CollectError {
+            error: Error::Notice(inner),
+            rows,
+        }) => {
+            assert_eq!(inner, notice);
+            assert_eq!(rows, vec![IntItem(10), IntItem(20)]);
+        }
+        other => panic!("expected the rejection with the prefix, got {other:?}"),
+    }
 }
 
 #[tokio::test]
@@ -928,7 +958,7 @@ async fn collect_for_returns_empty_on_timeout() {
     // Channel stays open with no data; the total timeout bounds the wait.
     let (mut sub, _keep) = collect_subscription(vec![], true);
 
-    let collected = sub.collect_for(Duration::from_millis(50)).await;
+    let collected = sub.collect_for(Duration::from_millis(50)).await.unwrap();
 
     assert!(collected.is_empty());
 }
@@ -937,7 +967,7 @@ async fn collect_for_returns_empty_on_timeout() {
 async fn collect_for_drains_to_stream_end() {
     let (mut sub, _keep) = collect_subscription(vec![int_frame(10), int_frame(20), int_frame(30)], false);
 
-    let collected = sub.collect_for(Duration::from_secs(30)).await;
+    let collected = sub.collect_for(Duration::from_secs(30)).await.unwrap();
 
     assert_eq!(collected, vec![IntItem(10), IntItem(20), IntItem(30)]);
 }
@@ -947,7 +977,7 @@ async fn collect_for_filters_notices() {
     let notice = RoutedItem::Notice(test_notice(2104, "Market data farm OK"));
     let (mut sub, _keep) = collect_subscription(vec![int_frame(10), notice, int_frame(20)], false);
 
-    let collected = sub.collect_for(Duration::from_secs(30)).await;
+    let collected = sub.collect_for(Duration::from_secs(30)).await.unwrap();
 
     assert_eq!(collected, vec![IntItem(10), IntItem(20)]);
 }
@@ -1076,10 +1106,19 @@ async fn collect_to_end_fails_on_lag() {
 
 #[tokio::test]
 async fn collect_for_stops_at_lag() {
-    // The gap ends the window; nothing read after it is returned.
+    // The gap ends the window as an error; nothing read after it is returned.
     let mut f = lagged_subscription::<IntItem>(2, vec![int_frame(10), int_frame(20), int_frame(30)]);
 
-    assert!(f.subscription.collect_for(Duration::from_secs(30)).await.is_empty());
+    match f.subscription.collect_for(Duration::from_secs(30)).await {
+        Err(CollectError {
+            error: Error::Gap(gap),
+            rows,
+        }) => {
+            assert_eq!(gap, Gap::Lagged { skipped: 1 });
+            assert!(rows.is_empty(), "rows after the gap: {rows:?}");
+        }
+        other => panic!("expected the lag gap, got {other:?}"),
+    }
 }
 
 #[tokio::test]

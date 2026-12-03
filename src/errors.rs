@@ -225,7 +225,9 @@ pub enum Error {
     /// Items are missing from a result this client was assembling, so it
     /// cannot return the result complete. Returned by readers that assemble a
     /// complete result (`collect_to_end_within`, `next_batch` and what is built
-    /// on them); streams yield
+    /// on them), and by `collect_for` / `collect_until` inside a
+    /// [`CollectError`](crate::subscriptions::CollectError) with the rows read
+    /// before the gap; streams yield
     /// [`SubscriptionItem::Gap`](crate::subscriptions::SubscriptionItem::Gap)
     /// in-band instead. Raised by this client, never by TWS.
     ///
