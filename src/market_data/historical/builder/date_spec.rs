@@ -23,6 +23,7 @@
 
 use time::OffsetDateTime;
 
+use crate::builder::ValidationError;
 use crate::contracts::{Contract, SecurityType};
 use crate::market_data::historical::{BarSize, Duration};
 use crate::Error;
@@ -102,17 +103,27 @@ pub(super) fn covering_duration(span: time::Duration) -> Duration {
 /// The `(end_date, duration)` of a [`between`](super::HistoricalDataBuilder::between) request for a
 /// continuous future. TWS rejects any end date for one (error 10339), so the request covers
 /// `[start, now)` and the trim to `[start, end)` drops the bars after `end`.
-fn continuous_future_range(start: OffsetDateTime, now: OffsetDateTime, bar_size: BarSize) -> Result<(Option<OffsetDateTime>, Duration), Error> {
+fn continuous_future_range(
+    start: OffsetDateTime,
+    end: OffsetDateTime,
+    now: OffsetDateTime,
+    bar_size: BarSize,
+) -> Result<(Option<OffsetDateTime>, Duration), Error> {
     if start >= now {
-        return Err(Error::InvalidArgument(
-            "historical_data: .between(start, end) on a continuous future requires start before now".to_owned(),
-        ));
+        return Err(ValidationError::InvalidRange {
+            start,
+            end,
+            reason: "start must be before now for a continuous future",
+        }
+        .into());
     }
-    if let Some(limit) = max_request_span(bar_size).filter(|limit| now - start > *limit) {
-        let seconds = limit.whole_seconds();
-        return Err(Error::InvalidArgument(format!(
-            "historical_data: .between(start, end) on a continuous future requests [start, now), and TWS serves at most {seconds} S of {bar_size} bars (error 162); start must be within {seconds} s of now"
-        )));
+    if max_request_span(bar_size).is_some_and(|limit| now - start > limit) {
+        return Err(ValidationError::InvalidRange {
+            start,
+            end,
+            reason: "a continuous future's request ends now and TWS serves at most 2000 S of 1-second bars (error 162): start must be within 2000 s of now",
+        }
+        .into());
     }
     Ok((None, covering_duration(now - start)))
 }
@@ -167,12 +178,10 @@ mod sealed {
         fn resolve(&self, contract: &Contract, bar_size: BarSize) -> Result<Resolved, Error> {
             let Between { start, end } = *self;
             if end <= start {
-                return Err(Error::InvalidArgument(
-                    "historical_data: .between(start, end) requires end > start".to_owned(),
-                ));
+                return Err(ValidationError::reversed_range(start, end).into());
             }
             let (end_date, duration) = if contract.security_type == Some(SecurityType::ContinuousFuture) {
-                continuous_future_range(start, OffsetDateTime::now_utc(), bar_size)?
+                continuous_future_range(start, end, OffsetDateTime::now_utc(), bar_size)?
             } else {
                 (Some(end), covering_duration(end - start))
             };

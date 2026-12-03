@@ -150,7 +150,7 @@ use ibapi::contracts::{Contract, ContractMonth, ExpirationDate, OptionRight};
 // Stock — `.build()` finalises the typestate builder
 let stock = Contract::stock("AAPL").build();
 
-// Future — `.expires_in(ContractMonth::new(...))` or `.front_month()`
+// Future — `.expires_in(ContractMonth::new(...))` or `.next_quarter()`
 let future = Contract::futures("ES")
     .expires_in(ContractMonth::new(2023, 12)?)
     .build();

@@ -1757,7 +1757,8 @@ pub struct Order {
     /// Defines the interest acrrual of the bond.
     #[prost(string, optional, tag = "134")]
     pub bond_accrued_interest: ::core::option::Option<::prost::alloc::string::String>,
-    /// Specify if the order should include overnight trading or not. False (no Overnight) is set by default.
+    /// Deprecated, use includeEarly. Specify if the order should be filled during the Extended Trading Hours and Overnight session. False (no Overnight) is set by default.
+    #[deprecated]
     #[prost(bool, optional, tag = "135")]
     pub include_overnight: ::core::option::Option<bool>,
     /// Following CME Rule 576, the ManualOrderIndicator field will signify if an order is manual (1) or automated (0).
@@ -1787,9 +1788,16 @@ pub struct Order {
     /// hedgeMaxSize (also referred to as "Max Hedging Size") is a user-supplied parameter that caps the maximum number of shares that can be shorted in a beta hedge child order. It provides an upper bound for risk and credit assessment purposes. Applied only to beta hedge orders (sell side only) for stocks in IB- cleared accounts.
     #[prost(int32, optional, tag = "144")]
     pub hedge_max_size: ::core::option::Option<i32>,
-    /// Declares that order conditions should be followed when includeOvernight=True.
+    /// Deprecated, use conditionsIncludeEarly. Declares that order conditions should be evaluated during the Overnight Trading session.
+    #[deprecated]
     #[prost(bool, optional, tag = "145")]
     pub conditions_include_overnight: ::core::option::Option<bool>,
+    /// Specify if the order should be filled during the Extended Trading Hours and Early Pre-session Trading. False (no Early) is set by default.
+    #[prost(bool, optional, tag = "146")]
+    pub include_early: ::core::option::Option<bool>,
+    /// Declares that order conditions should be evaluated during the Early Pre-session Trading.
+    #[prost(bool, optional, tag = "147")]
+    pub conditions_include_early: ::core::option::Option<bool>,
 }
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct OrderAllocation {
@@ -1909,6 +1917,49 @@ pub struct OrderState {
     /// The current status of the order. Supports "Inactive", "PendingSubmit", "PreSubmitted", "Submitted", "Filled", "PendingCancel", "PreCancelled", "Cancelled", "WarnState".
     #[prost(string, optional, tag = "30")]
     pub completed_status: ::core::option::Option<::prost::alloc::string::String>,
+    /// The average fill price of the order.
+    #[prost(double, optional, tag = "31")]
+    pub average_price: ::core::option::Option<f64>,
+    /// The quantity of the order that has been submitted.
+    #[prost(string, optional, tag = "32")]
+    pub submitted_quantity: ::core::option::Option<::prost::alloc::string::String>,
+    /// The current price of the order.
+    #[prost(double, optional, tag = "33")]
+    pub current_price: ::core::option::Option<f64>,
+    /// The number assigned by the broker to the client.
+    #[prost(string, optional, tag = "34")]
+    pub broker_to_client_assigned_number: ::core::option::Option<
+        ::prost::alloc::string::String,
+    >,
+    /// The exchange to which the order is funded.
+    #[prost(string, optional, tag = "35")]
+    pub exchange_to_fund: ::core::option::Option<::prost::alloc::string::String>,
+    /// Time when the order was most recently submitted or modified.
+    #[prost(string, optional, tag = "36")]
+    pub recent_submit_modify_time: ::core::option::Option<
+        ::prost::alloc::string::String,
+    >,
+    /// Time when the order was submitted.
+    #[prost(string, optional, tag = "37")]
+    pub submit_time: ::core::option::Option<::prost::alloc::string::String>,
+    /// The routing strategy used for the order.
+    #[prost(string, optional, tag = "38")]
+    pub routing_strategy: ::core::option::Option<::prost::alloc::string::String>,
+    /// The user or desk the order is assigned to.
+    #[prost(string, optional, tag = "39")]
+    pub assigned_to: ::core::option::Option<::prost::alloc::string::String>,
+    /// Key identifying the trailing order.
+    #[prost(string, optional, tag = "40")]
+    pub trailing_key: ::core::option::Option<::prost::alloc::string::String>,
+    /// The cross type of the order.
+    #[prost(string, optional, tag = "41")]
+    pub cross_type: ::core::option::Option<::prost::alloc::string::String>,
+    /// The session that owns the order ticket.
+    #[prost(string, optional, tag = "42")]
+    pub ticket_owner_session: ::core::option::Option<::prost::alloc::string::String>,
+    /// The progress of a scale order.
+    #[prost(int32, optional, tag = "43")]
+    pub scale_progress: ::core::option::Option<i32>,
 }
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct OpenOrder {

@@ -1,7 +1,8 @@
 //! Unit tests for the sync and async `NoticeStream` impls.
 
 use crate::common::test_utils::helpers;
-use crate::subscriptions::{DroppedFrame, Gap, NoticeEvent};
+use crate::notices::{DroppedFrame, NoticeEvent};
+use crate::subscriptions::Gap;
 
 /// A TWS notice as the broadcaster carries it.
 fn notice_event(code: i32, message: &str) -> NoticeEvent {
@@ -222,5 +223,78 @@ mod async_tests {
 
         let collected: Vec<i32> = s.stream().map(code).collect().await;
         assert_eq!(collected, vec![2104, 2107, 1102]);
+    }
+
+    #[tokio::test]
+    async fn implements_stream() {
+        let (sender, receiver) = broadcast::channel(8);
+        let stream = NoticeStream::new(receiver);
+
+        for code in [2104, 2107] {
+            sender.send(notice_event(code, "")).unwrap();
+        }
+        drop(sender);
+
+        let collected: Vec<i32> = stream.map(code).collect().await;
+        assert_eq!(collected, vec![2104, 2107]);
+    }
+
+    #[tokio::test]
+    async fn try_next_returns_queued_then_none() {
+        let (sender, receiver) = broadcast::channel(8);
+        let mut stream = NoticeStream::new(receiver);
+
+        assert!(stream.try_next().is_none());
+        sender.send(notice_event(2104, "")).unwrap();
+        assert_eq!(code(stream.try_next().expect("queued notice")), 2104);
+        assert!(stream.try_next().is_none());
+        assert!(!stream.is_terminated(), "nothing queued is not the end");
+    }
+
+    #[tokio::test]
+    async fn try_next_reports_lag_as_gap() {
+        let (sender, receiver) = broadcast::channel(1);
+        let mut stream = NoticeStream::new(receiver);
+
+        for code in 1..=2 {
+            sender.send(notice_event(code, "")).unwrap();
+        }
+        assert_eq!(stream.try_next(), Some(NoticeEvent::Gap(Gap::Lagged { skipped: 1 })));
+        assert_eq!(code(stream.try_next().expect("retained notice")), 2);
+    }
+
+    #[tokio::test]
+    async fn is_terminated_once_a_read_finds_the_bus_shut_down() {
+        let (sender, receiver) = broadcast::channel(8);
+        let mut stream = NoticeStream::new(receiver);
+        sender.send(notice_event(2104, "")).unwrap();
+        drop(sender);
+
+        assert!(!stream.is_terminated());
+        assert_eq!(code(stream.try_next().expect("queued notice")), 2104);
+        assert!(!stream.is_terminated(), "a queued notice is read before the close");
+        assert!(stream.try_next().is_none());
+        assert!(stream.is_terminated());
+        assert!(stream.next().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn fused_notice_stream_works_in_select() {
+        use futures::stream::FusedStream;
+
+        let (sender, receiver) = broadcast::channel(8);
+        let mut stream = NoticeStream::new(receiver);
+        sender.send(notice_event(2104, "")).unwrap();
+        drop(sender);
+
+        let mut codes = Vec::new();
+        loop {
+            futures::select! {
+                event = stream.select_next_some() => codes.push(code(event)),
+                complete => break,
+            }
+        }
+        assert_eq!(codes, vec![2104]);
+        assert!(FusedStream::is_terminated(&stream));
     }
 }

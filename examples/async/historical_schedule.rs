@@ -3,7 +3,7 @@
 //!
 //! This example demonstrates how to retrieve trading schedule information
 //! for a contract using the async API. It exercises the
-//! `historical_schedules` builder both without `.ending()` (anchors at
+//! `historical_schedule` builder both without `.ending()` (anchors at
 //! current time) and with `.ending(date)` (anchors at a specific end date),
 //! and compares regular- with extended-hours sessions for a future.
 //!
@@ -12,7 +12,7 @@
 //! Make sure IB Gateway or TWS is running with API connections enabled, then run:
 //!
 //! ```bash
-//! cargo run --example async_historical_schedules
+//! cargo run --example async_historical_schedule
 //! ```
 //!
 //! # Configuration
@@ -41,7 +41,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let contracts = vec![
         ("AAPL", Contract::stock("AAPL").build(), "NASDAQ"),
         ("SPY", Contract::stock("SPY").build(), "NYSE"),
-        ("GC", Contract::futures("GC").front_month().on_exchange("COMEX").build(), "COMEX"),
+        (
+            "GC",
+            client
+                .front_month(&Contract::continuous_futures("GC").on_exchange("COMEX").build())
+                .await?
+                .contract,
+            "COMEX",
+        ),
     ];
 
     // Request trading schedule for each contract
@@ -51,7 +58,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Get last 30 days of trading schedule, anchored to current time
         let duration = 30.days();
 
-        match client.historical_schedules(&contract, duration).fetch().await {
+        match client.historical_schedule(&contract, duration).fetch().await {
             Ok(schedule) => {
                 println!("  Schedule from {} to {}", schedule.start, schedule.end);
                 println!("  Timezone: {}", schedule.time_zone);
@@ -82,7 +89,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let end_date = datetime!(2023-11-26 00:00 UTC);
     let duration = 7.days();
 
-    match client.historical_schedules(&contract, duration).ending(end_date).fetch().await {
+    match client.historical_schedule(&contract, duration).ending(end_date).fetch().await {
         Ok(schedule) => {
             println!("Schedule for Thanksgiving week:");
             for session in &schedule.sessions {
@@ -99,12 +106,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("\n\nRegular vs extended hours (ES futures, last 3 sessions):");
     let contract = Contract::futures("ES").next_quarter().on_exchange("CME").build();
     for trading_hours in [TradingHours::Regular, TradingHours::Extended] {
-        match client
-            .historical_schedules(&contract, 5.days())
-            .trading_hours(trading_hours)
-            .fetch()
-            .await
-        {
+        match client.historical_schedule(&contract, 5.days()).trading_hours(trading_hours).fetch().await {
             Ok(schedule) => {
                 println!("  {trading_hours:?}:");
                 for session in schedule.sessions.iter().rev().take(3).rev() {

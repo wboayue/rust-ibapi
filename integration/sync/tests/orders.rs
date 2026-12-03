@@ -1,13 +1,13 @@
 use std::time::{Duration, Instant};
 
-use ibapi::client::blocking::Client;
+use ibapi::client::blocking::{Client, Subscription};
 use ibapi::contracts::Contract;
+use ibapi::notices::NoticeCategory;
 use ibapi::orders::{
     Action, ApiOnly, BracketOrderIds, CancelOrder, ExecutionFilter, Order, OrderOutcome, OrderStatusKind, OrderType, OrderUpdate, Orders, PlaceOrder,
 };
-use ibapi::subscriptions::sync::Subscription;
 use ibapi::subscriptions::SubscriptionItem;
-use ibapi::{Error, NoticeCategory};
+use ibapi::Error;
 use ibapi_test::{require_globex_open, ClientId};
 use serial_test::serial;
 
@@ -145,7 +145,7 @@ fn open_orders_include_order_with_live_subscription() {
             .unwrap_or_else(|e| panic!("{name} did not end: {e}"));
         let found = rows
             .iter()
-            .any(|row| matches!(row, Orders::OrderData(data) if data.order_id == order_id && data.order.client_id == client.client_id()));
+            .any(|row| matches!(row, Orders::OpenOrder(data) if data.order.order_id == order_id && data.order.client_id == client.client_id()));
         assert!(found, "{name} is missing order {order_id}: {rows:?}");
     }
 
@@ -297,13 +297,12 @@ fn place_pegged_to_benchmark() {
 
     let contract = Contract::stock("AAPL").build();
 
-    let details = client.contract_details(&contract).expect("contract_details failed");
+    let details = client.contract_details(&contract).fetch().expect("contract_details failed");
     let reference_id = details[0].contract.contract_id;
 
     let order = Order::builder()
         .buy(1)
-        .pegged_to_benchmark(1.0)
-        .reference_contract(reference_id, "ISLAND")
+        .pegged_to_benchmark(1.0, reference_id, "ISLAND")
         .pegged_change_amount(0.01)
         .reference_change_amount(0.01)
         .stock_reference_price(1.0)
@@ -356,7 +355,7 @@ fn market_order(action: Action, quantity: f64) -> Order {
 /// still more than a week out, so a test never trades into expiry.
 fn front_month_es(client: &Client) -> Contract {
     let query = Contract::futures("ES").on_exchange("CME").any_month().build();
-    let details = client.contract_details(&query).expect("contract_details failed");
+    let details = client.contract_details(&query).fetch().expect("contract_details failed");
     let cutoff = time::OffsetDateTime::now_utc().date() + time::Duration::days(7);
     details
         .into_iter()
@@ -464,7 +463,7 @@ fn preset_attached_orders_accepted() {
         let remaining = deadline.saturating_duration_since(Instant::now());
         let item = updates.next_timeout(remaining).expect("no attach outcome within 15s");
         match item.expect("order update stream error") {
-            SubscriptionItem::Data(OrderUpdate::OpenOrder(o)) if children.contains(&o.order_id) => {
+            SubscriptionItem::Data(OrderUpdate::OpenOrder(o)) if children.contains(&o.order.order_id) => {
                 assert_eq!(o.order.parent_id, ids.parent, "child should point at the parent");
                 break "attached";
             }

@@ -69,7 +69,7 @@ impl<'a> RequestBuilder<'a> {
     where
         T: StreamDecoder<T>,
     {
-        let bound = BufferBound::for_stream::<T>(buffer_limit)?;
+        let bound = BufferBound::for_stream::<T>(buffer_limit, context)?;
         SubscriptionBuilder::new(self.client)
             .with_context(context)
             .send_with_request_id_capped(self.request_id, message, bound)

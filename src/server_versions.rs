@@ -343,3 +343,5 @@ pub const ODD_LOT_BID_ASK_QUOTES: i32 = 225;
 pub const CONDITIONS_INCLUDE_OVERNIGHT: i32 = 226;
 /// Minimum server version for combo implied bid/ask ticks (generic tick 760).
 pub const COMBO_IMPLIED_BID_ASK: i32 = 227;
+/// Minimum server version for orders and conditions that include the EARLY session.
+pub const EARLY_SESSION: i32 = 228;

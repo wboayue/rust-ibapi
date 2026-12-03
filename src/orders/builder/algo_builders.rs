@@ -131,41 +131,119 @@ pub struct VwapBuilder {
 
 impl VwapBuilder {
     /// Create a new VWAP builder.
+    /// Same as [`vwap()`](crate::orders::builder::vwap).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::VwapBuilder;
+    ///
+    /// let algo = VwapBuilder::new().build()?;
+    /// assert_eq!(algo.strategy, "Vwap");
+    /// assert!(algo.params.is_empty());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Set maximum participation rate (must be 10-50% per IB requirements).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::vwap;
+    ///
+    /// let algo = vwap().max_pct_vol(0.2).build()?;
+    /// assert_eq!(algo.params[0].tag, "maxPctVol");
+    /// assert_eq!(algo.params[0].value, "0.2");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn max_pct_vol(mut self, pct: f64) -> Self {
         self.max_pct_vol = Some(pct);
         self
     }
 
     /// Set start time (format: "HH:MM:SS TZ", e.g., "09:00:00 US/Eastern").
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::vwap;
+    ///
+    /// let algo = vwap().start_time("09:30:00 US/Eastern").build()?;
+    /// assert_eq!(algo.params[0].tag, "startTime");
+    /// assert_eq!(algo.params[0].value, "09:30:00 US/Eastern");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn start_time(mut self, time: impl Into<String>) -> Self {
         self.start_time = Some(time.into());
         self
     }
 
     /// Set end time (format: "HH:MM:SS TZ", e.g., "16:00:00 US/Eastern").
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::vwap;
+    ///
+    /// let algo = vwap().end_time("16:00:00 US/Eastern").build()?;
+    /// assert_eq!(algo.params[0].tag, "endTime");
+    /// assert_eq!(algo.params[0].value, "16:00:00 US/Eastern");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn end_time(mut self, time: impl Into<String>) -> Self {
         self.end_time = Some(time.into());
         self
     }
 
     /// Allow trading past the end time.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::vwap;
+    ///
+    /// let algo = vwap().allow_past_end_time(true).build()?;
+    /// assert_eq!(algo.params[0].tag, "allowPastEndTime");
+    /// assert_eq!(algo.params[0].value, "1");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn allow_past_end_time(mut self, allow: bool) -> Self {
         self.allow_past_end_time = Some(allow);
         self
     }
 
     /// Passive only - do not take liquidity.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::vwap;
+    ///
+    /// let algo = vwap().no_take_liq(true).build()?;
+    /// assert_eq!(algo.params[0].tag, "noTakeLiq");
+    /// assert_eq!(algo.params[0].value, "1");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn no_take_liq(mut self, no_take: bool) -> Self {
         self.no_take_liq = Some(no_take);
         self
     }
 
     /// Speed up execution in momentum.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::vwap;
+    ///
+    /// let algo = vwap().speed_up(true).build()?;
+    /// assert_eq!(algo.params[0].tag, "speedUp");
+    /// assert_eq!(algo.params[0].value, "1");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn speed_up(mut self, speed_up: bool) -> Self {
         self.speed_up = Some(speed_up);
         self
@@ -174,6 +252,32 @@ impl VwapBuilder {
     /// Build the algo parameters.
     ///
     /// Returns an error if `max_pct_vol` is set but outside the 10-50% range.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::vwap;
+    ///
+    /// let algo = vwap().max_pct_vol(0.2).build()?;
+    /// assert_eq!(algo.strategy, "Vwap");
+    ///
+    /// // Participation rates outside 10-50% are rejected.
+    /// assert!(vwap().max_pct_vol(0.9).build().is_err());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::vwap;
+    ///
+    /// let algo = vwap().max_pct_vol(0.2).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
 
@@ -243,35 +347,122 @@ pub struct TwapBuilder {
 
 impl TwapBuilder {
     /// Create a new TWAP builder.
+    /// Same as [`twap()`](crate::orders::builder::twap).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::TwapBuilder;
+    ///
+    /// let algo = TwapBuilder::new().build()?;
+    /// assert_eq!(algo.strategy, "Twap");
+    /// assert!(algo.params.is_empty());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Set the TWAP strategy type.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::{twap, TwapStrategyType};
+    ///
+    /// let algo = twap().strategy_type(TwapStrategyType::MatchingMidpoint).build()?;
+    /// assert_eq!(algo.params[0].tag, "strategyType");
+    /// assert_eq!(algo.params[0].value, "Matching Midpoint");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn strategy_type(mut self, strategy: TwapStrategyType) -> Self {
         self.strategy_type = Some(strategy);
         self
     }
 
     /// Set start time (format: "HH:MM:SS TZ", e.g., "09:00:00 US/Eastern").
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::twap;
+    ///
+    /// let algo = twap().start_time("09:30:00 US/Eastern").build()?;
+    /// assert_eq!(algo.params[0].tag, "startTime");
+    /// assert_eq!(algo.params[0].value, "09:30:00 US/Eastern");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn start_time(mut self, time: impl Into<String>) -> Self {
         self.start_time = Some(time.into());
         self
     }
 
     /// Set end time (format: "HH:MM:SS TZ", e.g., "16:00:00 US/Eastern").
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::twap;
+    ///
+    /// let algo = twap().end_time("16:00:00 US/Eastern").build()?;
+    /// assert_eq!(algo.params[0].tag, "endTime");
+    /// assert_eq!(algo.params[0].value, "16:00:00 US/Eastern");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn end_time(mut self, time: impl Into<String>) -> Self {
         self.end_time = Some(time.into());
         self
     }
 
     /// Allow trading past the end time.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::twap;
+    ///
+    /// let algo = twap().allow_past_end_time(true).build()?;
+    /// assert_eq!(algo.params[0].tag, "allowPastEndTime");
+    /// assert_eq!(algo.params[0].value, "1");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn allow_past_end_time(mut self, allow: bool) -> Self {
         self.allow_past_end_time = Some(allow);
         self
     }
 
     /// Build the algo parameters.
+    ///
+    /// Never fails; returns `Result` for uniformity with the validating builders.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::{twap, TwapStrategyType};
+    ///
+    /// let algo = twap()
+    ///     .strategy_type(TwapStrategyType::MatchingMidpoint)
+    ///     .start_time("09:30:00 US/Eastern")
+    ///     .end_time("16:00:00 US/Eastern")
+    ///     .allow_past_end_time(true)
+    ///     .build()?;
+    /// assert_eq!(algo.strategy, "Twap");
+    /// assert_eq!(algo.params.len(), 4);
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::{twap, TwapStrategyType};
+    ///
+    /// let algo = twap().strategy_type(TwapStrategyType::MatchingMidpoint).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
 
@@ -315,29 +506,85 @@ pub struct PctVolBuilder {
 
 impl PctVolBuilder {
     /// Create a new PctVol builder.
+    /// Same as [`pct_vol()`](crate::orders::builder::pct_vol).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::PctVolBuilder;
+    ///
+    /// let algo = PctVolBuilder::new().build()?;
+    /// assert_eq!(algo.strategy, "PctVol");
+    /// assert!(algo.params.is_empty());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Set target participation rate (must be 10-50% per IB requirements).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol;
+    ///
+    /// let algo = pct_vol().pct_vol(0.2).build()?;
+    /// assert_eq!(algo.params[0].tag, "pctVol");
+    /// assert_eq!(algo.params[0].value, "0.2");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn pct_vol(mut self, pct: f64) -> Self {
         self.pct_vol = Some(pct);
         self
     }
 
     /// Set start time (format: "HH:MM:SS TZ", e.g., "09:00:00 US/Eastern").
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol;
+    ///
+    /// let algo = pct_vol().start_time("09:30:00 US/Eastern").build()?;
+    /// assert_eq!(algo.params[0].tag, "startTime");
+    /// assert_eq!(algo.params[0].value, "09:30:00 US/Eastern");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn start_time(mut self, time: impl Into<String>) -> Self {
         self.start_time = Some(time.into());
         self
     }
 
     /// Set end time (format: "HH:MM:SS TZ", e.g., "16:00:00 US/Eastern").
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol;
+    ///
+    /// let algo = pct_vol().end_time("16:00:00 US/Eastern").build()?;
+    /// assert_eq!(algo.params[0].tag, "endTime");
+    /// assert_eq!(algo.params[0].value, "16:00:00 US/Eastern");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn end_time(mut self, time: impl Into<String>) -> Self {
         self.end_time = Some(time.into());
         self
     }
 
     /// Passive only - do not take liquidity.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol;
+    ///
+    /// let algo = pct_vol().no_take_liq(true).build()?;
+    /// assert_eq!(algo.params[0].tag, "noTakeLiq");
+    /// assert_eq!(algo.params[0].value, "1");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn no_take_liq(mut self, no_take: bool) -> Self {
         self.no_take_liq = Some(no_take);
         self
@@ -346,6 +593,32 @@ impl PctVolBuilder {
     /// Build the algo parameters.
     ///
     /// Returns an error if `pct_vol` is set but outside the 10-50% range.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol;
+    ///
+    /// let algo = pct_vol().pct_vol(0.2).build()?;
+    /// assert_eq!(algo.strategy, "PctVol");
+    ///
+    /// // Participation rates outside 10-50% are rejected.
+    /// assert!(pct_vol().pct_vol(0.9).build().is_err());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::pct_vol;
+    ///
+    /// let algo = pct_vol().pct_vol(0.2).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
 
@@ -417,41 +690,119 @@ pub struct ArrivalPriceBuilder {
 
 impl ArrivalPriceBuilder {
     /// Create a new Arrival Price builder.
+    /// Same as [`arrival_price()`](crate::orders::builder::arrival_price).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::ArrivalPriceBuilder;
+    ///
+    /// let algo = ArrivalPriceBuilder::new().build()?;
+    /// assert_eq!(algo.strategy, "ArrivalPx");
+    /// assert!(algo.params.is_empty());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Set maximum participation rate (must be 10-50% per IB requirements).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::arrival_price;
+    ///
+    /// let algo = arrival_price().max_pct_vol(0.2).build()?;
+    /// assert_eq!(algo.params[0].tag, "maxPctVol");
+    /// assert_eq!(algo.params[0].value, "0.2");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn max_pct_vol(mut self, pct: f64) -> Self {
         self.max_pct_vol = Some(pct);
         self
     }
 
     /// Set risk aversion level.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::{arrival_price, RiskAversion};
+    ///
+    /// let algo = arrival_price().risk_aversion(RiskAversion::Passive).build()?;
+    /// assert_eq!(algo.params[0].tag, "riskAversion");
+    /// assert_eq!(algo.params[0].value, "Passive");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn risk_aversion(mut self, risk: RiskAversion) -> Self {
         self.risk_aversion = Some(risk);
         self
     }
 
     /// Set start time (format: "HH:MM:SS TZ", e.g., "09:00:00 US/Eastern").
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::arrival_price;
+    ///
+    /// let algo = arrival_price().start_time("09:30:00 US/Eastern").build()?;
+    /// assert_eq!(algo.params[0].tag, "startTime");
+    /// assert_eq!(algo.params[0].value, "09:30:00 US/Eastern");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn start_time(mut self, time: impl Into<String>) -> Self {
         self.start_time = Some(time.into());
         self
     }
 
     /// Set end time (format: "HH:MM:SS TZ", e.g., "16:00:00 US/Eastern").
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::arrival_price;
+    ///
+    /// let algo = arrival_price().end_time("16:00:00 US/Eastern").build()?;
+    /// assert_eq!(algo.params[0].tag, "endTime");
+    /// assert_eq!(algo.params[0].value, "16:00:00 US/Eastern");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn end_time(mut self, time: impl Into<String>) -> Self {
         self.end_time = Some(time.into());
         self
     }
 
     /// Force completion by end time.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::arrival_price;
+    ///
+    /// let algo = arrival_price().force_completion(true).build()?;
+    /// assert_eq!(algo.params[0].tag, "forceCompletion");
+    /// assert_eq!(algo.params[0].value, "1");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn force_completion(mut self, force: bool) -> Self {
         self.force_completion = Some(force);
         self
     }
 
     /// Allow trading past the end time.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::arrival_price;
+    ///
+    /// let algo = arrival_price().allow_past_end_time(true).build()?;
+    /// assert_eq!(algo.params[0].tag, "allowPastEndTime");
+    /// assert_eq!(algo.params[0].value, "1");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn allow_past_end_time(mut self, allow: bool) -> Self {
         self.allow_past_end_time = Some(allow);
         self
@@ -460,6 +811,32 @@ impl ArrivalPriceBuilder {
     /// Build the algo parameters.
     ///
     /// Returns an error if `max_pct_vol` is set but outside the 10-50% range.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::arrival_price;
+    ///
+    /// let algo = arrival_price().max_pct_vol(0.2).build()?;
+    /// assert_eq!(algo.strategy, "ArrivalPx");
+    ///
+    /// // Participation rates outside 10-50% are rejected.
+    /// assert!(arrival_price().max_pct_vol(0.9).build().is_err());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::arrival_price;
+    ///
+    /// let algo = arrival_price().max_pct_vol(0.2).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
 
@@ -523,17 +900,66 @@ pub struct AdaptiveBuilder {
 
 impl AdaptiveBuilder {
     /// Create a new Adaptive builder.
+    /// Same as [`adaptive()`](crate::orders::builder::adaptive).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::AdaptiveBuilder;
+    ///
+    /// let algo = AdaptiveBuilder::new().build()?;
+    /// assert_eq!(algo.strategy, "Adaptive");
+    /// assert!(algo.params.is_empty());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Set the urgency priority.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::{adaptive, AdaptivePriority};
+    ///
+    /// let algo = adaptive().priority(AdaptivePriority::Patient).build()?;
+    /// assert_eq!(algo.params[0].tag, "adaptivePriority");
+    /// assert_eq!(algo.params[0].value, "Patient");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn priority(mut self, priority: AdaptivePriority) -> Self {
         self.priority = Some(priority);
         self
     }
 
     /// Build the algo parameters.
+    ///
+    /// Never fails; returns `Result` for uniformity with the validating builders.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::{adaptive, AdaptivePriority};
+    ///
+    /// let algo = adaptive().priority(AdaptivePriority::Patient).build()?;
+    /// assert_eq!(algo.strategy, "Adaptive");
+    /// assert_eq!(algo.params.len(), 1);
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::{adaptive, AdaptivePriority};
+    ///
+    /// let algo = adaptive().priority(AdaptivePriority::Patient).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
 
@@ -575,29 +1001,85 @@ pub struct ClosePriceBuilder {
 
 impl ClosePriceBuilder {
     /// Create a new Close Price builder.
+    /// Same as [`close_price()`](crate::orders::builder::close_price).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::ClosePriceBuilder;
+    ///
+    /// let algo = ClosePriceBuilder::new().build()?;
+    /// assert_eq!(algo.strategy, "ClosePx");
+    /// assert!(algo.params.is_empty());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Set maximum participation rate (must be 10-50% per IB requirements).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::close_price;
+    ///
+    /// let algo = close_price().max_pct_vol(0.2).build()?;
+    /// assert_eq!(algo.params[0].tag, "maxPctVol");
+    /// assert_eq!(algo.params[0].value, "0.2");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn max_pct_vol(mut self, pct: f64) -> Self {
         self.max_pct_vol = Some(pct);
         self
     }
 
     /// Set risk aversion level.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::{close_price, RiskAversion};
+    ///
+    /// let algo = close_price().risk_aversion(RiskAversion::Passive).build()?;
+    /// assert_eq!(algo.params[0].tag, "riskAversion");
+    /// assert_eq!(algo.params[0].value, "Passive");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn risk_aversion(mut self, risk: RiskAversion) -> Self {
         self.risk_aversion = Some(risk);
         self
     }
 
     /// Set start time (format: "HH:MM:SS TZ", e.g., "15:30:00 US/Eastern").
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::close_price;
+    ///
+    /// let algo = close_price().start_time("09:30:00 US/Eastern").build()?;
+    /// assert_eq!(algo.params[0].tag, "startTime");
+    /// assert_eq!(algo.params[0].value, "09:30:00 US/Eastern");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn start_time(mut self, time: impl Into<String>) -> Self {
         self.start_time = Some(time.into());
         self
     }
 
     /// Force completion by the close.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::close_price;
+    ///
+    /// let algo = close_price().force_completion(true).build()?;
+    /// assert_eq!(algo.params[0].tag, "forceCompletion");
+    /// assert_eq!(algo.params[0].value, "1");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn force_completion(mut self, force: bool) -> Self {
         self.force_completion = Some(force);
         self
@@ -606,6 +1088,32 @@ impl ClosePriceBuilder {
     /// Build the algo parameters.
     ///
     /// Returns an error if `max_pct_vol` is set but outside the 10-50% range.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::close_price;
+    ///
+    /// let algo = close_price().max_pct_vol(0.2).build()?;
+    /// assert_eq!(algo.strategy, "ClosePx");
+    ///
+    /// // Participation rates outside 10-50% are rejected.
+    /// assert!(close_price().max_pct_vol(0.9).build().is_err());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::close_price;
+    ///
+    /// let algo = close_price().max_pct_vol(0.2).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
 
@@ -650,35 +1158,121 @@ pub struct DarkIceBuilder {
 
 impl DarkIceBuilder {
     /// Create a new Dark Ice builder.
+    /// Same as [`dark_ice()`](crate::orders::builder::dark_ice).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::DarkIceBuilder;
+    ///
+    /// let algo = DarkIceBuilder::new().build()?;
+    /// assert_eq!(algo.strategy, "DarkIce");
+    /// assert!(algo.params.is_empty());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Set the display size (the visible portion of the order).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::dark_ice;
+    ///
+    /// let algo = dark_ice().display_size(100).build()?;
+    /// assert_eq!(algo.params[0].tag, "displaySize");
+    /// assert_eq!(algo.params[0].value, "100");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn display_size(mut self, size: i32) -> Self {
         self.display_size = Some(size);
         self
     }
 
     /// Set start time (format: "HH:MM:SS TZ", e.g., "09:30:00 US/Eastern").
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::dark_ice;
+    ///
+    /// let algo = dark_ice().start_time("09:30:00 US/Eastern").build()?;
+    /// assert_eq!(algo.params[0].tag, "startTime");
+    /// assert_eq!(algo.params[0].value, "09:30:00 US/Eastern");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn start_time(mut self, time: impl Into<String>) -> Self {
         self.start_time = Some(time.into());
         self
     }
 
     /// Set end time (format: "HH:MM:SS TZ", e.g., "16:00:00 US/Eastern").
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::dark_ice;
+    ///
+    /// let algo = dark_ice().end_time("16:00:00 US/Eastern").build()?;
+    /// assert_eq!(algo.params[0].tag, "endTime");
+    /// assert_eq!(algo.params[0].value, "16:00:00 US/Eastern");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn end_time(mut self, time: impl Into<String>) -> Self {
         self.end_time = Some(time.into());
         self
     }
 
     /// Allow trading past the end time.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::dark_ice;
+    ///
+    /// let algo = dark_ice().allow_past_end_time(true).build()?;
+    /// assert_eq!(algo.params[0].tag, "allowPastEndTime");
+    /// assert_eq!(algo.params[0].value, "1");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn allow_past_end_time(mut self, allow: bool) -> Self {
         self.allow_past_end_time = Some(allow);
         self
     }
 
     /// Build the algo parameters.
+    ///
+    /// Never fails; returns `Result` for uniformity with the validating builders.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::dark_ice;
+    ///
+    /// let algo = dark_ice()
+    ///     .display_size(100)
+    ///     .start_time("09:30:00 US/Eastern")
+    ///     .end_time("16:00:00 US/Eastern")
+    ///     .build()?;
+    /// assert_eq!(algo.strategy, "DarkIce");
+    /// assert_eq!(algo.params.len(), 3);
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::dark_ice;
+    ///
+    /// let algo = dark_ice().display_size(100).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
 
@@ -729,65 +1323,212 @@ pub struct AccumulateDistributeBuilder {
 
 impl AccumulateDistributeBuilder {
     /// Create a new Accumulate/Distribute builder.
+    /// Same as [`accumulate_distribute()`](crate::orders::builder::accumulate_distribute).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::AccumulateDistributeBuilder;
+    ///
+    /// let algo = AccumulateDistributeBuilder::new().build()?;
+    /// assert_eq!(algo.strategy, "AD");
+    /// assert!(algo.params.is_empty());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Set the size of each component slice.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::accumulate_distribute;
+    ///
+    /// let algo = accumulate_distribute().component_size(100).build()?;
+    /// assert_eq!(algo.params[0].tag, "componentSize");
+    /// assert_eq!(algo.params[0].value, "100");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn component_size(mut self, size: i32) -> Self {
         self.component_size = Some(size);
         self
     }
 
     /// Set the seconds between component orders.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::accumulate_distribute;
+    ///
+    /// let algo = accumulate_distribute().time_between_orders(60).build()?;
+    /// assert_eq!(algo.params[0].tag, "timeBetweenOrders");
+    /// assert_eq!(algo.params[0].value, "60");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn time_between_orders(mut self, seconds: i32) -> Self {
         self.time_between_orders = Some(seconds);
         self
     }
 
     /// Randomize the time interval by ±20%.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::accumulate_distribute;
+    ///
+    /// let algo = accumulate_distribute().randomize_time_20(true).build()?;
+    /// assert_eq!(algo.params[0].tag, "randomizeTime20");
+    /// assert_eq!(algo.params[0].value, "1");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn randomize_time_20(mut self, randomize: bool) -> Self {
         self.randomize_time_20 = Some(randomize);
         self
     }
 
     /// Randomize the component size by ±55%.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::accumulate_distribute;
+    ///
+    /// let algo = accumulate_distribute().randomize_size_55(true).build()?;
+    /// assert_eq!(algo.params[0].tag, "randomizeSize55");
+    /// assert_eq!(algo.params[0].value, "1");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn randomize_size_55(mut self, randomize: bool) -> Self {
         self.randomize_size_55 = Some(randomize);
         self
     }
 
     /// Set the give-up account.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::accumulate_distribute;
+    ///
+    /// let algo = accumulate_distribute().give_up(1).build()?;
+    /// assert_eq!(algo.params[0].tag, "giveUp");
+    /// assert_eq!(algo.params[0].value, "1");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn give_up(mut self, give_up: i32) -> Self {
         self.give_up = Some(give_up);
         self
     }
 
     /// Catch up in time if the algo falls behind.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::accumulate_distribute;
+    ///
+    /// let algo = accumulate_distribute().catch_up(true).build()?;
+    /// assert_eq!(algo.params[0].tag, "catchUp");
+    /// assert_eq!(algo.params[0].value, "1");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn catch_up(mut self, catch_up: bool) -> Self {
         self.catch_up = Some(catch_up);
         self
     }
 
     /// Wait for the previous component to fill before submitting the next.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::accumulate_distribute;
+    ///
+    /// let algo = accumulate_distribute().wait_for_fill(true).build()?;
+    /// assert_eq!(algo.params[0].tag, "waitForFill");
+    /// assert_eq!(algo.params[0].value, "1");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn wait_for_fill(mut self, wait: bool) -> Self {
         self.wait_for_fill = Some(wait);
         self
     }
 
-    /// Set the active period start time (format: "YYYYMMDD-HH:MM:SS TZ").
+    /// Set the active period start time, e.g. "12:00:00" as in IB's sample.
+    ///
+    /// IB's sample notes the zone in these times is ignored and taken as GMT (not live-verified).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::accumulate_distribute;
+    ///
+    /// let algo = accumulate_distribute().active_time_start("12:00:00").build()?;
+    /// assert_eq!(algo.params[0].tag, "activeTimeStart");
+    /// assert_eq!(algo.params[0].value, "12:00:00");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn active_time_start(mut self, time: impl Into<String>) -> Self {
         self.active_time_start = Some(time.into());
         self
     }
 
-    /// Set the active period end time (format: "YYYYMMDD-HH:MM:SS TZ").
+    /// Set the active period end time, e.g. "16:00:00" as in IB's sample.
+    ///
+    /// IB's sample notes the zone in these times is ignored and taken as GMT (not live-verified).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::accumulate_distribute;
+    ///
+    /// let algo = accumulate_distribute().active_time_end("16:00:00").build()?;
+    /// assert_eq!(algo.params[0].tag, "activeTimeEnd");
+    /// assert_eq!(algo.params[0].value, "16:00:00");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn active_time_end(mut self, time: impl Into<String>) -> Self {
         self.active_time_end = Some(time.into());
         self
     }
 
     /// Build the algo parameters.
+    ///
+    /// Never fails; returns `Result` for uniformity with the validating builders.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::accumulate_distribute;
+    ///
+    /// let algo = accumulate_distribute()
+    ///     .component_size(100)
+    ///     .time_between_orders(60)
+    ///     .randomize_time_20(true)
+    ///     .active_time_start("12:00:00")
+    ///     .active_time_end("16:00:00")
+    ///     .build()?;
+    /// assert_eq!(algo.strategy, "AD");
+    /// assert_eq!(algo.params.len(), 5);
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::accumulate_distribute;
+    ///
+    /// let algo = accumulate_distribute().component_size(100).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
 
@@ -835,23 +1576,68 @@ pub struct BalanceImpactRiskBuilder {
 
 impl BalanceImpactRiskBuilder {
     /// Create a new Balance Impact Risk builder.
+    /// Same as [`balance_impact_risk()`](crate::orders::builder::balance_impact_risk).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::BalanceImpactRiskBuilder;
+    ///
+    /// let algo = BalanceImpactRiskBuilder::new().build()?;
+    /// assert_eq!(algo.strategy, "BalanceImpactRisk");
+    /// assert!(algo.params.is_empty());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Set maximum participation rate (must be 10-50% per IB requirements).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::balance_impact_risk;
+    ///
+    /// let algo = balance_impact_risk().max_pct_vol(0.2).build()?;
+    /// assert_eq!(algo.params[0].tag, "maxPctVol");
+    /// assert_eq!(algo.params[0].value, "0.2");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn max_pct_vol(mut self, pct: f64) -> Self {
         self.max_pct_vol = Some(pct);
         self
     }
 
     /// Set risk aversion level.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::{balance_impact_risk, RiskAversion};
+    ///
+    /// let algo = balance_impact_risk().risk_aversion(RiskAversion::Passive).build()?;
+    /// assert_eq!(algo.params[0].tag, "riskAversion");
+    /// assert_eq!(algo.params[0].value, "Passive");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn risk_aversion(mut self, risk: RiskAversion) -> Self {
         self.risk_aversion = Some(risk);
         self
     }
 
     /// Force completion of the order.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::balance_impact_risk;
+    ///
+    /// let algo = balance_impact_risk().force_completion(true).build()?;
+    /// assert_eq!(algo.params[0].tag, "forceCompletion");
+    /// assert_eq!(algo.params[0].value, "1");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn force_completion(mut self, force: bool) -> Self {
         self.force_completion = Some(force);
         self
@@ -860,6 +1646,32 @@ impl BalanceImpactRiskBuilder {
     /// Build the algo parameters.
     ///
     /// Returns an error if `max_pct_vol` is set but outside the 10-50% range.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::balance_impact_risk;
+    ///
+    /// let algo = balance_impact_risk().max_pct_vol(0.2).build()?;
+    /// assert_eq!(algo.strategy, "BalanceImpactRisk");
+    ///
+    /// // Participation rates outside 10-50% are rejected.
+    /// assert!(balance_impact_risk().max_pct_vol(0.9).build().is_err());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::balance_impact_risk;
+    ///
+    /// let algo = balance_impact_risk().max_pct_vol(0.2).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
 
@@ -897,11 +1709,34 @@ pub struct MinimiseImpactBuilder {
 
 impl MinimiseImpactBuilder {
     /// Create a new Minimise Impact builder.
+    /// Same as [`minimise_impact()`](crate::orders::builder::minimise_impact).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::MinimiseImpactBuilder;
+    ///
+    /// let algo = MinimiseImpactBuilder::new().build()?;
+    /// assert_eq!(algo.strategy, "MinImpact");
+    /// assert!(algo.params.is_empty());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Set maximum participation rate (must be 10-50% per IB requirements).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::minimise_impact;
+    ///
+    /// let algo = minimise_impact().max_pct_vol(0.2).build()?;
+    /// assert_eq!(algo.params[0].tag, "maxPctVol");
+    /// assert_eq!(algo.params[0].value, "0.2");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn max_pct_vol(mut self, pct: f64) -> Self {
         self.max_pct_vol = Some(pct);
         self
@@ -910,6 +1745,32 @@ impl MinimiseImpactBuilder {
     /// Build the algo parameters.
     ///
     /// Returns an error if `max_pct_vol` is set but outside the 10-50% range.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::minimise_impact;
+    ///
+    /// let algo = minimise_impact().max_pct_vol(0.2).build()?;
+    /// assert_eq!(algo.strategy, "MinImpact");
+    ///
+    /// // Participation rates outside 10-50% are rejected.
+    /// assert!(minimise_impact().max_pct_vol(0.9).build().is_err());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::minimise_impact;
+    ///
+    /// let algo = minimise_impact().max_pct_vol(0.2).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
 
@@ -959,47 +1820,136 @@ pub struct PctVolPriceBuilder {
 
 impl PctVolPriceBuilder {
     /// Create a new PctVolPx builder.
+    /// Same as [`pct_vol_price()`](crate::orders::builder::pct_vol_price).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::PctVolPriceBuilder;
+    ///
+    /// let algo = PctVolPriceBuilder::new().build()?;
+    /// assert_eq!(algo.strategy, "PctVolPx");
+    /// assert!(algo.params.is_empty());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Set the base participation rate (must be 10-50% per IB requirements).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_price;
+    ///
+    /// let algo = pct_vol_price().pct_vol(0.2).build()?;
+    /// assert_eq!(algo.params[0].tag, "pctVol");
+    /// assert_eq!(algo.params[0].value, "0.2");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn pct_vol(mut self, pct: f64) -> Self {
         self.pct_vol = Some(pct);
         self
     }
 
     /// Set the rate delta applied as price moves (must be 10-50%).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_price;
+    ///
+    /// let algo = pct_vol_price().delta_pct_vol(0.2).build()?;
+    /// assert_eq!(algo.params[0].tag, "deltaPctVol");
+    /// assert_eq!(algo.params[0].value, "0.2");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn delta_pct_vol(mut self, delta: f64) -> Self {
         self.delta_pct_vol = Some(delta);
         self
     }
 
     /// Set the minimum participation rate bound (must be 10-50%).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_price;
+    ///
+    /// let algo = pct_vol_price().min_pct_vol_4_px(0.2).build()?;
+    /// assert_eq!(algo.params[0].tag, "minPctVol4Px");
+    /// assert_eq!(algo.params[0].value, "0.2");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn min_pct_vol_4_px(mut self, pct: f64) -> Self {
         self.min_pct_vol_4_px = Some(pct);
         self
     }
 
     /// Set the maximum participation rate bound (must be 10-50%).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_price;
+    ///
+    /// let algo = pct_vol_price().max_pct_vol_4_px(0.2).build()?;
+    /// assert_eq!(algo.params[0].tag, "maxPctVol4Px");
+    /// assert_eq!(algo.params[0].value, "0.2");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn max_pct_vol_4_px(mut self, pct: f64) -> Self {
         self.max_pct_vol_4_px = Some(pct);
         self
     }
 
     /// Set start time (format: "HH:MM:SS TZ", e.g., "09:30:00 US/Eastern").
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_price;
+    ///
+    /// let algo = pct_vol_price().start_time("09:30:00 US/Eastern").build()?;
+    /// assert_eq!(algo.params[0].tag, "startTime");
+    /// assert_eq!(algo.params[0].value, "09:30:00 US/Eastern");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn start_time(mut self, time: impl Into<String>) -> Self {
         self.start_time = Some(time.into());
         self
     }
 
     /// Set end time (format: "HH:MM:SS TZ", e.g., "16:00:00 US/Eastern").
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_price;
+    ///
+    /// let algo = pct_vol_price().end_time("16:00:00 US/Eastern").build()?;
+    /// assert_eq!(algo.params[0].tag, "endTime");
+    /// assert_eq!(algo.params[0].value, "16:00:00 US/Eastern");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn end_time(mut self, time: impl Into<String>) -> Self {
         self.end_time = Some(time.into());
         self
     }
 
     /// Passive only - do not take liquidity.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_price;
+    ///
+    /// let algo = pct_vol_price().no_take_liq(true).build()?;
+    /// assert_eq!(algo.params[0].tag, "noTakeLiq");
+    /// assert_eq!(algo.params[0].value, "1");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn no_take_liq(mut self, no_take: bool) -> Self {
         self.no_take_liq = Some(no_take);
         self
@@ -1010,6 +1960,32 @@ impl PctVolPriceBuilder {
     /// Returns an error if any of `pct_vol`, `delta_pct_vol`,
     /// `min_pct_vol_4_px`, or `max_pct_vol_4_px` is set but outside IB's
     /// 10-50% range.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_price;
+    ///
+    /// let algo = pct_vol_price().pct_vol(0.2).build()?;
+    /// assert_eq!(algo.strategy, "PctVolPx");
+    ///
+    /// // Participation rates outside 10-50% are rejected.
+    /// assert!(pct_vol_price().pct_vol(0.9).build().is_err());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::pct_vol_price;
+    ///
+    /// let algo = pct_vol_price().pct_vol(0.2).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
 
@@ -1059,35 +2035,102 @@ pub struct PctVolSizeBuilder {
 
 impl PctVolSizeBuilder {
     /// Create a new PctVolSz builder.
+    /// Same as [`pct_vol_size()`](crate::orders::builder::pct_vol_size).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::PctVolSizeBuilder;
+    ///
+    /// let algo = PctVolSizeBuilder::new().build()?;
+    /// assert_eq!(algo.strategy, "PctVolSz");
+    /// assert!(algo.params.is_empty());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Set the participation rate at the start (must be 10-50%).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_size;
+    ///
+    /// let algo = pct_vol_size().start_pct_vol(0.2).build()?;
+    /// assert_eq!(algo.params[0].tag, "startPctVol");
+    /// assert_eq!(algo.params[0].value, "0.2");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn start_pct_vol(mut self, pct: f64) -> Self {
         self.start_pct_vol = Some(pct);
         self
     }
 
     /// Set the participation rate at the end (must be 10-50%).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_size;
+    ///
+    /// let algo = pct_vol_size().end_pct_vol(0.2).build()?;
+    /// assert_eq!(algo.params[0].tag, "endPctVol");
+    /// assert_eq!(algo.params[0].value, "0.2");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn end_pct_vol(mut self, pct: f64) -> Self {
         self.end_pct_vol = Some(pct);
         self
     }
 
     /// Set start time (format: "HH:MM:SS TZ", e.g., "09:30:00 US/Eastern").
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_size;
+    ///
+    /// let algo = pct_vol_size().start_time("09:30:00 US/Eastern").build()?;
+    /// assert_eq!(algo.params[0].tag, "startTime");
+    /// assert_eq!(algo.params[0].value, "09:30:00 US/Eastern");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn start_time(mut self, time: impl Into<String>) -> Self {
         self.start_time = Some(time.into());
         self
     }
 
     /// Set end time (format: "HH:MM:SS TZ", e.g., "16:00:00 US/Eastern").
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_size;
+    ///
+    /// let algo = pct_vol_size().end_time("16:00:00 US/Eastern").build()?;
+    /// assert_eq!(algo.params[0].tag, "endTime");
+    /// assert_eq!(algo.params[0].value, "16:00:00 US/Eastern");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn end_time(mut self, time: impl Into<String>) -> Self {
         self.end_time = Some(time.into());
         self
     }
 
     /// Passive only - do not take liquidity.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_size;
+    ///
+    /// let algo = pct_vol_size().no_take_liq(true).build()?;
+    /// assert_eq!(algo.params[0].tag, "noTakeLiq");
+    /// assert_eq!(algo.params[0].value, "1");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn no_take_liq(mut self, no_take: bool) -> Self {
         self.no_take_liq = Some(no_take);
         self
@@ -1097,6 +2140,32 @@ impl PctVolSizeBuilder {
     ///
     /// Returns an error if `start_pct_vol` or `end_pct_vol` is set but
     /// outside the 10-50% range.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_size;
+    ///
+    /// let algo = pct_vol_size().start_pct_vol(0.2).build()?;
+    /// assert_eq!(algo.strategy, "PctVolSz");
+    ///
+    /// // Participation rates outside 10-50% are rejected.
+    /// assert!(pct_vol_size().start_pct_vol(0.9).build().is_err());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::pct_vol_size;
+    ///
+    /// let algo = pct_vol_size().start_pct_vol(0.2).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         build_windowed_pct_vol(
             "PctVolSz",
@@ -1141,35 +2210,102 @@ pub struct PctVolTimeBuilder {
 
 impl PctVolTimeBuilder {
     /// Create a new PctVolTm builder.
+    /// Same as [`pct_vol_time()`](crate::orders::builder::pct_vol_time).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::PctVolTimeBuilder;
+    ///
+    /// let algo = PctVolTimeBuilder::new().build()?;
+    /// assert_eq!(algo.strategy, "PctVolTm");
+    /// assert!(algo.params.is_empty());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Set the participation rate at the start (must be 10-50%).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_time;
+    ///
+    /// let algo = pct_vol_time().start_pct_vol(0.2).build()?;
+    /// assert_eq!(algo.params[0].tag, "startPctVol");
+    /// assert_eq!(algo.params[0].value, "0.2");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn start_pct_vol(mut self, pct: f64) -> Self {
         self.start_pct_vol = Some(pct);
         self
     }
 
     /// Set the participation rate at the end (must be 10-50%).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_time;
+    ///
+    /// let algo = pct_vol_time().end_pct_vol(0.2).build()?;
+    /// assert_eq!(algo.params[0].tag, "endPctVol");
+    /// assert_eq!(algo.params[0].value, "0.2");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn end_pct_vol(mut self, pct: f64) -> Self {
         self.end_pct_vol = Some(pct);
         self
     }
 
     /// Set start time (format: "HH:MM:SS TZ", e.g., "09:30:00 US/Eastern").
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_time;
+    ///
+    /// let algo = pct_vol_time().start_time("09:30:00 US/Eastern").build()?;
+    /// assert_eq!(algo.params[0].tag, "startTime");
+    /// assert_eq!(algo.params[0].value, "09:30:00 US/Eastern");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn start_time(mut self, time: impl Into<String>) -> Self {
         self.start_time = Some(time.into());
         self
     }
 
     /// Set end time (format: "HH:MM:SS TZ", e.g., "16:00:00 US/Eastern").
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_time;
+    ///
+    /// let algo = pct_vol_time().end_time("16:00:00 US/Eastern").build()?;
+    /// assert_eq!(algo.params[0].tag, "endTime");
+    /// assert_eq!(algo.params[0].value, "16:00:00 US/Eastern");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn end_time(mut self, time: impl Into<String>) -> Self {
         self.end_time = Some(time.into());
         self
     }
 
     /// Passive only - do not take liquidity.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_time;
+    ///
+    /// let algo = pct_vol_time().no_take_liq(true).build()?;
+    /// assert_eq!(algo.params[0].tag, "noTakeLiq");
+    /// assert_eq!(algo.params[0].value, "1");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn no_take_liq(mut self, no_take: bool) -> Self {
         self.no_take_liq = Some(no_take);
         self
@@ -1179,6 +2315,32 @@ impl PctVolTimeBuilder {
     ///
     /// Returns an error if `start_pct_vol` or `end_pct_vol` is set but
     /// outside the 10-50% range.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::pct_vol_time;
+    ///
+    /// let algo = pct_vol_time().start_pct_vol(0.2).build()?;
+    /// assert_eq!(algo.strategy, "PctVolTm");
+    ///
+    /// // Participation rates outside 10-50% are rejected.
+    /// assert!(pct_vol_time().start_pct_vol(0.9).build().is_err());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::pct_vol_time;
+    ///
+    /// let algo = pct_vol_time().start_pct_vol(0.2).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         build_windowed_pct_vol(
             "PctVolTm",
@@ -1215,8 +2377,8 @@ impl PctVolTimeBuilder {
 ///     .time_between_orders(60)
 ///     .route_order_type(OrderType::Limit)
 ///     .component_size(100)
-///     .active_time_start("20260101-09:30:00")
-///     .active_time_end("20260101-16:00:00")
+///     .active_time_start("10:00:00")
+///     .active_time_end("11:00:00")
 ///     .active_time_tz("US/Eastern")
 ///     .build()?;
 /// # Ok::<(), ibapi::builder::ValidationError>(())
@@ -1234,35 +2396,105 @@ pub struct AccuDistrBuilder {
 
 impl AccuDistrBuilder {
     /// Create a new AccuDistr builder.
+    /// Same as [`accu_distr()`](crate::orders::builder::accu_distr).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::AccuDistrBuilder;
+    ///
+    /// let algo = AccuDistrBuilder::new().build()?;
+    /// assert_eq!(algo.strategy, "AccuDistr");
+    /// assert!(algo.params.is_empty());
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Set the seconds between component orders.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::accu_distr;
+    ///
+    /// let algo = accu_distr().time_between_orders(60).build()?;
+    /// assert_eq!(algo.params[0].tag, "timeBetweenOrders");
+    /// assert_eq!(algo.params[0].value, "60");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn time_between_orders(mut self, seconds: i32) -> Self {
         self.time_between_orders = Some(seconds);
         self
     }
 
     /// Set the order type of the child orders (e.g. `Limit`, `Market`, `Relative`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::accu_distr;
+    /// use ibapi::orders::OrderType;
+    ///
+    /// let algo = accu_distr().route_order_type(OrderType::Limit).build()?;
+    /// assert_eq!(algo.params[0].tag, "routeOrderType");
+    /// assert_eq!(algo.params[0].value, "LMT");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn route_order_type(mut self, order_type: OrderType) -> Self {
         self.route_order_type = Some(order_type);
         self
     }
 
     /// Set the size of each component slice.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::accu_distr;
+    ///
+    /// let algo = accu_distr().component_size(100).build()?;
+    /// assert_eq!(algo.params[0].tag, "componentSize");
+    /// assert_eq!(algo.params[0].value, "100");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn component_size(mut self, size: i32) -> Self {
         self.component_size = Some(size);
         self
     }
 
-    /// Set the active period start time (format: "YYYYMMDD-HH:MM:SS").
+    /// Set the active period start time as "HH:MM:SS", with the zone set by
+    /// [`active_time_tz`](Self::active_time_tz), as the IB sample does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::accu_distr;
+    ///
+    /// let algo = accu_distr().active_time_start("10:00:00").build()?;
+    /// assert_eq!(algo.params[0].tag, "activeTimeStart");
+    /// assert_eq!(algo.params[0].value, "10:00:00");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn active_time_start(mut self, time: impl Into<String>) -> Self {
         self.active_time_start = Some(time.into());
         self
     }
 
-    /// Set the active period end time (format: "YYYYMMDD-HH:MM:SS").
+    /// Set the active period end time as "HH:MM:SS", with the zone set by
+    /// [`active_time_tz`](Self::active_time_tz), as the IB sample does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::accu_distr;
+    ///
+    /// let algo = accu_distr().active_time_end("11:00:00").build()?;
+    /// assert_eq!(algo.params[0].tag, "activeTimeEnd");
+    /// assert_eq!(algo.params[0].value, "11:00:00");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn active_time_end(mut self, time: impl Into<String>) -> Self {
         self.active_time_end = Some(time.into());
         self
@@ -1270,12 +2502,57 @@ impl AccuDistrBuilder {
 
     /// Set the time zone for `active_time_start` / `active_time_end`
     /// (e.g., "US/Eastern", "GMT").
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::accu_distr;
+    ///
+    /// let algo = accu_distr().active_time_tz("US/Eastern").build()?;
+    /// assert_eq!(algo.params[0].tag, "activeTimeTz");
+    /// assert_eq!(algo.params[0].value, "US/Eastern");
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
     pub fn active_time_tz(mut self, tz: impl Into<String>) -> Self {
         self.active_time_tz = Some(tz.into());
         self
     }
 
     /// Build the algo parameters.
+    ///
+    /// Never fails; returns `Result` for uniformity with the validating builders.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::builder::accu_distr;
+    /// use ibapi::orders::OrderType;
+    ///
+    /// let algo = accu_distr()
+    ///     .time_between_orders(5)
+    ///     .route_order_type(OrderType::Market)
+    ///     .component_size(100)
+    ///     .active_time_start("10:00:00")
+    ///     .active_time_end("11:00:00")
+    ///     .active_time_tz("US/Eastern")
+    ///     .build()?;
+    /// assert_eq!(algo.strategy, "AccuDistr");
+    /// assert_eq!(algo.params.len(), 6);
+    /// # Ok::<(), ibapi::builder::ValidationError>(())
+    /// ```
+    ///
+    /// Attach it to an order:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "async")]
+    /// # async fn run(client: &ibapi::Client, contract: &ibapi::contracts::Contract) -> Result<(), ibapi::Error> {
+    /// use ibapi::orders::builder::accu_distr;
+    ///
+    /// let algo = accu_distr().time_between_orders(5).build()?;
+    /// let order_id = client.order(contract).buy(1000).limit(150.0).algo(algo).submit().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     pub fn build(self) -> Result<AlgoParams, ValidationError> {
         let mut params = Vec::new();
 
