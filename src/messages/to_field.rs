@@ -4,8 +4,9 @@
 
 use std::sync::LazyLock;
 use time::{
-    format_description::{self, BorrowedFormatItem},
-    Date,
+    format_description::{self, BorrowedFormatItem, FormatItem},
+    macros::format_description,
+    Date, OffsetDateTime, UtcOffset,
 };
 
 #[cfg(test)]
@@ -102,5 +103,26 @@ pub(crate) fn encode_option_field<T: ToField>(val: &Option<T>) -> String {
     match val {
         Some(val) => val.to_field(),
         None => String::from(""),
+    }
+}
+
+const DATE_TIME_FORMAT: &[FormatItem] = format_description!("[year][month][day] [hour]:[minute]:[second]");
+
+/// `YYYYMMDD HH:MM:SS UTC`, converted to UTC whatever the offset, sub-seconds dropped: the
+/// zone-free form every outbound time takes (historical end dates, order and condition times,
+/// manual order and cancel times).
+impl ToField for OffsetDateTime {
+    fn to_field(&self) -> String {
+        let formatted = self.to_offset(UtcOffset::UTC).format(DATE_TIME_FORMAT).unwrap();
+        format!("{formatted} UTC")
+    }
+}
+
+impl ToField for Option<OffsetDateTime> {
+    fn to_field(&self) -> String {
+        match self {
+            Some(date_time) => date_time.to_field(),
+            None => "".into(),
+        }
     }
 }

@@ -32,13 +32,14 @@ The async client is on by default; features are additive:
 - [**Extending the API**](docs/extending-api.md) - Adding new TWS API functionality
 - [**Wire Facts**](docs/wire-facts/README.md) - Live-verified TWS behavior: what the gateway sends, accepts and rejects
 - [**Blocked Issues**](docs/block-issues.md) - Work waiting on a gateway capture or paper-account setup
+- [**State Machines**](docs/state-machines.md) - Explicit machines for TWS behavior: states, events, transition tables with evidence
 
 ## Versioning and branches
 
 - **`main`** — 6.0 development (`6.0.0-dev`), the only maintained branch. 5.6.0 was the
   last 5.x release from `main`. Breaking changes (consistent naming, idiomatic API, cleanup;
-  see the 6.0 milestone) land here, each with its section in `docs/migration-6.0.md`.
-  `docs/migration-5.0.md` is frozen.
+  see the 6.0 milestone) land here, each with its section in `docs/migration-6.0.md`
+  ([user docs sync](docs/rules/docs/user-docs-sync.md)). `docs/migration-5.0.md` is frozen.
 - **`v2-stable`** — frozen. Touch it only to backport a specific named bug on explicit request.
 
 All changes go through pull requests.
@@ -78,24 +79,36 @@ precedents.
 - **Writing a public function that takes four or more parameters** →
   [param budget](docs/rules/style/param-budget.md) — clippy's `too_many_arguments` only fires
   at eight, so nothing gates this
+- **Naming a method or builder terminal that places an order** →
+  [place vs submit](docs/rules/style/place-vs-submit.md): `place*` returns the order's
+  `Subscription<PlaceOrder>`; `submit*` returns `()` or ids and leaves events to
+  `order_update_stream()`
 - **Exposing one or two items from an otherwise-private module** →
   [narrow re-exports](docs/rules/style/narrow-reexports.md)
 - **About to write a `macro_rules!`, or reviewing one** →
   [macros last resort](docs/rules/style/macros-last-resort.md)
 - **Returning an error for a bad input from a builder, constructor, `FromStr` or client method** →
-  [validation vs invalid argument](docs/rules/style/validation-vs-invalid-argument.md): a value
-  the caller can correct is a typed `ValidationError`; a caller bug is `InvalidArgument`
+  [validation vs invalid argument](docs/rules/style/validation-vs-invalid-argument.md): a data
+  value that fails a check (a price, a date range) is a typed `ValidationError`; a wrong request
+  shape or setting is `InvalidArgument`
 - **Adding a named builder method that sets an enum, or adding a variant to such an enum** →
   [builder enum coverage](docs/rules/style/builder-enum-coverage.md) — exhaustiveness checking
   does not reach "one setter per variant"
+- **Adding a tracker, matcher or state machine a caller feeds, or a timer/retry policy, or a PR
+  motivated by "every consumer writes this"** → [library scope](docs/rules/style/library-scope.md):
+  in only if it needs crate-private access, the crate uses it, or it states a wire fact with no
+  policy; otherwise a companion crate or the consumer. Triaging PRs against it: label
+  `scope:library` / `scope:borderline` / `scope:application`
 
 ### Testing
 
 - **Adding a `pub` / `pub(crate)` fn, or checking coverage before opening a PR** →
   [coverage floor](docs/rules/testing/coverage-floor.md); measuring or raising it is the `/coverage`
   skill ([`.claude/skills/coverage`](.claude/skills/coverage/SKILL.md))
-- **Reviewing a new test, or asserting on captured request bytes** →
-  [exercise production code](docs/rules/testing/exercise-production-code.md)
+- **Reviewing a new test, asserting on captured request bytes, or testing what the dispatcher
+  decides** (`order_status_stream`, `wait_for_fill`, anything in `OrderTaps`) →
+  [exercise production code](docs/rules/testing/exercise-production-code.md): `MessageBusStub`
+  skips the dispatcher, so a stub test there passes whatever the rule says
 - **Building a response test fixture** → [fixture builders](docs/rules/testing/fixture-builders.md)
 - **Writing a `#[cfg(test)] mod tests` block** → [sibling test files](docs/rules/testing/sibling-test-files.md)
 - **Asserting against a version-gated API** → [derive from constants](docs/rules/testing/derive-from-constants.md)
@@ -150,6 +163,9 @@ precedents.
 - **Removing or renaming anything public** →
   [user docs sync](docs/rules/docs/user-docs-sync.md) — `README.md` and the next major's
   migration guide ship with the change; their fenced Rust snippets are compiled by nothing
+- **Adding a migration-guide section, or citing one from the CHANGELOG, another section or a
+  node** → [user docs sync](docs/rules/docs/user-docs-sync.md) — unnumbered, at the end of its
+  area, with a classed Contents row, cited by anchor link
 - **A multi-PR arc concludes** (floor reached, major version, sweep finished) →
   [end-of-arc sweep](docs/rules/docs/user-docs-sync.md#at-the-end-of-an-arc) — one docs-only PR
   over `AGENTS.md`, `docs/rules/`, `README.md` and `docs/`

@@ -30,7 +30,10 @@ PREV=$(git describe --tags --abbrev=0)   # last release tag
 - CI green on `origin/main` HEAD: `gh run list --branch main --limit 3`.
 - Pick the version (or confirm `$ARGUMENTS`) from `## [Unreleased]` in `CHANGELOG.md`:
   - `Removed`, or a breaking `Changed` → major. Ask first: a major starts a new
-    `docs/migration-N.0.md`; the previous migration guide is frozen.
+    `docs/migration-N.0.md`, its sections unnumbered and grouped under `## Area` headings, with
+    a Contents table per area classing each section by what the compiler catches (see
+    `docs/rules/docs/user-docs-sync.md`); the previous migration guide is frozen. Point `GUIDE`
+    in `tools/check-rules-graph.sh` at the new guide; checks 7 and 8 follow it.
   - Any `Added`, `Changed` or `Deprecated` → minor.
   - Only `Fixed` / `Security` → patch.
 

@@ -10,7 +10,7 @@ triggers:
   - a public method takes several Option arguments
 symbols: [too_many_arguments]
 related: [domain-module-layout, macros-last-resort, doc-parity-audit]
-precedents: ["#549", "#573", "#660", "#752", "#792", "#901", "#1079", "#1123", "#1213"]
+precedents: ["#549", "#573", "#660", "#752", "#792", "#901", "#1079", "#1123", "#1213", "#1488", "#1513"]
 ---
 
 Three parameters is the budget for the **public API** (anything rustdoc shows). The receiver
@@ -78,3 +78,11 @@ functions (module doc explains).
 - #792 — `option_chain(symbol, exchange, security_type, contract_id)` → builder. A live probe
   showed `exchange` is TWS's `futFopExchange` (a named exchange returns an empty chain for a
   stock) and `contract_id = 0` is rejected. Probe the "meaningful default" before choosing a shape.
+- #1513 — the #792 setter came back out. A second probe showed a futures underlying *requires*
+  `futFopExchange` (321 without it), so the optional setter allowed both mistakes:
+  `futures_option_chain(symbol, contract_id, exchange)` takes it, and `option_chain` never sends
+  it. A field that is required for one input class and wrong for another wants an entry point per
+  class, not a setter.
+- #1488 — `attach_adjustable_stop(parent_order_id, &parent, stop_price, adjustment)` went to
+  four arguments to stop reading the parent's id from `parent.order_id`. Kept flat: all
+  required, distinct types, so a swap doesn't compile; listed in the `order_builder` module doc.

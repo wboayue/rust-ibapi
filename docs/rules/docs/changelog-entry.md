@@ -20,8 +20,11 @@ entry under `## [Unreleased]` **in the same PR**.
 - One bullet per change, ending with the PR number, leading with the effect a user would notice
   rather than the mechanism. From `CHANGELOG.md`:
   `- Delayed-data advisories (codes 10089/10167) no longer terminate a market-data subscription before its data arrives (#677).`
+  The model is the shape, not the fact: its 10089 half was later reversed (#1297).
 - Breaking changes go under `Changed` or `Removed` **and** get a migration-guide section — see
-  [user docs sync](user-docs-sync.md) for which guide.
+  [user docs sync](user-docs-sync.md) for which guide. The bullet links the section by its
+  heading's anchor (`docs/migration-6.0.md#contractstrike-is-optionf64`); sections have no
+  numbers to cite.
 
 Internal-only work needs no entry: refactors, tests, CI, doc-only edits, dependency bumps with
 no behavior change. Test: would a downstream user notice?
@@ -40,5 +43,7 @@ its entry.
 ## Precedents
 
 - #681 — adopted Keep a Changelog 1.1.0.
-- #677 — the model bullet quoted above: effect first, codes for searchability.
+- #677 — the model bullet quoted above: effect first, codes for searchability. Its 10089 half
+  was later reversed by a live probe (10089 ends the request; nothing follows it); the bullet
+  stays the model for form, not for the claim.
 - #716 — the fractional-size fix, whose entries say what users saw (`0.5` decoded as `0`).

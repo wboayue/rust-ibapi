@@ -23,6 +23,7 @@
 
 use time::OffsetDateTime;
 
+use crate::builder::ValidationError;
 use crate::contracts::{Contract, SecurityType};
 use crate::market_data::historical::Duration;
 use crate::Error;
@@ -86,11 +87,14 @@ fn covering_duration(span: time::Duration) -> Duration {
 /// The `(end_date, duration)` of a [`between`](super::HistoricalDataBuilder::between) request for a
 /// continuous future. TWS rejects any end date for one (error 10339), so the request covers
 /// `[start, now)` and the trim to `[start, end)` drops the bars after `end`.
-fn continuous_future_range(start: OffsetDateTime, now: OffsetDateTime) -> Result<(Option<OffsetDateTime>, Duration), Error> {
+fn continuous_future_range(start: OffsetDateTime, end: OffsetDateTime, now: OffsetDateTime) -> Result<(Option<OffsetDateTime>, Duration), Error> {
     if start >= now {
-        return Err(Error::InvalidArgument(
-            "historical_data: .between(start, end) on a continuous future requires start before now".to_owned(),
-        ));
+        return Err(ValidationError::InvalidRange {
+            start,
+            end,
+            reason: "start must be before now for a continuous future",
+        }
+        .into());
     }
     Ok((None, covering_duration(now - start)))
 }
@@ -145,12 +149,10 @@ mod sealed {
         fn resolve(&self, contract: &Contract) -> Result<Resolved, Error> {
             let Between { start, end } = *self;
             if end <= start {
-                return Err(Error::InvalidArgument(
-                    "historical_data: .between(start, end) requires end > start".to_owned(),
-                ));
+                return Err(ValidationError::reversed_range(start, end).into());
             }
             let (end_date, duration) = if contract.security_type == Some(SecurityType::ContinuousFuture) {
-                continuous_future_range(start, OffsetDateTime::now_utc())?
+                continuous_future_range(start, end, OffsetDateTime::now_utc())?
             } else {
                 (Some(end), covering_duration(end - start))
             };

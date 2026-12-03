@@ -9,9 +9,10 @@ triggers:
   - adding a builder method or feature flag a user upgrading would search for
   - about to grep for a name you just renamed
   - a multi-PR arc concludes (floor reached, major version, sweep finished)
+  - adding a migration-guide section, or citing one from the CHANGELOG, another section or a node
 symbols: [README.md, migration-6.0.md]
 related: [changelog-entry, public-api-examples, restrict-after-callers, modernize-touched-modules]
-precedents: ["#549", "#771", "#884"]
+precedents: ["#549", "#771", "#884", "#1487", "#1489"]
 ---
 
 Treat `README.md` and the **next major's** migration guide as public API: a breaking change
@@ -29,6 +30,35 @@ Update the migration guide when the PR:
   variant);
 - adds or removes a public builder method, callback hook, or feature flag an upgrading user
   would search for.
+
+The guide groups its sections under `## Area` headings (crate-wide, errors, client, contracts,
+orders, market data, historical, accounts, news). A new section goes at the end of its area, as
+an unnumbered `### Title`. Pick the area of the API the upgrader's code calls: Errors holds only
+changes to the `Error` and `ValidationError` types themselves, and a request that now returns a
+different error goes in that request's area. Cite a section anywhere — the CHANGELOG, another
+section, a rule node — by its heading's anchor link, never by position.
+
+A new section also adds its row to its area's table in the guide's **Contents**, with a class
+and, for any class but `compile`, an Audit note. The classes and the two serde rules are defined
+once, in the [Contents legend](../../migration-6.0.md#contents); classify against what code
+written for the last 5.x release sees, checked at that tag rather than at `HEAD`, and read the
+section you wrote, not its title.
+
+`just rules-check` (checks 7 and 8 in `tools/check-rules-graph.sh`) fails when:
+
+- the area tables and the `##` areas, or the rows and the `###` sections, differ in number,
+  order, title or area; a row's link is not its heading's GitHub slug; or a class is not one the
+  legend defines;
+- the guide has a numbered `###` heading or a `§N`;
+- an `(#anchor)` link in the guide, or an inline or reference-style `migration-6.0.md#anchor`
+  link in `CHANGELOG.md`, `README.md`, `docs/` or the skills, resolves to no heading, so renaming
+  a heading fails until its citations follow;
+- those files cite the guide by number (`migration-6.0.md §N`, `migration guide §N`), or
+  CHANGELOG's `[Unreleased]` holds any `§N`.
+
+A bare `§N` outside `[Unreleased]` is not checked, because it also cites the frozen guides and
+skill sections. The gate cannot check that a class is right either: upgraders use the table to
+find what needs a manual audit, so a wrong class hides a runtime break.
 
 Update `README.md` when the PR touches code in a README example, removes a variant its `match`
 blocks handle, or establishes a new happy-path idiom (`is_terminal()` over magic-string
@@ -78,3 +108,21 @@ docs-only PR. #656 is the shape.
 - #884 — 5.0: the same failure again; thirteen "Unreleased" sections in the shipped 4.0 guide
   moved to `docs/migration-5.0.md` as §1–13, and the #845 changelog entry had been filed under
   4.2.0 though it merged after the tag.
+- #1487 — Contents table for the 6.0 guide, 114 sections classed after the fact. Two of the
+  four sections the issue called mixed had no compile break (wire enums: serde; order codes
+  outside 200-399: runtime), and the `contract_month` `Option<Expiry>` section had changed its
+  JSON form without saying so: classing from the section text, row by row as each lands, is
+  cheaper than an audit. The owner then split serde out of `mixed` (`compile + serde`, `serde`).
+  Review found classes judged at `HEAD` instead of v5.6.0: `DepthMarketDataDescription`'s serde
+  derive arrived in #1476 (only its `utoipa` schema changed), `OrderCancel` and `Gap` are new in
+  6.0, and v5.6.0 sent an unmodeled combo-leg code back as `3`.
+- #1489 — section numbers (§1–§117, in merge order) dropped for areas and anchor links. Every
+  concurrent breaking PR took "the next number", so each merge forced the others to renumber
+  their heading, Contents row, CHANGELOG citation and in-guide cross-references (all of
+  #1455–#1459 did). A scripted pass rewrote the 139 `[Unreleased]` citations
+  (`git show 13331bd8:CHANGELOG.md | awk '/^## \[Unreleased\]/{f=1;next} /^## \[/{exit} f' | grep -o '§[0-9]*' | wc -l`)
+  and every in-guide one; check 8 now resolves every `migration-6.0.md#anchor` link from outside
+  the guide and rejects numbered citations. Review mutated the gate's inputs; each now fails it:
+  a "migration guide" plus section-number citation and a bare section number in `[Unreleased]`,
+  the extensionless `migration-6.0` form in a node, a reference-style link to a missing anchor,
+  an uppercase anchor, and a `###` above the first area.

@@ -85,7 +85,18 @@ sequenceDiagram
 
 1. **Requests with IDs**: MessageBus creates dedicated channels for responses
 2. **Requests without IDs**: MessageBus uses shared channels for responses
-3. **Order-based requests**: Special handling for order tracking
+3. **Order-based requests**: Routed by order id. Every subscription opened on an order id
+   (`place_order`, a modify, `cancel_order`) receives each of that order's frames once and yields
+   the types its decoder declares, so a cancel or modify takes nothing from the subscription
+   that placed the order. A TWS error on the order id goes as an error only to the newest
+   subscription whose request was written; the others receive it as a notice and keep receiving
+   the order's updates. When that newest subscription is a `cancel_order` one, only a cancel's own
+   refusals (10147, 10148, 161) reach it as an error; it takes any other as a notice.
+   - A live execution carries request id -1. It reaches its order's subscriptions and the
+     order update stream, which also receive its first commission report.
+   - An execution row in an `executions` reply carries its request's id and reaches only that
+     request, with the commission reports for the executions it lists. Commission reports carry
+     only the execution id, so the transport routes them by execution id (`LiveExecutions`).
 
 ## Module Structure
 
@@ -167,6 +178,7 @@ This structure ensures:
 - **`contracts`**: Contract definitions and search
 - **`market_data`**: Real-time and historical market data
 - **`orders`**: Order placement and management
+- **`notices`**: TWS notices (`Notice`, `NoticeCategory`, code constants) and the unrouted `NoticeStream`
 - **`news`**: News bulletins and articles
 - **`wsh`**: Wall Street Horizon event data
 - **`transport`**: Connection and message handling (internal)

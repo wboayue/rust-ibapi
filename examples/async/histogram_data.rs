@@ -31,24 +31,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Test different contracts and periods
     let test_cases = vec![
-        (
-            "AAPL",
-            Contract::stock("AAPL").build(),
-            HistoricalBarSize::Week,
-            TradingHours::Regular,
-            "1 week RTH",
-        ),
-        (
-            "SPY",
-            Contract::stock("SPY").build(),
-            HistoricalBarSize::Day,
-            TradingHours::Regular,
-            "1 day RTH",
-        ),
+        ("AAPL", Contract::stock("AAPL").build(), 1.weeks(), TradingHours::Regular, "1 week RTH"),
+        ("SPY", Contract::stock("SPY").build(), 3.days(), TradingHours::Regular, "3 days RTH"),
         (
             "TSLA",
             Contract::stock("TSLA").build(),
-            HistoricalBarSize::Week,
+            1.weeks(),
             TradingHours::Extended,
             "1 week all hours",
         ),
@@ -56,9 +44,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     for (symbol, contract, period, trading_hours, description) in test_cases {
         println!("\n{symbol} Histogram ({description}):");
-        println!("Period: {period:?}, Trading hours: {trading_hours:?}");
 
-        match client.histogram_data(&contract, trading_hours, period).await {
+        match client.histogram_data(&contract, period, trading_hours).await {
             Ok(histogram) => {
                 if histogram.is_empty() {
                     println!("No histogram data available");
