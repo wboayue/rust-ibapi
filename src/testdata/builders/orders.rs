@@ -438,7 +438,7 @@ pub struct OpenOrderResponse {
     pub last_trade_date_or_contract_month: String,
     pub strike: Option<f64>,
     pub right: String,
-    pub multiplier: String,
+    pub multiplier: Option<f64>,
     pub exchange: String,
     pub currency: String,
     pub local_symbol: String,
@@ -467,7 +467,7 @@ impl Default for OpenOrderResponse {
             last_trade_date_or_contract_month: String::new(),
             strike: None,
             right: String::new(),
-            multiplier: String::new(),
+            multiplier: None,
             exchange: "SMART".to_string(),
             currency: "USD".to_string(),
             local_symbol: "TSLA".to_string(),
@@ -521,8 +521,8 @@ impl OpenOrderResponse {
         self.right = v.into();
         self
     }
-    pub fn multiplier(mut self, v: impl Into<String>) -> Self {
-        self.multiplier = v.into();
+    pub fn multiplier(mut self, v: Option<f64>) -> Self {
+        self.multiplier = v;
         self
     }
     pub fn exchange(mut self, v: impl Into<String>) -> Self {
@@ -588,7 +588,7 @@ impl ResponseProtoEncoder for OpenOrderResponse {
                 last_trade_date_or_contract_month: some_str(&self.last_trade_date_or_contract_month),
                 strike: self.strike,
                 right: some_str(&self.right),
-                multiplier: self.multiplier.parse().ok(),
+                multiplier: self.multiplier,
                 exchange: Some(self.exchange.clone()),
                 currency: Some(self.currency.clone()),
                 local_symbol: Some(self.local_symbol.clone()),
@@ -630,7 +630,7 @@ pub struct CompletedOrderResponse {
     pub last_trade_date_or_contract_month: String,
     pub strike: Option<f64>,
     pub right: String,
-    pub multiplier: String,
+    pub multiplier: Option<f64>,
     pub exchange: String,
     pub currency: String,
     pub local_symbol: String,
@@ -662,7 +662,7 @@ impl Default for CompletedOrderResponse {
             last_trade_date_or_contract_month: String::new(),
             strike: None,
             right: String::new(),
-            multiplier: String::new(),
+            multiplier: None,
             exchange: "SMART".to_string(),
             currency: "USD".to_string(),
             local_symbol: "AAPL".to_string(),
@@ -704,8 +704,8 @@ impl CompletedOrderResponse {
         self.last_trade_date_or_contract_month = v.into();
         self
     }
-    pub fn multiplier(mut self, v: impl Into<String>) -> Self {
-        self.multiplier = v.into();
+    pub fn multiplier(mut self, v: Option<f64>) -> Self {
+        self.multiplier = v;
         self
     }
     pub fn exchange(mut self, v: impl Into<String>) -> Self {
@@ -778,7 +778,7 @@ impl ResponseProtoEncoder for CompletedOrderResponse {
                 last_trade_date_or_contract_month: some_str(&self.last_trade_date_or_contract_month),
                 strike: self.strike,
                 right: some_str(&self.right),
-                multiplier: self.multiplier.parse().ok(),
+                multiplier: self.multiplier,
                 exchange: Some(self.exchange.clone()),
                 currency: Some(self.currency.clone()),
                 local_symbol: Some(self.local_symbol.clone()),

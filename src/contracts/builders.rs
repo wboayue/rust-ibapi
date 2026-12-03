@@ -339,8 +339,7 @@ impl<K, E> OptionBuilder<K, E> {
         self
     }
 
-    /// Override the contract multiplier (defaults to 100). Takes an integer or a decimal;
-    /// it is sent in its shortest decimal form (`0.1` as `"0.1"`, `100` as `"100"`).
+    /// Override the contract multiplier (defaults to 100). Takes an integer or a decimal.
     /// [`build`](OptionBuilder::build) rejects one that isn't positive and finite.
     ///
     /// # Examples
@@ -353,7 +352,7 @@ impl<K, E> OptionBuilder<K, E> {
     ///     .expires(ExpirationDate::new(2026, 12, 24)?)
     ///     .multiplier(0.1)
     ///     .build()?;
-    /// assert_eq!(option.multiplier, "0.1");
+    /// assert_eq!(option.multiplier, Some(0.1));
     /// # Ok::<(), ibapi::Error>(())
     /// ```
     pub fn multiplier(mut self, multiplier: impl Into<f64>) -> Self {
@@ -413,7 +412,7 @@ impl OptionBuilder<f64, ExpirationDate> {
     ///
     /// let call = Contract::call("AAPL").strike(150.0).expires_on(2026, 12, 18).build()?;
     /// assert_eq!(call.security_type, Some(SecurityType::Option));
-    /// assert_eq!(call.multiplier, "100");
+    /// assert_eq!(call.multiplier, Some(100.0));
     ///
     /// let err = Contract::call("AAPL").strike(-1.0).expires_on(2026, 12, 18).build().unwrap_err();
     /// assert!(matches!(err, ValidationError::InvalidPrice(_)));
@@ -437,7 +436,7 @@ impl OptionBuilder<f64, ExpirationDate> {
             last_trade_date_or_contract_month: Some(expiry.into()),
             exchange: self.exchange,
             currency: self.currency,
-            multiplier: self.multiplier.to_string(),
+            multiplier: Some(self.multiplier),
             primary_exchange: self.primary_exchange.unwrap_or_else(|| Exchange::from("")),
             trading_class: self.trading_class.unwrap_or_default(),
             ..Default::default()
@@ -601,8 +600,8 @@ impl<M> FuturesBuilder<M> {
     }
 
     /// Set a custom multiplier value for the contract. Takes an integer or a decimal: CME's
-    /// micro crypto futures (MBT, MET) list `0.1`, sent as `"0.1"`. It must be positive and
-    /// finite: this builder doesn't check, and sends `NaN`, `inf` or a negative as written.
+    /// micro crypto futures (MBT, MET) list `0.1`. It must be positive and finite: this
+    /// builder doesn't check, and sends `NaN`, `inf` or a negative as written.
     ///
     /// # Examples
     ///
@@ -610,7 +609,7 @@ impl<M> FuturesBuilder<M> {
     /// use ibapi::contracts::{Contract, ContractMonth};
     ///
     /// let future = Contract::futures("MBT").multiplier(0.1).expires_in(ContractMonth::new(2026, 12)?).build();
-    /// assert_eq!(future.multiplier, "0.1");
+    /// assert_eq!(future.multiplier, Some(0.1));
     /// # Ok::<(), ibapi::Error>(())
     /// ```
     pub fn multiplier(mut self, value: impl Into<f64>) -> Self {
@@ -638,7 +637,7 @@ impl FuturesBuilder<ContractMonth> {
             last_trade_date_or_contract_month: Some(self.contract_month.into()),
             exchange: self.exchange,
             currency: self.currency,
-            multiplier: self.multiplier.map(|m| m.to_string()).unwrap_or_default(),
+            multiplier: self.multiplier,
             ..Default::default()
         }
     }
@@ -664,7 +663,7 @@ impl FuturesBuilder<AnyMonth> {
             // last_trade_date_or_contract_month left empty (open query)
             exchange: self.exchange,
             currency: self.currency,
-            multiplier: self.multiplier.map(|m| m.to_string()).unwrap_or_default(),
+            multiplier: self.multiplier,
             ..Default::default()
         }
     }
@@ -735,8 +734,8 @@ impl ContinuousFuturesBuilder {
     }
 
     /// Set a custom multiplier value for the continuous future. Takes an integer or a
-    /// decimal, sent in its shortest decimal form (`0.1` as `"0.1"`). It must be positive and
-    /// finite: this builder doesn't check, and sends `NaN`, `inf` or a negative as written.
+    /// decimal (`0.1`). It must be positive and finite: this builder doesn't check, and sends
+    /// `NaN`, `inf` or a negative as written.
     ///
     /// # Examples
     ///
@@ -744,7 +743,7 @@ impl ContinuousFuturesBuilder {
     /// use ibapi::contracts::Contract;
     ///
     /// let future = Contract::continuous_futures("MBT").multiplier(0.1).build();
-    /// assert_eq!(future.multiplier, "0.1");
+    /// assert_eq!(future.multiplier, Some(0.1));
     /// ```
     pub fn multiplier(mut self, value: impl Into<f64>) -> Self {
         self.multiplier = Some(value.into());
@@ -768,7 +767,7 @@ impl ContinuousFuturesBuilder {
             security_type: Some(SecurityType::ContinuousFuture),
             exchange: self.exchange,
             currency: self.currency,
-            multiplier: self.multiplier.map(|m| m.to_string()).unwrap_or_default(),
+            multiplier: self.multiplier,
             ..Default::default()
         }
     }

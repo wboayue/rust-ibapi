@@ -96,7 +96,7 @@ pub fn encode_contract_with_order(contract: &Contract, order: Option<&Order>) ->
             .and_then(|expiry| some_str(&expiry.to_string())),
         strike: crate::contracts::nonzero_strike(contract.strike),
         right: some_display(contract.right.as_ref()),
-        multiplier: contract.multiplier.parse::<f64>().ok(),
+        multiplier: contract.multiplier,
         exchange: some_str(&contract.exchange.to_string()),
         primary_exch: some_str(&contract.primary_exchange.to_string()),
         currency: some_str(&contract.currency.to_string()),

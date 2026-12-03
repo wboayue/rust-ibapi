@@ -122,7 +122,7 @@ fn exercise_open_order(order_id: i32, status: OrderStatusKind) -> ResponseMessag
             .last_trade_date_or_contract_month("20261120")
             .strike(Some(EXERCISE_STRIKE))
             .right("C")
-            .multiplier("100")
+            .multiplier(Some(100.0))
             .exchange("SMART")
             .action("BUY")
             .total_quantity(1.0)

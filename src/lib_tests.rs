@@ -119,4 +119,14 @@ fn utoipa_schemas_resolve() {
         !contract["required"].as_array().unwrap().contains(&json!("strike")),
         "Contract::strike is not required: {contract}"
     );
+    // The multiplier is a nullable number too, where 5.x had a string.
+    assert_eq!(
+        contract["properties"]["multiplier"]["type"],
+        json!(["number", "null"]),
+        "Contract::multiplier schema"
+    );
+    assert!(
+        !contract["required"].as_array().unwrap().contains(&json!("multiplier")),
+        "Contract::multiplier is not required: {contract}"
+    );
 }

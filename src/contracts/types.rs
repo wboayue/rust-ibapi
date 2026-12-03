@@ -975,6 +975,35 @@ pub(crate) fn deserialize_optional_strike<'de, D: serde::Deserializer<'de>>(dese
     Ok(nonzero_strike(Option::<f64>::deserialize(deserializer)?))
 }
 
+/// `Contract::multiplier` deserializer. 5.x serialized the multiplier as text (`"100"`, `""`
+/// when unset), so a human-readable format also reads a string: `""` is `None`, text that
+/// parses as an `f64` (what the 5.x encoder sent) is `Some`, and other text fails. A number,
+/// `null` and a missing key read as usual. Formats that aren't self-describing (bincode,
+/// postcard) can't hold either type in one field, so they read a plain `Option<f64>`.
+pub(crate) fn deserialize_optional_multiplier<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<f64>, D::Error> {
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum NumberOrText {
+        Number(f64),
+        Text(String),
+    }
+
+    if !deserializer.is_human_readable() {
+        return Option::<f64>::deserialize(deserializer);
+    }
+    match Option::<NumberOrText>::deserialize(deserializer)? {
+        None => Ok(None),
+        Some(NumberOrText::Number(multiplier)) => Ok(Some(multiplier)),
+        Some(NumberOrText::Text(text)) if text.is_empty() => Ok(None),
+        Some(NumberOrText::Text(text)) => text
+            .parse::<f64>()
+            .map(Some)
+            .map_err(|_| serde::de::Error::custom(format!("multiplier {text:?} is not a number; use a number or null"))),
+    }
+}
+
 /// One trading session from [`ContractDetails::trading_sessions`](crate::contracts::ContractDetails::trading_sessions)
 /// or [`liquid_sessions`](crate::contracts::ContractDetails::liquid_sessions).
 ///
