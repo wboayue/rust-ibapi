@@ -126,7 +126,7 @@ const LINK_ROWS: &[LinkRow] = &[
         links: &[L::Unknown],
         on: &[On::Lost1100],
         then: Then { to: To::LostNow, ..NOTHING },
-        evidence: &[OUTAGE, CONNECT_DURING_OUTAGE],
+        evidence: &[OUTAGE],
     },
     LinkRow {
         links: &[L::Lost],
@@ -152,7 +152,7 @@ const LINK_ROWS: &[LinkRow] = &[
             counts: [1, 0, 0],
             ..NOTHING
         },
-        evidence: &[CONNECT_DURING_OUTAGE],
+        evidence: &[RESTORED_WITHOUT_LOSS],
     },
     LinkRow {
         links: &[L::Up],
@@ -182,7 +182,7 @@ const LINK_ROWS: &[LinkRow] = &[
             counts: [1, 1, 0],
             ..NOTHING
         },
-        evidence: &[OUTAGE, CONNECT_DURING_OUTAGE, OUTAGE_ENDS_IN_1101],
+        evidence: &[OUTAGE_ENDS_IN_1101, RESTORED_WITHOUT_LOSS],
     },
     LinkRow {
         links: &[L::Up],
@@ -579,9 +579,12 @@ fn every_farm_input_is_one_row() {
         let mut expected = machine.clone();
         machine.step(LinkEvent::Notice(&farm_notice(kind, notified(on), name)), then);
 
-        if rows[0].then == FarmThen::Keeps {
-            assert_eq!(status(before), Some(notified(on)), "{kind:?}, {before:?}, {on:?}: a keeps row");
-        }
+        // The Then column says whether the status changes.
+        assert_eq!(
+            rows[0].then == FarmThen::Keeps,
+            status(before) == Some(notified(on)),
+            "{kind:?}, {before:?}, {on:?}: the row's Then"
+        );
         expected.state.farms = vec![other, farm(kind, notified(on), name)];
         assert_eq!(machine, expected, "{kind:?}, {before:?}, {on:?}");
     }

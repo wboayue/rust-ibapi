@@ -147,7 +147,7 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
 
 ### A 1101 or 1102 with no 1100 before it on the session
 
-- **Rows:** link state: `Up` and a 1101 or 1102, counted as a gap.
+- **Rows:** link state: `Up` and a 1101 or 1102, counted as a gap; `Unknown` and a 1101 or 1102.
 - **Run on paper TWS:** cuts of 5 s and 10 s bring no link or farm notice, and a 15 s cut brought
   1100 as the network returned
   ([Internet cut](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)).

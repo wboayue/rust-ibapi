@@ -82,6 +82,9 @@ pub enum TwsLink {
 /// A snapshot: `Client::link_state` copies it under a lock the dispatcher also
 /// takes for each notice. Reading it on each notice is fine; in a per-tick
 /// loop, read it once and keep the copy.
+///
+/// Not `#[non_exhaustive]`, so a caller can build one to test its own logic;
+/// a new field waits for a major release.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinkState {
     /// TWS's link to IB.

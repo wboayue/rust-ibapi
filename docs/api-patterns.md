@@ -629,7 +629,9 @@ for _event in client.notice_stream().iter() {
         // Up, or nothing reported since the session began, which is how a healthy session
         // looks. Resume on both: a session that replaced one lost during an outage starts
         // Unknown and may never see a 1101 or 1102. How long to distrust Unknown is your choice.
-        _ => resume_requests(),
+        TwsLink::Up | TwsLink::Unknown { .. } => resume_requests(),
+        // A state a later version may add: keep the current behavior until you handle it.
+        _ => {}
     }
 }
 ```
