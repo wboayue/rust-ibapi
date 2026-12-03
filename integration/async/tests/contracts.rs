@@ -13,21 +13,21 @@ async fn contract_details_stock() {
     let client = connect(&client_id).await;
 
     let contract = Contract::stock("AAPL").build();
-    let details = client.contract_details(&contract).await.expect("contract_details failed");
+    let details = client.contract_details(&contract).fetch().await.expect("contract_details failed");
 
     assert!(!details.is_empty());
     assert_eq!(details[0].contract.symbol.0, "AAPL");
 }
 
 #[tokio::test]
-async fn contract_details_stream_matches_collect() {
+async fn contract_details_subscribe_matches_fetch() {
     let client_id = ClientId::get();
     let client = connect(&client_id).await;
     let contract = Contract::stock("AAPL").build();
 
-    let collected = client.contract_details(&contract).await.expect("contract_details failed");
+    let collected = client.contract_details(&contract).fetch().await.expect("contract_details failed");
 
-    let request = client.contract_details_stream(&contract);
+    let request = client.contract_details(&contract);
     let request_id = request.request_id();
     let mut subscription = request.subscribe().await.expect("subscribe failed");
     assert_eq!(subscription.request_id(), Some(request_id));
@@ -47,13 +47,13 @@ async fn contract_details_stream_matches_collect() {
 }
 
 #[tokio::test]
-async fn contract_details_stream_early_drop_leaves_client_usable() {
+async fn contract_details_subscribe_early_drop_leaves_client_usable() {
     let client_id = ClientId::get();
     let client = connect(&client_id).await;
 
     let broad = spy_calls_one_month();
 
-    let subscription = client.contract_details_stream(&broad).subscribe().await.expect("subscribe failed");
+    let subscription = client.contract_details(&broad).subscribe().await.expect("subscribe failed");
     let mut data = subscription.filter_data();
     for _ in 0..5 {
         data.next().await.expect("a row").expect("row");
@@ -62,6 +62,7 @@ async fn contract_details_stream_early_drop_leaves_client_usable() {
 
     let details = client
         .contract_details(&Contract::stock("AAPL").build())
+        .fetch()
         .await
         .expect("client unusable after early drop");
     assert!(!details.is_empty());
@@ -82,12 +83,12 @@ fn spy_calls_one_month() -> Contract {
 }
 
 #[tokio::test]
-async fn contract_details_stream_buffer_limit_fails_a_stalled_reader() {
+async fn contract_details_subscribe_buffer_limit_fails_a_stalled_reader() {
     let client_id = ClientId::get();
     let client = connect(&client_id).await;
 
     let mut subscription = client
-        .contract_details_stream(&spy_calls_one_month())
+        .contract_details(&spy_calls_one_month())
         .buffer_limit(5)
         .subscribe()
         .await
@@ -102,14 +103,14 @@ async fn contract_details_stream_buffer_limit_fails_a_stalled_reader() {
 }
 
 #[tokio::test]
-async fn contract_details_stream_cancel_and_drain_ends() {
+async fn contract_details_subscribe_cancel_and_drain_ends() {
     // Observed live: TWS sends the rest of the result after the cancel, then
     // the end marker, so the drain ends with `Ended`.
     let client_id = ClientId::get();
     let client = connect(&client_id).await;
 
     let mut subscription = client
-        .contract_details_stream(&spy_calls_one_month())
+        .contract_details(&spy_calls_one_month())
         .subscribe()
         .await
         .expect("subscribe failed");
@@ -117,8 +118,8 @@ async fn contract_details_stream_cancel_and_drain_ends() {
         subscription.next().await.expect("a row").expect("row");
     }
 
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
-    let outcome = subscription.cancel_and_drain(deadline).await.expect("drain failed");
+    let timeout = std::time::Duration::from_secs(30);
+    let outcome = subscription.cancel_and_drain(timeout).await.expect("drain failed");
     assert_eq!(outcome, Drained::Ended);
 }
 
@@ -137,7 +138,7 @@ async fn contract_details_bond() {
         ..Default::default()
     };
 
-    let details = client.contract_details(&bonds).await.expect("contract_details failed");
+    let details = client.contract_details(&bonds).fetch().await.expect("contract_details failed");
 
     assert!(!details.is_empty(), "bond query returned no rows");
     assert!(details.iter().all(|d| d.contract.security_type == Some(SecurityType::Bond)));
@@ -149,7 +150,7 @@ async fn contract_details_futures() {
     let client = connect(&client_id).await;
 
     let contract = Contract::futures("ES").next_quarter().on_exchange("CME").build();
-    let details = client.contract_details(&contract).await.expect("contract_details failed");
+    let details = client.contract_details(&contract).fetch().await.expect("contract_details failed");
 
     assert!(!details.is_empty());
     assert_eq!(details[0].contract.symbol.0, "ES");
@@ -161,10 +162,23 @@ async fn contract_details_continuous_futures() {
     let client = connect(&client_id).await;
 
     let contract = Contract::continuous_futures("ES").on_exchange("CME").build();
-    let details = client.contract_details(&contract).await.expect("contract_details failed");
+    let details = client.contract_details(&contract).fetch().await.expect("contract_details failed");
 
     assert!(!details.is_empty());
     assert_eq!(details[0].contract.symbol.0, "ES");
+}
+
+#[tokio::test]
+async fn front_month_resolves_the_future() {
+    let client_id = ClientId::get();
+    let client = connect(&client_id).await;
+
+    let es = Contract::continuous_futures("ES").on_exchange("CME").build();
+    let front = client.front_month(&es).await.expect("front_month failed");
+
+    assert_eq!(front.contract.symbol.0, "ES");
+    assert_eq!(front.contract.security_type, Some(SecurityType::Future));
+    assert!(front.contract.contract_id > 0);
 }
 
 #[tokio::test]
@@ -173,7 +187,7 @@ async fn contract_details_forex() {
     let client = connect(&client_id).await;
 
     let contract = Contract::forex("EUR", "USD").build();
-    let details = client.contract_details(&contract).await.expect("contract_details failed");
+    let details = client.contract_details(&contract).fetch().await.expect("contract_details failed");
 
     assert!(!details.is_empty());
     assert_eq!(details[0].contract.security_type, Some(SecurityType::ForexPair));
@@ -213,23 +227,13 @@ async fn market_rule_returns_increments() {
 }
 
 #[tokio::test]
-async fn cancel_contract_details_succeeds() {
-    let client_id = ClientId::get();
-    let client = connect(&client_id).await;
-
-    // Cancel with an arbitrary request_id - should not error even if no request is pending
-    let result = client.cancel_contract_details(99999).await;
-    assert!(result.is_ok(), "cancel_contract_details failed: {:?}", result.err());
-}
-
-#[tokio::test]
 async fn option_chain_returns_data() {
     let client_id = ClientId::get();
     let client = connect(&client_id).await;
 
     // Get AAPL contract_id first
     let contract = Contract::stock("AAPL").build();
-    let details = client.contract_details(&contract).await.expect("contract_details failed");
+    let details = client.contract_details(&contract).fetch().await.expect("contract_details failed");
     let con_id = details[0].contract.contract_id;
 
     let mut subscription = client

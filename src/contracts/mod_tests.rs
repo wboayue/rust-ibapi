@@ -20,7 +20,7 @@ fn v2_builders() {
     let call = Contract::call("AAPL").strike(150.0).expires_on(2023, 12, 15).build().unwrap();
     assert_eq!(call.symbol, Symbol::from("AAPL"));
     assert_eq!(call.security_type, Some(SecurityType::Option));
-    assert_eq!(call.strike, 150.0);
+    assert_eq!(call.strike, Some(150.0));
     assert_eq!(call.right, Some(OptionRight::Call));
     assert_eq!(call.last_trade_date_or_contract_month, Some("20231215".parse().unwrap()));
 
@@ -28,7 +28,7 @@ fn v2_builders() {
     let put = Contract::put("SPY").strike(450.0).expires_on(2024, 1, 19).build().unwrap();
     assert_eq!(put.symbol, Symbol::from("SPY"));
     assert_eq!(put.right, Some(OptionRight::Put));
-    assert_eq!(put.strike, 450.0);
+    assert_eq!(put.strike, Some(450.0));
 
     // Test crypto builder
     let btc = Contract::crypto("BTC").build();
@@ -38,11 +38,11 @@ fn v2_builders() {
     assert_eq!(btc.exchange, Exchange::from("PAXOS"));
 
     // Test index
-    let spx = Contract::index("SPX");
+    let spx = Contract::index("SPX").on_exchange("CBOE").build();
     assert_eq!(spx.symbol, Symbol::from("SPX"));
     assert_eq!(spx.security_type, Some(SecurityType::Index));
     assert_eq!(spx.exchange, Exchange::from("CBOE"));
-    assert_eq!(spx.currency, Currency::from("USD"));
+    assert_eq!(spx.currency, Currency::from(""));
 
     // Test news constructor (unchanged)
     let news = Contract::news("BZ");
@@ -54,8 +54,17 @@ fn v2_builders() {
     let option = Contract::option("AAPL", ExpirationDate::new(2023, 12, 15).unwrap(), 150.0, OptionRight::Call);
     assert_eq!(option.symbol, Symbol::from("AAPL"));
     assert_eq!(option.security_type, Some(SecurityType::Option));
-    assert_eq!(option.strike, 150.0);
+    assert_eq!(option.strike, Some(150.0));
     assert_eq!(option.right, Some(OptionRight::Call));
+
+    let option = Contract::option(Symbol::from("AAPL"), ExpirationDate::new(2023, 12, 15).unwrap(), 150.0, OptionRight::Call);
+    assert_eq!(option.symbol, Symbol::from("AAPL"));
+
+    assert_eq!(Contract::default().strike, None);
+    // A zero strike is unset: the query for every strike of the expiry.
+    let zero = Contract::option("AAPL", ExpirationDate::new(2023, 12, 15).unwrap(), 0.0, OptionRight::Call);
+    assert_eq!(zero.strike, None);
+    assert_eq!(crate::proto::encoders::encode_contract(&zero).strike, None);
 }
 
 /// Every modeled `SecurityType` with its wire string. A new variant stops
@@ -86,7 +95,7 @@ fn security_type_round_trip() {
     check_wire_enum_round_trip(&ALL_SECURITY_TYPES);
     // Unrecognized values are preserved verbatim; case-sensitive, so
     // lowercase lands here rather than on the typed variant.
-    check_wire_enum_round_trip(&[(SecurityType::Other("XYZ".into()), "XYZ"), (SecurityType::Other("stk".into()), "stk")]);
+    check_wire_enum_round_trip(&[(SecurityType::Unknown("XYZ".into()), "XYZ"), (SecurityType::Unknown("stk".into()), "stk")]);
 }
 
 #[test]
@@ -122,9 +131,9 @@ fn all_security_types_covers_every_variant() {
             SecurityType::CFD => Some(14),
             SecurityType::StructuredProduct => Some(15),
             SecurityType::EventContract => Some(16),
-            // Other carries a raw string, so it has no place in a table of
+            // Unknown carries a raw string, so it has no place in a table of
             // modeled wire values; `security_type_round_trip` covers it.
-            SecurityType::Other(_) => None,
+            SecurityType::Unknown(_) => None,
         }
     }
 
@@ -157,7 +166,7 @@ fn security_type_display_all_variants() {
         (SecurityType::CFD, "CFD"),
         (SecurityType::StructuredProduct, "IOPT"),
         (SecurityType::EventContract, "EC"),
-        (SecurityType::Other("XYZ".to_string()), "XYZ"),
+        (SecurityType::Unknown("XYZ".to_string()), "XYZ"),
     ];
     for (variant, expected) in &cases {
         assert_eq!(format!("{variant}"), *expected, "Display mismatch for {variant:?}");
@@ -532,12 +541,20 @@ fn sessions_skip_empty_entries_and_fail_on_one_bad_entry() {
     assert!(matches!(details.liquid_sessions(), Err(Error::Parse { value, .. }) if value == "20090507:0700-1830"));
 }
 
-/// JSON written before the event-contract fields existed still deserializes, with them empty.
+/// JSON written before the event-contract, `min_algo_size` and precision fields existed still
+/// deserializes, with them empty.
 #[test]
-fn contract_details_json_without_event_contract_fields_deserializes() {
+fn contract_details_json_without_6_0_fields_deserializes() {
     let mut json = serde_json::to_value(ContractDetails::default()).unwrap();
     let object = json.as_object_mut().unwrap();
-    for key in ["event_contract_topic", "event_contract_description", "event_contract_question"] {
+    for key in [
+        "event_contract_topic",
+        "event_contract_description",
+        "event_contract_question",
+        "min_algo_size",
+        "last_price_precision",
+        "last_size_precision",
+    ] {
         assert!(object.remove(key).is_some(), "{key} is serialized");
     }
 
@@ -560,15 +577,18 @@ fn contract_json_security_type() {
     assert_eq!(serde_json::from_value::<Contract>(json).unwrap(), stock);
 }
 
-/// `short_sale_slot` keeps the number 5.x wrote, so a 5.x leg still deserializes.
+/// `short_sale_slot` carries the designated location inside `ThirdParty`.
 #[test]
-fn combo_leg_json_short_sale_slot_is_wire_code() {
+fn combo_leg_json_short_sale_slot_carries_location() {
     let leg = ComboLeg {
-        short_sale_slot: ShortSaleSlot::ThirdParty,
+        short_sale_slot: ShortSaleSlot::ThirdParty {
+            designated_location: "XYZ".into(),
+        },
         ..Default::default()
     };
     let json = serde_json::to_value(&leg).unwrap();
-    assert_eq!(json["short_sale_slot"], 2, "serialized: {json}");
+    assert_eq!(json["short_sale_slot"]["ThirdParty"]["designated_location"], "XYZ", "serialized: {json}");
+    assert!(json.get("designated_location").is_none(), "serialized: {json}");
 
     assert_eq!(serde_json::from_value::<ComboLeg>(json).unwrap(), leg);
 }

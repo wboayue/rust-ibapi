@@ -39,7 +39,7 @@ git diff --name-only origin/main...HEAD
 | Behavior a user would notice | [changelog entry](../../../docs/rules/docs/changelog-entry.md) under `## [Unreleased]`, same PR |
 | Removed or renamed public item | [user docs sync](../../../docs/rules/docs/user-docs-sync.md); `grep -rn <old name> README.md docs/ examples/` |
 | Deleted or renamed any symbol | `grep -rn <symbol> docs/rules/ docs/wire-facts/ .claude/skills/` |
-| A breaking change | stop and ask: it queues for the next major |
+| A breaking change | stop and ask; it never lands on `main` (6.x). If the owner approves it, the PR targets `release/7.x`. Once 7.0 is opened, its migration-guide section: unnumbered, at the end of its area, with a classed Contents row, cited by anchor link ([user docs sync](../../../docs/rules/docs/user-docs-sync.md)) |
 
 Docs-only diffs (`*.md`, skills) skip the cargo gates but not `rules-check`.
 
@@ -73,10 +73,10 @@ Fix what you find before opening the PR, not in review rounds.
 gh pr checks <N> --watch --interval 30
 ```
 
-- CI runs only on PRs whose base is `main` (or `v2-stable`). A stacked child gets **no CI**
+- CI runs only on PRs whose base is `main`, `release/7.x` or `v2-stable`. A stacked child gets **no CI**
   until retargeted; rely on local gates meanwhile.
-- **Retargeting does not start CI.** After `gh pr edit <N> --base main`, push something:
-  `git merge origin/main && git push` on the branch.
+- **Retargeting does not start CI.** After `gh pr edit <N> --base <base>`, push something:
+  `git merge origin/<base> && git push` on the branch.
 - A red leg: reproduce locally with that leg's exact flags before pushing a fix.
 - **Fork PRs** wait at `action_required` until approved:
   `gh api -X POST repos/wboayue/rust-ibapi/actions/runs/<id>/approve`. Approve the run for
@@ -98,6 +98,7 @@ Ask first unless told to merge. State the strategy and why. Take the first row t
 | Branch holds | Command |
 |---|---|
 | A child PR stacked on it | `gh pr merge <N> --merge` (see Stacks) |
+| A `main` → `release/7.x` sync | `gh pr merge <N> --merge`; a squash loses the merge base, so every later sync re-conflicts |
 | One commit | `gh pr merge <N> --squash` |
 | Several commits forming one change, each builds | `gh pr merge <N> --merge` |
 | Several independent small commits, nothing stacked on top | `gh pr merge <N> --rebase` |

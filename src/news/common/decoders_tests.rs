@@ -176,8 +176,23 @@ fn decode_tick_news_proto_works() {
     assert_eq!(result.provider_code, "BZ");
     assert_eq!(result.article_id, "BZ$123");
     assert_eq!(result.headline, "Breaking news headline");
-    assert_eq!(result.extra_data, "TSLA:123");
+    assert_eq!(result.extra_data.as_deref(), Some("TSLA:123"));
     assert_eq!(result.time, Some(datetime!(2023-01-01 00:00:00 UTC)));
+}
+
+/// Absent or empty `extra_data` is `None`, as for every historical headline.
+#[test]
+fn decode_tick_news_proto_absent_or_empty_extra_data_is_none() {
+    for (label, extra_data) in [("absent", None), ("empty", Some(String::new()))] {
+        let proto_msg = crate::proto::TickNews {
+            headline: Some("Breaking news headline".into()),
+            extra_data,
+            ..Default::default()
+        };
+
+        let result = decode_tick_news_proto(proto_msg).unwrap_or_else(|e| panic!("{label}: {e}"));
+        assert_eq!(result.extra_data, None, "{label}");
+    }
 }
 
 /// Absent or out-of-range `timestamp` leaves the article undated instead of

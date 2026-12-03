@@ -1,5 +1,4 @@
-use time::{format_description::FormatItem, macros::format_description, OffsetDateTime};
-use time_tz::OffsetDateTimeExt;
+use time::OffsetDateTime;
 
 use crate::contracts::Contract;
 use crate::Error;
@@ -8,24 +7,6 @@ use crate::ToField;
 use crate::market_data::historical::{BarSize, Duration, WhatToShow};
 
 const DATE_FORMAT: i32 = 2; // 1 for yyyyMMdd HH:mm:ss, 2 for system time format in seconds.
-const END_DATE_FORMAT: &[FormatItem] = format_description!("[year][month][day] [hour]:[minute]:[second]");
-
-impl ToField for OffsetDateTime {
-    fn to_field(&self) -> String {
-        let adjusted = self.to_timezone(time_tz::timezones::db::UTC);
-        let formatted = adjusted.format(END_DATE_FORMAT).unwrap();
-        format!("{formatted} UTC")
-    }
-}
-
-impl ToField for Option<OffsetDateTime> {
-    fn to_field(&self) -> String {
-        match self {
-            Some(date_time) => date_time.to_field(),
-            None => "".into(),
-        }
-    }
-}
 
 pub(crate) fn encode_request_head_timestamp(request_id: i32, contract: &Contract, what_to_show: WhatToShow, use_rth: bool) -> Result<Vec<u8>, Error> {
     use crate::messages::encode_protobuf_message;
@@ -62,6 +43,8 @@ pub(crate) fn encode_request_historical_data(
     use crate::messages::encode_protobuf_message;
     use crate::proto::encoders::{some_bool, some_str};
     use prost::Message;
+    // Every Duration reaches TWS through here, so this is the one place its sign is checked.
+    duration.check()?;
     let end_str = end_date.to_field();
     let request = crate::proto::HistoricalDataRequest {
         req_id: Some(request_id),
@@ -130,14 +113,14 @@ pub(crate) fn encode_cancel_historical_ticks(request_id: i32) -> Result<Vec<u8>,
     )
 }
 
-pub(crate) fn encode_request_histogram_data(request_id: i32, contract: &Contract, use_rth: bool, period: BarSize) -> Result<Vec<u8>, Error> {
+pub(crate) fn encode_request_histogram_data(request_id: i32, contract: &Contract, period: Duration, use_rth: bool) -> Result<Vec<u8>, Error> {
     use crate::messages::encode_protobuf_message;
     use prost::Message;
     let request = crate::proto::HistogramDataRequest {
         req_id: Some(request_id),
         contract: Some(crate::proto::encoders::encode_contract(contract)),
         use_rth: Some(use_rth),
-        time_period: Some(period.to_field()),
+        time_period: Some(period.histogram_period()),
     };
     Ok(encode_protobuf_message(
         crate::messages::OutgoingMessages::RequestHistogramData as i32,

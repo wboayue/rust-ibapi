@@ -1,7 +1,6 @@
 //! Table-driven test data for accounts module tests
 
-use crate::accounts::types::{AccountId, ModelCode};
-use crate::accounts::{AccountUpdatesMultiBuilder, PnLBuilder, PnLSingleBuilder, PositionsMultiBuilder};
+use crate::accounts::{AccountId, AccountUpdatesMultiBuilder, ModelCode, PnLBuilder, PnLSingleBuilder, PositionsMultiBuilder};
 use crate::contracts::ContractId;
 
 /// Applies a table row's optional filters through the builders' real setters, the

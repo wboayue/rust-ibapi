@@ -28,10 +28,11 @@ fn dollars(strike: StrikeCents) -> f64 {
 fn strikes(client: &Client, expiry: &str, right: OptionRight) -> BTreeMap<StrikeCents, i32> {
     let details = client
         .contract_details(&Contract::option(SYMBOL, expiry.parse().expect("YYYYMMDD expiry"), 0.0, right))
+        .fetch()
         .expect("option contract details failed");
     details
         .iter()
-        .map(|d| ((d.contract.strike * 100.0).round() as i64, d.contract.contract_id))
+        .filter_map(|d| Some(((d.contract.strike? * 100.0).round() as i64, d.contract.contract_id)))
         .collect()
 }
 
@@ -40,6 +41,7 @@ fn strikes(client: &Client, expiry: &str, right: OptionRight) -> BTreeMap<Strike
 fn underlying_and_expiries(client: &Client) -> (i32, String, String) {
     let stock = client
         .contract_details(&Contract::stock(SYMBOL).build())
+        .fetch()
         .expect("stock contract details failed");
     let stock_id = stock[0].contract.contract_id;
     let chains = client
