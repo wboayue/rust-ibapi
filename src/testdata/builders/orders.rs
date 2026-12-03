@@ -453,6 +453,9 @@ pub struct OpenOrderResponse {
     pub order_type: String,
     pub limit_price: Option<f64>,
     pub aux_price: Option<f64>,
+    pub trailing_percent: Option<f64>,
+    pub trail_stop_price: Option<f64>,
+    pub limit_price_offset: Option<f64>,
     pub tif: String,
     pub account: String,
     pub client_id: i32,
@@ -482,6 +485,9 @@ impl Default for OpenOrderResponse {
             order_type: "MKT".to_string(),
             limit_price: Some(0.0),
             aux_price: Some(0.0),
+            trailing_percent: None,
+            trail_stop_price: None,
+            limit_price_offset: None,
             tif: "DAY".to_string(),
             account: TEST_ACCOUNT.to_string(),
             client_id: 100,
@@ -565,6 +571,22 @@ impl OpenOrderResponse {
         self.limit_price = v;
         self
     }
+    pub fn aux_price(mut self, v: Option<f64>) -> Self {
+        self.aux_price = v;
+        self
+    }
+    pub fn trailing_percent(mut self, v: Option<f64>) -> Self {
+        self.trailing_percent = v;
+        self
+    }
+    pub fn trail_stop_price(mut self, v: Option<f64>) -> Self {
+        self.trail_stop_price = v;
+        self
+    }
+    pub fn limit_price_offset(mut self, v: Option<f64>) -> Self {
+        self.limit_price_offset = v;
+        self
+    }
     pub fn perm_id(mut self, v: i64) -> Self {
         self.perm_id = v;
         self
@@ -608,6 +630,9 @@ impl ResponseProtoEncoder for OpenOrderResponse {
                 order_type: Some(self.order_type.clone()),
                 lmt_price: self.limit_price,
                 aux_price: self.aux_price,
+                trailing_percent: self.trailing_percent,
+                trail_stop_price: self.trail_stop_price,
+                lmt_price_offset: self.limit_price_offset,
                 tif: Some(self.tif.clone()),
                 account: Some(self.account.clone()),
                 perm_id: Some(self.perm_id),
