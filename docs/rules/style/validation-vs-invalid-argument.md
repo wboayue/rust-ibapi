@@ -9,7 +9,7 @@ triggers:
   - about to write Error::InvalidArgument(format!(..))
 symbols: [Error::Validation, Error::InvalidArgument, ValidationError, ibapi::builder]
 related: [builder-enum-coverage, param-budget, id-partition]
-precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428", "#1444", "#1467", "#1482", "#1495"]
+precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428", "#1444", "#1467", "#1482", "#1495", "#1518"]
 ---
 
 Classify by what the check rejects, not by where the value probably came from or who is likely
@@ -144,3 +144,6 @@ fields still pays for typestate only in the setters that change the state.
 - #1495 — `market_depth` takes its row count as `u16`, and a count of 0 is
   `ValidationError::InvalidField` from `subscribe()`: a data value TWS rejects with 321, checked
   in the builder as `HistoricalTicksBuilder::count` is.
+- #1518 — `register_timezone_alias` returns `InvalidArgument` for an empty name or a target the
+  tz database does not resolve: an alias configures how the client reads TWS's zone names and is
+  part of no request, like a `ClientBuilder` setting.

@@ -8,6 +8,8 @@ use log::{debug, warn};
 use time::{Duration, OffsetDateTime, PrimitiveDateTime};
 use time_tz::{timezones, Offset, OffsetDateTimeExt, OffsetResult, PrimitiveDateTimeExt, TimeZone, Tz};
 
+use crate::Error;
+
 /// Environment variable that seeds the timezone alias registry at startup.
 /// Format: `name=iana;name=iana` (whitespace around tokens is trimmed).
 const ENV_VAR: &str = "IBAPI_TIMEZONE_ALIASES";
@@ -77,20 +79,47 @@ static TIMEZONE_REGISTRY: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::n
 /// A mapping applies wherever the crate resolves a gateway zone name; see
 /// [Gateway Time Zone](https://github.com/wboayue/rust-ibapi/blob/main/docs/troubleshooting.md#gateway-time-zone).
 ///
+/// `iana` is looked up exactly as given (after trimming), not through other
+/// aliases: an IANA name such as `America/New_York`, a backward link such as
+/// `US/Eastern`, or a Windows registry id such as `Eastern Standard Time`.
+///
+/// # Errors
+///
+/// [`Error::InvalidArgument`] if `name` or `iana` is empty or blank, or if
+/// `iana` is not a zone name the time zone database resolves. Nothing is
+/// stored then, and any earlier mapping for `name` stays in place.
+///
 /// # Examples
 ///
 /// ```no_run
-/// ibapi::register_timezone_alias("Foo Standard Time", "Asia/Tokyo");
+/// # fn main() -> Result<(), ibapi::Error> {
+/// ibapi::register_timezone_alias("Foo Standard Time", "Asia/Tokyo")?;
+/// # Ok(())
+/// # }
 /// ```
-pub fn register_timezone_alias(name: impl Into<String>, iana: impl Into<String>) {
+pub fn register_timezone_alias(name: impl Into<String>, iana: impl Into<String>) -> Result<(), Error> {
     let name = name.into().trim().to_string();
     let iana = iana.into().trim().to_string();
-    if name.is_empty() || iana.is_empty() {
-        warn!("register_timezone_alias: ignoring empty name or iana value");
-        return;
-    }
+    check_alias(&name, &iana).map_err(Error::InvalidArgument)?;
     let mut registry = TIMEZONE_REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
     registry.insert(name, iana);
+    Ok(())
+}
+
+/// The check `register_timezone_alias` and `IBAPI_TIMEZONE_ALIASES` entries
+/// share. `iana` must resolve through the same lookup `find_timezone` ends
+/// with, so a stored alias always resolves. Expects trimmed input.
+fn check_alias(name: &str, iana: &str) -> Result<(), String> {
+    if name.is_empty() {
+        return Err("time zone alias name is empty".to_string());
+    }
+    if iana.is_empty() {
+        return Err(format!("time zone alias {name:?} has an empty IANA zone"));
+    }
+    if timezones::get_by_name(iana).is_none() {
+        return Err(format!("time zone alias {name:?}: {iana:?} is not a time zone name"));
+    }
+    Ok(())
 }
 
 /// Find timezone by name, handling non-standard names from IB Gateway.
@@ -189,8 +218,8 @@ fn parse_env_aliases(raw: &str) -> Vec<(String, String)> {
             Some((name, iana)) => {
                 let name = name.trim();
                 let iana = iana.trim();
-                if name.is_empty() || iana.is_empty() {
-                    warn!("ignoring malformed {ENV_VAR} entry: {entry:?}");
+                if let Err(reason) = check_alias(name, iana) {
+                    warn!("ignoring malformed {ENV_VAR} entry {entry:?}: {reason}");
                     continue;
                 }
                 out.push((name.to_string(), iana.to_string()));
