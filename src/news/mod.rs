@@ -81,10 +81,13 @@ impl_wire_code!(BulletinType {
     ExchangeAvailable = 3,
 });
 
-/// Returns news headlines for requested contracts.
+/// A news headline, from [`contract_news`](crate::Client::contract_news),
+/// [`broad_tape_news`](crate::Client::broad_tape_news) or
+/// [`historical_news`](crate::Client::historical_news). The article body comes from
+/// [`news_article`](crate::Client::news_article) as a [`NewsArticleBody`].
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-pub struct NewsArticle {
+pub struct NewsHeadline {
     /// The article's published time, in UTC. `None` when TWS sends no time, or one this
     /// client can't parse (logged as a warning).
     pub time: Option<OffsetDateTime>,
@@ -94,8 +97,12 @@ pub struct NewsArticle {
     pub article_id: String,
     /// Headline of the provided news article.
     pub headline: String,
-    /// Returns any additional data available about the article.
-    pub extra_data: String,
+    /// Any additional data TWS sends about the article, on `contract_news` and
+    /// `broad_tape_news` headlines. `None` for every `historical_news` headline, whose message
+    /// has no such field, and when TWS sends it absent or empty; serde loads a stored `""` as
+    /// `None` too.
+    #[serde(default, deserialize_with = "crate::messages::deserialize_non_empty")]
+    pub extra_data: Option<String>,
 }
 
 /// One page of historical news headlines, returned by
@@ -103,19 +110,19 @@ pub struct NewsArticle {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, Default)]
 pub struct HistoricalNewsPage {
-    /// The headlines, at most `total_results` of them.
-    pub articles: Vec<NewsArticle>,
+    /// The headlines, at most [`limit`](HistoricalNewsBuilder::limit) of them.
+    pub headlines: Vec<NewsHeadline>,
     /// TWS's flag that more headlines are available than it returned. `false` when TWS
     /// omits the field.
     pub has_more: bool,
 }
 
 /// One frame of a `reqHistoricalNews` reply, read by
-/// [`HistoricalNewsBuilder::page`]: articles, then `End`.
+/// [`HistoricalNewsBuilder::page`]: headlines, then `End`.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum HistoricalNewsFrame {
     /// One headline.
-    Article(NewsArticle),
+    Headline(NewsHeadline),
     /// `historicalNewsEnd`: the page is complete.
     End {
         /// TWS's flag that more headlines are available than it returned.

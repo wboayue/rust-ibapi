@@ -14,13 +14,16 @@
 
 use std::fmt;
 
+use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
+
 /// Marker for a required field a typestate builder has not been given yet.
 #[derive(Debug, Clone, Copy)]
 pub struct Missing;
 
 /// A runtime input the client rejected before sending anything.
 ///
-/// Returned on its own by input constructors (`Quantity::new`, `ExpirationDate::new`,
+/// Returned on its own by input constructors (`ExpirationDate::new`,
 /// `"20261218".parse::<ExpirationDate>()`) and inside
 /// [`Error::Validation`](crate::Error::Validation) by builders' `build()` and client
 /// methods. `?` converts
@@ -94,6 +97,17 @@ pub enum ValidationError {
         /// The form or constraint expected, such as `"YYYYMMDD"`.
         expected: &'static str,
     },
+    /// A `[start, end)` range the client rejects before sending: `end` not after `start`, or a
+    /// `start` not before now where TWS only serves a range ending now (a continuous future).
+    /// When `end > start`, the range was rejected for the second reason.
+    InvalidRange {
+        /// The range's start, as passed.
+        start: OffsetDateTime,
+        /// The range's end, as passed.
+        end: OffsetDateTime,
+        /// What the range must satisfy, such as `"end must be after start"`.
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for ValidationError {
@@ -114,8 +128,25 @@ impl fmt::Display for ValidationError {
             }
             Self::InvalidField { field, value, reason } => write!(f, "Invalid {field} {value:?}: {reason}"),
             Self::InvalidDate { value, expected } => write!(f, "Invalid date {value:?}: expected {expected}"),
+            Self::InvalidRange { start, end, reason } => write!(f, "Invalid range [{}, {}): {reason}", rfc3339(start), rfc3339(end)),
         }
     }
+}
+
+impl ValidationError {
+    /// A `[start, end)` range with `end` not after `start`.
+    pub(crate) fn reversed_range(start: OffsetDateTime, end: OffsetDateTime) -> Self {
+        Self::InvalidRange {
+            start,
+            end,
+            reason: "end must be after start",
+        }
+    }
+}
+
+/// RFC 3339 text, or the default form for a year RFC 3339 can't hold.
+fn rfc3339(time: &OffsetDateTime) -> String {
+    time.format(&Rfc3339).unwrap_or_else(|_| time.to_string())
 }
 
 impl std::error::Error for ValidationError {}

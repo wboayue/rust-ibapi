@@ -3,7 +3,7 @@
 //! # Usage
 //!
 //! ```bash
-//! cargo run --no-default-features --features sync --example historical_schedules -- <STOCK_SYMBOL> [--extended] [--connection_string <HOST:PORT>]
+//! cargo run --no-default-features --features sync --example historical_schedule -- <STOCK_SYMBOL> [--extended] [--connection_string <HOST:PORT>]
 //! ```
 
 use clap::{arg, Command};
@@ -17,7 +17,7 @@ use ibapi::market_data::TradingHours;
 fn main() {
     env_logger::init();
 
-    let matches = Command::new("historical_schedules")
+    let matches = Command::new("historical_schedule")
         .about("Get 7 days of trading schedules ending 2023-04-15 for the given stock")
         .arg(arg!(<STOCK_SYMBOL>).required(true))
         .arg(arg!(--extended "Include extended-hours sessions"))
@@ -33,7 +33,7 @@ fn main() {
     let contract = Contract::stock(stock_symbol.as_str()).build();
 
     let schedule = client
-        .historical_schedules(&contract, 7.days())
+        .historical_schedule(&contract, 7.days())
         .ending(datetime!(2023-04-15 0:00 UTC))
         .trading_hours(trading_hours)
         .fetch()

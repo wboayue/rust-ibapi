@@ -39,8 +39,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // expiration lists; take the middle one.
     let mut calls = client
         .contract_details(&Contract::option("SPY", expiration, 0.0, OptionRight::Call))
+        .fetch()
         .await?;
-    calls.sort_by(|a, b| a.contract.strike.total_cmp(&b.contract.strike));
+    calls.sort_by(|a, b| a.contract.strike.unwrap_or_default().total_cmp(&b.contract.strike.unwrap_or_default()));
     let contract = calls.get(calls.len() / 2).ok_or("no listed strikes")?.contract.clone();
     println!("Exercising 1 {} (contract id {})", contract.local_symbol, contract.contract_id);
 
@@ -52,7 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .exercise(1)
         .account(account)
         .override_natural_action() // exercise even if out of the money
-        .submit()
+        .place()
         .await?
         .filter_data();
 

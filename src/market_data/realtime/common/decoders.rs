@@ -1,6 +1,6 @@
 use crate::contracts::OptionComputation;
 use crate::messages::ResponseMessage;
-use crate::proto::decoders::{optional_f64, parse_decimal_or_zero, parse_optional_decimal, required, ts};
+use crate::proto::decoders::{optional_f64, parse_decimal_or_zero, parse_optional, parse_optional_decimal, required, ts};
 use crate::Error;
 
 use crate::market_data::common::decoders::{decode_bar_trade_fields, decode_tick_bid_ask, decode_tick_last, decode_tick_midpoint, BarTradeFields};
@@ -120,16 +120,18 @@ pub(crate) fn decode_mid_point_tick_proto(msg: crate::proto::TickByTickData) -> 
 }
 
 pub(crate) fn decode_market_depth_exchanges_proto(p: crate::proto::MarketDepthExchanges) -> Result<Vec<DepthMarketDataDescription>, Error> {
-    Ok(p.depth_market_data_descriptions
+    p.depth_market_data_descriptions
         .into_iter()
-        .map(|d| DepthMarketDataDescription {
-            exchange_name: d.exchange.unwrap_or_default(),
-            security_type: d.sec_type.unwrap_or_default(),
-            listing_exchange: d.listing_exch.unwrap_or_default(),
-            service_data_type: d.service_data_type.unwrap_or_default(),
-            aggregated_group: d.agg_group.map(|g| g.to_string()),
+        .map(|d| {
+            Ok(DepthMarketDataDescription {
+                exchange: d.exchange.unwrap_or_default(),
+                security_type: parse_optional(d.sec_type.as_deref(), "sec_type")?,
+                listing_exchange: d.listing_exch.unwrap_or_default(),
+                service_data_type: d.service_data_type.unwrap_or_default(),
+                aggregated_group: d.agg_group,
+            })
         })
-        .collect())
+        .collect()
 }
 
 pub(crate) fn decode_market_data_type_proto(msg: crate::proto::MarketDataType) -> Result<MarketDataType, Error> {
@@ -157,6 +159,8 @@ pub(crate) fn decode_tick_request_parameters_proto(msg: crate::proto::TickReqPar
         min_tick: parse_decimal_or_zero(msg.min_tick.as_deref())?,
         bbo_exchange: msg.bbo_exchange.unwrap_or_default(),
         snapshot_permissions: msg.snapshot_permissions.unwrap_or_default(),
+        last_price_precision: parse_optional_decimal(msg.last_price_precision.as_deref())?,
+        last_size_precision: parse_optional_decimal(msg.last_size_precision.as_deref())?,
     })
 }
 
@@ -222,7 +226,7 @@ pub(crate) fn decode_tick_generic_proto(msg: crate::proto::TickGeneric) -> Resul
 
 pub(crate) fn decode_tick_option_computation_proto(msg: crate::proto::TickOptionComputation) -> Result<OptionComputation, Error> {
     Ok(OptionComputation {
-        field: TickType::from(msg.tick_type.unwrap_or_default()),
+        tick_type: TickType::from(msg.tick_type.unwrap_or_default()),
         tick_attribute: msg.tick_attrib,
         implied_volatility: computed(msg.implied_vol, NOT_COMPUTED),
         delta: computed(msg.delta, NOT_COMPUTED_GREEK),

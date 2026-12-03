@@ -17,8 +17,18 @@ pub(crate) mod r#async;
 pub(crate) mod sync;
 
 use common::encoders;
+use serde::{Deserialize, Serialize};
 
-pub use common::DisplayGroupUpdate;
+/// Represents a display group update event from TWS.
+///
+/// When subscribed to a display group, this type is returned whenever the user
+/// changes the contract displayed in that group within TWS.
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisplayGroupUpdate {
+    /// Contract information string (e.g., "265598@SMART")
+    pub contract_info: String,
+}
 
 #[cfg(all(feature = "sync", not(feature = "async")))]
 pub use sync::DisplayGroupSubscription;

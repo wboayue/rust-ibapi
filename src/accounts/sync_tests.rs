@@ -1,6 +1,6 @@
 use super::{AccountSummarySnapshot, AccountSummarySnapshots, SnapshotBuilder, Subscription};
 use crate::accounts::common::test_tables::{OptionalFilters, OptionalModelCode};
-use crate::accounts::types::{AccountGroup, AccountId, ModelCode};
+use crate::accounts::{AccountGroup, AccountId, ModelCode};
 use crate::accounts::{AccountSummaryTags, AccountUpdateMulti, LedgerOnly};
 use crate::client::ids::RequestId;
 use crate::common::test_utils::helpers::*;
@@ -87,8 +87,8 @@ fn positions() {
 
     let second_update = subscription.next_data();
     assert!(
-        matches!(second_update, Some(Ok(PositionUpdate::PositionEnd))),
-        "Expected PositionUpdate::PositionEnd, got {:?}",
+        matches!(second_update, Some(Ok(PositionUpdate::End))),
+        "Expected PositionUpdate::End, got {:?}",
         second_update
     );
 
@@ -127,8 +127,8 @@ fn positions_multi() {
 
     let second_update = subscription.next_data();
     assert!(
-        matches!(second_update, Some(Ok(PositionUpdateMulti::PositionEnd))),
-        "Expected PositionUpdateMulti::PositionEnd"
+        matches!(second_update, Some(Ok(PositionUpdateMulti::End))),
+        "Expected PositionUpdateMulti::End"
     );
 
     drop(subscription); // Trigger cancellation
@@ -155,10 +155,9 @@ fn account_summary_works() {
     ]));
     let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
 
-    let group = AccountGroup("All".to_string());
     let tags = &[AccountSummaryTags::ACCOUNT_TYPE];
 
-    let subscription = client.account_summary(&group, tags).expect("request account_summary failed");
+    let subscription = client.account_summary("All", tags).expect("request account_summary failed");
 
     let first_update = subscription.next_data();
     match first_update {
@@ -314,14 +313,14 @@ fn family_codes_works() {
     assert_eq!(
         codes[0],
         FamilyCode {
-            account_id: "ACC1".to_string(),
+            account: "ACC1".to_string(),
             family_code: "FC1".to_string()
         }
     );
     assert_eq!(
         codes[1],
         FamilyCode {
-            account_id: "ACC2".to_string(),
+            account: "ACC2".to_string(),
             family_code: "FC2".to_string()
         }
     );
@@ -421,8 +420,6 @@ fn account_summary_comprehensive() {
     let test_cases = account_summary_tag_test_cases();
 
     for test_case in test_cases {
-        let group = AccountGroup(test_case.group.clone());
-
         if test_case.expect_responses {
             let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
                 proto_response(IncomingMessages::AccountSummary, account_summary().encode_proto()),
@@ -431,7 +428,7 @@ fn account_summary_comprehensive() {
             let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
 
             let subscription = client
-                .account_summary(&group, &test_case.tags)
+                .account_summary(test_case.group.clone(), &test_case.tags)
                 .unwrap_or_else(|_| panic!("account_summary failed for {}", test_case.description));
 
             let first_update = subscription.next_data();
@@ -466,6 +463,7 @@ fn account_summary_comprehensive() {
         } else {
             // For tests that don't expect responses (like empty tags)
             let (client, _) = create_blocking_test_client();
+            let group = AccountGroup(test_case.group.clone());
             let result = client.account_summary(&group, &test_case.tags);
 
             if test_case.should_succeed {
@@ -725,7 +723,7 @@ fn user_info_works() {
 }
 
 #[test]
-fn request_fa() {
+fn fa_config() {
     use crate::accounts::FaDataType;
 
     let (client, message_bus) = create_blocking_test_client_with_ordered_proto_responses(vec![proto_response(
@@ -733,7 +731,7 @@ fn request_fa() {
         receive_fa().fa_data_type(1).xml("<groups/>").encode_proto(),
     )]);
 
-    let cfg = client.request_fa(FaDataType::Groups).expect("request_fa failed");
+    let cfg = client.fa_config(FaDataType::Groups).expect("fa_config failed");
     assert_eq!(cfg.fa_data_type, FaDataType::Groups);
     assert_eq!(cfg.xml, "<groups/>");
     assert_eq!(request_message_count(&message_bus), 1);
@@ -741,11 +739,11 @@ fn request_fa() {
 }
 
 #[test]
-fn request_fa_skips_another_datasets_frame() {
+fn fa_config_skips_another_datasets_frame() {
     use crate::accounts::FaDataType;
 
-    // A concurrent request_fa(AccountAliases) was answered first; every
-    // live request_fa receives that frame too.
+    // A concurrent fa_config(AccountAliases) was answered first; every
+    // live fa_config receives that frame too.
     let (client, message_bus) = create_blocking_test_client_with_ordered_proto_responses(vec![
         proto_response(
             IncomingMessages::ReceiveFA,
@@ -760,7 +758,7 @@ fn request_fa_skips_another_datasets_frame() {
         ),
     ]);
 
-    let cfg = client.request_fa(FaDataType::Groups).expect("request_fa failed");
+    let cfg = client.fa_config(FaDataType::Groups).expect("fa_config failed");
     assert_eq!(cfg.fa_data_type, FaDataType::Groups);
     assert_eq!(cfg.xml, "<groups/>");
     assert_eq!(request_message_count(&message_bus), 1);

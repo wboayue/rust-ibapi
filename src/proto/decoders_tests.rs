@@ -239,15 +239,28 @@ fn combo_leg_preserves_unknown_open_close_code() {
 
 #[test]
 fn combo_leg_short_sale_slot() {
+    // Every case carries a location; only `ThirdParty` and `Unknown` keep it.
     let cases = [
         (None, ShortSaleSlot::None),
         (Some(1), ShortSaleSlot::Broker),
-        (Some(2), ShortSaleSlot::ThirdParty),
-        (Some(7), ShortSaleSlot::Unknown(7)),
+        (
+            Some(2),
+            ShortSaleSlot::ThirdParty {
+                designated_location: "LOC".into(),
+            },
+        ),
+        (
+            Some(7),
+            ShortSaleSlot::Unknown {
+                slot: 7,
+                designated_location: "LOC".into(),
+            },
+        ),
     ];
     for (short_sales_slot, expected) in cases {
         let proto_leg = proto::ComboLeg {
             short_sales_slot,
+            designated_location: Some("LOC".into()),
             ..proto_leg(Some("BUY"))
         };
         assert_eq!(decode_combo_leg(&proto_leg).unwrap().short_sale_slot, expected, "{short_sales_slot:?}");
@@ -289,7 +302,10 @@ fn decode_contract_preserves_unknown_sec_type() {
         ..Default::default()
     };
     let contract = decode_contract(&proto_contract).unwrap();
-    assert_eq!(contract.security_type, Some(crate::contracts::SecurityType::Other("NOTASECTYPE".into())));
+    assert_eq!(
+        contract.security_type,
+        Some(crate::contracts::SecurityType::Unknown("NOTASECTYPE".into()))
+    );
 }
 
 #[test]
@@ -320,6 +336,26 @@ fn decode_contract_types_last_trade_date_or_contract_month() {
     }
 }
 
+#[test]
+fn decode_contract_reads_absent_or_zero_strike_as_none() {
+    // TWS sends strike 0.0 as a present field on non-option contracts
+    // (docs/wire-facts/contracts.md#strike-on-non-option-contracts).
+    let cases = [
+        (None, None),
+        (Some(0.0), None),
+        (Some(-0.0), None),
+        (Some(150.0), Some(150.0)),
+        (Some(0.5), Some(0.5)),
+    ];
+    for (raw, expected) in cases {
+        let proto_contract = proto::Contract {
+            strike: raw,
+            ..stk_contract()
+        };
+        assert_eq!(decode_contract(&proto_contract).unwrap().strike, expected, "{raw:?}");
+    }
+}
+
 /// A `proto::Contract` carrying a `sec_type`, for tests that are not about the
 /// absent `sec_type` above.
 fn stk_contract() -> proto::Contract {
@@ -330,6 +366,20 @@ fn stk_contract() -> proto::Contract {
 }
 
 // === decode_contract last_trade_date (#1087) ===
+
+#[test]
+fn decode_contract_keeps_the_multiplier() {
+    // Absent on stocks, bonds, crypto and indexes; MBT and MET send 0.1
+    // (docs/wire-facts/contracts.md#multiplier-is-fractional-mbt-and-met-use-01).
+    // A wire 0 is kept, not read as unset.
+    for multiplier in [None, Some(100.0), Some(50.0), Some(0.1), Some(0.0)] {
+        let proto_contract = proto::Contract {
+            multiplier,
+            ..stk_contract()
+        };
+        assert_eq!(decode_contract(&proto_contract).unwrap().multiplier, multiplier, "{multiplier:?}");
+    }
+}
 
 #[test]
 fn decode_contract_parses_last_trade_date() {

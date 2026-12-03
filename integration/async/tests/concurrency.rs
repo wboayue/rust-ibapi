@@ -14,9 +14,9 @@ async fn concurrent_contract_details() {
     let tsla = Contract::stock("TSLA").build();
 
     let (r1, r2, r3) = tokio::join!(
-        client.contract_details(&aapl),
-        client.contract_details(&msft),
-        client.contract_details(&tsla),
+        client.contract_details(&aapl).fetch(),
+        client.contract_details(&msft).fetch(),
+        client.contract_details(&tsla).fetch(),
     );
 
     let d1 = r1.expect("AAPL contract_details failed");

@@ -246,7 +246,8 @@ pub struct HistogramDataRequestBuilder {
     pub request_id: i32,
     pub contract: Contract,
     pub use_rth: bool,
-    pub period: BarSize,
+    /// The period text on the wire, as TWS takes it (`"1 day"`).
+    pub period: String,
 }
 
 impl Default for HistogramDataRequestBuilder {
@@ -255,7 +256,7 @@ impl Default for HistogramDataRequestBuilder {
             request_id: TEST_REQ_ID_FIRST,
             contract: Contract::default(),
             use_rth: false,
-            period: BarSize::Day,
+            period: "1 day".into(),
         }
     }
 }
@@ -273,8 +274,8 @@ impl HistogramDataRequestBuilder {
         self.use_rth = v;
         self
     }
-    pub fn period(mut self, v: BarSize) -> Self {
-        self.period = v;
+    pub fn period(mut self, v: &str) -> Self {
+        self.period = v.into();
         self
     }
 }
@@ -288,7 +289,7 @@ impl RequestEncoder for HistogramDataRequestBuilder {
             req_id: Some(self.request_id),
             contract: Some(encode_contract(&self.contract)),
             use_rth: Some(self.use_rth),
-            time_period: Some(self.period.to_field()),
+            time_period: Some(self.period.clone()),
         }
     }
 }

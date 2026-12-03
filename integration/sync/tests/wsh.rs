@@ -37,3 +37,16 @@ fn wsh_event_data_by_filter() {
         .expect("wsh_event_data_by_filter failed");
     let _item = subscription.next();
 }
+
+#[test]
+#[ignore]
+fn wsh_event_data_by_filter_fetch() {
+    let client_id = ClientId::get();
+    let client = connect(&client_id);
+
+    let data = client
+        .wsh_event_data_by_filter("{}")
+        .fetch()
+        .expect("wsh_event_data_by_filter fetch failed");
+    assert!(!data.data_json.is_empty());
+}

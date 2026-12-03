@@ -10,18 +10,18 @@ fn third_party(location: &str) -> HedgeShortSale {
 fn hedge_short_sale_wire_round_trip() {
     // (variant, short-sale flag, slot, location)
     let cases = [
-        (HedgeShortSale::No, false, ShortSaleSlot::None, ""),
-        (HedgeShortSale::SlotUnset, true, ShortSaleSlot::None, ""),
-        (HedgeShortSale::Broker, true, ShortSaleSlot::Broker, ""),
-        (third_party("XYZ"), true, ShortSaleSlot::ThirdParty, "XYZ"),
-        (third_party(""), true, ShortSaleSlot::ThirdParty, ""),
+        (HedgeShortSale::No, false, 0, ""),
+        (HedgeShortSale::SlotUnset, true, 0, ""),
+        (HedgeShortSale::Broker, true, 1, ""),
+        (third_party("XYZ"), true, 2, "XYZ"),
+        (third_party(""), true, 2, ""),
         (
             HedgeShortSale::Unknown {
                 slot: 9,
                 designated_location: "L".into(),
             },
             true,
-            ShortSaleSlot::Unknown(9),
+            9,
             "L",
         ),
     ];
@@ -38,21 +38,15 @@ fn hedge_short_sale_wire_round_trip() {
 #[test]
 fn hedge_short_sale_from_wire_ignores_slot_and_location_without_flag() {
     // TWS clears a slot sent without the short-sale flag (docs/wire-facts/orders.md).
-    for slot in [ShortSaleSlot::Broker, ShortSaleSlot::ThirdParty, ShortSaleSlot::Unknown(9)] {
-        assert_eq!(HedgeShortSale::from_wire(false, slot, "XYZ".into()), HedgeShortSale::No, "{slot:?}");
+    for slot in [1, 2, 9] {
+        assert_eq!(HedgeShortSale::from_wire(false, slot, "XYZ".into()), HedgeShortSale::No, "{slot}");
     }
 }
 
 #[test]
 fn hedge_short_sale_from_wire_drops_location_off_third_party() {
-    assert_eq!(
-        HedgeShortSale::from_wire(true, ShortSaleSlot::None, "XYZ".into()),
-        HedgeShortSale::SlotUnset
-    );
-    assert_eq!(
-        HedgeShortSale::from_wire(true, ShortSaleSlot::Broker, "XYZ".into()),
-        HedgeShortSale::Broker
-    );
+    assert_eq!(HedgeShortSale::from_wire(true, 0, "XYZ".into()), HedgeShortSale::SlotUnset);
+    assert_eq!(HedgeShortSale::from_wire(true, 1, "XYZ".into()), HedgeShortSale::Broker);
 }
 
 #[test]
@@ -63,7 +57,7 @@ fn new_sets_only_the_order_type() {
         DeltaNeutralHedge {
             order_type: OrderType::Relative,
             aux_price: None,
-            con_id: 0,
+            contract_id: 0,
             settling_firm: String::new(),
             clearing_account: String::new(),
             clearing_intent: String::new(),
@@ -77,7 +71,7 @@ fn new_sets_only_the_order_type() {
 fn delta_neutral_hedge_serde_round_trips() {
     let hedge = DeltaNeutralHedge {
         aux_price: Some(0.5),
-        con_id: 265598,
+        contract_id: 265598,
         open_close: Some(OrderOpenClose::Open),
         short_sale: third_party("XYZ"),
         ..DeltaNeutralHedge::new(OrderType::Relative)
