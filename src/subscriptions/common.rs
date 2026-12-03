@@ -75,8 +75,10 @@ impl<T> SubscriptionItem<T> {
 ///
 /// Yielded in-band as [`SubscriptionItem::Gap`]. Readers that assemble a
 /// complete result (`collect_to_end_within`, `next_batch` and what is built on
-/// them) fail with [`Error::Gap`] instead, since the rows would be incomplete.
-/// Either way, treat state built from earlier items as stale and resync it.
+/// them) fail with [`Error::Gap`] instead, since the rows would be incomplete;
+/// `collect_for` and `collect_until` stop at the gap and return it in a
+/// [`CollectError`] with the rows read before it. Either way, treat state
+/// built from earlier items as stale and resync it.
 ///
 /// `#[non_exhaustive]`: every gap calls for the same resync, so a `match`
 /// handles the causes it reports on and resyncs in a `_` arm.
@@ -136,6 +138,41 @@ impl std::fmt::Display for Gap {
             Gap::Reconnected => write!(f, "transport reconnected; new session"),
             Gap::LiveUpdatesLost => write!(f, "TWS ended the request (10182); reopened"),
         }
+    }
+}
+
+/// A terminal error that ended `Subscription::collect_for` or `collect_until`,
+/// with the rows collected before it.
+///
+/// `?` in a function returning [`Error`] converts it to [`error`](Self::error)
+/// and drops the rows.
+///
+/// # Examples
+///
+/// ```
+/// use ibapi::subscriptions::{CollectError, Gap};
+/// use ibapi::Error;
+///
+/// let failed = CollectError { error: Error::Gap(Gap::Lagged { skipped: 3 }), rows: vec![1.5, 1.6] };
+/// assert_eq!(failed.to_string(), "stream gap: fell behind; 3 frames dropped (2 rows collected before it)");
+///
+/// let error: Error = failed.into();
+/// assert!(matches!(error, Error::Gap(Gap::Lagged { skipped: 3 })));
+/// ```
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("{error} ({} rows collected before it)", .rows.len())]
+pub struct CollectError<T> {
+    /// The terminal error: a TWS rejection ([`Error::Notice`]), a [`Error::Gap`],
+    /// a lost connection, a decode error.
+    #[source]
+    pub error: Error,
+    /// The data items collected before the error, in arrival order.
+    pub rows: Vec<T>,
+}
+
+impl<T> From<CollectError<T>> for Error {
+    fn from(error: CollectError<T>) -> Self {
+        error.error
     }
 }
 
@@ -219,6 +256,15 @@ impl CollectStop {
             CollectStop::Closed => Err(Error::UnexpectedEndOfStream),
             CollectStop::Deadline => Err(Error::Timeout),
             CollectStop::Error(e) => Err(e),
+        }
+    }
+
+    /// The `collect_for` / `collect_until` result: the rows read, or the
+    /// terminal error with them. A deadline or a closed stream is a normal end.
+    pub(crate) fn into_collected<T>(self, rows: Vec<T>) -> Result<Vec<T>, CollectError<T>> {
+        match self {
+            CollectStop::Error(error) => Err(CollectError { error, rows }),
+            CollectStop::EndMarker | CollectStop::Closed | CollectStop::Deadline | CollectStop::Stopped => Ok(rows),
         }
     }
 

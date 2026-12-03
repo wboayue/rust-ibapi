@@ -77,6 +77,7 @@ rows and notes.
 | [Config vocabulary fields are open enums](#config-vocabulary-fields-are-open-enums) | mixed | an empty value is no longer written back by `update_config`; serde: stored `""` loads as `None` |
 | [`Subscription::cancel_and_drain` takes a `Duration`](#subscriptioncancel_and_drain-takes-a-duration) | compile |  |
 | [`StartupMessage::Execution` is `StartupMessage::ExecutionData`](#startupmessageexecution-is-startupmessageexecutiondata) | compile |  |
+| [`collect_for` and `collect_until` return a terminal error with the rows](#collect_for-and-collect_until-return-a-terminal-error-with-the-rows) | mixed | `.iter().count()`, `{:?}` and a generic `for` loop over the result see the `Result`, not the rows |
 
 **[Contracts](#contracts)**
 
@@ -1128,6 +1129,49 @@ if let StartupMessage::ExecutionData(data) = msg { /* data.execution, data.contr
 The compiler finds every use of the old name. `StartupMessage` is `#[non_exhaustive]`, so a
 `match` already has a `_` arm: an `Execution` arm that is deleted rather than renamed compiles,
 and executions then fall to the `_` arm without a report. `StartupMessage` has no serde derive.
+
+### `collect_for` and `collect_until` return a terminal error with the rows
+
+`Subscription::collect_for(timeout)` and `collect_until(timeout, stop)` (async and blocking)
+returned a `Vec<T>`. When the stream ended with a terminal error, such as a TWS rejection, they
+logged it at `warn!` and returned the rows read so far, so a refused request looked like an empty
+or short result. They now return `Result<Vec<T>, CollectError<T>>`. `CollectError` (in
+`ibapi::subscriptions` and the prelude) holds the `error` and the `rows` read before it:
+
+| Outcome | 5.x | 6.0 |
+|---|---|---|
+| `timeout` passes | `rows` | `Ok(rows)` |
+| Stream ends, end marker or snapshot end | `rows` | `Ok(rows)` |
+| `stop` returns `true` | `rows` | `Ok(rows)` |
+| Terminal error (a TWS rejection, `ConnectionReset`, a decode error, ...) | `rows`, error logged | `Err(CollectError { error, rows })` |
+| Consumer fell behind, frames dropped (async) | `rows`, lag logged | `Err(CollectError { error: Error::Gap(..), rows })` |
+| Transport reconnected (`order_update_stream` only) | collection went on | `Err(CollectError { error: Error::Gap(..), rows })` |
+
+```rust,ignore
+// 5.x
+let ticks = subscription.collect_for(Duration::from_secs(5));
+
+// 6.0, the rows whatever ended the collection
+let ticks = match subscription.collect_for(Duration::from_secs(5)) {
+    Ok(ticks) => ticks,
+    Err(failed) => {
+        log::warn!("{}", failed.error);
+        failed.rows
+    }
+};
+
+// 6.0, in a function returning ibapi::Error: the error, rows dropped
+let ticks = subscription.collect_for(Duration::from_secs(5))?;
+```
+
+The compiler finds every call that uses the result as a `Vec` (`len`, indexing, a `for` loop
+over its items as `T`, passing it on). It does not catch three forms that still compile:
+`collect_for(t).iter().count()` counts the `Result` (1 on `Ok`, 0 on `Err`), not the rows;
+printing the result with `{:?}` shows `Ok([..])` or `Err(..)`; a `for row in collect_for(t)`
+whose body uses `row` only generically (`{:?}`) runs once with the whole `Vec`, or not at all on
+`Err`, and draws the `for_loops_over_fallibles` warning. A call whose result is discarded draws
+`unused_must_use`.
+
 ## Contracts
 
 ### `ComboLegOpenClose` and `MarketDataType` keep unrecognized codes
@@ -3328,8 +3372,8 @@ to 1000 a few more than `n`, always whole seconds of ticks; once no replay came 
 
 ### `snapshot_once` is `fetch_snapshot`, which returns a rejection as an error
 
-`MarketDataBuilder::snapshot_once(timeout)` collected with `collect_for`, which logs a terminal
-error and returns what it has. A rejected snapshot came back as `Ok` with the ticks read before
+`MarketDataBuilder::snapshot_once(timeout)` collected with `collect_for`, which logged a terminal
+error and returned what it had. A rejected snapshot came back as `Ok` with the ticks read before
 the error: live, a snapshot of VOD on LSE without the market data permission drew 10090, then
 354, and `snapshot_once` returned `Ok` with one tick. A snapshot that timed out came back as `Ok`
 with partial ticks.
@@ -3357,7 +3401,9 @@ the request at the latest, with the ticks it has. Live, stocks, ES and EUR.USD e
 0.6 s, but an after-hours option took 11.5 to 11.7 s (paper IB Gateway 226, 2026-12-02), so a
 5 s timeout that returned that option's partial ticks before now returns `Err(Error::Timeout)`.
 Use more than 11 s. To keep partial ticks, subscribe with `.snapshot().subscribe()`
-and call `collect_for(timeout)` on the subscription, as `snapshot_once` did.
+and call `collect_for(timeout)` on the subscription: it returns the ticks read within `timeout` as
+`Ok`, and after a rejection the error with the ticks read before it
+([`CollectError`](#collect_for-and-collect_until-return-a-terminal-error-with-the-rows)).
 
 ### `market_depth` takes its row count as `u16`
 

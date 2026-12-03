@@ -203,6 +203,56 @@ fn collect_stop_into_result() {
 }
 
 #[test]
+fn collect_stop_into_collected() {
+    let rows = || vec![1, 2];
+
+    for stop in [CollectStop::EndMarker, CollectStop::Closed, CollectStop::Deadline, CollectStop::Stopped] {
+        assert_eq!(stop.into_collected(rows()).unwrap(), vec![1, 2]);
+    }
+    match CollectStop::Error(Error::Gap(Gap::Lagged { skipped: 2 })).into_collected(rows()) {
+        Err(CollectError {
+            error: Error::Gap(gap),
+            rows,
+        }) => {
+            assert_eq!(gap, Gap::Lagged { skipped: 2 });
+            assert_eq!(rows, vec![1, 2]);
+        }
+        other => panic!("expected a gap with the rows, got {other:?}"),
+    }
+}
+
+#[test]
+fn collect_error_display_counts_rows() {
+    let failed = CollectError {
+        error: Error::Notice(Notice::synthesized(354, "Requested market data is not subscribed.".to_string())),
+        rows: vec![1, 2, 3],
+    };
+    let error = failed.error.to_string();
+
+    assert_eq!(failed.to_string(), format!("{error} (3 rows collected before it)"));
+    assert_eq!(
+        std::error::Error::source(&failed).map(ToString::to_string),
+        Some(error),
+        "the inner error is the source"
+    );
+}
+
+#[test]
+fn collect_error_converts_to_its_error() {
+    let notice = Notice::synthesized(354, "Requested market data is not subscribed.".to_string());
+    let failed = CollectError {
+        error: Error::Notice(notice.clone()),
+        rows: vec![1],
+    };
+
+    // What `?` does in a function returning `Error`: the rows are dropped.
+    match Error::from(failed) {
+        Error::Notice(inner) => assert_eq!(inner, notice),
+        other => panic!("expected the notice, got {other:?}"),
+    }
+}
+
+#[test]
 fn gap_as_error_fails_only_gaps() {
     for gap in [Gap::Lagged { skipped: 2 }, Gap::Reconnected] {
         assert!(matches!(
