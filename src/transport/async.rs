@@ -32,8 +32,8 @@ use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tokio_stream::wrappers::BroadcastStream;
 
 use crate::accounts::AccountId;
-use crate::client::handshake_state::HandshakeState;
 use crate::client::ids::{OrderId, RequestId, WireId};
+use crate::client::server_assigned::ServerAssigned;
 use crate::connection::r#async::AsyncConnection;
 use crate::messages::{is_cancel_frame, IncomingMessages, OutgoingMessages, ResponseMessage};
 use crate::notices::NoticeEvent;
@@ -586,11 +586,11 @@ pub struct AsyncTcpMessageBus<S: AsyncStream = AsyncSocket> {
     /// Latching shutdown flag, shared with the connection so a reconnect in
     /// progress sees the request.
     shutdown: Arc<ShutdownSignal>,
-    /// The client state a reconnect's handshake refreshes (order-id floor,
-    /// server version). Installed once via [`Self::set_handshake_state`]
-    /// before the processing task starts; absent in bus-only test fixtures,
-    /// which never reconnect a client.
-    handshake_state: OnceLock<HandshakeState>,
+    /// The client state TWS assigns (order-id floor, server version), refreshed
+    /// by a reconnect's handshake and a listed foreign order. Installed once
+    /// via [`Self::set_server_assigned`] before the processing task starts; absent in
+    /// bus-only test fixtures, which never reconnect a client.
+    server_assigned: OnceLock<ServerAssigned>,
     /// See [`AsyncMessageBus::session_generation`]; bumped in `reset_channels`.
     session_generation: AtomicU64,
     /// Outbound rate limiter, if the client was built with one. Installed
@@ -652,7 +652,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
             runtime: Handle::current(),
             process_task: std::sync::Mutex::new(None),
             shutdown,
-            handshake_state: OnceLock::new(),
+            server_assigned: OnceLock::new(),
             session_generation: AtomicU64::new(0),
             rate_limiter: OnceLock::new(),
             connection_state: Arc::new(ConnectionSignal::default()),
@@ -709,8 +709,8 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
     /// Installs the client state a successful reconnect refreshes from its
     /// handshake. Called exactly once, before [`Self::process_messages`]
     /// starts the processing task.
-    pub(crate) fn set_handshake_state(&self, state: HandshakeState) {
-        self.handshake_state.set(state).expect("handshake state installed twice");
+    pub(crate) fn set_server_assigned(&self, state: ServerAssigned) {
+        self.server_assigned.set(state).expect("server-assigned state installed twice");
     }
 
     /// Installs the outbound rate limiter. Called at most once, before the
@@ -780,8 +780,8 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
                                         }
 
                                         // Before reporting the session as live; see
-                                        // `HandshakeState::refresh`.
-                                        if let Some(state) = message_bus.handshake_state.get() {
+                                        // `ServerAssigned::refresh`.
+                                        if let Some(state) = message_bus.server_assigned.get() {
                                             state.refresh(&message_bus.connection.connection_metadata().await);
                                         }
 
@@ -1060,7 +1060,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
 
         if !foreign {
             self.order_taps.publish_status(&message);
-        } else if let (Some(state), Some(order_id)) = (self.handshake_state.get(), listed_foreign_order(&message, foreign)) {
+        } else if let (Some(state), Some(order_id)) = (self.server_assigned.get(), listed_foreign_order(&message, foreign)) {
             state.raise_past_listed_order(order_id);
         }
 
