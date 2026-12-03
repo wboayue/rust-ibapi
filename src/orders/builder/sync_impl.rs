@@ -2,7 +2,7 @@ use super::order_builder::{AttachedOrdersBuilder, BracketOrderBuilder, ClientBou
 use super::types::{AttachedOrderIds, BracketOrderIds};
 use crate::client::sync::Client;
 use crate::errors::Error;
-use crate::orders::{Action, OrderId, OrderType};
+use crate::orders::{Action, OrderType};
 impl OrderBuilder<ClientBound<'_, Client>, Action, OrderType> {
     /// Submit the order synchronously
     /// Returns the order ID assigned to the submitted order
@@ -12,6 +12,23 @@ impl OrderBuilder<ClientBound<'_, Client>, Action, OrderType> {
     /// [`Error::InvalidArgument`] for a required input the typestate can't see (see
     /// [`OrderBuilder::build`]); [`Error::OrderIdInRequestRange`] if the client's next order id
     /// has reached 1,500,000,000 (reserved for request ids).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// let contract = Contract::stock("AAPL").build();
+    /// let order_id = client
+    ///     .order(&contract)
+    ///     .buy(100)
+    ///     .limit(150.0)
+    ///     .submit()
+    ///     .expect("submit failed");
+    /// println!("submitted order {order_id}");
+    /// ```
     pub fn submit(self) -> Result<i32, Error> {
         let ClientBound { client, contract } = self.target;
         let order_id = client.next_order_id();
@@ -79,10 +96,30 @@ impl BracketOrderBuilder<'_, Client, OrderType, f64, f64> {
     /// the error's `sent` ids (live: 2026-11-27, paper Gateway, server 226). If the parent's send
     /// is refused while the client reconnects, nothing was sent, and the error is
     /// [`Error::Reconnecting`].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// let contract = Contract::stock("AAPL").build();
+    /// let ids = client
+    ///     .order(&contract)
+    ///     .buy(100)
+    ///     .bracket()
+    ///     .entry_limit(150.0)
+    ///     .take_profit(160.0)
+    ///     .stop_loss(145.0)
+    ///     .submit_all()
+    ///     .expect("submit_all failed");
+    /// println!("parent {} take-profit {} stop-loss {}", ids.parent, ids.take_profit, ids.stop_loss);
+    /// ```
     pub fn submit_all(self) -> Result<BracketOrderIds, Error> {
         let ClientBound { client, contract } = self.parent_builder.target;
         let (orders, ids) = self.build_with_ids(|| client.next_order_id())?;
-        client.submit_orders(orders.iter().map(|order| (OrderId::from(order.order_id), contract, order)))?;
+        client.submit_orders(orders.iter().map(|order| (order.order_id, contract, order)))?;
         Ok(ids)
     }
 }

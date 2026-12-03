@@ -90,11 +90,10 @@ fn over_margin_frame_waits_for_the_rejection() {
 }
 
 #[test]
-fn reply_deadline_uses_the_configured_timeout_when_representable() {
+fn reply_deadline_is_none_for_an_unrepresentable_wait() {
     let start = Instant::now();
-    let timeout = ONE_SHOT_TIMEOUT * 2;
+    let wait = Duration::from_secs(60);
 
-    assert_eq!(reply_deadline(start, None), Some(start + ONE_SHOT_TIMEOUT));
-    assert_eq!(reply_deadline(start, Some(timeout)), Some(start + timeout));
-    assert_eq!(reply_deadline(start, Some(Duration::MAX)), None);
+    assert_eq!(reply_deadline(start, wait), Some(start + wait));
+    assert_eq!(reply_deadline(start, Duration::MAX), None);
 }

@@ -56,12 +56,12 @@ fn parse_time_zone(name: &str) -> Result<&'static Tz, Error> {
 const DASHED_DATE_TIME: &[FormatItem<'static>] = format_description!("[year][month][day]-[hour]:[minute]:[second]");
 
 fn parse_schedule_date_time(text: &str, time_zone: &Tz) -> Result<OffsetDateTime, Error> {
-    let schedule_date_time = PrimitiveDateTime::parse(text, DASHED_DATE_TIME)?;
+    let schedule_date_time = PrimitiveDateTime::parse(text, DASHED_DATE_TIME).map_err(|e| Error::invalid_value(text, e.to_string()))?;
     Ok(resolve_local(schedule_date_time, time_zone))
 }
 
 fn parse_yyyymmdd(text: &str) -> Result<Date, Error> {
-    Ok(Date::parse(text, format_description!("[year][month][day]"))?)
+    Date::parse(text, format_description!("[year][month][day]")).map_err(|e| Error::invalid_value(text, e.to_string()))
 }
 
 /// Parses the two wire-verified renderings `HistoricalDataEnd` carries in its
@@ -88,7 +88,8 @@ fn parse_historical_data_end_timestamp(text: &str) -> Result<OffsetDateTime, Err
     };
     // Wall clock before zone, so a malformed clock reports a parse error rather than
     // an unsupported timezone.
-    let wall_clock = PrimitiveDateTime::new(parse_yyyymmdd(date)?, Time::parse(time, format_description!("[hour]:[minute]:[second]"))?);
+    let time = Time::parse(time, format_description!("[hour]:[minute]:[second]")).map_err(|e| Error::invalid_value(time, e.to_string()))?;
+    let wall_clock = PrimitiveDateTime::new(parse_yyyymmdd(date)?, time);
     let zone = parse_time_zone(zone_name.trim())?;
     Ok(resolve_local(wall_clock, zone))
 }

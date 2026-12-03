@@ -3,7 +3,7 @@
 //! # Usage
 //!
 //! ```bash
-//! cargo run --no-default-features --features sync --example historical_schedules_ending_now
+//! cargo run --no-default-features --features sync --example historical_schedule_ending_now
 //! ```
 
 use clap::{arg, Command};
@@ -15,7 +15,7 @@ use ibapi::market_data::historical::ToDuration;
 fn main() {
     env_logger::init();
 
-    let matches = Command::new("historical_schedules_ending_now")
+    let matches = Command::new("historical_schedule_ending_now")
         .about("Gets last 7 days of schedules for given stock")
         .arg(arg!(<STOCK_SYMBOL>).required(true))
         .arg(arg!(--connection_string <VALUE>).default_value("127.0.0.1:4002"))
@@ -29,7 +29,7 @@ fn main() {
     let contract = Contract::stock(stock_symbol.as_str()).build();
 
     let schedule = client
-        .historical_schedules(&contract, 7.days())
+        .historical_schedule(&contract, 7.days())
         .fetch()
         .expect("historical schedule request failed");
 

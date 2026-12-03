@@ -2,7 +2,6 @@
 
 use std::time::{Duration, Instant};
 
-use crate::common::request_helpers::ONE_SHOT_TIMEOUT;
 use crate::orders::OrderState;
 
 /// Assembles the answer to a what-if order from the open-order frames TWS replies with.
@@ -35,8 +34,8 @@ impl WhatIfReply {
     }
 }
 
-pub(crate) fn reply_deadline(start: Instant, timeout: Option<Duration>) -> Option<Instant> {
-    start.checked_add(timeout.unwrap_or(ONE_SHOT_TIMEOUT))
+pub(crate) fn reply_deadline(start: Instant, wait: Duration) -> Option<Instant> {
+    start.checked_add(wait)
 }
 
 #[cfg(test)]

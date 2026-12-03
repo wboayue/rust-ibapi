@@ -247,20 +247,21 @@ fn decode_historical_data_end_rejected_renderings() {
     // (#904). A malformed clock is a parse error;
     // only a well-formed clock with an unknown zone is UnsupportedTimeZone, and the
     // error carries the whole zone name.
+    // (rendering, the text `Error::Parse` reports in `value`)
     let parse_errors = [
-        "",
-        "20260101 09:30:00",
-        "20260101  09:30:00 US/Eastern",
-        "2026-01-01 09:30:00",
-        "2026-01-01 09:30:00 UTC",
-        "20260101 09:30:00.0 US/Eastern",
-        "20260101 09:30 US/Eastern",
-        "20260101-09:30",
+        ("", ""),
+        ("20260101 09:30:00", "20260101 09:30:00"),
+        ("20260101  09:30:00 US/Eastern", ""),
+        ("2026-01-01 09:30:00", "2026-01-01 09:30:00"),
+        ("2026-01-01 09:30:00 UTC", "2026-01-01"),
+        ("20260101 09:30:00.0 US/Eastern", "09:30:00.0"),
+        ("20260101 09:30 US/Eastern", "09:30"),
+        ("20260101-09:30", "20260101-09:30"),
     ];
-    for rendering in parse_errors {
+    for (rendering, expected) in parse_errors {
         let err = super::parse_historical_data_end_timestamp(rendering).unwrap_err();
         assert!(
-            matches!(err, Error::Parse { .. } | Error::ParseTime(_)),
+            matches!(err, Error::Parse { ref value, .. } if value == expected),
             "rendering: {rendering:?} -> {err:?}"
         );
     }
@@ -290,6 +291,27 @@ fn decode_historical_schedule_proto_works() {
     assert_eq!(result.time_zone, "US/Eastern");
     assert_eq!(result.sessions.len(), 1);
     assert_eq!(result.sessions[0].reference, date!(2026 - 01 - 02));
+}
+
+#[test]
+fn decode_historical_schedule_rejects_malformed_session_times() {
+    let schedule = |start: &str, ref_date: &str| crate::proto::HistoricalSchedule {
+        req_id: Some(1),
+        start_date_time: Some("20260101-09:30:00".into()),
+        end_date_time: Some("20260105-16:00:00".into()),
+        time_zone: Some("US/Eastern".into()),
+        historical_sessions: vec![crate::proto::HistoricalSession {
+            start_date_time: Some(start.into()),
+            end_date_time: Some("20260102-16:00:00".into()),
+            ref_date: Some(ref_date.into()),
+        }],
+    };
+
+    let err = decode_historical_schedule_proto(schedule("20260102 09:30:00", "20260102")).unwrap_err();
+    assert!(matches!(err, Error::Parse { ref value, .. } if value == "20260102 09:30:00"), "{err:?}");
+
+    let err = decode_historical_schedule_proto(schedule("20260102-09:30:00", "2026-01-02")).unwrap_err();
+    assert!(matches!(err, Error::Parse { ref value, .. } if value == "2026-01-02"), "{err:?}");
 }
 
 #[test]

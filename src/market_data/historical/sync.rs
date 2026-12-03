@@ -4,7 +4,7 @@ use time::OffsetDateTime;
 
 use crate::client::blocking::ClientRequestBuilders;
 use crate::client::ids::RequestId;
-use crate::common::request_helpers::{self, empty_on_end_of_stream};
+use crate::common::request_helpers::{self, empty_on_end_of_stream, OneShotKind};
 use crate::common::retry::blocking::retry_on_connection_reset;
 use crate::contracts::Contract;
 use crate::subscriptions::sync::Subscription;
@@ -20,6 +20,14 @@ use crate::market_data::TradingHours;
 
 impl Client {
     /// Returns the timestamp of earliest available historical data for a contract and data type.
+    ///
+    /// # Arguments
+    /// * `contract` - [Contract] to retrieve the head timestamp for.
+    /// * `what_to_show` - requested bar type: [WhatToShow].
+    /// * `trading_hours` - Use [TradingHours::Regular] for data generated only during regular trading hours, or [TradingHours::Extended] to include data from outside regular trading hours.
+    ///
+    /// # Errors
+    /// [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
     ///
     /// # Examples
     ///
@@ -37,7 +45,7 @@ impl Client {
     ///
     /// let result = client.head_timestamp(&contract, what_to_show, trading_hours).expect("head timestamp failed");
     ///
-    /// print!("head_timestamp: {result:?}");
+    /// println!("head_timestamp: {result:?}");
     /// ```
     pub fn head_timestamp(&self, contract: &Contract, what_to_show: WhatToShow, trading_hours: TradingHours) -> Result<OffsetDateTime, Error> {
         request_helpers::blocking::one_shot_cancelling::<HeadTimestampRequest>(self, |request_id| {
@@ -116,14 +124,14 @@ impl Client {
     ///
     /// // Anchored to a specific end date:
     /// let schedule = client
-    ///     .historical_schedules(&contract, 30.days())
+    ///     .historical_schedule(&contract, 30.days())
     ///     .ending(datetime!(2023-04-15 0:00 UTC))
     ///     .fetch()
     ///     .expect("historical schedule request failed");
     ///
     /// // Extended-hours sessions, ending now:
     /// let schedule = client
-    ///     .historical_schedules(&contract, 30.days())
+    ///     .historical_schedule(&contract, 30.days())
     ///     .trading_hours(TradingHours::Extended)
     ///     .fetch()
     ///     .expect("historical schedule request failed");
@@ -132,7 +140,7 @@ impl Client {
     ///     println!("{session:?}");
     /// }
     /// ```
-    pub fn historical_schedules<'a>(&'a self, contract: &'a Contract, duration: Duration) -> super::HistoricalScheduleBuilder<'a, Self> {
+    pub fn historical_schedule<'a>(&'a self, contract: &'a Contract, duration: Duration) -> super::HistoricalScheduleBuilder<'a, Self> {
         super::HistoricalScheduleBuilder::new(self, contract, duration)
     }
 
@@ -189,21 +197,27 @@ impl Client {
         super::HistoricalTicksBuilder::new(self, contract)
     }
 
-    /// Requests data histogram of specified contract.
+    /// Requests a histogram of the contract's traded volume by price over a period.
     ///
     /// # Arguments
-    /// * `contract`  - [Contract] to retrieve [Histogram Entries](HistogramEntry) for.
+    /// * `contract`      - [Contract] to retrieve [Histogram Entries](HistogramEntry) for.
+    /// * `period`        - How far back the histogram reaches, ending now: any [`Duration`],
+    ///   such as `3.days()`, `2.weeks()` or `Duration::MONTH`. TWS answered seconds through
+    ///   years (live: 2026-12-02, paper, after hours: "1 year" took 95 s, "2 years" 166 s). A
+    ///   count of seconds is not the same span as the matching days or weeks (`docs/wire-facts/market-data.md#histogram-periods-spell-the-unit-out`).
     /// * `trading_hours` - Regular trading hours only, or include extended hours.
-    /// * `period`    - The time period of each histogram bar (e.g., `BarSize::Day`, `BarSize::Week`, `BarSize::Month`).
+    ///
+    /// # Errors
+    /// - [`Error::Validation`], with nothing sent, for a `period` whose count is zero or
+    ///   negative: TWS rejects it with 321.
+    /// - [`Error::Timeout`] if TWS hasn't answered within the client's one-shot bound; see [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout).
     ///
     /// # Examples
     ///
     /// ```no_run
-    /// use time::macros::datetime;
-    ///
     /// use ibapi::contracts::Contract;
     /// use ibapi::client::blocking::Client;
-    /// use ibapi::market_data::historical::BarSize;
+    /// use ibapi::market_data::historical::ToDuration;
     /// use ibapi::market_data::TradingHours;
     ///
     /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
@@ -211,16 +225,17 @@ impl Client {
     /// let contract = Contract::stock("GM").build();
     ///
     /// let histogram = client
-    ///     .histogram_data(&contract, TradingHours::Regular, BarSize::Week)
+    ///     .histogram_data(&contract, 3.days(), TradingHours::Regular)
     ///     .expect("histogram request failed");
     ///
     /// for item in &histogram {
     ///     println!("{item:?}");
     /// }
     /// ```
-    pub fn histogram_data(&self, contract: &Contract, trading_hours: TradingHours, period: BarSize) -> Result<Vec<HistogramEntry>, Error> {
+    pub fn histogram_data(&self, contract: &Contract, period: Duration, trading_hours: TradingHours) -> Result<Vec<HistogramEntry>, Error> {
+        let period = period.check()?;
         request_helpers::blocking::one_shot_cancelling::<HistogramRequest>(self, |request_id| {
-            encoders::encode_request_histogram_data(request_id, contract, trading_hours.use_rth(), period)
+            encoders::encode_request_histogram_data(request_id, contract, period, trading_hours.use_rth())
         })
         .or_else(empty_on_end_of_stream)
     }
@@ -229,7 +244,7 @@ impl Client {
 pub(crate) fn historical_data(client: &Client, request: BarRequest, request_id: RequestId) -> Result<HistoricalData, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
     // One deadline for both reads and every resend.
-    let deadline = request_helpers::blocking::one_shot_deadline(client);
+    let deadline = request_helpers::blocking::one_shot_deadline(client, OneShotKind::Download);
     let mut first_id = Some(request_id);
 
     retry_on_connection_reset(client, deadline, || {
@@ -264,6 +279,7 @@ pub(crate) fn historical_data_updates(
     request_id: RequestId,
     buffer_limit: Option<usize>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
+    common::validate_historical_data(request.end_date, request.what_to_show)?;
     let message = request.encode(request_id.raw(), true)?;
     let context = client.decoder_context().with_keep_up_to_date(true);
     client
@@ -297,7 +313,7 @@ pub(crate) fn historical_ticks<T: TickDecoder<T>>(
     trading_hours: TradingHours,
     ignore_size: bool,
 ) -> Result<Vec<T>, Error> {
-    let deadline = request_helpers::blocking::one_shot_deadline(client);
+    let deadline = request_helpers::blocking::one_shot_deadline(client, OneShotKind::Download);
 
     retry_on_connection_reset(client, deadline, || {
         request_helpers::blocking::check_deadline(deadline)?;
@@ -330,7 +346,7 @@ pub(crate) fn historical_ticks<T: TickDecoder<T>>(
 
 // Pages `historical_ticks` backward from `end`, back to `start` or until `limit` ticks; see
 // `TickPages` for the rules. Each page is one `historical_ticks` call, so it takes its own
-// `one_shot_timeout` deadline and is resent after a connection reset. Same builder-to-encoder
+// one-shot bound deadline and is resent after a connection reset. Same builder-to-encoder
 // seam as `historical_ticks`.
 pub(crate) fn historical_ticks_between<T: TickDecoder<T> + PagedTick>(
     client: &Client,

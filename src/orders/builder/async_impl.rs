@@ -2,8 +2,7 @@ use super::order_builder::{AttachedOrdersBuilder, BracketOrderBuilder, ClientBou
 use super::types::{AttachedOrderIds, BracketOrderIds};
 use crate::client::r#async::Client;
 use crate::errors::Error;
-use crate::orders::{Action, OrderId, OrderType};
-
+use crate::orders::{Action, OrderType};
 impl OrderBuilder<ClientBound<'_, Client>, Action, OrderType> {
     /// Submit the order asynchronously
     /// Returns the order ID assigned to the submitted order
@@ -15,6 +14,17 @@ impl OrderBuilder<ClientBound<'_, Client>, Action, OrderType> {
     /// has reached 1,500,000,000 (reserved for request ids).
     ///
     /// # Examples
+    ///
+    /// ```no_run
+    /// # async fn run(client: &ibapi::Client) -> Result<(), ibapi::Error> {
+    /// use ibapi::contracts::Contract;
+    ///
+    /// let contract = Contract::stock("AAPL").build();
+    /// let order_id = client.order(&contract).buy(100).limit(150.0).submit().await?;
+    /// println!("submitted order {order_id}");
+    /// # Ok(())
+    /// # }
+    /// ```
     ///
     /// `submit` needs a side and an order type. Without the order type:
     ///
@@ -159,9 +169,7 @@ impl BracketOrderBuilder<'_, Client, OrderType, f64, f64> {
     pub async fn submit_all(self) -> Result<BracketOrderIds, Error> {
         let ClientBound { client, contract } = self.parent_builder.target;
         let (orders, ids) = self.build_with_ids(|| client.next_order_id())?;
-        client
-            .submit_orders(orders.iter().map(|order| (OrderId::from(order.order_id), contract, order)))
-            .await?;
+        client.submit_orders(orders.iter().map(|order| (order.order_id, contract, order))).await?;
         Ok(ids)
     }
 }

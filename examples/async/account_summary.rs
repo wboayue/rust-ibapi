@@ -8,7 +8,6 @@
 //!
 //! Make sure TWS or IB Gateway is running with API connections enabled
 
-use ibapi::accounts::types::AccountGroup;
 use ibapi::prelude::*;
 
 #[tokio::main]
@@ -28,7 +27,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         AccountSummaryTags::BUYING_POWER,
     ];
 
-    let subscription = client.account_summary(&AccountGroup("All".to_string()), tags).await?;
+    let subscription = client.account_summary("All", tags).await?;
 
     let mut subscription = subscription.filter_data();
     while let Some(result) = subscription.next().await {
