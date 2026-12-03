@@ -357,8 +357,9 @@ pub mod sync_impl {
         /// apart), and the last wait is cut so the last attempt starts as
         /// `budget` ends. Each attempt runs to its own limits (a startup reply
         /// waits up to 30 s). When the budget ends, the last attempt's error is
-        /// returned; a 10141 there means a paper TWS is waiting for a person to
-        /// accept its disclaimer. `budget` must be longer than zero, or the
+        /// returned; a 10141 there means the paper TWS had not taken a session
+        /// by then, and if it persists, accept its disclaimer in TWS. `budget`
+        /// must be longer than zero, or the
         /// connect fails with [`Error::InvalidArgument`]. A notice stream from
         /// `connect_with_notice_stream` also receives each failed attempt's
         /// handshake notices, such as each 10141.
@@ -771,8 +772,9 @@ pub mod async_impl {
         /// apart), and the last wait is cut so the last attempt starts as
         /// `budget` ends. Each attempt runs to its own limits (a startup reply
         /// waits up to 30 s). When the budget ends, the last attempt's error is
-        /// returned; a 10141 there means a paper TWS is waiting for a person to
-        /// accept its disclaimer. `budget` must be longer than zero, or the
+        /// returned; a 10141 there means the paper TWS had not taken a session
+        /// by then, and if it persists, accept its disclaimer in TWS. `budget`
+        /// must be longer than zero, or the
         /// connect fails with [`Error::InvalidArgument`]. A notice stream from
         /// `connect_with_notice_stream` also receives each failed attempt's
         /// handshake notices, such as each 10141.

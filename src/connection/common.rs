@@ -345,18 +345,18 @@ impl ConnectionProtocol for ConnectionHandler {
                 let proto: crate::proto::ManagedAccounts = message.proto()?;
                 info.managed_accounts = proto.accounts_list;
             }
-            // TWS answers a held client id with this one frame, then closes the
-            // socket; reading on would end in an EOF that looks like a network
-            // failure. Still logged and delivered like any handshake notice.
-            IncomingMessages::Error if Notice::from(message).code == CLIENT_ID_IN_USE_CODE => {
+            IncomingMessages::Error => {
+                // Still logged and delivered like any handshake notice.
                 dispatch_unsolicited_message(message, ctx);
-                return Err(Error::ClientIdInUse { client_id: ctx.client_id });
-            }
-            // A paper TWS that will not take the session yet sends this, then
-            // resets the socket; the reset says less than the notice.
-            IncomingMessages::Error if Notice::from(message).code == PAPER_DISCLAIMER_CODE => {
-                dispatch_unsolicited_message(message, ctx);
-                return Err(Error::Notice(Notice::from(message)));
+                // TWS answers a held client id, and a paper TWS not yet taking
+                // sessions, with this one frame, then closes the socket; reading
+                // on would end in a reset or end of file that says less.
+                let notice = Notice::from(message);
+                match notice.code {
+                    CLIENT_ID_IN_USE_CODE => return Err(Error::ClientIdInUse { client_id: ctx.client_id }),
+                    PAPER_DISCLAIMER_CODE => return Err(Error::Notice(notice)),
+                    _ => {}
+                }
             }
             _ => dispatch_unsolicited_message(message, ctx),
         }

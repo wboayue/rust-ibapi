@@ -16,7 +16,7 @@ use crate::messages::encode_raw_length;
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum TurnAway {
     /// Close it with the handshake request unread, so the client meets a reset,
-    /// as after notice 10141 from a restarting TWS.
+    /// as a restarting TWS resets a handshake.
     Reset,
     /// Read the handshake request, then close it, so the client meets end of file.
     Close,

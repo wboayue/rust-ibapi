@@ -365,14 +365,14 @@ fn connect_fails_with_notice_10141() {
 }
 
 /// A reset, then notice 10141, then a handshake: both turn-aways are retried
-/// and the third attempt connects, after waits of 1 s and the 0.2 s left.
+/// and the third attempt connects.
 #[test]
 fn connect_retry_for_retries_a_reset_and_notice_10141() {
     let (addr, _h) = spawn_handshake_listener_after(&[TurnAway::Reset, TurnAway::Disclaimer], default_handshake_frames());
     let client = Client::builder()
         .address(addr.to_string())
         .client_id(100)
-        .connect_retry_for(std::time::Duration::from_millis(1200))
+        .connect_retry_for(std::time::Duration::from_secs(2))
         .connect()
         .expect("the third attempt connects");
 

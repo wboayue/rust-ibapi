@@ -418,7 +418,7 @@ enum Answer {
     /// Read nothing and answer nothing.
     Silent,
     /// Answer the handshake, send notice 10141 as a restarting paper TWS does,
-    /// then close.
+    /// then wait for the client to close.
     Disclaimer,
     Handshake,
 }
@@ -454,7 +454,7 @@ async fn connect_scripted(answers: &'static [Answer], budget: Option<std::time::
                         for frame in [ack, notice] {
                             let _ = tokio::io::AsyncWriteExt::write_all(&mut server, &encode_raw_length(&frame)).await;
                         }
-                        // Takes the client's next write, so the client reads the notice before the close.
+                        // Holds the stream open until the client, stopped at the notice, drops it.
                         let _ = tokio::io::AsyncReadExt::read(&mut server, &mut [0u8; 256]).await;
                     })),
                     Answer::Handshake => drop(tokio::spawn(serve_handshake(server, default_handshake_frames()))),

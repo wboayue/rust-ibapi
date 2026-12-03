@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `connect()` (sync and async) fails with `Error::Notice` (code 10141, "Paper trading disclaimer must first be accepted for API connection.") when a paper TWS sends that notice in the handshake, instead of the connection reset or end of file that follows it; a reconnect that ends on it returns the same error (#1368).
+- `connect()` (sync and async) fails with `Error::Notice` (code 10141, "Paper trading disclaimer must first be accepted for API connection.") when a paper TWS sends that notice in the handshake, instead of the connection reset or end of file that follows it (`notices::PAPER_DISCLAIMER_CODE`). A caller's own retry loop that retried that reset should also retry this notice, or use `connect_retry_for` (#1368).
 - `contract_details(..).fetch()` and `.subscribe()` (sync and async) return `Error::InvalidArgument` for a `SecurityType::Spread` (BAG) contract, and `option_chain` and `futures_option_chain` return `Error::Validation` for contract id `0`, without sending. TWS rejects both with error 321, which the caller got only after a round trip, as `Error::Notice` (for a subscription, as a stream item after `subscribe()` returned `Ok`) (#1281).
 
 ### Fixed
