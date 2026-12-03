@@ -427,19 +427,19 @@ mod sync_tests {
     }
 
     #[test]
-    fn between_split_no_data_on_every_page_returns_empty() {
+    fn between_split_no_data_on_every_page_returns_the_first_notice() {
         let bus = super::split_bus((0..3).map(super::no_data_reply).collect());
         let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
         let contract = Contract::stock("AAPL").build();
 
-        let data = client
+        let error = client
             .historical_data(&contract, BarSize::Sec)
             .between(super::SPLIT_START, super::SPLIT_END)
             .fetch()
-            .expect("fetch should return the empty range");
+            .expect_err("fetch should return the no-data notice, as one request would");
 
         super::assert_split_requests(&bus, &contract, 3);
-        super::assert_split_bars(&data, &[]);
+        super::assert_notice_error(error, TEST_REQ_ID_FIRST, 162, super::NO_DATA_MESSAGE);
     }
 
     #[test]
@@ -555,24 +555,6 @@ mod sync_tests {
         assert!(
             matches!(&future_subscribed, Error::Validation(ValidationError::InvalidRange { start: s, end: e, .. }) if *s == start && *e == end),
             "got: {future_subscribed}"
-        );
-        assert_eq!(request_message_count(&bus), 0, "nothing sent");
-    }
-
-    #[test]
-    fn between_needing_more_than_thirty_requests_errors_up_front() {
-        let (client, bus) = create_blocking_test_client_with_version(server_versions::SIZE_RULES);
-        let contract = Contract::stock("AAPL").build();
-        let end = super::SPLIT_END;
-
-        let at_limit = client
-            .historical_data(&contract, BarSize::Sec)
-            .between(end - time::Duration::seconds(60_001), end)
-            .fetch();
-
-        assert!(
-            matches!(&at_limit, Err(Error::Validation(ValidationError::InvalidRange { start, end: e, .. })) if *start == end - time::Duration::seconds(60_001) && *e == end),
-            "got: {at_limit:?}"
         );
         assert_eq!(request_message_count(&bus), 0, "nothing sent");
     }
@@ -1048,7 +1030,7 @@ mod async_tests {
         count_proto_msgs(&bus.request_messages(), OutgoingMessages::CancelHistoricalData)
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn between_splits_one_second_range_over_requests() {
         let bus = super::split_bus(super::split_replies());
         let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
@@ -1086,20 +1068,20 @@ mod async_tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn between_split_no_data_on_every_page_returns_empty() {
+    async fn between_split_no_data_on_every_page_returns_the_first_notice() {
         let bus = super::split_bus((0..3).map(super::no_data_reply).collect());
         let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
         let contract = Contract::stock("AAPL").build();
 
-        let data = client
+        let error = client
             .historical_data(&contract, BarSize::Sec)
             .between(super::SPLIT_START, super::SPLIT_END)
             .fetch()
             .await
-            .expect("fetch should return the empty range");
+            .expect_err("fetch should return the no-data notice, as one request would");
 
         super::assert_split_requests(&bus, &contract, 3);
-        super::assert_split_bars(&data, &[]);
+        super::assert_notice_error(error, TEST_REQ_ID_FIRST, 162, super::NO_DATA_MESSAGE);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1220,25 +1202,6 @@ mod async_tests {
         assert!(
             matches!(&future_subscribed, Error::Validation(ValidationError::InvalidRange { start: s, end: e, .. }) if *s == start && *e == end),
             "got: {future_subscribed}"
-        );
-        assert_eq!(request_message_count(&bus), 0, "nothing sent");
-    }
-
-    #[tokio::test]
-    async fn between_needing_more_than_thirty_requests_errors_up_front() {
-        let (client, bus) = create_test_client_with_version(server_versions::SIZE_RULES);
-        let contract = Contract::stock("AAPL").build();
-        let end = super::SPLIT_END;
-
-        let at_limit = client
-            .historical_data(&contract, BarSize::Sec)
-            .between(end - time::Duration::seconds(60_001), end)
-            .fetch()
-            .await;
-
-        assert!(
-            matches!(&at_limit, Err(Error::Validation(ValidationError::InvalidRange { start, end: e, .. })) if *start == end - time::Duration::seconds(60_001) && *e == end),
-            "got: {at_limit:?}"
         );
         assert_eq!(request_message_count(&bus), 0, "nothing sent");
     }
@@ -1567,93 +1530,5 @@ mod async_tests {
 
         subscription.cancel().await;
         assert_eq!(cancels(&bus), 1, "10299 is not a rejection; cancel still writes one");
-    }
-}
-
-mod bar_pages_tests {
-    use super::super::BarPages;
-    use crate::market_data::historical::{Bar, BarTimestamp, Duration};
-    use time::macros::datetime;
-    use time::OffsetDateTime;
-
-    const LIMIT: time::Duration = time::Duration::seconds(2000);
-
-    fn bars(times: &[OffsetDateTime]) -> Vec<Bar> {
-        times
-            .iter()
-            .map(|time| Bar {
-                date: BarTimestamp::DateTime(*time),
-                ..Bar::default()
-            })
-            .collect()
-    }
-
-    fn dates(pages: BarPages) -> Vec<BarTimestamp> {
-        pages.finish().bars.iter().map(|bar| bar.date).collect()
-    }
-
-    // TWS counts trading time, so a request ending Monday 14:40 returns Friday's last bars too
-    // (live: 2026-11-23). Its earliest bar reaches back past `start`: one request covers the range.
-    #[test]
-    fn earliest_bar_before_start_ends_the_requests() {
-        let mut pages = BarPages::new(datetime!(2026-11-20 20:50 UTC), datetime!(2026-11-23 14:40 UTC), LIMIT);
-
-        assert_eq!(pages.next_request(), Some((datetime!(2026-11-23 14:40 UTC), Duration::seconds(2000))));
-        pages.push(bars(&[
-            datetime!(2026-11-20 20:36:40 UTC),
-            datetime!(2026-11-20 20:59:59 UTC),
-            datetime!(2026-11-23 14:30:00 UTC),
-            datetime!(2026-11-23 14:39:59 UTC),
-        ]));
-
-        assert_eq!(pages.next_request(), None);
-        assert_eq!(
-            dates(pages),
-            [
-                datetime!(2026-11-20 20:59:59 UTC),
-                datetime!(2026-11-23 14:30:00 UTC),
-                datetime!(2026-11-23 14:39:59 UTC),
-            ]
-            .map(BarTimestamp::from)
-        );
-    }
-
-    // An empty reply, or one whose earliest bar is later than one limit back (sparse bars), steps
-    // back one limit: the request's trading-time duration covered at least that much wall clock.
-    #[test]
-    fn empty_or_sparse_reply_steps_back_one_limit() {
-        let mut pages = BarPages::new(datetime!(2026-11-23 15:00 UTC), datetime!(2026-11-23 16:10 UTC), LIMIT);
-
-        pages.push(Vec::new());
-        assert_eq!(pages.next_request(), Some((datetime!(2026-11-23 15:36:40 UTC), Duration::seconds(2000))));
-        pages.push(bars(&[datetime!(2026-11-23 15:05 UTC)]));
-        assert_eq!(pages.next_request(), Some((datetime!(2026-11-23 15:03:20 UTC), Duration::seconds(200))));
-        pages.push(bars(&[datetime!(2026-11-23 15:00 UTC)]));
-
-        assert_eq!(pages.next_request(), None);
-        assert_eq!(
-            dates(pages),
-            [datetime!(2026-11-23 15:00 UTC), datetime!(2026-11-23 15:05 UTC)].map(BarTimestamp::from)
-        );
-    }
-
-    #[test]
-    fn split_requests_start_at_least_half_a_second_apart() {
-        use super::super::split_request_wait;
-        use std::time::Duration as Wait;
-
-        assert_eq!(split_request_wait(Wait::ZERO), Wait::from_millis(500));
-        assert_eq!(split_request_wait(Wait::from_millis(200)), Wait::from_millis(300));
-        assert_eq!(split_request_wait(Wait::from_secs(2)), Wait::ZERO);
-    }
-
-    // TWS rejects a duration under 30 S (error 321, live: 2026-11-23).
-    #[test]
-    fn last_request_asks_for_at_least_thirty_seconds() {
-        let mut pages = BarPages::new(datetime!(2026-11-23 15:00:00 UTC), datetime!(2026-11-23 15:33:30 UTC), LIMIT);
-
-        pages.push(bars(&[datetime!(2026-11-23 15:00:10 UTC)]));
-
-        assert_eq!(pages.next_request(), Some((datetime!(2026-11-23 15:00:10 UTC), Duration::seconds(30))));
     }
 }

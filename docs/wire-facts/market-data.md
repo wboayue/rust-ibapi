@@ -371,6 +371,24 @@ TRADES, 2000 S.*
 - **Not probed:** an empty page between populated pages of the same contract, an all-empty
   split fetch, or Gateway.
 
+### A repeated historical bar request draws a pacing violation
+
+*Live 2026-12-03 15:07-15:10 UTC (Thursday, US regular hours), paper Gateway over an ssh tunnel;
+#1270.*
+
+- `between(..).fetch()` of AAPL 1-second `TRADES` bars, regular hours, over 14:30-16:00 UTC on
+  2026-12-01, then the same call at once: the first returned 5400 bars in 1.3 s; the second's
+  first request drew 162 `Historical Market Data Service error message:Historical data request
+  pacing violation` within 0.2 s.
+- In an earlier run, a full session (14:30-21:00 UTC on 2026-12-02) fetched right after
+  14:30-16:00 that day: its tenth request ended at 16:00 for 2000 S, the same as the earlier
+  fetch's first, and drew the same 162; the nine before it returned bars. Alone 20 s later, the
+  full session returned 23,400 bars, one per second, from 12 requests in 5.8 s.
+- Matches IB's documented rule against identical requests within 15 seconds. Split fetches
+  that overlap a recent one are refused where they repeat a request, not up front.
+- **Not probed:** how long after the first request a repeat is served again; whether a repeat
+  with a different `whatToShow` or bar size counts as identical.
+
 ### Second-sized bar limits from 5 to 30 seconds
 
 *Live 2026-11-23 22:23-22:27Z (Monday, after the US close), paper TWS, server 223. AAPL TRADES,

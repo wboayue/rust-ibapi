@@ -300,8 +300,9 @@ pub enum Error {
     ProtobufDecode(ProtobufDecodeError),
 
     /// A request after the first in a split `historical_data(..).between(..).fetch()` of
-    /// 1-second bars failed. Carries that request's error and the bars fetched before it.
-    #[error("{0}")]
+    /// 1-second bars failed. Carries that request's error, which is also its
+    /// [`source`](std::error::Error::source), and the bars fetched before it.
+    #[error(transparent)]
     BarsBetween(Box<BarsBetweenError>),
 }
 

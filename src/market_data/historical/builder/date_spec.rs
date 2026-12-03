@@ -75,7 +75,7 @@ const SECOND_BARS_MAX_SECONDS: i64 = 2000;
 
 /// The longest span one request for `bar_size` may ask for, for the bar sizes whose TWS limit is
 /// below what [`covering_duration`] asks for.
-pub(super) fn max_request_span(bar_size: BarSize) -> Option<time::Duration> {
+pub(crate) fn max_request_span(bar_size: BarSize) -> Option<time::Duration> {
     match bar_size {
         BarSize::Sec => Some(time::Duration::seconds(SECOND_BARS_MAX_SECONDS)),
         _ => None,
@@ -88,7 +88,7 @@ pub(super) fn max_request_span(bar_size: BarSize) -> Option<time::Duration> {
 /// session containing the end date, and `Y` in calendar years. Trading time never exceeds
 /// wall-clock time, so `S` and `D` over-fetch rather than fall short, provided `D` asks for
 /// one extra session to cover a range that starts partway through one. `span` is positive.
-pub(super) fn covering_duration(span: time::Duration) -> Duration {
+pub(crate) fn covering_duration(span: time::Duration) -> Duration {
     let seconds = (span.whole_seconds().unsigned_abs() + u64::from(span.subsec_nanoseconds() != 0)).max(MIN_SECONDS);
     if seconds <= SECONDS_PER_DAY {
         return Duration::seconds(seconds as i32);
