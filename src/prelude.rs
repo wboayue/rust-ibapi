@@ -38,7 +38,9 @@
 //! re-exports with `as` aliasing, not separate types.
 
 // Core client
-pub use crate::notices::{CancelReply, ConnectivityStatus, DataFarm, DataFarmKind, DroppedFrame, Notice, NoticeCategory, NoticeEvent, NoticeStream};
+pub use crate::notices::{
+    CancelReply, ConnectivityStatus, DataFarm, DataFarmKind, DroppedFrame, LinkState, Notice, NoticeCategory, NoticeEvent, NoticeStream, TwsLink,
+};
 pub use crate::Client;
 pub use crate::ClientBuilder;
 pub use crate::Error;

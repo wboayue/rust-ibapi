@@ -918,7 +918,14 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// }
     /// ```
     pub fn collect_to_end_within(&self, timeout: Duration) -> Result<Vec<T>, Error> {
-        let (rows, stopped) = self.collect_core(Instant::now().checked_add(timeout).map_or(Bound::None, Bound::At), |_| false);
+        match Instant::now().checked_add(timeout) {
+            Some(deadline) => self.collect_to_end_before(deadline),
+            None => self.collect_to_end(),
+        }
+    }
+
+    pub(crate) fn collect_to_end_before(&self, deadline: Instant) -> Result<Vec<T>, Error> {
+        let (rows, stopped) = self.collect_core(Bound::At(deadline), |_| false);
         stopped.into_result(rows)
     }
 

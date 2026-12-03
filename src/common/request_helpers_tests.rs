@@ -431,21 +431,23 @@ mod default_bounds {
 
     #[test]
     fn setting_resolves_to_each_bound() {
-        // (setting, lookup bound, download bound, shared bound)
+        // (setting, lookup bound, download bound, shared bound, fixed bound)
         let cases = [
             (
                 OneShotTimeout::Unset,
                 Some(ONE_SHOT_TIMEOUT),
                 Some(DOWNLOAD_ONE_SHOT_TIMEOUT),
                 ONE_SHOT_TIMEOUT,
+                None,
             ),
-            (OneShotTimeout::Fixed(SET), Some(SET), Some(SET), SET),
-            (OneShotTimeout::Unbounded, None, None, ONE_SHOT_TIMEOUT),
+            (OneShotTimeout::Fixed(SET), Some(SET), Some(SET), SET, Some(SET)),
+            (OneShotTimeout::Unbounded, None, None, ONE_SHOT_TIMEOUT, None),
         ];
-        for (setting, lookup, download, shared) in cases {
+        for (setting, lookup, download, shared, fixed) in cases {
             assert_eq!(setting.request_id(OneShotKind::Lookup), lookup, "{setting:?} lookup");
             assert_eq!(setting.request_id(OneShotKind::Download), download, "{setting:?} download");
             assert_eq!(setting.shared(), shared, "{setting:?} shared");
+            assert_eq!(setting.fixed(), fixed, "{setting:?} fixed");
         }
         assert_eq!(OneShotTimeout::default(), OneShotTimeout::Unset);
     }

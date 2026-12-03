@@ -5963,3 +5963,51 @@ fn throttled_request_across_a_reset_is_written_in_the_new_session() {
         assert_eq!(count_frames(&stream.captured(), MARKER), 1, "{name}");
     }
 }
+
+/// The link state follows the transport: a dropped connection clears the
+/// farms and counts the session (the same count as `session_generation`), and
+/// the reconnect's socket opens before its handshake, so a 2110 and a farm
+/// notice in that handshake land in the new session.
+#[test]
+fn link_state_follows_a_reconnect_and_its_handshake() -> Result<(), Error> {
+    use crate::notices::{ConnectivityStatus, DataFarm, DataFarmKind, TwsLink};
+
+    let (stream, bus) = make_bus();
+    let notices = bus.connection.notice_broadcaster.subscribe();
+
+    stream.push_inbound(error_frame(-1, 2104, "Market data farm connection is OK:usfarm"));
+    stream.push_inbound(b"xx".to_vec());
+    let mut handshake = helpers::handshake_frames(crate::server_versions::PROTOBUF_REST_MESSAGES_3, "EST", 5000);
+    handshake.insert(
+        1,
+        error_frame(
+            -1,
+            2110,
+            "Connectivity between Trader Workstation and server is broken. It will be restored automatically.",
+        ),
+    );
+    handshake.insert(2, error_frame(-1, 2106, "HMDS data farm connection is OK:ushmds"));
+    for frame in handshake {
+        stream.push_inbound(frame);
+    }
+
+    bus.dispatch()?;
+    let before = bus.link_state();
+    bus.dispatch()?;
+    while notices.recv_timeout(TICK).expect("no reconnect gap") != NoticeEvent::Gap(Gap::Reconnected) {}
+
+    assert_eq!(before.farms.len(), 1, "{before:?}");
+    assert_eq!(before.session, 0);
+    let after = bus.link_state();
+    assert!(matches!(after.tws, TwsLink::Lost { .. }), "{:?}", after.tws);
+    assert_eq!(
+        after.farms,
+        vec![DataFarm {
+            kind: DataFarmKind::HistoricalData,
+            status: ConnectivityStatus::Ok,
+            name: Some("ushmds".to_string()),
+        }]
+    );
+    assert_eq!((after.session, bus.session_generation()), (1, 1));
+    Ok(())
+}

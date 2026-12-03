@@ -5,13 +5,13 @@ use serial_test::serial;
 use super::*;
 use crate::client::ids::{OrderId, RequestId};
 use crate::common::test_utils::helpers::{
-    binary_text, error_frame, handshake_frames, handshake_response_frame, managed_accounts_frame, next_valid_id_frame, TEST_ACCOUNT,
-    TEST_ORDER_ID_SEED,
+    assert_startup_stall, binary_text, error_frame, handshake_frames, handshake_response_frame, managed_accounts_frame, next_valid_id_frame,
+    TEST_ACCOUNT, TEST_ORDER_ID_SEED,
 };
 use crate::messages::{encode_raw_length, IncomingMessages, OutgoingMessages};
 use crate::server_versions;
 use crate::stubs::MessageBusStub;
-use crate::transport::r#async::test_listener::spawn_handshake_listener;
+use crate::transport::r#async::test_listener::{serve_handshake, spawn_handshake_listener};
 use crate::transport::raw_capture::test_support;
 
 const SERVER_VERSION: i32 = server_versions::PROTOBUF_REST_MESSAGES_3;
@@ -263,4 +263,304 @@ async fn server_version_follows_reconnect_handshake() {
 
     assert_eq!(client.server_version(), server_versions::CONDITIONS_INCLUDE_OVERNIGHT);
     assert_eq!(client.decoder_context().server_version, server_versions::CONDITIONS_INCLUDE_OVERNIGHT);
+}
+
+/// A notice read from the notice stream is already applied to `link_state`.
+#[tokio::test]
+async fn link_state_includes_the_notice_in_hand() {
+    use crate::common::test_utils::helpers::error_frame;
+    use crate::connection::r#async::AsyncConnection;
+    use crate::notices::TwsLink;
+    use crate::notices::{ConnectivityStatus, DataFarm, DataFarmKind};
+    use crate::transport::r#async::{AsyncTcpMessageBus, MemoryStream};
+
+    let stream = MemoryStream::default();
+    let connection = AsyncConnection::stubbed(stream.clone(), 28);
+    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+    let bus = Arc::new(AsyncTcpMessageBus::new(connection));
+    bus.clone().process_messages().unwrap();
+    let client = Client::stubbed(bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+    let mut notices = client.notice_stream();
+
+    let before = client.link_state().tws;
+    stream.push_inbound(error_frame(-1, 2105, "HMDS data farm connection is broken:ushmds"));
+    stream.push_inbound(error_frame(-1, 1100, "Connectivity between IBKR and Trader Workstation has been lost."));
+    stream.push_inbound(error_frame(
+        -1,
+        1101,
+        "Connectivity between IBKR and Trader Workstation has been restored - data lost.",
+    ));
+    let mut on_notice = Vec::new();
+    for _ in 0..3 {
+        let notice = tokio::time::timeout(std::time::Duration::from_secs(5), notices.next())
+            .await
+            .expect("a notice in time")
+            .expect("a notice");
+        on_notice.push((notice.expect_notice().code, client.link_state()));
+    }
+    client.disconnect().await;
+
+    let ushmds_broken = vec![DataFarm {
+        kind: DataFarmKind::HistoricalData,
+        status: ConnectivityStatus::Broken,
+        name: Some("ushmds".to_string()),
+    }];
+    assert!(matches!(before, TwsLink::Unknown { .. }), "{before:?}");
+    assert_eq!(on_notice.iter().map(|(code, _)| *code).collect::<Vec<_>>(), [2105, 1100, 1101]);
+    assert_eq!(on_notice[0].1.farms, ushmds_broken);
+    assert!(
+        matches!(on_notice[1].1.tws, TwsLink::Lost { .. } | TwsLink::Up),
+        "on the 1100: {:?}",
+        on_notice[1].1.tws
+    );
+    assert_eq!(on_notice[2].1.tws, TwsLink::Up);
+    assert_eq!(on_notice[2].1.farms, ushmds_broken);
+    assert_eq!((on_notice[2].1.epoch, on_notice[2].1.data_losses, on_notice[2].1.session), (1, 1, 0));
+}
+
+/// A session that connects during an outage gets 2110 instead of 1100, then the
+/// same 1102 as older sessions at the restore.
+#[tokio::test]
+async fn link_state_reads_2110_as_link_lost() {
+    use crate::common::test_utils::helpers::error_frame;
+    use crate::connection::r#async::AsyncConnection;
+    use crate::notices::TwsLink;
+    use crate::transport::r#async::{AsyncTcpMessageBus, MemoryStream};
+
+    let stream = MemoryStream::default();
+    let connection = AsyncConnection::stubbed(stream.clone(), 28);
+    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+    let bus = Arc::new(AsyncTcpMessageBus::new(connection));
+    bus.clone().process_messages().unwrap();
+    let client = Client::stubbed(bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+    let mut notices = client.notice_stream();
+
+    let mut on_notice = Vec::new();
+    for (code, message) in [
+        (
+            2110,
+            "Connectivity between Trader Workstation and server is broken. It will be restored automatically.",
+        ),
+        (
+            1102,
+            "Connectivity between IBKR and Trader Workstation has been restored - data maintained. All data farms are connected: usfarm.",
+        ),
+    ] {
+        stream.push_inbound(error_frame(-1, code, message));
+        let notice = tokio::time::timeout(std::time::Duration::from_secs(5), notices.next())
+            .await
+            .expect("a notice in time")
+            .expect("a notice");
+        on_notice.push((notice.expect_notice().code, client.link_state()));
+    }
+    client.disconnect().await;
+
+    assert_eq!(on_notice.iter().map(|(code, _)| *code).collect::<Vec<_>>(), [2110, 1102]);
+    assert!(
+        matches!(on_notice[0].1.tws, TwsLink::Lost { .. }),
+        "on the 2110: {:?}",
+        on_notice[0].1.tws
+    );
+    assert_eq!(on_notice[1].1.tws, TwsLink::Up);
+    assert_eq!((on_notice[1].1.epoch, on_notice[1].1.data_losses, on_notice[1].1.session), (1, 0, 0));
+}
+
+/// A stream for a `connector` in the retry tests: an in-memory one whose
+/// other end the test drives, or one whose reads meet a reset.
+enum Scripted {
+    Duplex(tokio::io::DuplexStream),
+    Reset,
+}
+
+impl tokio::io::AsyncRead for Scripted {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            Self::Duplex(stream) => std::pin::Pin::new(stream).poll_read(cx, buf),
+            Self::Reset => std::task::Poll::Ready(Err(std::io::ErrorKind::ConnectionReset.into())),
+        }
+    }
+}
+
+impl tokio::io::AsyncWrite for Scripted {
+    fn poll_write(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &[u8]) -> std::task::Poll<std::io::Result<usize>> {
+        match self.get_mut() {
+            Self::Duplex(stream) => std::pin::Pin::new(stream).poll_write(cx, buf),
+            Self::Reset => std::task::Poll::Ready(Ok(buf.len())),
+        }
+    }
+
+    fn poll_flush(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            Self::Duplex(stream) => std::pin::Pin::new(stream).poll_flush(cx),
+            Self::Reset => std::task::Poll::Ready(Ok(())),
+        }
+    }
+
+    fn poll_shutdown(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            Self::Duplex(stream) => std::pin::Pin::new(stream).poll_shutdown(cx),
+            Self::Reset => std::task::Poll::Ready(Ok(())),
+        }
+    }
+}
+
+/// How the scripted TWS answers one connect attempt.
+#[derive(Clone, Copy, Debug)]
+enum Answer {
+    Refuse,
+    Reset,
+    /// Read the handshake request, then close.
+    Close,
+    /// Read nothing and answer nothing.
+    Silent,
+    /// Answer the handshake, send notice 10141 as a restarting paper TWS does,
+    /// then wait for the client to close.
+    Disclaimer,
+    Handshake,
+}
+
+/// Connect over a connector that answers attempt `n` with `answers[n]`,
+/// retrying for `budget` if set; the result and the attempts made.
+async fn connect_scripted(answers: &'static [Answer], budget: Option<std::time::Duration>) -> (Result<Client, Error>, usize) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let counted = attempts.clone();
+    let mut builder = Client::builder()
+        .connector(move || {
+            let answer = answers[counted.fetch_add(1, Ordering::SeqCst)];
+            async move {
+                let (client, server) = tokio::io::duplex(64 * 1024);
+                match answer {
+                    Answer::Refuse => return Err(std::io::ErrorKind::ConnectionRefused.into()),
+                    Answer::Reset => return Ok(Scripted::Reset),
+                    Answer::Close => drop(tokio::spawn(async move {
+                        let mut server = server;
+                        let _ = tokio::io::AsyncReadExt::read(&mut server, &mut [0u8; 64]).await;
+                    })),
+                    Answer::Silent => drop(tokio::spawn(async move {
+                        let _server = server;
+                        std::future::pending::<()>().await;
+                    })),
+                    Answer::Disclaimer => drop(tokio::spawn(async move {
+                        let mut server = server;
+                        let _ = tokio::io::AsyncReadExt::read(&mut server, &mut [0u8; 64]).await;
+                        let ack = default_handshake_frames().swap_remove(0);
+                        let notice = error_frame(-1, 10141, "Paper trading disclaimer must first be accepted for API connection.");
+                        for frame in [ack, notice] {
+                            let _ = tokio::io::AsyncWriteExt::write_all(&mut server, &encode_raw_length(&frame)).await;
+                        }
+                        // Holds the stream open until the client, stopped at the notice, drops it.
+                        let _ = tokio::io::AsyncReadExt::read(&mut server, &mut [0u8; 256]).await;
+                    })),
+                    Answer::Handshake => drop(tokio::spawn(serve_handshake(server, default_handshake_frames()))),
+                }
+                Ok(Scripted::Duplex(client))
+            }
+        })
+        .client_id(100);
+    if let Some(budget) = budget {
+        builder = builder.connect_retry_for(budget);
+    }
+    let result = builder.connect().await;
+    (result, attempts.load(Ordering::SeqCst))
+}
+
+/// How a scripted connect ends.
+#[derive(Debug, PartialEq)]
+enum Ended {
+    Connected,
+    Rejected,
+    Refused,
+    Stalled,
+    Disclaimer,
+}
+
+fn ended(result: &Result<Client, Error>) -> Ended {
+    match result {
+        Ok(client) => {
+            assert_eq!(client.next_order_id(), TEST_ORDER_ID_SEED);
+            Ended::Connected
+        }
+        Err(Error::ConnectionRejected(_)) => Ended::Rejected,
+        Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => Ended::Refused,
+        Err(Error::PaperDisclaimerNotAccepted) => Ended::Disclaimer,
+        Err(e) => {
+            assert_startup_stall(e);
+            Ended::Stalled
+        }
+    }
+}
+
+/// The first connect against a scripted TWS, with and without
+/// `connect_retry_for`, on a paused clock: what it ends with and the attempts
+/// made. The waits are the reconnect's (1 s, 2 s, ...), the last cut so the
+/// last attempt starts as the budget ends.
+#[tokio::test(start_paused = true)]
+async fn connect_retry_for_against_a_scripted_tws() {
+    use std::time::Duration;
+    use Answer::*;
+
+    type Case = (&'static str, &'static [Answer], Option<Duration>, Ended, usize);
+    let cases: [Case; 8] = [
+        (
+            "a refusal and a reset are retried",
+            &[Refuse, Reset, Handshake],
+            Some(Duration::from_secs(60)),
+            Ended::Connected,
+            3,
+        ),
+        (
+            "notice 10141 is retried",
+            &[Disclaimer, Handshake],
+            Some(Duration::from_secs(60)),
+            Ended::Connected,
+            2,
+        ),
+        (
+            "a handshake TWS closes fails at once",
+            &[Close, Handshake],
+            Some(Duration::from_secs(60)),
+            Ended::Rejected,
+            1,
+        ),
+        (
+            "refused to the budget's end: attempts at 0 s, 1 s and 2.5 s, the last error",
+            &[Refuse; 4],
+            Some(Duration::from_millis(2500)),
+            Ended::Refused,
+            3,
+        ),
+        (
+            "notice 10141 to the budget's end: the error is the disclaimer",
+            &[Disclaimer; 4],
+            Some(Duration::from_millis(2500)),
+            Ended::Disclaimer,
+            3,
+        ),
+        (
+            "an attempt runs to its own limit, past the budget",
+            &[Silent],
+            Some(Duration::from_secs(5)),
+            Ended::Stalled,
+            1,
+        ),
+        ("without retry, a refusal fails", &[Refuse, Handshake], None, Ended::Refused, 1),
+        (
+            "without retry, notice 10141 fails with the disclaimer",
+            &[Disclaimer, Handshake],
+            None,
+            Ended::Disclaimer,
+            1,
+        ),
+    ];
+    for (name, answers, budget, expected, expected_attempts) in cases {
+        let (result, attempts) = connect_scripted(answers, budget).await;
+        assert_eq!(ended(&result), expected, "{name}");
+        assert_eq!(attempts, expected_attempts, "{name}: attempts");
+    }
 }

@@ -1,9 +1,8 @@
-use time::format_description::FormatItem;
 use time::macros::format_description;
 use time::{Date, OffsetDateTime, PrimitiveDateTime, Time};
 use time_tz::Tz;
 
-use crate::common::timezone::{find_timezone, resolve_local};
+use crate::common::timezone::{find_timezone, parse_utc_rendering, resolve_local, DASHED_DATE_TIME};
 use crate::messages::ResponseMessage;
 use crate::Error;
 
@@ -51,10 +50,6 @@ fn parse_time_zone(name: &str) -> Result<&'static Tz, Error> {
     find_timezone(name).ok_or_else(|| Error::UnsupportedTimeZone(name.to_string()))
 }
 
-/// `YYYYMMDD-HH:MM:SS`: historical-schedule session bounds, and the zone-less UTC
-/// rendering of `HistoricalDataEnd`.
-const DASHED_DATE_TIME: &[FormatItem<'static>] = format_description!("[year][month][day]-[hour]:[minute]:[second]");
-
 fn parse_schedule_date_time(text: &str, time_zone: &Tz) -> Result<OffsetDateTime, Error> {
     let schedule_date_time = PrimitiveDateTime::parse(text, DASHED_DATE_TIME).map_err(|e| Error::invalid_value(text, e.to_string()))?;
     Ok(resolve_local(schedule_date_time, time_zone))
@@ -79,8 +74,8 @@ fn parse_yyyymmdd(text: &str) -> Result<Date, Error> {
 /// other messages or older APIs are tracked in #904.
 fn parse_historical_data_end_timestamp(text: &str) -> Result<OffsetDateTime, Error> {
     let text = text.trim();
-    if let Ok(utc) = PrimitiveDateTime::parse(text, DASHED_DATE_TIME) {
-        return Ok(utc.assume_utc());
+    if let Some(utc) = parse_utc_rendering(text) {
+        return Ok(utc);
     }
     let mut parts = text.splitn(3, ' ');
     let (Some(date), Some(time), Some(zone_name)) = (parts.next(), parts.next(), parts.next()) else {
