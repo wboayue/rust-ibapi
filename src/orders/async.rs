@@ -11,9 +11,10 @@ use std::time::{Duration, Instant};
 
 use super::common::fill::FillTracker;
 use super::common::lookup::{lookup_wait, recheck_delay, OrderKey};
-use super::common::what_if::{reply_deadline, WhatIfReply};
+use super::common::what_if::WhatIfReply;
 use super::common::{decoders, encoders, verify};
 use super::*;
+use crate::common::deadline::deadline_after;
 
 impl Client {
     /// Start building an order for the given contract
@@ -544,8 +545,7 @@ impl Client {
 
         // `?` propagates a rejected what-if order (#735), including the 201 that follows the
         // margins of an order the account cannot carry.
-        let start = tokio::time::Instant::now();
-        let deadline = reply_deadline(start.into_std(), self.one_shot_wait());
+        let deadline: Option<tokio::time::Instant> = deadline_after(self.one_shot_wait());
         let mut reply = WhatIfReply::default();
         let read = async {
             let mut data = subscription.filter_data();
@@ -559,7 +559,7 @@ impl Client {
             Err(Error::UnexpectedEndOfStream)
         };
         match deadline {
-            Some(deadline) => match tokio::time::timeout_at(deadline.into(), read).await {
+            Some(deadline) => match tokio::time::timeout_at(deadline, read).await {
                 Ok(result) => result,
                 Err(_) => reply.at_deadline(),
             },
@@ -1182,7 +1182,7 @@ impl Client {
         let order_id = order_id.into();
         let mut statuses = self.order_status_stream(order_id).await?;
         let mut tracker = FillTracker::default();
-        let deadline = Instant::now().checked_add(timeout);
+        let deadline: Option<Instant> = deadline_after(timeout);
         // Nothing ready: this client has no status for the order (e.g.
         // placed on an earlier connection). Look it up.
         let first = statuses.next().now_or_never();

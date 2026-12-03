@@ -14,6 +14,7 @@ use super::common::{
 };
 use super::{log_cancel_error, StreamDecoder};
 use crate::client::ids::RequestId;
+use crate::common::deadline::deadline_after;
 use crate::errors::Error;
 use crate::messages::Notice;
 use crate::transport::common::lock;
@@ -287,6 +288,8 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// without a request id (shared, order and order-update streams) are cancelled as by
     /// [`cancel`](Self::cancel) and return `Unconfirmed` immediately.
     ///
+    /// A `timeout` past the clock's range (such as `Duration::MAX`) drains without a deadline.
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -309,7 +312,8 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// }
     /// ```
     pub fn cancel_and_drain(self, timeout: Duration) -> Result<Drained, Error> {
-        let deadline = Instant::now() + timeout;
+        // `None`: a timeout past the clock's range drains without a bound.
+        let deadline: Option<Instant> = deadline_after(timeout);
         // A finished snapshot is complete at TWS too; `cancel()` writes nothing for it.
         if self.ended_natively() || self.snapshot_ended.load(Ordering::Relaxed) {
             return Ok(Drained::Ended);
@@ -343,11 +347,17 @@ impl<T: StreamDecoder<T>> Subscription<T> {
         }
 
         loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Ok(Drained::Unconfirmed);
-            }
-            match self.next_timeout(remaining) {
+            let item = match deadline {
+                Some(deadline) => {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return Ok(Drained::Unconfirmed);
+                    }
+                    self.next_timeout(remaining)
+                }
+                None => self.next(),
+            };
+            match item {
                 Some(item) => {
                     if let Some(outcome) = drain_outcome(item) {
                         return outcome;
@@ -358,6 +368,9 @@ impl<T: StreamDecoder<T>> Subscription<T> {
                     }
                 }
                 None if self.ended_natively() => return Ok(Drained::Ended),
+                // Without a deadline, `next` returns `None` only once the
+                // stream ended without an end marker.
+                None if deadline.is_none() => return Ok(Drained::Unconfirmed),
                 // The timeout elapsed; the loop returns `Unconfirmed`. The
                 // channel can't close under us: the subscription holds a sender.
                 None => {}
@@ -543,6 +556,8 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// collect a whole result within a time bound, use
     /// [`collect_to_end_within`](Self::collect_to_end_within).
     ///
+    /// A `timeout` past the clock's range (such as `Duration::MAX`) waits like `next`.
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -570,7 +585,11 @@ impl<T: StreamDecoder<T>> Subscription<T> {
         if self.stream_ended.load(Ordering::Relaxed) {
             return None;
         }
-        self.next_before(Instant::now() + timeout)
+        match deadline_after(timeout) {
+            Some(deadline) => self.next_before(deadline),
+            // A timeout past the clock's range waits without a bound.
+            None => self.next(),
+        }
     }
 
     pub(crate) fn next_before(&self, deadline: Instant) -> Option<Result<SubscriptionItem<T>, Error>> {
@@ -850,6 +869,8 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// [`CollectError`](crate::subscriptions::CollectError) with the terminal
     /// error and the rows collected before it.
     ///
+    /// A `timeout` past the clock's range (such as `Duration::MAX`) waits without a deadline.
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -872,7 +893,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// }
     /// ```
     pub fn collect_until(&self, timeout: Duration, stop: impl FnMut(&[T]) -> bool) -> Result<Vec<T>, CollectError<T>> {
-        let (rows, stopped) = self.collect_core(Instant::now().checked_add(timeout).map_or(Bound::None, Bound::At), stop);
+        let (rows, stopped) = self.collect_core(Bound::within(timeout), stop);
         stopped.into_collected(rows)
     }
 
@@ -899,6 +920,8 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// learn whether the request is over before reusing its id, call
     /// [`cancel_and_drain`](Self::cancel_and_drain).
     ///
+    /// A `timeout` past the clock's range (such as `Duration::MAX`) waits without a deadline.
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -918,10 +941,8 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// }
     /// ```
     pub fn collect_to_end_within(&self, timeout: Duration) -> Result<Vec<T>, Error> {
-        match Instant::now().checked_add(timeout) {
-            Some(deadline) => self.collect_to_end_before(deadline),
-            None => self.collect_to_end(),
-        }
+        let (rows, stopped) = self.collect_core(Bound::within(timeout), |_| false);
+        stopped.into_result(rows)
     }
 
     pub(crate) fn collect_to_end_before(&self, deadline: Instant) -> Result<Vec<T>, Error> {
@@ -953,6 +974,9 @@ impl<T: StreamDecoder<T>> Subscription<T> {
     /// | Transport reconnected (`order_update_stream` only) | `Some(Err(`[`Error::Gap`]`))` with [`Gap::Reconnected`](crate::subscriptions::Gap::Reconnected); the stream stays open for the next batch |
     ///
     /// Notices are logged at `warn!`.
+    ///
+    /// A `quiet` past the clock's range (such as `Duration::MAX`) closes a batch only at its end
+    /// marker or the end of the stream.
     ///
     /// # Examples
     ///
@@ -1021,7 +1045,7 @@ impl<T: StreamDecoder<T>> Subscription<T> {
             }
             if let Bound::Idle(quiet) = bound {
                 if rows.len() > read {
-                    deadline = Some(Instant::now() + quiet);
+                    deadline = deadline_after(quiet);
                 }
             }
         }

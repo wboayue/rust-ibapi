@@ -74,7 +74,6 @@ fn expect_proto_narrows_to_the_payloads_own_message_id() {
 
 /// `Instant + Duration::MAX` overflows. A wait past the clock's range is no
 /// deadline at all, not a panic (#1549).
-#[cfg(test)]
 mod unrepresentable_timeout {
     use crate::messages::IncomingMessages;
     use crate::stubs::MessageBusStub;
