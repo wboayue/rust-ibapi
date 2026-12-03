@@ -18,6 +18,7 @@ use crate::client::builders::client_builder::ClientConfig;
 use crate::common::request_helpers::{OneShotKind, OneShotTimeout};
 use crate::connection::{sync::Connection, ConnectionMetadata};
 use crate::errors::Error;
+use crate::market_data::historical::HistoricalPacer;
 use crate::messages::OutgoingMessages;
 use crate::transport::sync::NoticeBroadcaster;
 use crate::transport::{InternalSubscription, MessageBus, TcpMessageBus};
@@ -43,6 +44,8 @@ pub struct Client {
     id_manager: Arc<ClientIdManager>, // Manages request and order ID generation
     /// `ClientBuilder::one_shot_timeout` / `no_one_shot_timeout`.
     one_shot_timeout: OneShotTimeout,
+    /// `ClientBuilder::historical_pacer`; `None` paces nothing.
+    historical_pacer: Option<HistoricalPacer>,
 }
 
 impl Client {
@@ -111,6 +114,7 @@ impl Client {
 
         let mut client = Client::new(connection_metadata, message_bus.clone())?;
         client.one_shot_timeout = config.one_shot_timeout;
+        client.historical_pacer = config.historical_pacer;
 
         // Share the state a reconnect's handshake refreshes (order-id floor,
         // server version) with the bus; must be installed before the
@@ -136,6 +140,7 @@ impl Client {
             client_id: connection_metadata.client_id,
             id_manager: Arc::new(ClientIdManager::new(connection_metadata.next_order_id)?),
             one_shot_timeout: OneShotTimeout::Unset,
+            historical_pacer: None,
         };
 
         Ok(client)
@@ -180,6 +185,11 @@ impl Client {
     /// ```
     pub fn next_order_id(&self) -> i32 {
         self.id_manager.next_order_id().value()
+    }
+
+    /// The pacer installed with `ClientBuilder::historical_pacer`, if any.
+    pub(crate) fn historical_pacer(&self) -> Option<&HistoricalPacer> {
+        self.historical_pacer.as_ref()
     }
 
     /// How long a request-id one-shot of `kind` waits for TWS's answer; `None`
@@ -532,6 +542,7 @@ impl Client {
             client_id: 100,
             id_manager: Arc::new(ClientIdManager::new(crate::common::test_utils::helpers::TEST_ORDER_ID_SEED).expect("sub-floor test seed")),
             one_shot_timeout: OneShotTimeout::Unset,
+            historical_pacer: None,
         }
     }
 
@@ -545,6 +556,13 @@ impl Client {
     #[cfg(test)]
     pub(crate) fn with_one_shot_timeout(mut self, timeout: std::time::Duration) -> Client {
         self.one_shot_timeout = OneShotTimeout::Fixed(timeout);
+        self
+    }
+
+    /// [`stubbed`](Self::stubbed) with `ClientBuilder::historical_pacer` set.
+    #[cfg(test)]
+    pub(crate) fn with_historical_pacer(mut self, pacer: HistoricalPacer) -> Client {
+        self.historical_pacer = Some(pacer);
         self
     }
 

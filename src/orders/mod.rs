@@ -291,7 +291,9 @@ pub struct Order {
     /// Only available with IB Execution-Only accounts with applicable securities.
     /// Mark order as exempt from short sale uptick rule.
     pub exempt_code: i32,
-    /// The amount off the limit price allowed for discretionary orders.
+    /// The amount off the limit price allowed for discretionary orders. `0.0`, the default,
+    /// means no discretionary amount: a request leaves it out, and an order TWS reports without
+    /// one reads `0.0`. IB's C# client also defaults it to `0`.
     pub discretionary_amt: f64,
     /// Use to opt out of default SmartRouting for orders routed directly to ASX.
     /// This attribute defaults to false unless explicitly set to true.
@@ -780,27 +782,34 @@ impl Order {
         }
     }
 
-    /// The trail of a trailing stop or trailing stop limit order, read from the fields that
+    /// The trail of a `TRAIL` or `TRAIL LIMIT` order, read from the fields that
     /// [`OrderBuilder::trailing_stop`] and [`OrderBuilder::trailing_stop_limit`] set: the inverse
-    /// of their [`TrailBy`](builder::TrailBy).
+    /// of their [`TrailBy`](builder::TrailBy) and limit offset. [`TrailLimit::Price`] has no
+    /// builder counterpart; it reads an order placed with a raw `limit_price`.
     ///
-    /// `None` for any other order type, and for a trailing order with neither a
-    /// [`trailing_percent`](Self::trailing_percent) nor an [`aux_price`](Self::aux_price). The
-    /// order type decides: TWS echoes a `trail_stop_price` on some plain limit orders too.
-    /// Read from an order TWS sends back, `stop_price` is the stop as TWS trails it, which moves
-    /// with the market (live: 2026-11-23, paper EUR.USD; see
+    /// `None` for any other order type, including codes this crate parses as
+    /// [`OrderType::Unknown`] such as `TRAIL LIT` and `TRAIL MIT`, and for a trailing
+    /// order with neither a [`trailing_percent`](Self::trailing_percent) nor an
+    /// [`aux_price`](Self::aux_price). The order type decides: TWS echoes a `trail_stop_price` on
+    /// some plain limit orders too. When both trail fields are set, the percent wins.
+    ///
+    /// On an order TWS sends back, `stop_price` is TWS's current stop, not the one placed: it
+    /// moves with the market, for trails by amount and by percent. A `TRAIL LIMIT` placed with
+    /// an absolute limit price reads as [`TrailLimit::Price`] on the first echo; once the stop
+    /// trails, TWS echoes it as an offset, so it reads as [`TrailLimit::Offset`] (live:
+    /// 2026-11-23 and 2026-12-03, paper EUR.USD; see
     /// `docs/wire-facts/orders.md#trailing-order-echo`).
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::builder::TrailBy;
-    /// use ibapi::orders::{Order, Trailing};
+    /// use ibapi::orders::{Order, TrailLimit, Trailing};
     ///
     /// let order = Order::builder().sell(100).trailing_stop_limit(TrailBy::Percent(1.5), 148.0, 0.5).build()?;
     /// assert_eq!(
     ///     order.trailing(),
-    ///     Some(Trailing { trail: TrailBy::Percent(1.5), stop_price: Some(148.0), limit_offset: Some(0.5) })
+    ///     Some(Trailing { trail: TrailBy::Percent(1.5), stop_price: Some(148.0), limit: Some(TrailLimit::Offset(0.5)) })
     /// );
     ///
     /// let limit = Order::builder().buy(100).limit(150.0).build()?;
@@ -808,9 +817,9 @@ impl Order {
     /// # Ok::<(), ibapi::Error>(())
     /// ```
     pub fn trailing(&self) -> Option<Trailing> {
-        let limit_offset = match self.order_type {
+        let limit = match self.order_type {
             Some(OrderType::TrailingStop) => None,
-            Some(OrderType::TrailingStopLimit) => self.limit_price_offset,
+            Some(OrderType::TrailingStopLimit) => self.trail_limit(),
             _ => return None,
         };
         let trail = match (self.trailing_percent, self.aux_price) {
@@ -821,22 +830,47 @@ impl Order {
         Some(Trailing {
             trail,
             stop_price: self.trail_stop_price,
-            limit_offset,
+            limit,
         })
+    }
+
+    /// A `TRAIL LIMIT`'s limit. The offset wins: once the stop trails, TWS echoes the offset
+    /// and the current limit (stop less offset) in `limit_price`. A `limit_price` of 0 is TWS's
+    /// echo for no limit price, not a limit at 0.
+    fn trail_limit(&self) -> Option<TrailLimit> {
+        match (self.limit_price_offset, self.limit_price) {
+            (Some(offset), _) => Some(TrailLimit::Offset(offset)),
+            (None, Some(price)) if price != 0.0 => Some(TrailLimit::Price(price)),
+            _ => None,
+        }
     }
 }
 
-/// The trail of a trailing order, from [`Order::trailing`].
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The trail of a `TRAIL` or `TRAIL LIMIT` order, from [`Order::trailing`].
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Trailing {
     /// How far the stop trails the market: [`Order::aux_price`] as an amount, or
     /// [`Order::trailing_percent`] as a percentage.
     pub trail: builder::TrailBy,
     /// The stop price, [`Order::trail_stop_price`].
     pub stop_price: Option<f64>,
-    /// For a trailing stop limit, the limit price's offset from the stop,
-    /// [`Order::limit_price_offset`]; `None` for a trailing stop.
-    pub limit_offset: Option<f64>,
+    /// A `TRAIL LIMIT`'s limit. `None` for a `TRAIL`, or for a `TRAIL LIMIT` echoed with neither
+    /// an offset nor a nonzero limit price.
+    pub limit: Option<TrailLimit>,
+}
+
+/// The limit of a `TRAIL LIMIT` order. TWS takes one or the other: an order with both draws
+/// error 321 "You must specify one value: limit price or limit price offset value" (live:
+/// 2026-12-03, paper EUR.USD).
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum TrailLimit {
+    /// The limit's offset from the stop, [`Order::limit_price_offset`]: the limit trails with
+    /// the stop.
+    Offset(f64),
+    /// An absolute limit price, [`Order::limit_price`].
+    Price(f64),
 }
 
 /// Identifies the side.

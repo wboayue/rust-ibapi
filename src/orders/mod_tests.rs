@@ -555,62 +555,120 @@ fn order_type_serde_round_trips_as_plain_string() {
     assert!(serde_json::from_str::<OrderType>("\"\"").is_err());
 }
 
-/// Decode an open-order echo with the trailing fields TWS sent in the live probe
-/// (`docs/wire-facts/orders.md#trailing-order-echo`).
-fn decoded_echo(order_type: &str, aux: Option<f64>, percent: Option<f64>, stop: Option<f64>, offset: Option<f64>, limit: Option<f64>) -> Order {
-    use crate::testdata::builders::orders::open_order;
+fn decode_open_order_echo(echo: crate::testdata::builders::orders::OpenOrderResponse) -> Order {
     use crate::testdata::builders::ResponseProtoEncoder;
-
-    let mut proto = open_order().to_proto();
-    let order = proto.order.as_mut().unwrap();
-    order.order_type = Some(order_type.to_string());
-    order.aux_price = aux;
-    order.trailing_percent = percent;
-    order.trail_stop_price = stop;
-    order.lmt_price_offset = offset;
-    order.lmt_price = limit;
-    crate::orders::common::decoders::decode_open_order_proto(proto).unwrap().order
+    crate::orders::common::decoders::decode_open_order_proto(echo.to_proto()).unwrap().order
 }
 
+/// Echoes as TWS sent them in the live probes (`docs/wire-facts/orders.md#trailing-order-echo`).
 #[test]
 fn trailing_reads_back_a_decoded_echo() {
+    use crate::testdata::builders::orders::open_order;
+    use builder::TrailBy;
+
+    let trail = |order_type: &str| open_order().order_type(order_type).aux_price(None).limit_price(Some(0.0));
     let cases = [
         (
-            "TRAIL by amount",
-            decoded_echo("TRAIL", Some(0.3), None, Some(0.79045), None, Some(0.0)),
+            "TRAIL by amount, stop trailed",
+            trail("TRAIL").aux_price(Some(0.3)).trail_stop_price(Some(0.79043)),
             Some(Trailing {
-                trail: builder::TrailBy::Amount(0.3),
-                stop_price: Some(0.79045),
-                limit_offset: None,
+                trail: TrailBy::Amount(0.3),
+                stop_price: Some(0.79043),
+                limit: None,
             }),
         ),
         (
             "TRAIL by percent, limit price echoed",
-            decoded_echo("TRAIL", None, Some(20.0), Some(0.7), None, Some(1.09047)),
+            trail("TRAIL")
+                .trailing_percent(Some(20.0))
+                .trail_stop_price(Some(0.7))
+                .limit_price(Some(1.09047)),
             Some(Trailing {
-                trail: builder::TrailBy::Percent(20.0),
+                trail: TrailBy::Percent(20.0),
                 stop_price: Some(0.7),
-                limit_offset: None,
+                limit: None,
             }),
         ),
         (
-            "TRAIL LIMIT by amount",
-            decoded_echo("TRAIL LIMIT", Some(0.3), None, Some(0.7), Some(0.007), Some(0.0)),
+            "TRAIL LIMIT by amount, offset",
+            trail("TRAIL LIMIT")
+                .aux_price(Some(0.3))
+                .trail_stop_price(Some(0.7))
+                .limit_price_offset(Some(0.007)),
             Some(Trailing {
-                trail: builder::TrailBy::Amount(0.3),
+                trail: TrailBy::Amount(0.3),
                 stop_price: Some(0.7),
-                limit_offset: Some(0.007),
+                limit: Some(TrailLimit::Offset(0.007)),
             }),
         ),
-        ("TRAIL with no trail", decoded_echo("TRAIL", None, None, Some(0.7), None, None), None),
+        (
+            "TRAIL LIMIT by percent, stop trailed, current limit echoed",
+            trail("TRAIL LIMIT")
+                .trailing_percent(Some(20.0))
+                .trail_stop_price(Some(0.86512))
+                .limit_price_offset(Some(0.007))
+                .limit_price(Some(0.85812)),
+            Some(Trailing {
+                trail: TrailBy::Percent(20.0),
+                stop_price: Some(0.86512),
+                limit: Some(TrailLimit::Offset(0.007)),
+            }),
+        ),
+        (
+            "TRAIL LIMIT with an absolute limit, first echo",
+            trail("TRAIL LIMIT")
+                .aux_price(Some(0.3))
+                .trail_stop_price(Some(0.7))
+                .limit_price(Some(0.69)),
+            Some(Trailing {
+                trail: TrailBy::Amount(0.3),
+                stop_price: Some(0.7),
+                limit: Some(TrailLimit::Price(0.69)),
+            }),
+        ),
+        (
+            "TRAIL LIMIT with an absolute limit, stop trailed: TWS echoes an offset",
+            trail("TRAIL LIMIT")
+                .aux_price(Some(0.3))
+                .trail_stop_price(Some(0.78141))
+                .limit_price_offset(Some(0.01))
+                .limit_price(Some(0.77141)),
+            Some(Trailing {
+                trail: TrailBy::Amount(0.3),
+                stop_price: Some(0.78141),
+                limit: Some(TrailLimit::Offset(0.01)),
+            }),
+        ),
+        (
+            "TRAIL LIMIT with no offset and limit price 0: no limit",
+            trail("TRAIL LIMIT").aux_price(Some(0.3)).trail_stop_price(Some(0.7)),
+            Some(Trailing {
+                trail: TrailBy::Amount(0.3),
+                stop_price: Some(0.7),
+                limit: None,
+            }),
+        ),
+        (
+            "both trail fields set: percent wins",
+            trail("TRAIL")
+                .aux_price(Some(0.3))
+                .trailing_percent(Some(20.0))
+                .trail_stop_price(Some(0.7)),
+            Some(Trailing {
+                trail: TrailBy::Percent(20.0),
+                stop_price: Some(0.7),
+                limit: None,
+            }),
+        ),
+        ("TRAIL with no trail", trail("TRAIL").trail_stop_price(Some(0.7)), None),
         (
             "LMT echoing a trail stop price",
-            decoded_echo("LMT", Some(0.0), None, Some(2.0), None, Some(1.0)),
+            open_order().order_type("LMT").limit_price(Some(1.0)).trail_stop_price(Some(2.0)),
             None,
         ),
     ];
-    for (label, order, expected) in cases {
-        assert_eq!(order.trailing(), expected, "{label}");
+    for (label, echo, expected) in cases {
+        assert_eq!(decode_open_order_echo(echo).trailing(), expected, "{label}");
     }
 }
 
@@ -627,7 +685,7 @@ fn trailing_inverts_the_builder() {
             Some(Trailing {
                 trail,
                 stop_price: Some(148.0),
-                limit_offset: None
+                limit: None
             }),
             "{trail:?}"
         );
@@ -636,7 +694,7 @@ fn trailing_inverts_the_builder() {
             Some(Trailing {
                 trail,
                 stop_price: Some(148.0),
-                limit_offset: Some(0.5)
+                limit: Some(TrailLimit::Offset(0.5))
             }),
             "{trail:?}"
         );

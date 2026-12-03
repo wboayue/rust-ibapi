@@ -2,12 +2,13 @@ use time::OffsetDateTime;
 
 use crate::client::ids::RequestId;
 use crate::contracts::Contract;
+use crate::market_data::historical::common::bar_pages::BarPages;
 use crate::market_data::historical::{BarRequest, BarSize, Duration, HistoricalData, HistoricalDataFrame, WhatToShow};
 use crate::market_data::TradingHours;
 use crate::Error;
 
-use super::date_spec::{Between, DateSpec, DurationEnding, DurationOnly, EndingOnly, Resolved};
-use crate::builder::Missing;
+use super::date_spec::{max_request_span, Between, DateSpec, DurationEnding, DurationOnly, EndingOnly, Resolved};
+use crate::builder::{Missing, ValidationError};
 
 #[cfg(test)]
 #[path = "data_tests.rs"]
@@ -108,9 +109,17 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
     /// for one the request has no end date and covers `[start, now)`; the bars after `end` are
     /// then dropped. Such a range must start before now. The request size grows with
     /// `now - start`, not `end - start`: a short range far in the past fetches every bar since
-    /// `start`. TWS still applies its bar-size step limit (error 162), and a large request is
-    /// slow: a month of 1-minute ES bars took over a minute (live: 2026-11-22). Use
-    /// [`duration`](Self::duration) alone for one, or a larger bar size.
+    /// `start`. A continuous future's one-second request cannot be split, so a start more than
+    /// 2000 seconds before now returns [`Error::Validation`] without sending.
+    ///
+    /// For other contracts, `fetch` splits a range of one-second bars over 2000 seconds into
+    /// requests of up to 2000 seconds each. A full 6.5-hour U.S. equities regular session takes
+    /// 12 requests when each full page covers exactly 2000 seconds of wall-clock time. IB's pacing
+    /// rules allow 60 such requests in any ten minutes, so a longer range can end in a pacing
+    /// violation; see `fetch`. `subscribe` sends a single request and rejects a range that needs
+    /// splitting. Other bar sizes are never split. TWS still applies its
+    /// bar-size step limit (error 162), and a large request is slow: a month of 1-minute ES
+    /// bars took over a minute (live: 2026-11-22).
     ///
     /// The range is complete: `between` takes no `duration` or `ending`.
     ///
@@ -383,7 +392,31 @@ impl<C, D: DateSpec> HistoricalDataBuilder<'_, C, D> {
                 "historical_data().fetch(): buffer_limit applies to .subscribe() and .subscribe_with_updates() only".to_owned(),
             ));
         }
-        self.dates.resolve(self.contract)
+        self.dates.resolve(self.contract, self.bar_size)
+    }
+
+    /// The pager for a `between` range one request cannot serve, or `None` when one can.
+    fn bar_pages(&self, resolved: &Resolved) -> Option<BarPages> {
+        let (start, end) = resolved.range?;
+        // No pager without an end date to page back from: a continuous future's request has
+        // none, and `resolve` already rejected its range if it needs paging.
+        resolved.end_date?;
+        let limit = max_request_span(self.bar_size).filter(|limit| end - start > *limit)?;
+        Some(BarPages::new(start, end, limit))
+    }
+
+    fn resolve_for_subscribe(&self) -> Result<Resolved, Error> {
+        let resolved = self.dates.resolve(self.contract, self.bar_size)?;
+        if let (Some(_), Some((start, end))) = (self.bar_pages(&resolved), resolved.range) {
+            return Err(ValidationError::InvalidRange {
+                start,
+                end,
+                reason:
+                    "TWS serves at most 2000 S of 1-second bars per request (error 162): fetch splits a longer range, subscribe sends one request",
+            }
+            .into());
+        }
+        Ok(resolved)
     }
 }
 
@@ -408,16 +441,32 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// Raise the bound with [`one_shot_timeout`](crate::client::blocking::ClientBuilder::one_shot_timeout)
     /// or remove it with [`no_one_shot_timeout`](crate::client::blocking::ClientBuilder::no_one_shot_timeout).
     ///
+    /// For a `between` range over 2000 seconds of one-second bars, this sends one request per
+    /// 2000 seconds or less, starting at least 0.5 seconds apart, each with its own one-shot
+    /// timeout. An HMDS no-data reply (error 162) counts as an empty page; when every request
+    /// draws one, the first is returned, as for a single request. IB documents a limit of 60
+    /// requests for bars of 30 seconds or less in any ten minutes, shared with every other
+    /// historical request on the account, and refuse more with a pacing violation (error 162),
+    /// as they do a request identical to one sent in the last 15 seconds (live: 2026-12-03). A
+    /// failure after the first request returns [`Error::BarsBetween`] with the bars already
+    /// fetched: to finish the range, fetch `between(start, partial.fetched.start)` once the
+    /// pacing window allows. A client built with a [`HistoricalPacer`](crate::market_data::historical::HistoricalPacer)
+    /// holds each request until the pacer has a slot for it.
+    ///
     /// # Errors
     /// - [`Error::Validation`] with [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange)
     ///   for a [`between`](HistoricalDataBuilder::between) range with `end` not after `start`, or,
-    ///   on a continuous future, `start` not before now; with
+    ///   on a continuous future, `start` not before now, or, with 1-second bars, more than 2000 s
+    ///   before now; with
     ///   [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
     ///   [`Duration`] that is not positive. Nothing is sent.
     /// - [`Error::InvalidArgument`] for [`ending`](HistoricalDataBuilder::ending) on a continuous
     ///   future, [`WhatToShow::Schedule`] (use `historical_schedule`), or if
     ///   [`buffer_limit`](Self::buffer_limit) is set; nothing is sent.
-    /// - [`Error::Notice`] when TWS rejects the request (e.g. 162, no data).
+    /// - [`Error::Notice`] when TWS rejects the request (e.g. 162, no data), or, for a split
+    ///   range, rejects the first request.
+    /// - [`Error::BarsBetween`] when a request after the first of a split range fails; it carries
+    ///   that request's error and the bars fetched before it.
     /// - [`Error::UnexpectedEndOfStream`] if the response closes before the end
     ///   marker, so a partial download is never returned as complete.
     /// - [`Error::UnexpectedResponse`] if the bars and the end marker arrive out of order.
@@ -482,8 +531,15 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// ```
     pub fn fetch(self) -> Result<HistoricalData, Error> {
         let resolved = self.resolve_for_fetch()?;
-        let request = self.bar_request(resolved.end_date, resolved.duration);
-        let data = crate::market_data::historical::sync::historical_data(self.client, request, self.request_id)?;
+        if let Some(pages) = self.bar_pages(&resolved) {
+            let request = self.bar_request(resolved.end_date, resolved.duration);
+            return crate::market_data::historical::sync::historical_data_between(self.client, request, self.request_id, pages);
+        }
+        let data = crate::market_data::historical::sync::historical_data(
+            self.client,
+            self.bar_request(resolved.end_date, resolved.duration),
+            self.request_id,
+        )?;
         Ok(trim_to_range(data, resolved.range))
     }
 
@@ -526,7 +582,9 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// With nothing sent: [`Error::Validation`] with
     /// [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange) for a
     /// [`between`](HistoricalDataBuilder::between) range with `end` not after `start`, or, on a
-    /// continuous future, `start` not before now, and with
+    /// continuous future, `start` not before now; with 1-second bars, also a range over 2000 s
+    /// (`fetch` splits one), or, on a continuous future, a `start` more than 2000 s before now;
+    /// and with
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
     /// [`Duration`] that is not positive; [`Error::InvalidArgument`] for
     /// [`ending`](HistoricalDataBuilder::ending) on a continuous future,
@@ -584,7 +642,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// }
     /// ```
     pub fn subscribe(self) -> Result<crate::subscriptions::sync::Subscription<HistoricalDataFrame>, Error> {
-        let resolved = self.dates.resolve(self.contract)?;
+        let resolved = self.resolve_for_subscribe()?;
         crate::market_data::historical::sync::historical_data_subscription(
             self.client,
             self.bar_request(resolved.end_date, resolved.duration),
@@ -691,16 +749,32 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// Raise the bound with [`one_shot_timeout`](crate::ClientBuilder::one_shot_timeout) or
     /// remove it with [`no_one_shot_timeout`](crate::ClientBuilder::no_one_shot_timeout).
     ///
+    /// For a `between` range over 2000 seconds of one-second bars, this sends one request per
+    /// 2000 seconds or less, starting at least 0.5 seconds apart, each with its own one-shot
+    /// timeout. An HMDS no-data reply (error 162) counts as an empty page; when every request
+    /// draws one, the first is returned, as for a single request. IB documents a limit of 60
+    /// requests for bars of 30 seconds or less in any ten minutes, shared with every other
+    /// historical request on the account, and refuse more with a pacing violation (error 162),
+    /// as they do a request identical to one sent in the last 15 seconds (live: 2026-12-03). A
+    /// failure after the first request returns [`Error::BarsBetween`] with the bars already
+    /// fetched: to finish the range, fetch `between(start, partial.fetched.start)` once the
+    /// pacing window allows. A client built with a [`HistoricalPacer`](crate::market_data::historical::HistoricalPacer)
+    /// holds each request until the pacer has a slot for it.
+    ///
     /// # Errors
     /// - [`Error::Validation`] with [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange)
     ///   for a [`between`](HistoricalDataBuilder::between) range with `end` not after `start`, or,
-    ///   on a continuous future, `start` not before now; with
+    ///   on a continuous future, `start` not before now, or, with 1-second bars, more than 2000 s
+    ///   before now; with
     ///   [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
     ///   [`Duration`] that is not positive. Nothing is sent.
     /// - [`Error::InvalidArgument`] for [`ending`](HistoricalDataBuilder::ending) on a continuous
     ///   future, [`WhatToShow::Schedule`] (use `historical_schedule`), or if
     ///   [`buffer_limit`](Self::buffer_limit) is set; nothing is sent.
-    /// - [`Error::Notice`] when TWS rejects the request (e.g. 162, no data).
+    /// - [`Error::Notice`] when TWS rejects the request (e.g. 162, no data), or, for a split
+    ///   range, rejects the first request.
+    /// - [`Error::BarsBetween`] when a request after the first of a split range fails; it carries
+    ///   that request's error and the bars fetched before it.
     /// - [`Error::UnexpectedEndOfStream`] if the response closes before the end
     ///   marker, so a partial download is never returned as complete.
     /// - [`Error::UnexpectedResponse`] if the bars and the end marker arrive out of order.
@@ -769,8 +843,16 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// ```
     pub async fn fetch(self) -> Result<HistoricalData, Error> {
         let resolved = self.resolve_for_fetch()?;
-        let request = self.bar_request(resolved.end_date, resolved.duration);
-        let data = crate::market_data::historical::r#async::historical_data(self.client, request, self.request_id).await?;
+        if let Some(pages) = self.bar_pages(&resolved) {
+            let request = self.bar_request(resolved.end_date, resolved.duration);
+            return crate::market_data::historical::r#async::historical_data_between(self.client, request, self.request_id, pages).await;
+        }
+        let data = crate::market_data::historical::r#async::historical_data(
+            self.client,
+            self.bar_request(resolved.end_date, resolved.duration),
+            self.request_id,
+        )
+        .await?;
         Ok(trim_to_range(data, resolved.range))
     }
 
@@ -813,7 +895,9 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// With nothing sent: [`Error::Validation`] with
     /// [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange) for a
     /// [`between`](HistoricalDataBuilder::between) range with `end` not after `start`, or, on a
-    /// continuous future, `start` not before now, and with
+    /// continuous future, `start` not before now; with 1-second bars, also a range over 2000 s
+    /// (`fetch` splits one), or, on a continuous future, a `start` more than 2000 s before now;
+    /// and with
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
     /// [`Duration`] that is not positive; [`Error::InvalidArgument`] for
     /// [`ending`](HistoricalDataBuilder::ending) on a continuous future,
@@ -871,7 +955,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// }
     /// ```
     pub async fn subscribe(self) -> Result<crate::subscriptions::r#async::Subscription<HistoricalDataFrame>, Error> {
-        let resolved = self.dates.resolve(self.contract)?;
+        let resolved = self.resolve_for_subscribe()?;
         crate::market_data::historical::r#async::historical_data_subscription(
             self.client,
             self.bar_request(resolved.end_date, resolved.duration),
