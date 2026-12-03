@@ -12,7 +12,7 @@ triggers:
   - adding a migration-guide section, or citing one from the CHANGELOG, another section or a node
 symbols: [README.md, migration-6.0.md]
 related: [changelog-entry, public-api-examples, restrict-after-callers, modernize-touched-modules]
-precedents: ["#549", "#771", "#884", "#1487", "#1489", "#1535"]
+precedents: ["#549", "#771", "#884", "#1487", "#1489", "#1535", "#1539"]
 ---
 
 Treat `README.md` and the **next major's** migration guide as public API: a breaking change
@@ -131,3 +131,5 @@ docs-only PR. #656 is the shape.
 - #1535 — 6.0.0 released; `main` became 6.x with no breaking changes until a 7.0 opens, so
   `migration-6.0.md` froze and there is no live guide. Four open "6.0:" breaking PRs (#1529,
   #1530, #1532, #1533) stayed out of the release by owner decision.
+- #1539 — `release/7.x` opened as a parking lot for breaking changes, with CI; the four "7.0:"
+  PRs retargeted to it. 7.0 itself is not opened, so still no live guide.
