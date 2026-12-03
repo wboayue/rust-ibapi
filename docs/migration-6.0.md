@@ -101,6 +101,7 @@ rows and notes.
 | [`ContractDetails` and `OptionComputation` field renames](#contractdetails-and-optioncomputation-field-renames) | compile + serde | serde keys renamed |
 | [`ContractDetails::contract_month` and `real_expiration_date` are `Option<Expiry>`](#contractdetailscontract_month-and-real_expiration_date-are-optionexpiry) | compile + serde | serde: unset is `null` |
 | [`Contract::strike` is `Option<f64>`](#contractstrike-is-optionf64) | compile + serde | serde: an unset strike is `null`, was `0.0` |
+| [`ContractBuilder::stock` and its siblings are removed; `symbol`, `exchange` and `currency` take newtypes](#contractbuilderstock-and-its-siblings-are-removed-symbol-exchange-and-currency-take-newtypes) | compile |  |
 | [`contract_details` returns a builder; `contract_details_stream` is removed](#contract_details-returns-a-builder-contract_details_stream-is-removed) | compile |  |
 
 **[Orders and executions](#orders-and-executions)**
@@ -1597,6 +1598,72 @@ The compiler finds every read or write of the field as an `f64`; the wire is unc
 serialized `Contract` writes `null` for an unset strike where it wrote `0.0`. Deserializing
 reads `0.0`, `null` and a missing key as `None`, so 5.x JSON loads. The `utoipa` schema is a
 nullable number.
+
+### `ContractBuilder::stock` and its siblings are removed; `symbol`, `exchange` and `currency` take newtypes
+
+`ContractBuilder::stock`, `option`, `futures`, `continuous_futures` and `crypto` took
+`(symbol, exchange, currency)` as three arguments of one generic type, so
+`ContractBuilder::stock("AAPL", "USD", "SMART")`, with exchange and currency swapped,
+compiled. They are removed. Use the typed entry points, which name the exchange and currency in
+`on_exchange(..)` and `in_currency(..)` and default both:
+
+| 5.x | 6.0 | Defaults |
+|---|---|---|
+| `ContractBuilder::stock(sym, ex, cur)` | `Contract::stock(sym).on_exchange(ex).in_currency(cur)` | `SMART`, `USD` |
+| `ContractBuilder::option(sym, ex, cur)` | `Contract::call(sym)` / `Contract::put(sym)`, then `.strike(..)`, `.expires_on(..)`, `.on_exchange(ex)`, `.in_currency(cur)` | `SMART`, `USD`, multiplier `100` |
+| `ContractBuilder::futures(sym, ex, cur)` | `Contract::futures(sym).expires_in(month)` (or `.any_month()`), `.on_exchange(ex)`, `.in_currency(cur)` | `CME`, `USD` |
+| `ContractBuilder::continuous_futures(sym, ex, cur)` | `Contract::continuous_futures(sym).on_exchange(ex).in_currency(cur)` | `CME`, `USD` |
+| `ContractBuilder::crypto(sym, ex, cur)` | `Contract::crypto(sym).on_exchange(ex).in_currency(cur)` | `PAXOS`, `USD` |
+
+```rust,ignore
+// 5.x
+let aapl = ContractBuilder::stock("AAPL", "SMART", "USD").build()?;
+let call = ContractBuilder::option("AAPL", "SMART", "USD")
+    .strike(150.0)
+    .right(OptionRight::Call)
+    .last_trade_date_or_contract_month("20261218")
+    .build()?;
+let es = ContractBuilder::futures("ES", "CME", "USD")
+    .last_trade_date_or_contract_month("202612")
+    .build()?;
+let es_cont = ContractBuilder::continuous_futures("ES", "CME", "USD").build()?;
+let btc = ContractBuilder::crypto("BTC", "PAXOS", "USD").build()?;
+
+// 6.0
+let aapl = Contract::stock("AAPL").build();
+let call = Contract::call("AAPL").strike(150.0).expires_on(2026, 12, 18).build()?;
+let es = Contract::futures("ES").expires_in(ContractMonth::new(2026, 12)?).build();
+let es_cont = Contract::continuous_futures("ES").build();
+let btc = Contract::crypto("BTC").build();
+```
+
+Each builds the same `Contract` as the 5.x line except for an option's multiplier, which is
+`"100"` where the 5.x constructor left it empty unless `.multiplier(..)` set it. Set
+`.multiplier(..)` on the option builder for another value.
+
+At the call site, `build()` cannot fail for stocks, futures, continuous futures and crypto, so
+drop the `?`. The option builder's `build()` returns `Result<Contract, ValidationError>`, which
+`?` converts to `Error::Validation`.
+
+For a setter the typed builders lack (`contract_id`, `description`, a `YYYYMMDD` futures
+expiry, ...), spell out the chain the constructor ran:
+
+```rust,ignore
+let aapl = ContractBuilder::new()
+    .symbol("AAPL")
+    .security_type(SecurityType::Stock)
+    .exchange("SMART")
+    .currency("USD")
+    .description("Apple Inc.")
+    .build()?;
+```
+
+`ContractBuilder::symbol`, `exchange`, `primary_exchange` and `currency` take
+`impl Into<Symbol>`, `impl Into<Exchange>` and `impl Into<Currency>` instead of
+`impl Into<String>`, as the typed builders do. `&str`, `String` and `&String` still compile,
+and the newtypes, owned or borrowed, now do too; another
+`Into<String>` type, such as `Cow<str>`, needs `.into_owned()` or `.to_string()`. The wire is
+unchanged.
 
 ### `contract_details` returns a builder; `contract_details_stream` is removed
 
