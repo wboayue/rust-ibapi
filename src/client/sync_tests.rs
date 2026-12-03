@@ -354,7 +354,7 @@ fn connect_meets_a_reset_handshake_as_a_startup_refusal() {
 /// handshake: the connect fails with `PaperDisclaimerNotAccepted`, not the
 /// reset after it.
 #[test]
-fn connect_fails_with_notice_10141() {
+fn connect_fails_with_paper_disclaimer_not_accepted() {
     let (addr, _h) = spawn_handshake_listener_after(&[TurnAway::Disclaimer], default_handshake_frames());
     let result = Client::connect(&addr.to_string(), 100);
 

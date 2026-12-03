@@ -204,9 +204,9 @@ the same error.
 
 The handshake itself, with or without the retry, ends with `Error::PaperDisclaimerNotAccepted`
 when TWS sends 10141, as it ends with `Error::ClientIdInUse` on 326: TWS resets the socket after
-either, and the reset says less than the notice. So the policy reads the error alone. Only a paper account sends 10141;
-a paper TWS restart has shown it for under 15 s, and after a weekend restart until a person
-accepted the disclaimer ([A paper TWS waiting at its disclaimer after a
+either, and the reset says less than the notice. So the policy reads the error alone. Only a
+paper account sends 10141; a paper TWS restart has shown it for under 15 s, and after a weekend
+restart until a person accepted the disclaimer ([A paper TWS waiting at its disclaimer after a
 restart](wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart)). A
 client cannot tell those two apart, so the budget decides; when it ends on a 10141, that is the
 error.

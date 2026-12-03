@@ -117,7 +117,7 @@ pub enum Error {
     /// Returned by `Client::connect`, which doesn't retry;
     /// `ClientBuilder::connect_retry_for` does, and so does the automatic
     /// reconnect, like any failure.
-    #[error("TWS has not accepted the paper trading disclaimer (notice 10141); accept it in TWS, or wait for TWS to finish starting")]
+    #[error("the paper trading disclaimer has not been accepted in TWS (notice 10141); accept it there, or wait for TWS to finish starting")]
     PaperDisclaimerNotAccepted,
 
     /// IB Gateway sent a timezone name that could not be mapped to an IANA zone.
@@ -460,9 +460,10 @@ impl Error {
     /// [`Error::InvalidFrame`], where the socket is still open but the framing has
     /// desynchronized and only a fresh connection can re-anchor it.
     ///
-    /// Returns `false` for failures reconnecting cannot recover, so a read loop can
-    /// branch on them separately to stop retrying: intentional teardown
-    /// ([`Error::Shutdown`]), handshake refusal ([`Error::ConnectionRejected`],
+    /// Returns `false` for failures that are not a lost connection, so a read loop
+    /// can branch on them separately to stop retrying: intentional teardown
+    /// ([`Error::Shutdown`]), handshake refusals, which end a connect rather than
+    /// a running session ([`Error::ConnectionRejected`],
     /// [`Error::ClientIdInUse`], [`Error::PaperDisclaimerNotAccepted`]), and
     /// a session the client gave up on ([`Error::ConnectionFailed`]: reconnection
     /// exhausted, or a read error reconnecting cannot fix).

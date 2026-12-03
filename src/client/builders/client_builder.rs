@@ -529,7 +529,10 @@ pub mod sync_impl {
         /// # Errors
         ///
         /// [`Error::ClientIdInUse`] when another connection holds the client
-        /// id; connect with a different id. Not retried here.
+        /// id; connect with a different id. [`Error::PaperDisclaimerNotAccepted`]
+        /// when a paper TWS is not taking API sessions yet; accept its
+        /// disclaimer, or use [`connect_retry_for`](Self::connect_retry_for).
+        /// Neither is retried here.
         ///
         /// # Examples
         ///
@@ -555,7 +558,10 @@ pub mod sync_impl {
         /// # Errors
         ///
         /// [`Error::ClientIdInUse`] when another connection holds the client
-        /// id; connect with a different id. Not retried here.
+        /// id; connect with a different id. [`Error::PaperDisclaimerNotAccepted`]
+        /// when a paper TWS is not taking API sessions yet; accept its
+        /// disclaimer, or use [`connect_retry_for`](Self::connect_retry_for).
+        /// Neither is retried here.
         ///
         /// # Examples
         ///
@@ -995,7 +1001,10 @@ pub mod async_impl {
         /// # Errors
         ///
         /// [`Error::ClientIdInUse`] when another connection holds the client
-        /// id; connect with a different id. Not retried here.
+        /// id; connect with a different id. [`Error::PaperDisclaimerNotAccepted`]
+        /// when a paper TWS is not taking API sessions yet; accept its
+        /// disclaimer, or use [`connect_retry_for`](Self::connect_retry_for).
+        /// Neither is retried here.
         ///
         /// # Examples
         ///
@@ -1023,7 +1032,10 @@ pub mod async_impl {
         /// # Errors
         ///
         /// [`Error::ClientIdInUse`] when another connection holds the client
-        /// id; connect with a different id. Not retried here.
+        /// id; connect with a different id. [`Error::PaperDisclaimerNotAccepted`]
+        /// when a paper TWS is not taking API sessions yet; accept its
+        /// disclaimer, or use [`connect_retry_for`](Self::connect_retry_for).
+        /// Neither is retried here.
         ///
         /// # Examples
         ///

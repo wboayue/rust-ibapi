@@ -74,7 +74,7 @@ After a dropped connection, TWS can keep the old session until it notices the so
 **Error:**
 ```
 Error: PaperDisclaimerNotAccepted
-TWS has not accepted the paper trading disclaimer (notice 10141); accept it in TWS, or wait for TWS to finish starting
+the paper trading disclaimer has not been accepted in TWS (notice 10141); accept it there, or wait for TWS to finish starting
 ```
 
 A paper TWS sends notice 10141 during the handshake, then resets the socket, until it takes API
@@ -85,6 +85,8 @@ disclaimer dialog and sent it on every attempt until a person accepted it.
 1. Accept the paper trading disclaimer in TWS
 2. Start the client with `ClientBuilder::connect_retry_for`, which retries it (and a refused port)
    while TWS starts
+
+The automatic reconnect retries 10141 like any failure. If its attempts run out, the client fails with `ConnectionFailed`, and the error log names the cause.
 
 ### Gateway Maintenance Windows
 
