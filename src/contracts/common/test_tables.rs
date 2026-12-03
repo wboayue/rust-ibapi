@@ -271,7 +271,7 @@ pub fn contract_details_test_cases() -> Vec<ContractDetailsTestCase> {
                         .symbol("Z")
                         .security_type("FUT")
                         .last_trade_date_or_contract_month("20261218 10:15:00 GB-Eire")
-                        .multiplier("1000")
+                        .multiplier(Some(1000.0))
                         .exchange("ICEEU")
                         .currency("GBP")
                         .local_symbol("ZZ6")
