@@ -119,7 +119,8 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
 
 ### A broken HMDS farm that goes inactive (2107) instead of OK
 
-- **Rows:** resubscribing after 10182: a 2107 for a broken HMDS farm counts as its recovery.
+- **Rows:** resubscribing after 10182: a 2107 for a broken HMDS farm counts as its recovery; link
+  state: a broken historical-data farm going inactive.
 - **Probe:** open keep-up-to-date bars, cut the gateway host's internet until 10182, restore it,
   and record whether the broken farm reports 2106 or 2107, and whether a request sent at a 2107
   is answered. No run has shown a 2107 after a 2105
@@ -133,6 +134,62 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
   whether a request sent at the 1101 is answered. No run has shown a 1101
   ([internet cut](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)).
 - **When:** any session with HMDS data; the cut must be at the gateway host.
+
+### An outage that ends in 1101
+
+- **Rows:** link state: `Lost` or `Unknown` and a 1101.
+- **Run on paper TWS:** cut the network long enough for TWS to drop the farms (longer than 20
+  minutes, or across IB's server reset), then restore it. Record whether TWS sends 1101 rather than
+  1102. A 20-minute cut on 2026-11-26, a 12-minute cut on 2026-11-28 and run F (20 minutes) on
+  2026-11-30 ended in 1102; run E (25 minutes) the same day drew no restore notice in the 140 s
+  after the network returned.
+- **When:** needs an outage, on a weekday.
+
+### A 1101 or 1102 with no 1100 before it on the session
+
+- **Rows:** link state: `Up` and a 1101 or 1102, counted as a gap; `Unknown` and a 1101 or 1102.
+- **Run on paper TWS:** cuts of 5 s and 10 s bring no link or farm notice, and a 15 s cut brought
+  1100 as the network returned
+  ([Internet cut](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)).
+  Cut the network for 11 to 16 s, and connect a client after a cut but before TWS sends 1100;
+  record whether a 1101 or 1102 comes with no 1100 or 2110 before it.
+- **When:** needs an outage; a weekend is fine.
+
+### An outage that drops the API socket
+
+- **Rows:** link state: `Lost` and a lost connection go to `Unknown`.
+- **Run on paper TWS:** during an outage, end the API socket (restart TWS, or close the client's
+  socket from TWS) and record whether the next session's handshake brings a 1100 or a 2110. The
+  outage alone does not end it: the socket stayed up through a 12-minute cut.
+- **When:** needs an outage; a weekend is fine.
+
+### Record every data-farm notice through outages and TWS restarts
+
+- **Rows:** link state: farm transitions never seen (a repeated status, a farm going inactive or
+  connecting, and what follows an inactive farm that never reported broken).
+- **Run on paper TWS:** log every farm notice with the farm's previous status through the outage
+  and restart runs, and add each new pair to
+  [data-farm notices](wire-facts/protocol.md#data-farm-notices).
+- **When:** a weekend is fine.
+
+### A 1300 during an outage or a TWS restart
+
+- **Rows:** link state: 1300 changes nothing.
+- **Run on paper TWS:** record whether TWS sends 1300 (socket port reset) in the outage and restart
+  runs, and what follows. None came in the 2026-11-28 outages, nor before the socket closed at
+  the restart that night.
+- **When:** needs an outage; a weekend is fine.
+
+### A 2110 on a session whose link a notice already reported
+
+- **Rows:** link state: `Lost` and a 2110 keep the loss and its time; `Up` and a 2110 go to
+  `Lost`, counted as a gap.
+- **Run on paper TWS:** TWS sent 2110 only in the handshake of a session that connected during an
+  outage
+  ([A session that connects during an internet outage](wire-facts/protocol.md#a-session-that-connects-during-an-internet-outage)).
+  In the outage runs, record every 2110 with the 1100, 1101 or 1102 the session had before it,
+  including a session that connects during an outage and stays connected through a second one.
+- **When:** needs an outage; a weekend is fine.
 
 ## WSH event data (#1468)
 

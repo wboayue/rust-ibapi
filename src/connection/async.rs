@@ -234,6 +234,8 @@ impl<S: AsyncStream> AsyncConnection<S> {
 
     /// Establish connection to TWS
     pub(crate) async fn establish_connection(&self) -> Result<(), Error> {
+        // The socket is open: the session begins before the handshake's notices.
+        self.notice_broadcaster.link.transport_up();
         self.handshake().await?;
         require_protobuf_support(self.server_version())?;
         self.start_api().await?;

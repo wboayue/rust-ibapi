@@ -336,6 +336,46 @@ impl Client {
         self.message_bus.is_connected()
     }
 
+    /// TWS's link to IB and the data farms, as TWS's notices and the transport
+    /// report them: a snapshot of [`LinkState`](crate::notices::LinkState).
+    ///
+    /// The client applies each global notice before the notice stream
+    /// delivers it, so on a notice from the stream the state already includes
+    /// it; the notice stream is the way to be told of a change. A link in
+    /// `TwsLink::Unknown` has reported nothing since the session began, which
+    /// is what a healthy session looks like: how long to distrust it is the
+    /// caller's choice. A session that connects during an outage reads
+    /// `TwsLink::Lost` from the 2110 TWS sends in its handshake. Key a cache of
+    /// conclusions on `(session, epoch)`; see [`LinkState`](crate::notices::LinkState).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::notices::TwsLink;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// let mut learned_at = None;
+    ///
+    /// for event in client.notice_stream().iter() {
+    ///     let link = client.link_state();
+    ///     if learned_at.is_some_and(|key| key != (link.session, link.epoch)) {
+    ///         println!("[{event}] link changed: drop what the old link taught");
+    ///     }
+    ///     learned_at = Some((link.session, link.epoch));
+    ///     match link.tws {
+    ///         TwsLink::Up => println!("TWS reports its link to IB up"),
+    ///         TwsLink::Lost { since } => println!("link to IB lost {:?} ago", since.elapsed()),
+    ///         TwsLink::Unknown { since } => println!("nothing reported for {:?}", since.elapsed()),
+    ///         _ => println!("{:?}", link.tws),
+    ///     }
+    ///     println!("farms: {:?}, data lost {} times", link.farms, link.data_losses);
+    /// }
+    /// ```
+    pub fn link_state(&self) -> crate::notices::LinkState {
+        self.message_bus.link_state()
+    }
+
     /// Blocks until the client is connected to TWS/IB Gateway again, so a
     /// stream loop can resubscribe after [`Error::is_connection_lost`].
     ///

@@ -41,6 +41,7 @@ use crate::subscriptions::Gap;
 use crate::Error;
 
 use super::common::{lock, log_orphan, report_unroutable_frame, Lease, LeaseRef, LiveExecutions};
+use super::link_state::{LinkState, LinkWatch};
 use super::order_taps::{NewTap, OrderTaps};
 use super::rate_limiter::RateLimiter;
 use super::routing::{
@@ -115,6 +116,9 @@ impl ChannelClass {
 pub(crate) struct NoticeBroadcaster {
     /// `None` once closed.
     sender: std::sync::Mutex<Option<broadcast::Sender<NoticeEvent>>>,
+    /// Fed every TWS notice before the fan-out, here; the connection reports
+    /// each socket it opens (`transport_up`), the bus each drop (`transport_lost`).
+    pub(crate) link: LinkWatch,
 }
 
 impl super::common::NoticeSink for NoticeBroadcaster {
@@ -127,6 +131,7 @@ impl NoticeBroadcaster {
     pub(crate) fn new(sender: broadcast::Sender<NoticeEvent>) -> Self {
         Self {
             sender: std::sync::Mutex::new(Some(sender)),
+            link: LinkWatch::default(),
         }
     }
 
@@ -140,8 +145,12 @@ impl NoticeBroadcaster {
     }
 
     pub(crate) fn broadcast(&self, event: impl Into<NoticeEvent>) {
+        let event = event.into();
+        if let NoticeEvent::Notice(notice) = &event {
+            self.link.observe(notice);
+        }
         if let Some(sender) = lock(&self.sender).as_ref() {
-            let _ = sender.send(event.into());
+            let _ = sender.send(event);
         }
     }
 
@@ -255,6 +264,10 @@ pub trait AsyncMessageBus: Send + Sync {
     /// was sent in: once they differ, the request died with an earlier
     /// session and a cancel would name an id the current session never saw.
     fn session_generation(&self) -> u64;
+
+    /// What the global notices and the transport have reported about TWS's
+    /// link to IB and the data farms; see `Client::link_state`.
+    fn link_state(&self) -> LinkState;
 
     /// The runtime the bus was built on. `Drop` impls spawn their async
     /// cleanup here, so it runs even when the drop is on a thread with no
@@ -924,7 +937,8 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         debug!("resetting message bus channels");
         // Before failing the routes, so a subscription that reads the reset
         // already sees the new generation.
-        self.session_generation.fetch_add(1, Ordering::AcqRel);
+        let session = self.session_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        self.connection.notice_broadcaster.link.transport_lost(session);
 
         self.requests.fail_all(|| Error::ConnectionReset.into());
         self.orders.fail_all(|| Error::ConnectionReset.into());
@@ -1395,6 +1409,10 @@ impl<S: AsyncStream> AsyncMessageBus for AsyncTcpMessageBus<S> {
 
     fn session_generation(&self) -> u64 {
         self.session_generation.load(Ordering::Acquire)
+    }
+
+    fn link_state(&self) -> LinkState {
+        self.connection.notice_broadcaster.link.state()
     }
 
     fn runtime_handle(&self) -> &Handle {

@@ -4898,3 +4898,55 @@ async fn cancel_order_reads_past_an_earlier_modify_refusal() {
         assert_eq!(routed_labels(sub), ["notice 388", "OrderStatus", "notice 202"], "{label}");
     }
 }
+
+/// The link state follows the transport: a dropped connection clears the
+/// farms and counts the session (the same count as `session_generation`), and
+/// the reconnect's socket opens before its handshake, so a 2110 and a farm
+/// notice in that handshake land in the new session.
+#[tokio::test]
+async fn link_state_follows_a_reconnect_and_its_handshake() {
+    use crate::notices::{ConnectivityStatus, DataFarm, DataFarmKind, TwsLink};
+
+    let (stream, bus) = make_bus();
+    let mut notices = bus.connection.notice_broadcaster.subscribe();
+
+    stream.push_inbound(helpers::error_frame(-1, 2104, "Market data farm connection is OK:usfarm"));
+    stream.push_inbound(b"xx".to_vec());
+    let mut handshake = handshake_frames(server_versions::PROTOBUF_REST_MESSAGES_3, "EST", 5000);
+    handshake.insert(
+        1,
+        helpers::error_frame(
+            -1,
+            2110,
+            "Connectivity between Trader Workstation and server is broken. It will be restored automatically.",
+        ),
+    );
+    handshake.insert(2, helpers::error_frame(-1, 2106, "HMDS data farm connection is OK:ushmds"));
+    for frame in handshake {
+        stream.push_inbound(frame);
+    }
+
+    bus.clone().process_messages().expect("process_messages");
+
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(2), notices.recv())
+            .await
+            .expect("no reconnect gap on the notice stream")
+            .expect("notice stream closed");
+        if event == NoticeEvent::Gap(Gap::Reconnected) {
+            break;
+        }
+    }
+
+    let after = bus.link_state();
+    assert!(matches!(after.tws, TwsLink::Lost { .. }), "{:?}", after.tws);
+    assert_eq!(
+        after.farms,
+        vec![DataFarm {
+            kind: DataFarmKind::HistoricalData,
+            status: ConnectivityStatus::Ok,
+            name: Some("ushmds".to_string()),
+        }]
+    );
+    assert_eq!((after.session, bus.session_generation()), (1, 1));
+}

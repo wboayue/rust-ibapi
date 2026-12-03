@@ -264,3 +264,103 @@ async fn server_version_follows_reconnect_handshake() {
     assert_eq!(client.server_version(), server_versions::CONDITIONS_INCLUDE_OVERNIGHT);
     assert_eq!(client.decoder_context().server_version, server_versions::CONDITIONS_INCLUDE_OVERNIGHT);
 }
+
+/// A notice read from the notice stream is already applied to `link_state`.
+#[tokio::test]
+async fn link_state_includes_the_notice_in_hand() {
+    use crate::common::test_utils::helpers::error_frame;
+    use crate::connection::r#async::AsyncConnection;
+    use crate::notices::TwsLink;
+    use crate::notices::{ConnectivityStatus, DataFarm, DataFarmKind};
+    use crate::transport::r#async::{AsyncTcpMessageBus, MemoryStream};
+
+    let stream = MemoryStream::default();
+    let connection = AsyncConnection::stubbed(stream.clone(), 28);
+    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+    let bus = Arc::new(AsyncTcpMessageBus::new(connection));
+    bus.clone().process_messages().unwrap();
+    let client = Client::stubbed(bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+    let mut notices = client.notice_stream();
+
+    let before = client.link_state().tws;
+    stream.push_inbound(error_frame(-1, 2105, "HMDS data farm connection is broken:ushmds"));
+    stream.push_inbound(error_frame(-1, 1100, "Connectivity between IBKR and Trader Workstation has been lost."));
+    stream.push_inbound(error_frame(
+        -1,
+        1101,
+        "Connectivity between IBKR and Trader Workstation has been restored - data lost.",
+    ));
+    let mut on_notice = Vec::new();
+    for _ in 0..3 {
+        let notice = tokio::time::timeout(std::time::Duration::from_secs(5), notices.next())
+            .await
+            .expect("a notice in time")
+            .expect("a notice");
+        on_notice.push((notice.expect_notice().code, client.link_state()));
+    }
+    client.disconnect().await;
+
+    let ushmds_broken = vec![DataFarm {
+        kind: DataFarmKind::HistoricalData,
+        status: ConnectivityStatus::Broken,
+        name: Some("ushmds".to_string()),
+    }];
+    assert!(matches!(before, TwsLink::Unknown { .. }), "{before:?}");
+    assert_eq!(on_notice.iter().map(|(code, _)| *code).collect::<Vec<_>>(), [2105, 1100, 1101]);
+    assert_eq!(on_notice[0].1.farms, ushmds_broken);
+    assert!(
+        matches!(on_notice[1].1.tws, TwsLink::Lost { .. } | TwsLink::Up),
+        "on the 1100: {:?}",
+        on_notice[1].1.tws
+    );
+    assert_eq!(on_notice[2].1.tws, TwsLink::Up);
+    assert_eq!(on_notice[2].1.farms, ushmds_broken);
+    assert_eq!((on_notice[2].1.epoch, on_notice[2].1.data_losses, on_notice[2].1.session), (1, 1, 0));
+}
+
+/// A session that connects during an outage gets 2110 instead of 1100, then the
+/// same 1102 as older sessions at the restore.
+#[tokio::test]
+async fn link_state_reads_2110_as_link_lost() {
+    use crate::common::test_utils::helpers::error_frame;
+    use crate::connection::r#async::AsyncConnection;
+    use crate::notices::TwsLink;
+    use crate::transport::r#async::{AsyncTcpMessageBus, MemoryStream};
+
+    let stream = MemoryStream::default();
+    let connection = AsyncConnection::stubbed(stream.clone(), 28);
+    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+    let bus = Arc::new(AsyncTcpMessageBus::new(connection));
+    bus.clone().process_messages().unwrap();
+    let client = Client::stubbed(bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+    let mut notices = client.notice_stream();
+
+    let mut on_notice = Vec::new();
+    for (code, message) in [
+        (
+            2110,
+            "Connectivity between Trader Workstation and server is broken. It will be restored automatically.",
+        ),
+        (
+            1102,
+            "Connectivity between IBKR and Trader Workstation has been restored - data maintained. All data farms are connected: usfarm.",
+        ),
+    ] {
+        stream.push_inbound(error_frame(-1, code, message));
+        let notice = tokio::time::timeout(std::time::Duration::from_secs(5), notices.next())
+            .await
+            .expect("a notice in time")
+            .expect("a notice");
+        on_notice.push((notice.expect_notice().code, client.link_state()));
+    }
+    client.disconnect().await;
+
+    assert_eq!(on_notice.iter().map(|(code, _)| *code).collect::<Vec<_>>(), [2110, 1102]);
+    assert!(
+        matches!(on_notice[0].1.tws, TwsLink::Lost { .. }),
+        "on the 2110: {:?}",
+        on_notice[0].1.tws
+    );
+    assert_eq!(on_notice[1].1.tws, TwsLink::Up);
+    assert_eq!((on_notice[1].1.epoch, on_notice[1].1.data_losses, on_notice[1].1.session), (1, 0, 0));
+}

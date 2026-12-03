@@ -78,6 +78,8 @@ pub(crate) struct MessageBusStub {
     open_sync_senders: Mutex<Vec<channel::Sender<RoutedItem>>>,
     #[cfg(feature = "async")]
     open_async_senders: Mutex<Vec<broadcast::Sender<RoutedItem>>>,
+    /// Never fed: the stub delivers no global notices.
+    link: crate::transport::link_state::LinkWatch,
 }
 
 /// What `send_message` does after recording the message.
@@ -128,6 +130,7 @@ impl Default for MessageBusStub {
             open_sync_senders: Mutex::default(),
             #[cfg(feature = "async")]
             open_async_senders: Mutex::default(),
+            link: Default::default(),
         }
     }
 }
@@ -460,6 +463,10 @@ impl MessageBus for MessageBusStub {
         self.session_generation.load(Ordering::Relaxed)
     }
 
+    fn link_state(&self) -> crate::notices::LinkState {
+        self.link.state()
+    }
+
     // fn process_messages(&mut self, _server_version: i32) -> Result<(), Error> {
     //     Ok(())
     // }
@@ -630,6 +637,10 @@ impl AsyncMessageBus for MessageBusStub {
 
     fn session_generation(&self) -> u64 {
         self.session_generation.load(Ordering::Relaxed)
+    }
+
+    fn link_state(&self) -> crate::notices::LinkState {
+        self.link.state()
     }
 
     fn runtime_handle(&self) -> &tokio::runtime::Handle {

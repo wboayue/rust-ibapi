@@ -209,6 +209,8 @@ impl<S: Stream> Connection<S> {
 
     /// Establish connection to TWS
     pub(crate) fn establish_connection(&self) -> Result<(), Error> {
+        // The socket is open: the session begins before the handshake's notices.
+        self.notice_broadcaster.link.transport_up();
         self.handshake()?;
         require_protobuf_support(self.server_version())?;
         self.start_api()?;
