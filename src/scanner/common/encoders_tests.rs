@@ -3,32 +3,29 @@ use crate::contracts::TagValue;
 
 #[test]
 fn encode_subscription_params_sends_a_row_count_as_given() {
-    // i32::MAX was once the "omit" sentinel; it is now an ordinary count.
-    for rows in [1, 10, i32::MAX] {
+    for rows in [1u16, 10, u16::MAX] {
         let subscription = ScannerSubscription {
             number_of_rows: Some(rows),
             ..ScannerSubscription::new("STK", "TOP_PERC_GAIN")
         };
-        assert_eq!(encode_subscription_params(&subscription).number_of_rows, Some(rows));
+        assert_eq!(encode_subscription_params(&subscription).number_of_rows, Some(i32::from(rows)), "{rows}");
     }
 }
 
 #[test]
-fn encode_scanner_subscription_rejects_a_row_count_below_one() {
+fn encode_scanner_subscription_rejects_a_row_count_of_zero() {
     use crate::builder::ValidationError;
 
-    for rows in [0, -1, -2, i32::MIN] {
-        let subscription = ScannerSubscription {
-            number_of_rows: Some(rows),
-            ..ScannerSubscription::new("STK", "TOP_PERC_GAIN")
-        };
-        match encode_scanner_subscription(9000, &subscription) {
-            Err(Error::Validation(ValidationError::InvalidField { field, value, .. })) => {
-                assert_eq!(field, "ScannerSubscription::number_of_rows");
-                assert_eq!(value, rows.to_string());
-            }
-            other => panic!("{rows}: expected InvalidField, got {other:?}"),
+    let zero = ScannerSubscription {
+        number_of_rows: Some(0),
+        ..ScannerSubscription::new("STK", "TOP_PERC_GAIN")
+    };
+    match encode_scanner_subscription(9000, &zero) {
+        Err(Error::Validation(ValidationError::InvalidField { field, value, .. })) => {
+            assert_eq!(field, "ScannerSubscription::number_of_rows");
+            assert_eq!(value, "0");
         }
+        other => panic!("expected InvalidField, got {other:?}"),
     }
     let one = ScannerSubscription {
         number_of_rows: Some(1),

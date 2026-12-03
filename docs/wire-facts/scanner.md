@@ -64,8 +64,8 @@ Scanner subscriptions and their data rows. Format: [README](README.md).
   - `0`, `-2`, `-50` and `-2147483648` → 162 "Historical Market Data Service error
     message:Invalid response size limit".
 - The C# client defaults `NumberOfRows` to `-1` and sends it; leaving the field absent gets the
-  same rows. This is why `number_of_rows` is `Option<i32>` with `None` left off the wire, and
-  why `scanner_subscription` rejects `Some(n)` with `n < 1`.
-- **Not probed:** `2147483647` (`i32::MAX`, which the client left off the wire before #1383 and
-  now sends), whether the 50-row cap differs by account type or subscription, RTH, refreshes after
+  same rows. This is why `number_of_rows` is `Option<u16>` with `None` left off the wire, and
+  why `scanner_subscription` rejects `Some(0)`.
+- **Not probed:** `2147483647` (`i32::MAX`, which 5.x left off the wire; 6.0 can't send a count
+  above `u16::MAX`), whether the 50-row cap differs by account type or subscription, RTH, refreshes after
   the first frame.
