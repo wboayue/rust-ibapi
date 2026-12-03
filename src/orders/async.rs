@@ -1305,7 +1305,7 @@ impl Client {
 
     /// Exercise or lapse an option position.
     ///
-    /// Terminal: [`ExerciseOptionsBuilder::submit`]. Pick [`exercise`](ExerciseOptionsBuilder::exercise)
+    /// Terminal: [`ExerciseOptionsBuilder::place`]. Pick [`exercise`](ExerciseOptionsBuilder::exercise)
     /// or [`lapse`](ExerciseOptionsBuilder::lapse); [`account`](ExerciseOptionsBuilder::account),
     /// [`override_natural_action`](ExerciseOptionsBuilder::override_natural_action) and
     /// [`manual_order_time`](ExerciseOptionsBuilder::manual_order_time) are optional.
@@ -1328,7 +1328,7 @@ impl Client {
     ///         .exercise_options(&contract)
     ///         .exercise(1)
     ///         .override_natural_action()
-    ///         .submit()
+    ///         .place()
     ///         .await
     ///         .expect("exercise_options failed");
     /// }

@@ -153,6 +153,7 @@ rows and notes.
 | [`wait_for_fill` returns a failed order lookup](#wait_for_fill-returns-a-failed-order-lookup) | runtime | `wait_for_fill` returns lookup errors |
 | [Order and time-condition times are `OffsetDateTime`](#order-and-time-condition-times-are-offsetdatetime) | compile |  |
 | [`attach_adjustable_stop` takes the parent's order id](#attach_adjustable_stop-takes-the-parents-order-id) | compile |  |
+| [`ExerciseOptionsBuilder::submit` is `place`](#exerciseoptionsbuildersubmit-is-place) | compile |  |
 
 **[Market data](#market-data)**
 
@@ -563,7 +564,7 @@ It gains two variants: `InvalidField { field, value, reason }` and `InvalidDate 
 
 These now return `Error::Validation` where they returned `Error::InvalidArgument` with the message text:
 
-- `OrderBuilder::submit` and `analyze`, the bracket and attached-order submits and `ExerciseOptionsBuilder::submit`, with the `ValidationError` that `OrderBuilder::build` already returned: `InvalidQuantity`, `InvalidPrice`, `InvalidCombination`, `InvalidStopPrice`, `InvalidLimitPrice`, `InvalidBracketOrder` or `InvalidPercentage`.
+- `OrderBuilder::submit` and `analyze`, the bracket and attached-order submits and `ExerciseOptionsBuilder::place`, with the `ValidationError` that `OrderBuilder::build` already returned: `InvalidQuantity`, `InvalidPrice`, `InvalidCombination`, `InvalidStopPrice`, `InvalidLimitPrice`, `InvalidBracketOrder` or `InvalidPercentage`.
 - `place_order`, `submit_order`, `cancel_order_with` and `global_cancel_with` (sync and async), for an `ext_operator` TWS would reject: `InvalidField { field: "Order::ext_operator" | "OrderCancel::ext_operator", .. }`.
 - Option `build()` and `ContractBuilder::build()` for a bad strike (`InvalidPrice`) or expiry (`InvalidDate`); see [`OptionBuilder::build()` returns `Result`](#optionbuilderbuild-returns-result), [`Option<Expiry>` expiry](#contractlast_trade_date_or_contract_month-is-optionexpiry) and [`ExpirationDate::new`](#expirationdatenew-and-contractmonthnew-return-result). `ContractBuilder::build()` rejected only a negative strike; it now also rejects NaN and infinite ones for an option, and zero unless a `contract_id` or `local_symbol` identifies the contract (a strike of 0 is unset and not sent; see [`Contract::strike` is `Option<f64>`](#contractstrike-is-optionf64)).
 
@@ -2158,7 +2159,7 @@ exercise action. They are now typestate builders, and `MissingRequiredField` is 
 |---|---|---|
 | `OrderBuilder<T, S, O>` | side `S`: `buy` / `sell` / `sell_short` / `sell_long` make it `Action`; order type `O`: `market`, `limit`, ..., `order_type(..)` make it `OrderType` | `build`, `submit`, `analyze`, `preset_stop_loss`, `preset_profit_taker` need both; `bracket` needs the side and no order type |
 | `BracketOrderBuilder<'a, C, E, P, L>` | entry `E` (`entry_limit` / `entry_market`), `take_profit` `P`, `stop_loss` `L` | `submit_all` |
-| `ExerciseOptionsBuilder<'a, C, A>` | `exercise` / `lapse` make `A` an `ExerciseAction` | `submit` |
+| `ExerciseOptionsBuilder<'a, C, A>` | `exercise` / `lapse` make `A` an `ExerciseAction` | `place` |
 
 Each parameter starts as `ibapi::builder::Missing`. Setters still come in any order
 (`.limit(150.0).buy(100)` works), and a later order-type setter still replaces an earlier one.
@@ -2167,7 +2168,7 @@ Each parameter starts as `ibapi::builder::Missing`. Setters still come in any or
 let order = Order::builder().buy(100).limit(150.0).build()?; // 5.x and 6.0
 let order = Order::builder().buy(100).build();               // 5.x: Err(MissingRequiredField("order_type")); 6.0: does not compile
 client.order(&contract).buy(100).bracket().take_profit(160.0).stop_loss(145.0).submit_all(); // 5.x: Err; 6.0: does not compile
-client.exercise_options(&contract).account("DU123").submit(); // 5.x: Err; 6.0: does not compile
+client.exercise_options(&contract).account("DU123").place(); // 5.x (.submit()): Err; 6.0: does not compile
 ```
 
 `OrderBuilder::build()` returns `Result<Order, ibapi::Error>`, where it returned
@@ -2997,6 +2998,24 @@ let stop = attach_adjustable_stop(&parent, 29.0, adjustment);
 // 6.0
 let stop = attach_adjustable_stop(parent_id, &parent, 29.0, adjustment);
 ```
+
+### `ExerciseOptionsBuilder::submit` is `place`
+
+`ExerciseOptionsBuilder::submit` (async and blocking) returned the exercise's order event stream,
+while `OrderBuilder::submit` returns an order id and no stream. It is renamed `place`, after
+`place_order`, which returns the same `Subscription<PlaceOrder>`. The arguments do not change. It
+returns `Subscription<PlaceOrder>`, where 5.x returned `Subscription<ExerciseOptions>`; see
+[`exercise_options` yields `PlaceOrder`](#exercise_options-yields-placeorder-exerciseoptions-is-removed).
+
+```rust,ignore
+// 5.x
+let subscription = client.exercise_options(&contract).exercise(1).submit()?;
+
+// 6.0
+let subscription = client.exercise_options(&contract).exercise(1).place()?;
+```
+
+The compiler flags every call; the rename changes nothing else.
 
 ## Market data
 
