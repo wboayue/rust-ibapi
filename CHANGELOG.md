@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `market_data::historical::HistoricalPacer`, installed with `ClientBuilder::historical_pacer` (sync and async), paces historical bar requests of 30-second bars or smaller: at most `requests` in any `window`, with `Default` at IB's documented 60 per ten minutes. A request over the budget waits for a slot, before its one-shot timeout starts, instead of drawing a pacing violation (error 162). Clones share one budget, so clients on one account can share it. Off unless installed; ticks and larger bars are not counted (#1542).
-- `SoftDollarTier::is_unset`: `true` for the default tier, all three strings empty, which `Order::soft_dollar_tier` uses to mean no tier and the encoder leaves out of a request (#1532).
+- `SoftDollarTier::is_unset`: `true` for the default tier, all three strings empty, which `Order::soft_dollar_tier` uses to mean no tier and the encoder leaves out of a request (#1546).
 - `Error::BarsBetween` and `market_data::historical::BarsBetweenError`: a split `between(..).fetch()` of 1-second bars that fails after its first request returns that request's error (its `source`) with the bars fetched before it, so the rest of the range can be fetched later (#1270).
 
 ### Changed

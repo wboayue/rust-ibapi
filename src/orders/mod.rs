@@ -1399,7 +1399,7 @@ impl SoftDollarTier {
     /// assert!(!tier.is_unset());
     /// ```
     pub fn is_unset(&self) -> bool {
-        self.name.is_empty() && self.value.is_empty() && self.display_name.is_empty()
+        *self == Self::default()
     }
 }
 
