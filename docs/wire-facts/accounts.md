@@ -62,6 +62,21 @@ Positions, PnL and account updates by model. End-marker behavior for account str
   dump to the end marker was read), whether the Gateway applies a changed setting to an
   already-open subscription (each run reconnected).
 
+### Account summary tag names are exact
+
+*Live 2026-11-15 weekend (Sunday 08:07 ET), paper Gateway, server 226; group "All"; #1506.*
+
+- `account_summary` with `RegTEquity`, `ReqTEquity`, `RegTMargin`, `ReqTMargin` and
+  `AccountType` returned rows for `AccountType`, `RegTEquity` and `RegTMargin` only, then End.
+  The misspelled `ReqT...` tags drew no row and no error.
+- IB's documentation disagrees: `interactivebrokers.com/docs/tws-api/ref/account-summary-tags`
+  spells the tags `ReqTEquity` / `ReqTMargin`, and the tag table of
+  `interactivebrokers.com/docs/tws-api/doc/accounts/summary` gives `RegTEquity` / `RegTMargin`
+  (its Java sample passes `ReqTEquity,ReqTMargin`). The C# client's `AccountSummaryTags.cs`
+  defines `ReqTEquity` / `ReqTMargin` and sends them from `GetAllTags()`. TWS answers only the
+  `RegT` form.
+- **Not probed:** other misspelled tags; whether TWS ever reports an unknown tag.
+
 ### A positions request during an internet outage gets 2151, then nothing
 
 *Live 2026-11-25 around 12:00 UTC (US pre-market), 2026-11-26 around 12:00 UTC (US

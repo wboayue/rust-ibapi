@@ -36,7 +36,7 @@ Where the reference client treats an absent field as unset and still delivers th
 
 **An unrecognized value on a streaming path parses as `Unknown(String)`.** A parse failure there
 terminates the subscription, so a value IBKR adds later must not become an outage: use
-`impl_wire_enum!(Name, fallback Unknown)`. Empty still errors. Matching stays exact and
+`impl_wire_enum!(Name, fallback Unknown)`; the macro accepts no other variant name. Empty still errors. Matching stays exact and
 case-sensitive (a case variant lands in `Unknown`, never coerced). The enum stays exhaustive so
 the compiler points callers at the new arm; the payload variant costs `Copy` and makes `as_str`
 return `&str`. No decode-time log — callers own the signal (`docs/migration-4.0.md` §9).

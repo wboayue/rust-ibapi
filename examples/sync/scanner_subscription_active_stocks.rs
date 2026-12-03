@@ -36,7 +36,7 @@ fn main() {
     }
 }
 
-fn most_active_stocks(number_of_rows: i32) -> scanner::ScannerSubscription {
+fn most_active_stocks(number_of_rows: u16) -> scanner::ScannerSubscription {
     scanner::ScannerSubscription {
         number_of_rows: Some(number_of_rows),
         location_code: Some("STK.US.MAJOR".to_string()),
