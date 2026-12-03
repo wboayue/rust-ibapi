@@ -17,7 +17,7 @@
 #   6. no node carries a `memory:` key — private memory lives outside the repo,
 #      so every such reference is dead for other readers and unverifiable here.
 #      Put the evidence in the node.
-#   7. docs/migration-6.0.md's Contents matches its body: one `**[Area](#slug)**`
+#   7. docs/migration-7.0.md's Contents matches its body: one `**[Area](#slug)**`
 #      table per `## Area`, in the same order, and one row per `### Title`
 #      section, in order and in its area, with the same title, a link equal to
 #      the heading's GitHub slug, and a class from the legend. Every `(#anchor)`
@@ -25,10 +25,10 @@
 #      and nothing in the guide cites one (`### N.`, `§N`): numbers churned on
 #      every concurrent merge (#1489).
 #      A `###` heading before the first area is an error.
-#   8. every inline or reference-style link to `migration-6.0.md#anchor` in
+#   8. every inline or reference-style link to `migration-7.0.md#anchor` in
 #      CHANGELOG.md, README.md, docs/** and .claude/skills/** resolves to a guide
 #      heading, so a renamed heading fails until its citations follow. Those
-#      files may not cite the guide by number (`migration-6.0.md §N`,
+#      files may not cite the guide by number (`migration-7.0.md §N`,
 #      `migration guide §N`), and CHANGELOG's [Unreleased] holds no `§N` at all.
 #      Bare `§N` elsewhere is not checked: it also cites frozen guides and
 #      skill sections. Checks 7 and 8 follow $GUIDE.
@@ -136,7 +136,7 @@ done
 
 # --- 7. migration guide Contents table -------------------------------------
 
-GUIDE="docs/migration-6.0.md"
+GUIDE="docs/migration-7.0.md"
 # A missing guide would skip checks 7 and 8; make it an error instead.
 [ -f "$GUIDE" ] || echo "$GUIDE: GUIDE names a missing file; checks 7 and 8 need it" >>"$ERRORS"
 if [ -f "$GUIDE" ]; then
@@ -193,9 +193,9 @@ fi
 # --- 8. links into the migration guide from elsewhere ------------------------
 
 if [ -f "$GUIDE" ]; then
-    GUIDE_NAME="$(basename "$GUIDE")"                       # migration-6.0.md
-    NAME_RE="$(printf '%s' "${GUIDE_NAME%.md}" | sed 's/\./\\./g')"   # migration-6\.0
-    VER_RE="${NAME_RE#migration-}"                          # 6\.0
+    GUIDE_NAME="$(basename "$GUIDE")"                       # migration-7.0.md
+    NAME_RE="$(printf '%s' "${GUIDE_NAME%.md}" | sed 's/\./\\./g')"   # migration-7\.0
+    VER_RE="${NAME_RE#migration-}"                          # 7\.0
     # shellcheck disable=SC2046
     for file in CHANGELOG.md README.md $(find docs .claude/skills -name '*.md' ! -path "$GUIDE"); do
         # Inline `](…guide#a)` and reference-style `]: …guide#a` link targets.

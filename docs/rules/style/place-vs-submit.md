@@ -52,7 +52,7 @@ Out of scope:
 
 A new terminal that streams the order's events goes on the `place` side even when its siblings
 on the same builder are `submit`. One that stops returning the stream (or starts) is renamed in
-the same PR, with a `docs/migration-6.0.md` section ([user docs sync](../docs/user-docs-sync.md)).
+the same PR, with a `docs/migration-7.0.md` section ([user docs sync](../docs/user-docs-sync.md)).
 
 ## Why
 

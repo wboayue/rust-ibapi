@@ -10,21 +10,21 @@ triggers:
   - about to grep for a name you just renamed
   - a multi-PR arc concludes (floor reached, major version, sweep finished)
   - adding a migration-guide section, or citing one from the CHANGELOG, another section or a node
-symbols: [README.md, migration-6.0.md]
+symbols: [README.md, migration-7.0.md]
 related: [changelog-entry, public-api-examples, restrict-after-callers, modernize-touched-modules]
 precedents: ["#549", "#771", "#884", "#1487", "#1489", "#1535", "#1539"]
 ---
 
 Treat `README.md` and the **next major's** migration guide as public API: a breaking change
-updates both in the same PR. `main` is 6.x and takes no breaking changes; they park on
-`release/7.x` until a 7.0 is opened, so `main` has no live guide: `docs/migration-6.0.md`
+updates both in the same PR. `main` is 6.x and takes no breaking changes; they land on
+`release/7.x`, whose live guide is `docs/migration-7.0.md`. `docs/migration-6.0.md`
 (shipped with 6.0.0) and `docs/migration-5.0.md` are frozen records like `docs/migration-4.0.md`,
 `docs/migration-3.0.md`, and `MIGRATION.md`.
 Frozen guides get no new sections, but a rename can still strand their prose, so they stay in
 the grep set below.
 
-The rules below are for the next major's guide once a 7.0 opens; `docs/migration-6.0.md` is
-the template it copies. Update that guide when the PR:
+The rules below are for `docs/migration-7.0.md`; `docs/migration-6.0.md` is the model of a
+finished one. Update that guide when the PR:
 
 - removes or renames a public type, struct field, enum variant, method, or re-export;
 - changes a public field's type (`String` → typed enum, `bool` → mode enum);
@@ -55,7 +55,7 @@ section you wrote, not its title.
 - an `(#anchor)` link in the guide, or an inline or reference-style `migration-6.0.md#anchor`
   link in `CHANGELOG.md`, `README.md`, `docs/` or the skills, resolves to no heading, so renaming
   a heading fails until its citations follow;
-- those files cite the guide by number (`migration-6.0.md §N`, `migration guide §N`), or
+- those files cite the guide by number (`migration-7.0.md §N`, `migration guide §N`), or
   CHANGELOG's `[Unreleased]` holds any `§N`.
 
 A bare `§N` outside `[Unreleased]` is not checked, because it also cites the frozen guides and

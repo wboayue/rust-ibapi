@@ -2,7 +2,8 @@
 
 This guide covers the breaking changes in `ibapi` 6.0.0. The sections are grouped by area,
 and each has a row in its area's table in [Contents](#contents) with its class.
-For 4.x → 5.0, see [`migration-5.0.md`](migration-5.0.md).
+For 6.x → 7.0, see [`migration-7.0.md`](migration-7.0.md); for 4.x → 5.0, see
+[`migration-5.0.md`](migration-5.0.md).
 
 The changes were tracked on the
 [6.0 milestone](https://github.com/wboayue/rust-ibapi/milestone/11).
