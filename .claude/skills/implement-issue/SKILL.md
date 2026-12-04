@@ -1,6 +1,6 @@
 ---
 name: implement-issue
-description: Take a GitHub issue from number to open PR — verify the problem is real, plan alternatives, implement, run the gates, smoke test against the paper gateway, independent review, and a PR body that states the problem, the change with code, and the alternatives considered. Stops for the owner's choice of approach unless --auto.
+description: Take a reviewed GitHub issue from plan to open PR — start from /review-issue's plan file and the owner's chosen alternative, implement, run the gates, smoke test against the paper gateway, independent review, and a PR body that states the problem, the change with code, and the alternatives considered. Runs /review-issue first if no plan exists; stops for the owner's choice of approach unless one is recorded or --auto.
 argument-hint: "<issue number> [--auto]"
 disable-model-invocation: true
 ---
@@ -9,9 +9,10 @@ disable-model-invocation: true
 
 Issue number in, open PR out. Merging is a separate step: `/ship`, or "review and merge".
 
-The user invoking this skill authorizes the push and `gh pr create` for this issue. It does not
-authorize a merge, a breaking change on `main`, or a choice of approach that `--auto` doesn't
-cover (step 2).
+The user invoking this skill authorizes the push and `gh pr create` for this issue, and the
+label edits of `/review-issue` when step 0 runs it. It does not
+authorize a merge, a breaking change on `main`, or a choice of approach the owner hasn't made
+and `--auto` doesn't cover (step 1).
 
 Placeholders:
 
@@ -29,8 +30,7 @@ Fan out where the work is independent and read-only; keep writes to `$W` in this
 
 | Step | Fan-out |
 |---|---|
-| 1 | Problem verification: production code, C# reference + wire facts, prior art |
-| 2 | One `Plan` agent per non-trivial alternative, sizing it |
+| 0 | Only when no plan file exists: `/review-issue`'s fan-outs |
 | 5–7 | Gates (background Bash), smoke test, independent review, all at once |
 
 - Send each fan-out as one message with several `Agent` calls.
@@ -43,69 +43,53 @@ Fan out where the work is independent and read-only; keep writes to `$W` in this
 
 ## 0. Intake
 
+Normally [`/review-issue`](../review-issue/SKILL.md) `$N` ran first and left
+`$P/issue-$N-<slug>.md`. Find it and check what moved since its `Reviewed:` stamp:
+
 ```bash
-gh issue view $N --json title,body,labels,state,comments,closedByPullRequestsReferences
+ls $P/issue-$N-*.md
+gh issue view $N --json state,labels,comments,closedByPullRequestsReferences
 gh pr list --state open --search "\"#$N\""
+git fetch origin && git log --oneline <stamp sha>..origin/main -- <chosen alternative's Files:>
 git worktree list
 ```
 
-Stop if an open PR already addresses it, the issue is closed, or it is labeled `blocked`
-([blocked issues](../../../docs/block-issues.md)) or `scope:application`. Check `ListAgents`,
-if available, for another session on the same issue; message it on overlap.
+Stop if the issue is closed, an open PR now addresses it, or it is labeled `blocked` or
+`scope:application`. Check `ListAgents`, if available, for another session on the same issue;
+message it on overlap.
 
-Steps 1–2 are read-only: read files on `origin/main` (`git show origin/main:<path>`) or the
-shared checkout's files without switching its branch. No worktree yet, so a stop leaves
-nothing behind.
+No plan file: run `/review-issue $N` steps 0–5 now. If its verdict is anything but **real**,
+or no alternative passes library scope, stop with its step 6 report.
 
-## 1. Is the problem real?
+Plan file present: re-check only what moved — comments created after the stamp's last
+comment, and commits since the stamp on the chosen alternative's `Files:` (every alternative's
+without a `## Decision`). A change that undercuts the verdict or the chosen alternative
+goes back to the owner; otherwise refresh the stamp and continue.
 
-Prove it before planning ([review claims](../../../docs/rules/workflow/review-claims.md)):
-fixtures reach states production can't. Fan out, each agent reporting evidence with paths:
+Nothing before step 3 touches a worktree: read files on `origin/main`
+(`git show origin/main:<path>`) or the shared checkout without switching its branch.
 
-- **Production path**: can a production constructor or wire message reach the reported state?
-- **Reference and wire facts**: what the C# client (path in `CLAUDE.local.md`) and
-  `docs/wire-facts/` say TWS sends or accepts.
-- **Prior art**: related issues and PRs, `git log -S`, rule nodes in `docs/rules/` the change
-  would touch, and their `precedents:`.
+## 1. Approach
 
-If only the gateway can settle it, probe now per [`/live-probe`](../live-probe/SKILL.md)
-§1–5. A probe that needs a tree edit (a temp `#[ignore]` test) or a path dependency runs in a
-throwaway worktree, never the shared checkout:
-`git worktree add --detach $WT/probe-$N origin/main`, removed after. Record the finding in the
-plan file; it moves into `docs/wire-facts/` in step 4. If the probe needs market hours and it
-isn't, write the `- [ ]` line to `$P/live-checks.md` and stop: an unproven problem isn't
-planned.
+The chosen alternative is the plan's `## Decision`. Without one, show `/review-issue` step 6's
+verdicts and alternatives, wait for the owner's choice, and record it under `## Decision`. With `--auto`, take the
+recommendation only when it is clearly dominant and non-breaking; otherwise still stop.
 
-If the problem isn't real, stop: draft an issue comment with the evidence and show it to the
-owner. Don't post it.
+A choice other than the recommendation can change the labels (`breaking-change`, area): apply
+`/review-issue` step 5 to the chosen alternative.
 
-## 2. Plan
+## 2. Tests and smoke plan
 
-Write `$P/issue-$N-<slug>.md` ([plans and issues](../../../docs/rules/workflow/plans-and-issues.md)):
+Add to the plan file:
 
-- **Problem**: one paragraph with the evidence from step 1.
-- **Alternatives**: two or three, each with a sketch of the public API (code), files touched,
-  rough size, and trade-offs. Screen each against
-  [library scope](../../../docs/rules/style/library-scope.md),
-  [param budget](../../../docs/rules/style/param-budget.md),
-  [one-shot narrowing](../../../docs/rules/wire/one-shot-narrowing.md), and whether it
-  changes a default the compiler can't flag (keep that non-breaking).
-  Usually one is the smallest change that fixes the issue; consider it seriously.
-- **Breaking?** for each alternative; it decides the base branch.
-- **Recommendation** and why. If no alternative passes library scope, stop with a drafted
-  issue comment, as in step 1.
 - **Tests and smoke**: what pins the fix, and what the smoke test will show a caller.
 
 Porting a C# request or field follows [`/add-tws-feature`](../add-tws-feature/SKILL.md).
 
-**Checkpoint**: show the alternatives and the recommendation, and wait for the owner's
-choice. With `--auto`, proceed on the recommendation only when it is clearly dominant and
-non-breaking; otherwise still stop.
-
 ## 3. Worktree
 
 Base: `main`, or `release/7.x` when the chosen approach is breaking (`main` is 6.x; a breaking
-change needs the owner's go-ahead, which the checkpoint gave):
+change needs the owner's go-ahead, which the step 1 decision gave):
 
 ```bash
 git fetch origin
@@ -122,7 +106,7 @@ In `$W`, on the chosen approach:
   (`/add-tws-feature` §7).
 - A doc example per new `pub fn`; a `CHANGELOG.md` entry under `## [Unreleased]` for a change
   users would notice.
-- Wire facts from a step-1 probe, moved from the plan file into `docs/wire-facts/`.
+- Wire facts from the plan's `## Wire facts`, moved into `docs/wire-facts/`.
 
 Then `cargo fmt`, the `/ship` §3 self-review checklist (leftovers: temp `#[ignore]` probe
 tests, `plans/` paths, `file.rs:NNN`), and commit so the reviewer sees a fixed tree. Message
