@@ -131,7 +131,7 @@ fn dispatch_unsolicited_account_value_typed() {
     assert_eq!(got.key, "NetLiquidation");
     assert_eq!(got.value, "123456.78");
     assert_eq!(got.currency, "USD");
-    assert_eq!(got.account.as_deref(), Some("DU1234567"));
+    assert_eq!(got.account, "DU1234567");
 }
 
 #[test]

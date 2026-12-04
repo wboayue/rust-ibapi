@@ -299,7 +299,7 @@ mod account_update_tests {
                 assert_eq!(val.key, "NetLiquidation");
                 assert_eq!(val.value, "123456.78");
                 assert_eq!(val.currency, "USD");
-                assert_eq!(val.account, Some(TEST_ACCOUNT.to_string()));
+                assert_eq!(val.account, TEST_ACCOUNT);
             }
             _ => panic!("Expected AccountValue variant"),
         }
@@ -317,7 +317,7 @@ mod account_update_tests {
                 assert_eq!(val.position as i32, 100);
                 assert_eq!(val.market_price, 155.0);
                 assert_eq!(val.market_value, 15500.0);
-                assert_eq!(val.account, Some(TEST_ACCOUNT.to_string()));
+                assert_eq!(val.account, TEST_ACCOUNT);
             }
             _ => panic!("Expected PortfolioValue variant"),
         }
