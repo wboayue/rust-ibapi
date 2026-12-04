@@ -117,6 +117,7 @@ fn decode_account_value_and_portfolio_value_absent_account_is_empty() {
     let value = super::decode_account_value_proto(crate::proto::AccountValue::default()).unwrap();
     assert_eq!(value.account, "");
 
+    // `contract` and `position` are required by the decoder; only the account is left out.
     let portfolio = super::decode_account_portfolio_value_proto(crate::proto::PortfolioValue {
         contract: Some(crate::proto::Contract::default()),
         position: Some("1".into()),

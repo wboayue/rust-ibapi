@@ -381,7 +381,8 @@ pub struct AccountValue {
     /// Currency of the value
     pub currency: String,
     /// Account the value belongs to; empty if TWS leaves it out, as for the other account rows.
-    /// TWS has sent it on every row seen live.
+    /// TWS sent it on every row (live: 2026-12-04, paper; see
+    /// `docs/wire-facts/accounts.md#accountname-is-on-every-account-updates-row`).
     pub account: String,
 }
 
@@ -408,7 +409,8 @@ pub struct AccountPortfolioValue {
     /// Realized profit and loss
     pub realized_pnl: f64,
     /// Account holding the position; empty if TWS leaves it out, as for the other account rows.
-    /// TWS has sent it on every row seen live.
+    /// TWS sent it on every row (live: 2026-12-04, paper; see
+    /// `docs/wire-facts/accounts.md#accountname-is-on-every-account-updates-row`).
     pub account: String,
 }
 
