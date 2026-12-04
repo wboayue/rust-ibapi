@@ -8,13 +8,17 @@ use crate::transport::common::lock;
 /// Caps how many historical bar requests of 30-second bars or smaller a client sends in a
 /// window of time.
 ///
-/// IB documents a limit of 60 such requests in any ten minutes, counted across every connection
-/// to the account, and a pacing violation (error 162) for more; neither the limit nor its scope
-/// has been probed live. The library
-/// paces nothing unless a pacer is installed with `ClientBuilder::historical_pacer`. With one
-/// installed, a request over the budget waits for a slot and is never rejected: the sync client
-/// blocks the sending thread, the async client awaits without blocking the runtime. The wait
-/// comes before the request's one-shot timeout starts.
+/// IB documents a limit of 60 such requests in any ten minutes. At about one EUR.USD
+/// 30-second bar request per second on [paper TWS server 223], replies took longer than
+/// at the baseline rate. Some requests reached the local 20 s deadline, and none drew
+/// error 162. One client received 78 complete replies within four minutes. The enforcement
+/// scope remains unverified.
+///
+/// Install a pacer with `ClientBuilder::historical_pacer` to have requests over the budget
+/// wait for a slot. The sync client blocks the sending thread, and the async client awaits
+/// without blocking the runtime. The wait comes before the request's one-shot timeout starts.
+///
+/// [paper TWS server 223]: https://github.com/wboayue/rust-ibapi/blob/main/docs/wire-facts/market-data.md#thirty-second-historical-bar-requests-slow-down-under-sustained-load
 ///
 /// # What is counted
 ///
@@ -37,10 +41,9 @@ use crate::transport::common::lock;
 ///
 /// # Sharing
 ///
-/// IB counts the requests of every client on the account together. Clones of a pacer share
-/// one budget, so pass clones to every client connected to the account. Sync and async clients
-/// can share one. Requests from other applications are not seen; leave room for them with a
-/// smaller `requests`.
+/// To apply one budget per account, pass clones of the same pacer to every client connected
+/// to that account. Sync and async clients can share one. Requests from other applications
+/// are not seen; leave room for them with a smaller `requests`.
 ///
 /// An async request that is cancelled while waiting (dropped by a timeout, say) still uses its
 /// slot.
