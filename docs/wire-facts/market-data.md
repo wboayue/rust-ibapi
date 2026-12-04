@@ -191,7 +191,9 @@ for 30 s on AAPL Dec 2026 350 call and put, Nov 27 350 call and Dec 500 call, an
   checked by slots instead: with six rerouted depth requests left uncancelled, a SMART-depth
   stock request is still accepted. The control, real depth requests left uncancelled,
   draws 309 "Max number (3) of market depth requests" on the third. A later TWS 223 run drew it
-  on the fourth ([Market depth rates, rows and refusals](#market-depth-rates-rows-and-refusals)).
+  on the fourth ([Market depth rates, rows and refusals](#market-depth-rates-rows-and-refusals)),
+  and so did Gateway 226 on 2026-12-04 ([Depth request limit and the cancel after
+  309](#depth-request-limit-and-the-cancel-after-309)).
 - Index CFDs (IBUS500, IBDE40) are not rerouted: `reqMktData` draws 354 (not subscribed)
   and `reqMktDepth` draws 10092 (deep data not supported for the security type/exchange).
 - **Not probed:** delayed market data (type 3/4) on a CFD; snapshot requests; FX or
@@ -1244,9 +1246,10 @@ USD.JPY, AAPL, SAP and ES runs were shorter, lengths not recorded.*
   150 s EUR.USD run saw inserts and deletes after the first rows
   ([EUR.USD depth rows are fixed positions](#eurusd-depth-rows-are-fixed-positions)).
 - A fourth concurrent request, from any client id on the same TWS, draws 309 "Max number (3) of
-  market depth requests has been reached" and ends the stream. An earlier Gateway 226 run drew
-  309 on the third ([CFD reroute](#cfd-reroute-ends-the-request-on-the-tws-side)); the two
-  counts are not reconciled.
+  market depth requests has been reached" and ends the stream. Gateway 226 also refused the
+  fourth on 2026-12-04 ([Depth request limit and the cancel after
+  309](#depth-request-limit-and-the-cancel-after-309)); an earlier Gateway 226 run drew 309 on the
+  third ([CFD reroute](#cfd-reroute-ends-the-request-on-the-tws-side)), not explained.
 - Refusals: SAP `IBIS` and ES draw 354. AAPL `SMART` without smart depth draws 10092 and ends
   ([Market depth rows](#market-depth-rows)), and AAPL `ISLAND` draws 10089 and then no rows
   ([Market data type and permission notices](#market-data-type-and-permission-notices)). AAPL
@@ -1255,6 +1258,22 @@ USD.JPY, AAPL, SAP and ES runs were shorter, lengths not recorded.*
 - No one-sided stall (one side silent while the other updates) reproduced on FX depth.
 - **Not probed:** US stock depth during US trading hours; a 317 reset (which rows TWS resends
   after it); depth longer than 26 minutes.
+
+### Depth request limit and the cancel after 309
+
+*Live 2026-12-04 Fri 04:14 UTC (FX open), paper Gateway, server 226; client id 917, the only
+depth requests on the gateway; EUR.USD, GBP.USD, USD.JPY, AUD.USD on IDEALPRO, 5 rows; frames from
+`IBAPI_RECORDING_DIR`.*
+
+- The first three requests each streamed rows. The fourth (AUD.USD) drew 309 "Max number (3) of
+  market depth requests has been reached" and no rows.
+- The client then sent `cancelMktDepth` for the refused request id. TWS sent nothing back for it
+  in the next 6 s: no 310, no other error frame on that id. The three open requests kept
+  streaming: 980 `MarketDepth` frames between that cancel and theirs.
+- Cancelling the three open requests drew no error frames either.
+- **Not probed:** TWS (only Gateway this run); whether a refused request holds a slot; why the
+  2026-11-10 Gateway run refused the third
+  ([CFD reroute](#cfd-reroute-ends-the-request-on-the-tws-side)).
 
 ### Long historical bar requests take minutes
 

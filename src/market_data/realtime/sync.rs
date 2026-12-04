@@ -146,12 +146,15 @@ impl Client {
     /// methods, and [`MarketDepths`] for handling a book reset (317) and halt
     /// (316).
     ///
+    /// TWS limits how many depth requests can be open at once (error 309) and sends at most 10
+    /// rows a side on the instruments probed; see [the builder's limits](MarketDepthBuilder#limits).
+    ///
     /// # Arguments
     /// * `contract` - The [Contract] to request the order book for.
     /// * `number_of_rows` - The number of rows (price levels) on each side of the book, at least 1.
     ///   For 0, `subscribe()` returns [`Error::Validation`] without sending; TWS rejects 0 with
-    ///   error 321. TWS may send fewer rows than requested (live: 2026-11-15, paper;
-    ///   `docs/wire-facts/market-data.md#market-depth-rows`).
+    ///   error 321. TWS may send fewer rows than requested: see
+    ///   [the builder's limits](MarketDepthBuilder#limits).
     ///
     /// # Examples
     ///

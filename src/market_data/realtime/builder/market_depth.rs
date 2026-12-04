@@ -16,11 +16,28 @@ mod tests;
 /// (or `.subscribe().await` on async) to start streaming
 /// [`MarketDepths`](crate::market_data::realtime::MarketDepths) updates.
 ///
+/// # Limits
+///
+/// Plan for at most three depth requests open at a time, and as few as two. Past TWS's limit
+/// the new request's stream ends with [`Error::Notice`] code 309 "Max number (3) of market depth
+/// requests has been reached": TWS 223 and Gateway 226 each refused the fourth request, and one
+/// earlier Gateway 226 run refused the third. On TWS the count spans every client id (live:
+/// 2026-11-10, 2026-11-24 and 2026-12-04, paper;
+/// `docs/wire-facts/market-data.md#market-depth-rates-rows-and-refusals`).
+///
+/// Expect at most 10 rows a side. Asking for more draws no error, but only positions 0-9
+/// arrive: 100 rows asked on BTC gave 0-9, and 50 on EUR.USD gave 0-9 on each side. Other
+/// instruments not probed (live: 2026-11-15 and 2026-11-24, paper;
+/// `docs/wire-facts/market-data.md#market-depth-rows`).
+///
 /// # Errors
 ///
 /// `subscribe()` returns [`Error::Validation`] with
 /// [`ValidationError::InvalidField`] if `number_of_rows` is 0, which TWS rejects
 /// with error 321; nothing is sent.
+///
+/// A stream past TWS's depth-request limit ends with [`Error::Notice`] code 309; see
+/// [Limits](#limits).
 #[must_use = "MarketDepthBuilder does nothing until you call .subscribe()"]
 pub struct MarketDepthBuilder<'a, C> {
     client: &'a C,
