@@ -32,6 +32,12 @@ A row counts serde when the serialized form changes, not when the type derives `
 | [`AccountPortfolioValue::unrealized_pnl` is `Option<f64>`](#accountportfoliovalueunrealized_pnl-is-optionf64) | compile + serde | serde: unset is `null` |
 | [`AccountValue::account` and `AccountPortfolioValue::account` are `String`](#accountvalueaccount-and-accountportfoliovalueaccount-are-string) | compile + serde | serde: a stored `null` no longer deserializes; `utoipa` schema: the fields are required |
 
+**[Contracts](#contracts)**
+
+| Change | Class | Audit |
+|---|---|---|
+| [`ContractDetails::last_trade_time` is `Option<time::Time>`](#contractdetailslast_trade_time-is-optiontimetime) | compile + serde | serde: unset is `null` where it was `""`; `utoipa` schema: the field is nullable |
+
 ## Orders and executions
 
 ### `ExecutionData::request_id` is `Option<i32>`
@@ -159,3 +165,36 @@ It does not catch the serialized form either. The field now serializes as a stri
 for `Some`, and in the `utoipa` schema it is required and no longer nullable. JSON written by 6.x
 deserializes unless it stored `null`, which 6.x wrote only for a row without an account; set the
 field to `""` before loading such a row.
+
+## Contracts
+
+### `ContractDetails::last_trade_time` is `Option<time::Time>`
+
+`ContractDetails::last_trade_time` was a `String`: `HH:MM:SS`, or empty when TWS sends the
+expiry date alone, so every caller parsed it. It is now `Option<time::Time>`, `None` when TWS
+sent no time. Every live row had `HH:MM:SS` or nothing
+([wire facts](wire-facts/contracts.md#contract-details-date-fields)); a bond's `HH:MM` parses
+too, and text in any other form decodes to `None` rather than failing the response.
+`last_trade_date_time()` loses its `Result`: it returned `Error::Parse` only for a time in
+another form, which can no longer reach it.
+
+```rust,ignore
+// 6.x
+let time = time::Time::parse(&details.last_trade_time, format)?;
+let at = details.last_trade_date_time()?;
+
+// 7.0
+let time: Option<time::Time> = details.last_trade_time; // `None` where 6.x held ""
+let at = details.last_trade_date_time();
+```
+
+The time is still wall clock with no zone. Don't localize it with `time_zone_id` for an option
+on a US stock or ETF: see `last_trade_date_time`.
+
+The compiler flags every use of the field as text, every struct literal and every `?` or
+`match` on `last_trade_date_time()`. It does not catch `{:?}` formatting, which now prints
+`Some(8:30:00.0)` or `None` where 6.x printed the text (`"08:30:00"`).
+
+It does not catch the serialized form. A set time serializes as `"08:30:00"`, as in 6.x; an
+unset one as `null`, where it was `""`, and in the `utoipa` schema the field is nullable and no
+longer required. JSON written by 6.x still loads: `""` reads back as `None`.

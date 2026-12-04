@@ -283,7 +283,7 @@ pub fn contract_details_test_cases() -> Vec<ContractDetailsTestCase> {
             expected_count: 1,
             validations: Box::new(|contracts| {
                 assert_eq!(contracts[0].contract.last_trade_date_or_contract_month, Some("20261218".parse().unwrap()));
-                assert_eq!(contracts[0].last_trade_time, "10:15:00");
+                assert_eq!(contracts[0].last_trade_time, Some(time::macros::time!(10:15)));
                 assert_eq!(contracts[0].time_zone_id, "GB-Eire");
             }),
         },

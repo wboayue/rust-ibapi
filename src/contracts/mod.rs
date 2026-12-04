@@ -743,11 +743,18 @@ pub struct ContractDetails {
     #[serde(default, deserialize_with = "types::deserialize_optional_expiry")]
     pub real_expiration_date: Option<Expiry>,
     /// The time of day the contract stops trading on its last trading day, wall clock with no
-    /// zone: `HH:MM:SS`, or empty when TWS sends the date alone.
+    /// zone. `None` when TWS sends the date alone. TWS sends `HH:MM:SS` (a bond `HH:MM`); a
+    /// time in another form also decodes to `None` rather than failing the response.
     /// [`last_trade_date_time`](Self::last_trade_date_time) joins it with the date. For an
     /// option on a US stock or ETF it was New York time in every probe, whatever
     /// [`time_zone_id`](Self::time_zone_id) says.
-    pub last_trade_time: String,
+    #[serde(
+        default,
+        serialize_with = "types::hh_mm_ss::option::serialize",
+        deserialize_with = "types::deserialize_last_trade_time"
+    )]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>, example = "08:30:00"))]
+    pub last_trade_time: Option<time::Time>,
     /// Stock type.
     pub stock_type: String,
     /// How the product settles on expiry: `"Cash"` or `"Physical Delivery"`. Empty for a stock
@@ -989,33 +996,22 @@ impl ContractDetails {
     /// seen in `time_zone_id`; the AM-settled SPX time is unexplained
     /// (`docs/wire-facts/contracts.md#last-trade-time-and-the-expiry-session`).
     ///
-    /// # Errors
-    ///
-    /// [`Error::Parse`] when `last_trade_time` is not `HH:MM:SS`.
-    ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::contracts::ContractDetails;
-    /// use time::macros::datetime;
+    /// use time::macros::{datetime, time};
     ///
     /// // ESZ6 as TWS sends it: tag 4 `20261218 08:30:00 US/Central`.
     /// let mut details = ContractDetails::default();
     /// details.contract.last_trade_date_or_contract_month = Some("20261218".parse()?);
-    /// details.last_trade_time = "08:30:00".into();
-    /// assert_eq!(details.last_trade_date_time()?, Some(datetime!(2026-12-18 08:30)));
+    /// details.last_trade_time = Some(time!(08:30));
+    /// assert_eq!(details.last_trade_date_time(), Some(datetime!(2026-12-18 08:30)));
     /// # Ok::<(), ibapi::Error>(())
     /// ```
-    pub fn last_trade_date_time(&self) -> Result<Option<time::PrimitiveDateTime>, Error> {
-        let Some(date) = self.contract.last_trade_date_or_contract_month.as_ref().and_then(Expiry::date) else {
-            return Ok(None);
-        };
-        if self.last_trade_time.is_empty() {
-            return Ok(None);
-        }
-        let time = time::Time::parse(&self.last_trade_time, time::macros::format_description!("[hour]:[minute]:[second]"))
-            .map_err(|_| Error::invalid_value(self.last_trade_time.clone(), "expected last trade time HH:MM:SS"))?;
-        Ok(Some(time::Date::from(date).with_time(time)))
+    pub fn last_trade_date_time(&self) -> Option<time::PrimitiveDateTime> {
+        let date = self.contract.last_trade_date_or_contract_month.as_ref().and_then(Expiry::date)?;
+        Some(time::Date::from(date).with_time(self.last_trade_time?))
     }
 }
 

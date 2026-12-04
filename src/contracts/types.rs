@@ -979,6 +979,30 @@ pub(crate) fn deserialize_optional_expiry<'de, D: serde::Deserializer<'de>>(dese
     Ok(Option::<String>::deserialize(deserializer)?.as_deref().and_then(Expiry::from_wire))
 }
 
+/// TWS's last trade time, `HH:MM:SS`.
+const HH_MM_SS: &[time::format_description::BorrowedFormatItem<'static>] = time::macros::format_description!("[hour]:[minute]:[second]");
+
+// A last trade time serializes as `HH:MM:SS` text, the form TWS sends and 6.x stored, rather than
+// as `time`'s default `[hour, minute, second, nanosecond]` array.
+time::serde::format_description!(pub(crate) hh_mm_ss, Time, HH_MM_SS);
+
+/// Parses tag 4's time token: `HH:MM:SS` on every live row
+/// (`docs/wire-facts/contracts.md#contract-details-date-fields`), `HH:MM` for a bond (C#
+/// fixtures). Anything else is `None`, so an unexpected form never fails a response.
+pub(crate) fn parse_last_trade_time(text: &str) -> Option<time::Time> {
+    time::Time::parse(text, HH_MM_SS)
+        .or_else(|_| time::Time::parse(text, time::macros::format_description!("[hour]:[minute]")))
+        .ok()
+}
+
+/// `ContractDetails::last_trade_time` deserializer, as lenient as the decoder: `null`, and text
+/// [`parse_last_trade_time`] rejects, are `None`. 6.x serialized an unset time as `""`, so its
+/// JSON still loads.
+pub(crate) fn deserialize_last_trade_time<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<time::Time>, D::Error> {
+    use serde::Deserialize;
+    Ok(Option::<String>::deserialize(deserializer)?.as_deref().and_then(parse_last_trade_time))
+}
+
 /// A strike of `0.0` is the unset strike: TWS sends it on a contract with no strike, and the
 /// crate never sends it. The decoder, the serde deserializer, the encoder and the
 /// constructors all read `Contract::strike` through this.

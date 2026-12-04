@@ -11,7 +11,7 @@ triggers:
   - formatting an OffsetDateTime for an outbound request
 symbols: [find_timezone, resolve_local, parse_utc_rendering, parse_connection_time, parse_historical_data_end_timestamp, parse_schedule_date_time, try_parse_time_as_utc, ToField, OffsetDateTime, formatDate]
 related: [enum-typing, proto-only-decoding]
-precedents: ["#808", "#904", "#1148", "#1467", "#1453", "#1280"]
+precedents: ["#808", "#904", "#1148", "#1467", "#1453", "#1280", "#1571"]
 ---
 
 Don't add code whose result depends on knowing a time zone: no zone-name lookup, no
@@ -90,3 +90,8 @@ loudly, and zoned text passed through is still the caller's call.
   accessors accept the form with or without a trailing `Z` on both fields: the live capture had
   it on `Execution.time` only, and `completed_orders()` under UTC format is unprobed. #1551
   tracks typing the fields for 7.0.
+- #1571 (7.0) — `ContractDetails::last_trade_time` moved from text to `Option<time::Time>`, a
+  zone-free wall clock; the zone stays `time_zone_id` text and is never applied, since for US
+  equity options it labels the time with the wrong zone
+  (`docs/wire-facts/contracts.md#last-trade-time-and-the-expiry-session`). Text that is not
+  `HH:MM:SS` or `HH:MM` decodes to `None` rather than failing the response.
