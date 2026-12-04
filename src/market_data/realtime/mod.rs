@@ -248,7 +248,7 @@ pub enum WhatToShow {
 
 impl WhatToShow {
     /// The `whatToShow` that requests trade-price bars for `security_type`, or `None` where TWS
-    /// has no trade data for it.
+    /// has no trade data for it or the security type is not recognized.
     ///
     /// - Crypto: [`AggTrades`](Self::AggTrades). TWS sends the same bars for `TRADES`; this
     ///   returns `AGGTRADES` by convention, to match the historical

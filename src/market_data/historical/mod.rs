@@ -951,11 +951,11 @@ pub enum WhatToShow {
     ///
     /// The trade-price series for crypto. A crypto `TRADES` bar request draws
     /// notice 10299 ("Expected what to show is AGGTRADES") and is then served
-    /// this series; historical ticks are refused with 10299. With `keepUpToDate`
-    /// ([`subscribe_with_updates`](HistoricalDataBuilder::subscribe_with_updates))
-    /// TWS refuses `AGGTRADES` with error 321 on every type tried, so `subscribe_with_updates`
-    /// rejects it before sending and a crypto stream needs [`Trades`](Self::Trades). On stocks and futures `AGGTRADES` draws 10299
-    /// and the `TRADES` bars; on forex, 10299 then 162.
+    /// this series; crypto has no historical trade ticks. With `keepUpToDate`
+    /// ([`subscribe_with_updates`](HistoricalDataBuilder::subscribe_with_updates)) TWS refused
+    /// `AGGTRADES` with error 321 on every type tried, so `subscribe_with_updates` rejects it
+    /// before sending and a crypto stream needs [`Trades`](Self::Trades). On stocks and futures
+    /// `AGGTRADES` draws 10299 and the `TRADES` bars; on forex, 10299 then 162.
     /// [`trades_for`](Self::trades_for) and [`trades_for_updates`](Self::trades_for_updates) pick
     /// between the two (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`).
     AggTrades,
@@ -973,10 +973,11 @@ pub enum WhatToShow {
 
 impl WhatToShow {
     /// The `whatToShow` that requests trade prices for `security_type`, or `None` where TWS has
-    /// no trade data for it.
+    /// no trade data for it or the security type is not recognized.
     ///
     /// - Crypto: [`AggTrades`](Self::AggTrades). TWS serves `TRADES` bars too, the same data, after
-    ///   notice 10299; it refuses `TRADES` historical ticks with 10299. A keep-up-to-date
+    ///   notice 10299. Crypto has no historical trade ticks: `historical_ticks(..).last()` draws
+    ///   10299 and nothing after it. A keep-up-to-date
     ///   [`subscribe_with_updates`](HistoricalDataBuilder::subscribe_with_updates) on
     ///   crypto must use [`Trades`](Self::Trades) instead, which
     ///   [`trades_for_updates`](Self::trades_for_updates) returns.
@@ -1011,7 +1012,7 @@ impl WhatToShow {
 
     /// The `whatToShow` that streams trade-price bars for `security_type` with keep-up-to-date
     /// ([`subscribe_with_updates`](HistoricalDataBuilder::subscribe_with_updates)), or `None`
-    /// where TWS has no trade data for it.
+    /// where TWS has no trade data for it or the security type is not recognized.
     ///
     /// Always [`Trades`](Self::Trades) where [`trades_for`](Self::trades_for) is `Some`: TWS
     /// refuses `AGGTRADES` with keep-up-to-date (error 321, "Source price not supported with live

@@ -15,7 +15,8 @@ pub(super) enum TradeSeries {
 /// `None` where TWS has no trade data for the type, or the type is not recognized.
 ///
 /// Exhaustive on purpose: a new `SecurityType` variant must be placed here, not fall into a
-/// default. Live-checked rows: `docs/wire-facts/market-data.md#trade-price-whattoshow-by-security-type`.
+/// default. Live-checked rows:
+/// `docs/wire-facts/market-data.md#trade-price-whattoshow-by-security-type`.
 pub(super) fn trade_series(security_type: &SecurityType) -> Option<TradeSeries> {
     match security_type {
         SecurityType::Crypto => Some(TradeSeries::Aggregated),

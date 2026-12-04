@@ -31,9 +31,10 @@ pub(crate) fn validate_historical_data(end_date: Option<OffsetDateTime>, what_to
 }
 
 /// Validate a keep-up-to-date (`subscribe_with_updates`) request on top of
-/// [`validate_historical_data`]. TWS refuses `AGGTRADES` with live updates (321 "Source price not
-/// supported with live updates") on crypto, stocks, futures and forex alike, with nothing after
-/// it (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`).
+/// [`validate_historical_data`]. TWS refused `AGGTRADES` with live updates (321 "Source price not
+/// supported with live updates") on every type tried (crypto, stocks, futures, forex), with
+/// nothing after it, so it is rejected for every security type
+/// (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`).
 pub(crate) fn validate_historical_data_updates(end_date: Option<OffsetDateTime>, what_to_show: WhatToShow) -> Result<(), Error> {
     validate_historical_data(end_date, what_to_show)?;
     if what_to_show == WhatToShow::AggTrades {

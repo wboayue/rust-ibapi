@@ -520,6 +520,11 @@ fn what_to_show_trades_for_security_type() {
         (SecurityType::Unknown("XYZ".into()), None),
         (SecurityType::Bond, Some(WhatToShow::Trades)),
         (SecurityType::ContinuousFuture, Some(WhatToShow::Trades)),
+        (SecurityType::Spread, Some(WhatToShow::Trades)),
+        (SecurityType::Warrant, Some(WhatToShow::Trades)),
+        (SecurityType::MutualFund, Some(WhatToShow::Trades)),
+        (SecurityType::StructuredProduct, Some(WhatToShow::Trades)),
+        (SecurityType::EventContract, Some(WhatToShow::Trades)),
     ];
     for (security_type, expected) in cases {
         assert_eq!(WhatToShow::trades_for(&security_type), expected, "{security_type:?}");
@@ -542,6 +547,11 @@ fn what_to_show_trades_for_updates_security_type() {
         (SecurityType::Unknown("XYZ".into()), None),
         (SecurityType::Bond, Some(WhatToShow::Trades)),
         (SecurityType::ContinuousFuture, Some(WhatToShow::Trades)),
+        (SecurityType::Spread, Some(WhatToShow::Trades)),
+        (SecurityType::Warrant, Some(WhatToShow::Trades)),
+        (SecurityType::MutualFund, Some(WhatToShow::Trades)),
+        (SecurityType::StructuredProduct, Some(WhatToShow::Trades)),
+        (SecurityType::EventContract, Some(WhatToShow::Trades)),
     ];
     for (security_type, expected) in cases {
         assert_eq!(WhatToShow::trades_for_updates(&security_type), expected, "{security_type:?}");
