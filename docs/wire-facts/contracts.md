@@ -673,8 +673,15 @@ frames.*
   one not listed draws 200 (AAPL 20261127 267.5).
 - Strikes in contract details are in currency units, and in `option_chain` they are in the
   sub-unit for a magnified product (ZC `3.6` against `360`, `priceMagnifier` 100).
-- **Not probed:** pacing of many back-to-back per-strike requests (not needed by the single
-  query), queries during market hours, and chains of more than one currency.
+- Every row carries the underlying's contract id in `underConId` for stock and index options
+  (2026-12-03, server 226: AAPL 202612, 1,226 rows, all 265598; SPX 202701, 4,882 rows, all
+  416904). For futures options it names the row's own future: ES 202612 split 10,366 on ESZ6
+  (515416632) and 4,454 on ESH7 (649180684). `contract_details` on the ES continuous future
+  returns ESZ6's id, so filtering by it keeps the front future's options.
+- `FOP` with an empty exchange draws no error: ES 202612 returned 14,998 rows against 14,820
+  on CME.
+- **Not probed:** pacing of many back-to-back per-strike requests, queries during market
+  hours, and chains of more than one currency.
 
 ### Market rule ids align with valid exchanges
 

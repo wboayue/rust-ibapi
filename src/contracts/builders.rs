@@ -7,6 +7,7 @@ use super::types::*;
 use super::{ComboLeg, Contract, SecurityType};
 use crate::builder::{Missing, ValidationError};
 use crate::contracts::ContractId;
+use crate::Error;
 
 /// Stock contract builder with type-safe API
 #[derive(Debug, Clone)]
@@ -445,13 +446,21 @@ impl OptionBuilder<f64, ExpirationDate> {
     }
 }
 
-/// Builder for a `contract_details` query that lists the option contracts of one underlying.
+/// Builder for a query that lists the option contracts of one underlying.
 ///
-/// Made by [`Contract::options_on`]. The contract it builds names no strike, so TWS answers
-/// with every listed contract that matches the fields set here, in one reply.
+/// Made by [`Contract::options_on`]. Pass it to
+/// [`Client::option_contracts`](crate::Client::option_contracts), which returns the
+/// contracts on the underlying alone, or [`build`](Self::build) the query contract for
+/// `contract_details`. The query names no strike, so TWS answers with every listed contract that
+/// matches the fields set here, in one reply.
+///
+/// The filters take one value each; setting one again replaces it. Unlike
+/// [`OptionBuilder::expires`], which sets a contract's expiry, `expiring` and `expiring_in` narrow
+/// a query.
 #[derive(Debug, Clone)]
-#[must_use = "OptionsQueryBuilder does nothing until you call .build()"]
+#[must_use = "OptionsQueryBuilder does nothing until passed to Client::option_contracts or built"]
 pub struct OptionsQueryBuilder {
+    underlying_contract_id: i32,
     symbol: Symbol,
     security_type: SecurityType,
     exchange: Exchange,
@@ -462,17 +471,33 @@ pub struct OptionsQueryBuilder {
 }
 
 impl OptionsQueryBuilder {
-    pub(crate) fn new(underlying: &Contract) -> Self {
-        let futures = matches!(underlying.security_type, Some(SecurityType::Future | SecurityType::ContinuousFuture));
-        OptionsQueryBuilder {
+    /// `OPT` on `SMART` for a stock (ETFs included) or an index; `FOP` on the future's exchange for
+    /// a future or continuous future. Anything else has no mapping TWS was seen to answer.
+    pub(crate) fn new(underlying: &Contract) -> Result<Self, Error> {
+        let (security_type, exchange) = match &underlying.security_type {
+            Some(SecurityType::Stock | SecurityType::Index) => (SecurityType::Option, Exchange::from("SMART")),
+            Some(SecurityType::Future | SecurityType::ContinuousFuture) if underlying.exchange.is_empty() => {
+                return Err(Error::InvalidArgument(
+                    "options_on: a futures underlying needs its exchange, where its options are listed".into(),
+                ));
+            }
+            Some(SecurityType::Future | SecurityType::ContinuousFuture) => (SecurityType::FuturesOption, underlying.exchange.clone()),
+            other => {
+                return Err(Error::InvalidArgument(format!(
+                    "options_on takes a stock, ETF, index, future or continuous future, got security type {other:?}"
+                )));
+            }
+        };
+        Ok(OptionsQueryBuilder {
+            underlying_contract_id: underlying.contract_id,
             symbol: underlying.symbol.clone(),
-            security_type: if futures { SecurityType::FuturesOption } else { SecurityType::Option },
-            exchange: if futures { underlying.exchange.clone() } else { "SMART".into() },
+            security_type,
+            exchange,
             currency: underlying.currency.clone(),
             expiry: None,
             right: None,
             trading_class: String::new(),
-        }
+        })
     }
 
     /// Only the options expiring on `date`.
@@ -517,7 +542,24 @@ impl OptionsQueryBuilder {
         self
     }
 
-    /// Finalize the query contract.
+    /// The query contract and the underlying's contract id, which `Client::option_contracts`
+    /// keeps rows by. A futures-option reply spans several futures, so it needs the id.
+    pub(crate) fn into_request(self) -> Result<(Contract, i32), Error> {
+        if self.underlying_contract_id <= 0 {
+            return Err(Error::InvalidArgument(format!(
+                "option_contracts needs the underlying's contract id, as contract_details returns it; got {}",
+                self.underlying_contract_id
+            )));
+        }
+        let underlying_contract_id = self.underlying_contract_id;
+        Ok((self.build(), underlying_contract_id))
+    }
+
+    /// The query contract, for `contract_details`. Its reply is not narrowed to the underlying:
+    /// for futures options keep the rows whose
+    /// [`underlying_contract_id`](crate::contracts::ContractDetails::underlying_contract_id) is
+    /// the future's, or use [`Client::option_contracts`](crate::Client::option_contracts), which
+    /// does.
     ///
     /// # Examples
     ///
@@ -525,7 +567,7 @@ impl OptionsQueryBuilder {
     /// use ibapi::contracts::{Contract, ContractMonth, SecurityType};
     ///
     /// let es = Contract::futures("ES").on_exchange("CME").expires_in(ContractMonth::new(2026, 12)?).build();
-    /// let query = Contract::options_on(&es).expiring_in(ContractMonth::new(2026, 12)?).puts().build();
+    /// let query = Contract::options_on(&es)?.expiring_in(ContractMonth::new(2026, 12)?).puts().build();
     /// assert_eq!(query.security_type, Some(SecurityType::FuturesOption));
     /// assert_eq!(query.exchange.as_str(), "CME");
     /// assert_eq!(query.strike, None);

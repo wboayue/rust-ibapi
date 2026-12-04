@@ -947,7 +947,7 @@ fn front_month() {
                 assert_eq!(details.contract.contract_id, id, "{}", case.name);
                 assert_eq!(details.contract.security_type, Some(SecurityType::Future), "{}", case.name);
             }
-            (Err(e), Err(label)) => assert_eq!(front_month_error_label(&e), label, "{}", case.name),
+            (Err(e), Err(label)) => assert_eq!(error_label(&e), label, "{}", case.name),
             (got, want) => panic!("{}: got {got:?}, want {want:?}", case.name),
         }
     }
@@ -959,6 +959,48 @@ fn front_month_rejects_a_dated_future_before_sending() {
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
 
     let err = client.front_month(&Contract::futures("CL").next_quarter().build()).unwrap_err();
+
+    assert!(matches!(err, crate::Error::InvalidArgument(_)), "got {err:?}");
+    assert_eq!(request_message_count(&message_bus), 0);
+}
+
+// ---- option_contracts -----------------------------------------------------
+
+#[test]
+fn option_contracts() {
+    for case in option_contracts_cases() {
+        let message_bus = Arc::new(MessageBusStub::with_responses_per_request(vec![case.responses]));
+        // Below CANCEL_CONTRACT_DATA, so a TWS error sends no native cancel to count.
+        let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+        let result = client.option_contracts(option_contracts_query());
+
+        assert_eq!(request_message_count(&message_bus), 1, "{}: requests", case.name);
+        assert_request(
+            &message_bus,
+            0,
+            &contract_data_request()
+                .request_id(TEST_REQ_ID_FIRST)
+                .contract(&option_contracts_query().build()),
+        );
+        match (result, case.expected) {
+            (Ok(rows), Ok(classes)) => {
+                let kept: Vec<&str> = rows.iter().map(|row| row.contract.trading_class.as_str()).collect();
+                assert_eq!(kept, classes, "{}", case.name);
+                assert!(rows.iter().all(|row| row.underlying_contract_id == ESZ6_ID), "{}", case.name);
+            }
+            (Err(e), Err(label)) => assert_eq!(error_label(&e), label, "{}", case.name),
+            (got, want) => panic!("{}: got {got:?}, want {want:?}", case.name),
+        }
+    }
+}
+
+#[test]
+fn option_contracts_rejects_an_underlying_with_no_contract_id_before_sending() {
+    let message_bus = Arc::new(MessageBusStub::with_responses_per_request(vec![]));
+    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let err = client.option_contracts(option_contracts_query_without_id()).unwrap_err();
 
     assert!(matches!(err, crate::Error::InvalidArgument(_)), "got {err:?}");
     assert_eq!(request_message_count(&message_bus), 0);

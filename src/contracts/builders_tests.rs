@@ -833,87 +833,120 @@ fn spread_build_rejects_legs_tws_rejects() {
     }
 }
 
-#[test]
-fn options_on_stock_queries_smart_with_no_strike() {
-    let mut aapl = Contract::stock("AAPL").on_exchange("NASDAQ").build();
-    aapl.contract_id = 265598;
-
-    let query = Contract::options_on(&aapl).build();
-
-    assert_eq!(
-        query,
-        Contract {
-            symbol: Symbol::from("AAPL"),
-            security_type: Some(SecurityType::Option),
-            exchange: Exchange::from("SMART"),
-            currency: Currency::from("USD"),
-            ..Default::default()
-        }
-    );
+fn underlying(security_type: Option<SecurityType>, symbol: &str, exchange: &str) -> Contract {
+    Contract {
+        contract_id: 1,
+        symbol: Symbol::from(symbol),
+        security_type,
+        exchange: Exchange::from(exchange),
+        currency: Currency::from("USD"),
+        ..Default::default()
+    }
 }
 
 #[test]
-fn options_on_future_queries_futures_options_on_its_exchange() {
+fn options_on_maps_the_underlying_to_its_option_query() {
+    // (case, underlying, expected security type, expected exchange)
+    let cases = [
+        (
+            "stock on NASDAQ asks SMART",
+            underlying(Some(SecurityType::Stock), "AAPL", "NASDAQ"),
+            SecurityType::Option,
+            "SMART",
+        ),
+        (
+            "index on CBOE asks SMART",
+            underlying(Some(SecurityType::Index), "SPX", "CBOE"),
+            SecurityType::Option,
+            "SMART",
+        ),
+        (
+            "future asks FOP on its exchange",
+            underlying(Some(SecurityType::Future), "ES", "CME"),
+            SecurityType::FuturesOption,
+            "CME",
+        ),
+        (
+            "continuous future asks FOP on its exchange",
+            underlying(Some(SecurityType::ContinuousFuture), "ES", "CME"),
+            SecurityType::FuturesOption,
+            "CME",
+        ),
+    ];
+    for (name, underlying, security_type, exchange) in cases {
+        let query = Contract::options_on(&underlying).expect(name).build();
+
+        assert_eq!(
+            query,
+            Contract {
+                symbol: underlying.symbol.clone(),
+                security_type: Some(security_type),
+                exchange: Exchange::from(exchange),
+                currency: Currency::from("USD"),
+                ..Default::default()
+            },
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn options_on_rejects_underlyings_with_no_option_query() {
+    let cases = [
+        ("no security type", underlying(None, "AAPL", "SMART")),
+        ("bond", underlying(Some(SecurityType::Bond), "T", "SMART")),
+        ("option", underlying(Some(SecurityType::Option), "AAPL", "SMART")),
+        ("futures option", underlying(Some(SecurityType::FuturesOption), "ES", "CME")),
+        ("forex pair", underlying(Some(SecurityType::ForexPair), "EUR", "IDEALPRO")),
+        ("future with no exchange", underlying(Some(SecurityType::Future), "ES", "")),
+        (
+            "continuous future with no exchange",
+            underlying(Some(SecurityType::ContinuousFuture), "ES", ""),
+        ),
+    ];
+    for (name, underlying) in cases {
+        let result = Contract::options_on(&underlying);
+
+        assert!(matches!(result, Err(crate::Error::InvalidArgument(_))), "{name}: {result:?}");
+    }
+}
+
+#[test]
+fn options_on_filters_set_the_query_fields() {
+    let es = underlying(Some(SecurityType::Future), "ES", "CME");
     let month = ContractMonth::new(2026, 12).unwrap();
-    let es = Contract::futures("ES").on_exchange("CME").expires_in(month).build();
+    let date = ExpirationDate::new(2026, 12, 18).unwrap();
 
-    let query = Contract::options_on(&es).expiring_in(month).puts().trading_class("ES").build();
+    let by_month = Contract::options_on(&es).unwrap().expiring_in(month).puts().trading_class("ES").build();
+    assert_eq!(by_month.last_trade_date_or_contract_month, Some(month.into()));
+    assert_eq!(by_month.right, Some(OptionRight::Put));
+    assert_eq!(by_month.trading_class, "ES");
 
-    assert_eq!(
-        query,
-        Contract {
-            symbol: Symbol::from("ES"),
-            security_type: Some(SecurityType::FuturesOption),
-            exchange: Exchange::from("CME"),
-            currency: Currency::from("USD"),
-            last_trade_date_or_contract_month: Some(month.into()),
-            right: Some(OptionRight::Put),
-            trading_class: "ES".to_string(),
-            ..Default::default()
-        }
-    );
+    // A later filter of the same kind replaces the earlier one.
+    let by_date = Contract::options_on(&es)
+        .unwrap()
+        .expiring_in(month)
+        .expiring(date)
+        .puts()
+        .calls()
+        .build();
+    assert_eq!(by_date.last_trade_date_or_contract_month, Some(date.into()));
+    assert_eq!(by_date.right, Some(OptionRight::Call));
+
+    let elsewhere = Contract::options_on(&es).unwrap().on_exchange("QBALGO").build();
+    assert_eq!(elsewhere.exchange, Exchange::from("QBALGO"));
+    assert_eq!(elsewhere.strike, None);
 }
 
 #[test]
-fn options_on_continuous_future_queries_futures_options_on_its_exchange() {
-    let es = Contract {
-        symbol: Symbol::from("ES"),
-        security_type: Some(SecurityType::ContinuousFuture),
-        exchange: Exchange::from("CME"),
-        currency: Currency::from("USD"),
-        ..Default::default()
-    };
+fn options_on_request_needs_the_underlying_contract_id() {
+    let mut aapl = underlying(Some(SecurityType::Stock), "AAPL", "NASDAQ");
+    aapl.contract_id = 265598;
+    let (query, id) = Contract::options_on(&aapl).unwrap().into_request().unwrap();
+    assert_eq!(id, 265598);
+    assert_eq!(query.contract_id, 0, "the query asks by symbol, not by the underlying's id");
 
-    let query = Contract::options_on(&es).build();
-
-    assert_eq!(
-        query,
-        Contract {
-            symbol: Symbol::from("ES"),
-            security_type: Some(SecurityType::FuturesOption),
-            exchange: Exchange::from("CME"),
-            currency: Currency::from("USD"),
-            ..Default::default()
-        }
-    );
-}
-
-#[test]
-fn options_on_index_sets_date_right_and_exchange() {
-    let spx = Contract {
-        symbol: Symbol::from("SPX"),
-        security_type: Some(SecurityType::Index),
-        exchange: Exchange::from("CBOE"),
-        currency: Currency::from("USD"),
-        ..Default::default()
-    };
-    let date = ExpirationDate::new(2026, 11, 24).unwrap();
-
-    let query = Contract::options_on(&spx).expiring(date).calls().on_exchange("CBOE").build();
-
-    assert_eq!(query.security_type, Some(SecurityType::Option));
-    assert_eq!(query.exchange, Exchange::from("CBOE"));
-    assert_eq!(query.last_trade_date_or_contract_month, Some(date.into()));
-    assert_eq!(query.right, Some(OptionRight::Call));
-    assert_eq!(query.trading_class, "");
+    aapl.contract_id = 0;
+    let result = Contract::options_on(&aapl).unwrap().into_request();
+    assert!(matches!(result, Err(crate::Error::InvalidArgument(_))), "{result:?}");
 }

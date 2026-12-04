@@ -1,7 +1,7 @@
 //! Table-driven test data for contracts module tests
 
 use crate::common::test_utils::helpers::{proto_error_response, proto_response, text_response, TEST_REQ_ID_FIRST};
-use crate::contracts::{Contract, ContractDetails, ContractMonth, Currency, Exchange, OptionRight, SecurityType, Symbol};
+use crate::contracts::{Contract, ContractDetails, ContractMonth, Currency, Exchange, OptionRight, OptionsQueryBuilder, SecurityType, Symbol};
 use crate::messages::{IncomingMessages, OutgoingMessages, ResponseMessage};
 use crate::testdata::builders::contracts::{
     contract_data, contract_data_end, market_rule, option_chain, smart_components, symbol_samples, symbol_samples_entry,
@@ -201,62 +201,6 @@ pub fn contract_details_test_cases() -> Vec<ContractDetailsTestCase> {
                 assert_eq!(contracts[0].long_name, "E-mini S&P 500");
                 assert_eq!(contracts[0].category, "Indices");
                 assert_eq!(contracts[0].settlement_method, "Cash");
-            }),
-        },
-        ContractDetailsTestCase {
-            // ES December 2026 puts (paper TWS, server 223, 2026-11-24): the month holds options
-            // on ESZ6 and on ESH7.
-            name: "futures options query",
-            contract: Contract::options_on(&Contract {
-                symbol: Symbol::from("ES"),
-                security_type: Some(SecurityType::Future),
-                exchange: Exchange::from("CME"),
-                currency: Currency::from("USD"),
-                contract_id: 515416632,
-                ..Default::default()
-            })
-            .expiring_in(ContractMonth::new(2026, 12).unwrap())
-            .puts()
-            .build(),
-            ordered_responses: vec![
-                proto_response(
-                    IncomingMessages::ContractData,
-                    contract_data()
-                        .request_id(9001)
-                        .symbol("ES")
-                        .security_type("FOP")
-                        .last_trade_date_or_contract_month("20261218 08:30:00 US/Central")
-                        .exchange("CME")
-                        .currency("USD")
-                        .trading_class("ES")
-                        .under_contract_id(515416632)
-                        .encode_proto(),
-                ),
-                proto_response(
-                    IncomingMessages::ContractData,
-                    contract_data()
-                        .request_id(9001)
-                        .symbol("ES")
-                        .security_type("FOP")
-                        .last_trade_date_or_contract_month("20261231 15:00:00 US/Central")
-                        .exchange("CME")
-                        .currency("USD")
-                        .trading_class("EW3")
-                        .under_contract_id(649180684)
-                        .encode_proto(),
-                ),
-                proto_response(IncomingMessages::ContractDataEnd, contract_data_end().request_id(9001).encode_proto()),
-            ],
-            expected_count: 2,
-            validations: Box::new(|contracts| {
-                let on_esz6: Vec<&str> = contracts
-                    .iter()
-                    .filter(|row| row.underlying_contract_id == 515416632)
-                    .map(|row| row.contract.trading_class.as_str())
-                    .collect();
-                assert_eq!(on_esz6, ["ES"]);
-                assert_eq!(contracts[1].underlying_contract_id, 649180684);
-                assert_eq!(contracts[0].contract.security_type, Some(SecurityType::FuturesOption));
             }),
         },
         ContractDetailsTestCase {
@@ -1107,13 +1051,93 @@ pub fn front_month_cases() -> Vec<FrontMonthCase> {
     ]
 }
 
-/// The label a `front_month` case expects for `error`.
-pub fn front_month_error_label(error: &crate::Error) -> String {
+/// The label a `front_month` or `option_contracts` case expects for `error`.
+pub fn error_label(error: &crate::Error) -> String {
     match error {
         crate::Error::Notice(notice) => format!("notice {}", notice.code),
         crate::Error::UnexpectedResponse(_) => "unexpected response".into(),
         other => format!("{other:?}"),
     }
+}
+
+/// `Client::option_contracts` case: TWS's answer to the one `contract_details` request, and the
+/// result (the trading classes of the rows kept, or the error's label).
+pub struct OptionContractsCase {
+    pub name: &'static str,
+    pub responses: Vec<ResponseMessage>,
+    pub expected: Result<Vec<&'static str>, &'static str>,
+}
+
+pub const ESZ6_ID: i32 = 515416632;
+const ESH7_ID: i32 = 649180684;
+
+fn es_underlying(contract_id: i32) -> Contract {
+    Contract {
+        contract_id,
+        symbol: Symbol::from("ES"),
+        security_type: Some(SecurityType::Future),
+        exchange: Exchange::from("CME"),
+        currency: Currency::from("USD"),
+        ..Default::default()
+    }
+}
+
+/// ES December 2026 puts on ESZ6, as the `option_contracts` cases query them.
+pub fn option_contracts_query() -> OptionsQueryBuilder {
+    Contract::options_on(&es_underlying(ESZ6_ID))
+        .expect("a future")
+        .expiring_in(ContractMonth::new(2026, 12).unwrap())
+        .puts()
+}
+
+/// The same query with no contract id on the underlying.
+pub fn option_contracts_query_without_id() -> OptionsQueryBuilder {
+    Contract::options_on(&es_underlying(0)).expect("a future")
+}
+
+fn es_put(trading_class: &str, under_contract_id: i32) -> ResponseMessage {
+    proto_response(
+        IncomingMessages::ContractData,
+        contract_data()
+            .request_id(TEST_REQ_ID_FIRST)
+            .symbol("ES")
+            .security_type("FOP")
+            .exchange("CME")
+            .currency("USD")
+            .trading_class(trading_class)
+            .under_contract_id(under_contract_id)
+            .encode_proto(),
+    )
+}
+
+pub fn option_contracts_cases() -> Vec<OptionContractsCase> {
+    // ES December 2026 (live 2026-12-03, server 226): the month's options are on ESZ6 and ESH7.
+    vec![
+        OptionContractsCase {
+            name: "keeps the options on the underlying",
+            responses: vec![
+                es_put("ES", ESZ6_ID),
+                es_put("EW3", ESH7_ID),
+                es_put("EW4", ESZ6_ID),
+                end(TEST_REQ_ID_FIRST),
+            ],
+            expected: Ok(vec!["ES", "EW4"]),
+        },
+        OptionContractsCase {
+            name: "options on other futures only",
+            responses: vec![es_put("EW3", ESH7_ID), end(TEST_REQ_ID_FIRST)],
+            expected: Ok(vec![]),
+        },
+        OptionContractsCase {
+            name: "TWS lists nothing",
+            responses: vec![proto_error_response(
+                TEST_REQ_ID_FIRST,
+                200,
+                "No security definition has been found for the request",
+            )],
+            expected: Err("notice 200"),
+        },
+    ]
 }
 
 /// BAG contracts TWS answers with 321 for contract details (live 2026-12-03, server 226): no legs,
