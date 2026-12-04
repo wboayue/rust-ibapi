@@ -16,8 +16,18 @@ mod tests;
 /// (or `.subscribe().await` on async) to start streaming
 /// [`MarketDepths`](crate::market_data::realtime::MarketDepths) updates.
 ///
-/// At most 10 rows arrive on each side, whatever `number_of_rows` asks for (live: 2026-11-15
-/// and 2026-11-24, paper, BTC and EUR.USD; `docs/wire-facts/market-data.md#market-depth-rows`).
+/// # Limits
+///
+/// Plan for as few as two depth requests open at a time. Past TWS's limit the new request's
+/// stream ends with [`Error::Notice`] code 309 "Max number (3) of market depth requests has been
+/// reached": Gateway 226 refused the third request and TWS 223 the fourth, and the two counts
+/// are not reconciled. On TWS the count spans every client id (live: 2026-11-10 and 2026-11-24,
+/// paper; `docs/wire-facts/market-data.md#market-depth-rates-rows-and-refusals`).
+///
+/// Expect at most 10 rows a side. Asking for more draws no error, but only positions 0-9
+/// arrive: 100 rows asked on BTC gave 0-9, and 50 on EUR.USD gave 0-9 on each side. Other
+/// instruments not probed (live: 2026-11-15 and 2026-11-24, paper;
+/// `docs/wire-facts/market-data.md#market-depth-rows`).
 ///
 /// # Errors
 ///
@@ -25,10 +35,8 @@ mod tests;
 /// [`ValidationError::InvalidField`] if `number_of_rows` is 0, which TWS rejects
 /// with error 321; nothing is sent.
 ///
-/// The stream ends with [`Error::Notice`] code 309 when TWS already has its maximum of depth
-/// requests open, counted across every client id. Paper TWS 223 refused the fourth request
-/// and Gateway 226 the third (live: 2026-11-24 and 2026-11-10;
-/// `docs/wire-facts/market-data.md#market-depth-rates-rows-and-refusals`).
+/// A stream past TWS's depth-request limit ends with [`Error::Notice`] code 309; see
+/// [Limits](#limits).
 #[must_use = "MarketDepthBuilder does nothing until you call .subscribe()"]
 pub struct MarketDepthBuilder<'a, C> {
     client: &'a C,

@@ -198,20 +198,15 @@ impl Client {
     /// methods, and [`MarketDepths`] for handling a book reset (317) and halt
     /// (316).
     ///
-    /// TWS limits how many depth requests can be open at once, counted across every client id
-    /// on the same TWS or Gateway. A request past the limit ends with [`Error::Notice`] code 309
-    /// "Max number (3) of market depth requests has been reached". Paper TWS 223 refused the
-    /// fourth request and an earlier Gateway 226 run the third; the two counts are not
-    /// reconciled (live: 2026-11-24 and 2026-11-10;
-    /// `docs/wire-facts/market-data.md#market-depth-rates-rows-and-refusals`).
+    /// TWS limits how many depth requests can be open at once (error 309) and sends at most 10
+    /// rows a side on the instruments probed; see [the builder's limits](MarketDepthBuilder#limits).
     ///
     /// # Arguments
     /// * `contract` - The [Contract] to request the order book for.
     /// * `number_of_rows` - The number of rows (price levels) on each side of the book, at least 1.
     ///   For 0, `subscribe()` returns [`Error::Validation`] without sending; TWS rejects 0 with
-    ///   error 321. At most 10 rows arrive on each side, with no error for asking more: 100 rows
-    ///   on BTC and 50 on EUR.USD each gave positions 0-9 (live: 2026-11-15 and 2026-11-24,
-    ///   paper; other instruments not probed; `docs/wire-facts/market-data.md#market-depth-rows`).
+    ///   error 321. TWS may send fewer rows than requested: see
+    ///   [the builder's limits](MarketDepthBuilder#limits).
     ///
     /// # Examples
     ///
