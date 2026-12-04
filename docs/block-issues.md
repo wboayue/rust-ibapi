@@ -97,6 +97,29 @@ Rebuild the probe as a temporary `#[ignore]`d in-crate async test: open `order_u
   whether a held reply lists the orders as they were when it was sent or when it was answered.
 - **When:** needs an outage; a weekend is fine.
 
+### An order listing in flight when the link drops (#1578)
+
+- **Problem:** since #1576, `open_orders` and `all_open_orders` return `Error::TwsLinkLost`
+  while `link_state()` reports the link lost. A listing written *before* the 1100 is still
+  counted in `UnansweredReplies`. If TWS never sends its `OpenOrderEnd`, every later listing on
+  that socket waits behind it until a reconnect, even after the 1102.
+- **Evidence so far:** in run E of the 2026-11-30 cuts, an open-orders request got no end
+  marker in 1573.1 s; in the 2026-12-04 cuts, several held listings drew one `OpenOrderEnd` at
+  the restore
+  ([Order and execution lists during an internet cut](wire-facts/orders.md#order-and-execution-lists-during-an-internet-cut)).
+  Neither shows which request that end marker answers, nor whether a listing in flight at the
+  1100 is answered at all.
+- **Run on paper TWS**, cutting the internet at the gateway host:
+  1. One listing in flight when the 1100 arrives, none sent during the cut: is it answered,
+     and when (farms OK, 1102, never)?
+  2. The same, plus a listing sent at the restore: one `OpenOrderEnd` or two?
+  3. A session that connects during an outage (2110): does a listing behave as after a 1100?
+     #1576 assumes so.
+- **Fix, by outcome:** if TWS answers at most one held listing at the restore, retire the
+  extras on 1101/1102, as the positions 2151 path does (`UnansweredReplies::refused`). If a
+  listing in flight is never answered, retire it at the restore.
+- **When:** needs an outage; a weekend is fine.
+
 ## State machines: open assumptions
 
 **Unblocked by:** a live run of each probe below, recorded in `docs/wire-facts/`.
