@@ -435,9 +435,10 @@ Accepted trade-price `whatToShow`, or the error a rejected one drew:
   AGGTRADES draws 321 on every type tried; see
   [10299 `whatToShow` substitution](#10299-whattoshow-substitution).
 - Historical ticks TRADES on EUR.USD: TWS answers with one `HistoricalTicks` frame (midpoint
-  ticks, size `"0"`, `done`), not `HistoricalTicksLast`. `historical_ticks(..).last()` does not
-  read it and waits until its deadline. XAUUSD and IBUS500 drew no ticks and no error in 30 s, and were not
-  captured raw.
+  ticks, size `"0"`, `done`), not `HistoricalTicksLast`, so `historical_ticks(..).last()` fails
+  with `Error::UnexpectedTickKind`. XAUUSD and IBUS500 drew no ticks and no error in 30 s here;
+  a raw capture an hour later (2026-11-24 00:46Z) showed a midpoint frame for both; see
+  [Historical ticks of another kind](#historical-ticks-of-another-kind).
 - A stock CFD (AAPL, rerouted on `reqMktData`) drew no answer to TRADES or MIDPOINT historical
   bars within 40 s; realtime bars drew notice 2127 and no bars.
 - The account has crypto market data (BTC on PAXOS) though it has no crypto trading permission.
@@ -1158,6 +1159,13 @@ instead of TRADES" on crypto, "Expected what to show is TRADES ..." on others. W
 | `keepUpToDate` bars (`subscribe_with_updates`) | BTC, ETH `TRADES` | the bars, `HistoricalDataEnd`, then updates every few seconds; a cancel draws 162 (cancelled) |
 | `keepUpToDate` bars | AAPL, EUR.USD, ES `AGGTRADES` | 321 "Source price not supported with live updates" at once (AAPL, again 2026-11-26: same millisecond, then nothing for 65 s); a cancel draws 366 |
 | Historical ticks | BTC, ETH `TRADES` | nothing for 20 s; a cancel draws no reply |
+
+- On historical ticks 10299 ends the request in the crate: only the bar decoder continues past
+  it. *Live 2026-12-04 05:45Z, paper Gateway, server 226, BTC (PAXOS); #1562:*
+  `historical_ticks(..).count(50).last()` returned `Error::Notice` 10299 after 79 ms, and
+  `between(..).last()` a `TicksBetweenError` carrying it, with no ticks, after 147 ms.
+  `mid_point()` on the same contract drew 10187 "Failed to request historical ticks:No market
+  data permissions for PAXOS CRYPTO": this account has crypto bars but not crypto midpoint ticks (bid/ask not probed).
 
 - Without 10299: crypto `AGGTRADES` bars come with no notice; crypto `AGGTRADES` with
   `keepUpToDate` draws 321 and nothing else, so `TRADES` is the only way to stream crypto bars.
