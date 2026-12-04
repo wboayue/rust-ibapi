@@ -773,23 +773,15 @@ fn utc_time_accessors_parse_only_the_utc_rendering() {
 }
 
 #[test]
-fn parsed_time_accessors_read_every_rendering() {
+fn parsed_time_accessors_read_their_fields() {
     use time::macros::datetime;
 
     let zoned = Some(WireTime::Zoned {
         local: datetime!(2026-11-10 20:17:28),
         zone: "US/Central".to_string(),
     });
-    let cases = [
-        ("utc", "20261111-02:17:28Z", Some(WireTime::Utc(datetime!(2026-11-11 02:17:28 UTC)))),
-        ("zoned", "20261110 20:17:28 US/Central", zoned),
-        (
-            "other",
-            "20261111-02:17:28 UTC",
-            Some(WireTime::Other("20261111-02:17:28 UTC".to_string())),
-        ),
-        ("empty", "", None),
-    ];
+    // The renderings are covered in common/wire_time_tests.rs; this pins the field wiring.
+    let cases = [("zoned", "20261110 20:17:28 US/Central", zoned), ("empty", "", None)];
 
     for (name, text, expected) in cases {
         let execution = Execution {

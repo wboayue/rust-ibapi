@@ -15,7 +15,10 @@ use super::timezone::parse_utc_rendering;
 /// |---|---|---|
 /// | Instrument timezone (default) | `20261110 20:17:28 US/Central` | [`Zoned`](Self::Zoned) |
 /// | Operator timezone | `20261111 02:17:28 Europe/London` | [`Zoned`](Self::Zoned) |
-/// | UTC format | `20261111-02:17:28Z`, or without the `Z` | [`Utc`](Self::Utc) |
+/// | UTC format | `20261111-02:17:28Z` (`Execution::time`), `20261111-02:17:28` (`completed_time`) | [`Utc`](Self::Utc) |
+///
+/// Live, only `Execution::time` carried the `Z`; `completed_orders()` under UTC format is
+/// unprobed, so both forms are read for every field.
 ///
 /// A zoned time keeps the zone name as TWS sent it. The crate does not look it up or convert
 /// the wall clock to an instant: zone names vary with the gateway host (Windows names contain
@@ -29,7 +32,8 @@ pub enum WireTime {
     Zoned {
         /// The wall clock, in `zone`.
         local: PrimitiveDateTime,
-        /// The zone name as TWS sent it, e.g. `US/Central`.
+        /// The zone name as TWS sent it, e.g. `US/Central`: everything after the second space,
+        /// untrimmed.
         zone: String,
     },
     /// Non-empty text in neither shape, kept verbatim.

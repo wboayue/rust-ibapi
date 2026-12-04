@@ -1680,7 +1680,9 @@ impl OrderState {
     ///
     /// `None` for an empty field and for any other text, including the zone-named renderings
     /// of the other settings, which this crate does not resolve. `None` on a non-empty field
-    /// usually means the gateway is not set to "UTC format".
+    /// usually means the gateway is not set to "UTC format". Shorthand for
+    /// [`completed_time_parsed`](Self::completed_time_parsed)`()?.utc()`; use
+    /// `completed_time_parsed` to read the other renderings.
     ///
     /// # Examples
     ///
@@ -1698,7 +1700,7 @@ impl OrderState {
         self.completed_time_parsed()?.utc()
     }
 
-    /// [`completed_time`](Self::completed_time) parsed as a [`WireTime`](crate::WireTime): an
+    /// [`completed_time`](Self::completed_time) parsed as a [`WireTime`]: an
     /// instant under the gateway's "UTC format", otherwise a wall clock and the zone name TWS
     /// sent, unresolved. `None` when the field is empty, as on an order that has not completed.
     ///
@@ -1995,7 +1997,9 @@ impl Execution {
     ///
     /// `None` for an empty field and for any other text, including the zone-named renderings
     /// of the other settings, which this crate does not resolve. `None` on a non-empty field
-    /// usually means the gateway is not set to "UTC format".
+    /// usually means the gateway is not set to "UTC format". Shorthand for
+    /// [`time_parsed`](Self::time_parsed)`()?.utc()`; use `time_parsed` to read the other
+    /// renderings.
     ///
     /// # Examples
     ///
@@ -2018,7 +2022,7 @@ impl Execution {
         self.time_parsed()?.utc()
     }
 
-    /// [`time`](Self::time) parsed as a [`WireTime`](crate::WireTime): an instant under the
+    /// [`time`](Self::time) parsed as a [`WireTime`]: an instant under the
     /// gateway's "UTC format", otherwise a wall clock and the zone name TWS sent, unresolved.
     /// `None` when the field is empty.
     ///
