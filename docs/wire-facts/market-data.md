@@ -554,7 +554,7 @@ TRADES, 2000 S.*
 
 ### Thirty-second historical bar requests slow down under sustained load
 
-*Live 2026-12-04 15:31-15:44 UTC (Friday, US regular hours), paper TWS, server 223.*
+*Live 2026-12-04 15:31-15:44 UTC (Friday, US regular hours), paper TWS, server 223; #1542, #1575.*
 
 - EUR.USD IDEALPRO `MIDPOINT` bars, 30-second size, 1800 S, extended hours, with the client
   pacer off. The end timestamp changed for each request except the identical pair. A complete
@@ -569,7 +569,11 @@ TRADES, 2000 S.*
   within four minutes.
 - About 605 s after the last alternating send, six requests for the same contract,
   exchange, and data type went out in 1.262 s. All six completed. An identical pair sent
-  3.002 s apart also completed.
+  3.002 s apart also completed. That disagrees with IB's documented 15 s rule and with the
+  [repeated-request probe](#a-repeated-historical-bar-request-draws-a-pacing-violation),
+  which drew 162. The two differ in host (paper TWS vs paper Gateway), series (EUR.USD
+  `MIDPOINT` vs AAPL `TRADES`), bar size (30 s vs 1 s) and timing (after a 605 s rest vs
+  straight after the first); which of these matters is not known.
 - In all, 111 of 178 requests completed, and 67 reached the local deadline. No error 162 or
   other request refusal appeared in the capture. For this workload, paper TWS served more
   than the documented 60 small-bar requests in ten minutes. An
@@ -577,7 +581,8 @@ TRADES, 2000 S.*
   drew error 162 for a repeated identical AAPL 1-second `TRADES` request.
 - **Not probed:** whether the delays were scoped per connection or shared across clients,
   the one-minute bar boundary, or recovery time after a pacing refusal. The boundary and
-  recovery phases required a refusal and did not run. Timed-out subscriptions were dropped,
+  recovery phases required a refusal and did not run. Timed-out subscriptions were dropped
+  (the drop sends `cancelHistoricalData`),
   and the capture contains no later replies for them. Their eventual outcome is unknown.
 
 ### Second-sized bar limits from 5 to 30 seconds
