@@ -257,8 +257,8 @@ impl WhatToShow {
     ///   "No historical market data for … Last 0", a missing trade series rather than a missing
     ///   permission: `MIDPOINT` bars stream for the same contracts. Request
     ///   [`MidPoint`](Self::MidPoint), [`Bid`](Self::Bid) or [`Ask`](Self::Ask) instead.
-    /// - CFDs: `None`, following the historical rule; not live-checked for realtime bars (the
-    ///   paper account lacks CFD real-time permission).
+    /// - CFDs: `None`, following the historical rule; not live-checked for realtime bars with
+    ///   real-time permission.
     /// - News and [`SecurityType::Unknown`]: `None`.
     /// - Every other security type: [`Trades`](Self::Trades); not live-checked for realtime bars
     ///   with real-time permission.

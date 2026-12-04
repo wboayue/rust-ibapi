@@ -415,7 +415,7 @@ Accepted trade-price `whatToShow`, or the error a rejected one drew:
 | IND (SPX)          | TRADES (volume `0`)                  | not probed          | TRADES             |
 | CASH (EUR.USD)     | none: TRADES 162                     | none: TRADES 420    | none: see below    |
 | CMDTY (XAUUSD)     | none: TRADES 162                     | none: TRADES 420    | none: no answer    |
-| CFD (IBUS500)      | none: TRADES 162                     | no permission       | none: no answer    |
+| CFD (IBUS500)      | none: TRADES 162                     | not probed          | none: no answer    |
 | CRYPTO (BTC)       | AGGTRADES; TRADES after notice 10299 | AGGTRADES or TRADES | none: TRADES 10299 |
 
 - AGGTRADES drew 10299 on historical bars for every type except crypto, and 420 on realtime bars
@@ -452,12 +452,14 @@ Accepted trade-price `whatToShow`, or the error a rejected one drew:
   query returned no data"), and `AGGTRADES` draws 10299 and then 321.
 - **Realtime 420 texts: no trade series, not permission** (*live 2026-12-04 05:53Z, FX and
   metals open, paper Gateway, server 226; #1563*). 420 carries two kinds of text. Missing
-  permission reads "Invalid Real-time Query:No market data permissions for `<exchange> <type>`"
+  permission reads "Invalid Real-time Query:No market data permissions for `<exchange> <type>` ..."
   (MSFT above; IBM and ESZ6 in
-  [Cancel after a request-bound terminal error](protocol.md#cancel-after-a-request-bound-terminal-error);
-  IBUS500 here). A missing trade series reads "Invalid
+  [Cancel after a request-bound terminal error](protocol.md#cancel-after-a-request-bound-terminal-error),
+  where EUR.USD `TRADES` already drew the series text below and its `MIDPOINT` streamed, on
+  2026-11-24; IBUS500 here). A missing trade series reads "Invalid
   Real-time Query:No historical market data for `<contract>@<venue>` Last 0", or `AggLast 0`
-  for `AGGTRADES`:
+  for `AGGTRADES`. The venue differs by series: EUR.USD `TRADES` names `FXSUBPIP`, `AGGTRADES`
+  `IDEALPRO`:
 
   | Contract | TRADES | AGGTRADES | MIDPOINT |
   | --- | --- | --- | --- |
