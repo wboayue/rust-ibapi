@@ -943,6 +943,24 @@ mod sync_tests {
     }
 
     #[test]
+    fn on_sent_reports_each_split_request() {
+        let bus = super::split_bus(super::split_replies());
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
+        let contract = Contract::stock("AAPL").build();
+        let mut sent = Vec::new();
+
+        let data = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_END)
+            .on_sent(|id| sent.push((id, request_message_count(&bus))))
+            .fetch()
+            .expect("fetch should succeed");
+
+        assert_eq!(sent, [(TEST_REQ_ID_FIRST, 1), (TEST_REQ_ID_FIRST + 1, 2), (TEST_REQ_ID_FIRST + 2, 3)]);
+        super::assert_split_bars(&data, &super::SPLIT_BARS);
+    }
+
+    #[test]
     fn keep_up_to_date_computes_duration_after_reserving_a_pacing_slot() {
         let pacer = HistoricalPacer::new(1, StdDuration::from_secs(600));
         let (client, bus) = client_with_data_pair();
@@ -1854,4 +1872,45 @@ mod async_tests {
             );
         }
     }
+
+    /// `subscribe` and `subscribe_with_updates` report their one write, after it, and a request
+    /// refused before it is written reports nothing.
+    #[tokio::test]
+    async fn on_sent_reports_a_subscription_write() {
+        for (name, kind, writes) in [
+            ("subscribe", 0, 1),
+            ("subscribe_with_updates", 1, 1),
+            ("subscribe refused before writing", 2, 0),
+        ] {
+            let (client, bus) = client_with_data_pair();
+            let contract = Contract::stock("AAPL").build();
+            let sent = std::sync::Mutex::new(Vec::new());
+
+            let builder = client
+                .historical_data(&contract, BarSize::Min15)
+                .duration(1.days())
+                .on_sent(|id| sent.lock().unwrap().push((id, request_message_count(&bus))));
+            let result = match kind {
+                0 => builder.subscribe().await.map(drop),
+                1 => builder.subscribe_with_updates().await.map(drop),
+                _ => builder.what_to_show(WhatToShow::Schedule).subscribe().await.map(drop),
+            };
+
+            assert_eq!(result.is_ok(), writes == 1, "{name}: {result:?}");
+            let expected: Vec<_> = (0..writes).map(|_| (TEST_REQ_ID_FIRST, 1)).collect();
+            assert_eq!(sent.into_inner().unwrap(), expected, "{name}");
+        }
+    }
+}
+
+/// The builder is `Send + Sync` in every date-spec state, whatever `on_sent` captures.
+#[test]
+fn builder_is_send_and_sync() {
+    use crate::market_data::historical::date_spec::{Between, DurationAtSend, DurationOnly};
+    use crate::market_data::historical::HistoricalDataBuilder;
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<HistoricalDataBuilder<'static, ()>>();
+    assert_send_sync::<HistoricalDataBuilder<'static, (), DurationOnly>>();
+    assert_send_sync::<HistoricalDataBuilder<'static, (), Between>>();
+    assert_send_sync::<HistoricalDataBuilder<'static, (), DurationAtSend<fn() -> Duration>>>();
 }

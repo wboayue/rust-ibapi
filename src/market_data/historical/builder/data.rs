@@ -1,3 +1,5 @@
+use std::sync::{Mutex, PoisonError};
+
 use time::OffsetDateTime;
 
 use crate::client::ids::RequestId;
@@ -39,7 +41,8 @@ pub struct HistoricalDataBuilder<'a, C, D = Missing> {
     trading_hours: TradingHours,
     dates: D,
     buffer_limit: Option<usize>,
-    on_sent: Box<OnSent<'a>>,
+    // In a `Mutex` only so the builder stays `Sync` for an `on_sent` that is not; never locked.
+    on_sent: Mutex<Box<OnSent<'a>>>,
 }
 
 impl<'a, C> HistoricalDataBuilder<'a, C> {
@@ -54,7 +57,7 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
             dates: Missing,
             buffer_limit: None,
             // A zero-sized closure: boxing it does not allocate.
-            on_sent: Box::new(|_| {}),
+            on_sent: Mutex::new(Box::new(|_| {})),
         }
     }
 
@@ -87,6 +90,8 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
     /// opener passed to `Client::resubscribing`, each reopen computes a fresh duration. A
     /// [`Duration`] that is not positive is rejected after the pacer slot is taken, and still uses
     /// it.
+    ///
+    /// On the async client, the `subscribe_with_updates` future is `Send` only if `duration` is.
     ///
     /// The request ends now, so `ending` does not follow:
     ///
@@ -462,7 +467,7 @@ println!("received {} bars", data.bars.len());
 "#
     )]
     pub fn on_sent(mut self, on_sent: impl FnMut(i32) + Send + 'a) -> Self {
-        self.on_sent = Box::new(on_sent);
+        self.on_sent = Mutex::new(Box::new(on_sent));
         self
     }
 
@@ -533,10 +538,17 @@ impl<C, D: DateSpec> HistoricalDataBuilder<'_, C, D> {
 impl<'a, C, D: UpdatesSpec> HistoricalDataBuilder<'a, C, D> {
     /// The keep-up-to-date request, its duration still to compute, and the send callback.
     fn into_updates_request(self) -> (BarRequest<'a, impl FnOnce() -> Duration>, Box<OnSent<'a>>) {
+        // `bar_request` borrows `self`, so the request is built before `dates` moves out and
+        // the duration is filled in afterwards.
         let request = self.bar_request(None, ());
         let dates = self.dates;
-        (request.map_duration(|()| move || dates.into_duration()), self.on_sent)
+        (request.map_duration(|()| move || dates.into_duration()), into_callback(self.on_sent))
     }
+}
+
+/// The builder's `on_sent`, out of the `Mutex` that keeps the builder `Sync`.
+fn into_callback(on_sent: Mutex<Box<OnSent<'_>>>) -> Box<OnSent<'_>> {
+    on_sent.into_inner().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Drop bars outside `[start, end)` when the request came from [`between`](HistoricalDataBuilder::between).
@@ -652,7 +664,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
         let resolved = self.resolve_for_fetch()?;
         let pages = self.bar_pages(&resolved);
         let request = self.bar_request(resolved.end_date, resolved.duration);
-        let (client, request_id, mut on_sent) = (self.client, self.request_id, self.on_sent);
+        let (client, request_id, mut on_sent) = (self.client, self.request_id, into_callback(self.on_sent));
         if let Some(pages) = pages {
             return crate::market_data::historical::sync::historical_data_between(client, request, request_id, pages, &mut *on_sent);
         }
@@ -761,7 +773,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     pub fn subscribe(self) -> Result<crate::subscriptions::sync::Subscription<HistoricalDataFrame>, Error> {
         let resolved = self.resolve_for_subscribe()?;
         let request = self.bar_request(resolved.end_date, resolved.duration);
-        let mut on_sent = self.on_sent;
+        let mut on_sent = into_callback(self.on_sent);
         crate::market_data::historical::sync::historical_data_subscription(self.client, request, self.request_id, self.buffer_limit, &mut *on_sent)
     }
 }
@@ -957,7 +969,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
         let resolved = self.resolve_for_fetch()?;
         let pages = self.bar_pages(&resolved);
         let request = self.bar_request(resolved.end_date, resolved.duration);
-        let (client, request_id, mut on_sent) = (self.client, self.request_id, self.on_sent);
+        let (client, request_id, mut on_sent) = (self.client, self.request_id, into_callback(self.on_sent));
         if let Some(pages) = pages {
             return crate::market_data::historical::r#async::historical_data_between(client, request, request_id, pages, &mut *on_sent).await;
         }
@@ -1066,7 +1078,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     pub async fn subscribe(self) -> Result<crate::subscriptions::r#async::Subscription<HistoricalDataFrame>, Error> {
         let resolved = self.resolve_for_subscribe()?;
         let request = self.bar_request(resolved.end_date, resolved.duration);
-        let mut on_sent = self.on_sent;
+        let mut on_sent = into_callback(self.on_sent);
         crate::market_data::historical::r#async::historical_data_subscription(self.client, request, self.request_id, self.buffer_limit, &mut *on_sent)
             .await
     }

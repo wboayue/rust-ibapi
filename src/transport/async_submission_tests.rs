@@ -187,6 +187,7 @@ async fn a_completed_write_hands_cleanup_to_the_subscription() {
     }
 }
 
+// Here rather than with the historical tests: it needs this file's gated-writer `SubmissionStream`.
 #[tokio::test(start_paused = true)]
 async fn historical_fetch_reports_only_a_completed_write_before_the_reply() {
     for fail in [false, true] {

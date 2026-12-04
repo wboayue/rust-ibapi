@@ -43,7 +43,7 @@ pub struct DurationOnly(pub(super) Duration);
 /// A duration ending now, computed by the closure when the request is sent: after
 /// [`HistoricalPacer`](crate::market_data::historical::HistoricalPacer) admits it. Only
 /// `subscribe_with_updates` takes it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct DurationAtSend<F>(pub(super) F);
 
 /// A duration ending at an explicit end date.
