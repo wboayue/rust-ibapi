@@ -1,6 +1,7 @@
 use crate::client::ids::RequestId;
 use crate::messages::ResponseMessage;
 use crate::orders::conditions::TriggerMethod;
+use crate::orders::nonzero_id;
 use crate::orders::order_type::is_unset_order_type;
 use crate::orders::{
     Action, AdjustableTrailingUnit, DeltaNeutralHedge, Execution, ExecutionSide, HedgeShortSale, Liquidity, OcaType, OptionExerciseType, Order,
@@ -84,7 +85,7 @@ pub(crate) fn decode_order_status_proto(p: crate::proto::OrderStatus) -> Result<
         remaining: required_decimal(p.remaining.as_deref(), "remaining", "OrderStatus")?,
         average_fill_price: p.avg_fill_price,
         perm_id: p.perm_id.unwrap_or_default(),
-        parent_id: p.parent_id.unwrap_or_default(),
+        parent_id: nonzero_id(p.parent_id),
         last_fill_price: p.last_fill_price,
         client_id: p.client_id.unwrap_or_default(),
         why_held: p.why_held.unwrap_or_default(),
@@ -149,7 +150,7 @@ fn decode_delta_neutral_hedge(proto: &proto::Order) -> Result<Option<DeltaNeutra
     Ok(Some(DeltaNeutralHedge {
         order_type,
         aux_price: optional_f64(proto.delta_neutral_aux_price),
-        contract_id: proto.delta_neutral_con_id.unwrap_or_default(),
+        contract_id: nonzero_id(proto.delta_neutral_con_id),
         settling_firm: s(&proto.delta_neutral_settling_firm),
         clearing_account: s(&proto.delta_neutral_clearing_account),
         clearing_intent: s(&proto.delta_neutral_clearing_intent),
@@ -171,7 +172,7 @@ pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     order.client_id = proto.client_id.unwrap_or_default();
     order.order_id = proto.order_id.unwrap_or_default();
     order.perm_id = proto.perm_id.unwrap_or_default();
-    order.parent_id = proto.parent_id.unwrap_or_default();
+    order.parent_id = nonzero_id(proto.parent_id);
 
     order.action = parse_required::<Action>(proto.action.as_deref(), "action")?;
     // Absent means 0 upstream (Order.cs leaves TotalQuantity at decimal's default).
@@ -295,7 +296,7 @@ pub(crate) fn decode_order(proto: &proto::Order) -> Result<Order, Error> {
     order.randomize_price = proto.randomize_price.unwrap_or_default();
 
     // PEG2BENCH fields
-    order.reference_contract_id = proto.reference_contract_id.unwrap_or_default();
+    order.reference_contract_id = nonzero_id(proto.reference_contract_id);
     order.pegged_change_amount = optional_f64(proto.pegged_change_amount);
     order.is_pegged_change_amount_decrease = proto.is_pegged_change_amount_decrease.unwrap_or_default();
     order.reference_change_amount = optional_f64(proto.reference_change_amount);

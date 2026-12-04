@@ -17,7 +17,7 @@ use crate::orders::{OrderOpenClose, OrderType, ShortSaleSlot};
 /// use ibapi::orders::{DeltaNeutralHedge, Order, OrderType, VolatilityType};
 ///
 /// let hedge = DeltaNeutralHedge {
-///     contract_id: 265598, // the underlying the hedge trades
+///     contract_id: Some(265598), // the underlying the hedge trades
 ///     ..DeltaNeutralHedge::new(OrderType::Market)
 /// };
 /// let order = Order::builder()
@@ -36,8 +36,10 @@ pub struct DeltaNeutralHedge {
     /// Aux price of the hedge, for a hedge order type that takes one, such as REL. TWS rejects
     /// it with 321 on a hedge type that doesn't.
     pub aux_price: Option<f64>,
-    /// Contract id of the security the hedge trades; `0` is unset.
-    pub contract_id: i32,
+    /// Contract id of the security the hedge trades. `None` when unset; `0` from TWS decodes as
+    /// `None`, and `Some(0)` is not sent.
+    #[serde(default, deserialize_with = "crate::orders::deserialize_optional_id")]
+    pub contract_id: Option<i32>,
     /// Firm that settles the hedge. Institutions only.
     pub settling_firm: String,
     /// Beneficiary of the hedge.
@@ -73,7 +75,7 @@ impl DeltaNeutralHedge {
         DeltaNeutralHedge {
             order_type,
             aux_price: None,
-            contract_id: 0,
+            contract_id: None,
             settling_firm: String::new(),
             clearing_account: String::new(),
             clearing_intent: String::new(),

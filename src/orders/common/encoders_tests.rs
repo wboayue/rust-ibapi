@@ -125,7 +125,7 @@ fn encode_order_delta_neutral_hedge_fields() {
     let order = Order {
         delta_neutral: Some(DeltaNeutralHedge {
             aux_price: Some(0.5),
-            contract_id: 265598,
+            contract_id: Some(265598),
             settling_firm: "FIRM".into(),
             clearing_account: "ACCT".into(),
             clearing_intent: "Away".into(),
@@ -534,5 +534,25 @@ fn encode_auto_open_orders_auto_bind() {
     for (auto_bind, sent) in [(AutoBind::Yes, true), (AutoBind::No, false)] {
         let bytes = encode_auto_open_orders(auto_bind).unwrap();
         assert_eq!(bytes, auto_open_orders_request().auto_bind(sent).encode_request(), "{auto_bind:?}");
+    }
+}
+
+#[test]
+fn encode_order_omits_unset_or_zero_ids() {
+    let cases = [("none", None, None), ("zero", Some(0), None), ("set", Some(42), Some(42))];
+    for (label, id, sent) in cases {
+        let order = Order {
+            parent_id: id,
+            reference_contract_id: id,
+            delta_neutral: Some(DeltaNeutralHedge {
+                contract_id: id,
+                ..DeltaNeutralHedge::new(OrderType::Market)
+            }),
+            ..Order::default()
+        };
+        let proto = encode_order(&order);
+        assert_eq!(proto.parent_id, sent, "{label}: parent_id");
+        assert_eq!(proto.reference_contract_id, sent, "{label}: reference_contract_id");
+        assert_eq!(proto.delta_neutral_con_id, sent, "{label}: delta_neutral_con_id");
     }
 }

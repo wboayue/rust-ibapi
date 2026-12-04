@@ -9,7 +9,7 @@ fn assert_rejected(result: Result<OrderId, Error>, what: &str) {
 #[test]
 fn verify_order_ids_accepts_order_range() {
     let order = Order {
-        parent_id: 7,
+        parent_id: Some(7),
         preset_stop_loss_order_id: Some(8),
         preset_profit_taker_order_id: Some(9),
         ..Order::default()
@@ -18,7 +18,7 @@ fn verify_order_ids_accepts_order_range() {
         verify_order_ids(OrderId::from(REQUEST_ID_FLOOR - 1), &order).unwrap(),
         OrderId::from(REQUEST_ID_FLOOR - 1)
     );
-    // `parent_id` 0 means no parent.
+    // No parent: nothing to check.
     assert!(verify_order_ids(OrderId::from(1), &Order::default()).is_ok());
 }
 
@@ -32,9 +32,9 @@ fn order_id_after_passes_every_carried_id() {
     };
     let cases = [
         ("no carried ids", 7, Order::default(), 8),
-        ("presets above the order id", 10, carrying(0, Some(12), Some(11)), 13),
-        ("order id above the presets", 20, carrying(0, Some(12), Some(11)), 21),
-        ("parent above the order id", 10, carrying(50, None, None), 51),
+        ("presets above the order id", 10, carrying(None, Some(12), Some(11)), 13),
+        ("order id above the presets", 20, carrying(None, Some(12), Some(11)), 21),
+        ("parent above the order id", 10, carrying(Some(50), None, None), 51),
     ];
     for (label, order_id, order, expected) in cases {
         assert_eq!(order_id_after(OrderId::from(order_id), &order), OrderId::from(expected), "{label}");
@@ -142,7 +142,7 @@ fn prepare_place_orders_accepts_a_parent_id_from_the_batch() {
     let contract = Contract::default();
     let parent = Order::default();
     let child = Order {
-        parent_id: 5,
+        parent_id: Some(5),
         ..Order::default()
     };
 
@@ -182,7 +182,7 @@ fn verify_order_ids_rejects_minus_one() {
             "parent_id",
             1,
             Order {
-                parent_id: -1,
+                parent_id: Some(-1),
                 ..Order::default()
             },
         ),
@@ -212,7 +212,7 @@ fn verify_order_ids_rejects_minus_one() {
     }
 
     let hedge_child_parent = Order {
-        parent_id: -2,
+        parent_id: Some(-2),
         ..Order::default()
     };
     assert!(verify_order_ids(OrderId::from(-2), &Order::default()).is_ok());
@@ -277,7 +277,7 @@ fn verify_order_ids_rejects_request_range() {
     assert_rejected(verify_order_ids(OrderId::from(floor), &Order::default()), "order id");
 
     let parent = Order {
-        parent_id: floor,
+        parent_id: Some(floor),
         ..Order::default()
     };
     assert_rejected(verify_order_ids(OrderId::from(1), &parent), "parent_id");

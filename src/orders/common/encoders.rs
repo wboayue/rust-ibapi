@@ -2,7 +2,9 @@ use time::OffsetDateTime;
 
 use crate::contracts::Contract;
 use crate::messages::OutgoingMessages;
-use crate::orders::{ApiOnly, AutoBind, ExecutionFilter, ExerciseAction, HedgeShortSale, Order, OrderCancel, OrderCondition, SoftDollarTier};
+use crate::orders::{
+    nonzero_id, ApiOnly, AutoBind, ExecutionFilter, ExerciseAction, HedgeShortSale, Order, OrderCancel, OrderCondition, SoftDollarTier,
+};
 use crate::proto;
 use crate::proto::encoders::{some_bool, some_display, some_f64_ne, some_i32_ne, some_i64_ne, some_security_type, some_str, tag_values_to_map};
 use crate::Error;
@@ -138,7 +140,7 @@ pub(crate) fn encode_order(order: &Order) -> proto::Order {
     let proto_order = proto::Order {
         client_id: some_i32_ne(order.client_id, 0),
         perm_id: some_i64_ne(order.perm_id, 0),
-        parent_id: some_i32_ne(order.parent_id, 0),
+        parent_id: nonzero_id(order.parent_id),
         action: some_str(&order.action.to_string()),
         total_quantity: if order.total_quantity == 0.0 {
             None
@@ -181,7 +183,7 @@ pub(crate) fn encode_order(order: &Order) -> proto::Order {
         reference_price_type: order.reference_price_type.map(i32::from),
         delta_neutral_order_type: hedge.and_then(|h| some_str(h.order_type.as_str())),
         delta_neutral_aux_price: hedge.and_then(|h| h.aux_price),
-        delta_neutral_con_id: hedge.and_then(|h| some_i32_ne(h.contract_id, 0)),
+        delta_neutral_con_id: hedge.and_then(|h| nonzero_id(h.contract_id)),
         delta_neutral_open_close: hedge.and_then(|h| h.open_close.as_ref()).and_then(|oc| some_str(oc.as_str())),
         delta_neutral_short_sale: some_bool(hedge_short_sale),
         delta_neutral_short_sale_slot: some_i32_ne(hedge_slot, 0),
@@ -227,7 +229,7 @@ pub(crate) fn encode_order(order: &Order) -> proto::Order {
         solicited: some_bool(order.solicited),
         randomize_size: some_bool(order.randomize_size),
         randomize_price: some_bool(order.randomize_price),
-        reference_contract_id: some_i32_ne(order.reference_contract_id, 0),
+        reference_contract_id: nonzero_id(order.reference_contract_id),
         pegged_change_amount: order.pegged_change_amount,
         is_pegged_change_amount_decrease: some_bool(order.is_pegged_change_amount_decrease),
         reference_change_amount: order.reference_change_amount,

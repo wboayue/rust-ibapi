@@ -6,7 +6,7 @@ use crate::client::id_generator::ClientIdManager;
 use crate::client::ids::invalid_order_id;
 use crate::contracts::Contract;
 use crate::orders::OrderId;
-use crate::orders::{OcaType, Order, OrderCancel};
+use crate::orders::{nonzero_id, OcaType, Order, OrderCancel};
 use crate::protocol::{check_version, ProtocolFeature};
 use crate::{server_versions, Error};
 
@@ -133,7 +133,7 @@ fn carried_order_ids(order: &Order) -> impl Iterator<Item = i32> {
     [
         order.preset_stop_loss_order_id,
         order.preset_profit_taker_order_id,
-        Some(order.parent_id).filter(|&id| id != 0),
+        nonzero_id(order.parent_id),
     ]
     .into_iter()
     .flatten()

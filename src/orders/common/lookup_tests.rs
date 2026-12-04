@@ -17,7 +17,7 @@ fn order_row(client_id: i32, order_id: i32, kind: OrderStatusKind, filled: f64) 
     data.order.client_id = client_id;
     data.order.order_id = order_id;
     data.order.perm_id = 900 + i64::from(order_id);
-    data.order.parent_id = 3;
+    data.order.parent_id = Some(3);
     // A 100-share order: TWS reports a completed order's unfilled quantity as its total.
     data.order.total_quantity = 100.0 - filled;
     data.order.filled_quantity = filled;
@@ -162,7 +162,7 @@ fn finished_status_is_built_from_the_order() {
         remaining: 60.0,
         average_fill_price: None,
         perm_id: 913,
-        parent_id: 3,
+        parent_id: Some(3),
         last_fill_price: None,
         client_id: 7,
         why_held: String::new(),

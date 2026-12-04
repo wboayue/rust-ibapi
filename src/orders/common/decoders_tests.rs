@@ -98,7 +98,7 @@ fn decode_order_status_proto_works() {
     assert_eq!(result.remaining, 0.0);
     assert_eq!(result.average_fill_price, Some(152.5));
     assert_eq!(result.perm_id, 123456);
-    assert_eq!(result.parent_id, 10);
+    assert_eq!(result.parent_id, Some(10));
     assert_eq!(result.last_fill_price, Some(152.75));
     assert_eq!(result.client_id, 7);
     assert_eq!(result.why_held, "locate");
@@ -1112,7 +1112,7 @@ fn decode_order_delta_neutral_hedge_round_trips() {
         order.delta_neutral,
         Some(DeltaNeutralHedge {
             aux_price: Some(0.5),
-            contract_id: 265598,
+            contract_id: Some(265598),
             settling_firm: "FIRM".into(),
             clearing_account: "ACCT".into(),
             clearing_intent: "Away".into(),
@@ -1584,12 +1584,42 @@ fn decoded_completed_order_status_reads_total_quantity_as_remaining() {
             remaining: total,
             average_fill_price: None,
             perm_id: 913,
-            parent_id: 0,
+            parent_id: None,
             last_fill_price: None,
             client_id: 7,
             why_held: String::new(),
             market_cap_price: None,
         };
         assert_eq!(status, expected, "{name}");
+    }
+}
+
+#[test]
+fn decode_reads_zero_or_absent_ids_as_none() {
+    // TWS sends parent_id 0 for an order with no parent; 0 and absent both mean "none".
+    let cases = [("absent", None, None), ("zero", Some(0), None), ("set", Some(42), Some(42))];
+    for (label, wire, expected) in cases {
+        let order = decode_order(&proto::Order {
+            parent_id: wire,
+            reference_contract_id: wire,
+            delta_neutral_order_type: Some("MKT".into()),
+            delta_neutral_con_id: wire,
+            ..proto_order()
+        })
+        .unwrap();
+        assert_eq!(order.parent_id, expected, "{label}: parent_id");
+        assert_eq!(order.reference_contract_id, expected, "{label}: reference_contract_id");
+        assert_eq!(order.delta_neutral.unwrap().contract_id, expected, "{label}: delta_neutral contract_id");
+
+        let status = decode_order_status_proto(crate::proto::OrderStatus {
+            order_id: Some(99),
+            status: Some("Submitted".into()),
+            filled: Some("0".into()),
+            remaining: Some("100".into()),
+            parent_id: wire,
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(status.parent_id, expected, "{label}: OrderStatus parent_id");
     }
 }

@@ -482,7 +482,7 @@ async fn preset_attached_orders_accepted() {
         while let Some(item) = updates.next().await {
             match item.expect("order update stream error") {
                 SubscriptionItem::Data(OrderUpdate::OpenOrder(o)) if children.contains(&o.order.order_id) => {
-                    assert_eq!(o.order.parent_id, ids.parent, "child should point at the parent");
+                    assert_eq!(o.order.parent_id, Some(ids.parent), "child should point at the parent");
                     return "attached";
                 }
                 SubscriptionItem::Notice(n) if n.request_id == Some(ids.parent) => match n.code {

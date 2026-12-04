@@ -520,7 +520,7 @@ fn parent_id() {
     let builder = OrderBuilder::new(&client, &contract).buy(100).limit(50.00).parent(999);
 
     let order = builder.build().unwrap();
-    assert_eq!(order.parent_id, 999);
+    assert_eq!(order.parent_id, Some(999));
 }
 
 #[test]
@@ -534,7 +534,7 @@ fn parent_id_accepts_order_id() {
         .parent(OrderId::from(7))
         .build()
         .unwrap();
-    assert_eq!(order.parent_id, 7);
+    assert_eq!(order.parent_id, Some(7));
 }
 
 #[test]
@@ -1005,7 +1005,6 @@ fn bracket_order_build_details() {
     assert_eq!(tp.action, Action::Sell); // Reverse of Buy
     assert_eq!(tp.order_type, Some(OrderType::Limit));
     assert_eq!(tp.limit_price, Some(55.0));
-    assert_eq!(tp.parent_id, parent.order_id);
     assert!(!tp.transmit);
 
     // Verify stop loss details
@@ -1013,7 +1012,6 @@ fn bracket_order_build_details() {
     assert_eq!(sl.action, Action::Sell); // Reverse of Buy
     assert_eq!(sl.order_type, Some(OrderType::Stop));
     assert_eq!(sl.aux_price, Some(45.0));
-    assert_eq!(sl.parent_id, parent.order_id);
     assert!(sl.transmit);
 }
 
@@ -1163,11 +1161,11 @@ fn bracket_order_parent_id_propagation() {
         .take_profit(55.0)
         .stop_loss(45.0);
 
-    let orders = bracket.build().unwrap();
-    let parent_id = orders[0].order_id;
+    let (orders, ids) = bracket.build_with_ids(counter(100)).unwrap();
 
-    assert_eq!(orders[1].parent_id, parent_id);
-    assert_eq!(orders[2].parent_id, parent_id);
+    assert_eq!(orders[0].parent_id, None);
+    assert_eq!(orders[1].parent_id, Some(ids.parent));
+    assert_eq!(orders[2].parent_id, Some(ids.parent));
 }
 
 #[test]
@@ -1310,7 +1308,6 @@ fn bracket_order_market_entry_buy() {
     assert_eq!(tp.action, Action::Sell);
     assert_eq!(tp.order_type, Some(OrderType::Limit));
     assert_eq!(tp.limit_price, Some(55.0));
-    assert_eq!(tp.parent_id, parent.order_id);
     assert!(!tp.transmit);
 
     // Verify stop loss details
@@ -1318,7 +1315,6 @@ fn bracket_order_market_entry_buy() {
     assert_eq!(sl.action, Action::Sell);
     assert_eq!(sl.order_type, Some(OrderType::Stop));
     assert_eq!(sl.aux_price, Some(45.0));
-    assert_eq!(sl.parent_id, parent.order_id);
     assert!(sl.transmit);
 }
 
@@ -1403,11 +1399,11 @@ fn bracket_order_market_entry_parent_id_propagation() {
         .take_profit(55.0)
         .stop_loss(45.0);
 
-    let orders = bracket.build().unwrap();
-    let parent_id = orders[0].order_id;
+    let (orders, ids) = bracket.build_with_ids(counter(100)).unwrap();
 
-    assert_eq!(orders[1].parent_id, parent_id);
-    assert_eq!(orders[2].parent_id, parent_id);
+    assert_eq!(orders[0].parent_id, None);
+    assert_eq!(orders[1].parent_id, Some(ids.parent));
+    assert_eq!(orders[2].parent_id, Some(ids.parent));
 }
 
 #[test]
@@ -1917,7 +1913,7 @@ fn bracket_legs_take_ids_after_the_parent_and_point_at_it() {
 
     assert_eq!((ids.parent, ids.take_profit, ids.stop_loss), (100, 101, 102));
     assert_eq!(orders.iter().map(|o| o.order_id).collect::<Vec<_>>(), vec![100, 101, 102]);
-    assert_eq!(orders.iter().map(|o| o.parent_id).collect::<Vec<_>>(), vec![0, 100, 100]);
+    assert_eq!(orders.iter().map(|o| o.parent_id).collect::<Vec<_>>(), vec![None, Some(100), Some(100)]);
     assert_eq!(orders.iter().map(|o| o.transmit).collect::<Vec<_>>(), vec![false, false, true]);
 }
 
@@ -2525,7 +2521,7 @@ fn pegged_to_benchmark_sets_every_field() {
         is_pegged_change_amount_decrease: true,
         pegged_change_amount: Some(0.02),
         reference_change_amount: Some(0.01),
-        reference_contract_id: 12345,
+        reference_contract_id: Some(12345),
         reference_exchange: "ISLAND".to_owned(),
         stock_ref_price: Some(49.0),
         stock_range_lower: Some(48.0),
@@ -2543,7 +2539,7 @@ fn pegged_to_benchmark_accepts_contract_id() {
         .pegged_to_benchmark(50.0, ContractId(12345), "ISLAND")
         .build()
         .unwrap();
-    assert_eq!(order.reference_contract_id, 12345);
+    assert_eq!(order.reference_contract_id, Some(12345));
     assert_eq!(order.reference_exchange, "ISLAND");
 }
 
@@ -2644,7 +2640,7 @@ fn zero_quantity_without_cash_qty_still_fails() {
 #[test]
 fn identification_and_display_setters_reach_the_order() {
     let hedge = DeltaNeutralHedge {
-        contract_id: 265598,
+        contract_id: Some(265598),
         ..DeltaNeutralHedge::new(OrderType::Market)
     };
     let order = Order::builder()
