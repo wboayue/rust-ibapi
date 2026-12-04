@@ -316,7 +316,7 @@ MES  daily  "20261125 06:50:06 US/Central"  "20261130 06:50:06 US/Central"
 ### Keep-up-to-date bar updates
 
 *Live 2026-11-24 Tue 09:15-09:35 UTC (FX, crypto and Xetra open; US equities overnight), paper,
-server 223.*
+server 223; #1293.*
 
 - `reqHistoricalData` with `keepUpToDate`, EUR.USD MIDPOINT (5-second, 30-second, 1-minute and
   5-minute bars), BTC PAXOS MIDPOINT and SAP IBIS TRADES (1-minute bars): `HistoricalDataUpdate`
@@ -354,7 +354,7 @@ server 223.*
 ### Keep-up-to-date bars at session boundaries
 
 *Live 2026-11-24 16:24-16:49 UTC (Xetra close), 21:41-22:35 UTC (FX daily break, CME close),
-paper TWS, server 223; 1-minute bars.*
+paper TWS, server 223; 1-minute bars; #1293.*
 
 - **Xetra close, SAP SMART TRADES** (primary IBIS, continuous trading ends 16:30 UTC, closing
   auction after it): updates kept coming every 5 seconds through the end of the run at 16:49,

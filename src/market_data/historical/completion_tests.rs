@@ -111,6 +111,19 @@ fn update_for_a_completed_bar_is_dropped() {
     assert_eq!(late, vec![]);
 }
 
+// TWS never sent one (700+ updates); the forming bar is dropped, not completed, as the
+// `apply_at` comment says.
+#[test]
+fn update_for_an_earlier_bar_replaces_the_forming_one() {
+    let mut completion = BarCompletion::new(BarSize::Min);
+    completion.apply_at(update(bar(datetime!(2026-11-24 9:18 UTC), 1.0)), datetime!(2026-11-24 9:18:10 UTC));
+
+    let items = completion.apply_at(update(bar(datetime!(2026-11-24 9:17 UTC), 2.0)), datetime!(2026-11-24 9:18:15 UTC));
+
+    assert_eq!(items, vec![StreamedBar::Completed(bar(datetime!(2026-11-24 9:17 UTC), 2.0))]);
+    assert_eq!(completion.forming_end(), None);
+}
+
 #[test]
 fn resubscription_replay_completes_the_discarded_forming_bar_once() {
     let mut completion = BarCompletion::new(BarSize::Min);

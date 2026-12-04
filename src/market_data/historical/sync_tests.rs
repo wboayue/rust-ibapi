@@ -580,6 +580,13 @@ fn historical_data_streaming_bar_completion() {
                 .encode_proto(),
         ),
         proto_response(
+            IncomingMessages::HistoricalDataEnd,
+            historical_data_end_response()
+                .start_date_str("20230314 13:21:00 UTC")
+                .end_date_str("20230315 13:21:00 UTC")
+                .encode_proto(),
+        ),
+        proto_response(
             IncomingMessages::HistoricalDataUpdate,
             historical_data_update_response()
                 .bar(historical_data_bar(1_678_886_460).ohlc(2.0, 2.5, 2.0, 2.5))
@@ -602,7 +609,9 @@ fn historical_data_streaming_bar_completion() {
 
     let mut completion = BarCompletion::new(BarSize::Min);
     let mut items = Vec::new();
+    // Bars, End, Update, Update.
     let received = [
+        datetime!(2023-03-15 13:21:20 UTC),
         datetime!(2023-03-15 13:21:20 UTC),
         datetime!(2023-03-15 13:22:00.4 UTC),
         datetime!(2023-03-15 13:22:05.4 UTC),
@@ -612,20 +621,20 @@ fn historical_data_streaming_bar_completion() {
         items.extend(completion.apply_at(update, received_at));
     }
 
-    let summary: Vec<(bool, BarTimestamp, f64)> = items
+    let summary: Vec<(&str, BarTimestamp, f64)> = items
         .iter()
         .map(|item| match item {
-            StreamedBar::Completed(bar) => (true, bar.date, bar.close),
-            StreamedBar::Forming(bar) => (false, bar.date, bar.close),
+            StreamedBar::Completed(bar) => ("completed", bar.date, bar.close),
+            StreamedBar::Forming(bar) => ("forming", bar.date, bar.close),
         })
         .collect();
     assert_eq!(
         summary,
         vec![
-            (true, BarTimestamp::DateTime(datetime!(2023-03-15 13:20 UTC)), 1.0),
-            (false, BarTimestamp::DateTime(datetime!(2023-03-15 13:21 UTC)), 2.0),
-            (true, BarTimestamp::DateTime(datetime!(2023-03-15 13:21 UTC)), 2.5),
-            (false, BarTimestamp::DateTime(datetime!(2023-03-15 13:22 UTC)), 3.0),
+            ("completed", BarTimestamp::DateTime(datetime!(2023-03-15 13:20 UTC)), 1.0),
+            ("forming", BarTimestamp::DateTime(datetime!(2023-03-15 13:21 UTC)), 2.0),
+            ("completed", BarTimestamp::DateTime(datetime!(2023-03-15 13:21 UTC)), 2.5),
+            ("forming", BarTimestamp::DateTime(datetime!(2023-03-15 13:22 UTC)), 3.0),
         ]
     );
 }

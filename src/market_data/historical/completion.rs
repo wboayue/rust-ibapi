@@ -46,8 +46,8 @@ pub enum StreamedBar {
 /// [`expire`](BarCompletion::expire) completes it once the local clock is past its end plus a
 /// grace the caller chooses.
 ///
-/// Bars longer than an hour can be cut short by the session (a US stock's first hourly bar
-/// starts at 09:30), so start plus bar size can fall after the real end. That only completes
+/// Bars of an hour or longer can be cut short by the session (a US stock's first hourly bar
+/// runs 09:30 to 10:00), so start plus bar size can fall after the real end. That only completes
 /// such a bar later, on the next bar's first update, never early; bars over an hour were not
 /// probed live.
 ///
@@ -67,15 +67,15 @@ pub enum StreamedBar {
 /// A local clock ahead of TWS's by `d` seconds completes a bar on an update TWS sent up to `d`
 /// seconds before the bar ended: with `d` of 5 seconds or more, that is the update before the
 /// last one, and the last update, which can still change the bar, is then dropped as late. A
-/// local clock behind TWS's completes the bar only on the next bar's first update, about 5
-/// seconds later, with the right values.
+/// local clock behind TWS's by more than the last update's delay (0.3 to 2.6 s live) completes
+/// the bar only on the next bar's first update, about 5 seconds later, with the right values.
 ///
 /// Updates for a bar already completed are dropped. Reuse one `BarCompletion` across a
-/// resubscription: the new batch replays the bars already completed, and they are not
-/// repeated. At a gap in the stream, such as a reconnect or a 10182 notice, call
-/// [`reset`](Self::reset) to drop the forming bar, which rests on updates from before the gap.
-/// [`Client::resubscribing`](crate::Client::resubscribing) reports both as a
-/// [`Gap`](crate::subscriptions::Gap), as in the examples below.
+/// resubscription, such as [`Client::resubscribing`](crate::Client::resubscribing) makes after
+/// a reconnect or a 10182: the new batch replaces the forming bar and replays the bars already
+/// completed, which are not repeated. A bar from before the gap that the new batch doesn't
+/// cover (a shorter duration) is dropped. While the stream is down, see
+/// [`reset`](Self::reset).
 ///
 /// # Examples
 ///
@@ -109,10 +109,7 @@ for item in client.resubscribing(open) {
                 }
             }
         }
-        // The forming bar holds only updates from before the gap; the new batch resends it.
-        SubscriptionItem::Gap(_) => {
-            completion.reset();
-        }
+        // After a `Gap`, the reopened request's batch replaces the forming bar.
         _ => {}
     }
 }
@@ -151,10 +148,7 @@ async fn main() {
                     }
                 }
             }
-            // The forming bar holds only updates from before the gap; the new batch resends it.
-            SubscriptionItem::Gap(_) => {
-                completion.reset();
-            }
+            // After a `Gap`, the reopened request's batch replaces the forming bar.
             _ => {}
         }
     }
@@ -297,6 +291,11 @@ impl BarCompletion {
     /// for the bar after `expire` completed it is dropped, so no bar is completed twice. Daily
     /// and longer bars have no end to expire at ([`forming_end`](Self::forming_end) is `None`).
     ///
+    /// During an outage the forming bar holds only the updates before it, and the batch that
+    /// follows the reopen is dropped for a bar `expire` already completed. Call
+    /// [`reset`](Self::reset) when the outage starts so `expire` hands out nothing from before
+    /// it.
+    ///
     /// # Examples
     ///
     /// ```
@@ -345,9 +344,13 @@ impl BarCompletion {
     /// Drops the forming bar and returns it, or `None` when no bar is forming. The bars completed
     /// so far stay completed, so a resubscription's batch does not hand them out again.
     ///
-    /// For a gap in the stream, such as a reconnect or a 10182 notice from
-    /// `Client::resubscribing`: the forming bar holds only the updates before the gap, and the
-    /// next batch sends the bar again with its full values.
+    /// For the start of an outage: notice 2105 (HMDS farm broken) or 10182 on
+    /// [`notice_stream`](crate::Client::notice_stream), or a lost link in
+    /// [`link_state`](crate::Client::link_state). The forming bar then holds only the updates
+    /// before it, and [`expire`](Self::expire) would complete it with those values; after a
+    /// reset, the reopened request's batch sends the bar again with its full values. Not needed
+    /// at a [`Gap`](crate::subscriptions::Gap) itself, which arrives after the outage, just
+    /// before that batch.
     ///
     /// # Examples
     ///
