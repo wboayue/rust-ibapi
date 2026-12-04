@@ -23,6 +23,7 @@ A row counts serde when the serialized form changes, not when the type derives `
 | Change | Class | Audit |
 |---|---|---|
 | [`ExecutionData::request_id` is `Option<i32>`](#executiondatarequest_id-is-optioni32) | compile + serde | serde: a live fill is `null`; 6.x JSON loads `-1` as `Some(-1)`; `utoipa` schema: the field is nullable |
+| [Order id fields that used `0` for "none" are `Option<i32>`](#order-id-fields-that-used-0-for-none-are-optioni32) | compile + serde | serde: unset is `null`; 6.x JSON loads `0` as `None`; `utoipa` schema: the fields are nullable |
 
 **[Accounts and portfolio](#accounts-and-portfolio)**
 
@@ -64,6 +65,43 @@ required. JSON written by 6.x still deserializes, but as stored: `-1` reads back
 and `0` as `Some(0)`, not `None`. Neither is a value the 7.0 decoder produces, so normalize
 stored rows with `request_id.filter(|id| *id >= 1_500_000_000)` if you compare them with new
 ones.
+
+### Order id fields that used `0` for "none" are `Option<i32>`
+
+Four id fields were `i32`, with `0` meaning "none":
+
+- `Order::parent_id`
+- `Order::reference_contract_id`
+- `DeltaNeutralHedge::contract_id`
+- `OrderStatus::parent_id`
+
+They are now `Option<i32>`, `None` when unset. A `0` from TWS decodes as `None`, as a missing
+field does: TWS sends `parent_id` `0` for an order with no parent. A request sends nothing for
+`None` or `Some(0)`, as 6.x sent nothing for `0`, so the wire is unchanged. `OrderBuilder::parent`,
+`OrderBuilder::pegged_to_benchmark` and the `order_builder` functions keep their signatures.
+
+```rust,ignore
+// 6.x
+if status.parent_id != 0 {
+    track_child(status.order_id, status.parent_id);
+}
+let hedge = DeltaNeutralHedge { contract_id: 265598, ..DeltaNeutralHedge::new(OrderType::Market) };
+
+// 7.0
+if let Some(parent) = status.parent_id {
+    track_child(status.order_id, parent);
+}
+let hedge = DeltaNeutralHedge { contract_id: Some(265598), ..DeltaNeutralHedge::new(OrderType::Market) };
+```
+
+The compiler flags every comparison with an integer, every use as an `i32` and every struct
+literal. It does not catch `{:?}` formatting, which now prints `Some(..)` or `None` where 6.x
+printed the number, including in the `Debug` output of `Order`, `OrderStatus` and
+`DeltaNeutralHedge`.
+
+An unset id now serializes as `null`, where it was `0`, and in the `utoipa` schema the fields are
+nullable and no longer required. JSON written by 6.x still loads: a stored `0` reads back as
+`None`.
 
 ## Accounts and portfolio
 

@@ -771,3 +771,37 @@ fn utc_time_accessors_parse_only_the_utc_rendering() {
         assert_eq!(state.completed_time_utc(), expected, "OrderState::completed_time {text:?}");
     }
 }
+
+#[test]
+fn optional_id_fields_serde_unset_is_null_and_read_legacy_zero() {
+    // An unset id serializes as null. 6.x JSON holds 0 for an unset id; it reads back as None.
+    let order = Order {
+        delta_neutral: Some(DeltaNeutralHedge::new(OrderType::Market)),
+        ..Order::default()
+    };
+    let json = serde_json::to_value(&order).unwrap();
+    assert!(json["parent_id"].is_null());
+    assert!(json["reference_contract_id"].is_null());
+    assert!(json["delta_neutral"]["contract_id"].is_null());
+
+    let mut legacy = json.clone();
+    legacy["parent_id"] = 0.into();
+    legacy["reference_contract_id"] = 0.into();
+    legacy["delta_neutral"]["contract_id"] = 0.into();
+    assert_eq!(serde_json::from_value::<Order>(legacy).unwrap(), order);
+
+    let mut set = json;
+    set["parent_id"] = 7.into();
+    set["reference_contract_id"] = 8.into();
+    set["delta_neutral"]["contract_id"] = 9.into();
+    let read: Order = serde_json::from_value(set).unwrap();
+    assert_eq!(
+        (read.parent_id, read.reference_contract_id, read.delta_neutral.unwrap().contract_id),
+        (Some(7), Some(8), Some(9))
+    );
+
+    let mut status = serde_json::to_value(OrderStatus::default()).unwrap();
+    assert!(status["parent_id"].is_null());
+    status["parent_id"] = 0.into();
+    assert_eq!(serde_json::from_value::<OrderStatus>(status).unwrap().parent_id, None);
+}

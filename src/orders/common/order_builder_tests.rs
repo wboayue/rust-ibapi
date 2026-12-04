@@ -138,7 +138,7 @@ mod complex_order_tests {
         assert_eq!(take_profit.order_type, Some(OrderType::Limit));
         assert_eq!(take_profit.total_quantity, 100.0);
         assert_eq!(take_profit.limit_price, Some(55.0));
-        assert_eq!(take_profit.parent_id, 1000);
+        assert_eq!(take_profit.parent_id, Some(1000));
         assert!(!take_profit.transmit);
 
         // Stop loss order
@@ -148,7 +148,7 @@ mod complex_order_tests {
         assert_eq!(stop_loss.order_type, Some(OrderType::Stop));
         assert_eq!(stop_loss.total_quantity, 100.0);
         assert_eq!(stop_loss.aux_price, Some(45.0));
-        assert_eq!(stop_loss.parent_id, 1000);
+        assert_eq!(stop_loss.parent_id, Some(1000));
         assert!(stop_loss.transmit);
     }
 
@@ -466,7 +466,7 @@ mod miscellaneous_order_tests {
         assert_eq!(order.action, Action::Buy);
         assert_eq!(order.order_type, Some(OrderType::Market));
         assert_eq!(order.total_quantity, 0.0);
-        assert_eq!(order.parent_id, 1001);
+        assert_eq!(order.parent_id, Some(1001));
         assert_eq!(order.hedge_type, "F");
     }
 }
@@ -489,7 +489,7 @@ mod adjustable_order_tests {
         assert_eq!(order.order_type, Some(OrderType::Stop));
         assert_eq!(order.total_quantity, 100.0);
         assert_eq!(order.aux_price, Some(45.0));
-        assert_eq!(order.parent_id, 7);
+        assert_eq!(order.parent_id, Some(7));
         assert_eq!(order.trigger_price, Some(48.0));
     }
 

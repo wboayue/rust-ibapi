@@ -571,7 +571,7 @@ pub fn bracket_order(
         order_type: Some(OrderType::Limit),
         total_quantity: quantity,
         limit_price: Some(prices.take_profit),
-        parent_id: parent_order_id,
+        parent_id: Some(parent_order_id),
         transmit: false,
         ..Order::default()
     };
@@ -583,7 +583,7 @@ pub fn bracket_order(
         //Stop trigger price
         aux_price: Some(prices.stop_loss),
         total_quantity: quantity,
-        parent_id: parent_order_id,
+        parent_id: Some(parent_order_id),
         //In this case, the low side order will be the last child being sent. Therefore, it needs to set this attribute to true
         //to activate all its predecessors
         transmit: true,
@@ -943,7 +943,7 @@ pub fn volatility(action: Action, quantity: f64, volatility_percent: f64, volati
 pub fn market_f_hedge(parent_order_id: impl Into<OrderId>, action: Action) -> Order {
     //FX Hedge orders can only have a quantity of 0
     let mut order = market_order(action, 0.0);
-    order.parent_id = parent_order_id.into().value();
+    order.parent_id = Some(parent_order_id.into().value());
     order.hedge_type = "F".to_owned();
 
     order
@@ -988,7 +988,7 @@ pub struct Adjustment {
 ///
 /// `parent_order_id` is the id `parent` is placed under, and becomes the stop's `parent_id`.
 /// `parent.order_id` is not read: `place_order` doesn't send it, and an order from the fluent
-/// builder leaves it `0`, the unset `parent_id`.
+/// builder leaves it `0`, which is not an order id.
 ///
 /// # Examples
 ///
@@ -1007,13 +1007,13 @@ pub struct Adjustment {
 ///         to: AdjustTo::Trail { stop_price: 31.0, trail: TrailBy::Percent(1.0) },
 ///     },
 /// );
-/// assert_eq!(stop.parent_id, 1);
+/// assert_eq!(stop.parent_id, Some(1));
 /// assert_eq!(stop.adjusted_order_type, Some(OrderType::TrailingStop));
 /// assert_eq!(stop.adjustable_trailing_unit, AdjustableTrailingUnit::Percent);
 /// ```
 pub fn attach_adjustable_stop(parent_order_id: impl Into<OrderId>, parent: &Order, stop_price: f64, adjustment: Adjustment) -> Order {
     let mut order = stop(parent.action.reverse(), parent.total_quantity, stop_price);
-    order.parent_id = parent_order_id.into().value();
+    order.parent_id = Some(parent_order_id.into().value());
     order.trigger_price = Some(adjustment.trigger_price);
 
     match adjustment.to {

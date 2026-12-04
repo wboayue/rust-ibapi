@@ -10,7 +10,7 @@ triggers:
   - adding an Order field that carries another order's id
 symbols: [REQUEST_ID_FLOOR, RequestId, OrderId, WireId, WireId::classify, OrderId::checked, OrderId::checked_from_caller, verify_and_reserve_order_ids, prepare_place_order, prepare_place_orders, carried_order_ids, Client::mint_request_id]
 related: [proto-aware-accessors, id-parameters]
-precedents: ["#789", "#1069", "#1231", "#1335", "#1391", "#1392", "#1283", "#1407", "#1533"]
+precedents: ["#789", "#1069", "#1231", "#1335", "#1391", "#1392", "#1283", "#1407", "#1533", "#1564"]
 ---
 
 An error frame carries one integer for both requests and orders, so the two id domains must
@@ -91,3 +91,5 @@ only on user demand. The general form, for every id newtype, is [id parameters](
   the probe established.
 - #1533 — `ExecutionData::request_id` became `Option<i32>`, `None` below `REQUEST_ID_FLOOR`, the
   test the router applies to the same field.
+- #1564 — `Order::parent_id` became `Option<i32>`, `0` read as `None`; `carried_order_ids` reads
+  it through `nonzero_id`, so the range check sees only a set parent, as before.

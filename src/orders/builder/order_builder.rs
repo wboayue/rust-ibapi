@@ -10,11 +10,11 @@ use crate::market_data::TradingHours;
 use crate::orders::common::order_builder::non_guaranteed_params;
 use crate::orders::common::verify::{verify_oca_type, verify_order_ext_operator};
 use crate::orders::conditions::TriggerMethod;
+use crate::orders::{nonzero_id, OrderId, OrderType};
 use crate::orders::{
     Action, DeltaNeutralHedge, OcaType, Order, OrderComboLeg, OrderCondition, OrderOpenClose, OrderOrigin, ReferencePriceType, Rule80A,
     ShortSaleSlot, TimeInForce, VolatilityType, WhatIfType, COMPETE_AGAINST_BEST_OFFSET_UP_TO_MID,
 };
-use crate::orders::{OrderId, OrderType};
 use crate::ToField;
 use time::{Date, OffsetDateTime};
 
@@ -1309,7 +1309,7 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// use ibapi::orders::Order;
     ///
     /// let order = Order::builder().sell(100).limit(155.0).parent(1001).build()?;
-    /// assert_eq!(order.parent_id, 1001);
+    /// assert_eq!(order.parent_id, Some(1001));
     /// # Ok::<(), ibapi::Error>(())
     /// ```
     pub fn parent(mut self, parent_id: impl Into<OrderId>) -> Self {
@@ -2168,7 +2168,7 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     ///     .reference_range(48.0, 52.0)
     ///     .build()?;
     /// assert_eq!(order.order_type, Some(OrderType::PeggedToBenchmark));
-    /// assert_eq!(order.reference_contract_id, 12345);
+    /// assert_eq!(order.reference_contract_id, Some(12345));
     /// # Ok::<(), ibapi::Error>(())
     /// ```
     pub fn pegged_to_benchmark(
@@ -2471,7 +2471,7 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// use ibapi::orders::{DeltaNeutralHedge, Order, OrderType, VolatilityType};
     ///
     /// let hedge = DeltaNeutralHedge {
-    ///     contract_id: 265598, // the underlying the hedge trades
+    ///     contract_id: Some(265598), // the underlying the hedge trades
     ///     ..DeltaNeutralHedge::new(OrderType::Market)
     /// };
     /// let order = Order::builder()
@@ -2651,7 +2651,7 @@ impl<T> OrderBuilder<T, Action, OrderType> {
         order.transmit = self.fields.transmit;
 
         if let Some(parent_id) = self.fields.parent_id {
-            order.parent_id = parent_id;
+            order.parent_id = nonzero_id(Some(parent_id));
         }
 
         if let Some(group) = self.fields.oca_group {
@@ -2747,7 +2747,7 @@ impl<T> OrderBuilder<T, Action, OrderType> {
 
         // Set reference contract fields for pegged to benchmark orders
         if let Some(id) = self.fields.reference_contract_id {
-            order.reference_contract_id = id;
+            order.reference_contract_id = nonzero_id(Some(id));
         }
 
         if let Some(exchange) = self.fields.reference_exchange {
@@ -3103,7 +3103,6 @@ impl<C> BracketOrderBuilder<'_, C, OrderType, f64, f64> {
             order_type: Some(OrderType::Limit),
             total_quantity: parent.total_quantity,
             limit_price: Some(take_profit.value()),
-            parent_id: parent.order_id,
             transmit: false,
             tif: parent.tif.clone(),
             outside_rth: parent.outside_rth,
@@ -3116,7 +3115,6 @@ impl<C> BracketOrderBuilder<'_, C, OrderType, f64, f64> {
             order_type: Some(OrderType::Stop),
             total_quantity: parent.total_quantity,
             aux_price: Some(stop_loss.value()),
-            parent_id: parent.order_id,
             transmit: true,
             tif: parent.tif.clone(),
             outside_rth: parent.outside_rth,
@@ -3137,7 +3135,7 @@ impl<C> BracketOrderBuilder<'_, C, OrderType, f64, f64> {
             order.order_id = id;
         }
         for child in &mut orders[1..] {
-            child.parent_id = parent;
+            child.parent_id = Some(parent);
         }
         Ok((orders, BracketOrderIds::new(parent, take_profit, stop_loss)))
     }

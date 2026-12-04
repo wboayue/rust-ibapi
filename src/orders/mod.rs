@@ -166,13 +166,16 @@ pub struct Order {
     /// Requires TWS/Gateway server version 216 (`ADDITIONAL_ORDER_PARAMS_1`) or later.
     pub ignore_open_auction: bool,
     /// The order ID of the parent order, used for bracket and auto trailing stop orders.
+    /// `None` for an order with no parent: TWS sends `0` for one, which decodes as `None`, and
+    /// `None` or `Some(0)` is sent as no parent.
     ///
     /// A child larger than its parent is cut to the parent's
     /// [`total_quantity`](Self::total_quantity) without an error: a SELL LMT child of 5,000,000
     /// on a parent of 1 was echoed as 1 (live: 2026-11-25, TWS 223; other child sizes and types
     /// and IB Gateway not probed;
     /// `docs/wire-facts/orders.md#bracket-child-quantity-follows-the-parent`).
-    pub parent_id: i32,
+    #[serde(default, deserialize_with = "deserialize_optional_id")]
+    pub parent_id: Option<i32>,
     /// Order ID for a stop-loss that TWS attaches to this order from its order presets.
     ///
     /// `Some(id)` asks TWS to create the child under `id`, pricing it from the stop-loss preset
@@ -541,8 +544,10 @@ pub struct Order {
     pub randomize_size: bool,
     /// Randomizes the order's price. Only for Volatility and Pegged to Volatility orders.
     pub randomize_price: bool,
-    /// Pegged-to-benchmark orders: this attribute will contain the conId of the contract against which the order will be pegged.
-    pub reference_contract_id: i32,
+    /// Pegged-to-benchmark orders: the contract id of the benchmark the order is pegged to.
+    /// `None` when unset; `0` from TWS decodes as `None`, and `Some(0)` is not sent.
+    #[serde(default, deserialize_with = "deserialize_optional_id")]
+    pub reference_contract_id: Option<i32>,
     /// Pegged-to-benchmark orders: indicates whether the order's pegged price should increase or decreases.
     pub is_pegged_change_amount_decrease: bool,
     /// Pegged-to-benchmark orders: amount by which the order's pegged price should move.
@@ -647,7 +652,7 @@ impl Default for Order {
             post_only: false,
             allow_pre_open: false,
             ignore_open_auction: false,
-            parent_id: 0,
+            parent_id: None,
             preset_stop_loss_order_id: None,
             preset_profit_taker_order_id: None,
             block_order: false,
@@ -739,7 +744,7 @@ impl Default for Order {
             mid_offset_at_half: None,
             randomize_size: false,
             randomize_price: false,
-            reference_contract_id: 0,
+            reference_contract_id: None,
             is_pegged_change_amount_decrease: false,
             pegged_change_amount: Some(0.0),
             reference_change_amount: Some(0.0),
@@ -1984,6 +1989,19 @@ impl Execution {
     }
 }
 
+/// An order or contract id with `0` read as unset. TWS sends `parent_id` `0` for an order with
+/// no parent; `0` is unset on `reference_contract_id` and `delta_neutral_con_id` too, and a
+/// request leaves all three out for `0`.
+pub(crate) fn nonzero_id(id: Option<i32>) -> Option<i32> {
+    id.filter(|&id| id != 0)
+}
+
+/// Deserializer for the optional id fields: `null` and `0` are `None`. 6.x serialized an
+/// unset id as `0`, so its JSON still loads.
+pub(crate) fn deserialize_optional_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<i32>, D::Error> {
+    Ok(nonzero_id(Option::<i32>::deserialize(deserializer)?))
+}
+
 /// The gateway's UTC rendering, with or without a trailing `Z`, as an instant. Live,
 /// `Execution::time` carried the `Z` and `OrderState::completed_time` did not; both fields
 /// accept either, since `completed_orders()` under UTC format is unprobed.
@@ -2075,8 +2093,10 @@ pub struct OrderStatus {
     pub average_fill_price: Option<f64>,
     /// The order's permId used by the TWS to identify orders.
     pub perm_id: i64,
-    /// Parent's id. Used for bracket and auto trailing stop orders.
-    pub parent_id: i32,
+    /// Parent's id, for bracket and auto trailing stop orders. `None` for an order with no
+    /// parent: TWS sends `0` for one, which decodes as `None`.
+    #[serde(default, deserialize_with = "deserialize_optional_id")]
+    pub parent_id: Option<i32>,
     /// Price at which the last positions were filled. `None` when IBKR did not send a value.
     pub last_fill_price: Option<f64>,
     /// API client which submitted the order.

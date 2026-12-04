@@ -1240,12 +1240,8 @@ async fn submit_all_reserves_three_ids_and_wires_the_bracket() {
         })
         .collect();
 
-    // Parent first, then the two children pointing back at it. A proto field
-    // at its default is omitted on the wire, so read them through unwrap_or_default.
-    assert_eq!(
-        orders.iter().map(|o| o.parent_id.unwrap_or_default()).collect::<Vec<_>>(),
-        vec![0, 9200, 9200]
-    );
+    // Parent first, sent with no parent_id, then the two children pointing back at it.
+    assert_eq!(orders.iter().map(|o| o.parent_id).collect::<Vec<_>>(), vec![None, Some(9200), Some(9200)]);
 
     // Only the last order transmits, so TWS receives the trio atomically.
     assert_eq!(
@@ -1719,7 +1715,7 @@ async fn order_entry_points_reject_request_range_ids() {
     let contract = Contract::stock("AAPL").build();
     let order = order_builder::market_order(Action::Buy, 100.0);
     let with_parent = crate::orders::Order {
-        parent_id: floor,
+        parent_id: Some(floor),
         ..order.clone()
     };
     let rejected = |result: Result<(), Error>, what: &str| assert!(matches!(result, Err(Error::OrderIdInRequestRange { .. })), "{what}: {result:?}");
@@ -1750,7 +1746,7 @@ async fn order_entry_points_reject_order_id_minus_one() {
     let contract = Contract::stock("AAPL").build();
     let order = order_builder::market_order(Action::Buy, 100.0);
     let with_parent = crate::orders::Order {
-        parent_id: -1,
+        parent_id: Some(-1),
         ..order.clone()
     };
     let rejected = |result: Result<(), Error>, what: &str| {
@@ -1811,7 +1807,7 @@ async fn order_methods_accept_typed_order_ids() {
     assert_request(&message_bus, 1, &cancel_order_request().order_id(42));
     assert_eq!(placed_id(2), Some(43), "place_order");
 
-    assert_eq!(order_builder::market_f_hedge(ids.parent, Action::Sell).parent_id, 41);
+    assert_eq!(order_builder::market_f_hedge(ids.parent, Action::Sell).parent_id, Some(41));
     let bracket = order_builder::bracket_order(
         ids.parent,
         Action::Buy,
@@ -1823,7 +1819,7 @@ async fn order_methods_accept_typed_order_ids() {
         },
     )
     .unwrap();
-    assert_eq!(bracket[1].parent_id, 41, "bracket_order");
+    assert_eq!(bracket[1].parent_id, Some(41), "bracket_order");
 }
 
 #[tokio::test]

@@ -733,7 +733,7 @@ pub(crate) fn linked_orders() -> Vec<(i32, Contract, Order)> {
             take_profit,
             contract.clone(),
             Order {
-                parent_id: parent,
+                parent_id: Some(parent),
                 transmit: false,
                 ..profit
             },
@@ -742,7 +742,7 @@ pub(crate) fn linked_orders() -> Vec<(i32, Contract, Order)> {
             stop_loss,
             contract,
             Order {
-                parent_id: parent,
+                parent_id: Some(parent),
                 transmit: true,
                 ..stop
             },
@@ -763,7 +763,7 @@ pub(crate) fn assert_batch_requests(bus: &MessageBusStub, orders: &[(i32, Contra
         let frame: proto::PlaceOrderRequest = decode_request_proto(bus, index);
         assert_eq!(frame.order_id, Some(*id), "frame {index}");
         let sent = frame.order.expect("order");
-        assert_eq!(sent.parent_id, (order.parent_id != 0).then_some(order.parent_id), "frame {index}");
+        assert_eq!(sent.parent_id, order.parent_id, "frame {index}");
         assert_eq!(sent.transmit, order.transmit.then_some(true), "frame {index}");
     }
 }
