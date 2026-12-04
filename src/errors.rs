@@ -137,6 +137,15 @@ pub enum Error {
     #[error("reconnecting")]
     Reconnecting,
 
+    /// A request was refused before it was written because TWS reports its link to IB lost
+    /// ([`TwsLink::Lost`](crate::notices::TwsLink::Lost)). Only `open_orders` and
+    /// `all_open_orders` are refused: TWS holds a listing sent during the outage and answered
+    /// several held ones with one end marker, so the rest would leave later listings waiting.
+    /// A single listing, which TWS would answer when its farms return, is refused too. Retry
+    /// once `link_state()` no longer reports the link lost.
+    #[error("TWS lost its link to IB")]
+    TwsLinkLost,
+
     /// Operation was cancelled by user or system.
     #[error("canceled")]
     Cancelled,
@@ -538,6 +547,7 @@ impl Error {
     /// | [`AlreadySubscribed`](Error::AlreadySubscribed) | a second order update stream (not an order call), which writes nothing |
     /// | [`AccountUpdatesInUse`](Error::AccountUpdatesInUse) | the account-updates slot check (not an order call), before the request is written |
     /// | [`Reconnecting`](Error::Reconnecting) | the send gate, when the request's session has ended |
+    /// | [`TwsLinkLost`](Error::TwsLinkLost) | an open-orders request while TWS reports its link to IB is lost |
     ///
     /// `false` for every other variant, since none of them guarantees that nothing was written.
     /// The ones an order call, or a retried one-shot request, can get:
@@ -590,7 +600,8 @@ impl Error {
             | Error::ServerVersion { .. }
             | Error::AlreadySubscribed
             | Error::AccountUpdatesInUse { .. }
-            | Error::Reconnecting => true,
+            | Error::Reconnecting
+            | Error::TwsLinkLost => true,
             Error::Io(_)
             | Error::Parse { .. }
             | Error::ConnectionFailed
@@ -662,6 +673,7 @@ impl Clone for Error {
             Error::UnsupportedTimeZone(s) => Error::UnsupportedTimeZone(s.clone()),
             Error::ConnectionReset => Error::ConnectionReset,
             Error::Reconnecting => Error::Reconnecting,
+            Error::TwsLinkLost => Error::TwsLinkLost,
             Error::Cancelled => Error::Cancelled,
             Error::Shutdown => Error::Shutdown,
             Error::UnexpectedResponse(m) => Error::UnexpectedResponse(m.clone()),

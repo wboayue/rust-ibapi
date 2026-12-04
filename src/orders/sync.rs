@@ -51,7 +51,9 @@ impl Client {
     /// so the rest of an abandoned reply cannot be told from a later request's. A later
     /// `all_open_orders` or [`open_orders`](Self::open_orders) call passes over the
     /// abandoned reply before reading its own, and waits until TWS sends it.
-    /// Reconnecting resets the count.
+    /// If TWS reports link loss after the request goes out and never sends its
+    /// `OpenOrderEnd`, later listings on the same socket can still stall after
+    /// restoration. Reconnecting resets the count.
     ///
     /// The reply lists other clients' orders too. TWS then raises this
     /// client's next valid order id above the highest order id listed, and
@@ -62,6 +64,11 @@ impl Client {
     /// above it. Read the reply to its end before placing orders: an order
     /// placed while it is still arriving can get an id TWS refuses. Use
     /// [`open_orders`](Self::open_orders) when this client's orders are enough.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TwsLinkLost`] before sending when TWS reports that its link
+    /// to IB is lost. Retry after [`link_state`](Self::link_state) reports restoration.
     ///
     /// # Examples
     ///
@@ -458,7 +465,14 @@ impl Client {
     /// so the rest of an abandoned reply cannot be told from a later request's. A later
     /// `open_orders` or [`all_open_orders`](Self::all_open_orders) call passes over the
     /// abandoned reply before reading its own, and waits until TWS sends it.
-    /// Reconnecting resets the count.
+    /// If TWS reports link loss after the request goes out and never sends its
+    /// `OpenOrderEnd`, later listings on the same socket can still stall after
+    /// restoration. Reconnecting resets the count.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TwsLinkLost`] before sending when TWS reports that its link
+    /// to IB is lost. Retry after [`link_state`](Self::link_state) reports restoration.
     ///
     /// # Examples
     ///

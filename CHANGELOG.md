@@ -10,6 +10,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `HistoricalDataBuilder::on_sent` reports each historical bar request a terminal writes, with its request id: every page and resend of a `fetch`, and the one write of `subscribe` or `subscribe_with_updates`. `HistoricalDataBuilder::duration_at_send` computes a keep-up-to-date request's duration when it is sent, after the historical pacer admits it. Both work on the sync and async clients.
+- `Error::TwsLinkLost`: a request refused before it was written because TWS reports its link to IB
+  lost. `is_unsent()` is `true` for it; `is_connection_lost()` is `false`, since the socket to TWS
+  is up.
+
+### Changed
+
+- `open_orders` and `all_open_orders` (sync and async) now fail at once with `Error::TwsLinkLost`
+  while `link_state()` reports `TwsLink::Lost`. TWS holds a listing sent during the outage, and
+  answered several held listings with one end marker, so the rest made every later listing wait
+  until a reconnect, and listings sent after the link returned timed out. A single listing, which
+  TWS answered when its farms returned, is now refused too; retry once the link is restored. Other
+  requests are not refused.
 
 ## [6.1.0] - 2026-12-04
 

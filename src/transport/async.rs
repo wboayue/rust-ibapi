@@ -1255,6 +1255,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         let session = self.session_generation();
         self.ensure_connected()?;
         self.throttle(&message).await;
+        super::refuse_while_tws_lost(message_type, self.connection.notice_broadcaster.link.tws())?;
         let started = AtomicBool::new(false);
         let write = || self.write_in_session_tracked(session, &message, &started);
         let shared = self.shared_channels.subscribe(message_type, account, &started, write).await?;

@@ -29,6 +29,7 @@ use crate::testdata::builders::contracts::contract_data;
 use crate::testdata::builders::orders::order_bound;
 use crate::testdata::builders::ResponseProtoEncoder;
 use crate::transport::common::poison_with;
+use crate::transport::tests::open_orders_reply;
 
 /// The client id the test buses connect with. Order fixtures default to
 /// client 100, so a frame for this client's own order sets it explicitly.
@@ -1435,21 +1436,6 @@ async fn account_updates_same_account_shares() {
     assert_eq!(account_updates_slot(&bus).await, None);
 }
 
-/// An open-orders reply naming `order_id`: one `OpenOrder`, then `OpenOrderEnd`.
-fn open_orders_reply(order_id: i32) -> [Vec<u8>; 2] {
-    use crate::messages::IncomingMessages as M;
-    [
-        binary_proto(
-            M::OpenOrder as i32,
-            &crate::proto::OpenOrder {
-                order_id: Some(order_id),
-                ..Default::default()
-            },
-        ),
-        binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}),
-    ]
-}
-
 /// What `sub` has queued: the order id of each `OpenOrder`, `None` for each
 /// `OpenOrderEnd`.
 fn queued_open_orders(sub: &mut AsyncInternalSubscription) -> Vec<Option<i32>> {
@@ -1473,6 +1459,35 @@ async fn route_frames(stream: &MemoryStream, bus: &AsyncTcpMessageBus<MemoryStre
         stream.push_inbound(frame);
         bus.read_and_route_message().await.unwrap();
     }
+}
+
+/// While TWS reports its link lost, a listing is refused before it is written
+/// or counted, so a listing after the 1102 reads the next reply TWS sends.
+#[tokio::test]
+async fn open_orders_refused_while_tws_link_is_lost() {
+    use crate::messages::IncomingMessages as M;
+    use crate::messages::OutgoingMessages as O;
+
+    let (stream, bus) = make_bus();
+    let _before_loss = open_orders_subscription(&bus).await;
+    let before_loss = stream.captured();
+
+    route_frames(&stream, &bus, [error_frame(-1, 1100, "Connectivity lost")]).await;
+
+    for request in [O::RequestOpenOrders, O::RequestAllOpenOrders] {
+        let result = bus.send_shared_request(request, b"refused".to_vec()).await;
+        assert!(matches!(result, Err(Error::TwsLinkLost)), "{request:?} was not refused");
+        assert_eq!(stream.captured(), before_loss, "{request:?} wrote to the socket");
+        assert_eq!(bus.shared_channels.unanswered(M::OpenOrderEnd), 1, "{request:?} changed the reply queue");
+    }
+
+    route_frames(&stream, &bus, [error_frame(-1, 1102, "Connectivity restored")]).await;
+    let mut restored = bus.send_shared_request(O::RequestAllOpenOrders, b"restored".to_vec()).await.unwrap();
+    route_frames(&stream, &bus, open_orders_reply(41).into_iter().chain(open_orders_reply(42))).await;
+
+    assert_eq!(stream.captured(), [before_loss, encode_raw_length(b"restored")].concat());
+    assert_eq!(queued_open_orders(&mut restored), [Some(42), None]);
+    assert_eq!(bus.shared_channels.unanswered(M::OpenOrderEnd), 0);
 }
 
 /// A clone of a subscription still skipping an earlier reply skips what the

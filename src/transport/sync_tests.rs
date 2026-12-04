@@ -10,6 +10,7 @@ use crate::subscriptions::DecoderContext;
 use crate::tests::assert_send_and_sync;
 use crate::transport::common::poison_with;
 use crate::transport::common::MAX_RECONNECT_ATTEMPTS;
+use crate::transport::tests::open_orders_reply;
 
 // Additional imports for connection tests
 use crate::client::sync::Client;
@@ -1966,6 +1967,47 @@ fn overlapping_shared_request_reads_its_own_reply() -> Result<(), Error> {
         assert!(second.try_next_routed().is_none(), "{request:?}: second request read past its reply");
         assert_eq!(read(&first, 3), [data_type, end_type, data_type], "{request:?}");
     }
+    Ok(())
+}
+
+/// While TWS reports its link lost, a listing is refused before it is written
+/// or counted, so a listing after the 1102 reads the next reply TWS sends.
+#[test]
+fn open_orders_refused_while_tws_link_is_lost() -> Result<(), Error> {
+    use crate::messages::IncomingMessages as M;
+    use crate::messages::OutgoingMessages as O;
+
+    let (stream, bus) = make_bus();
+    let _before_loss = bus.send_shared_request(O::RequestOpenOrders, b"before loss")?;
+    let before_loss = stream.captured();
+
+    stream.push_inbound(error_frame(-1, 1100, "Connectivity lost"));
+    bus.dispatch()?;
+
+    for request in [O::RequestOpenOrders, O::RequestAllOpenOrders] {
+        let result = bus.send_shared_request(request, b"refused");
+        assert!(matches!(result, Err(Error::TwsLinkLost)), "{request:?} was not refused");
+        assert_eq!(stream.captured(), before_loss, "{request:?} wrote to the socket");
+        assert_eq!(unanswered(&bus, M::OpenOrderEnd), 1, "{request:?} changed the reply queue");
+    }
+
+    stream.push_inbound(error_frame(-1, 1102, "Connectivity restored"));
+    bus.dispatch()?;
+    let restored = bus.send_shared_request(O::RequestAllOpenOrders, b"restored")?;
+    for frame in open_orders_reply(41).into_iter().chain(open_orders_reply(42)) {
+        stream.push_inbound(frame);
+        bus.dispatch()?;
+    }
+
+    let reply: Vec<_> = std::iter::from_fn(|| restored.try_next_routed())
+        .map(|item| match item {
+            RoutedItem::Response(message) => (message.message_type(), message.order_id()),
+            other => panic!("unexpected item {other:?}"),
+        })
+        .collect();
+    assert_eq!(stream.captured(), [before_loss, encode_raw_length(b"restored")].concat());
+    assert_eq!(reply, [(M::OpenOrder, Some(42)), (M::OpenOrderEnd, None)]);
+    assert_eq!(unanswered(&bus, M::OpenOrderEnd), 0);
     Ok(())
 }
 

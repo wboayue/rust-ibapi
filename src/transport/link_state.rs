@@ -252,6 +252,11 @@ impl LinkWatch {
         lock(&self.machine).state.clone()
     }
 
+    /// TWS's link to IB alone, without cloning the farms.
+    pub(crate) fn tws(&self) -> TwsLink {
+        lock(&self.machine).state.tws
+    }
+
     fn step(&self, event: LinkEvent) {
         lock(&self.machine).step(event, Instant::now());
     }

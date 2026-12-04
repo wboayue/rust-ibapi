@@ -257,6 +257,18 @@ pub(super) fn portfolio_value_frame(con_id: i32) -> Vec<u8> {
     crate::common::test_utils::helpers::binary_proto(crate::messages::IncomingMessages::PortfolioValue as i32, &proto)
 }
 
+/// An `OpenOrder` frame for `order_id`, then the `OpenOrderEnd` that ends its reply.
+pub(super) fn open_orders_reply(order_id: i32) -> [Vec<u8>; 2] {
+    use crate::common::test_utils::helpers::binary_proto;
+    use crate::messages::IncomingMessages as M;
+    use crate::testdata::builders::orders::{open_order, open_order_end};
+    use crate::testdata::builders::ResponseProtoEncoder;
+    [
+        binary_proto(M::OpenOrder as i32, &open_order().order_id(order_id).to_proto()),
+        binary_proto(M::OpenOrderEnd as i32, &open_order_end().to_proto()),
+    ]
+}
+
 /// `key=value` for an account value, `position <con_id>` for a position,
 /// `End` for the end marker.
 pub(super) fn account_update_label(update: &crate::accounts::AccountUpdate) -> String {
@@ -266,5 +278,36 @@ pub(super) fn account_update_label(update: &crate::accounts::AccountUpdate) -> S
         AccountUpdate::PortfolioValue(position) => format!("position {}", position.contract.contract_id),
         AccountUpdate::End => "End".to_string(),
         other => panic!("unexpected account update {other:?}"),
+    }
+}
+
+#[test]
+fn refuse_while_tws_lost_refuses_only_listings_while_lost() {
+    use crate::transport::link_state::TwsLink;
+    let now = std::time::Instant::now();
+    let lost = TwsLink::Lost { since: now };
+    let cases = [
+        ("open orders, lost", OutgoingMessages::RequestOpenOrders, lost, true),
+        ("all open orders, lost", OutgoingMessages::RequestAllOpenOrders, lost, true),
+        ("open orders, up", OutgoingMessages::RequestOpenOrders, TwsLink::Up, false),
+        (
+            "open orders, unknown",
+            OutgoingMessages::RequestOpenOrders,
+            TwsLink::Unknown { since: now },
+            false,
+        ),
+        ("positions, lost (2151 retires it)", OutgoingMessages::RequestPositions, lost, false),
+        (
+            "completed orders, lost (answered empty)",
+            OutgoingMessages::RequestCompletedOrders,
+            lost,
+            false,
+        ),
+        ("account data, lost", OutgoingMessages::RequestAccountData, lost, false),
+    ];
+    for (name, request, tws, refused) in cases {
+        let result = refuse_while_tws_lost(request, tws);
+        assert_eq!(matches!(result, Err(Error::TwsLinkLost)), refused, "{name}");
+        assert_eq!(result.is_ok(), !refused, "{name}");
     }
 }

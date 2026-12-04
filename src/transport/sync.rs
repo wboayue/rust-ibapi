@@ -1136,6 +1136,7 @@ impl<S: Stream> TcpMessageBus<S> {
         let (sender, receiver) = channel::unbounded();
         let lease = Lease::new();
         self.throttle(message);
+        super::refuse_while_tws_lost(message_type, self.connection.notice_broadcaster.link.tws())?;
         let ticket = self
             .shared_channels
             .subscribe(message_type, account, sender.clone(), lease.downgrade(), || {
