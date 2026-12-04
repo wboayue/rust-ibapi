@@ -10,30 +10,36 @@
 //! early gains nothing, and a request TWS never confirms recovery for would not
 //! be answered either.
 //!
-//! The probed recoveries are the 1102 and the farm's OK. A 1101 and a broken
-//! farm going inactive (2107) are treated the same, unprobed. The request's own
-//! farm can't be known, so the wrapper waits for every HMDS farm reported
-//! broken, a deliberate over-wait the 1102 ends.
+//! The decision reads the client's [`LinkState`], not the notices: the client
+//! applies each notice to it before the notice stream delivers it, so the
+//! wrapper uses the stream only to know when to look again. The probed
+//! recoveries are the 1102 and the farm's OK. A 1101 and a broken farm going
+//! inactive (2107) are treated the same, unprobed. The request's own farm can't
+//! be known, so the wrapper waits for every HMDS farm reported broken, a
+//! deliberate over-wait the 1102 ends.
+//!
+//! The 10182 itself says a farm broke: it arrives just after the farm's 2105
+//! (same wire fact), so when the wrapper reads it the state shows the farm
+//! broken, unless the farm is back already.
+//!
+//! Two simplifications err toward reopening early, which costs only a request
+//! TWS holds: an HMDS farm already broken when the request was opened is not
+//! waited for (a farm that never sends its own OK stays `Broken` in the state
+//! for the rest of the session), and a 1101 or 1102 counts from the open, not
+//! from the 10182.
 
-use std::collections::BTreeSet;
-
-use crate::messages::{
-    ConnectivityStatus, DataFarmKind, CONNECTIVITY_LOST_CODE, CONNECTIVITY_RESTORED_DATA_LOST_CODE, CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE,
-};
-use crate::notices::NoticeEvent;
+use crate::messages::{ConnectivityStatus, DataFarm, DataFarmKind};
+use crate::notices::LinkState;
 use crate::subscriptions::Gap;
 
-/// The notices seen since a request was opened, reduced to whether TWS has
-/// reported a recovery since its last HMDS break.
-#[derive(Debug, Default)]
+/// The link state a request was opened in: what tells a recovery after it
+/// from one before it.
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct FarmRecovery {
-    /// HMDS farms reported broken and not back since. Keyed by name; `None`
-    /// for a notice that names none.
-    broken: BTreeSet<Option<String>>,
-    /// TWS reported a recovery after the last HMDS break or 1100.
-    recovered: bool,
-    /// The connection was re-established: the request died with the session.
-    reconnected: bool,
+    session: u64,
+    epoch: u64,
+    /// HMDS farms already broken at the open: not waited for.
+    broken_at_open: Vec<Option<String>>,
 }
 
 /// What a waiting wrapper does next.
@@ -47,50 +53,42 @@ pub(crate) enum Recovery {
 }
 
 impl FarmRecovery {
-    pub(crate) fn observe(&mut self, event: &NoticeEvent) {
-        match event {
-            NoticeEvent::Notice(notice) => match notice.code {
-                CONNECTIVITY_RESTORED_DATA_LOST_CODE | CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE => {
-                    self.broken.clear();
-                    self.recovered = true;
-                }
-                CONNECTIVITY_LOST_CODE => self.recovered = false,
-                _ => match notice.data_farm() {
-                    Some(farm) if farm.kind == DataFarmKind::HistoricalData => match farm.status {
-                        ConnectivityStatus::Broken => {
-                            self.broken.insert(farm.name);
-                            self.recovered = false;
-                        }
-                        // Inactive is available on demand, so as good as OK here (unprobed).
-                        ConnectivityStatus::Ok | ConnectivityStatus::Inactive => {
-                            self.broken.remove(&farm.name);
-                            if self.broken.is_empty() {
-                                self.recovered = true;
-                            }
-                        }
-                        ConnectivityStatus::Connecting => {}
-                    },
-                    _ => {}
-                },
-            },
-            NoticeEvent::Gap(Gap::Reconnected) => self.reconnected = true,
-            // Notices were dropped; one may have been the recovery. Reopening
-            // early only gets the request held until TWS recovers.
-            NoticeEvent::Gap(Gap::Lagged { .. }) => self.recovered = true,
-            // A notice stream never yields `LiveUpdatesLost`.
-            NoticeEvent::Gap(Gap::LiveUpdatesLost) | NoticeEvent::DroppedFrame(_) => {}
+    /// Record `link`, read before the request is sent.
+    pub(crate) fn opened(link: &LinkState) -> Self {
+        Self {
+            session: link.session,
+            epoch: link.epoch,
+            broken_at_open: broken_hmds(link).map(|farm| farm.name.clone()).collect(),
         }
     }
 
-    pub(crate) fn recovery(&self) -> Recovery {
-        if self.reconnected {
+    /// Whether `link`, read after TWS ended the request with 10182, says a new
+    /// request would be answered.
+    pub(crate) fn recovery(&self, link: &LinkState) -> Recovery {
+        if link.session != self.session {
+            // The request died with the old session.
             Recovery::Reopen { gap: Gap::Reconnected }
-        } else if self.recovered {
+        } else if link.epoch != self.epoch || !self.waits_for_a_farm(link) {
+            // With no farm to wait for, the 10182's farm is back: it is
+            // `Broken` in `link` from its 2105, which TWS sends just before.
             Recovery::Reopen { gap: Gap::LiveUpdatesLost }
         } else {
             Recovery::Waiting
         }
     }
+
+    /// Some HMDS farm that broke after the open is still `Broken`.
+    fn waits_for_a_farm(&self, link: &LinkState) -> bool {
+        broken_hmds(link).any(|farm| !self.broken_at_open.contains(&farm.name))
+    }
+}
+
+/// The HMDS farms whose last status this session is `Broken`. Inactive is
+/// available on demand, so as good as OK here (unprobed).
+fn broken_hmds(link: &LinkState) -> impl Iterator<Item = &DataFarm> {
+    link.farms
+        .iter()
+        .filter(|farm| farm.kind == DataFarmKind::HistoricalData && farm.status == ConnectivityStatus::Broken)
 }
 
 #[cfg(test)]

@@ -173,6 +173,23 @@ async fn option_calculations() {
     }
 }
 
+/// `Instant + Duration::MAX` overflows; `fetch` then waits with no deadline.
+#[tokio::test]
+async fn option_chain_fetch_accepts_an_unrepresentable_timeout() {
+    let test_case = option_chain_test_cases().into_iter().next().expect("a case");
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(test_case.ordered_responses.clone()));
+    let client = Client::stubbed(message_bus.clone(), server_versions::SEC_DEF_OPT_PARAMS_REQ).with_one_shot_timeout(std::time::Duration::MAX);
+
+    let chains = client
+        .option_chain(test_case.symbol, test_case.security_type.clone(), test_case.contract_id)
+        .fetch()
+        .await
+        .expect("a wait past the clock's range is unbounded, not a panic");
+
+    assert_eq!(chains.len(), test_case.expected_count);
+    assert_eq!(request_message_count(&message_bus), 1);
+}
+
 #[tokio::test]
 async fn option_chain() {
     for test_case in option_chain_test_cases() {
@@ -703,6 +720,69 @@ async fn contract_details_cancels_after_tws_error() {
     wait_for_requests(&message_bus, 2).await;
     assert_eq!(request_message_count(&message_bus), 2);
     assert_request(&message_bus, 1, &cancel_contract_data_request().request_id(TEST_REQ_ID_FIRST));
+}
+
+/// TWS has left contract-details requests unanswered with no error: the
+/// client's one_shot_timeout ends the wait and cancels the request at TWS.
+#[tokio::test(start_paused = true)]
+async fn contract_details_times_out_at_the_one_shot_timeout() {
+    let cancel_version = server_versions::CANCEL_CONTRACT_DATA;
+    for (version, count) in [(cancel_version - 1, 1), (cancel_version, 2)] {
+        let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![]).keeping_channels_open());
+        let client = Client::stubbed(message_bus.clone(), version).with_one_shot_timeout(std::time::Duration::from_millis(50));
+
+        let fetched = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            client.contract_details(&Contract::stock("AAPL").build()).fetch(),
+        )
+        .await;
+
+        assert!(matches!(fetched, Ok(Err(Error::Timeout))), "server {version}: got {fetched:?}");
+        tokio::task::yield_now().await;
+        wait_for_requests(&message_bus, count).await;
+        assert_eq!(request_message_count(&message_bus), count, "server {version}");
+        if version == cancel_version {
+            assert_request(&message_bus, 1, &cancel_contract_data_request().request_id(TEST_REQ_ID_FIRST));
+        }
+    }
+}
+
+/// Without a caller-set one_shot_timeout neither default bound applies: a
+/// large reply can take longer than any bound the library could pick.
+#[tokio::test(start_paused = true)]
+async fn contract_details_without_a_set_timeout_waits_past_the_default_bounds() {
+    let wait = crate::common::request_helpers::DOWNLOAD_ONE_SHOT_TIMEOUT * 2;
+    for unbounded in [false, true] {
+        let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![]).keeping_channels_open());
+        let client = Client::stubbed(message_bus.clone(), server_versions::CANCEL_CONTRACT_DATA);
+        let client = if unbounded { client.without_one_shot_timeout() } else { client };
+
+        let fetched = tokio::time::timeout(wait, client.contract_details(&Contract::stock("AAPL").build()).fetch()).await;
+
+        assert!(fetched.is_err(), "no_one_shot_timeout {unbounded}: fetch ended with {fetched:?}");
+    }
+}
+
+#[tokio::test]
+async fn contract_details_within_the_one_shot_timeout_returns_every_row() {
+    // `Duration::MAX` is past the clock's range: no deadline, not a panic.
+    for timeout in [std::time::Duration::from_secs(5), std::time::Duration::MAX] {
+        let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+            detail_row(1),
+            detail_row(2),
+            proto_response(
+                IncomingMessages::ContractDataEnd,
+                contract_data_end().request_id(TEST_REQ_ID_FIRST).encode_proto(),
+            ),
+        ]));
+        let client = Client::stubbed(message_bus.clone(), server_versions::CANCEL_CONTRACT_DATA).with_one_shot_timeout(timeout);
+
+        let details = client.contract_details(&Contract::stock("AAPL").build()).fetch().await.unwrap();
+
+        let ids: Vec<i32> = details.iter().map(|d| d.contract.contract_id).collect();
+        assert_eq!(ids, vec![1, 2], "{timeout:?}");
+        assert_eq!(request_message_count(&message_bus), 1, "{timeout:?}: no cancel after ContractDataEnd");
+    }
 }
 
 // ---- buffer_limit ----------------------------------------------------------

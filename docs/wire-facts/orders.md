@@ -127,6 +127,61 @@ server 226, EUR.USD SELL 20000 DAY; the absolute-limit row was a `trailing_stop_
 - `seek_price_improvement` unset → open order reports `Some(false)`: TWS sends an explicit
   false.
 
+### What-if answer frames
+
+*Live 2026-11-24 off-hours (04:15 ET), paper TWS, server 223; raw capture of `openOrder`
+frames; #1289.*
+
+| Order (what-if)                                              | Frames | Margin fields           | Commission             | Then    |
+| ------------------------------------------------------------ | ------ | ----------------------- | ---------------------- | ------- |
+| AAPL BUY 10 LMT 100, SELL 5 LMT 900                          | 2      | 1st absent, 2nd present | 1st `0`, 2nd `1.00003` | nothing |
+| AAPL BUY 5 MKT; ES H7 LMT; EUR.USD LMT and MKT; SAP IBIS LMT | 1      | present                 | present                | nothing |
+| AAPL BUY 10,000,000 LMT 1                                    | 2      | 1st absent, 2nd present | 1st `0`, 2nd absent    | 201     |
+| AAPL BUY 10,000,000 MKT; ES H7 BUY or SELL 100,000           | 1      | present                 | absent                 | 201     |
+
+- The first frame of a two-frame answer carries only `status` (PreSubmitted), `commission_and_fees
+  = 0` and `warning_text` (the limit-price collar warning, "If your order is not immediately
+  executable..."): no margin fields, no currencies. The second, 0 to 80 ms later (three runs),
+  carries the margins, commission and currencies and no `warning_text`. A consumer that
+  takes the first frame reports no margins and a zero commission. A stock market order drew no
+  warning and one frame.
+- An order the account's margin cannot carry: the frame with margins has `suggested_size` set
+  (`"4000"`, `"14"`, `"16"`) and no commission or commission currency; an error 201 "YOUR ORDER
+  IS NOT ACCEPTED. IN ORDER TO OBTAIN THE DESIRED POSITION ... MUST EXCEED ..." follows within
+  1 ms on TWS 223 (about 75 ms on Gateway 226, below). No accepted what-if carried `suggested_size`.
+- No `orderStatus`, `openOrderEnd` or other end marker follows any what-if answer; the reply
+  stays silent for the 6 to 10 s read.
+- Rejected before any frame: unknown symbol, 200; EUR.USD LMT -1, 110; EUR.USD 500,000,000,
+  201 "Order size is not within the limits".
+- The answer's frames reach `order_update_stream` as well as the place-order reply, each with
+  `order.what_if = true` (live 2026-11-24 10:59 UTC, `Client::analyze_order`: AAPL BUY 10 LMT
+  100 two frames 33 ms apart, EUR.USD BUY 20,000 LMT 1.0 one frame with commission `2`).
+- *Live 2026-12-03 12:57-13:00 ET (RTH), paper Gateway, server 226; raw capture:* one frame,
+  with margins and commission and no warning, for AAPL BUY 10 LMT 100, SELL 5 LMT 900, BUY 5
+  MKT, a marketable LMT 900, LMT with `outside_rth`, LMT GTC, LMT with `what_if_type` 0 and 1,
+  SPY BUY 10 LMT 100 and EUR.USD BUY 20,000 LMT 1.0. AAPL BUY 10,000,000 LMT 1 and MKT: one
+  frame with margins, `suggested_size` `"1100"` and no commission, then 201 about 75 ms later.
+  No order drew the warning-only frame. Every frame's nested `order.order_id` equaled the
+  top-level id.
+- **Not probed:** off-hours on Gateway; options, combos and other warnings.
+
+### What-if order ids
+
+*Live 2026-11-24 21:53 UTC (US stocks closed), paper TWS, server 223; #1289.*
+
+- One connection per step, same client id, AAPL BUY 1 LMT 100: what-if under id 1000 answered
+  with two frames (PreSubmitted, then the margins); a real order under 1000 then drew 103
+  "Duplicate order id: 1000", and so did a second what-if under 1000. A what-if under 1005
+  answered; a second what-if under 1005, a what-if under 1003 and a real order under 1005 each
+  drew 103.
+- Settles that a what-if uses its order id like a placed order: the id and every id below it are
+  spent for that client, although no order is left working. A caller that keeps its own id
+  sequence must take what-if ids from it, or its next order collides.
+- *Live 2026-12-03 RTH, paper Gateway, server 226:* a what-if under 1000 answered; a what-if
+  under 1000 again and one under 999 each drew 103 "Duplicate order id"; one under 1001
+  answered, and `next_order_id()` then gave 1002.
+- **Not probed:** whether the spent id survives a TWS restart.
+
 ### IBKRATS PEG BEST / PEG MID
 
 *Live 2026-10-04 (Sunday), paper Gateway, AAPL on IBKRATS, BUY 100 @ $1; #936.*
@@ -184,9 +239,48 @@ server 226, EUR.USD SELL 20000 DAY; the absolute-limit row was a `trailing_stop_
     REL+LMT order of two legs can only be set as non-guaranteed." Adding `.non_guaranteed()`
     (`smart_combo_routing_params` `NonGuaranteed=1`) → PreSubmitted. The AAPL option combos
     above needed no such flag.
-  - **Not probed:** whether the order is alphabetical in general (one pair, which also
-    sorts alphabetically); three or more legs; other order types (MKT, REL) on a stock combo;
+  - **Not probed:** whether the order is alphabetical in general (two pairs: this one, and
+    `AAPL,IBM` on TWS 223 below); three or more legs; other order types (MKT, REL) on a stock combo;
     whether a single-underlying stock combo needs `NonGuaranteed`.
+- *Live 2026-11-23 17:24-17:35 ET off-hours (CME Globex closed 17:00-18:00 ET), paper TWS,
+  server 223; what-if orders on AAPL, SPY, MSFT and IBM options and stock, ES and CL futures.
+  Guard: `SpreadBuilder::build` (ratios), `SpreadBuilder::leg` (symbol, currency, futures leg
+  exchange):*
+  - **Symbol**: another symbol than the legs' draws 478 "Requested symbol MSFT, in legs AAPL".
+    For legs on several underlyings TWS accepts any one leg's symbol or all of them sorted and
+    comma-joined, and echoes the joined form (`AAPL,IBM`, though IBM's con id sorts first).
+    `IBM,AAPL` draws 478 "... in legs AAPL,IBM".
+  - **Currency**: required on SMART (empty: 321 "Currency null isn't supported for smart
+    combo"), but its value is not checked: `EUR` on USD legs echoed `USD`. Empty was accepted
+    on CME.
+  - **Exchange**: required (empty: 321 "Missing order exchange"). Options take `SMART` or
+    `CBOE`. A stock leg takes only `SMART` (10125). A futures calendar takes the legs' exchange
+    (`CME`, `NYMEX`), or `SMART` only when each leg names that exchange; `SMART` with blank leg
+    exchanges, or a wrong exchange, draws 200. SMART and CME gave the same margin for the ES
+    calendar.
+  - **Leg exchange**: ignored for options (blank, `SMART` and `CBOE` all echoed the combo
+    exchange). Blank is fine for futures on their own exchange; `NYMEX` on ES legs drew 200.
+  - **Ratios**: positive and with no common factor. 2:2, 2:4 and a single leg at 3 draw 321
+    "Invalid leg ratio"; 1:3 and 2:3 were accepted. A zero or negative ratio draws 321 "The
+    combo details for leg ... are invalid", as on Gateway above.
+  - **Not answered** in this session (no reply within 20-40 s, no error): a BAG with one leg at
+    ratio 1 (option or stock), the same leg twice, and the collar, with or without
+    `NonGuaranteed`. Gateway accepted the collar on 2026-10-29 (above), so the collar was this
+    session, not a rule; the other two hold on Gateway (next bullet).
+  - **Stock pair** (AAPL/MSFT, AAPL/IBM): 10043 unless the order is `NonGuaranteed`, as on
+    Gateway below.
+  - **Not probed:** RTH; other directed option exchanges; non-USD combos; legs in different
+    currencies; a stock leg with a listing exchange (`NASDAQ`, as `positions()` reports it).
+    ES/NQ on CME drew 201 "Unknown contract" (no native inter-commodity listing), so a
+    directed multi-underlying combo stays untested.
+- *Live 2026-12-03 19:02 ET off-hours, paper Gateway, server 226; AAPL 20261231 C300/C305
+  (944454093, 944454099) and ES Z6/H7 (515416632, 649180684) what-if, legs from
+  `contract_details` via `SpreadBuilder::leg`; #1271:*
+  - The C300/C305 vertical on SMART and the ES calendar on SMART with leg exchange `CME`:
+    `PreSubmitted`.
+  - A BAG with one leg (C300 Buy 1), and C300 Buy 1 twice: no reply and no error before
+    `analyze` timed out. The two accepted combos above were answered in the same session.
+  - **Not probed:** the same leg as Buy and Sell; a one-leg BAG in RTH.
 - *Live 2026-11-24 US market open, paper TWS, server 223, AAPL Dec 2026 350/355 call vertical
   on `SMART`; #1275:* a combo buy sent while a single-leg sell of one of its legs was still
   working → OrderStatus `Inactive`, then 201 "Order rejected - reason:Cannot have open orders
@@ -283,6 +377,24 @@ fills, all read in `executions`, 13 with executions on `place_order` and `order_
   `Execution.exchange` held on the `SMART` fills, a leg filled by more than one execution within one combo fill, a leg execution before
   its combo-level execution, a combo-level report, execution corrections (an id ending `.02`),
   several combo fills interleaved, Gateway.
+
+### Combo (BAG) identity and echo
+
+*Live 2026-11-23 17:24-17:35 ET off-hours, paper TWS, server 223; the session in
+[Combo (BAG) orders](#combo-bag-orders); three AAPL and MSFT verticals placed at 0.01 and
+cancelled.*
+
+- **No combo contract id**: the echoed BAG `contract_id` is a placeholder per combo exchange,
+  the same for every combo there: 28812380 for every SMART combo (AAPL, SPY, MSFT and AAPL/IBM
+  combos, and futures combos sent to SMART), 14442663 on CBOE, 16472979 on CME (Z6/H7 and H7/M7
+  ES calendars), 40348702 on NYMEX. Placed orders echo the same id in `open_orders` and
+  `completed_orders`. So the legs identify a combo, not the id.
+- **Echo**: legs come back sorted by con id ascending, whatever order they were sent in; ratio
+  positive with the side in `action`; leg exchange filled (`SMART`, or the futures exchange).
+  `local_symbol` repeats the symbol, `trading_class` is `COMB`, and `combo_legs_description` is
+  `conid|signed ratio` per leg (`692808040|-1,838697388|1`), with `|CME` appended per leg when a
+  futures combo goes to SMART.
+- **Not probed:** Gateway; non-US combo exchanges.
 
 ### `use_price_mgmt_algo` / `route_marketable_to_bbo` echo and acceptance
 
@@ -832,6 +944,16 @@ One run with `executions()` 4 s after each fill; 20 runs with 40 `executions()` 
   date, time, or time-zone entered is invalid") and no fills. The 10314 text itself says "If
   no time-zone is specified, local time-zone is assumed(deprecated)" and "yyyymmddd-hh:mm:ss
   time is in UTC".
+
+*Live 2026-12-03 19:21Z (US hours), paper Gateway, server 226, setting Instrument timezone;
+`executions()` and `completed_orders(ApiOnly::No)`, read-only; #1280.*
+
+- `completed_orders()` renders `OrderState.completed_time` like `Execution.time`: 12 completed
+  orders, 8 ES/NQ fills as `20261203 09:21:43 US/Central`, 4 cancelled EUR.USD orders as
+  `20261203 12:40:19 US/Eastern` (the instrument zone, with the cancel time). The 8 executions
+  of the same day read `20261203 09:02:43 US/Central`.
+- **Not probed:** `completed_orders()` under UTC format (so whether its `completed_time` drops
+  the `Z`, as in the table above, is unconfirmed), and TWS desktop.
 
 *Live 2026-11-16 Mon 09:18 ET, paper Gateway, server 226, handshake zone "Greenwich Mean
 Time"; four BTC (PAXOS) fills of 2026-11-15 at 15:37:22Z, 15:50:40Z, 15:53:03Z and 15:53:23Z,

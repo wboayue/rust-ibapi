@@ -41,6 +41,7 @@ pub mod builder;
 pub mod conditions;
 mod delta_neutral;
 mod exercise_options_builder;
+mod fills;
 mod order_type;
 
 /// Convenience re-export for low-level order builder helpers.
@@ -53,6 +54,7 @@ pub use builder::order_builder::{AttachedOrdersBuilder, BracketOrderBuilder, Cli
 pub use builder::types::{AttachedOrderIds, BracketOrderIds};
 pub use delta_neutral::{DeltaNeutralHedge, HedgeShortSale};
 pub use exercise_options_builder::ExerciseOptionsBuilder;
+pub use fills::{pair_executions, Fill, Unpaired};
 pub use order_type::OrderType;
 
 // Re-export condition types and builders
@@ -65,6 +67,7 @@ use std::convert::From;
 use std::fmt::Debug;
 
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 use crate::contracts::Contract;
 
@@ -1633,6 +1636,7 @@ pub struct OrderState {
     pub warning_text: String,
     /// Timestamp when the order completed, passed through unparsed. Rendered like
     /// [`Execution::time`], except the UTC format has no trailing `Z` (`yyyymmdd-HH:MM:SS`).
+    /// [`completed_time_utc`](Self::completed_time_utc) returns that form as an instant.
     pub completed_time: String,
     /// Free-form descriptive status sent at completion (e.g. `"Cancelled by Trader"`,
     /// `"Filled Size: 1"`). For the canonical lifecycle state, use [`status`](Self::status).
@@ -1666,6 +1670,31 @@ pub struct OrderState {
     pub ticket_owner_session: String,
     /// A scale order's progress. `None` when TWS sends none.
     pub scale_progress: Option<i32>,
+}
+
+impl OrderState {
+    /// [`completed_time`](Self::completed_time) as an instant, when TWS sent the UTC rendering
+    /// `yyyymmdd-HH:MM:SS` (gateway setting "UTC format"; a trailing `Z` is accepted too).
+    ///
+    /// `None` for an empty field and for any other text, including the zone-named renderings
+    /// of the other settings, which this crate does not resolve. `None` on a non-empty field
+    /// usually means the gateway is not set to "UTC format".
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::OrderState;
+    /// use time::macros::datetime;
+    ///
+    /// let state = OrderState {
+    ///     completed_time: "20261111-02:17:28".to_string(),
+    ///     ..OrderState::default()
+    /// };
+    /// assert_eq!(state.completed_time_utc(), Some(datetime!(2026-11-11 02:17:28 UTC)));
+    /// ```
+    pub fn completed_time_utc(&self) -> Option<OffsetDateTime> {
+        parse_utc_date_time(&self.completed_time)
+    }
 }
 
 /// Allocation of an order across accounts.
@@ -1742,6 +1771,8 @@ impl_wire_enum!(OrderOpenClose, fallback Unknown);
 /// [`place_order`](crate::Client::place_order), and
 /// [`order_update_stream`](crate::Client::order_update_stream)); index
 /// commissions by `execution_id` rather than by position in the stream.
+/// [`pair_executions`] does the join for a whole `executions` reply. TWS sends no report
+/// for some executions; [`ExecutionData::expects_commission_report`] tells which.
 ///
 /// A combo fill is one combo-level execution and then one per leg, and only the leg
 /// executions get a report, live or in the [`executions`](crate::Client::executions) replay.
@@ -1882,7 +1913,8 @@ pub struct Execution {
     /// The execution's server time, passed through unparsed. The gateway setting "Send
     /// instrument-specific attributes for dual-mode API client in" picks the rendering:
     /// `yyyymmdd HH:MM:SS <zone>` in the instrument's or operator's zone
-    /// (`20261110 20:17:28 US/Central`), or `yyyymmdd-HH:MM:SSZ` under UTC format.
+    /// (`20261110 20:17:28 US/Central`), or `yyyymmdd-HH:MM:SSZ` under UTC format, which
+    /// [`time_utc`](Self::time_utc) returns as an instant.
     pub time: String,
     /// The account to which the order was allocated.
     pub account: String,
@@ -1924,6 +1956,43 @@ pub struct Execution {
     /// Option exercise or lapse type (TWS `optExerciseOrLapseType`); [`OptionExerciseType::None`]
     /// when TWS sends `-1` or omits the field.
     pub option_exercise_type: OptionExerciseType,
+}
+
+impl Execution {
+    /// [`time`](Self::time) as an instant, when TWS sent the UTC rendering `yyyymmdd-HH:MM:SSZ`
+    /// (gateway setting "UTC format"; the form without the `Z` is accepted too).
+    ///
+    /// `None` for an empty field and for any other text, including the zone-named renderings
+    /// of the other settings, which this crate does not resolve. `None` on a non-empty field
+    /// usually means the gateway is not set to "UTC format".
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Execution;
+    /// use time::macros::datetime;
+    ///
+    /// let utc = Execution {
+    ///     time: "20261111-02:17:28Z".to_string(),
+    ///     ..Execution::default()
+    /// };
+    /// let zoned = Execution {
+    ///     time: "20261110 20:17:28 US/Central".to_string(),
+    ///     ..Execution::default()
+    /// };
+    /// assert_eq!(utc.time_utc(), Some(datetime!(2026-11-11 02:17:28 UTC)));
+    /// assert_eq!(zoned.time_utc(), None);
+    /// ```
+    pub fn time_utc(&self) -> Option<OffsetDateTime> {
+        parse_utc_date_time(&self.time)
+    }
+}
+
+/// The gateway's UTC rendering, with or without a trailing `Z`, as an instant. Live,
+/// `Execution::time` carried the `Z` and `OrderState::completed_time` did not; both fields
+/// accept either, since `completed_orders()` under UTC format is unprobed.
+fn parse_utc_date_time(text: &str) -> Option<OffsetDateTime> {
+    crate::common::timezone::parse_utc_rendering(text.strip_suffix('Z').unwrap_or(text))
 }
 
 /// Contains execution information including the request ID, contract, and execution details.
