@@ -6,7 +6,7 @@ use crate::common::test_utils::helpers::{
 };
 use crate::contracts::Contract;
 use crate::market_data::historical::common::test_tables::{HMDS_CONNECTED_MESSAGE, PRE_DATA_NOTICES};
-use crate::market_data::historical::BarTimestamp;
+use crate::market_data::historical::{BarCompletion, BarTimestamp, StreamedBar};
 use crate::market_data::historical::{TickBidAsk, TickLast, TickMidpoint, ToDuration};
 use crate::market_data::{IgnoreSize, TradingHours};
 use crate::messages::{IncomingMessages, OutgoingMessages, HMDS_QUERY_MESSAGE_CODE};
@@ -564,6 +564,78 @@ fn historical_data_streaming_with_updates() {
             .what_to_show(WhatToShow::Trades)
             .use_rth(true)
             .keep_up_to_date(true),
+    );
+}
+
+// Stream items fed to `BarCompletion` with fixed receive times: the 13:21 bar's update at
+// 13:22:00.4 comes after its end and completes it; the 13:22 bar's first update leaves it forming.
+#[test]
+fn historical_data_streaming_bar_completion() {
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        proto_response(
+            IncomingMessages::HistoricalData,
+            historical_data_response()
+                .bar(historical_data_bar(1_678_886_400).ohlc(1.0, 1.0, 1.0, 1.0))
+                .bar(historical_data_bar(1_678_886_460).ohlc(2.0, 2.0, 2.0, 2.0))
+                .encode_proto(),
+        ),
+        proto_response(
+            IncomingMessages::HistoricalDataEnd,
+            historical_data_end_response()
+                .start_date_str("20230314 13:21:00 UTC")
+                .end_date_str("20230315 13:21:00 UTC")
+                .encode_proto(),
+        ),
+        proto_response(
+            IncomingMessages::HistoricalDataUpdate,
+            historical_data_update_response()
+                .bar(historical_data_bar(1_678_886_460).ohlc(2.0, 2.5, 2.0, 2.5))
+                .encode_proto(),
+        ),
+        proto_response(
+            IncomingMessages::HistoricalDataUpdate,
+            historical_data_update_response()
+                .bar(historical_data_bar(1_678_886_520).ohlc(3.0, 3.0, 3.0, 3.0))
+                .encode_proto(),
+        ),
+    ]));
+    let client = Client::stubbed(message_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+    let contract = Contract::stock("SPY").build();
+    let subscription = client
+        .historical_data(&contract, BarSize::Min)
+        .duration(Duration::days(1))
+        .subscribe_with_updates()
+        .expect("streaming request should succeed");
+
+    let mut completion = BarCompletion::new(BarSize::Min);
+    let mut items = Vec::new();
+    // Bars, End, Update, Update.
+    let received = [
+        datetime!(2023-03-15 13:21:20 UTC),
+        datetime!(2023-03-15 13:21:20 UTC),
+        datetime!(2023-03-15 13:22:00.4 UTC),
+        datetime!(2023-03-15 13:22:05.4 UTC),
+    ];
+    for received_at in received {
+        let update = subscription.next_data().expect("update").expect("expected Ok");
+        items.extend(completion.apply_at(update, received_at));
+    }
+
+    let summary: Vec<(&str, BarTimestamp, f64)> = items
+        .iter()
+        .map(|item| match item {
+            StreamedBar::Completed(bar) => ("completed", bar.date, bar.close),
+            StreamedBar::Forming(bar) => ("forming", bar.date, bar.close),
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("completed", BarTimestamp::DateTime(datetime!(2023-03-15 13:20 UTC)), 1.0),
+            ("forming", BarTimestamp::DateTime(datetime!(2023-03-15 13:21 UTC)), 2.0),
+            ("completed", BarTimestamp::DateTime(datetime!(2023-03-15 13:21 UTC)), 2.5),
+            ("forming", BarTimestamp::DateTime(datetime!(2023-03-15 13:22 UTC)), 3.0),
+        ]
     );
 }
 
