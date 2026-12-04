@@ -650,11 +650,20 @@ fn last_trade_time_serializes_as_text() {
     let json = serde_json::to_value(ContractDetails::default()).unwrap();
     assert!(json["last_trade_time"].is_null(), "serialized: {json}");
 
-    // 6.x stored the time as text, `""` when unset; a bond's `HH:MM` loads too.
+    // 6.x stored the time as text, `""` when unset; a bond's `HH:MM` loads too, and text in
+    // another form loads as `None`, as the decoder reads it.
     let mut json = serde_json::to_value(ContractDetails::default()).unwrap();
-    for (text, expected) in [("", None), ("16:00", Some(time!(16:00))), ("08:30:00", Some(time!(08:30)))] {
+    for (text, expected) in [
+        ("", None),
+        ("garbage", None),
+        ("16:00", Some(time!(16:00))),
+        ("08:30:00", Some(time!(08:30))),
+    ] {
         json["last_trade_time"] = text.into();
         let details = serde_json::from_value::<ContractDetails>(json.clone()).unwrap();
         assert_eq!(details.last_trade_time, expected, "{text:?}");
     }
+    json.as_object_mut().unwrap().remove("last_trade_time");
+    let details = serde_json::from_value::<ContractDetails>(json).unwrap();
+    assert_eq!(details.last_trade_time, None, "missing key");
 }

@@ -750,7 +750,7 @@ pub struct ContractDetails {
     /// [`time_zone_id`](Self::time_zone_id) says.
     #[serde(
         default,
-        serialize_with = "types::serialize_last_trade_time",
+        serialize_with = "types::hh_mm_ss::option::serialize",
         deserialize_with = "types::deserialize_last_trade_time"
     )]
     #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>, example = "08:30:00"))]

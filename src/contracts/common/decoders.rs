@@ -1,6 +1,7 @@
 use crate::messages::ResponseMessage;
 use crate::Error;
 
+use crate::contracts::types::parse_last_trade_time;
 use crate::contracts::{ContractDescription, ContractDetails, Expiry, IneligibilityReason, MarketRule, OptionChain, SmartComponent};
 use crate::proto;
 use crate::proto::decoders::{decode_contract, parse_decimal_or_zero, parse_optional, parse_optional_decimal, s, tag_values};
@@ -56,7 +57,7 @@ enum LastTradeDateSplit {
 /// splits on `-`. C# splits on `-` whenever there is one, which cuts ICE
 /// Europe's `20261218 16:30:00 GB-Eire` inside the zone name
 /// (`docs/wire-facts/contracts.md#gb-eire-last-trade-dates`). The time goes to `last_trade_time`,
-/// parsed by [`parse_last_trade_time`](crate::contracts::types::parse_last_trade_time).
+/// parsed by [`parse_last_trade_time`].
 /// A bond's date goes to `maturity` and its zone to `time_zone_id`, and its
 /// contract field is left as sent (a zoned value stays [`Expiry::Unknown`] and
 /// goes back to TWS byte for byte). Any other contract keeps only the date in
@@ -70,7 +71,7 @@ fn split_last_trade_date(details: &mut ContractDetails, raw: &str, split: LastTr
     };
     let mut parts = parts.into_iter();
     let (date, time, zone) = (parts.next(), parts.next(), parts.next());
-    details.last_trade_time = time.and_then(crate::contracts::types::parse_last_trade_time);
+    details.last_trade_time = time.and_then(parse_last_trade_time);
     match split {
         LastTradeDateSplit::Bond => {
             if let Some(date) = date {

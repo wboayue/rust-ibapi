@@ -157,7 +157,7 @@ let time = time::Time::parse(&details.last_trade_time, format)?;
 let at = details.last_trade_date_time()?;
 
 // 7.0
-let time = details.last_trade_time;
+let time: Option<time::Time> = details.last_trade_time; // `None` where 6.x held ""
 let at = details.last_trade_date_time();
 ```
 

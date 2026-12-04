@@ -979,22 +979,20 @@ pub(crate) fn deserialize_optional_expiry<'de, D: serde::Deserializer<'de>>(dese
     Ok(Option::<String>::deserialize(deserializer)?.as_deref().and_then(Expiry::from_wire))
 }
 
+/// TWS's last trade time, `HH:MM:SS`.
+const HH_MM_SS: &[time::format_description::BorrowedFormatItem<'static>] = time::macros::format_description!("[hour]:[minute]:[second]");
+
 // A last trade time serializes as `HH:MM:SS` text, the form TWS sends and 6.x stored, rather than
 // as `time`'s default `[hour, minute, second, nanosecond]` array.
-time::serde::format_description!(hh_mm_ss, Time, "[hour]:[minute]:[second]");
+time::serde::format_description!(pub(crate) hh_mm_ss, Time, HH_MM_SS);
 
 /// Parses tag 4's time token: `HH:MM:SS` on every live row
 /// (`docs/wire-facts/contracts.md#contract-details-date-fields`), `HH:MM` for a bond (C#
 /// fixtures). Anything else is `None`, so an unexpected form never fails a response.
 pub(crate) fn parse_last_trade_time(text: &str) -> Option<time::Time> {
-    time::Time::parse(text, time::macros::format_description!("[hour]:[minute]:[second]"))
+    time::Time::parse(text, HH_MM_SS)
         .or_else(|_| time::Time::parse(text, time::macros::format_description!("[hour]:[minute]")))
         .ok()
-}
-
-/// `ContractDetails::last_trade_time` serializer: `HH:MM:SS`, or `null`.
-pub(crate) fn serialize_last_trade_time<S: serde::Serializer>(time: &Option<time::Time>, serializer: S) -> Result<S::Ok, S::Error> {
-    hh_mm_ss::option::serialize(time, serializer)
 }
 
 /// `ContractDetails::last_trade_time` deserializer, as lenient as the decoder: `null`, and text
