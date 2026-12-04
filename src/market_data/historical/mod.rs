@@ -801,18 +801,30 @@ impl BarRequest<'_> {
     }
 }
 
-impl<'a, D: FnOnce() -> Duration> BarRequest<'a, D> {
-    pub(crate) fn resolve_duration(self) -> BarRequest<'a> {
+impl<'a, D> BarRequest<'a, D> {
+    /// The same request with its duration mapped through `f`.
+    pub(crate) fn map_duration<E>(self, f: impl FnOnce(D) -> E) -> BarRequest<'a, E> {
         BarRequest {
             contract: self.contract,
             end_date: self.end_date,
-            duration: (self.duration)(),
+            duration: f(self.duration),
             bar_size: self.bar_size,
             what_to_show: self.what_to_show,
             trading_hours: self.trading_hours,
         }
     }
 }
+
+impl<'a, D: FnOnce() -> Duration> BarRequest<'a, D> {
+    /// Calls the duration closure: after pacing, just before encoding.
+    pub(crate) fn resolve_duration(self) -> BarRequest<'a> {
+        self.map_duration(|duration| duration())
+    }
+}
+
+/// Called with the request id after each completed write of a historical bar request; set by
+/// [`HistoricalDataBuilder::on_sent`]. `Send` so an async request's future stays `Send`.
+pub(crate) type OnSent<'a> = dyn FnMut(i32) + Send + 'a;
 
 /// `fetch` sends without `keep_up_to_date`, so TWS has no updates to send it.
 const UPDATE_WITHOUT_UPDATES: &str = "historical data: update on a request without updates";

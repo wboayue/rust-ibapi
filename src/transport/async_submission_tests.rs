@@ -197,7 +197,8 @@ async fn historical_fetch_reports_only_a_completed_write_before_the_reply() {
         let mut fetch = std::pin::pin!(client
             .historical_data(&contract, BarSize::Sec5)
             .duration(300.seconds())
-            .fetch_with_send_callback(|id| sent.lock().unwrap().push(id)));
+            .on_sent(|id| sent.lock().unwrap().push(id))
+            .fetch());
 
         assert!(futures::poll!(&mut fetch).is_pending());
         assert!(sent.lock().unwrap().is_empty());

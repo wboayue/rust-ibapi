@@ -14,8 +14,8 @@ use super::common::bar_pages::{self, BarPages};
 use super::common::tick_pages::{PagedTick, TickPages, MAX_TICKS_PER_REQUEST};
 use super::common::{self, encoders};
 use super::{
-    BarRequest, BarSize, Duration, HeadTimestampRequest, HistogramEntry, HistogramRequest, HistoricalData, HistoricalDataFrame, PagingStop, Schedule,
-    ScheduleRequest, TickDecoder, TickFrame, TicksBetween, TicksBetweenError, WhatToShow,
+    BarRequest, BarSize, Duration, HeadTimestampRequest, HistogramEntry, HistogramRequest, HistoricalData, HistoricalDataFrame, OnSent, PagingStop,
+    Schedule, ScheduleRequest, TickDecoder, TickFrame, TicksBetween, TicksBetweenError, WhatToShow,
 };
 use crate::market_data::TradingHours;
 
@@ -263,7 +263,7 @@ pub(crate) async fn historical_data(
     client: &Client,
     request: BarRequest<'_>,
     request_id: RequestId,
-    on_sent: &(impl Fn(i32) + Sync),
+    on_sent: &mut OnSent<'_>,
 ) -> Result<HistoricalData, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
     // Before the deadline, so a wait for the pacer is not timed. A resend is counted without
@@ -272,10 +272,13 @@ pub(crate) async fn historical_data(
     // One deadline for both reads and every resend.
     let deadline = request_helpers::one_shot_deadline(client, OneShotKind::Download);
     let mut first_id = Some(request_id);
+    // Each attempt's future reaches the callback; the lock is held only for the call.
+    let on_sent = std::sync::Mutex::new(on_sent);
 
     retry_on_connection_reset(client, deadline, || {
         // The first attempt uses the builder's id; a resend takes a new one.
         let first_id = first_id.take();
+        let on_sent = &on_sent;
         async move {
             request_helpers::check_deadline(deadline)?;
             let builder = match first_id {
@@ -293,7 +296,7 @@ pub(crate) async fn historical_data(
             // Dropping the subscription before it, on any error below or with
             // the future, sends TWS's cancel; after it, nothing is sent.
             let mut subscription = builder.send::<HistoricalDataFrame>(message).await?;
-            on_sent(id);
+            (crate::transport::common::lock(on_sent))(id);
 
             let bars = request_helpers::next_frame(&mut subscription, deadline).await?.into_bars()?;
             // Only the window frame proves the download is complete, so a close
@@ -315,7 +318,7 @@ pub(crate) async fn historical_data_between(
     request: BarRequest<'_>,
     request_id: RequestId,
     mut pages: BarPages,
-    on_sent: &(impl Fn(i32) + Sync),
+    on_sent: &mut OnSent<'_>,
 ) -> Result<HistoricalData, Error> {
     let mut first_id = Some(request_id);
     let mut last_sent: Option<tokio::time::Instant> = None;
@@ -330,7 +333,7 @@ pub(crate) async fn historical_data_between(
             duration,
             ..request
         };
-        pages = pages.with_response(historical_data(client, page, request_id, on_sent).await)?;
+        pages = pages.with_response(historical_data(client, page, request_id, &mut *on_sent).await)?;
     }
     pages.finish()
 }
@@ -356,15 +359,18 @@ pub(crate) async fn historical_data_updates(
     request: BarRequest<'_, impl FnOnce() -> Duration>,
     request_id: RequestId,
     buffer_limit: Option<usize>,
+    on_sent: &mut OnSent<'_>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
     common::validate_historical_data_updates(request.end_date, request.what_to_show)?;
     pace(client, request.bar_size).await;
     let message = request.resolve_duration().encode(request_id.raw(), true)?;
     let context = client.decoder_context().with_keep_up_to_date(true);
-    client
+    let subscription = client
         .request_with_id(request_id)
         .send_capped_with_context(message, buffer_limit, context)
-        .await
+        .await?;
+    on_sent(request_id.raw());
+    Ok(subscription)
 }
 
 /// Sent once, never resent: the caller owns the request. Reached through
@@ -374,11 +380,14 @@ pub(crate) async fn historical_data_subscription(
     request: BarRequest<'_>,
     request_id: RequestId,
     buffer_limit: Option<usize>,
+    on_sent: &mut OnSent<'_>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
     pace(client, request.bar_size).await;
     let message = request.encode(request_id.raw(), false)?;
-    client.request_with_id(request_id).send_capped(message, buffer_limit).await
+    let subscription = client.request_with_id(request_id).send_capped(message, buffer_limit).await?;
+    on_sent(request_id.raw());
+    Ok(subscription)
 }
 
 // pub(crate) internal plumbing called from `HistoricalTicksBuilder`; the

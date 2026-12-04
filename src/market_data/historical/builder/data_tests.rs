@@ -953,11 +953,12 @@ mod sync_tests {
             .historical_data(&contract, BarSize::Sec5)
             .what_to_show(WhatToShow::MidPoint)
             .trading_hours(TradingHours::Extended)
-            .subscribe_with_updates_using_duration(|| {
+            .duration_at_send(|| {
                 assert_eq!(pacer.reserved(std::time::Instant::now()), 1);
                 assert_eq!(request_message_count(&bus), 0);
                 600.seconds()
             })
+            .subscribe_with_updates()
             .unwrap();
 
         assert_eq!(request_message_count(&bus), 1);
@@ -973,6 +974,36 @@ mod sync_tests {
                 .use_rth(false)
                 .keep_up_to_date(true),
         );
+    }
+
+    /// `subscribe` and `subscribe_with_updates` report their one write, after it, and a request
+    /// refused before it is written reports nothing.
+    #[test]
+    fn on_sent_reports_a_subscription_write() {
+        type Open = fn(crate::market_data::historical::HistoricalDataBuilder<'_, Client>) -> Result<(), Error>;
+        let cases: [(&str, Open, usize); 3] = [
+            ("subscribe", |b| b.duration(1.days()).subscribe().map(drop), 1),
+            ("subscribe_with_updates", |b| b.duration(1.days()).subscribe_with_updates().map(drop), 1),
+            (
+                "subscribe refused before writing",
+                |b| b.duration(1.days()).what_to_show(WhatToShow::Schedule).subscribe().map(drop),
+                0,
+            ),
+        ];
+        for (name, open, writes) in cases {
+            let (client, bus) = client_with_data_pair();
+            let contract = Contract::stock("AAPL").build();
+            let sent = std::sync::Mutex::new(Vec::new());
+
+            let builder = client
+                .historical_data(&contract, BarSize::Min15)
+                .on_sent(|id| sent.lock().unwrap().push((id, request_message_count(&bus))));
+            let result = open(builder);
+
+            assert_eq!(result.is_ok(), writes == 1, "{name}: {result:?}");
+            let expected: Vec<_> = (0..writes).map(|_| (TEST_REQ_ID_FIRST, 1)).collect();
+            assert_eq!(sent.into_inner().unwrap(), expected, "{name}");
+        }
     }
 }
 
@@ -1692,7 +1723,7 @@ mod async_tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn fetch_with_send_callback_waits_for_pacing_before_the_deadline_and_write() {
+    async fn on_sent_fetch_waits_for_pacing_before_the_deadline_and_write() {
         let window = StdDuration::from_secs(600);
         let pacer = HistoricalPacer::new(1, window);
         pacer.reserve(std::time::Instant::now());
@@ -1704,7 +1735,8 @@ mod async_tests {
         let mut fetch = std::pin::pin!(client
             .historical_data(&contract, BarSize::Sec)
             .duration(1800.seconds())
-            .fetch_with_send_callback(|id| sent.lock().unwrap().push((id, request_message_count(&bus)))));
+            .on_sent(|id| sent.lock().unwrap().push((id, request_message_count(&bus))))
+            .fetch());
         assert!(futures::poll!(&mut fetch).is_pending());
         tokio::time::advance(StdDuration::from_secs(31)).await;
 
@@ -1729,7 +1761,8 @@ mod async_tests {
             let mut fetch = std::pin::pin!(client
                 .historical_data(&contract, BarSize::Sec5)
                 .duration(1800.seconds())
-                .fetch_with_send_callback(|id| panic!("unexpected write {id}")));
+                .on_sent(|id| panic!("unexpected write {id}"))
+                .fetch());
             assert!(futures::poll!(&mut fetch).is_pending());
         }
 
@@ -1738,7 +1771,7 @@ mod async_tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn fetch_with_send_callback_reports_each_split_request() {
+    async fn on_sent_reports_each_split_request() {
         let pacer = HistoricalPacer::default();
         let bus = super::split_bus(super::split_replies());
         let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA).with_historical_pacer(pacer.clone());
@@ -1748,7 +1781,8 @@ mod async_tests {
         let data = client
             .historical_data(&contract, BarSize::Sec)
             .between(super::SPLIT_START, super::SPLIT_END)
-            .fetch_with_send_callback(|id| sent.lock().unwrap().push((id, request_message_count(&bus))))
+            .on_sent(|id| sent.lock().unwrap().push((id, request_message_count(&bus))))
+            .fetch()
             .await
             .expect("fetch should succeed");
 
@@ -1777,11 +1811,12 @@ mod async_tests {
         let mut stream = std::pin::pin!(client.resubscribing(|| {
             client
                 .historical_data(&contract, BarSize::Sec5)
-                .subscribe_with_updates_using_duration(|| {
+                .duration_at_send(|| {
                     let duration = seconds.replace(seconds.get() + 600).seconds();
                     requests.borrow_mut().push((request_message_count(&bus), duration));
                     duration
                 })
+                .subscribe_with_updates()
         }));
         assert!(futures::poll!(stream.next()).is_pending());
         assert!(requests.borrow().is_empty());

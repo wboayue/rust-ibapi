@@ -896,14 +896,13 @@ fn historical_data_resend_takes_a_pacer_slot_without_waiting() {
     let (finished, result) = std::sync::mpsc::channel();
     let bus = Arc::clone(&message_bus);
     let worker = std::thread::spawn(move || {
-        let sent = std::cell::RefCell::new(Vec::new());
+        let mut sent = Vec::new();
         let data = client
             .historical_data(&Contract::stock("MSFT").build(), BarSize::Sec5)
             .duration(Duration::seconds(1800))
-            .fetch_with_send_callback(|id| {
-                sent.borrow_mut().push((id, historical_requests_and_cancels(&bus).0));
-            });
-        let _ = finished.send((data, sent.into_inner()));
+            .on_sent(|id| sent.push((id, historical_requests_and_cancels(&bus).0)))
+            .fetch();
+        let _ = finished.send((data, sent));
     });
     let (data, sent) = result
         .recv_timeout(std::time::Duration::from_secs(5))

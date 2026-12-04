@@ -1002,10 +1002,11 @@ async fn historical_data_resend_takes_a_pacer_slot_without_waiting() {
     let mut fetch = std::pin::pin!(client
         .historical_data(&contract, BarSize::Sec5)
         .duration(Duration::seconds(1800))
-        .fetch_with_send_callback(|id| {
+        .on_sent(|id| {
             let count = count_proto_msgs(&message_bus.request_messages(), OutgoingMessages::RequestHistoricalData);
             sent.lock().unwrap().push((id, count));
-        }));
+        })
+        .fetch());
     let now = tokio::time::Instant::now();
     let std::task::Poll::Ready(result) = futures::poll!(&mut fetch) else {
         panic!("resend waited with the stub connection and reply already ready");

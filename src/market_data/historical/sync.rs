@@ -14,8 +14,8 @@ use super::common::bar_pages::{self, BarPages};
 use super::common::tick_pages::{PagedTick, TickPages, MAX_TICKS_PER_REQUEST};
 use super::common::{self, encoders};
 use super::{
-    BarRequest, BarSize, Duration, HeadTimestampRequest, HistogramEntry, HistogramRequest, HistoricalData, HistoricalDataFrame, PagingStop, Schedule,
-    ScheduleRequest, TickDecoder, TickFrame, TicksBetween, TicksBetweenError, WhatToShow,
+    BarRequest, BarSize, Duration, HeadTimestampRequest, HistogramEntry, HistogramRequest, HistoricalData, HistoricalDataFrame, OnSent, PagingStop,
+    Schedule, ScheduleRequest, TickDecoder, TickFrame, TicksBetween, TicksBetweenError, WhatToShow,
 };
 use crate::market_data::TradingHours;
 
@@ -242,7 +242,12 @@ impl Client {
     }
 }
 
-pub(crate) fn historical_data(client: &Client, request: BarRequest, request_id: RequestId, on_sent: &impl Fn(i32)) -> Result<HistoricalData, Error> {
+pub(crate) fn historical_data(
+    client: &Client,
+    request: BarRequest,
+    request_id: RequestId,
+    on_sent: &mut OnSent<'_>,
+) -> Result<HistoricalData, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
     // Before the deadline, so a wait for the pacer is not timed. A resend is counted without
     // waiting: it is a new request to IB, but the deadline is already running.
@@ -289,7 +294,7 @@ pub(crate) fn historical_data_between(
     request: BarRequest<'_>,
     request_id: RequestId,
     mut pages: BarPages,
-    on_sent: &impl Fn(i32),
+    on_sent: &mut OnSent<'_>,
 ) -> Result<HistoricalData, Error> {
     let mut first_id = Some(request_id);
     let mut last_sent: Option<std::time::Instant> = None;
@@ -304,7 +309,7 @@ pub(crate) fn historical_data_between(
             duration,
             ..request
         };
-        pages = pages.with_response(historical_data(client, page, request_id, on_sent))?;
+        pages = pages.with_response(historical_data(client, page, request_id, &mut *on_sent))?;
     }
     pages.finish()
 }
@@ -330,14 +335,17 @@ pub(crate) fn historical_data_updates(
     request: BarRequest<'_, impl FnOnce() -> Duration>,
     request_id: RequestId,
     buffer_limit: Option<usize>,
+    on_sent: &mut OnSent<'_>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
     common::validate_historical_data_updates(request.end_date, request.what_to_show)?;
     pace(client, request.bar_size);
     let message = request.resolve_duration().encode(request_id.raw(), true)?;
     let context = client.decoder_context().with_keep_up_to_date(true);
-    client
+    let subscription = client
         .request_with_id(request_id)
-        .send_capped_with_context(message, buffer_limit, context)
+        .send_capped_with_context(message, buffer_limit, context)?;
+    on_sent(request_id.raw());
+    Ok(subscription)
 }
 
 /// Sent once, never resent: the caller owns the request. Reached through
@@ -347,11 +355,14 @@ pub(crate) fn historical_data_subscription(
     request: BarRequest,
     request_id: RequestId,
     buffer_limit: Option<usize>,
+    on_sent: &mut OnSent<'_>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
     pace(client, request.bar_size);
     let message = request.encode(request_id.raw(), false)?;
-    client.request_with_id(request_id).send_capped(message, buffer_limit)
+    let subscription = client.request_with_id(request_id).send_capped(message, buffer_limit)?;
+    on_sent(request_id.raw());
+    Ok(subscription)
 }
 
 // pub(crate) internal plumbing called from `HistoricalTicksBuilder`; the
