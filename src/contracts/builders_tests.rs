@@ -832,3 +832,127 @@ fn spread_build_rejects_legs_tws_rejects() {
         legs(case).unwrap_or_else(|e| panic!("{name}: {e}"));
     }
 }
+
+fn underlying(security_type: Option<SecurityType>, symbol: &str, exchange: &str) -> Contract {
+    Contract {
+        contract_id: 1,
+        symbol: Symbol::from(symbol),
+        security_type,
+        exchange: Exchange::from(exchange),
+        currency: Currency::from("USD"),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn options_on_maps_the_underlying_to_its_option_query() {
+    // (case, underlying, expected security type, expected exchange)
+    let cases = [
+        (
+            "stock on NASDAQ asks SMART",
+            underlying(Some(SecurityType::Stock), "AAPL", "NASDAQ"),
+            SecurityType::Option,
+            "SMART",
+        ),
+        (
+            "index on CBOE asks SMART",
+            underlying(Some(SecurityType::Index), "SPX", "CBOE"),
+            SecurityType::Option,
+            "SMART",
+        ),
+        (
+            "future asks FOP on its exchange",
+            underlying(Some(SecurityType::Future), "ES", "CME"),
+            SecurityType::FuturesOption,
+            "CME",
+        ),
+        (
+            "continuous future asks FOP on its exchange",
+            underlying(Some(SecurityType::ContinuousFuture), "ES", "CME"),
+            SecurityType::FuturesOption,
+            "CME",
+        ),
+    ];
+    for (name, underlying, security_type, exchange) in cases {
+        let query = Contract::options_on(&underlying).expect(name).build();
+
+        assert_eq!(
+            query,
+            Contract {
+                symbol: underlying.symbol.clone(),
+                security_type: Some(security_type),
+                exchange: Exchange::from(exchange),
+                currency: Currency::from("USD"),
+                ..Default::default()
+            },
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn options_on_rejects_underlyings_with_no_option_query() {
+    let cases = [
+        ("no security type", underlying(None, "AAPL", "SMART")),
+        ("bond", underlying(Some(SecurityType::Bond), "T", "SMART")),
+        ("option", underlying(Some(SecurityType::Option), "AAPL", "SMART")),
+        ("futures option", underlying(Some(SecurityType::FuturesOption), "ES", "CME")),
+        ("forex pair", underlying(Some(SecurityType::ForexPair), "EUR", "IDEALPRO")),
+        ("future with no exchange", underlying(Some(SecurityType::Future), "ES", "")),
+        (
+            "continuous future with no exchange",
+            underlying(Some(SecurityType::ContinuousFuture), "ES", ""),
+        ),
+    ];
+    for (name, underlying) in cases {
+        let result = Contract::options_on(&underlying);
+
+        assert!(matches!(result, Err(crate::Error::InvalidArgument(_))), "{name}: {result:?}");
+    }
+}
+
+#[test]
+fn options_on_filters_set_the_query_fields() {
+    let es = underlying(Some(SecurityType::Future), "ES", "CME");
+    let month = ContractMonth::new(2026, 12).unwrap();
+    let date = ExpirationDate::new(2026, 12, 18).unwrap();
+
+    let by_month = Contract::options_on(&es).unwrap().expiring_in(month).puts().trading_class("ES").build();
+    assert_eq!(by_month.last_trade_date_or_contract_month, Some(month.into()));
+    assert_eq!(by_month.right, Some(OptionRight::Put));
+    assert_eq!(by_month.trading_class, "ES");
+
+    // A later filter of the same kind replaces the earlier one.
+    let by_date = Contract::options_on(&es)
+        .unwrap()
+        .expiring_in(month)
+        .expiring(date)
+        .puts()
+        .calls()
+        .build();
+    assert_eq!(by_date.last_trade_date_or_contract_month, Some(date.into()));
+    assert_eq!(by_date.right, Some(OptionRight::Call));
+
+    let elsewhere = Contract::options_on(&es).unwrap().on_exchange("QBALGO").build();
+    assert_eq!(elsewhere.exchange, Exchange::from("QBALGO"));
+    assert_eq!(elsewhere.strike, None);
+}
+
+#[test]
+fn options_on_request_filters_futures_options_by_the_underlying_id() {
+    let mut es = underlying(Some(SecurityType::Future), "ES", "CME");
+    es.contract_id = 515416632;
+    let (query, id) = Contract::options_on(&es).unwrap().into_request().unwrap();
+    assert_eq!(id, Some(515416632));
+    assert_eq!(query.contract_id, 0, "the query asks by symbol, not by the underlying's id");
+
+    es.contract_id = 0;
+    let result = Contract::options_on(&es).unwrap().into_request();
+    assert!(matches!(result, Err(crate::Error::InvalidArgument(_))), "{result:?}");
+
+    // A stock option reply carries only the stock's options: no filter, no id needed.
+    let mut aapl = underlying(Some(SecurityType::Stock), "AAPL", "NASDAQ");
+    aapl.contract_id = 0;
+    let (_, id) = Contract::options_on(&aapl).unwrap().into_request().unwrap();
+    assert_eq!(id, None);
+}
