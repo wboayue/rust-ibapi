@@ -142,7 +142,7 @@ precedents.
   ([`.claude/skills/ship`](.claude/skills/ship/SKILL.md))
 - **Triaging an issue: is it real, does it belong in the library, what fix** → the
   `/review-issue` skill ([`.claude/skills/review-issue`](.claude/skills/review-issue/SKILL.md)):
-  evidence, alternatives, labels reviewed and applied; drafts the issue comment, posts it only on request
+  evidence, alternatives, labels reviewed and applied; drafts the issue comment, posts it on the owner's go-ahead
 - **Taking a reviewed issue to open PR** → the `/implement-issue` skill
   ([`.claude/skills/implement-issue`](.claude/skills/implement-issue/SKILL.md)): from
   `/review-issue`'s plan and the owner's chosen alternative, implement, gates, smoke test,

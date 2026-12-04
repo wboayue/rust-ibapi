@@ -6,8 +6,9 @@ argument-hint: "<issue number>"
 
 # Review an issue
 
-Issue number in, verdict out: **real?**, **in scope?**, **recommended fix**. Read-only on the
-repo; writes only labels to GitHub. The usual flow is `/review-issue $N`, the owner picks an
+Issue number in, verdict out: **real?**, **in scope?**, **recommended fix**. Changes no tracked
+files; writes the plan file and labels, and posts the drafted comment only on the owner's
+go-ahead. The usual flow is `/review-issue $N`, the owner picks an
 alternative, then [`/implement-issue`](../implement-issue/SKILL.md) `$N`, which starts from
 the plan file this skill writes (and runs this skill itself only when no plan file exists).
 
@@ -47,6 +48,9 @@ Restate the issue in one sentence as a claim that can be checked: *what* the cal
 from the public API", or "doing X today costs Y". If the issue is too vague to state that,
 the verdict is `needs-info` (step 5) — say what's missing.
 
+If `$P/issue-$N-*.md` already exists, this is a re-review: update that file in place, and
+keep its `## Decision` and `## Wire facts` unless the new evidence overturns them (say so).
+
 Read files on `origin/main` (`git show origin/main:<path>`) or the shared checkout without
 switching its branch.
 
@@ -81,23 +85,28 @@ A bug that's real but whose *proposed fix* is wrong is still real; step 3 handle
 
 ## 2. Does it belong in the library?
 
-Apply [library scope](../../../docs/rules/style/library-scope.md) to the *request*, and again
-to each alternative in step 3 — the request can be out while a thinner fix is in.
+Apply [library scope](../../../docs/rules/style/library-scope.md), its conditions and "Tests
+to apply", to the *request*, and again to each alternative in step 3 — the request can be out
+while a thinner fix is in. The output:
 
-- Which condition holds: (1) crate-private access, (2) the crate uses it, (3) a wire fact
-  with no policy? Name it; "every consumer writes this" is none of them.
-- Can a caller build it from the public API alone? Show the snippet if so — that snippet is
-  often the answer to the issue.
-- Does it pick a number (cadence, grace window, budget) the caller can't set?
-- Does it keep state across several requests or orders?
-- Who calls it: a crate caller or a named consumer?
+- the condition that holds, by number, or why none does ("every consumer writes this" is none);
+- when a caller can build it from the public API alone, the snippet — often the answer to the
+  issue.
 
 Verdict: `scope:library`, `scope:borderline` (in once thinned — say how), or
 `scope:application` (say where it goes instead: companion crate, the consumer's framework,
 or a doc example). A bug in existing behavior is `scope:library` unless the fix adds policy.
 
-Stop after step 2 when the problem isn't real or the request is `scope:application` with no
-thinner in-scope fix: go to step 4 with no recommendation.
+Which steps run depends on the verdicts:
+
+| Verdict | Steps | Plan file | Status label (step 5) |
+|---|---|---|---|
+| real, in scope (`library` / `borderline`) | all | full | — |
+| real, `scope:application`, no thinner fix | 0–2, 4–6 | no alternatives; where it goes instead | — |
+| needs-info (step 0) or unproven on reporter input | 0–1, 4–6 | claim + what would settle it | `needs-info` |
+| unproven on a capture or account setup | 0–1, 4–6 | claim + what unblocks it | see step 5, `blocked` |
+| unproven on market hours | 0–1, 4–6 | claim + the `live-checks.md` line | — |
+| not real, already fixed, duplicate | 0–1, 4–6 | claim + evidence | see step 5 |
 
 ## 3. Recommended fix and alternatives
 
@@ -125,12 +134,13 @@ result, the owner's view on a breaking change).
 
 Write `$P/issue-$N-<slug>.md` ([plans and issues](../../../docs/rules/workflow/plans-and-issues.md)).
 It is the hand-off to `/implement-issue`: everything that session needs goes here, not in
-chat. The stamp lets it re-check only what changed since.
+chat. The stamp lets it re-check only what changed since; refresh it as the last act of
+step 6, after any comment this skill posts, so its own comment doesn't read as news.
 
 ```markdown
 # #$N <title>
 
-Reviewed: <YYYY-MM-DD> · origin/main <short sha> · issue updatedAt <timestamp>
+Reviewed: <YYYY-MM-DD> · origin/main <short sha> · last issue comment <createdAt, or none>
 
 ## Claim
 <one sentence, step 0>
@@ -146,7 +156,8 @@ Reviewed: <YYYY-MM-DD> · origin/main <short sha> · issue updatedAt <timestamp>
 
 ## Alternatives
 ### A. <name> (recommended) — <breaking?> — ~<size>
-<sketch, files, trade-offs>
+Files: <paths>
+<sketch, trade-offs>
 ### B. ...
 
 ## Recommendation
@@ -167,13 +178,13 @@ one you could defend from steps 1–3; remove the ones you can't.
 
 | Group | Labels | Rule |
 |---|---|---|
-| Kind | `bug`, `enhancement`, `documentation`, `refactor`, `question` | exactly one; a "bug" that works as documented is `enhancement` or `question` |
+| Kind | `bug`, `enhancement`, `documentation`, `refactor`, `question` | exactly one; a "bug" that works as documented changes kind to `enhancement` or `question`, with no status label |
 | Scope | `scope:library`, `scope:borderline`, `scope:application` | exactly one, from step 2; skip for `invalid` / `duplicate` |
 | Area | `accounts`, `orders`, `market data`, `historical`, `contracts`, `news`, `scanners`, `connection`, `subscriptions`, `decoding`, `error-handling`, `time` | the modules the fix touches, usually one or two |
 | Client | `async`, `sync` | only when one client alone is affected; neither when both are |
 | Cause | `tws-behavior` | the root cause is what TWS sends or does, shown by step 1 |
 | Impact | `breaking-change` | only when the recommendation is breaking (base `release/7.x`) |
-| Status | `needs-info`, `blocked`, `duplicate`, `invalid`, `wontfix` | from step 1: unproven on reporter input → `needs-info`; on a capture or account setup → `blocked`; duplicate / not real → `duplicate` / `invalid`. `wontfix` is the owner's call: propose it, don't apply it |
+| Status | `needs-info`, `duplicate`, `invalid`, `blocked`, `wontfix` | unproven on reporter input → `needs-info`; duplicate → `duplicate`; user error or fixture-only → `invalid`; already fixed → none, propose closing with the PR. Blocked on a capture or account setup: blocked work lives in [`docs/block-issues.md`](../../../docs/block-issues.md), not open issues — draft its section (what unblocks it), offer it as a docs-only PR, and propose closing with `blocked`. `wontfix` and closing are the owner's call: propose, don't apply |
 
 Leave `good first issue`, `help wanted`, `tracking`, `backport:*` and PR-only labels
 (`dependencies`, `rust`) as they are; propose changes to them in the report.
@@ -209,5 +220,8 @@ changes what step 5 assumed (breaking, other areas), update the labels to match.
 
 When no PR will follow (not real, out of scope) but a probe recorded wire facts, offer a
 docs-only PR adding them to `docs/wire-facts/`; they are otherwise lost with the plan file.
+One docs-only PR can carry both these and a `docs/block-issues.md` section.
+
+Last, refresh the plan's `Reviewed:` stamp.
 
 Closing is the owner's call even when the verdict is "not real" or "duplicate".

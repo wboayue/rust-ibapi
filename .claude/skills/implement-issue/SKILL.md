@@ -9,7 +9,8 @@ disable-model-invocation: true
 
 Issue number in, open PR out. Merging is a separate step: `/ship`, or "review and merge".
 
-The user invoking this skill authorizes the push and `gh pr create` for this issue. It does not
+The user invoking this skill authorizes the push and `gh pr create` for this issue, and the
+label edits of `/review-issue` when step 0 runs it. It does not
 authorize a merge, a breaking change on `main`, or a choice of approach the owner hasn't made
 and `--auto` doesn't cover (step 1).
 
@@ -47,9 +48,9 @@ Normally [`/review-issue`](../review-issue/SKILL.md) `$N` ran first and left
 
 ```bash
 ls $P/issue-$N-*.md
-gh issue view $N --json state,labels,updatedAt,comments,closedByPullRequestsReferences
+gh issue view $N --json state,labels,comments,closedByPullRequestsReferences
 gh pr list --state open --search "\"#$N\""
-git fetch origin && git log --oneline <stamp sha>..origin/main -- <files the plan names>
+git fetch origin && git log --oneline <stamp sha>..origin/main -- <chosen alternative's Files:>
 git worktree list
 ```
 
@@ -60,8 +61,9 @@ message it on overlap.
 No plan file: run `/review-issue $N` steps 0–5 now. If its verdict is anything but **real**,
 or no alternative passes library scope, stop with its step 6 report.
 
-Plan file present: re-check only what moved — new issue comments, and commits since the
-stamp on the files it names. A change that undercuts the verdict or the chosen alternative
+Plan file present: re-check only what moved — comments created after the stamp's last
+comment, and commits since the stamp on the chosen alternative's `Files:` (every alternative's
+without a `## Decision`). A change that undercuts the verdict or the chosen alternative
 goes back to the owner; otherwise refresh the stamp and continue.
 
 Nothing before step 3 touches a worktree: read files on `origin/main`
@@ -70,7 +72,7 @@ Nothing before step 3 touches a worktree: read files on `origin/main`
 ## 1. Approach
 
 The chosen alternative is the plan's `## Decision`. Without one, show `/review-issue` step 6's
-verdicts and alternatives and wait for the owner's choice. With `--auto`, take the
+verdicts and alternatives, wait for the owner's choice, and record it under `## Decision`. With `--auto`, take the
 recommendation only when it is clearly dominant and non-breaking; otherwise still stop.
 
 A choice other than the recommendation can change the labels (`breaking-change`, area): apply
