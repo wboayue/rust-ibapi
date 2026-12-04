@@ -1130,13 +1130,13 @@ impl<S: Stream> TcpMessageBus<S> {
         // with `Reconnecting` rather than send it into the new session.
         let session = self.session_generation();
         self.ensure_connected()?;
-        super::refuse_while_tws_lost(message_type, self.connection.notice_broadcaster.link.tws())?;
 
         // A queue of its own; `subscribe` registers it before the write, and
         // a failed write takes the registration with it.
         let (sender, receiver) = channel::unbounded();
         let lease = Lease::new();
         self.throttle(message);
+        super::refuse_while_tws_lost(message_type, self.connection.notice_broadcaster.link.tws())?;
         let ticket = self
             .shared_channels
             .subscribe(message_type, account, sender.clone(), lease.downgrade(), || {

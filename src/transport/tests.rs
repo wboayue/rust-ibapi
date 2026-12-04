@@ -257,6 +257,18 @@ pub(super) fn portfolio_value_frame(con_id: i32) -> Vec<u8> {
     crate::common::test_utils::helpers::binary_proto(crate::messages::IncomingMessages::PortfolioValue as i32, &proto)
 }
 
+/// An `OpenOrder` frame for `order_id`, then the `OpenOrderEnd` that ends its reply.
+pub(super) fn open_orders_reply(order_id: i32) -> [Vec<u8>; 2] {
+    use crate::common::test_utils::helpers::binary_proto;
+    use crate::messages::IncomingMessages as M;
+    use crate::testdata::builders::orders::{open_order, open_order_end};
+    use crate::testdata::builders::ResponseProtoEncoder;
+    [
+        binary_proto(M::OpenOrder as i32, &open_order().order_id(order_id).to_proto()),
+        binary_proto(M::OpenOrderEnd as i32, &open_order_end().to_proto()),
+    ]
+}
+
 /// `key=value` for an account value, `position <con_id>` for a position,
 /// `End` for the end marker.
 pub(super) fn account_update_label(update: &crate::accounts::AccountUpdate) -> String {

@@ -29,6 +29,7 @@ use crate::testdata::builders::contracts::contract_data;
 use crate::testdata::builders::orders::order_bound;
 use crate::testdata::builders::ResponseProtoEncoder;
 use crate::transport::common::poison_with;
+use crate::transport::tests::open_orders_reply;
 
 /// The client id the test buses connect with. Order fixtures default to
 /// client 100, so a frame for this client's own order sets it explicitly.
@@ -1433,21 +1434,6 @@ async fn account_updates_same_account_shares() {
     second.cancel().await;
     assert_eq!(count_frames(&stream.captured(), &cancel), 1);
     assert_eq!(account_updates_slot(&bus).await, None);
-}
-
-/// An open-orders reply naming `order_id`: one `OpenOrder`, then `OpenOrderEnd`.
-fn open_orders_reply(order_id: i32) -> [Vec<u8>; 2] {
-    use crate::messages::IncomingMessages as M;
-    [
-        binary_proto(
-            M::OpenOrder as i32,
-            &crate::proto::OpenOrder {
-                order_id: Some(order_id),
-                ..Default::default()
-            },
-        ),
-        binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}),
-    ]
 }
 
 /// What `sub` has queued: the order id of each `OpenOrder`, `None` for each

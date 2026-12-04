@@ -16,9 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `open_orders` and `all_open_orders` (sync and async) now fail at once with `Error::TwsLinkLost`
-  while `link_state()` reports `TwsLink::Lost`, instead of sending a request TWS leaves unanswered
-  during the outage. Each unanswered listing made every later listing wait behind it until a
-  reconnect, so listings sent after the link returned timed out. Other requests are not refused.
+  while `link_state()` reports `TwsLink::Lost`. TWS holds a listing sent during the outage, and
+  answered several held listings with one end marker, so the rest made every later listing wait
+  until a reconnect, and listings sent after the link returned timed out. A single listing, which
+  TWS answered when its farms returned, is now refused too; retry once the link is restored. Other
+  requests are not refused.
 
 ## [6.1.0] - 2026-12-04
 

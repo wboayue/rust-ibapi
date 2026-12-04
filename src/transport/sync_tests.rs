@@ -10,6 +10,7 @@ use crate::subscriptions::DecoderContext;
 use crate::tests::assert_send_and_sync;
 use crate::transport::common::poison_with;
 use crate::transport::common::MAX_RECONNECT_ATTEMPTS;
+use crate::transport::tests::open_orders_reply;
 
 // Additional imports for connection tests
 use crate::client::sync::Client;
@@ -1967,21 +1968,6 @@ fn overlapping_shared_request_reads_its_own_reply() -> Result<(), Error> {
         assert_eq!(read(&first, 3), [data_type, end_type, data_type], "{request:?}");
     }
     Ok(())
-}
-
-/// An `OpenOrder` with `order_id`, then its `OpenOrderEnd`.
-fn open_orders_reply(order_id: i32) -> [Vec<u8>; 2] {
-    use crate::messages::IncomingMessages as M;
-    [
-        binary_proto(
-            M::OpenOrder as i32,
-            &crate::proto::OpenOrder {
-                order_id: Some(order_id),
-                ..Default::default()
-            },
-        ),
-        binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}),
-    ]
 }
 
 /// While TWS reports its link lost, a listing is refused before it is written

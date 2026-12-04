@@ -139,9 +139,10 @@ pub enum Error {
 
     /// A request was refused before it was written because TWS reports its link to IB lost
     /// ([`TwsLink::Lost`](crate::notices::TwsLink::Lost)). Only `open_orders` and
-    /// `all_open_orders` are refused: TWS answers several held listings with one end marker,
-    /// and the others would leave later listings waiting. Retry once `link_state()` no
-    /// longer reports the link lost.
+    /// `all_open_orders` are refused: TWS holds a listing sent during the outage and answered
+    /// several held ones with one end marker, so the rest would leave later listings waiting.
+    /// A single listing, which TWS would answer when its farms return, is refused too. Retry
+    /// once `link_state()` no longer reports the link lost.
     #[error("TWS lost its link to IB")]
     TwsLinkLost,
 
