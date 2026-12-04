@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use ibapi::client::blocking::Client;
 use ibapi::contracts::{
-    ButterflyLegs, CollarLegs, Contract, ExpirationDate, Expiry, HasLegs, IronCondorLegs, OptionRight, SecurityType, SpreadBuilder,
+    ButterflyLegs, CollarLegs, Contract, ExpirationDate, Expiry, HasLegs, IronCondorLegs, LegAction, OptionRight, SecurityType, SpreadBuilder,
 };
 use ibapi_integration_sync::connect;
 use ibapi_test::{yyyymmdd_from_now, ClientId};
@@ -139,4 +139,40 @@ fn spread_presets_accepted_by_what_if() {
         k.iter().copied().map(dollars).collect::<Vec<_>>(),
         failures.join("\n")
     );
+}
+
+/// A vertical built by `Contract::spread_from_legs` from the leg contracts `contract_details`
+/// returns, without naming the combo's symbol or currency.
+#[test]
+fn spread_from_legs_accepted_by_what_if() {
+    let client_id = ClientId::get();
+    let client = connect(&client_id);
+
+    let (_, near, _) = underlying_and_expiries(&client);
+    let mut calls = client
+        .contract_details(&Contract::option(SYMBOL, near.parse().expect("YYYYMMDD expiry"), 0.0, OptionRight::Call))
+        .fetch()
+        .expect("option contract details failed");
+    calls.retain(|d| d.contract.trading_class == SYMBOL && d.contract.strike.is_some());
+    calls.sort_by(|a, b| a.contract.strike.partial_cmp(&b.contract.strike).expect("strikes are numbers"));
+    assert!(calls.len() >= 2, "need two {SYMBOL} call strikes, got {}", calls.len());
+    let mid = (calls.len() - 1) / 2;
+    let (long, short) = (&calls[mid].contract, &calls[mid + 1].contract);
+    let (long_strike, short_strike) = (long.strike.expect("strike present"), short.strike.expect("strike present"));
+    let price = ((short_strike - long_strike) / 2.0).min(1.0);
+
+    let vertical = Contract::spread_from_legs()
+        .leg(long, LegAction::Buy)
+        .done()
+        .leg(short, LegAction::Sell)
+        .done()
+        .build()
+        .expect("spread_from_legs failed");
+    let state = client
+        .order(&vertical)
+        .buy(1)
+        .limit(price)
+        .analyze()
+        .unwrap_or_else(|e| panic!("what-if rejected {long_strike}/{short_strike} @ {price}: {e}"));
+    eprintln!("spread_from_legs vertical @ {price}: {:?}", state.status);
 }
