@@ -1060,15 +1060,16 @@ pub fn error_label(error: &crate::Error) -> String {
     }
 }
 
-/// `Client::option_contracts` case: TWS's answer to the one `contract_details` request, and the
-/// result (the trading classes of the rows kept, or the error's label).
+/// `Client::option_contracts` case: the query, TWS's answer to the one `contract_details`
+/// request, and the result (the trading classes of the rows kept, or the error's label).
 pub struct OptionContractsCase {
     pub name: &'static str,
+    pub query: OptionsQueryBuilder,
     pub responses: Vec<ResponseMessage>,
     pub expected: Result<Vec<&'static str>, &'static str>,
 }
 
-pub const ESZ6_ID: i32 = 515416632;
+const ESZ6_ID: i32 = 515416632;
 const ESH7_ID: i32 = 649180684;
 
 fn es_underlying(contract_id: i32) -> Contract {
@@ -1082,27 +1083,31 @@ fn es_underlying(contract_id: i32) -> Contract {
     }
 }
 
-/// ES December 2026 puts on ESZ6, as the `option_contracts` cases query them.
-pub fn option_contracts_query() -> OptionsQueryBuilder {
+/// ES December 2026 puts on ESZ6.
+fn es_puts_query() -> OptionsQueryBuilder {
     Contract::options_on(&es_underlying(ESZ6_ID))
         .expect("a future")
         .expiring_in(ContractMonth::new(2026, 12).unwrap())
         .puts()
 }
 
-/// The same query with no contract id on the underlying.
+/// An ES options query with no contract id on the future.
 pub fn option_contracts_query_without_id() -> OptionsQueryBuilder {
     Contract::options_on(&es_underlying(0)).expect("a future")
 }
 
 fn es_put(trading_class: &str, under_contract_id: i32) -> ResponseMessage {
+    option_row("ES", "FOP", "CME", trading_class, under_contract_id)
+}
+
+fn option_row(symbol: &str, security_type: &str, exchange: &str, trading_class: &str, under_contract_id: i32) -> ResponseMessage {
     proto_response(
         IncomingMessages::ContractData,
         contract_data()
             .request_id(TEST_REQ_ID_FIRST)
-            .symbol("ES")
-            .security_type("FOP")
-            .exchange("CME")
+            .symbol(symbol)
+            .security_type(security_type)
+            .exchange(exchange)
             .currency("USD")
             .trading_class(trading_class)
             .under_contract_id(under_contract_id)
@@ -1114,7 +1119,8 @@ pub fn option_contracts_cases() -> Vec<OptionContractsCase> {
     // ES December 2026 (live 2026-12-03, server 226): the month's options are on ESZ6 and ESH7.
     vec![
         OptionContractsCase {
-            name: "keeps the options on the underlying",
+            name: "keeps the options on the future",
+            query: es_puts_query(),
             responses: vec![
                 es_put("ES", ESZ6_ID),
                 es_put("EW3", ESH7_ID),
@@ -1125,17 +1131,30 @@ pub fn option_contracts_cases() -> Vec<OptionContractsCase> {
         },
         OptionContractsCase {
             name: "options on other futures only",
+            query: es_puts_query(),
             responses: vec![es_put("EW3", ESH7_ID), end(TEST_REQ_ID_FIRST)],
             expected: Ok(vec![]),
         },
         OptionContractsCase {
             name: "TWS lists nothing",
+            query: es_puts_query(),
             responses: vec![proto_error_response(
                 TEST_REQ_ID_FIRST,
                 200,
                 "No security definition has been found for the request",
             )],
             expected: Err("notice 200"),
+        },
+        OptionContractsCase {
+            // An OPT reply is not filtered, so a row without `underConId` is kept.
+            name: "stock options are returned whole",
+            query: Contract::options_on(&Contract::stock("AAPL").build()).expect("a stock"),
+            responses: vec![
+                option_row("AAPL", "OPT", "SMART", "AAPL", 265598),
+                option_row("AAPL", "OPT", "SMART", "AAPL", 0),
+                end(TEST_REQ_ID_FIRST),
+            ],
+            expected: Ok(vec!["AAPL", "AAPL"]),
         },
     ]
 }

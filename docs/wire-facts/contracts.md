@@ -679,7 +679,7 @@ frames.*
   (515416632) and 4,454 on ESH7 (649180684). `contract_details` on the ES continuous future
   returns ESZ6's id, so filtering by it keeps the front future's options.
 - `FOP` with an empty exchange draws no error: ES 202612 returned 14,998 rows against 14,820
-  on CME.
+  on CME, where the same CME query returned 11,583 on 2026-11-24.
 - **Not probed:** pacing of many back-to-back per-strike requests, queries during market
   hours, and chains of more than one currency.
 

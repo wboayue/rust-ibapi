@@ -501,6 +501,17 @@ impl OptionsQueryBuilder {
     }
 
     /// Only the options expiring on `date`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth, ExpirationDate};
+    ///
+    /// let spx = Contract::index("SPX").on_exchange("CBOE").build();
+    /// let query = Contract::options_on(&spx)?.expiring(ExpirationDate::new(2026, 12, 18)?).build();
+    /// assert_eq!(query.last_trade_date_or_contract_month.map(|e| e.to_string()).as_deref(), Some("20261218"));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn expiring(mut self, date: ExpirationDate) -> Self {
         self.expiry = Some(date.into());
         self
@@ -510,24 +521,68 @@ impl OptionsQueryBuilder {
     /// they expire in. For futures options it is the option's own contract month, which can
     /// differ: CBOT's January 2027 corn options (trading class `OZC`) expire on 2026-12-24 and
     /// match `202701`, not `202612`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth, ExpirationDate};
+    ///
+    /// let spx = Contract::index("SPX").on_exchange("CBOE").build();
+    /// let query = Contract::options_on(&spx)?.expiring_in(ContractMonth::new(2026, 12)?).build();
+    /// assert_eq!(query.last_trade_date_or_contract_month.map(|e| e.to_string()).as_deref(), Some("202612"));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn expiring_in(mut self, month: ContractMonth) -> Self {
         self.expiry = Some(month.into());
         self
     }
 
     /// Only calls.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth, ExpirationDate};
+    ///
+    /// let spx = Contract::index("SPX").on_exchange("CBOE").build();
+    /// let query = Contract::options_on(&spx)?.calls().build();
+    /// assert_eq!(query.right, Some(ibapi::contracts::OptionRight::Call));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn calls(mut self) -> Self {
         self.right = Some(OptionRight::Call);
         self
     }
 
     /// Only puts.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth, ExpirationDate};
+    ///
+    /// let spx = Contract::index("SPX").on_exchange("CBOE").build();
+    /// let query = Contract::options_on(&spx)?.puts().build();
+    /// assert_eq!(query.right, Some(ibapi::contracts::OptionRight::Put));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn puts(mut self) -> Self {
         self.right = Some(OptionRight::Put);
         self
     }
 
     /// Only one trading class, such as `SPXW` for SPX's PM-settled options.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth, ExpirationDate};
+    ///
+    /// let spx = Contract::index("SPX").on_exchange("CBOE").build();
+    /// let query = Contract::options_on(&spx)?.trading_class("SPXW").build();
+    /// assert_eq!(query.trading_class, "SPXW");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn trading_class(mut self, class: impl Into<String>) -> Self {
         self.trading_class = class.into();
         self
@@ -537,25 +592,42 @@ impl OptionsQueryBuilder {
     /// future's exchange for futures options. `SMART` was probed for US options only; for an
     /// underlying listed outside the US, name its option exchange (VOD's options were listed on
     /// `ICEEU`). An empty exchange returns each contract once per exchange that lists it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth, ExpirationDate};
+    ///
+    /// let spx = Contract::index("SPX").on_exchange("CBOE").build();
+    /// let query = Contract::options_on(&spx)?.on_exchange("CBOE").build();
+    /// assert_eq!(query.exchange.as_str(), "CBOE");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
     pub fn on_exchange(mut self, exchange: impl Into<Exchange>) -> Self {
         self.exchange = exchange.into();
         self
     }
 
-    /// The query contract and the underlying's contract id, which `Client::option_contracts`
-    /// keeps rows by. A futures-option reply spans several futures, so it needs the id.
-    pub(crate) fn into_request(self) -> Result<(Contract, i32), Error> {
+    /// The query contract and, for futures options, the underlying's contract id, which
+    /// `Client::option_contracts` keeps rows by: an `FOP` reply spans several futures. An `OPT`
+    /// reply carries only the underlying's options (every row its id, live: 2026-12-03), so it
+    /// is not filtered and needs no id.
+    pub(crate) fn into_request(self) -> Result<(Contract, Option<i32>), Error> {
+        if self.security_type != SecurityType::FuturesOption {
+            return Ok((self.build(), None));
+        }
         if self.underlying_contract_id <= 0 {
             return Err(Error::InvalidArgument(format!(
-                "option_contracts needs the underlying's contract id, as contract_details returns it; got {}",
+                "option_contracts needs the future's contract id, as contract_details returns it; got {}",
                 self.underlying_contract_id
             )));
         }
         let underlying_contract_id = self.underlying_contract_id;
-        Ok((self.build(), underlying_contract_id))
+        Ok((self.build(), Some(underlying_contract_id)))
     }
 
-    /// The query contract, for `contract_details`. Its reply is not narrowed to the underlying:
+    /// The query contract, for `contract_details`. It names the underlying by symbol, not by its
+    /// contract id, so its reply is not narrowed to the underlying:
     /// for futures options keep the rows whose
     /// [`underlying_contract_id`](crate::contracts::ContractDetails::underlying_contract_id) is
     /// the future's, or use [`Client::option_contracts`](crate::Client::option_contracts), which

@@ -390,7 +390,7 @@ impl Contract {
     ///   magnified product are in its sub-unit (see
     ///   [`price_magnifier`](ContractDetails::price_magnifier)).
     /// - Without an expiry a reply can take over a minute, with every row at the end; one month
-    ///   took seconds. Asking per month bounds each reply.
+    ///   took 0.8 to 20 seconds. Asking per month bounds each reply.
     ///
     /// The `SMART` default was probed for US underlyings only; elsewhere set the option exchange
     /// with [`on_exchange`](OptionsQueryBuilder::on_exchange). Measurements:
@@ -398,7 +398,7 @@ impl Contract {
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidArgument`](crate::Error::InvalidArgument) if `underlying` is not a stock,
+    /// [`Error::InvalidArgument`] if `underlying` is not a stock,
     /// index, future or continuous future, or is a future with no exchange.
     ///
     /// # Examples

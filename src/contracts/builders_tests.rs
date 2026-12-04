@@ -939,14 +939,20 @@ fn options_on_filters_set_the_query_fields() {
 }
 
 #[test]
-fn options_on_request_needs_the_underlying_contract_id() {
-    let mut aapl = underlying(Some(SecurityType::Stock), "AAPL", "NASDAQ");
-    aapl.contract_id = 265598;
-    let (query, id) = Contract::options_on(&aapl).unwrap().into_request().unwrap();
-    assert_eq!(id, 265598);
+fn options_on_request_filters_futures_options_by_the_underlying_id() {
+    let mut es = underlying(Some(SecurityType::Future), "ES", "CME");
+    es.contract_id = 515416632;
+    let (query, id) = Contract::options_on(&es).unwrap().into_request().unwrap();
+    assert_eq!(id, Some(515416632));
     assert_eq!(query.contract_id, 0, "the query asks by symbol, not by the underlying's id");
 
-    aapl.contract_id = 0;
-    let result = Contract::options_on(&aapl).unwrap().into_request();
+    es.contract_id = 0;
+    let result = Contract::options_on(&es).unwrap().into_request();
     assert!(matches!(result, Err(crate::Error::InvalidArgument(_))), "{result:?}");
+
+    // A stock option reply carries only the stock's options: no filter, no id needed.
+    let mut aapl = underlying(Some(SecurityType::Stock), "AAPL", "NASDAQ");
+    aapl.contract_id = 0;
+    let (_, id) = Contract::options_on(&aapl).unwrap().into_request().unwrap();
+    assert_eq!(id, None);
 }

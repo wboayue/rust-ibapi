@@ -126,23 +126,24 @@ impl Client {
     /// The option contracts listed on one underlying, from a query made by
     /// [`Contract::options_on`](crate::contracts::Contract::options_on).
     ///
-    /// Sends one `contract_details` request with no strike and keeps the rows whose
-    /// [`underlying_contract_id`](ContractDetails::underlying_contract_id) is the underlying's
-    /// `contract_id`. That filter matters for futures options: TWS answers an `FOP` query with the
-    /// options of every future that lists them in the month asked (ES December 2026: ESZ6 and
-    /// ESH7). Stock and index option rows all carry the underlying's id (live: 2026-12-03). For a
-    /// continuous future, the `contract_id` `contract_details` returns is the front future's, so
-    /// its options are the ones kept.
+    /// Sends one `contract_details` request with no strike. For futures options it keeps the rows
+    /// whose [`underlying_contract_id`](ContractDetails::underlying_contract_id) is the future's
+    /// `contract_id`: TWS answers an `FOP` query with the options of every future that lists them
+    /// in the month asked (ES December 2026: ESZ6 and ESH7), so the result can be empty when the
+    /// month's options are all on other futures. For a continuous future, the `contract_id`
+    /// `contract_details` returns is the front future's, so its options are the ones kept. Stock
+    /// and index option replies carry only the underlying's options (live: 2026-12-03) and are
+    /// returned whole.
     ///
-    /// The rows arrive together when TWS ends the reply, with no time bound, as for
+    /// Returns the rows together once TWS ends the reply, with no time bound, as for
     /// [`contract_details(..).fetch()`](ContractDetailsBuilder::fetch). Without an expiry that
     /// can take over a minute; narrow the query to a month or date to bound it. To read rows as
     /// they arrive, pass the query's [`build`](crate::contracts::OptionsQueryBuilder::build) to
     /// `contract_details` and filter by `underlying_contract_id` yourself.
     ///
     /// # Errors
-    /// - [`Error::InvalidArgument`] if the underlying's `contract_id` is not set, before anything
-    ///   is sent.
+    /// - [`Error::InvalidArgument`] if a futures underlying's `contract_id` is not set, before
+    ///   anything is sent.
     /// - [`Error::Notice`] with the error TWS sends, such as code 200 when nothing matches.
     /// - The errors of [`contract_details(..).fetch()`](ContractDetailsBuilder::fetch).
     ///
@@ -168,7 +169,9 @@ impl Client {
     pub async fn option_contracts(&self, query: OptionsQueryBuilder) -> Result<Vec<ContractDetails>, Error> {
         let (contract, underlying_contract_id) = query.into_request()?;
         let mut rows = self.contract_details(&contract).fetch().await?;
-        rows.retain(|row| row.underlying_contract_id == underlying_contract_id);
+        if let Some(id) = underlying_contract_id {
+            rows.retain(|row| row.underlying_contract_id == id);
+        }
         Ok(rows)
     }
 

@@ -1077,21 +1077,18 @@ async fn option_contracts() {
         // Below CANCEL_CONTRACT_DATA, so a TWS error sends no native cancel to count.
         let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
 
-        let result = client.option_contracts(option_contracts_query()).await;
+        let result = client.option_contracts(case.query.clone()).await;
 
         assert_eq!(request_message_count(&message_bus), 1, "{}: requests", case.name);
         assert_request(
             &message_bus,
             0,
-            &contract_data_request()
-                .request_id(TEST_REQ_ID_FIRST)
-                .contract(&option_contracts_query().build()),
+            &contract_data_request().request_id(TEST_REQ_ID_FIRST).contract(&case.query.build()),
         );
         match (result, case.expected) {
             (Ok(rows), Ok(classes)) => {
                 let kept: Vec<&str> = rows.iter().map(|row| row.contract.trading_class.as_str()).collect();
                 assert_eq!(kept, classes, "{}", case.name);
-                assert!(rows.iter().all(|row| row.underlying_contract_id == ESZ6_ID), "{}", case.name);
             }
             (Err(e), Err(label)) => assert_eq!(error_label(&e), label, "{}", case.name),
             (got, want) => panic!("{}: got {got:?}, want {want:?}", case.name),
