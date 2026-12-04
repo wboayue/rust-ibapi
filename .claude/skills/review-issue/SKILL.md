@@ -1,14 +1,15 @@
 ---
 name: review-issue
-description: Triage a GitHub issue without implementing it — is the problem real (traced to production or probed live), does the request belong in the library (library-scope), and what is the recommended fix with alternatives. Reviews and applies labels; ends with a plan file and a drafted issue comment it posts only on the owner's go-ahead. Use when asked to review, triage or assess an issue, and as step 1 of /implement-issue.
+description: Triage a GitHub issue without implementing it — is the problem real (traced to production or probed live), does the request belong in the library (library-scope), and what is the recommended fix with alternatives. Reviews and applies labels; ends with a plan file and a drafted issue comment it posts only on the owner's go-ahead. Use when asked to review, triage or assess an issue, and by /implement-issue when no plan file exists.
 argument-hint: "<issue number>"
 ---
 
 # Review an issue
 
 Issue number in, verdict out: **real?**, **in scope?**, **recommended fix**. Read-only on the
-repo; writes only labels to GitHub. [`/implement-issue`](../implement-issue/SKILL.md) runs
-this as its step 1 and builds on the plan file it writes.
+repo; writes only labels to GitHub. The usual flow is `/review-issue $N`, the owner picks an
+alternative, then [`/implement-issue`](../implement-issue/SKILL.md) `$N`, which starts from
+the plan file this skill writes (and runs this skill itself only when no plan file exists).
 
 The user invoking this skill authorizes reading, probing the paper gateway, and adding or
 removing labels on the issue (step 5). It does not authorize posting a comment or closing the
@@ -122,17 +123,23 @@ result, the owner's view on a breaking change).
 
 ## 4. Plan file
 
-Write `$P/issue-$N-<slug>.md` ([plans and issues](../../../docs/rules/workflow/plans-and-issues.md));
-`/implement-issue` step 2 starts from it:
+Write `$P/issue-$N-<slug>.md` ([plans and issues](../../../docs/rules/workflow/plans-and-issues.md)).
+It is the hand-off to `/implement-issue`: everything that session needs goes here, not in
+chat. The stamp lets it re-check only what changed since.
 
 ```markdown
 # #$N <title>
+
+Reviewed: <YYYY-MM-DD> · origin/main <short sha> · issue updatedAt <timestamp>
 
 ## Claim
 <one sentence, step 0>
 
 ## Real? <verdict>
-<evidence with paths, wire-fact anchors, probe result + server version>
+<evidence with paths, wire-fact anchors>
+
+## Wire facts
+<probe output + server version, in the docs/wire-facts/ shape; omit if no probe>
 
 ## Scope: <label>
 <condition that holds, or why none does; caller-side snippet if one exists>
@@ -147,6 +154,9 @@ Write `$P/issue-$N-<slug>.md` ([plans and issues](../../../docs/rules/workflow/p
 
 ## Open questions
 <for the owner or the reporter>
+
+## Decision
+<filled in step 6: chosen alternative, and any owner notes>
 ```
 
 ## 5. Labels
@@ -185,13 +195,19 @@ Show the owner, in this order:
    evidence a reporter can check (paths on `main`, wire facts, probe output), then the
    recommended direction or the caller-side workaround. No internal jargon (`plans/`, rule
    ids); link `docs/rules/` nodes by URL if the reasoning matters to the reporter.
-4. Open questions.
+4. Open questions, and for a real in-scope issue, which alternative to implement.
 
-Then wait. On the owner's go-ahead:
+Then wait. On the owner's go-ahead, post the comment:
 
 ```bash
 gh issue comment $N --body-file $S/issue-$N-comment.md
 ```
 
-Closing is the owner's call even when the verdict is "not real" or "duplicate". Next step for
-an in-scope, real issue: `/implement-issue $N`.
+When the owner picks an alternative, write it under `## Decision` in the plan file; if it
+changes what step 5 assumed (breaking, other areas), update the labels to match. Next step:
+`/implement-issue $N`.
+
+When no PR will follow (not real, out of scope) but a probe recorded wire facts, offer a
+docs-only PR adding them to `docs/wire-facts/`; they are otherwise lost with the plan file.
+
+Closing is the owner's call even when the verdict is "not real" or "duplicate".
