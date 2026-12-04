@@ -595,52 +595,66 @@ fn combo_leg_json_short_sale_slot_carries_location() {
 
 #[test]
 fn last_trade_date_time_joins_expiry_date_and_time() {
-    use time::macros::datetime;
+    use time::macros::{datetime, time};
 
     // Values from contract details, paper TWS, server 223, 2026-11-23.
-    let details = |expiry: Option<&str>, time: &str| ContractDetails {
+    let details = |expiry: Option<&str>, time: Option<time::Time>| ContractDetails {
         contract: Contract {
             last_trade_date_or_contract_month: expiry.map(|raw| Expiry::from_wire(raw).unwrap()),
             ..Default::default()
         },
-        last_trade_time: time.into(),
+        last_trade_time: time,
         ..Default::default()
     };
     let cases = [
-        ("AAPL weekly", details(Some("20261127"), "13:15:00"), Some(datetime!(2026-11-27 13:15))),
-        ("N225 future", details(Some("20261210"), "15:45:00"), Some(datetime!(2026-12-10 15:45))),
-        ("AAPL monthly sends the date alone", details(Some("20261218"), ""), None),
+        (
+            "AAPL weekly",
+            details(Some("20261127"), Some(time!(13:15))),
+            Some(datetime!(2026-11-27 13:15)),
+        ),
+        (
+            "N225 future",
+            details(Some("20261210"), Some(time!(15:45))),
+            Some(datetime!(2026-12-10 15:45)),
+        ),
+        ("AAPL monthly sends the date alone", details(Some("20261218"), None), None),
         (
             "contract month (hand-built; the decoder sends a date with a time)",
-            details(Some("202612"), "08:30:00"),
+            details(Some("202612"), Some(time!(08:30))),
             None,
         ),
         (
             "zoned bond text stays unknown",
-            details(Some("20430504 16:00 Europe/London"), "16:00"),
+            details(Some("20430504 16:00 Europe/London"), Some(time!(16:00))),
             None,
         ),
-        ("no expiry", details(None, "08:30:00"), None),
+        ("no expiry", details(None, Some(time!(08:30))), None),
     ];
     for (label, details, expected) in cases {
-        assert_eq!(details.last_trade_date_time().unwrap(), expected, "{label}");
+        assert_eq!(details.last_trade_date_time(), expected, "{label}");
     }
 }
 
 #[test]
-fn last_trade_date_time_rejects_a_malformed_time() {
-    for time in ["8:30", "08:30", "25:00:00"] {
-        let details = ContractDetails {
-            contract: Contract {
-                last_trade_date_or_contract_month: Some(Expiry::from_wire("20261218").unwrap()),
-                ..Default::default()
-            },
-            last_trade_time: time.into(),
-            ..Default::default()
-        };
-        assert!(
-            matches!(details.last_trade_date_time(), Err(Error::Parse { ref value, .. }) if value == time),
-            "{time}"
-        );
+fn last_trade_time_serializes_as_text() {
+    use time::macros::time;
+
+    let details = ContractDetails {
+        last_trade_time: Some(time!(08:30)),
+        ..Default::default()
+    };
+    let json = serde_json::to_value(&details).unwrap();
+    assert_eq!(json["last_trade_time"], "08:30:00");
+    assert_eq!(serde_json::from_value::<ContractDetails>(json).unwrap(), details);
+
+    let json = serde_json::to_value(ContractDetails::default()).unwrap();
+    assert!(json["last_trade_time"].is_null(), "serialized: {json}");
+
+    // 6.x stored the time as text, `""` when unset; a bond's `HH:MM` loads too.
+    let mut json = serde_json::to_value(ContractDetails::default()).unwrap();
+    for (text, expected) in [("", None), ("16:00", Some(time!(16:00))), ("08:30:00", Some(time!(08:30)))] {
+        json["last_trade_time"] = text.into();
+        let details = serde_json::from_value::<ContractDetails>(json.clone()).unwrap();
+        assert_eq!(details.last_trade_time, expected, "{text:?}");
     }
 }

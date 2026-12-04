@@ -55,7 +55,8 @@ enum LastTradeDateSplit {
 /// that text holding whitespace splits on whitespace and only text without it
 /// splits on `-`. C# splits on `-` whenever there is one, which cuts ICE
 /// Europe's `20261218 16:30:00 GB-Eire` inside the zone name
-/// (`docs/wire-facts/contracts.md#gb-eire-last-trade-dates`). The time goes to `last_trade_time`.
+/// (`docs/wire-facts/contracts.md#gb-eire-last-trade-dates`). The time goes to `last_trade_time`,
+/// parsed by [`parse_last_trade_time`](crate::contracts::types::parse_last_trade_time).
 /// A bond's date goes to `maturity` and its zone to `time_zone_id`, and its
 /// contract field is left as sent (a zoned value stays [`Expiry::Unknown`] and
 /// goes back to TWS byte for byte). Any other contract keeps only the date in
@@ -69,9 +70,7 @@ fn split_last_trade_date(details: &mut ContractDetails, raw: &str, split: LastTr
     };
     let mut parts = parts.into_iter();
     let (date, time, zone) = (parts.next(), parts.next(), parts.next());
-    if let Some(time) = time {
-        details.last_trade_time = time.to_owned();
-    }
+    details.last_trade_time = time.and_then(crate::contracts::types::parse_last_trade_time);
     match split {
         LastTradeDateSplit::Bond => {
             if let Some(date) = date {
@@ -303,7 +302,7 @@ pub(crate) fn decode_contract_and_details(
         event_contract_description: s(&proto_details.event_contract_description1),
         event_contract_question: s(&proto_details.event_contract_description2),
         // defaults for fields not in protobuf
-        last_trade_time: String::new(),
+        last_trade_time: None,
     })
 }
 
