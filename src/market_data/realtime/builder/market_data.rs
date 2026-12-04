@@ -107,7 +107,8 @@ impl<'a, C> MarketDataBuilder<'a, C> {
     /// Request a one-time snapshot of market data
     ///
     /// When enabled, the subscription will receive current market data once
-    /// and then automatically end with a SnapshotEnd tick type.
+    /// and then automatically end with a SnapshotEnd tick type. TWS rejects a
+    /// snapshot that has [generic ticks](Self::generic_ticks) with error 321.
     ///
     /// # Examples
     ///
@@ -228,7 +229,7 @@ impl<'a> MarketDataBuilder<'a, crate::client::sync::Client> {
     /// | Outcome | Result |
     /// |---|---|
     /// | Snapshot end | `Ok(ticks)` |
-    /// | TWS rejects the request, such as 354 (no market data permission) or 10089 | [`Error::Notice`] |
+    /// | TWS rejects the request, such as 354 (no market data permission), 10089, or 321 when the builder has [generic ticks](Self::generic_ticks) | [`Error::Notice`] |
     /// | `timeout` passes first | [`Error::Timeout`]; ticks read so far are dropped |
     /// | Stream closed without the end | [`Error::UnexpectedEndOfStream`] |
     ///
@@ -317,7 +318,7 @@ impl<'a> MarketDataBuilder<'a, crate::client::r#async::Client> {
     /// | Outcome | Result |
     /// |---|---|
     /// | Snapshot end | `Ok(ticks)` |
-    /// | TWS rejects the request, such as 354 (no market data permission) or 10089 | [`Error::Notice`] |
+    /// | TWS rejects the request, such as 354 (no market data permission), 10089, or 321 when the builder has [generic ticks](Self::generic_ticks) | [`Error::Notice`] |
     /// | `timeout` passes first | [`Error::Timeout`]; ticks read so far are dropped |
     /// | Stream closed without the end | [`Error::UnexpectedEndOfStream`] |
     ///

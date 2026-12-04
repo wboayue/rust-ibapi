@@ -512,6 +512,21 @@ match client.market_data(contract).subscribe() {
 }
 ```
 
+The automatic reconnect does not cover the first connect. A client that may start while TWS is
+restarting (a scheduled restart, a supervisor bringing both up) can let the builder retry it:
+
+```rust
+let client = Client::builder()
+    .address("127.0.0.1:7497")
+    .client_id(100)
+    // Retries a refused port, a reset handshake and notice 10141 (a paper TWS not yet taking
+    // sessions), paced like the reconnect, starting attempts for up to 60 s. Anything else fails
+    // at once. If the budget ends on `Error::PaperDisclaimerNotAccepted` (10141), accept the paper
+    // disclaimer in TWS.
+    .connect_retry_for(Duration::from_secs(60))
+    .connect()?;
+```
+
 ### Subscription Errors
 ```rust
 for result in subscription {
@@ -588,6 +603,44 @@ this stream; watch `notice_stream` for those codes and run the same reconciliati
 The `order_update_stream` rustdoc lists the full recovery steps, including the
 client-id filter and idempotent updates.
 
+### TWS Link State
+
+`client.link_state()` returns what TWS has reported about its link to IB and the data farms: a
+`LinkState` (in `ibapi::notices`) with `tws` (`TwsLink::Up`, `Lost { since }` or
+`Unknown { since }`), the last status of each farm this session, and counters of 1101 and 1102
+(`epoch`), 1101 (`data_losses`) and transport sessions ended (`session`). The client applies each
+global notice before the notice stream delivers it, so read the state on the notices you care about
+rather than keeping your own copy. It already includes the event in hand, and may include later
+ones.
+
+```rust
+let mut learned_at = None;
+for _event in client.notice_stream().iter() {
+    let link = client.link_state();
+    // Drop conclusions from an earlier session or epoch. `epoch` alone misses a socket that
+    // dropped during an outage that then ended before the new session saw a 1101 or 1102.
+    if learned_at.is_some_and(|key| key != (link.session, link.epoch)) {
+        forget_refusals();
+    }
+    learned_at = Some((link.session, link.epoch));
+    match link.tws {
+        // 1100 (or, for a session that connected during the outage, 2110) seen, no 1101 or
+        // 1102 since: TWS holds new requests or rejects them with 200.
+        TwsLink::Lost { since } => pause_new_requests(since),
+        // Up, or nothing reported since the session began, which is how a healthy session
+        // looks. Resume on both: a session that replaced one lost during an outage starts
+        // Unknown and may never see a 1101 or 1102. How long to distrust Unknown is your choice.
+        TwsLink::Up | TwsLink::Unknown { .. } => resume_requests(),
+        // A state a later version may add: keep the current behavior until you handle it.
+        _ => {}
+    }
+}
+```
+
+Each transition cites a live observation in `docs/wire-facts/`, or names the probe it waits on in
+`docs/block-issues.md`; [State machines](state-machines.md#link-state) lists them. A notice the
+state does not expect is logged at `warn` as `spec gap: link state: ...`.
+
 ## Common Patterns
 
 ### Correlating Commissions with Executions
@@ -607,6 +660,10 @@ let mut executions: HashMap<String, ExecutionData> = HashMap::new();
 let updates = client.order_update_stream()?;
 for update in updates.iter_data() {
     match update? {
+        // A combo-level (BAG) execution or an option exercise gets no report.
+        OrderUpdate::ExecutionData(exec) if !exec.expects_commission_report() => {
+            println!("{} x {} no commission", exec.execution.shares, exec.contract.symbol);
+        }
         OrderUpdate::ExecutionData(exec) => {
             // The execution arrives first: index it by execution_id.
             executions.insert(exec.execution.execution_id.clone(), exec);
@@ -620,6 +677,21 @@ for update in updates.iter_data() {
         _ => {}
     }
 }
+```
+
+An execution still in the map with no report has not had one yet; how long to wait before
+treating it as a fill without a commission is up to you.
+
+For an `executions` reply, `orders::pair_executions` does the join: read the reply to its end
+and it returns the `Fill`s, in execution order, and the executions and reports that found no
+partner (`Unpaired`).
+
+```rust
+use ibapi::orders::{pair_executions, ExecutionFilter};
+use std::time::Duration;
+
+let rows = client.executions(ExecutionFilter::default())?.collect_to_end_within(Duration::from_secs(10))?;
+let (fills, unpaired) = pair_executions(rows);
 ```
 
 ### Concurrent Subscriptions

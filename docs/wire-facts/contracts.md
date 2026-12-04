@@ -545,8 +545,21 @@ frames.*
   (legs 515416632 and 649180684) (server 226).
 - `contract_details(..).fetch()` and `.subscribe()` return `Error::InvalidArgument` for a
   `SecurityType::Spread` contract without sending (`ContractDetailsBuilder::check_request`).
-- **Not probed:** option combos, BAGs on non-US exchanges, and the combo placeholder contract id
-  without a `secType`.
+- **Not probed:** option combos and BAGs on non-US exchanges.
+
+### Futures spreads are BAGs
+
+*Live 2026-11-23 17:26 ET off-hours, paper TWS, server 223.*
+
+- TWS answers a BAG's contract details with 321, see
+  [No contract details for a BAG](#no-contract-details-for-a-bag). The combo placeholder con id
+  alone (no `secType`) draws 200.
+- IB lists no futures calendar as a contract of its own: `FUT` with local symbol `ESZ6-ESH7`
+  draws 200, and none of the 134 CL rows on NYMEX has a spread local symbol. `matching_symbols`
+  reports `BAG` among the ES index's derivative types. A calendar is a BAG of the two futures'
+  con ids; see [orders](orders.md#combo-bag-orders).
+- **Not probed:** other futures exchanges (ICE, EUREX), and products IB might list as
+  exchange spreads.
 
 ### `f64::MAX` strike is read as unset in contract details
 

@@ -32,8 +32,8 @@ use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tokio_stream::wrappers::BroadcastStream;
 
 use crate::accounts::AccountId;
-use crate::client::handshake_state::HandshakeState;
 use crate::client::ids::{OrderId, RequestId, WireId};
+use crate::client::server_assigned::ServerAssigned;
 use crate::connection::r#async::AsyncConnection;
 use crate::messages::{is_cancel_frame, IncomingMessages, OutgoingMessages, ResponseMessage};
 use crate::notices::NoticeEvent;
@@ -41,6 +41,7 @@ use crate::subscriptions::Gap;
 use crate::Error;
 
 use super::common::{lock, log_orphan, report_unroutable_frame, Lease, LeaseRef, LiveExecutions};
+use super::link_state::{LinkState, LinkWatch};
 use super::order_taps::{NewTap, OrderTaps};
 use super::rate_limiter::RateLimiter;
 use super::routing::{
@@ -115,6 +116,9 @@ impl ChannelClass {
 pub(crate) struct NoticeBroadcaster {
     /// `None` once closed.
     sender: std::sync::Mutex<Option<broadcast::Sender<NoticeEvent>>>,
+    /// Fed every TWS notice before the fan-out, here; the connection reports
+    /// each socket it opens (`transport_up`), the bus each drop (`transport_lost`).
+    pub(crate) link: LinkWatch,
 }
 
 impl super::common::NoticeSink for NoticeBroadcaster {
@@ -127,6 +131,7 @@ impl NoticeBroadcaster {
     pub(crate) fn new(sender: broadcast::Sender<NoticeEvent>) -> Self {
         Self {
             sender: std::sync::Mutex::new(Some(sender)),
+            link: LinkWatch::default(),
         }
     }
 
@@ -140,8 +145,12 @@ impl NoticeBroadcaster {
     }
 
     pub(crate) fn broadcast(&self, event: impl Into<NoticeEvent>) {
+        let event = event.into();
+        if let NoticeEvent::Notice(notice) = &event {
+            self.link.observe(notice);
+        }
         if let Some(sender) = lock(&self.sender).as_ref() {
-            let _ = sender.send(event.into());
+            let _ = sender.send(event);
         }
     }
 
@@ -255,6 +264,10 @@ pub trait AsyncMessageBus: Send + Sync {
     /// was sent in: once they differ, the request died with an earlier
     /// session and a cancel would name an id the current session never saw.
     fn session_generation(&self) -> u64;
+
+    /// What the global notices and the transport have reported about TWS's
+    /// link to IB and the data farms; see `Client::link_state`.
+    fn link_state(&self) -> LinkState;
 
     /// The runtime the bus was built on. `Drop` impls spawn their async
     /// cleanup here, so it runs even when the drop is on a thread with no
@@ -573,11 +586,11 @@ pub struct AsyncTcpMessageBus<S: AsyncStream = AsyncSocket> {
     /// Latching shutdown flag, shared with the connection so a reconnect in
     /// progress sees the request.
     shutdown: Arc<ShutdownSignal>,
-    /// The client state a reconnect's handshake refreshes (order-id floor,
-    /// server version). Installed once via [`Self::set_handshake_state`]
-    /// before the processing task starts; absent in bus-only test fixtures,
-    /// which never reconnect a client.
-    handshake_state: OnceLock<HandshakeState>,
+    /// The client state TWS assigns (order-id floor, server version), refreshed
+    /// by a reconnect's handshake and a listed foreign order. Installed once
+    /// via [`Self::set_server_assigned`] before the processing task starts; absent in
+    /// bus-only test fixtures, which never reconnect a client.
+    server_assigned: OnceLock<ServerAssigned>,
     /// See [`AsyncMessageBus::session_generation`]; bumped in `reset_channels`.
     session_generation: AtomicU64,
     /// Outbound rate limiter, if the client was built with one. Installed
@@ -639,7 +652,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
             runtime: Handle::current(),
             process_task: std::sync::Mutex::new(None),
             shutdown,
-            handshake_state: OnceLock::new(),
+            server_assigned: OnceLock::new(),
             session_generation: AtomicU64::new(0),
             rate_limiter: OnceLock::new(),
             connection_state: Arc::new(ConnectionSignal::default()),
@@ -693,11 +706,12 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         message_bus
     }
 
-    /// Installs the client state a successful reconnect refreshes from its
-    /// handshake. Called exactly once, before [`Self::process_messages`]
-    /// starts the processing task.
-    pub(crate) fn set_handshake_state(&self, state: HandshakeState) {
-        self.handshake_state.set(state).expect("handshake state installed twice");
+    /// Installs the client state TWS assigns (order-id floor, server version),
+    /// which a reconnect's handshake and a listed foreign order refresh. Called
+    /// exactly once, before [`Self::process_messages`] starts the processing
+    /// task.
+    pub(crate) fn set_server_assigned(&self, state: ServerAssigned) {
+        self.server_assigned.set(state).expect("server-assigned state installed twice");
     }
 
     /// Installs the outbound rate limiter. Called at most once, before the
@@ -767,8 +781,8 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
                                         }
 
                                         // Before reporting the session as live; see
-                                        // `HandshakeState::refresh`.
-                                        if let Some(state) = message_bus.handshake_state.get() {
+                                        // `ServerAssigned::refresh`.
+                                        if let Some(state) = message_bus.server_assigned.get() {
                                             state.refresh(&message_bus.connection.connection_metadata().await);
                                         }
 
@@ -924,7 +938,8 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         debug!("resetting message bus channels");
         // Before failing the routes, so a subscription that reads the reset
         // already sees the new generation.
-        self.session_generation.fetch_add(1, Ordering::AcqRel);
+        let session = self.session_generation.fetch_add(1, Ordering::AcqRel) + 1;
+        self.connection.notice_broadcaster.link.transport_lost(session);
 
         self.requests.fail_all(|| Error::ConnectionReset.into());
         self.orders.fail_all(|| Error::ConnectionReset.into());
@@ -1046,7 +1061,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
 
         if !foreign {
             self.order_taps.publish_status(&message);
-        } else if let (Some(state), Some(order_id)) = (self.handshake_state.get(), listed_foreign_order(&message, foreign)) {
+        } else if let (Some(state), Some(order_id)) = (self.server_assigned.get(), listed_foreign_order(&message, foreign)) {
             state.raise_past_listed_order(order_id);
         }
 
@@ -1395,6 +1410,10 @@ impl<S: AsyncStream> AsyncMessageBus for AsyncTcpMessageBus<S> {
 
     fn session_generation(&self) -> u64 {
         self.session_generation.load(Ordering::Acquire)
+    }
+
+    fn link_state(&self) -> LinkState {
+        self.connection.notice_broadcaster.link.state()
     }
 
     fn runtime_handle(&self) -> &Handle {

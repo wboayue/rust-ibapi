@@ -3,7 +3,7 @@ use crate::server_versions;
 
 #[test]
 fn refresh_applies_the_reconnect_handshake() {
-    let state = HandshakeState {
+    let state = ServerAssigned {
         order_ids: Arc::new(ClientIdManager::new(100).unwrap()),
         server_version: Arc::new(ServerVersion::new(server_versions::PROTOBUF_REST_MESSAGES_3)),
     };
@@ -23,7 +23,7 @@ fn refresh_applies_the_reconnect_handshake() {
 /// overflow on the largest id.
 #[test]
 fn raise_past_listed_order_only_raises() {
-    let state = HandshakeState {
+    let state = ServerAssigned {
         order_ids: Arc::new(ClientIdManager::new(100).unwrap()),
         server_version: Arc::new(ServerVersion::new(server_versions::PROTOBUF_REST_MESSAGES_3)),
     };

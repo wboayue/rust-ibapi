@@ -433,8 +433,8 @@ fn default_implementations() {
 fn spread_builder_new_defaults_to_usd_on_smart() {
     let spread = SpreadBuilder::new("AAPL");
     assert!(spread.legs.is_empty());
-    assert_eq!(spread.symbol.as_str(), "AAPL");
-    assert_eq!(spread.currency.as_str(), "USD");
+    assert_eq!(spread.symbol, Some(Symbol::from("AAPL")));
+    assert_eq!(spread.currency, None, "USD is applied in build unless a leg has a currency");
     assert_eq!(spread.exchange.as_str(), "SMART");
 }
 
@@ -602,6 +602,234 @@ fn option_build_rejects_non_positive_or_non_finite_multiplier() {
             ),
             "multiplier {multiplier}: {err:?}"
         );
+    }
+}
+
+/// Leg contract as `contract_details` returns it.
+fn leg_contract(contract_id: i32, symbol: &str, security_type: SecurityType, exchange: &str, currency: &str) -> Contract {
+    Contract {
+        contract_id,
+        symbol: symbol.into(),
+        security_type: Some(security_type),
+        exchange: exchange.into(),
+        currency: currency.into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn spread_from_legs_takes_symbol_currency_and_futures_exchange_from_legs() {
+    let es_near = leg_contract(515416632, "ES", SecurityType::Future, "CME", "USD");
+    let es_far = leg_contract(649180684, "ES", SecurityType::Future, "CME", "USD");
+    let ibm_call = leg_contract(30, "IBM", SecurityType::Option, "SMART", "USD");
+    let aapl_call = leg_contract(40, "AAPL", SecurityType::Option, "CBOE", "USD");
+    let sap_call = leg_contract(50, "SAP", SecurityType::Option, "EUREX", "EUR");
+    let stock = leg_contract(60, "AAPL", SecurityType::Stock, "NASDAQ", "");
+    let blank = leg_contract(70, "", SecurityType::Option, "", "");
+
+    struct Case {
+        name: &'static str,
+        builder: SpreadBuilder<HasLegs>,
+        symbol: &'static str,
+        currency: &'static str,
+        leg_exchanges: [&'static str; 2],
+    }
+    let cases = [
+        Case {
+            name: "futures calendar keeps the legs' exchange",
+            builder: Contract::spread_from_legs()
+                .leg(&es_near, LegAction::Sell)
+                .done()
+                .leg(&es_far, LegAction::Buy)
+                .done(),
+            symbol: "ES",
+            currency: "USD",
+            leg_exchanges: ["CME", "CME"],
+        },
+        Case {
+            name: "two underlyings sort bytewise, option exchanges dropped",
+            builder: Contract::spread_from_legs()
+                .leg(&ibm_call, LegAction::Buy)
+                .done()
+                .leg(&aapl_call, LegAction::Sell)
+                .done(),
+            symbol: "AAPL,IBM",
+            currency: "USD",
+            leg_exchanges: ["", ""],
+        },
+        Case {
+            name: "currency from the leg",
+            builder: Contract::spread_from_legs()
+                .leg(&sap_call, LegAction::Buy)
+                .done()
+                .add_leg(51, LegAction::Sell)
+                .done(),
+            symbol: "SAP",
+            currency: "EUR",
+            leg_exchanges: ["", ""],
+        },
+        Case {
+            name: "first leg without currency falls through to the next",
+            builder: Contract::spread_from_legs()
+                .leg(&stock, LegAction::Buy)
+                .done()
+                .leg(&aapl_call, LegAction::Sell)
+                .done(),
+            symbol: "AAPL",
+            currency: "USD",
+            leg_exchanges: ["", ""],
+        },
+        Case {
+            name: "in_currency overrides the legs",
+            builder: Contract::spread_from_legs()
+                .in_currency("CAD")
+                .leg(&sap_call, LegAction::Buy)
+                .done()
+                .leg(&ibm_call, LegAction::Sell)
+                .done(),
+            symbol: "IBM,SAP",
+            currency: "CAD",
+            leg_exchanges: ["", ""],
+        },
+        Case {
+            // TWS accepts any one leg's symbol for legs on several underlyings.
+            name: "explicit symbol wins over the legs",
+            builder: Contract::spread("AAPL")
+                .leg(&ibm_call, LegAction::Buy)
+                .done()
+                .leg(&aapl_call, LegAction::Sell)
+                .on_exchange("CBOE")
+                .done(),
+            symbol: "AAPL",
+            currency: "USD",
+            leg_exchanges: ["", "CBOE"],
+        },
+        Case {
+            name: "blank leg fields add nothing",
+            builder: Contract::spread_from_legs()
+                .leg(&blank, LegAction::Buy)
+                .done()
+                .leg(&ibm_call, LegAction::Sell)
+                .done(),
+            symbol: "IBM",
+            currency: "USD",
+            leg_exchanges: ["", ""],
+        },
+    ];
+
+    for case in cases {
+        let spread = case.builder.build().unwrap_or_else(|e| panic!("{}: {e}", case.name));
+        assert_eq!(spread.symbol.as_str(), case.symbol, "{}", case.name);
+        assert_eq!(spread.currency.as_str(), case.currency, "{}", case.name);
+        assert_eq!(spread.exchange.as_str(), "SMART", "{}", case.name);
+        let exchanges: Vec<&str> = spread.combo_legs.iter().map(|l| l.exchange.as_str()).collect();
+        assert_eq!(exchanges, case.leg_exchanges, "{}", case.name);
+    }
+}
+
+#[test]
+fn spread_from_legs_keeps_leg_ids_actions_and_ratios() {
+    let near = leg_contract(515416632, "ES", SecurityType::Future, "CME", "USD");
+    let far = leg_contract(649180684, "ES", SecurityType::Future, "CME", "USD");
+
+    let spread = Contract::spread_from_legs()
+        .leg(&far, LegAction::Buy)
+        .ratio(2)
+        .done()
+        .leg(&near, LegAction::SellShort)
+        .ratio(3)
+        .done()
+        .build()
+        .unwrap();
+
+    assert_eq!(spread.security_type, Some(SecurityType::Spread));
+    assert_eq!(
+        leg_tuples(&spread),
+        vec![(649180684, LegAction::Buy, 2), (515416632, LegAction::SellShort, 3)]
+    );
+}
+
+#[test]
+fn spread_with_empty_symbol_does_not_derive_from_legs() {
+    let leg = leg_contract(30, "IBM", SecurityType::Option, "SMART", "USD");
+    let err = Contract::spread("")
+        .leg(&leg, LegAction::Buy)
+        .done()
+        .add_leg(31, LegAction::Sell)
+        .done()
+        .build()
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            ValidationError::InvalidField {
+                field: "Contract::symbol",
+                ..
+            }
+        ),
+        "got {err:?}"
+    );
+}
+
+#[test]
+fn spread_from_legs_without_leg_symbols_rejects_empty_symbol() {
+    let err = Contract::spread_from_legs().vertical(100, 105).build().unwrap_err();
+    assert!(
+        matches!(
+            err,
+            ValidationError::InvalidField {
+                field: "Contract::symbol",
+                ..
+            }
+        ),
+        "got {err:?}"
+    );
+}
+
+/// TWS rejects these with 321 or leaves them unanswered (`docs/wire-facts/orders.md#combo-bag-orders`),
+/// so `build` rejects them.
+#[test]
+fn spread_build_rejects_legs_tws_rejects() {
+    fn legs(legs: &[(i32, i32)]) -> Result<Contract, ValidationError> {
+        let (&(first_id, first_ratio), rest) = legs.split_first().expect("at least one leg");
+        let mut spread = Contract::spread("AAPL").add_leg(first_id, LegAction::Buy).ratio(first_ratio).done();
+        for &(id, ratio) in rest {
+            spread = spread.add_leg(id, LegAction::Sell).ratio(ratio).done();
+        }
+        spread.build()
+    }
+    /// `(contract_id, ratio)` per leg.
+    type Ratios = &'static [(i32, i32)];
+    // `Some(field)`: InvalidField on that field; `None`: InvalidCombination.
+    let cases: [(&str, Ratios, Option<&str>); 10] = [
+        ("zero ratio", &[(100, 1), (105, 0)], Some("ComboLeg::ratio")),
+        ("negative ratio", &[(100, 1), (105, -1)], Some("ComboLeg::ratio")),
+        ("zero contract id", &[(100, 1), (0, 1)], Some("ComboLeg::contract_id")),
+        ("negative contract id", &[(-5, 1), (105, 1)], Some("ComboLeg::contract_id")),
+        ("2:2", &[(100, 2), (105, 2)], None),
+        ("2:4", &[(100, 2), (105, 4)], None),
+        ("single leg at 3", &[(100, 3)], None),
+        ("single leg at 1", &[(100, 1)], None),
+        ("same leg twice", &[(100, 1), (100, 1)], None),
+        ("repeated leg among others", &[(100, 1), (105, 1), (100, 1)], None),
+    ];
+    for (name, case, expected) in cases {
+        let err = legs(case).expect_err(name);
+        let matched = match expected {
+            Some(name) => matches!(err, ValidationError::InvalidField { field, .. } if field == name),
+            None => matches!(err, ValidationError::InvalidCombination(_)),
+        };
+        assert!(matched, "{name}: {err:?}");
+    }
+
+    let accepted: [(&str, Ratios); 4] = [
+        ("1:3", &[(100, 1), (105, 3)]),
+        ("2:3", &[(100, 2), (105, 3)]),
+        ("butterfly 1:2:1", &[(100, 1), (105, 2), (110, 1)]),
+        ("collar 100:1:1", &[(100, 100), (105, 1), (110, 1)]),
+    ];
+    for (name, case) in accepted {
+        legs(case).unwrap_or_else(|e| panic!("{name}: {e}"));
     }
 }
 

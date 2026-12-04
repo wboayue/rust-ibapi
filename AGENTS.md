@@ -42,7 +42,9 @@ The async client is on by default; features are additive:
   `docs/migration-5.0.md` are frozen.
 - **`release/7.x`** — parking lot for breaking changes. A breaking PR targets it, never `main`.
   Merge `main` into it to keep it current; nothing releases from it until 7.0 is opened.
-- **`v2-stable`** — frozen. Touch it only to backport a specific named bug on explicit request.
+- **`release/5.x`** — the previous major: critical fixes only. Support covers the current and
+  previous major ([README](README.md#supported-versions)).
+- **`v2-stable`**, **`v1-stable`** — not maintained.
 
 All changes go through pull requests.
 
@@ -138,6 +140,9 @@ precedents.
   the integration crate builds are the one local-only gate; CI covers the rest. The full flow
   through merge (stacked and fork PRs, CI quirks, merge strategy) is the `/ship` skill
   ([`.claude/skills/ship`](.claude/skills/ship/SKILL.md))
+- **Taking an issue from number to open PR** → the `/implement-issue` skill
+  ([`.claude/skills/implement-issue`](.claude/skills/implement-issue/SKILL.md)): verify the
+  problem, plan alternatives, implement, gates, smoke test, independent review, PR
 - **Reviewing a PR, or about to report a bug, motivation or precedent from reading code** →
   [review claims](docs/rules/workflow/review-claims.md): trace it to a production constructor
   or check it live first. Fixtures reach states production can't

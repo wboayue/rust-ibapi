@@ -9,7 +9,8 @@ use std::fmt;
 /// a received tick id: those are [`TickType`](crate::contracts::tick_types::TickType), a
 /// different number space (`RT_VOLUME` is requested with `233` and arrives as tick `48`). The doc
 /// on each constant names the received ticks it delivers. Many tick types arrive by default and
-/// need no generic tick.
+/// need no generic tick. A snapshot takes none: TWS rejects a snapshot with generic ticks with
+/// error 321 (live: 2026-11-24).
 ///
 /// The constants are the ids IB documents; an id without a constant converts from its number
 /// with `From<u16>`, which the builder methods also accept directly. TWS answers an id it does
@@ -52,10 +53,17 @@ impl GenericTick {
     /// Delivers received ticks `OPTION_CALL_VOLUME` (29) and `OPTION_PUT_VOLUME` (30).
     pub const OPTION_VOLUME: Self = Self(100);
 
-    /// `101` — Call/put option open interest (currently for stocks).
+    /// `101` — Call/put option open interest.
     ///
     /// Delivers received ticks `OPTION_CALL_OPEN_INTEREST` (27) and
-    /// `OPTION_PUT_OPEN_INTEREST` (28).
+    /// `OPTION_PUT_OPEN_INTEREST` (28). On an option or a futures option, the
+    /// contract's own open interest arrives on the tick for its right (27 for a
+    /// call, 28 for a put), and the other tick arrives as `0`, which is not the
+    /// contract's open interest. With delayed data both ticks arrive once, at
+    /// subscription start, in and out of market hours; real-time data was not
+    /// verified (live: 2026-11-24; `docs/wire-facts/market-data.md#open-interest-ticks`).
+    /// On a stock, IB documents the aggregate call and put open interest across
+    /// its options; not verified live.
     pub const OPTION_OPEN_INTEREST: Self = Self(101);
 
     /// `104` — 30-day historical volatility (currently for stocks).
@@ -166,7 +174,10 @@ impl GenericTick {
 
     /// `588` — Total outstanding futures contracts.
     ///
-    /// Delivers received tick `FUTURES_OPEN_INTEREST` (86).
+    /// Delivers received tick `FUTURES_OPEN_INTEREST` (86) on a future. Delayed
+    /// data carries it as the subscription starts; no tick 86 arrived on a
+    /// futures option (live: 2026-11-24). For an option's open interest use
+    /// [`OPTION_OPEN_INTEREST`](Self::OPTION_OPEN_INTEREST).
     pub const FUTURES_OPEN_INTEREST: Self = Self(588);
 
     /// `595` — Past 3/5/10-minute volume (stocks only).

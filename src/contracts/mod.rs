@@ -543,7 +543,7 @@ impl Contract {
     /// Creates a spread/combo contract builder for the combo `symbol`.
     ///
     /// The symbol is usually the underlying. For a combo across underlyings, join them with a
-    /// comma in the order TWS lists them, which was alphabetical in the one pair probed: legs
+    /// comma in the order TWS lists them, which was alphabetical in the two pairs probed (`AAPL,IBM` on TWS 223 too): legs
     /// SPY then QQQ need `"QQQ,SPY"`, and `"SPY,QQQ"` is rejected with 478 (live: 2026-11-26,
     /// `docs/wire-facts/orders.md#combo-bag-orders`). TWS rejects a combo without a symbol
     /// with 321, so [`build`](SpreadBuilder::build) rejects an empty one.
@@ -559,6 +559,46 @@ impl Contract {
     /// ```
     pub fn spread(symbol: impl Into<Symbol>) -> SpreadBuilder {
         SpreadBuilder::new(symbol)
+    }
+
+    /// Creates a spread/combo contract builder whose symbol and currency come from its legs.
+    ///
+    /// Add the legs with [`leg`](SpreadBuilder::leg), from the leg contracts
+    /// [`contract_details`](crate::client::Client::contract_details) returns.
+    /// [`build`](SpreadBuilder::build) then sets:
+    ///
+    /// - **Symbol**: the leg symbols, sorted bytewise and joined with a comma (`"AAPL,IBM"`).
+    ///   TWS rejects a symbol that doesn't match the legs with 478, and echoes this form for
+    ///   the pairs probed (`docs/wire-facts/orders.md#combo-bag-orders`).
+    /// - **Currency**: the first leg's that has one, else `USD`. TWS rejects a SMART combo
+    ///   without one with 321.
+    ///
+    /// [`in_currency`](SpreadBuilder::in_currency) overrides the currency. To name the symbol
+    /// yourself, start from [`spread`](Self::spread). Legs added by contract id with
+    /// [`add_leg`](SpreadBuilder::add_leg) carry no symbol, so a combo built only from them
+    /// fails `build` with an empty symbol.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, LegAction};
+    ///
+    /// // Leg contracts as `contract_details` returns them.
+    /// let long_call = Contract { contract_id: 101, symbol: "AAPL".into(), currency: "USD".into(), ..Default::default() };
+    /// let short_call = Contract { contract_id: 102, symbol: "AAPL".into(), currency: "USD".into(), ..Default::default() };
+    ///
+    /// let vertical = Contract::spread_from_legs()
+    ///     .leg(&long_call, LegAction::Buy)
+    ///     .done()
+    ///     .leg(&short_call, LegAction::Sell)
+    ///     .done()
+    ///     .build()?;
+    /// assert_eq!(vertical.symbol.as_str(), "AAPL");
+    /// assert_eq!(vertical.combo_legs[1].contract_id, 102);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn spread_from_legs() -> SpreadBuilder {
+        SpreadBuilder::from_legs()
     }
 
     /// Creates a news contract from the specified provider code.

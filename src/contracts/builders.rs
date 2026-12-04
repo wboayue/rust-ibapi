@@ -1,5 +1,6 @@
 //! Type-safe builders for different contract types.
 
+use std::collections::BTreeSet;
 use std::marker::PhantomData;
 
 use super::types::*;
@@ -1136,8 +1137,10 @@ impl IndexBuilder<Exchange> {
 #[must_use = "SpreadBuilder does nothing until you call .build()"]
 pub struct SpreadBuilder<L = Missing> {
     legs: Vec<Leg>,
-    symbol: Symbol,
-    currency: Currency,
+    // `None`: derived from the legs' symbols in `build`.
+    symbol: Option<Symbol>,
+    // `None`: the first leg's currency in `build`, else USD.
+    currency: Option<Currency>,
     exchange: Exchange,
     has_legs: PhantomData<L>,
 }
@@ -1154,6 +1157,9 @@ pub(crate) struct Leg {
     action: LegAction,
     ratio: i32,
     exchange: Option<Exchange>,
+    // From the leg contract when added with `leg`; `None` from `add_leg`.
+    symbol: Option<Symbol>,
+    currency: Option<Currency>,
 }
 
 impl SpreadBuilder {
@@ -1172,10 +1178,19 @@ impl SpreadBuilder {
     pub fn new(symbol: impl Into<Symbol>) -> Self {
         SpreadBuilder {
             legs: Vec::new(),
-            symbol: symbol.into(),
-            currency: "USD".into(),
+            symbol: Some(symbol.into()),
+            currency: None,
             exchange: "SMART".into(),
             has_legs: PhantomData,
+        }
+    }
+
+    /// A spread builder whose symbol `build` derives from the legs added with
+    /// [`leg`](SpreadBuilder::leg). See [`Contract::spread_from_legs`].
+    pub(crate) fn from_legs() -> Self {
+        SpreadBuilder {
+            symbol: None,
+            ..Self::new("")
         }
     }
 }
@@ -1218,8 +1233,51 @@ impl<L> SpreadBuilder<L> {
                 action,
                 ratio: 1,
                 exchange: None,
+                symbol: None,
+                currency: None,
             },
         }
+    }
+
+    /// Begin configuring a leg from its contract, as
+    /// [`contract_details`](crate::client::Client::contract_details) returns it.
+    ///
+    /// Takes the leg's contract id and currency (unless [`in_currency`](Self::in_currency) set
+    /// one), and, for a builder started with [`Contract::spread_from_legs`], its symbol. For a
+    /// futures leg it also takes the contract's exchange: a futures combo on `SMART` needs each
+    /// leg to name its exchange (200 without), while an option leg's exchange is ignored (live:
+    /// 2026-11-23, `docs/wire-facts/orders.md#combo-bag-orders`). Other legs get no exchange,
+    /// including futures options, which were not probed, and stock legs, whose listing exchange
+    /// (`NASDAQ` from `positions()`) was not probed as a leg exchange. Set one with
+    /// [`on_exchange`](LegBuilder::on_exchange).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, LegAction, SecurityType};
+    ///
+    /// let near = Contract { contract_id: 515416632, symbol: "ES".into(), security_type: Some(SecurityType::Future), exchange: "CME".into(), ..Default::default() };
+    /// let far = Contract { contract_id: 649180684, symbol: "ES".into(), security_type: Some(SecurityType::Future), exchange: "CME".into(), ..Default::default() };
+    ///
+    /// let calendar = Contract::spread_from_legs()
+    ///     .leg(&near, LegAction::Sell)
+    ///     .done()
+    ///     .leg(&far, LegAction::Buy)
+    ///     .done()
+    ///     .build()?;
+    /// assert_eq!(calendar.symbol.as_str(), "ES");
+    /// assert_eq!(calendar.combo_legs[0].exchange, "CME");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn leg(self, contract: &Contract, action: LegAction) -> LegBuilder {
+        let mut builder = self.add_leg(contract.contract_id, action);
+        let leg = &mut builder.leg;
+        leg.symbol = Some(contract.symbol.clone()).filter(|s| !s.as_str().is_empty());
+        leg.currency = Some(contract.currency.clone()).filter(|c| !c.as_str().is_empty());
+        if contract.security_type == Some(SecurityType::Future) && !contract.exchange.as_str().is_empty() {
+            leg.exchange = Some(contract.exchange.clone());
+        }
+        builder
     }
 
     /// Long calendar spread: sell the near-dated leg, buy the far-dated leg.
@@ -1411,7 +1469,7 @@ impl<L> SpreadBuilder<L> {
     /// # Ok::<(), ibapi::Error>(())
     /// ```
     pub fn in_currency(mut self, currency: impl Into<Currency>) -> Self {
-        self.currency = currency.into();
+        self.currency = Some(currency.into());
         self
     }
 
@@ -1437,30 +1495,64 @@ impl SpreadBuilder<HasLegs> {
     ///
     /// # Errors
     ///
-    /// [`ValidationError::InvalidField`] for an empty symbol: TWS rejects a combo
-    /// without one with 321.
+    /// TWS's combo rules, checked before sending (live: 2026-11-23,
+    /// `docs/wire-facts/orders.md#combo-bag-orders`):
+    ///
+    /// - [`ValidationError::InvalidField`] for an empty symbol (TWS: 321), a leg without a
+    ///   contract id, or a leg ratio below 1 (TWS: 321 "The combo details for leg ... are
+    ///   invalid").
+    /// - [`ValidationError::InvalidCombination`] when the leg ratios share a common factor:
+    ///   TWS rejects 2:2 and 2:4 with 321 "Invalid leg ratio". Divide the ratios by the factor
+    ///   and multiply the order quantity by it.
+    /// - [`ValidationError::InvalidCombination`] for fewer than two legs or a repeated contract
+    ///   id. TWS left a one-leg combo and the same leg bought twice unanswered (no reply and no
+    ///   error; off-hours on TWS 223 and Gateway 226, live 2026-12-03). A repeat with the other
+    ///   action was not probed; it nets out, so every repeat is rejected.
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::builder::ValidationError;
-    /// use ibapi::contracts::Contract;
+    /// use ibapi::contracts::{Contract, LegAction};
     ///
     /// let spread = Contract::spread("AAPL").vertical(100, 105).build()?;
     /// assert_eq!(spread.combo_legs.len(), 2);
     ///
     /// let err = Contract::spread("").vertical(100, 105).build().unwrap_err();
     /// assert!(matches!(err, ValidationError::InvalidField { field: "Contract::symbol", .. }));
+    ///
+    /// // 2:2 is 1:1 at twice the quantity.
+    /// let err = Contract::spread("AAPL")
+    ///     .add_leg(100, LegAction::Buy)
+    ///     .ratio(2)
+    ///     .done()
+    ///     .add_leg(105, LegAction::Sell)
+    ///     .ratio(2)
+    ///     .done()
+    ///     .build()
+    ///     .unwrap_err();
+    /// assert!(matches!(err, ValidationError::InvalidCombination(_)));
     /// # Ok::<(), ValidationError>(())
     /// ```
     pub fn build(self) -> Result<Contract, ValidationError> {
-        if self.symbol.as_str().is_empty() {
+        let symbol = self.symbol.unwrap_or_else(|| {
+            let symbols: BTreeSet<&str> = self.legs.iter().filter_map(|leg| leg.symbol.as_ref()).map(Symbol::as_str).collect();
+            Symbol::from(symbols.into_iter().collect::<Vec<_>>().join(","))
+        });
+        if symbol.as_str().is_empty() {
             return Err(ValidationError::InvalidField {
                 field: "Contract::symbol",
                 value: String::new(),
                 reason: "a combo needs a symbol, usually the underlying; TWS rejects one without (321)".to_owned(),
             });
         }
+
+        check_legs(&self.legs)?;
+
+        let currency = self
+            .currency
+            .or_else(|| self.legs.iter().find_map(|leg| leg.currency.clone()))
+            .unwrap_or_default();
 
         let combo_legs: Vec<ComboLeg> = self
             .legs
@@ -1475,9 +1567,9 @@ impl SpreadBuilder<HasLegs> {
             .collect();
 
         Ok(Contract {
-            symbol: self.symbol,
+            symbol,
             security_type: Some(SecurityType::Spread),
-            currency: self.currency,
+            currency,
             exchange: self.exchange,
             combo_legs,
             ..Default::default()
@@ -1543,8 +1635,16 @@ impl LegBuilder {
     /// ```
     /// use ibapi::contracts::{Contract, LegAction};
     ///
-    /// let spread = Contract::spread("AAPL").add_leg(100, LegAction::Sell).ratio(2).done().build()?;
-    /// assert_eq!(spread.combo_legs[0].ratio, 2);
+    /// let butterfly = Contract::spread("AAPL")
+    ///     .add_leg(100, LegAction::Buy)
+    ///     .done()
+    ///     .add_leg(105, LegAction::Sell)
+    ///     .ratio(2)
+    ///     .done()
+    ///     .add_leg(110, LegAction::Buy)
+    ///     .done()
+    ///     .build()?;
+    /// assert_eq!(butterfly.combo_legs[1].ratio, 2);
     /// # Ok::<(), ibapi::Error>(())
     /// ```
     pub fn ratio(mut self, ratio: i32) -> Self {
@@ -1559,7 +1659,13 @@ impl LegBuilder {
     /// ```
     /// use ibapi::contracts::{Contract, LegAction};
     ///
-    /// let spread = Contract::spread("AAPL").add_leg(100, LegAction::Buy).on_exchange("CBOE").done().build()?;
+    /// let spread = Contract::spread("AAPL")
+    ///     .add_leg(100, LegAction::Buy)
+    ///     .on_exchange("CBOE")
+    ///     .done()
+    ///     .add_leg(105, LegAction::Sell)
+    ///     .done()
+    ///     .build()?;
     /// assert_eq!(spread.combo_legs[0].exchange, "CBOE");
     /// # Ok::<(), ibapi::Error>(())
     /// ```
@@ -1575,13 +1681,65 @@ impl LegBuilder {
     /// ```
     /// use ibapi::contracts::{Contract, LegAction};
     ///
-    /// let spread = Contract::spread("AAPL").add_leg(100, LegAction::Buy).done().build()?;
-    /// assert_eq!(spread.combo_legs.len(), 1);
+    /// let spread = Contract::spread("AAPL")
+    ///     .add_leg(100, LegAction::Buy)
+    ///     .done()
+    ///     .add_leg(105, LegAction::Sell)
+    ///     .done()
+    ///     .build()?;
+    /// assert_eq!(spread.combo_legs.len(), 2);
     /// # Ok::<(), ibapi::Error>(())
     /// ```
     pub fn done(mut self) -> SpreadBuilder<HasLegs> {
         self.parent.legs.push(self.leg);
         self.parent
+    }
+}
+
+/// TWS's rules for combo legs; see [`SpreadBuilder::build`].
+fn check_legs(legs: &[Leg]) -> Result<(), ValidationError> {
+    let mut common_factor = 0;
+    let mut seen = BTreeSet::new();
+    for leg in legs {
+        if leg.contract_id <= 0 {
+            return Err(ValidationError::InvalidField {
+                field: "ComboLeg::contract_id",
+                value: leg.contract_id.to_string(),
+                reason: "a combo leg needs its contract id, as contract_details returns it".to_owned(),
+            });
+        }
+        if leg.ratio < 1 {
+            return Err(ValidationError::InvalidField {
+                field: "ComboLeg::ratio",
+                value: leg.ratio.to_string(),
+                reason: format!("leg {} needs a ratio of at least 1; TWS rejects it (321)", leg.contract_id),
+            });
+        }
+        if !seen.insert(leg.contract_id) {
+            return Err(ValidationError::InvalidCombination(format!(
+                "leg {} appears twice; TWS did not answer a combo repeating a leg",
+                leg.contract_id
+            )));
+        }
+        common_factor = gcd(common_factor, leg.ratio);
+    }
+    if legs.len() < 2 {
+        return Err(ValidationError::InvalidCombination("a combo needs at least two legs".to_owned()));
+    }
+    if common_factor > 1 {
+        return Err(ValidationError::InvalidCombination(format!(
+            "leg ratios share the factor {common_factor}, which TWS rejects (321 \"Invalid leg ratio\"); \
+             divide them by it and multiply the order quantity"
+        )));
+    }
+    Ok(())
+}
+
+fn gcd(a: i32, b: i32) -> i32 {
+    if b == 0 {
+        a
+    } else {
+        gcd(b, a % b)
     }
 }
 

@@ -1,5 +1,6 @@
-//! Client state set by the connection handshake, shared with the transport so
-//! a reconnect's handshake refreshes it.
+//! Client state TWS assigns: the order-id floor and the server version. Shared
+//! with the transport, which refreshes it from a reconnect's handshake and
+//! raises the order-id floor when TWS lists another client's order.
 
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
@@ -27,17 +28,17 @@ impl ServerVersion {
     }
 }
 
-/// Client state the transport raises from what TWS sends: the order-id floor
-/// and the server version, refreshed by a reconnect's handshake, and the
-/// order-id floor again when TWS lists another client's order. The client
+/// Client state TWS assigns: the order-id floor and the server version,
+/// refreshed by a reconnect's handshake, and the order-id floor again when TWS
+/// lists another client's order. The client
 /// hands it to the transport once, before the transport starts reading.
 #[derive(Debug)]
-pub(crate) struct HandshakeState {
+pub(crate) struct ServerAssigned {
     pub(crate) order_ids: Arc<ClientIdManager>,
     pub(crate) server_version: Arc<ServerVersion>,
 }
 
-impl HandshakeState {
+impl ServerAssigned {
     /// Applies a reconnect's handshake. The transport calls it before
     /// reporting the session as live, so a caller gating on `is_connected()`
     /// can't allocate below the new order-id floor or check a request against
@@ -60,5 +61,5 @@ impl HandshakeState {
 }
 
 #[cfg(test)]
-#[path = "handshake_state_tests.rs"]
+#[path = "server_assigned_tests.rs"]
 mod tests;
