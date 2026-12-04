@@ -1022,9 +1022,11 @@ impl Client {
         let request_id = self.mint_request_id();
         let request = encoders::encode_executions(request_id.raw(), &filter)?;
         let internal_subscription = self.message_bus.send_executions_request(request_id, request).await?;
-        Ok(Subscription::new_from_internal_simple(
+        Ok(Subscription::new_from_internal(
             internal_subscription,
             self.message_bus.clone(),
+            Some(request_id.raw()),
+            None,
             self.decoder_context(),
         ))
     }

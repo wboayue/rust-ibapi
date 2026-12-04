@@ -398,6 +398,7 @@ async fn executions() {
         vec![RequestId::nth(0)],
         "executions opens an order-class channel"
     );
+    assert_eq!(subscription.request_id(), Some(TEST_REQ_ID_FIRST), "subscription reports its request id");
 
     let exec_data = subscription.next().await;
     match exec_data {
@@ -423,6 +424,31 @@ async fn executions() {
         0,
         &executions_request().request_id(TEST_REQ_ID_FIRST).filter(ExecutionFilter::default()),
     );
+}
+
+#[tokio::test]
+async fn executions_cancel_and_drain_reads_to_end() {
+    // reqExecutions has no cancel message: the drain writes nothing and reads
+    // to ExecutionDataEnd, which only a request-id subscription can confirm.
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        proto_response(
+            IncomingMessages::ExecutionData,
+            execution_data()
+                .request_id(TEST_REQ_ID_FIRST)
+                .execution_id("0001f4e5.58bbad52.01.01")
+                .encode_proto(),
+        ),
+        proto_response(IncomingMessages::ExecutionDataEnd, execution_data_end().encode_proto()),
+    ]));
+    let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
+
+    let subscription = client.executions(ExecutionFilter::default()).await.expect("failed to get executions");
+
+    assert_eq!(
+        subscription.cancel_and_drain(Duration::from_secs(2)).await.expect("drain"),
+        crate::subscriptions::Drained::Ended
+    );
+    assert_eq!(request_message_count(&message_bus), 1, "no cancel written");
 }
 
 #[tokio::test]

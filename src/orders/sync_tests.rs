@@ -541,6 +541,11 @@ fn executions() {
     );
 
     let subscription = results.expect("executions");
+    assert_eq!(
+        subscription.request_id(),
+        Some(crate::common::test_utils::helpers::TEST_REQ_ID_FIRST),
+        "subscription reports its request id"
+    );
     assert!(
         subscription.next().is_none(),
         "ExecutionDataEnd alone must end the stream with no executions"
