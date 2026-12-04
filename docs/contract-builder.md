@@ -347,6 +347,26 @@ let ratio_spread = Contract::spread("AAPL")
     .build()?;
 ```
 
+`build()` also rejects legs TWS rejects or never answers: a ratio below 1, ratios with a common
+factor (2:2 is 1:1 at twice the order quantity), fewer than two legs, and the same contract id
+twice.
+
+From the leg contracts `contract_details` returns, `Contract::spread_from_legs()` derives the
+symbol (several underlyings sorted and comma-joined) and currency, and a futures leg keeps its
+exchange:
+
+```rust
+use ibapi::contracts::{Contract, LegAction};
+
+// `near` and `far`: ES futures contracts from `client.contract_details(..)`
+let calendar = Contract::spread_from_legs()
+    .leg(&near, LegAction::Sell)
+        .done()
+    .leg(&far, LegAction::Buy)
+        .done()
+    .build()?;
+```
+
 ## Strong Types
 
 The API uses strong types instead of strings to prevent errors:

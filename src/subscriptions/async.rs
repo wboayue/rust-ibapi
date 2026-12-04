@@ -18,6 +18,7 @@ use super::common::{
     CollectStop, DecoderContext, Drained, RoutedItem, SubscriptionItem,
 };
 use super::{log_cancel_error, StreamDecoder};
+use crate::common::deadline::deadline_after;
 use crate::messages::Notice;
 use crate::transport::common::lock;
 use crate::transport::{AsyncInternalSubscription, AsyncMessageBus, SharedTicket};
@@ -340,6 +341,8 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// [`CollectError`](crate::subscriptions::CollectError) with the terminal
     /// error and the rows collected before it.
     ///
+    /// A `timeout` past the clock's range (such as `Duration::MAX`) waits without a deadline.
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -366,7 +369,7 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// }
     /// ```
     pub async fn collect_until(&mut self, timeout: Duration, stop: impl FnMut(&[T]) -> bool) -> Result<Vec<T>, CollectError<T>> {
-        let (rows, stopped) = self.collect_core(Bound::At(tokio::time::Instant::now() + timeout), stop).await;
+        let (rows, stopped) = self.collect_core(Bound::within(timeout), stop).await;
         stopped.into_collected(rows)
     }
 
@@ -394,6 +397,8 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// learn whether the request is over before reusing its id, call
     /// [`cancel_and_drain`](Self::cancel_and_drain).
     ///
+    /// A `timeout` past the clock's range (such as `Duration::MAX`) waits without a deadline.
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -415,7 +420,12 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// }
     /// ```
     pub async fn collect_to_end_within(&mut self, timeout: Duration) -> Result<Vec<T>, Error> {
-        let (rows, stopped) = self.collect_core(Bound::At(tokio::time::Instant::now() + timeout), |_| false).await;
+        let (rows, stopped) = self.collect_core(Bound::within(timeout), |_| false).await;
+        stopped.into_result(rows)
+    }
+
+    pub(crate) async fn collect_to_end_before(&mut self, deadline: tokio::time::Instant) -> Result<Vec<T>, Error> {
+        let (rows, stopped) = self.collect_core(Bound::At(deadline), |_| false).await;
         stopped.into_result(rows)
     }
 
@@ -447,6 +457,9 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     ///
     /// Not cancel-safe: dropping the future, as `tokio::select!` does with
     /// the branches that lose, drops the rows of the partial batch.
+    ///
+    /// A `quiet` past the clock's range (such as `Duration::MAX`) closes a batch only at its end
+    /// marker or the end of the stream.
     ///
     /// # Examples
     ///
@@ -516,7 +529,7 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
             }
             if let Bound::Idle(quiet) = bound {
                 if rows.len() > read {
-                    deadline = Some(tokio::time::Instant::now() + quiet);
+                    deadline = deadline_after(quiet);
                 }
             }
         }
@@ -558,6 +571,8 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// written twice. A write that fails once no one is waiting for it, there
     /// or after the timeout, is only logged.
     ///
+    /// A `timeout` past the clock's range (such as `Duration::MAX`) drains without a deadline.
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -581,7 +596,8 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// }
     /// ```
     pub async fn cancel_and_drain(mut self, timeout: Duration) -> Result<Drained, Error> {
-        let deadline = tokio::time::Instant::now() + timeout;
+        // `None`: a timeout past the clock's range drains without a bound.
+        let deadline: Option<tokio::time::Instant> = deadline_after(timeout);
         // A finished snapshot is complete at TWS too; `cancel()` writes nothing for it.
         if self.ended_natively() || self.request.snapshot_ended.load(Ordering::Relaxed) {
             return Ok(Drained::Ended);
@@ -612,9 +628,15 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
         }
 
         loop {
-            match tokio::time::timeout_at(deadline, self.next()).await {
-                Err(_elapsed) => return Ok(Drained::Unconfirmed),
-                Ok(Some(item)) => {
+            let item = match deadline {
+                Some(deadline) => match tokio::time::timeout_at(deadline, self.next()).await {
+                    Ok(item) => item,
+                    Err(_elapsed) => return Ok(Drained::Unconfirmed),
+                },
+                None => self.next().await,
+            };
+            match item {
+                Some(item) => {
                     if let Some(outcome) = drain_outcome(item) {
                         return outcome;
                     }
@@ -623,9 +645,9 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
                         return Ok(Drained::Ended);
                     }
                 }
-                Ok(None) if self.ended_natively() => return Ok(Drained::Ended),
+                None if self.ended_natively() => return Ok(Drained::Ended),
                 // The channel closed without an end marker.
-                Ok(None) => return Ok(Drained::Unconfirmed),
+                None => return Ok(Drained::Unconfirmed),
             }
         }
     }
@@ -635,7 +657,7 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
     /// ending the wait early (the deadline, or a dropped future) can't lose
     /// it: `cancelled` is already set. The task logs an error no one is left
     /// to receive.
-    async fn write_cancel(&self, deadline: tokio::time::Instant) -> Result<bool, Error> {
+    async fn write_cancel(&self, deadline: Option<tokio::time::Instant>) -> Result<bool, Error> {
         if self.request.cancelled.swap(true, Ordering::Relaxed) {
             return Ok(true);
         }
@@ -649,7 +671,11 @@ impl<T: StreamDecoder<T> + Send + 'static> Subscription<T> {
                 log_cancel_error("subscription", &e);
             }
         });
-        match tokio::time::timeout_at(deadline, result_rx).await {
+        let sent = match deadline {
+            Some(deadline) => tokio::time::timeout_at(deadline, result_rx).await,
+            None => Ok(result_rx.await),
+        };
+        match sent {
             Ok(Ok(result)) => result.map(|()| true),
             // The task was dropped unfinished: the runtime is shutting down.
             Ok(Err(_)) => Err(Error::Shutdown),

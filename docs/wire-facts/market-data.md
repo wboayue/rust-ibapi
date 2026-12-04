@@ -190,7 +190,8 @@ for 30 s on AAPL Dec 2026 350 call and put, Nov 27 350 call and Dec 500 call, an
   "Can't find EId with tickerId". `cancelMktDepth` draws nothing, so the depth side was
   checked by slots instead: with six rerouted depth requests left uncancelled, a SMART-depth
   stock request is still accepted. The control, real depth requests left uncancelled,
-  draws 309 "Max number (3) of market depth requests" on the third.
+  draws 309 "Max number (3) of market depth requests" on the third. A later TWS 223 run drew it
+  on the fourth ([Market depth rates, rows and refusals](#market-depth-rates-rows-and-refusals)).
 - Index CFDs (IBUS500, IBDE40) are not rerouted: `reqMktData` draws 354 (not subscribed)
   and `reqMktDepth` draws 10092 (deep data not supported for the security type/exchange).
 - **Not probed:** delayed market data (type 3/4) on a CFD; snapshot requests; FX or
@@ -395,6 +396,57 @@ paper TWS, server 223; 1-minute bars.*
 - **Not probed:** the last bar before the FX daily break (the farm disconnect ended that stream
   first) and before the SEHK and HKFE lunch break (historical service silent); RTH-only
   requests at a close.
+
+### Trade-price `whatToShow` by security type
+
+*Live 2026-11-23 Mon 18:55-19:05 ET (FX, crypto and CME Globex open, US equities after hours),
+paper TWS, server 223. Contracts: AAPL, ES Dec 26, EUR.USD, SPX, an AAPL option, a CBOT corn
+option (OZC), the IBUS500 index CFD, XAUUSD, BTC on PAXOS.*
+
+Accepted trade-price `whatToShow`, or the error a rejected one drew:
+
+| Security type      | Historical bars                      | Realtime bars       | Historical ticks   |
+| ------------------ | ------------------------------------ | ------------------- | ------------------ |
+| STK, FUT, OPT, FOP | TRADES                               | not probed          | TRADES             |
+| IND (SPX)          | TRADES (volume `0`)                  | not probed          | TRADES             |
+| CASH (EUR.USD)     | none: TRADES 162                     | none: TRADES 420    | none: see below    |
+| CMDTY (XAUUSD)     | none: TRADES 162                     | none: TRADES 420    | none: no answer    |
+| CFD (IBUS500)      | none: TRADES 162                     | not probed          | none: no answer    |
+| CRYPTO (BTC)       | AGGTRADES; TRADES after notice 10299 | AGGTRADES or TRADES | none: TRADES 10299 |
+
+- AGGTRADES drew 10299 on historical bars for every type except crypto, and 420 on realtime bars
+  for EUR.USD and XAUUSD. After that 10299, AAPL and ES historical bars arrive anyway as the
+  TRADES series; EUR.USD draws 162 (2026-11-24, #1298). "Not probed" realtime cells drew 10089,
+  354 or 420 for missing real-time permission. SPX drew 10187 for BID_ASK and MIDPOINT historical ticks.
+- MIDPOINT, BID and ASK bars worked for every type except IND (162). ADJUSTED_LAST follows TRADES.
+  HISTORICAL_VOLATILITY and OPTION_IMPLIED_VOLATILITY drew 162 except OPTION_IMPLIED_VOLATILITY
+  on AAPL and SPX.
+- 10299 names the expected value: "Expected what to show is AGGTRADES, please use that instead
+  of TRADES" for BTC, and the reverse for the other types. 162 reads "No historical market data
+  for EUR/CASH@FXSUBPIP Last 3600" (XAUUSD: `CMDTYBBO`, IBUS500: `UKBBO`).
+- Realtime TRADES and AGGTRADES on BTC sent identical bars for five 5-second intervals in a row,
+  so the realtime 10299 for crypto TRADES that the `AggTrades` rustdoc stated is not what this
+  server does.
+- 10299 on crypto TRADES bars is a substitution, not a rejection, and with `keepUpToDate`
+  AGGTRADES draws 321 on every type tried; see
+  [10299 `whatToShow` substitution](#10299-whattoshow-substitution).
+- Historical ticks TRADES on EUR.USD: TWS answers with one `HistoricalTicks` frame (midpoint
+  ticks, size `"0"`, `done`), not `HistoricalTicksLast`. `historical_ticks(..).last()` does not
+  read it and waits until its deadline. XAUUSD and IBUS500 drew no ticks and no error in 30 s, and were not
+  captured raw.
+- A stock CFD (AAPL, rerouted on `reqMktData`) drew no answer to TRADES or MIDPOINT historical
+  bars within 40 s; realtime bars drew notice 2127 and no bars.
+- The account has crypto market data (BTC on PAXOS) though it has no crypto trading permission.
+- **Streaming requests during US hours** (*live 2026-11-24 16:41-16:43 UTC, paper TWS, server
+  223; BTC on PAXOS and MSFT*): BTC realtime bars stream for `TRADES`, `AGGTRADES` and
+  `MIDPOINT`; keep-up-to-date `TRADES` draws 10299, then the batch, `HistoricalDataEnd` and an
+  update every 5 seconds, and `AGGTRADES` draws 321 alone. Tick-by-tick `Last`, `AllLast` and
+  `BidAsk` stream BTC; tick-by-tick takes no `whatToShow`. MSFT, without real-time permission:
+  realtime `TRADES` bars draw 420 ("No market data permissions for ISLAND STK"), `AGGTRADES`,
+  `MIDPOINT` and every tick-by-tick type draw 10089, keep-up-to-date `TRADES` draws 162 ("HMDS
+  query returned no data"), and `AGGTRADES` draws 10299 and then 321.
+- **Not probed:** realtime bars for STK, FUT, OPT, FOP, IND and CFD with real-time permission;
+  BOND, WAR, FUND, IOPT, EC, BAG; crypto on ZEROHASH; live accounts.
 
 ### Historical bar durations start at 30 S
 
@@ -679,7 +731,8 @@ Z6, all three types, extended hours), paper TWS, server 223.*
   `MarketDepth` size (EUR.USD and ES, 80, insert and update). `TickReqParams.minTick` and
   `snapshotPermissions` were sent for all three contracts (`0` explicitly for EUR.USD).
 - So decoding an absent size as `0` changes nothing observed; these stay `f64`.
-- **Not probed:** `MarketDepthL2` (AAPL depth drew 10092); RTH equity ticks; AAPL
+- **Not probed:** the size on `MarketDepthL2` rows (they arrive on EUR.USD smart depth,
+  [Market depth rates, rows and refusals](#market-depth-rates-rows-and-refusals)); RTH equity ticks; AAPL
   tick-by-tick (no data overnight).
 
 ### `TickReqParams` precision fields
@@ -765,6 +818,34 @@ server 223.*
 - **Not probed:** a BID_ASK or MIDPOINT request answered with another kind (none provoked);
   futures, options and bonds TRADES without trades; whether the substitute frame is ever
   split across several frames with `isDone` false.
+
+### Open interest ticks
+
+*Live 2026-11-24 Tue 09:47-09:50 UTC (US equities and options closed, CME Globex open) and
+15:57-16:04 UTC (US market open), paper, server 223; delayed data (type 3) unless noted; #1294.*
+
+- `reqMktData` with generic tick `101` on an AAPL Dec 2026 350 call: `OptionCallOpenInterest`
+  (27) `30680` and `OptionPutOpenInterest` (28) `0`, as size ticks, 0.2 s after the request. The
+  350 put: 27 `0`, 28 `9762`. ES Dec 2026 7200 futures options (FOP) the same way: call 27
+  `4957` / 28 `0`, put 27 `0` / 28 `9796`. Each pair arrived once in 20 s.
+- Generic tick `588` on ES Dec 2026: `FuturesOpenInterest` (86) `2111144`, once in 20 s. On an ES
+  futures option, `588` (with `101`) added nothing.
+- `101` on AAPL stock drew 10089 (no stock data on this account), so the stock's aggregate call and
+  put open interest was not seen.
+- A snapshot with generic tick `101` draws 321 "Snapshot market data subscription is not
+  applicable to generic ticks". Only `101` was tried; the message names generic ticks in
+  general.
+- Settles that an option's own open interest is the tick for its right, and the other tick's `0`
+  is not a value for the contract. IB's tick type table describes `101` as "currently for
+  stocks".
+- During US trading hours (15:57 UTC, paper TWS), the same shape: `101` on the AAPL Dec 2026
+  350 call drew 27 `30568` and 28 `0` 0.1 s after the request, the 350 put 27 `0` and 28
+  `10223`, the ES Dec 2026 7500 call 27 `7259` / 28 `0` and the put 27 `0` / 28 `13667`; each
+  pair once in a 30 s window. The AAPL call read `30680` at 09:47 UTC the same day, so delayed
+  open interest is not fixed for the day.
+- Real-time (type 1) on the AAPL call and the ES option drew 354 and no open interest tick.
+- **Not probed:** real-time data on an account with option data permission; `OpenInterest` (22),
+  which never arrived; a stock's aggregate values.
 
 ### Tick-by-tick sizes and `IgnoreSize`
 
@@ -1122,8 +1203,9 @@ Reported downstream the same day: a 3-minute recording with 10 rows.*
   the rows after it. Downstream, a model that shifts rows on insert and delete left a side
   unsorted after 31,049 of the operations, against 3,775 transient states for fixed slots. In
   this run both models gave the same book, because no delete hit a lower row.
-- **Not probed:** depth of other instruments (no CME or US stock depth permission); SMART depth
-  (`MarketDepthL2`).
+- **Not probed:** depth of other instruments (no CME or US stock depth permission); the row
+  operations under SMART depth (`MarketDepthL2` rows arrive on EUR.USD:
+  [Market depth rates, rows and refusals](#market-depth-rates-rows-and-refusals)).
 
 ### Market depth rows
 
@@ -1139,7 +1221,38 @@ Reported downstream the same day: a 3-minute recording with 10 rows.*
 - How TWS applies the row operations: [EUR.USD depth rows are fixed
   positions](#eurusd-depth-rows-are-fixed-positions).
 - **Not probed:** stock depth on a direct exchange, or SMART depth, with a depth permission; RTH;
-  other instruments, so whether 10 rows is a cap for BTC on PAXOS, for PAXOS, or for this session.
+  whether 10 rows is a cap on every instrument (EUR.USD also stops at 10:
+  [Market depth rates, rows and refusals](#market-depth-rates-rows-and-refusals)).
+
+### Market depth rates, rows and refusals
+
+*Live 2026-11-24 Tue 09:16-09:59 UTC (FX and Xetra open; US equities overnight), paper, server
+223; nautechsystems/nautilus_trader#5395, #1296. Two 26-minute EUR.USD runs; the GBP.USD,
+USD.JPY, AAPL, SAP and ES runs were shorter, lengths not recorded.*
+
+- `reqMktDepth` EUR.USD (IDEALPRO), 10 rows, two concurrent 26-minute subscriptions, one with
+  `isSmartDepth` false and one true: both sides updated every minute, 2,400 to 9,200 updates per
+  side per minute; the longest silence was 5.4 s, on both sides at the same moment. Totals per
+  subscription: about 218,000 updates, 8,900 inserts and 9,000 deletes.
+- `isSmartDepth` false sends `MarketDepth` rows; true sends `MarketDepthL2` rows with market
+  maker `IDEALPRO` and `isSmartDepth` true, after a 2152 notice "Exchanges - Depth: IDEALPRO;".
+- Rows: 50 requested on EUR.USD gives positions 0-9 on each side, the same 10-row limit as BTC
+  ([Market depth rows](#market-depth-rows)). 5 requested on GBP.USD and USD.JPY gives positions
+  0-4 on each side, built with 5 inserts per side and then only updates in those short runs. A
+  150 s EUR.USD run saw inserts and deletes after the first rows
+  ([EUR.USD depth rows are fixed positions](#eurusd-depth-rows-are-fixed-positions)).
+- A fourth concurrent request, from any client id on the same TWS, draws 309 "Max number (3) of
+  market depth requests has been reached" and ends the stream. An earlier Gateway 226 run drew
+  309 on the third ([CFD reroute](#cfd-reroute-ends-the-request-on-the-tws-side)); the two
+  counts are not reconciled.
+- Refusals: SAP `IBIS` and ES draw 354. AAPL `SMART` without smart depth draws 10092 and ends
+  ([Market depth rows](#market-depth-rows)), and AAPL `ISLAND` draws 10089 and then no rows
+  ([Market data type and permission notices](#market-data-type-and-permission-notices)). AAPL
+  smart depth draws a 2152 notice and then no rows, overnight.
+- No 317 (depth reset) or 316 (halted) arrived in 52 subscription-minutes.
+- No one-sided stall (one side silent while the other updates) reproduced on FX depth.
+- **Not probed:** US stock depth during US trading hours; a 317 reset (which rows TWS resends
+  after it); depth longer than 26 minutes.
 
 ### Long historical bar requests take minutes
 

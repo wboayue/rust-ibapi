@@ -349,6 +349,23 @@ and [order lists](orders.md#order-and-execution-lists-during-an-internet-cut).
   12:21:12.589 code=1102 "... restored - data maintained. All data farms are connected: cashfarm; usopt; usfarm; cashhmds; ushmds; secdefnj."
   ```
 
+- 2026-11-28 (weekend, paper TWS, server 223; Wi-Fi off for 300 s, 5 s, 10 s and 720 s): both long
+  cuts ended in 1102 with the API socket up (no client's socket dropped). 1100 came 48 s
+  (300 s cut) and 139 s (720 s cut) after the cut. The 12-minute cut brought a second 1100 26 s
+  after the network returned and 3 s before the 1102:
+
+  ```text
+  22:45:39.668 [net] NET down at 22:45:37.666 (unreachable: 1.1.1.1:443: Network is unreachable (os error 51); 8.8.8.8:443: Network is unreachable (os error 51))
+  22:47:56.832 [notice/client] code=1100 req=- "Connectivity between IBKR and Trader Workstation has been lost."
+  22:57:48.529 [net] NET up at 22:57:48.520 (connect 1.1.1.1:443 in 8 ms)
+  22:58:14.904 [notice/client] code=1100 req=- "Connectivity between IBKR and Trader Workstation has been lost."
+  22:58:17.875 [notice/client] code=1102 req=- "Connectivity between IBKR and Trader Workstation has been restored - data maintained. All data farms are connected: cashfarm; usopt; usfarm; cashhmds; ushmds; secdefnj."
+  ```
+
+- The 5 s and 10 s cuts (22:41:36.525 to 22:41:45.592, 22:43:26.338 to 22:43:40.429) brought no
+  1100, 1101, 1102 or farm notice.
+- In the 300 s cut both HMDS farms reported 2105 (`cashhmds` 10.5 s, `ushmds` 15.4 s after the
+  cut) and 2106 before the 1102; neither sent 2107.
 - Streams opened before the cut: market data, tick-by-tick, depth and realtime bars resumed on
   the same request 0.5 to 1.5 s before the 1102. A re-request at the last farm OK or the 1102
   delivered 3.4 to 4.4 s later. 2026-11-26: they resumed within [-2.2, +0.9] s of the 1102;
@@ -376,7 +393,33 @@ and [order lists](orders.md#order-and-execution-lists-during-an-internet-cut).
   resumes on its own; an outage that drops the API socket; stocks, futures; IB Gateway. A
   competing session is in [10197 from a competing live
   session](#10197-from-a-competing-live-session); a TWS restart is in [TWS restart and
-  reconnect](#tws-restart-and-reconnect).
+  reconnect](#tws-restart-and-reconnect); a client that connects during an outage is in [A
+  session that connects during an internet
+  outage](#a-session-that-connects-during-an-internet-outage).
+
+### A session that connects during an internet outage
+
+*Live 2026-11-28 22:31-22:38 UTC (weekend), paper TWS, server 223; Wi-Fi off for 300 s; client A
+connected before the cut, client B connected 0.1 s after A's 1100; #1300.*
+
+- B got no 1100. In its handshake TWS sent notice 2110, then a status for each farm (2104
+  `usfuture` OK, the others broken). At the restore B got the same 1102 as A, 0.12 s later:
+
+  ```text
+  22:32:10.700 [notice/A] code=1100 req=- "Connectivity between IBKR and Trader Workstation has been lost."
+  22:32:12.805 [notice/B] code=2110 req=- "Connectivity between Trader Workstation and server is broken. It will be restored automatically."
+  22:32:12.805 [notice/B] code=2104 req=- "Market data farm connection is OK:usfuture" farm=MarketData/Ok/usfuture
+  22:32:12.805 [notice/B] code=2103 req=- "Market data farm connection is broken:cashfarm" farm=MarketData/Broken/cashfarm
+  22:37:08.130 [notice/A] code=1102 req=- "Connectivity between IBKR and Trader Workstation has been restored - data maintained. All data farms are connected: cashfarm; usopt; usfarm; cashhmds; ushmds; secdefnj."
+  22:37:08.251 [notice/B] code=1102 req=- "Connectivity between IBKR and Trader Workstation has been restored - data maintained. All data farms are connected: cashfarm; usopt; usfarm; cashhmds; ushmds; secdefnj."
+  ```
+
+- B's only link notice (1100, 1101, 1102) was the 1102.
+- The clients connected before the cut got no 2110, in this run and in the earlier ones (see
+  [Internet cut](#internet-cut-restore-notices-and-which-streams-resume)).
+- So a session that begins inside an outage learns of it from 2110, not 1100.
+- **Not probed:** a session that connects after the cut but before TWS sends 1100; 2110 to a
+  session that has already seen 1100, 1101 or 1102; IB Gateway.
 
 ### 10197 from a competing live session
 
@@ -424,10 +467,116 @@ one adapter client; #1300, #1315.*
   during the restart were not back-filled (4 slots lost), unlike the burst after an internet cut on
   the same request ([Real-time 5-second bars after an internet
   cut](market-data.md#real-time-5-second-bars-after-an-internet-cut)).
+- 2026-11-29 (weekend, automatic restart at 00:30:00 UTC): TWS closed every client's socket with
+  end of file:
+
+  ```text
+  00:30:00.547 [lib] ERROR ibapi::transport::r#async: Connection error detected, attempting to reconnect: Io(Custom { kind: UnexpectedEof, error: "early eof" })
+  ```
+
+- 2026-11-29 (Sunday, automatic restart at 07:07:00 UTC, server 223; the 00:30 record above ends
+  at the socket loss, this one continues onto the new session): the socket dropped at 07:07:00.735,
+  the port refused connections for 12 s, and the clients' library reconnect completed at
+  07:07:19.666. On the new session TWS sent farm notices 2103, 2104, 2106 and 2158, the first at
+  07:07:19.660 (the probe's summary dates the first farm OK after the cut at 07:07:19.664), with
+  `usopt` broken, then OK 0.25 s later. No 1100, 1101 or 1102 arrived on any client: the probe
+  counted `1100/1101/1102 on any client after the restart: 0`, and its summary reads
+  `TWS 1101/1102:             -` and `1100: not sent`. Unlike the 00:30 run, this run got a
+  session on the new connection, so it is the evidence that a new session after a restart gets no
+  link notice.
 - A later restart (2026-11-29) and the orders it kept and lost:
   [Orders across a TWS restart](orders.md#orders-across-a-tws-restart).
-- **Not probed:** a restart that needs a login or a manual quit, how long 10141 lasts then, a
-  first connect during the 10141 phase, IB Gateway.
+- **Not probed:** a restart that needs a login or a manual quit, IB Gateway. A restart that left
+  the disclaimer waiting is in
+  [A paper TWS waiting at its disclaimer after a restart](#a-paper-tws-waiting-at-its-disclaimer-after-a-restart).
+
+### A paper TWS waiting at its disclaimer after a restart
+
+*Live 2026-11-29 00:30-00:49 UTC (weekend, automatic restart), paper TWS, server 223, macOS;
+clients connecting once a second, and one `connect_retry_for(90 s)` client started 10 s after the
+drop; #1300.*
+
+- TWS refused the port for 15 s. From then on it accepted each connection, sent notice 10141 and
+  reset the socket 0.5 to 2.8 s later, on every attempt, still at 00:49:21. TWS showed its paper
+  disclaimer dialog, which waits for a person to accept it:
+
+  ```text
+  00:30:15.632 [attempt] 00:30:15.632 port: Connection refused (os error 61) (ConnectionRefused)
+  00:30:16.634 [attempt] 00:30:16.634 port accepts
+  00:30:18.906 [lib] ERROR ibapi::messages::notice: [10141] Paper trading disclaimer must first be accepted for API connection.
+  00:30:19.424 [attempt] 00:30:16.634 failed: Connection reset by peer (os error 54) (Io(Os { code: 54, kind: ConnectionReset, message: "Connection reset by peer" }))
+  00:49:21.731 [lib] ERROR ibapi::messages::notice: [10141] Paper trading disclaimer must first be accepted for API connection.
+  00:49:22.239 [check] ORDERS UNKNOWN: connect failed: Connection reset by peer (os error 54)
+  ```
+
+- After the two weekday restarts in
+  [TWS restart and reconnect](#tws-restart-and-reconnect) the same 10141 cleared within 15 s with no
+  dialog. A client cannot tell the two forms apart from the notice.
+- The same paper TWS restarted again at 07:07 UTC that day and the port reopened with no 10141; see
+  [A paper TWS restart that refuses the port, then connects](#a-paper-tws-restart-that-refuses-the-port-then-connects).
+- The `connect_retry_for(90 s)` client retried each refusal and each reset after 10141, waited
+  1, 2, 3, 5, 8, 13, 21 and 30 s, cut its last wait to 1.6 s to end on the budget, and failed with
+  the notice:
+
+  ```text
+  00:30:10.596 [retry] client 9884: connect with connect_retry_for(90 s)
+  00:30:10.597 [lib] INFO ibapi::connection::r#async: connect failed: Connection refused (os error 61); retrying in 1s
+  00:30:19.424 [lib] INFO ibapi::connection::r#async: connect failed: Connection reset by peer (os error 54); retrying in 5s
+  00:31:38.987 [lib] INFO ibapi::connection::r#async: connect failed: Connection reset by peer (os error 54); retrying in 1.609231625s
+  00:31:41.114 [retry] client 9884: failed after 90.5 s: [10141] Paper trading disclaimer must first be accepted for API connection.
+  ```
+
+- No session could be established, so nothing was seen of what comes back after the restart.
+- **Not probed:** how the close after 10141 presents on Linux or Windows; whether held and resting
+  orders and subscriptions survive such a restart once the disclaimer is accepted; IB Gateway; a
+  live account.
+
+### A paper TWS restart that refuses the port, then connects
+
+*Live 2026-11-29 07:04-07:07 UTC (Sunday, markets closed, automatic restart at 07:07:00 UTC), paper
+TWS, server 223, macOS; clients connecting once a second from the socket loss, and one
+`connect_retry_for(90 s)` client started 10 s after it; a person was present; #1368.*
+
+- The socket dropped at 07:07:00.735. TWS refused the port on 12 attempts, once a second, accepted
+  the 13th at 07:07:12.768, and the session was established at 07:07:16.355. No attempt met 10141
+  or a reset. The person at the machine confirmed that no disclaimer dialog appeared and that
+  nothing was clicked:
+
+  ```text
+  07:07:00.735 [attempt] 07:07:00.735 port: Connection refused (os error 61) (ConnectionRefused)
+  07:07:11.767 [attempt] 07:07:11.767 port: Connection refused (os error 61) (ConnectionRefused)
+  07:07:12.769 [attempt] 07:07:12.768 port accepts
+  07:07:16.355 [attempt] 07:07:12.768 connected
+  ```
+
+- The `connect_retry_for(90 s)` client, started 10 s after the drop, retried its first two refusals
+  after 1 s and 2 s and connected 5.8 s after it started. This is the success path of the policy
+  in [First connect while TWS restarts](../state-machines.md#first-connect-while-tws-restarts) seen
+  live, and the first refusal's 1 s wait is the policy's first row:
+
+  ```text
+  07:07:10.737 [retry] client 9884: connect with connect_retry_for(90 s)
+  07:07:10.738 [lib] INFO ibapi::connection::r#async: connect failed: Connection refused (os error 61); retrying in 1s
+  07:07:11.741 [lib] INFO ibapi::connection::r#async: connect failed: Connection refused (os error 61); retrying in 2s
+  07:07:16.531 [retry] client 9884: connected after 5.8 s
+  ```
+
+- A paper TWS restart has shown three forms, each starting with the socket closing and the port
+  refused:
+  - refused, then connected, with no 10141 and no reset (this entry);
+  - refused, then 10141 with resets for under 15 s (two weekday restarts, 2026-11-26; see
+    [TWS restart and reconnect](#tws-restart-and-reconnect));
+  - refused, then 10141 until a person accepts the disclaimer (2026-11-29 00:30; see
+    [A paper TWS waiting at its disclaimer after a restart](#a-paper-tws-waiting-at-its-disclaimer-after-a-restart)).
+- The same paper TWS showed the disclaimer dialog at the 00:30 automatic restart and none at the
+  07:07 one, about 6.5 hours later. What decides it is not known; the 00:30 restart followed the
+  daily reset window and four internet cuts.
+- At the 07:07 restart TWS also showed a dialog saying that TWS needs to be upgraded, as reported
+  by the person present; its text was not captured in a log. It did not block the API, as sessions
+  were established at 07:07:16. The paper disclaimer refuses API connections until it is accepted;
+  the upgrade notice does not.
+- **Not probed:** the cause of the dialog; the text of the upgrade notice; how the refusal presents
+  on Linux or Windows; IB Gateway; a live account.
 
 ### A TWS stall leaves historical, contract-detail and completed-order requests unanswered
 

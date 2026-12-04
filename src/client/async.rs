@@ -22,9 +22,9 @@ use crate::transport::{
 };
 use crate::Error;
 
-use super::handshake_state::{HandshakeState, ServerVersion};
 use super::id_generator::ClientIdManager;
 use super::ids::{OrderId, RequestId};
+use super::server_assigned::{ServerAssigned, ServerVersion};
 
 /// Asynchronous TWS API Client
 pub struct Client {
@@ -76,7 +76,9 @@ impl Client {
     /// # Errors
     ///
     /// [`Error::ClientIdInUse`] when another connection holds `client_id`;
-    /// connect with a different id. Not retried here.
+    /// connect with a different id. [`Error::PaperDisclaimerNotAccepted`] when
+    /// a paper TWS is not taking API sessions yet; accept its disclaimer, or
+    /// use `ClientBuilder::connect_retry_for`. Neither is retried here.
     ///
     /// # Examples
     ///
@@ -129,7 +131,7 @@ impl Client {
         notice_sender: broadcast::Sender<NoticeEvent>,
         channel_capacity: usize,
     ) -> Result<Client, Error> {
-        let connection = AsyncConnection::connect(config.connection, notice_sender).await?;
+        let connection = AsyncConnection::connect_retrying(config.connection, notice_sender, config.connect_retry).await?;
         let connection_metadata = connection.connection_metadata().await;
 
         let message_bus = Arc::new(AsyncTcpMessageBus::with_channel_capacity(connection, channel_capacity));
@@ -138,10 +140,10 @@ impl Client {
         client.one_shot_timeout = config.one_shot_timeout;
         client.historical_pacer = config.historical_pacer;
 
-        // Share the state a reconnect's handshake refreshes (order-id floor,
-        // server version) with the bus; must be installed before the
+        // Share the state TWS assigns (order-id floor, server version) with the
+        // bus, which refreshes it; must be installed before the
         // processing task starts.
-        message_bus.set_handshake_state(client.handshake_state());
+        message_bus.set_server_assigned(client.server_assigned());
         if let Some(limiter) = config.rate_limiter {
             message_bus.set_rate_limiter(limiter);
         }
@@ -168,9 +170,9 @@ impl Client {
         Ok(client)
     }
 
-    /// The state the transport refreshes on reconnect, sharing this client's.
-    fn handshake_state(&self) -> HandshakeState {
-        HandshakeState {
+    /// The state TWS assigns, sharing this client's, for the transport to refresh.
+    fn server_assigned(&self) -> ServerAssigned {
+        ServerAssigned {
             order_ids: self.id_manager.clone(),
             server_version: self.server_version.clone(),
         }
@@ -305,6 +307,50 @@ impl Client {
         self.message_bus.is_connected()
     }
 
+    /// TWS's link to IB and the data farms, as TWS's notices and the transport
+    /// report them: a snapshot of [`LinkState`](crate::notices::LinkState).
+    ///
+    /// The client applies each global notice before the notice stream
+    /// delivers it, so on a notice from the stream the state already includes
+    /// it; the notice stream is the way to be told of a change. A link in
+    /// `TwsLink::Unknown` has reported nothing since the session began, which
+    /// is what a healthy session looks like: how long to distrust it is the
+    /// caller's choice. A session that connects during an outage reads
+    /// `TwsLink::Lost` from the 2110 TWS sends in its handshake. Key a cache of
+    /// conclusions on `(session, epoch)`; see [`LinkState`](crate::notices::LinkState).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::notices::TwsLink;
+    /// use ibapi::Client;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///     let mut notices = client.notice_stream();
+    ///     let mut learned_at = None;
+    ///
+    ///     while let Some(event) = notices.next().await {
+    ///         let link = client.link_state();
+    ///         if learned_at.is_some_and(|key| key != (link.session, link.epoch)) {
+    ///             println!("[{event}] link changed: drop what the old link taught");
+    ///         }
+    ///         learned_at = Some((link.session, link.epoch));
+    ///         match link.tws {
+    ///             TwsLink::Up => println!("TWS reports its link to IB up"),
+    ///             TwsLink::Lost { since } => println!("link to IB lost {:?} ago", since.elapsed()),
+    ///             TwsLink::Unknown { since } => println!("nothing reported for {:?}", since.elapsed()),
+    ///             _ => println!("{:?}", link.tws),
+    ///         }
+    ///         println!("farms: {:?}, data lost {} times", link.farms, link.data_losses);
+    ///     }
+    /// }
+    /// ```
+    pub fn link_state(&self) -> crate::notices::LinkState {
+        self.message_bus.link_state()
+    }
+
     /// Resolves once the client is connected to TWS/IB Gateway again, so a
     /// stream loop can resubscribe after [`Error::is_connection_lost`].
     ///
@@ -371,6 +417,8 @@ impl Client {
     /// request's first item. Its `Bars` hold the outage's bars and overlap the bars already
     /// received: replace them, don't append. The recoveries probed are the 1102 and the HMDS
     /// farm's OK; a 1101, or a broken farm going inactive, is treated the same, unprobed.
+    /// It reads them from [`link_state`](Self::link_state), so a lagging notice stream
+    /// does not hide one.
     ///
     /// The wait has no time limit: a request sent before TWS recovers is held until it does,
     /// and in the probe where TWS reported no recovery it answered no request for 27 minutes.
@@ -571,9 +619,17 @@ impl Client {
     }
 
     /// How long a shared one-shot (answered without a request id) waits for
-    /// TWS's answer. Never unbounded: a TWS error can't end the wait.
+    /// TWS's answer. `no_one_shot_timeout` keeps the default bound, since a TWS
+    /// error can't end the wait. Callers treat a value past the clock's range
+    /// (such as `Duration::MAX`) as no deadline.
     pub(crate) fn one_shot_wait(&self) -> Duration {
         self.one_shot_timeout.shared()
+    }
+
+    /// The bound set with `ClientBuilder::one_shot_timeout`; `None` when the
+    /// client keeps the defaults or set `no_one_shot_timeout`.
+    pub(crate) fn one_shot_fixed(&self) -> Option<Duration> {
+        self.one_shot_timeout.fixed()
     }
 
     /// Allocates a request ID for a request this crate sends.
