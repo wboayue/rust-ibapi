@@ -997,20 +997,25 @@ async fn historical_data_resend_takes_a_pacer_slot_without_waiting() {
     let pacer = crate::market_data::historical::HistoricalPacer::new(1, std::time::Duration::from_secs(600));
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3).with_historical_pacer(pacer.clone());
     let sent = std::sync::Mutex::new(Vec::new());
+    let contract = test_contract();
 
-    client
-        .historical_data(&test_contract(), BarSize::Sec5)
+    let mut fetch = std::pin::pin!(client
+        .historical_data(&contract, BarSize::Sec5)
         .duration(Duration::seconds(1800))
         .fetch_with_send_callback(|id| {
             let count = count_proto_msgs(&message_bus.request_messages(), OutgoingMessages::RequestHistoricalData);
             sent.lock().unwrap().push((id, count));
-        })
-        .await
-        .expect("the reset must be retried, not surfaced");
+        }));
+    let now = tokio::time::Instant::now();
+    let std::task::Poll::Ready(result) = futures::poll!(&mut fetch) else {
+        panic!("resend waited with the stub connection and reply already ready");
+    };
+    result.expect("the reset must be retried, not surfaced");
 
+    assert_eq!(tokio::time::Instant::now(), now);
     assert_eq!(request_message_count(&message_bus), 2, "the retry must re-send the request");
     assert_eq!(pacer.reserved(std::time::Instant::now()), 2, "the resend takes a slot");
-    assert_eq!(sent.into_inner().unwrap(), [(TEST_REQ_ID_FIRST, 1), (TEST_REQ_ID_FIRST + 1, 2)]);
+    assert_eq!(*sent.lock().unwrap(), [(TEST_REQ_ID_FIRST, 1), (TEST_REQ_ID_FIRST + 1, 2)]);
 }
 
 #[tokio::test]

@@ -893,19 +893,27 @@ fn historical_data_resend_takes_a_pacer_slot_without_waiting() {
     );
     let pacer = crate::market_data::historical::HistoricalPacer::new(1, std::time::Duration::from_secs(600));
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3).with_historical_pacer(pacer.clone());
-    let sent = std::cell::RefCell::new(Vec::new());
-
-    client
-        .historical_data(&Contract::stock("MSFT").build(), BarSize::Sec5)
-        .duration(Duration::seconds(1800))
-        .fetch_with_send_callback(|id| {
-            sent.borrow_mut().push((id, historical_requests_and_cancels(&message_bus).0));
-        })
-        .expect("the reset must be retried, not surfaced");
+    let (finished, result) = std::sync::mpsc::channel();
+    let bus = Arc::clone(&message_bus);
+    let worker = std::thread::spawn(move || {
+        let sent = std::cell::RefCell::new(Vec::new());
+        let data = client
+            .historical_data(&Contract::stock("MSFT").build(), BarSize::Sec5)
+            .duration(Duration::seconds(1800))
+            .fetch_with_send_callback(|id| {
+                sent.borrow_mut().push((id, historical_requests_and_cancels(&bus).0));
+            });
+        let _ = finished.send((data, sent.into_inner()));
+    });
+    let (data, sent) = result
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("resend did not finish within the failure deadline");
+    worker.join().unwrap();
+    data.expect("the reset must be retried, not surfaced");
 
     assert_eq!(historical_requests_and_cancels(&message_bus).0, 2, "the retry must re-send the request");
     assert_eq!(pacer.reserved(std::time::Instant::now()), 2, "the resend takes a slot");
-    assert_eq!(sent.into_inner(), [(TEST_REQ_ID_FIRST, 1), (TEST_REQ_ID_FIRST + 1, 2)]);
+    assert_eq!(sent, [(TEST_REQ_ID_FIRST, 1), (TEST_REQ_ID_FIRST + 1, 2)]);
 }
 
 #[test]
