@@ -2,7 +2,6 @@
 name: implement-issue
 description: Take a reviewed GitHub issue from plan to open PR — start from /review-issue's plan file and the owner's chosen alternative, implement, run the gates, smoke test against the paper gateway, independent review, and a PR body that states the problem, the change with code, and the alternatives considered. Runs /review-issue first if no plan exists; stops for the owner's choice of approach unless one is recorded or --auto.
 argument-hint: "<issue number> [--auto]"
-disable-model-invocation: true
 ---
 
 # Implement an issue
