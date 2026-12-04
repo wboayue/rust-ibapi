@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `open_orders` and `all_open_orders` return `Error::TwsLinkLost` while TWS reports loss of its link
+  to IB, preventing unanswered listings from piling up during the outage.
+
 ## [6.1.0] - 2026-12-04
 
 ### Added

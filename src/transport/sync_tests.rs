@@ -1969,6 +1969,53 @@ fn overlapping_shared_request_reads_its_own_reply() -> Result<(), Error> {
     Ok(())
 }
 
+#[test]
+fn open_orders_refused_while_tws_link_is_lost() -> Result<(), Error> {
+    use crate::messages::IncomingMessages as M;
+    use crate::messages::OutgoingMessages as O;
+
+    let (stream, bus) = make_bus();
+    let _before_loss = bus.send_shared_request(O::RequestOpenOrders, b"before loss")?;
+    let before_loss = stream.captured();
+
+    stream.push_inbound(error_frame(-1, 1100, "Connectivity lost"));
+    bus.dispatch()?;
+
+    for request in [O::RequestOpenOrders, O::RequestAllOpenOrders] {
+        let result = bus.send_shared_request(request, b"refused");
+        assert!(matches!(result, Err(Error::TwsLinkLost)), "{request:?} was not refused");
+        assert_eq!(stream.captured(), before_loss, "{request:?} wrote to the socket");
+        assert_eq!(unanswered(&bus, M::OpenOrderEnd), 1, "{request:?} changed the reply queue");
+    }
+
+    stream.push_inbound(error_frame(-1, 1102, "Connectivity restored"));
+    bus.dispatch()?;
+    let restored = bus.send_shared_request(O::RequestAllOpenOrders, b"restored")?;
+    for order_id in [41, 42] {
+        stream.push_inbound(binary_proto(
+            M::OpenOrder as i32,
+            &crate::proto::OpenOrder {
+                order_id: Some(order_id),
+                ..Default::default()
+            },
+        ));
+        bus.dispatch()?;
+        stream.push_inbound(binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}));
+        bus.dispatch()?;
+    }
+
+    let reply: Vec<_> = std::iter::from_fn(|| restored.try_next_routed())
+        .map(|item| match item {
+            RoutedItem::Response(message) => (message.message_type(), message.order_id()),
+            other => panic!("unexpected item {other:?}"),
+        })
+        .collect();
+    assert_eq!(stream.captured(), [before_loss, encode_raw_length(b"restored")].concat());
+    assert_eq!(reply, [(M::OpenOrder, Some(42)), (M::OpenOrderEnd, None)]);
+    assert_eq!(unanswered(&bus, M::OpenOrderEnd), 0);
+    Ok(())
+}
+
 /// `all_open_orders` overlapping `open_orders` reads its own result set:
 /// both replies carry `OpenOrder` frames and `OpenOrderEnd`, and TWS sends
 /// the own-orders reply first.
@@ -2172,11 +2219,17 @@ fn positions_unavailable_during_a_write_spares_the_request_being_written() -> Re
     let first = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
     let (sender, receiver) = channel::unbounded();
     let lease = Lease::new();
-    bus.shared_channels
-        .subscribe(OutgoingMessages::RequestPositions, None, sender, lease.downgrade(), || {
+    bus.shared_channels.subscribe(
+        OutgoingMessages::RequestPositions,
+        None,
+        sender,
+        lease.downgrade(),
+        &bus.connection.notice_broadcaster.link,
+        || {
             stream.push_inbound(error_frame(-1, POSITIONS_UNAVAILABLE_CODE, POSITIONS_UNAVAILABLE_MSG));
             bus.dispatch()
-        })?;
+        },
+    )?;
 
     assert!(
         matches!(first.try_next_routed(), Some(RoutedItem::Notice(notice)) if notice.code == POSITIONS_UNAVAILABLE_CODE),

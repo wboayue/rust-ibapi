@@ -230,10 +230,12 @@ impl SharedChannels {
         account: Option<&AccountId>,
         sender: Sender<RoutedItem>,
         lease: LeaseRef,
+        link: &LinkWatch,
         write: impl FnOnce() -> Result<(), Error>,
     ) -> Result<SharedTicket, Error> {
         let mut counts = lock(&self.counts);
         counts.check_account_updates(account)?;
+        link.check_shared_request(message_type)?;
         let seed = match account {
             Some(account) if counts.is_account_updates_live(account) => Seed::FromStream,
             Some(_) => Seed::StartRecording,
@@ -1136,11 +1138,14 @@ impl<S: Stream> TcpMessageBus<S> {
         let (sender, receiver) = channel::unbounded();
         let lease = Lease::new();
         self.throttle(message);
-        let ticket = self
-            .shared_channels
-            .subscribe(message_type, account, sender.clone(), lease.downgrade(), || {
-                self.write_in_session(session, message)
-            })?;
+        let ticket = self.shared_channels.subscribe(
+            message_type,
+            account,
+            sender.clone(),
+            lease.downgrade(),
+            &self.connection.notice_broadcaster.link,
+            || self.write_in_session(session, message),
+        )?;
 
         // The lease is the drop signal's identity: `Signal::Shared` removes
         // exactly this registration.

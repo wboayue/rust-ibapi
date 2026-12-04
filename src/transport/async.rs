@@ -1257,7 +1257,10 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         self.throttle(&message).await;
         let started = AtomicBool::new(false);
         let write = || self.write_in_session_tracked(session, &message, &started);
-        let shared = self.shared_channels.subscribe(message_type, account, &started, write).await?;
+        let shared = self
+            .shared_channels
+            .subscribe(message_type, account, &started, &self.connection.notice_broadcaster.link, write)
+            .await?;
 
         Ok(AsyncInternalSubscription::with_cleanup(shared.receiver, self.cleanup_sender.clone())
             .shared(shared.ticket, shared.skip)

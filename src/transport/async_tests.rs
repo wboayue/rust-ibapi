@@ -1311,12 +1311,16 @@ async fn positions_unavailable_during_a_write_spares_the_request_being_written()
     let mut first = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
     let (finish_write, can_finish) = tokio::sync::oneshot::channel();
     let started = AtomicBool::new(false);
-    let mut pending = std::pin::pin!(bus
-        .shared_channels
-        .subscribe(OutgoingMessages::RequestPositions, None, &started, || async {
+    let mut pending = std::pin::pin!(bus.shared_channels.subscribe(
+        OutgoingMessages::RequestPositions,
+        None,
+        &started,
+        &bus.connection.notice_broadcaster.link,
+        || async {
             can_finish.await.unwrap();
             Ok(())
-        }));
+        }
+    ));
     assert!(pending.as_mut().now_or_never().is_none());
 
     stream.push_inbound(error_frame(-1, POSITIONS_UNAVAILABLE_CODE, POSITIONS_UNAVAILABLE_MSG));
@@ -1475,6 +1479,33 @@ async fn route_frames(stream: &MemoryStream, bus: &AsyncTcpMessageBus<MemoryStre
     }
 }
 
+#[tokio::test]
+async fn open_orders_refused_while_tws_link_is_lost() {
+    use crate::messages::IncomingMessages as M;
+    use crate::messages::OutgoingMessages as O;
+
+    let (stream, bus) = make_bus();
+    let _before_loss = open_orders_subscription(&bus).await;
+    let before_loss = stream.captured();
+
+    route_frames(&stream, &bus, [error_frame(-1, 1100, "Connectivity lost")]).await;
+
+    for request in [O::RequestOpenOrders, O::RequestAllOpenOrders] {
+        let result = bus.send_shared_request(request, b"refused".to_vec()).await;
+        assert!(matches!(result, Err(Error::TwsLinkLost)), "{request:?} was not refused");
+        assert_eq!(stream.captured(), before_loss, "{request:?} wrote to the socket");
+        assert_eq!(bus.shared_channels.unanswered(M::OpenOrderEnd), 1, "{request:?} changed the reply queue");
+    }
+
+    route_frames(&stream, &bus, [error_frame(-1, 1102, "Connectivity restored")]).await;
+    let mut restored = bus.send_shared_request(O::RequestAllOpenOrders, b"restored".to_vec()).await.unwrap();
+    route_frames(&stream, &bus, open_orders_reply(41).into_iter().chain(open_orders_reply(42))).await;
+
+    assert_eq!(stream.captured(), [before_loss, encode_raw_length(b"restored")].concat());
+    assert_eq!(queued_open_orders(&mut restored), [Some(42), None]);
+    assert_eq!(bus.shared_channels.unanswered(M::OpenOrderEnd), 0);
+}
+
 /// A clone of a subscription still skipping an earlier reply skips what the
 /// original has left to skip, whether or not the earlier end marker was
 /// dispatched before the clone was made, and reads the same own reply.
@@ -1579,12 +1610,16 @@ async fn shared_reset_retires_receivers_during_pending_write() {
     let mut original = open_orders_subscription(&bus).await;
     let (finish_write, can_finish) = tokio::sync::oneshot::channel();
     let started = AtomicBool::new(false);
-    let mut pending = std::pin::pin!(bus
-        .shared_channels
-        .subscribe(OutgoingMessages::RequestOpenOrders, None, &started, || async {
+    let mut pending = std::pin::pin!(bus.shared_channels.subscribe(
+        OutgoingMessages::RequestOpenOrders,
+        None,
+        &started,
+        &bus.connection.notice_broadcaster.link,
+        || async {
             can_finish.await.unwrap();
             Ok(())
-        }));
+        }
+    ));
     assert!(pending.as_mut().now_or_never().is_none());
 
     let mut reset = std::pin::pin!(bus.reset_channels());

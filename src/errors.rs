@@ -137,6 +137,11 @@ pub enum Error {
     #[error("reconnecting")]
     Reconnecting,
 
+    /// An open-orders request was refused before writing because TWS reported that its link to IB was lost.
+    /// Retry after TWS reports restoration through `Client::link_state`.
+    #[error("TWS lost its link to IB")]
+    TwsLinkLost,
+
     /// Operation was cancelled by user or system.
     #[error("canceled")]
     Cancelled,
@@ -538,6 +543,7 @@ impl Error {
     /// | [`AlreadySubscribed`](Error::AlreadySubscribed) | a second order update stream (not an order call), which writes nothing |
     /// | [`AccountUpdatesInUse`](Error::AccountUpdatesInUse) | the account-updates slot check (not an order call), before the request is written |
     /// | [`Reconnecting`](Error::Reconnecting) | the send gate, when the request's session has ended |
+    /// | [`TwsLinkLost`](Error::TwsLinkLost) | an open-orders request while TWS reports its link to IB is lost |
     ///
     /// `false` for every other variant, since none of them guarantees that nothing was written.
     /// The ones an order call, or a retried one-shot request, can get:
@@ -590,7 +596,8 @@ impl Error {
             | Error::ServerVersion { .. }
             | Error::AlreadySubscribed
             | Error::AccountUpdatesInUse { .. }
-            | Error::Reconnecting => true,
+            | Error::Reconnecting
+            | Error::TwsLinkLost => true,
             Error::Io(_)
             | Error::Parse { .. }
             | Error::ConnectionFailed
@@ -662,6 +669,7 @@ impl Clone for Error {
             Error::UnsupportedTimeZone(s) => Error::UnsupportedTimeZone(s.clone()),
             Error::ConnectionReset => Error::ConnectionReset,
             Error::Reconnecting => Error::Reconnecting,
+            Error::TwsLinkLost => Error::TwsLinkLost,
             Error::Cancelled => Error::Cancelled,
             Error::Shutdown => Error::Shutdown,
             Error::UnexpectedResponse(m) => Error::UnexpectedResponse(m.clone()),
