@@ -1386,17 +1386,25 @@ fn historical_ticks_writes_no_cancel_below_its_server_version() {
     assert_eq!(tick_requests_and_cancels(&bus), (1, 0));
 }
 
-/// A TWS rejection is the error, with its code.
+/// A TWS rejection is the result, with its code: nothing after it is awaited. A decoder that
+/// continued past the code would end in `UnexpectedEndOfStream` here instead.
 #[test]
 fn historical_ticks_rejection_is_the_error() {
-    let rejection = proto_error_response(TEST_REQ_ID_FIRST, 10187, "Failed to request historical ticks:Max length exceeded");
-    let (result, _bus) = fetch_last(vec![rejection]);
-    match result {
-        Err(Error::Notice(notice)) => assert_eq!(
-            (notice.code, notice.message.as_str()),
-            (10187, "Failed to request historical ticks:Max length exceeded")
+    let cases = [
+        ("count over 1000", 10187, "Failed to request historical ticks:Max length exceeded"),
+        // Crypto TRADES ticks: unlike bars, nothing follows 10299 here.
+        (
+            "crypto trades",
+            10299,
+            "Expected what to show is AGGTRADES, please use that instead of TRADES.",
         ),
-        other => panic!("expected the 10187 rejection, got {other:?}"),
+    ];
+    for (name, code, message) in cases {
+        let (result, _bus) = fetch_last(vec![proto_error_response(TEST_REQ_ID_FIRST, code, message)]);
+        match result {
+            Err(Error::Notice(notice)) => assert_eq!((notice.code, notice.message.as_str()), (code, message), "{name}"),
+            other => panic!("{name}: expected the {code} rejection, got {other:?}"),
+        }
     }
 }
 
