@@ -478,7 +478,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// 10299 is logged): AGGTRADES bars for crypto `TRADES`,
     /// TRADES bars for `AGGTRADES` on a stock or future (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`). Request
     /// [`WhatToShow::AggTrades`] for crypto and [`WhatToShow::Trades`] otherwise to get the
-    /// series you name.
+    /// series you name; [`WhatToShow::trades_for`] picks it.
     ///
     /// After [`no_one_shot_timeout`](crate::client::blocking::ClientBuilder::no_one_shot_timeout),
     /// waits without a time limit. Any error before the end marker cancels the request at TWS.
@@ -691,18 +691,18 @@ impl HistoricalDataBuilder<'_, crate::client::sync::Client, DurationOnly> {
     /// With nothing sent: [`Error::Validation`] with
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
     /// [`Duration`] that is not positive; [`Error::InvalidArgument`] for
-    /// [`WhatToShow::Schedule`] or a `buffer_limit` outside
+    /// [`WhatToShow::Schedule`], [`WhatToShow::AggTrades`] or a `buffer_limit` outside
     /// `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT).
     ///
-    /// For crypto, stream `TRADES`. TWS answers it with error 10299 and streams the AGGTRADES
-    /// series anyway; the subscription yields the 10299 as a
-    /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice), then the bars
-    /// and updates. The notice still classifies as an error
+    /// For crypto, stream `TRADES` ([`WhatToShow::trades_for_updates`] picks it). TWS answers it
+    /// with error 10299 and streams the AGGTRADES series anyway; the subscription yields the 10299
+    /// as a [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice), then the
+    /// bars and updates. The notice still classifies as an error
     /// ([`Notice::is_error`](crate::notices::Notice::is_error) is `true`), so match code 10299 before
-    /// stopping on an error notice, or the bars that follow are never read. `AGGTRADES` with live
-    /// updates draws 321 ("Source price not supported with live updates"), which ends the
-    /// subscription: on crypto with no 10299 first, and on a stock, future or forex pair after a
-    /// 10299 (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`).
+    /// stopping on an error notice, or the bars that follow are never read. TWS refused `AGGTRADES`
+    /// with live updates (321, "Source price not supported with live updates") on every type
+    /// tried (crypto, stocks, futures, forex), so it is rejected before sending for every security
+    /// type (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`).
     ///
     /// Dropping the subscription as soon as the 10299 arrives can leave the request running at
     /// TWS. In a paper TWS capture, a cancel sent within about 1 ms of the crypto `TRADES`
@@ -786,7 +786,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// 10299 is logged): AGGTRADES bars for crypto `TRADES`,
     /// TRADES bars for `AGGTRADES` on a stock or future (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`). Request
     /// [`WhatToShow::AggTrades`] for crypto and [`WhatToShow::Trades`] otherwise to get the
-    /// series you name.
+    /// series you name; [`WhatToShow::trades_for`] picks it.
     ///
     /// After [`no_one_shot_timeout`](crate::ClientBuilder::no_one_shot_timeout), waits without
     /// a time limit; to bound one call, wrap the future in `tokio::time::timeout`. Dropping it,
@@ -1005,18 +1005,18 @@ impl HistoricalDataBuilder<'_, crate::client::r#async::Client, DurationOnly> {
     /// With nothing sent: [`Error::Validation`] with
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
     /// [`Duration`] that is not positive; [`Error::InvalidArgument`] for
-    /// [`WhatToShow::Schedule`] or a `buffer_limit` outside
+    /// [`WhatToShow::Schedule`], [`WhatToShow::AggTrades`] or a `buffer_limit` outside
     /// `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT).
     ///
-    /// For crypto, stream `TRADES`. TWS answers it with error 10299 and streams the AGGTRADES
-    /// series anyway; the subscription yields the 10299 as a
-    /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice), then the bars
-    /// and updates. The notice still classifies as an error
+    /// For crypto, stream `TRADES` ([`WhatToShow::trades_for_updates`] picks it). TWS answers it
+    /// with error 10299 and streams the AGGTRADES series anyway; the subscription yields the 10299
+    /// as a [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice), then the
+    /// bars and updates. The notice still classifies as an error
     /// ([`Notice::is_error`](crate::notices::Notice::is_error) is `true`), so match code 10299 before
-    /// stopping on an error notice, or the bars that follow are never read. `AGGTRADES` with live
-    /// updates draws 321 ("Source price not supported with live updates"), which ends the
-    /// subscription: on crypto with no 10299 first, and on a stock, future or forex pair after a
-    /// 10299 (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`).
+    /// stopping on an error notice, or the bars that follow are never read. TWS refused `AGGTRADES`
+    /// with live updates (321, "Source price not supported with live updates") on every type
+    /// tried (crypto, stocks, futures, forex), so it is rejected before sending for every security
+    /// type (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`).
     ///
     /// Dropping the subscription as soon as the 10299 arrives can leave the request running at
     /// TWS. In a paper TWS capture, a cancel sent within about 1 ms of the crypto `TRADES`
