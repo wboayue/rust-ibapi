@@ -128,8 +128,13 @@ fn what_to_show_trades_for_security_type() {
         (SecurityType::CFD, None),
         (SecurityType::Stock, Some(WhatToShow::Trades)),
         (SecurityType::Future, Some(WhatToShow::Trades)),
+        (SecurityType::Option, Some(WhatToShow::Trades)),
+        (SecurityType::FuturesOption, Some(WhatToShow::Trades)),
         (SecurityType::Index, Some(WhatToShow::Trades)),
-        (SecurityType::Unknown("XYZ".into()), Some(WhatToShow::Trades)),
+        (SecurityType::News, None),
+        (SecurityType::Unknown("XYZ".into()), None),
+        (SecurityType::Bond, Some(WhatToShow::Trades)),
+        (SecurityType::ContinuousFuture, Some(WhatToShow::Trades)),
     ];
     for (security_type, expected) in cases {
         assert_eq!(WhatToShow::trades_for(&security_type), expected, "{security_type:?}");

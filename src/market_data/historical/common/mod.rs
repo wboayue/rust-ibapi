@@ -29,3 +29,17 @@ pub(crate) fn validate_historical_data(end_date: Option<OffsetDateTime>, what_to
 
     Ok(())
 }
+
+/// Validate a keep-up-to-date (`subscribe_with_updates`) request on top of
+/// [`validate_historical_data`]. TWS refuses `AGGTRADES` with live updates (321 "Source price not
+/// supported with live updates") on crypto, stocks, futures and forex alike, with nothing after
+/// it (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`).
+pub(crate) fn validate_historical_data_updates(end_date: Option<OffsetDateTime>, what_to_show: WhatToShow) -> Result<(), Error> {
+    validate_historical_data(end_date, what_to_show)?;
+    if what_to_show == WhatToShow::AggTrades {
+        return Err(Error::InvalidArgument(
+            "historical_data().subscribe_with_updates(): TWS refuses WhatToShow::AggTrades with live updates (error 321); use WhatToShow::Trades, which streams crypto too".into(),
+        ));
+    }
+    Ok(())
+}

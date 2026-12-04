@@ -22,6 +22,7 @@ use crate::builder::ValidationError;
 use crate::common::error_helpers;
 use crate::common::request_helpers::{CancellableOneShot, OneShotKind};
 use crate::contracts::SecurityType;
+use crate::market_data::common::{trade_series, TradeSeries};
 use crate::messages::{
     IncomingMessages, Notice, ResponseMessage, NO_SECURITY_DEFINITION_CODE, REQUEST_VALIDATION_CODE, WHAT_TO_SHOW_SUBSTITUTED_CODE,
 };
@@ -952,8 +953,8 @@ pub enum WhatToShow {
     /// notice 10299 ("Expected what to show is AGGTRADES") and is then served
     /// this series; historical ticks are refused with 10299. With `keepUpToDate`
     /// ([`subscribe_with_updates`](HistoricalDataBuilder::subscribe_with_updates))
-    /// TWS refuses `AGGTRADES` with error 321, so a crypto stream needs
-    /// [`Trades`](Self::Trades). On stocks and futures `AGGTRADES` draws 10299
+    /// TWS refuses `AGGTRADES` with error 321 on every type tried, so `subscribe_with_updates`
+    /// rejects it before sending and a crypto stream needs [`Trades`](Self::Trades). On stocks and futures `AGGTRADES` draws 10299
     /// and the `TRADES` bars; on forex, 10299 then 162.
     /// [`trades_for`](Self::trades_for) and [`trades_for_updates`](Self::trades_for_updates) pick
     /// between the two (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`).
@@ -982,8 +983,11 @@ impl WhatToShow {
     /// - Forex pairs, commodities (`XAUUSD`) and CFDs: `None`. TWS answers `TRADES` with error 162
     ///   ("No historical market data"); request [`MidPoint`](Self::MidPoint), [`Bid`](Self::Bid)
     ///   or [`Ask`](Self::Ask) instead.
-    /// - Every other security type: [`Trades`](Self::Trades). An index's TRADES bars carry no
-    ///   volume.
+    /// - Stocks, futures, options, futures options and indices: [`Trades`](Self::Trades). An
+    ///   index's TRADES bars carry no volume.
+    /// - News and [`SecurityType::Unknown`]: `None`.
+    /// - Continuous futures, spreads, warrants, bonds, mutual funds, structured products and event
+    ///   contracts: [`Trades`](Self::Trades) as a default; these were not live-checked.
     ///
     /// Live-checked for stocks, futures, options, futures options, indices, forex, `XAUUSD`, an
     /// index CFD and crypto (`docs/wire-facts/market-data.md#trade-price-whattoshow-by-security-type`).
@@ -999,21 +1003,20 @@ impl WhatToShow {
     /// assert_eq!(WhatToShow::trades_for(&SecurityType::ForexPair), None);
     /// ```
     pub fn trades_for(security_type: &SecurityType) -> Option<Self> {
-        match security_type {
-            SecurityType::Crypto => Some(Self::AggTrades),
-            SecurityType::ForexPair | SecurityType::Commodity | SecurityType::CFD => None,
-            _ => Some(Self::Trades),
-        }
+        trade_series(security_type).map(|series| match series {
+            TradeSeries::Aggregated => Self::AggTrades,
+            TradeSeries::Trades => Self::Trades,
+        })
     }
 
     /// The `whatToShow` that streams trade-price bars for `security_type` with keep-up-to-date
     /// ([`subscribe_with_updates`](HistoricalDataBuilder::subscribe_with_updates)), or `None`
     /// where TWS has no trade data for it.
     ///
-    /// The same as [`trades_for`](Self::trades_for) except for crypto, which takes
-    /// [`Trades`](Self::Trades): TWS refuses `AGGTRADES` with keep-up-to-date (error 321, "Source
-    /// price not supported with live updates") and streams a crypto `TRADES` request after notice
-    /// 10299.
+    /// Always [`Trades`](Self::Trades) where [`trades_for`](Self::trades_for) is `Some`: TWS
+    /// refuses `AGGTRADES` with keep-up-to-date (error 321, "Source price not supported with live
+    /// updates"), so `subscribe_with_updates` rejects it before sending, and streams a crypto
+    /// `TRADES` request after notice 10299.
     ///
     /// Live-checked for crypto, stocks, futures and forex
     /// (`docs/wire-facts/market-data.md#trade-price-whattoshow-by-security-type`).
@@ -1029,10 +1032,7 @@ impl WhatToShow {
     /// assert_eq!(WhatToShow::trades_for_updates(&SecurityType::ForexPair), None);
     /// ```
     pub fn trades_for_updates(security_type: &SecurityType) -> Option<Self> {
-        match security_type {
-            SecurityType::Crypto => Some(Self::Trades),
-            _ => Self::trades_for(security_type),
-        }
+        trade_series(security_type).map(|_| Self::Trades)
     }
 }
 

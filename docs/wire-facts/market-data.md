@@ -312,6 +312,7 @@ MES  daily  "20261125 06:50:06 US/Central"  "20261130 06:50:06 US/Central"
 - The bars of the same requests: an intraday bar's date is epoch seconds (`"1795798800"`) and a
   daily bar's is `yyyymmdd` (`"20261120"`).
 - **Not probed:** the other API date and time settings; the Gateway.
+
 ### Trade-price `whatToShow` by security type
 
 *Live 2026-11-23 Mon 18:55-19:05 ET (FX, crypto and CME Globex open, US equities after hours),
@@ -342,14 +343,9 @@ Accepted trade-price `whatToShow`, or the error a rejected one drew:
 - Realtime TRADES and AGGTRADES on BTC sent identical bars for five 5-second intervals in a row,
   so the realtime 10299 for crypto TRADES that the `AggTrades` rustdoc stated is not what this
   server does.
-- 10299 on crypto TRADES bars is a substitution notice, not a rejection: TWS then sends the bars
-  and `HistoricalDataEnd`, identical to an AGGTRADES request (BTC and ETH, 2026-11-24). It is a
-  rejection only for historical ticks, where nothing follows it. The first run here recorded a
-  client that ended the request on the notice and so dropped the bars.
-- With `keepUpToDate`, BTC and ETH TRADES draw 10299, then the bars, `HistoricalDataEnd` and live
-  updates; a later cancel draws 162. AGGTRADES draws 321 "Source price not supported with live
-  updates" and nothing else, so TRADES is the only way to stream crypto trade bars. AAPL, ES and
-  EUR.USD AGGTRADES with `keepUpToDate` draw 10299, then 321 (2026-11-24, #1298).
+- 10299 on crypto TRADES bars is a substitution, not a rejection, and with `keepUpToDate`
+  AGGTRADES draws 321 on every type tried; see
+  [10299 `whatToShow` substitution](#10299-whattoshow-substitution).
 - Historical ticks TRADES on EUR.USD: TWS answers with one `HistoricalTicks` frame (midpoint
   ticks, size `"0"`, `done`), not `HistoricalTicksLast`. `historical_ticks(..).last()` does not
   read it and waits until its deadline. XAUUSD and IBUS500 drew no ticks and no error in 30 s, and were not
