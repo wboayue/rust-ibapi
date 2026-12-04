@@ -312,6 +312,7 @@ MES  daily  "20261125 06:50:06 US/Central"  "20261130 06:50:06 US/Central"
 - The bars of the same requests: an intraday bar's date is epoch seconds (`"1795798800"`) and a
   daily bar's is `yyyymmdd` (`"20261120"`).
 - **Not probed:** the other API date and time settings; the Gateway.
+
 ### Keep-up-to-date bar updates
 
 *Live 2026-11-24 Tue 09:15-09:35 UTC (FX, crypto and Xetra open; US equities overnight), paper,
@@ -319,9 +320,10 @@ server 223.*
 
 - `reqHistoricalData` with `keepUpToDate`, EUR.USD MIDPOINT (5-second, 30-second, 1-minute and
   5-minute bars), BTC PAXOS MIDPOINT and SAP IBIS TRADES (1-minute bars): `HistoricalDataUpdate`
-  arrives on a 5-second grid of the wall clock, 0.05 to 1 s after each boundary (one outlier at
-  4.3 s). Each carries the bar that holds the 5 seconds just ended, sent even when nothing
-  changed: 16 identical consecutive updates in 3 minutes of SAP, 10 in 5 minutes of EUR.USD.
+  arrives on a 5-second grid of the wall clock, mostly 0.05 to 1 s after each boundary; a bar's
+  last update came up to 2.6 s after it (next bullet), and one update 4.3 s after. Each carries
+  the bar that holds the 5 seconds just ended, sent even when nothing changed: 16 identical
+  consecutive updates in 3 minutes of SAP, 10 in 5 minutes of EUR.USD.
 - A 1-minute bar gets 12 updates. The 12th arrives 0.3 to 2.6 s after the bar ends and carries
   its final values; the next bar's first update arrives 5.3 to 6.1 s after that bar starts. A
   5-second bar gets one update, 5.3 to 9.3 s after it starts, so every update is already final.
@@ -334,9 +336,9 @@ server 223.*
 - MIDPOINT updates send `volume`, `WAP` and `barCount` as `-1`, like the batch. TRADES updates
   send real values, but a bar's first update can report `barCount` 0 with volume 305.
 - Refused or silent: crypto `AGGTRADES` and `BID_ASK` draw 321 "Source price not supported with
-  live updates"; crypto `TRADES` draws 10299 (use AGGTRADES). Without real-time permission (ES,
-  DAX and ESTX50 indices) and for AAPL and NVDA overnight, TWS sends the batch and then no update
-  and no error.
+  live updates"; crypto `TRADES` draws notice 10299 and streams anyway. Without real-time
+  permission (ES, DAX and ESTX50 indices) and for AAPL and NVDA overnight, TWS sends the batch and
+  then no update and no error.
 - **Batch, then nothing** (*11:23 UTC, ES Dec 26 TRADES 1-minute, no real-time permission*): the
   batch's 30 bars ended with the 21:59 UTC bar of the previous day, the last before CME's
   daily break, followed by the batch end and no update in 150 s. `BarCompletion::apply` left

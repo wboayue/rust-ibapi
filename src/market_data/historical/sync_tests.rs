@@ -567,7 +567,8 @@ fn historical_data_streaming_with_updates() {
     );
 }
 
-// Bars from 2023 have ended by now, so each update completes its bar on arrival.
+// Stream items fed to `BarCompletion` with fixed receive times: the 13:21 bar's update at
+// 13:22:00.4 comes after its end and completes it; the 13:22 bar's first update leaves it forming.
 #[test]
 fn historical_data_streaming_bar_completion() {
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
@@ -601,9 +602,14 @@ fn historical_data_streaming_bar_completion() {
 
     let mut completion = BarCompletion::new(BarSize::Min);
     let mut items = Vec::new();
-    for _ in 0..3 {
+    let received = [
+        datetime!(2023-03-15 13:21:20 UTC),
+        datetime!(2023-03-15 13:22:00.4 UTC),
+        datetime!(2023-03-15 13:22:05.4 UTC),
+    ];
+    for received_at in received {
         let update = subscription.next_data().expect("update").expect("expected Ok");
-        items.extend(completion.apply(update));
+        items.extend(completion.apply_at(update, received_at));
     }
 
     let summary: Vec<(bool, BarTimestamp, f64)> = items
@@ -619,7 +625,7 @@ fn historical_data_streaming_bar_completion() {
             (true, BarTimestamp::DateTime(datetime!(2023-03-15 13:20 UTC)), 1.0),
             (false, BarTimestamp::DateTime(datetime!(2023-03-15 13:21 UTC)), 2.0),
             (true, BarTimestamp::DateTime(datetime!(2023-03-15 13:21 UTC)), 2.5),
-            (true, BarTimestamp::DateTime(datetime!(2023-03-15 13:22 UTC)), 3.0),
+            (false, BarTimestamp::DateTime(datetime!(2023-03-15 13:22 UTC)), 3.0),
         ]
     );
 }

@@ -14,7 +14,11 @@ mod tests;
 pub enum StreamedBar {
     /// The current value of a bar that is still forming. A later item revises it.
     Forming(Bar),
-    /// A bar that has ended. No later item revises it.
+    /// A bar that has ended. [`BarCompletion`] hands out no later value for it.
+    ///
+    /// A later historical request can still differ: the last streamed update of a closing-auction
+    /// bar matched the historical reply on open, high, low, close and volume but not on WAP
+    /// (SAP at the Xetra close: 189.4236 streamed, 190.1 historical; live 2026-11-24).
     Completed(Bar),
 }
 
@@ -37,9 +41,15 @@ pub enum StreamedBar {
 ///   session, complete only this way.
 ///
 /// The initial batch's bars are complete except the last, which may still be forming: it is
-/// [`Forming`](StreamedBar::Forming) until the first update. A bar no update follows, such as
-/// the last one before TWS stops sending, stays forming; [`expire`](BarCompletion::expire)
-/// completes it once the local clock is past its end plus a grace the caller chooses.
+/// [`Forming`](StreamedBar::Forming) until the first update, however old it is. A bar no update
+/// follows, such as the last one before TWS stops sending, stays forming;
+/// [`expire`](BarCompletion::expire) completes it once the local clock is past its end plus a
+/// grace the caller chooses.
+///
+/// Bars longer than an hour can be cut short by the session (a US stock's first hourly bar
+/// starts at 09:30), so start plus bar size can fall after the real end. That only completes
+/// such a bar later, on the next bar's first update, never early; bars over an hour were not
+/// probed live.
 ///
 /// At a session break TWS sends nothing until the next session's first bar and never sends bars
 /// for the break: a EUR.USD stream opened during the FX daily break got a batch ending with the
@@ -50,18 +60,22 @@ pub enum StreamedBar {
 /// Bars with volume 0 are TWS's own: they come in historical replies too, and some carry a new
 /// price. They are classified like any other bar.
 ///
-/// The rule reads the local clock when [`apply`](Self::apply) is called, so it holds only while
-/// that clock is within about a second of TWS's and updates are applied as they arrive;
-/// [`apply_at`](Self::apply_at) takes the receive time instead. A local clock ahead of TWS's by
-/// `d` seconds completes a bar on an update TWS sent up to `d` seconds before the bar ended:
-/// with `d` of 5 seconds or more, that is the update before the last one, and the last update,
-/// which can still change the bar, is then dropped as late. A local clock behind TWS's completes the bar only on the next bar's first update,
-/// about 5 seconds later, with the right values.
+/// [`apply`](Self::apply) and [`expire`](Self::expire) read the local clock when called, so
+/// they hold only while that clock is within about a second of TWS's and updates are applied as
+/// they arrive. [`apply_at`](Self::apply_at) and [`expire_at`](Self::expire_at) take the time
+/// instead, for a consumer that applies updates late, replays recorded ones, or tests the rule.
+/// A local clock ahead of TWS's by `d` seconds completes a bar on an update TWS sent up to `d`
+/// seconds before the bar ended: with `d` of 5 seconds or more, that is the update before the
+/// last one, and the last update, which can still change the bar, is then dropped as late. A
+/// local clock behind TWS's completes the bar only on the next bar's first update, about 5
+/// seconds later, with the right values.
 ///
 /// Updates for a bar already completed are dropped. Reuse one `BarCompletion` across a
 /// resubscription: the new batch replays the bars already completed, and they are not
 /// repeated. At a gap in the stream, such as a reconnect or a 10182 notice, call
 /// [`reset`](Self::reset) to drop the forming bar, which rests on updates from before the gap.
+/// [`Client::resubscribing`](crate::Client::resubscribing) reports both as a
+/// [`Gap`](crate::subscriptions::Gap), as in the examples below.
 ///
 /// # Examples
 ///
@@ -72,25 +86,34 @@ pub enum StreamedBar {
 use ibapi::client::blocking::Client;
 use ibapi::contracts::Contract;
 use ibapi::market_data::historical::{BarCompletion, BarSize, StreamedBar, ToDuration, WhatToShow};
+use ibapi::subscriptions::SubscriptionItem;
 
 let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
 let contract = Contract::forex("EUR", "USD").build();
 
-let subscription = client
-    .historical_data(&contract, BarSize::Min)
-    .what_to_show(WhatToShow::MidPoint)
-    .duration(1.days())
-    .subscribe_with_updates()
-    .expect("streaming request failed");
-
 let mut completion = BarCompletion::new(BarSize::Min);
-for update in subscription.iter_data() {
-    let update = update.expect("stream failed");
-    for bar in completion.apply(update) {
-        match bar {
-            StreamedBar::Completed(bar) => println!("completed {bar:?}"),
-            StreamedBar::Forming(bar) => println!("forming {}", bar.close),
+let open = || {
+    client
+        .historical_data(&contract, BarSize::Min)
+        .what_to_show(WhatToShow::MidPoint)
+        .duration(1.days())
+        .subscribe_with_updates()
+};
+for item in client.resubscribing(open) {
+    match item.expect("stream failed") {
+        SubscriptionItem::Data(update) => {
+            for bar in completion.apply(update) {
+                match bar {
+                    StreamedBar::Completed(bar) => println!("completed {bar:?}"),
+                    StreamedBar::Forming(bar) => println!("forming {}", bar.close),
+                }
+            }
         }
+        // The forming bar holds only updates from before the gap; the new batch resends it.
+        SubscriptionItem::Gap(_) => {
+            completion.reset();
+        }
+        _ => {}
     }
 }
 ```
@@ -100,6 +123,7 @@ for update in subscription.iter_data() {
     feature = "async",
     doc = r#"
 ```no_run
+use futures::StreamExt;
 use ibapi::prelude::*;
 use ibapi::market_data::historical::{BarCompletion, StreamedBar};
 
@@ -108,23 +132,30 @@ async fn main() {
     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
     let contract = Contract::forex("EUR", "USD").build();
 
-    let subscription = client
-        .historical_data(&contract, HistoricalBarSize::Min)
-        .what_to_show(HistoricalWhatToShow::MidPoint)
-        .duration(1.days())
-        .subscribe_with_updates()
-        .await
-        .expect("streaming request failed");
-
     let mut completion = BarCompletion::new(HistoricalBarSize::Min);
-    let mut updates = subscription.filter_data();
-    while let Some(update) = updates.next().await {
-        let update = update.expect("stream failed");
-        for bar in completion.apply(update) {
-            match bar {
-                StreamedBar::Completed(bar) => println!("completed {bar:?}"),
-                StreamedBar::Forming(bar) => println!("forming {}", bar.close),
+    let open = || {
+        client
+            .historical_data(&contract, HistoricalBarSize::Min)
+            .what_to_show(HistoricalWhatToShow::MidPoint)
+            .duration(1.days())
+            .subscribe_with_updates()
+    };
+    let mut items = std::pin::pin!(client.resubscribing(open));
+    while let Some(item) = items.next().await {
+        match item.expect("stream failed") {
+            SubscriptionItem::Data(update) => {
+                for bar in completion.apply(update) {
+                    match bar {
+                        StreamedBar::Completed(bar) => println!("completed {bar:?}"),
+                        StreamedBar::Forming(bar) => println!("forming {}", bar.close),
+                    }
+                }
             }
+            // The forming bar holds only updates from before the gap; the new batch resends it.
+            SubscriptionItem::Gap(_) => {
+                completion.reset();
+            }
+            _ => {}
         }
     }
 }
@@ -151,14 +182,19 @@ impl BarCompletion {
     /// ```
     pub fn new(bar_size: BarSize) -> Self {
         Self {
-            span: span(bar_size),
+            span: bar_size.length(),
             forming: None,
             completed_through: None,
         }
     }
 
     /// Applies one stream item and returns the bars it completes, oldest first, then the bar it
-    /// leaves forming, if any. [`End`](HistoricalDataFrame::End) returns nothing.
+    /// leaves forming, if any. [`End`](HistoricalDataFrame::End) and an empty batch return
+    /// nothing and leave the forming bar as it was.
+    ///
+    /// A batch's last bar is returned as [`Forming`](StreamedBar::Forming) however old it is:
+    /// a batch can be built before the bar's final update. The next update completes it, or
+    /// [`expire`](Self::expire) does when none comes.
     ///
     /// # Examples
     ///
@@ -208,6 +244,7 @@ impl BarCompletion {
     pub fn apply_at(&mut self, update: HistoricalDataFrame, received_at: OffsetDateTime) -> Vec<StreamedBar> {
         let mut items = Vec::new();
         match update {
+            HistoricalDataFrame::Bars(bars) if bars.is_empty() => {}
             HistoricalDataFrame::Bars(bars) => {
                 self.forming = None;
                 let mut bars = bars.into_iter();
@@ -224,6 +261,8 @@ impl BarCompletion {
                 if !self.is_new(&bar) {
                     return items;
                 }
+                // TWS sent no update older than the one before it in 700+ (live: 2026-11-24). If
+                // one came, the forming bar would be dropped below, not completed.
                 if let Some(forming) = self.forming.take_if(|forming| forming.date < bar.date) {
                     self.complete(forming, &mut items);
                 }
@@ -276,7 +315,25 @@ impl BarCompletion {
         self.expire_at(grace, OffsetDateTime::now_utc())
     }
 
-    fn expire_at(&mut self, grace: time::Duration, now: OffsetDateTime) -> Option<Bar> {
+    /// [`expire`](Self::expire) at `now` in place of the local clock, for a consumer that
+    /// replays recorded updates or drives the tracker from its own clock.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::market_data::historical::{Bar, BarCompletion, BarSize, BarTimestamp, HistoricalDataFrame};
+    /// use time::macros::datetime;
+    /// use time::Duration;
+    ///
+    /// let mut completion = BarCompletion::new(BarSize::Min);
+    /// let bar = Bar { date: BarTimestamp::DateTime(datetime!(2026-04-14 9:31 UTC)), ..Bar::default() };
+    /// completion.apply_at(HistoricalDataFrame::Bars(vec![bar]), datetime!(2026-04-14 9:31:20 UTC));
+    ///
+    /// // The bar ends at 9:32; with a 10 s grace it expires at 9:32:10.
+    /// assert_eq!(completion.expire_at(Duration::seconds(10), datetime!(2026-04-14 9:32:09 UTC)), None);
+    /// assert_eq!(completion.expire_at(Duration::seconds(10), datetime!(2026-04-14 9:32:10 UTC)), Some(bar));
+    /// ```
+    pub fn expire_at(&mut self, grace: time::Duration, now: OffsetDateTime) -> Option<Bar> {
         if self.forming_end().is_none_or(|end| now < end + grace) {
             return None;
         }
@@ -290,8 +347,7 @@ impl BarCompletion {
     ///
     /// For a gap in the stream, such as a reconnect or a 10182 notice from
     /// `Client::resubscribing`: the forming bar holds only the updates before the gap, and the
-    /// next batch sends the bar again with its full values. Applying an empty batch also drops
-    /// the forming bar, without returning it.
+    /// next batch sends the bar again with its full values.
     ///
     /// # Examples
     ///
@@ -353,31 +409,4 @@ impl BarCompletion {
             _ => None,
         }
     }
-}
-
-/// The length of a `bar_size` bar; `None` for daily and longer bars, which follow the session.
-fn span(bar_size: BarSize) -> Option<time::Duration> {
-    let seconds = match bar_size {
-        BarSize::Sec => 1,
-        BarSize::Sec5 => 5,
-        BarSize::Sec10 => 10,
-        BarSize::Sec15 => 15,
-        BarSize::Sec30 => 30,
-        BarSize::Min => 60,
-        BarSize::Min2 => 2 * 60,
-        BarSize::Min3 => 3 * 60,
-        BarSize::Min4 => 4 * 60,
-        BarSize::Min5 => 5 * 60,
-        BarSize::Min10 => 10 * 60,
-        BarSize::Min15 => 15 * 60,
-        BarSize::Min20 => 20 * 60,
-        BarSize::Min30 => 30 * 60,
-        BarSize::Hour => 3600,
-        BarSize::Hour2 => 2 * 3600,
-        BarSize::Hour3 => 3 * 3600,
-        BarSize::Hour4 => 4 * 3600,
-        BarSize::Hour8 => 8 * 3600,
-        BarSize::Day | BarSize::Week | BarSize::Month => return None,
-    };
-    Some(time::Duration::seconds(seconds))
 }

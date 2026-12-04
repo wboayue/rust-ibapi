@@ -251,6 +251,33 @@ pub enum BarSize {
 }
 
 impl BarSize {
+    /// The length of a bar; `None` for daily and longer bars, which follow the session.
+    pub(crate) fn length(self) -> Option<time::Duration> {
+        let seconds = match self {
+            BarSize::Sec => 1,
+            BarSize::Sec5 => 5,
+            BarSize::Sec10 => 10,
+            BarSize::Sec15 => 15,
+            BarSize::Sec30 => 30,
+            BarSize::Min => 60,
+            BarSize::Min2 => 2 * 60,
+            BarSize::Min3 => 3 * 60,
+            BarSize::Min4 => 4 * 60,
+            BarSize::Min5 => 5 * 60,
+            BarSize::Min10 => 10 * 60,
+            BarSize::Min15 => 15 * 60,
+            BarSize::Min20 => 20 * 60,
+            BarSize::Min30 => 30 * 60,
+            BarSize::Hour => 3600,
+            BarSize::Hour2 => 2 * 3600,
+            BarSize::Hour3 => 3 * 3600,
+            BarSize::Hour4 => 4 * 3600,
+            BarSize::Hour8 => 8 * 3600,
+            BarSize::Day | BarSize::Week | BarSize::Month => return None,
+        };
+        Some(time::Duration::seconds(seconds))
+    }
+
     /// Whether IB's pacing rules for small bars, and so a [`HistoricalPacer`], count a request
     /// for these bars: 30 seconds or smaller. Exhaustive so a new size forces a decision.
     pub(crate) fn is_paced(self) -> bool {

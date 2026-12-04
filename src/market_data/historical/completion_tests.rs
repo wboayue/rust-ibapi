@@ -150,19 +150,21 @@ fn daily_bars_complete_only_on_the_next_bar() {
 }
 
 #[test]
-fn end_and_empty_batch_return_nothing() {
+fn end_and_empty_batch_return_nothing_and_keep_the_forming_bar() {
     let mut completion = BarCompletion::new(BarSize::Min);
-    let now = datetime!(2026-11-24 9:00 UTC);
+    let now = datetime!(2026-11-24 9:00:20 UTC);
+    completion.apply_at(HistoricalDataFrame::Bars(vec![bar(datetime!(2026-11-24 9:00 UTC), 1.0)]), now);
 
     let batch = completion.apply_at(HistoricalDataFrame::Bars(vec![]), now);
     let end = completion.apply_at(HistoricalDataFrame::End { start: now, end: now }, now);
 
     assert_eq!(batch, vec![]);
     assert_eq!(end, vec![]);
+    assert_eq!(completion.forming_end(), Some(datetime!(2026-11-24 9:01 UTC)));
 }
 
 #[test]
-fn span_of_each_bar_size() {
+fn length_of_each_bar_size() {
     let cases = [
         (BarSize::Sec, Some(1)),
         (BarSize::Sec5, Some(5)),
@@ -189,7 +191,7 @@ fn span_of_each_bar_size() {
     ];
 
     for (bar_size, seconds) in cases {
-        assert_eq!(span(bar_size), seconds.map(time::Duration::seconds), "{bar_size}");
+        assert_eq!(bar_size.length(), seconds.map(time::Duration::seconds), "{bar_size}");
     }
 }
 

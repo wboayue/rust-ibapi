@@ -542,7 +542,7 @@ async fn historical_data_streaming_with_updates() {
     );
 }
 
-// Async twin of the sync test. Bars from 2023 have ended by now, so each update completes its bar on arrival.
+// Async twin of the sync test: fixed receive times, so the test pins the end-time rule.
 #[tokio::test]
 async fn historical_data_streaming_bar_completion() {
     let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
@@ -577,11 +577,16 @@ async fn historical_data_streaming_bar_completion() {
 
     let mut completion = BarCompletion::new(BarSize::Min);
     let mut items = Vec::new();
-    for _ in 0..3 {
+    let received = [
+        datetime!(2023-03-15 13:21:20 UTC),
+        datetime!(2023-03-15 13:22:00.4 UTC),
+        datetime!(2023-03-15 13:22:05.4 UTC),
+    ];
+    for received_at in received {
         let Some(Ok(SubscriptionItem::Data(update))) = subscription.next().await else {
             panic!("expected an update");
         };
-        items.extend(completion.apply(update));
+        items.extend(completion.apply_at(update, received_at));
     }
 
     let summary: Vec<(bool, BarTimestamp, f64)> = items
@@ -597,7 +602,7 @@ async fn historical_data_streaming_bar_completion() {
             (true, BarTimestamp::DateTime(datetime!(2023-03-15 13:20 UTC)), 1.0),
             (false, BarTimestamp::DateTime(datetime!(2023-03-15 13:21 UTC)), 2.0),
             (true, BarTimestamp::DateTime(datetime!(2023-03-15 13:21 UTC)), 2.5),
-            (true, BarTimestamp::DateTime(datetime!(2023-03-15 13:22 UTC)), 3.0),
+            (false, BarTimestamp::DateTime(datetime!(2023-03-15 13:22 UTC)), 3.0),
         ]
     );
 }
