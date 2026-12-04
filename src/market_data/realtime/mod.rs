@@ -17,6 +17,7 @@ use time::OffsetDateTime;
 
 use crate::common::error_helpers;
 use crate::contracts::{OptionComputation, SecurityType};
+use crate::market_data::common::{trade_series, TradeSeries};
 use crate::market_data::historical::{tick_kind, TickDecoder};
 use crate::messages::{
     IncomingMessages, Notice, ResponseMessage, COMPETING_LIVE_SESSION_CODE, MARKET_DATA_DELAYED_NOT_ENABLED_CODE, MARKET_DATA_NOT_SUBSCRIBED_CODE,
@@ -238,13 +239,47 @@ pub enum WhatToShow {
     Ask,
     /// Aggregated trade data (wire value `AGGTRADES`).
     ///
-    /// Required for crypto contracts: TWS rejects `TRADES` for crypto with
-    /// error 10299 on `reqRealTimeBars`, so crypto trade-price bars must be
-    /// requested as `AGGTRADES`.
+    /// For crypto. TWS also accepts [`Trades`](Self::Trades) for crypto on
+    /// `reqRealTimeBars` and sends the same bars (see [`trades_for`](Self::trades_for)).
+    /// Forex pairs and `XAUUSD` drew error 420; other types were not probed with real-time
+    /// permission.
     AggTrades,
 }
 
 impl WhatToShow {
+    /// The `whatToShow` that requests trade-price bars for `security_type`, or `None` where TWS
+    /// has no trade data for it or the security type is not recognized.
+    ///
+    /// - Crypto: [`AggTrades`](Self::AggTrades). TWS sends the same bars for `TRADES`; this
+    ///   returns `AGGTRADES` by convention, to match the historical
+    ///   [`trades_for`](crate::market_data::historical::WhatToShow::trades_for).
+    /// - Forex pairs and commodities (`XAUUSD`): `None`. TWS answers `TRADES` with error 420;
+    ///   request [`MidPoint`](Self::MidPoint), [`Bid`](Self::Bid) or [`Ask`](Self::Ask) instead.
+    /// - CFDs: `None`, following the historical rule; not live-checked for realtime bars.
+    /// - News and [`SecurityType::Unknown`]: `None`.
+    /// - Every other security type: [`Trades`](Self::Trades); not live-checked for realtime bars
+    ///   with real-time permission.
+    ///
+    /// Live-checked for crypto, forex and `XAUUSD`
+    /// (`docs/wire-facts/market-data.md#trade-price-whattoshow-by-security-type`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::SecurityType;
+    /// use ibapi::market_data::realtime::WhatToShow;
+    ///
+    /// assert_eq!(WhatToShow::trades_for(&SecurityType::Crypto), Some(WhatToShow::AggTrades));
+    /// assert_eq!(WhatToShow::trades_for(&SecurityType::Future), Some(WhatToShow::Trades));
+    /// assert_eq!(WhatToShow::trades_for(&SecurityType::ForexPair), None);
+    /// ```
+    pub fn trades_for(security_type: &SecurityType) -> Option<Self> {
+        trade_series(security_type).map(|series| match series {
+            TradeSeries::Aggregated => Self::AggTrades,
+            TradeSeries::Trades => Self::Trades,
+        })
+    }
+
     fn as_str(&self) -> &'static str {
         match self {
             Self::Trades => "TRADES",

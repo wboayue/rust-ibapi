@@ -774,6 +774,22 @@ mod sync_tests {
     }
 
     #[test]
+    fn subscribe_with_updates_rejects_agg_trades_unsent() {
+        let (client, bus) = client_with_data_pair();
+        // TWS answers 321 on crypto and stocks alike.
+        for contract in [Contract::crypto("BTC").build(), Contract::stock("AAPL").build()] {
+            let result = client
+                .historical_data(&contract, BarSize::Hour)
+                .what_to_show(WhatToShow::AggTrades)
+                .duration(1.days())
+                .subscribe_with_updates();
+            let Err(err) = result else { panic!("expected InvalidArgument") };
+            assert!(matches!(err, Error::InvalidArgument(_)), "got: {err}");
+        }
+        assert_eq!(request_message_count(&bus), 0, "nothing sent");
+    }
+
+    #[test]
     fn subscribe_connection_reset_is_not_resent() {
         let bus = Arc::new(MessageBusStub::with_ordered_responses(historical_data_response_pair()).with_connection_resets(1));
         let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
@@ -1489,6 +1505,23 @@ mod async_tests {
             .await;
 
         for result in [adjusted_with_end, zero_limit] {
+            let Err(err) = result else { panic!("expected InvalidArgument") };
+            assert!(matches!(err, Error::InvalidArgument(_)), "got: {err}");
+        }
+        assert_eq!(request_message_count(&bus), 0, "nothing sent");
+    }
+
+    #[tokio::test]
+    async fn subscribe_with_updates_rejects_agg_trades_unsent() {
+        let (client, bus) = client_with_data_pair();
+        // TWS answers 321 on crypto and stocks alike.
+        for contract in [Contract::crypto("BTC").build(), Contract::stock("AAPL").build()] {
+            let result = client
+                .historical_data(&contract, BarSize::Hour)
+                .what_to_show(WhatToShow::AggTrades)
+                .duration(1.days())
+                .subscribe_with_updates()
+                .await;
             let Err(err) = result else { panic!("expected InvalidArgument") };
             assert!(matches!(err, Error::InvalidArgument(_)), "got: {err}");
         }

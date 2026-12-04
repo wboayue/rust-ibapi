@@ -329,7 +329,7 @@ pub(crate) fn historical_data_updates(
     request_id: RequestId,
     buffer_limit: Option<usize>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
-    common::validate_historical_data(request.end_date, request.what_to_show)?;
+    common::validate_historical_data_updates(request.end_date, request.what_to_show)?;
     pace(client, &request);
     let message = request.encode(request_id.raw(), true)?;
     let context = client.decoder_context().with_keep_up_to_date(true);

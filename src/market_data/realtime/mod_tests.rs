@@ -118,3 +118,30 @@ fn tick_types_serde_round_trip() {
     let back: Vec<TickTypes> = serde_json::from_str(&json).unwrap();
     assert_eq!(back, ticks);
 }
+
+#[test]
+fn what_to_show_trades_for_security_type() {
+    let cases = [
+        (SecurityType::Crypto, Some(WhatToShow::AggTrades)),
+        (SecurityType::ForexPair, None),
+        (SecurityType::Commodity, None),
+        (SecurityType::CFD, None),
+        (SecurityType::Stock, Some(WhatToShow::Trades)),
+        (SecurityType::Future, Some(WhatToShow::Trades)),
+        (SecurityType::Option, Some(WhatToShow::Trades)),
+        (SecurityType::FuturesOption, Some(WhatToShow::Trades)),
+        (SecurityType::Index, Some(WhatToShow::Trades)),
+        (SecurityType::News, None),
+        (SecurityType::Unknown("XYZ".into()), None),
+        (SecurityType::Bond, Some(WhatToShow::Trades)),
+        (SecurityType::ContinuousFuture, Some(WhatToShow::Trades)),
+        (SecurityType::Spread, Some(WhatToShow::Trades)),
+        (SecurityType::Warrant, Some(WhatToShow::Trades)),
+        (SecurityType::MutualFund, Some(WhatToShow::Trades)),
+        (SecurityType::StructuredProduct, Some(WhatToShow::Trades)),
+        (SecurityType::EventContract, Some(WhatToShow::Trades)),
+    ];
+    for (security_type, expected) in cases {
+        assert_eq!(WhatToShow::trades_for(&security_type), expected, "{security_type:?}");
+    }
+}
