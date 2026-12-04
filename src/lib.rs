@@ -181,6 +181,7 @@ pub use connection::StartupMessage;
 pub(crate) mod common;
 
 pub use common::timezone::register_timezone_alias;
+pub use common::wire_time::WireTime;
 
 /// The time zone `Client::time_zone()` returns, and the `time_tz` trait that reads its name
 /// and converts times with it, re-exported so a caller needs no `time_tz` dependency of its

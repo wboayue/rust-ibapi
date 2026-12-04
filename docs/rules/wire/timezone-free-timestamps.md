@@ -9,9 +9,9 @@ triggers:
   - reaching for find_timezone, resolve_local, time_tz, or a zone name lookup
   - assuming the gateway's, TWS login's, or host's time zone
   - formatting an OffsetDateTime for an outbound request
-symbols: [find_timezone, resolve_local, parse_utc_rendering, parse_connection_time, parse_historical_data_end_timestamp, parse_schedule_date_time, try_parse_time_as_utc, ToField, OffsetDateTime, formatDate]
+symbols: [find_timezone, resolve_local, parse_utc_rendering, WireTime, parse_connection_time, parse_historical_data_end_timestamp, parse_schedule_date_time, try_parse_time_as_utc, ToField, OffsetDateTime, formatDate]
 related: [enum-typing, proto-only-decoding]
-precedents: ["#808", "#904", "#1148", "#1467", "#1453", "#1280"]
+precedents: ["#808", "#904", "#1148", "#1467", "#1453", "#1280", "#1573"]
 ---
 
 Don't add code whose result depends on knowing a time zone: no zone-name lookup, no
@@ -32,7 +32,9 @@ host zone. Use a form that's the same everywhere, or hand the text to the caller
   historical news `time` (`news::common::decoders::try_parse_time_as_utc`, see
   [news wire facts](../../wire-facts/news.md#historical-news-time-is-utc)).
 - **Inbound, only zoned or local text available:** pass it through as a `String` field. Don't
-  resolve it. Leave the zone to the caller, who knows their gateway setup.
+  resolve it. Leave the zone to the caller, who knows their gateway setup. An accessor may
+  split it with `WireTime::parse` (`common/wire_time.rs`) into a wall clock and the zone name
+  verbatim; that resolves nothing.
 - **Don't add request options that switch TWS to a zone-dependent rendering.** `formatDate=1`
   makes bar timestamps follow the gateway's Historical Date Format setting. #1148 was declined
   because epoch seconds already give the caller exact instants.
@@ -88,5 +90,9 @@ loudly, and zoned text passed through is still the caller's call.
   format as an instant through the shared `parse_utc_rendering`, which `HistoricalDataEnd` also
   uses; the zoned renderings return `None`, unresolved, and the fields stay `String`. The
   accessors accept the form with or without a trailing `Z` on both fields: the live capture had
-  it on `Execution.time` only, and `completed_orders()` under UTC format is unprobed. #1551
-  tracks typing the fields for 7.0.
+  it on `Execution.time` only, and `completed_orders()` under UTC format is unprobed.
+- #1573 (#1551) — `WireTime` splits those fields into `Utc`, `Zoned { local, zone }` (zone verbatim,
+  split with `splitn(3, ' ')` so Windows names keep their spaces) or `Other`, through
+  `Execution::time_parsed()` / `OrderState::completed_time_parsed()`. Proposed as a 7.0 retype
+  of the fields; shipped as non-breaking accessors, the fields still `String`, and
+  `time_utc()` / `completed_time_utc()` now read through it.

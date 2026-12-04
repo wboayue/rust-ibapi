@@ -771,3 +771,28 @@ fn utc_time_accessors_parse_only_the_utc_rendering() {
         assert_eq!(state.completed_time_utc(), expected, "OrderState::completed_time {text:?}");
     }
 }
+
+#[test]
+fn parsed_time_accessors_read_their_fields() {
+    use time::macros::datetime;
+
+    let zoned = Some(WireTime::Zoned {
+        local: datetime!(2026-11-10 20:17:28),
+        zone: "US/Central".to_string(),
+    });
+    // The renderings are covered in common/wire_time_tests.rs; this pins the field wiring.
+    let cases = [("zoned", "20261110 20:17:28 US/Central", zoned), ("empty", "", None)];
+
+    for (name, text, expected) in cases {
+        let execution = Execution {
+            time: text.to_string(),
+            ..Execution::default()
+        };
+        let state = OrderState {
+            completed_time: text.to_string(),
+            ..OrderState::default()
+        };
+        assert_eq!(execution.time_parsed(), expected, "Execution::time {name}");
+        assert_eq!(state.completed_time_parsed(), expected, "OrderState::completed_time {name}");
+    }
+}
