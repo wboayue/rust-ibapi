@@ -242,11 +242,11 @@ impl Client {
     }
 }
 
-pub(crate) fn historical_data(client: &Client, request: BarRequest, request_id: RequestId) -> Result<HistoricalData, Error> {
+pub(crate) fn historical_data(client: &Client, request: BarRequest, request_id: RequestId, on_sent: &impl Fn(i32)) -> Result<HistoricalData, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
     // Before the deadline, so a wait for the pacer is not timed. A resend is counted without
     // waiting: it is a new request to IB, but the deadline is already running.
-    pace(client, &request);
+    pace(client, request.bar_size);
     // One deadline for both reads and every resend.
     let deadline = request_helpers::blocking::one_shot_deadline(client, OneShotKind::Download);
     let mut first_id = Some(request_id);
@@ -257,17 +257,19 @@ pub(crate) fn historical_data(client: &Client, request: BarRequest, request_id: 
         let builder = match first_id.take() {
             Some(id) => client.request_with_id(id),
             None => {
-                count_resend(client, &request);
+                count_resend(client, request.bar_size);
                 client.request()
             }
         };
-        let message = request.encode(builder.request_id(), false)?;
+        let id = builder.request_id();
+        let message = request.encode(id, false)?;
 
         // The window frame is a second read, which is why this is not a
         // one-shot and cannot use the helpers in `common::request_helpers`.
         // Dropping the subscription before it, on any error below, sends
         // TWS's cancel; after it, nothing is sent.
         let subscription = builder.send::<HistoricalDataFrame>(message)?;
+        on_sent(id);
 
         let bars = request_helpers::blocking::next_frame(&subscription, deadline)?.into_bars()?;
         // Only the window frame proves the download is complete, so a close
@@ -287,6 +289,7 @@ pub(crate) fn historical_data_between(
     request: BarRequest<'_>,
     request_id: RequestId,
     mut pages: BarPages,
+    on_sent: &impl Fn(i32),
 ) -> Result<HistoricalData, Error> {
     let mut first_id = Some(request_id);
     let mut last_sent: Option<std::time::Instant> = None;
@@ -301,22 +304,21 @@ pub(crate) fn historical_data_between(
             duration,
             ..request
         };
-        pages = pages.with_response(historical_data(client, page, request_id))?;
+        pages = pages.with_response(historical_data(client, page, request_id, on_sent))?;
     }
     pages.finish()
 }
 
-/// Waits for the client's [`HistoricalPacer`](super::HistoricalPacer), if it has one and counts
-/// `request`.
-fn pace(client: &Client, request: &BarRequest<'_>) {
-    if let Some(pacer) = client.historical_pacer().filter(|_| request.is_paced()) {
+/// Waits for a slot when the client's pacer counts this bar size.
+fn pace(client: &Client, bar_size: BarSize) {
+    if let Some(pacer) = client.historical_pacer().filter(|_| bar_size.is_paced()) {
         pacer.acquire_blocking();
     }
 }
 
-/// Takes a slot from the client's pacer, if it counts `request`, without waiting for it.
-fn count_resend(client: &Client, request: &BarRequest<'_>) {
-    if let Some(pacer) = client.historical_pacer().filter(|_| request.is_paced()) {
+/// Records a resend without waiting for a slot when the pacer counts this bar size.
+fn count_resend(client: &Client, bar_size: BarSize) {
+    if let Some(pacer) = client.historical_pacer().filter(|_| bar_size.is_paced()) {
         pacer.record(std::time::Instant::now());
     }
 }
@@ -325,13 +327,13 @@ fn count_resend(client: &Client, request: &BarRequest<'_>) {
 /// The context flag keeps the mid-stream `End` from skipping drop's cancel.
 pub(crate) fn historical_data_updates(
     client: &Client,
-    request: BarRequest,
+    request: BarRequest<'_, impl FnOnce() -> Duration>,
     request_id: RequestId,
     buffer_limit: Option<usize>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
     common::validate_historical_data_updates(request.end_date, request.what_to_show)?;
-    pace(client, &request);
-    let message = request.encode(request_id.raw(), true)?;
+    pace(client, request.bar_size);
+    let message = request.resolve_duration().encode(request_id.raw(), true)?;
     let context = client.decoder_context().with_keep_up_to_date(true);
     client
         .request_with_id(request_id)
@@ -347,7 +349,7 @@ pub(crate) fn historical_data_subscription(
     buffer_limit: Option<usize>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
-    pace(client, &request);
+    pace(client, request.bar_size);
     let message = request.encode(request_id.raw(), false)?;
     client.request_with_id(request_id).send_capped(message, buffer_limit)
 }

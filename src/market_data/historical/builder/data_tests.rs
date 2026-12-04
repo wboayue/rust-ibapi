@@ -941,6 +941,39 @@ mod sync_tests {
 
         assert_eq!(pacer.reserved(std::time::Instant::now()), 3);
     }
+
+    #[test]
+    fn subscribe_with_updates_using_reserves_before_computing_duration() {
+        let pacer = HistoricalPacer::new(1, StdDuration::from_secs(600));
+        let (client, bus) = client_with_data_pair();
+        let client = client.with_historical_pacer(pacer.clone());
+        let contract = Contract::stock("AAPL").build();
+
+        let _subscription = client
+            .historical_data(&contract, BarSize::Sec5)
+            .what_to_show(WhatToShow::MidPoint)
+            .trading_hours(TradingHours::Extended)
+            .subscribe_with_updates_using(|| {
+                assert_eq!(pacer.reserved(std::time::Instant::now()), 1);
+                assert_eq!(request_message_count(&bus), 0);
+                600.seconds()
+            })
+            .unwrap();
+
+        assert_eq!(request_message_count(&bus), 1);
+        assert_request(
+            &bus,
+            0,
+            &historical_data_request()
+                .request_id(TEST_REQ_ID_FIRST)
+                .contract(&contract)
+                .duration(600.seconds())
+                .bar_size(BarSize::Sec5)
+                .what_to_show(WhatToShow::MidPoint)
+                .use_rth(false)
+                .keep_up_to_date(true),
+        );
+    }
 }
 
 #[cfg(feature = "async")]
@@ -1658,41 +1691,130 @@ mod async_tests {
         }
     }
 
-    /// The wait comes before the one-shot deadline: a 10-minute wait outlasts a 30 s bound.
     #[tokio::test(start_paused = true)]
-    async fn historical_pacer_holds_a_request_over_the_budget_untimed() {
+    async fn fetch_with_send_callback_waits_for_pacing_before_the_deadline_and_write() {
         let window = StdDuration::from_secs(600);
         let pacer = HistoricalPacer::new(1, window);
         pacer.reserve(std::time::Instant::now());
-        let (client, _bus) = client_with_data_pair();
+        let (client, bus) = client_with_data_pair();
         let client = client.with_historical_pacer(pacer).with_one_shot_timeout(StdDuration::from_secs(30));
         let contract = Contract::stock("AAPL").build();
-        let started = tokio::time::Instant::now();
+        let sent = std::sync::Mutex::new(Vec::new());
 
-        client
+        let mut fetch = std::pin::pin!(client
             .historical_data(&contract, BarSize::Sec)
             .duration(1800.seconds())
-            .fetch()
-            .await
-            .expect("fetch should succeed");
+            .fetch_with_send_callback(|id| sent.lock().unwrap().push((id, request_message_count(&bus)))));
+        assert!(futures::poll!(&mut fetch).is_pending());
+        tokio::time::advance(StdDuration::from_secs(31)).await;
 
-        assert!(started.elapsed() >= window - StdDuration::from_secs(1), "took {:?}", started.elapsed());
+        assert!(futures::poll!(&mut fetch).is_pending());
+        assert_eq!(request_message_count(&bus), 0);
+        assert_eq!(*sent.lock().unwrap(), []);
+
+        let data = fetch.await.expect("fetch should succeed despite pacing longer than the one-shot timeout");
+        assert_eq!(*sent.lock().unwrap(), [(TEST_REQ_ID_FIRST, 1)]);
+        assert_eq!(data.bars.len(), 1);
     }
 
     #[tokio::test(start_paused = true)]
-    async fn historical_pacer_counts_each_split_request() {
-        let pacer = HistoricalPacer::default();
-        let bus = super::split_bus(super::split_replies());
-        let client = Client::stubbed(bus, server_versions::PROTOBUF_HISTORICAL_DATA).with_historical_pacer(pacer.clone());
+    async fn dropping_fetch_during_pacing_leaves_its_reservation_without_reporting_a_write() {
+        let pacer = HistoricalPacer::new(1, StdDuration::from_secs(600));
+        pacer.reserve(std::time::Instant::now());
+        let (client, bus) = client_with_data_pair();
+        let client = client.with_historical_pacer(pacer.clone());
         let contract = Contract::stock("AAPL").build();
 
-        client
+        {
+            let mut fetch = std::pin::pin!(client
+                .historical_data(&contract, BarSize::Sec5)
+                .duration(1800.seconds())
+                .fetch_with_send_callback(|id| panic!("unexpected write {id}")));
+            assert!(futures::poll!(&mut fetch).is_pending());
+        }
+
+        assert_eq!(request_message_count(&bus), 0);
+        assert_eq!(pacer.reserved(std::time::Instant::now()), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fetch_with_send_callback_reports_each_split_request() {
+        let pacer = HistoricalPacer::default();
+        let bus = super::split_bus(super::split_replies());
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA).with_historical_pacer(pacer.clone());
+        let contract = Contract::stock("AAPL").build();
+        let sent = std::sync::Mutex::new(Vec::new());
+
+        let data = client
             .historical_data(&contract, BarSize::Sec)
             .between(super::SPLIT_START, super::SPLIT_END)
-            .fetch()
+            .fetch_with_send_callback(|id| sent.lock().unwrap().push((id, request_message_count(&bus))))
             .await
             .expect("fetch should succeed");
 
+        assert_eq!(
+            sent.into_inner().unwrap(),
+            [(TEST_REQ_ID_FIRST, 1), (TEST_REQ_ID_FIRST + 1, 2), (TEST_REQ_ID_FIRST + 2, 3)]
+        );
         assert_eq!(pacer.reserved(std::time::Instant::now()), 3);
+        super::assert_split_requests(&bus, &contract, 3);
+        super::assert_split_bars(&data, &super::SPLIT_BARS);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn resubscribing_computes_a_new_duration_after_pacing_on_each_open() {
+        use futures::StreamExt;
+        use std::cell::{Cell, RefCell};
+
+        let pacer = HistoricalPacer::new(1, StdDuration::from_secs(600));
+        pacer.reserve(std::time::Instant::now());
+        let bus = Arc::new(MessageBusStub::with_ordered_responses(historical_data_response_pair()).with_connection_resets(1));
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA).with_historical_pacer(pacer.clone());
+        let contract = Contract::stock("AAPL").build();
+        let seconds = Cell::new(600);
+        let requests = RefCell::new(Vec::new());
+
+        let mut stream = std::pin::pin!(client.resubscribing(|| {
+            client.historical_data(&contract, BarSize::Sec5).subscribe_with_updates_using(|| {
+                let duration = seconds.replace(seconds.get() + 600).seconds();
+                requests.borrow_mut().push((request_message_count(&bus), duration));
+                duration
+            })
+        }));
+        assert!(futures::poll!(stream.next()).is_pending());
+        assert!(requests.borrow().is_empty());
+        assert_eq!(request_message_count(&bus), 0);
+        seconds.set(1200);
+
+        assert!(matches!(
+            stream.next().await,
+            Some(Ok(SubscriptionItem::Gap(crate::subscriptions::Gap::Reconnected)))
+        ));
+        assert!(matches!(
+            stream.next().await,
+            Some(Ok(SubscriptionItem::Data(HistoricalDataFrame::Bars(_))))
+        ));
+        assert_eq!(pacer.reserved(std::time::Instant::now()), 3);
+        assert_eq!(count_proto_msgs(&bus.request_messages(), OutgoingMessages::RequestHistoricalData), 2);
+
+        let requests = requests.borrow();
+        assert_eq!(
+            requests.iter().map(|&(_, duration)| duration).collect::<Vec<_>>(),
+            [1200.seconds(), 1800.seconds()]
+        );
+        for (ordinal, &(index, duration)) in requests.iter().enumerate() {
+            assert_request(
+                &bus,
+                index,
+                &historical_data_request()
+                    .request_id(TEST_REQ_ID_FIRST + ordinal as i32)
+                    .contract(&contract)
+                    .duration(duration)
+                    .bar_size(BarSize::Sec5)
+                    .what_to_show(WhatToShow::Trades)
+                    .use_rth(true)
+                    .keep_up_to_date(true),
+            );
+        }
     }
 }

@@ -371,7 +371,7 @@ async fn main() {
     }
 
     /// The request's parameters, with the resolved date spec.
-    fn bar_request(&self, end_date: Option<OffsetDateTime>, duration: Duration) -> BarRequest<'a> {
+    fn bar_request<T>(&self, end_date: Option<OffsetDateTime>, duration: T) -> BarRequest<'a, T> {
         BarRequest {
             contract: self.contract,
             end_date,
@@ -530,15 +530,42 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// # }
     /// ```
     pub fn fetch(self) -> Result<HistoricalData, Error> {
+        self.fetch_with_send_callback(|_| {})
+    }
+
+    /// Fetch bars and call `on_sent` with the request ID after each successful write,
+    /// before collecting the reply. Split ranges and resends report each write with its own ID.
+    ///
+    /// Use the callback to start a caller-side timer after pacing. It runs inline with the
+    /// fetch and confirms the transport write. TWS may still reject the request.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::{BarSize, ToDuration};
+    ///
+    /// # fn example(client: &Client, contract: &Contract) -> Result<(), ibapi::Error> {
+    /// let data = client
+    ///     .historical_data(contract, BarSize::Sec5)
+    ///     .duration(300.seconds())
+    ///     .fetch_with_send_callback(|id| println!("Sent historical request {id}"))?;
+    /// println!("Received {} bars", data.bars.len());
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn fetch_with_send_callback(self, on_sent: impl Fn(i32)) -> Result<HistoricalData, Error> {
         let resolved = self.resolve_for_fetch()?;
         if let Some(pages) = self.bar_pages(&resolved) {
             let request = self.bar_request(resolved.end_date, resolved.duration);
-            return crate::market_data::historical::sync::historical_data_between(self.client, request, self.request_id, pages);
+            return crate::market_data::historical::sync::historical_data_between(self.client, request, self.request_id, pages, &on_sent);
         }
         let data = crate::market_data::historical::sync::historical_data(
             self.client,
             self.bar_request(resolved.end_date, resolved.duration),
             self.request_id,
+            &on_sent,
         )?;
         Ok(trim_to_range(data, resolved.range))
     }
@@ -729,7 +756,45 @@ impl HistoricalDataBuilder<'_, crate::client::sync::Client, DurationOnly> {
     pub fn subscribe_with_updates(self) -> Result<crate::subscriptions::sync::Subscription<HistoricalDataFrame>, Error> {
         crate::market_data::historical::sync::historical_data_updates(
             self.client,
-            self.bar_request(None, self.dates.0),
+            self.bar_request(None, || self.dates.0),
+            self.request_id,
+            self.buffer_limit,
+        )
+    }
+}
+
+#[cfg(feature = "sync")]
+impl HistoricalDataBuilder<'_, crate::client::sync::Client> {
+    /// Open a keep-up-to-date bar subscription and compute the duration after any pacing
+    /// wait, before encoding the request. The callback runs once per open that reaches encoding.
+    /// Call this method inside the opener passed to `Client::resubscribing` to refresh the
+    /// lookback on each reopen.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::{BarSize, ToDuration};
+    ///
+    /// # fn example(client: &Client, contract: &Contract, start: time::OffsetDateTime) -> Result<(), ibapi::Error> {
+    /// let stream = client
+    ///     .historical_data(contract, BarSize::Sec5)
+    ///     .subscribe_with_updates_using(|| {
+    ///         let seconds = (time::OffsetDateTime::now_utc() - start).whole_seconds();
+    ///         (seconds.clamp(30, i32::MAX.into()) as i32).seconds()
+    ///     })?;
+    /// println!("{:?}", stream.next());
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn subscribe_with_updates_using(
+        self,
+        duration: impl FnOnce() -> Duration,
+    ) -> Result<crate::subscriptions::sync::Subscription<HistoricalDataFrame>, Error> {
+        crate::market_data::historical::sync::historical_data_updates(
+            self.client,
+            self.bar_request(None, duration),
             self.request_id,
             self.buffer_limit,
         )
@@ -842,15 +907,44 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// # }
     /// ```
     pub async fn fetch(self) -> Result<HistoricalData, Error> {
+        self.fetch_with_send_callback(|_| {}).await
+    }
+
+    /// Fetch bars and call `on_sent` with the request ID after each successful write,
+    /// before collecting the reply. Split ranges and resends report each write with its own ID.
+    ///
+    /// Use the callback to start a caller-side timer after pacing. It runs inline with the
+    /// fetch and confirms the transport write. TWS may still reject the request. Dropping
+    /// the future while it waits for pacing leaves that reservation without reporting a write.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::Client;
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::{BarSize, ToDuration};
+    ///
+    /// # async fn example(client: &Client, contract: &Contract) -> Result<(), ibapi::Error> {
+    /// let data = client
+    ///     .historical_data(contract, BarSize::Sec5)
+    ///     .duration(300.seconds())
+    ///     .fetch_with_send_callback(|id| println!("Sent historical request {id}"))
+    ///     .await?;
+    /// println!("Received {} bars", data.bars.len());
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub async fn fetch_with_send_callback(self, on_sent: impl Fn(i32) + Sync) -> Result<HistoricalData, Error> {
         let resolved = self.resolve_for_fetch()?;
         if let Some(pages) = self.bar_pages(&resolved) {
             let request = self.bar_request(resolved.end_date, resolved.duration);
-            return crate::market_data::historical::r#async::historical_data_between(self.client, request, self.request_id, pages).await;
+            return crate::market_data::historical::r#async::historical_data_between(self.client, request, self.request_id, pages, &on_sent).await;
         }
         let data = crate::market_data::historical::r#async::historical_data(
             self.client,
             self.bar_request(resolved.end_date, resolved.duration),
             self.request_id,
+            &on_sent,
         )
         .await?;
         Ok(trim_to_range(data, resolved.range))
@@ -1045,7 +1139,49 @@ impl HistoricalDataBuilder<'_, crate::client::r#async::Client, DurationOnly> {
     pub async fn subscribe_with_updates(self) -> Result<crate::subscriptions::r#async::Subscription<HistoricalDataFrame>, Error> {
         crate::market_data::historical::r#async::historical_data_updates(
             self.client,
-            self.bar_request(None, self.dates.0),
+            self.bar_request(None, || self.dates.0),
+            self.request_id,
+            self.buffer_limit,
+        )
+        .await
+    }
+}
+
+#[cfg(feature = "async")]
+impl HistoricalDataBuilder<'_, crate::client::r#async::Client> {
+    /// Open a keep-up-to-date bar subscription and compute the duration after any pacing
+    /// wait, before encoding the request. The callback runs once per open that reaches encoding.
+    /// Call this method inside the opener passed to `Client::resubscribing` to refresh the
+    /// lookback on each reopen. Dropping the future during the pacing wait leaves its
+    /// reservation and skips the callback.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use futures::StreamExt;
+    /// use ibapi::Client;
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::{BarSize, ToDuration};
+    ///
+    /// # async fn example(client: &Client, contract: &Contract, start: time::OffsetDateTime) -> Result<(), ibapi::Error> {
+    /// let mut stream = client
+    ///     .historical_data(contract, BarSize::Sec5)
+    ///     .subscribe_with_updates_using(|| {
+    ///         let seconds = (time::OffsetDateTime::now_utc() - start).whole_seconds();
+    ///         (seconds.clamp(30, i32::MAX.into()) as i32).seconds()
+    ///     })
+    ///     .await?;
+    /// println!("{:?}", stream.next().await);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub async fn subscribe_with_updates_using(
+        self,
+        duration: impl FnOnce() -> Duration,
+    ) -> Result<crate::subscriptions::r#async::Subscription<HistoricalDataFrame>, Error> {
+        crate::market_data::historical::r#async::historical_data_updates(
+            self.client,
+            self.bar_request(None, duration),
             self.request_id,
             self.buffer_limit,
         )

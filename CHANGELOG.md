@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Historical bar fetches can report each successful write, including pages and resends, with `fetch_with_send_callback`. Use `subscribe_with_updates_using` to compute a keep-up-to-date lookback after pacing on each open. Both methods support sync and async clients.
+
 ## [6.1.0] - 2026-12-04
 
 ### Added

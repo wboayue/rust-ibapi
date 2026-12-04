@@ -775,10 +775,10 @@ pub enum HistoricalDataFrame {
 
 /// A historical bar request's parameters, as its builder resolved them.
 #[derive(Clone, Copy)]
-pub(crate) struct BarRequest<'a> {
+pub(crate) struct BarRequest<'a, D = Duration> {
     pub(crate) contract: &'a crate::contracts::Contract,
     pub(crate) end_date: Option<OffsetDateTime>,
-    pub(crate) duration: Duration,
+    pub(crate) duration: D,
     pub(crate) bar_size: BarSize,
     pub(crate) what_to_show: WhatToShow,
     pub(crate) trading_hours: crate::market_data::TradingHours,
@@ -799,10 +799,18 @@ impl BarRequest<'_> {
             keep_up_to_date,
         )
     }
+}
 
-    /// Whether a [`HistoricalPacer`] counts this request; see [`BarSize::is_paced`].
-    pub(crate) fn is_paced(&self) -> bool {
-        self.bar_size.is_paced()
+impl<'a, D: FnOnce() -> Duration> BarRequest<'a, D> {
+    pub(crate) fn resolve_duration(self) -> BarRequest<'a> {
+        BarRequest {
+            contract: self.contract,
+            end_date: self.end_date,
+            duration: (self.duration)(),
+            bar_size: self.bar_size,
+            what_to_show: self.what_to_show,
+            trading_hours: self.trading_hours,
+        }
     }
 }
 
