@@ -70,6 +70,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::contracts::Contract;
+use crate::WireTime;
 
 // Public types - always available regardless of feature flags
 
@@ -1636,7 +1637,8 @@ pub struct OrderState {
     pub warning_text: String,
     /// Timestamp when the order completed, passed through unparsed. Rendered like
     /// [`Execution::time`], except the UTC format has no trailing `Z` (`yyyymmdd-HH:MM:SS`).
-    /// [`completed_time_utc`](Self::completed_time_utc) returns that form as an instant.
+    /// [`completed_time_utc`](Self::completed_time_utc) returns that form as an instant, and
+    /// [`completed_time_parsed`](Self::completed_time_parsed) every rendering.
     pub completed_time: String,
     /// Free-form descriptive status sent at completion (e.g. `"Cancelled by Trader"`,
     /// `"Filled Size: 1"`). For the canonical lifecycle state, use [`status`](Self::status).
@@ -1693,7 +1695,35 @@ impl OrderState {
     /// assert_eq!(state.completed_time_utc(), Some(datetime!(2026-11-11 02:17:28 UTC)));
     /// ```
     pub fn completed_time_utc(&self) -> Option<OffsetDateTime> {
-        parse_utc_date_time(&self.completed_time)
+        self.completed_time_parsed()?.utc()
+    }
+
+    /// [`completed_time`](Self::completed_time) parsed as a [`WireTime`](crate::WireTime): an
+    /// instant under the gateway's "UTC format", otherwise a wall clock and the zone name TWS
+    /// sent, unresolved. `None` when the field is empty, as on an order that has not completed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::OrderState;
+    /// use ibapi::WireTime;
+    /// use time::macros::datetime;
+    ///
+    /// let state = OrderState {
+    ///     completed_time: "20261203 09:21:43 US/Central".to_string(),
+    ///     ..OrderState::default()
+    /// };
+    /// assert_eq!(
+    ///     state.completed_time_parsed(),
+    ///     Some(WireTime::Zoned {
+    ///         local: datetime!(2026-12-03 09:21:43),
+    ///         zone: "US/Central".to_string(),
+    ///     })
+    /// );
+    /// assert_eq!(OrderState::default().completed_time_parsed(), None);
+    /// ```
+    pub fn completed_time_parsed(&self) -> Option<WireTime> {
+        WireTime::parse(&self.completed_time)
     }
 }
 
@@ -1914,7 +1944,8 @@ pub struct Execution {
     /// instrument-specific attributes for dual-mode API client in" picks the rendering:
     /// `yyyymmdd HH:MM:SS <zone>` in the instrument's or operator's zone
     /// (`20261110 20:17:28 US/Central`), or `yyyymmdd-HH:MM:SSZ` under UTC format, which
-    /// [`time_utc`](Self::time_utc) returns as an instant.
+    /// [`time_utc`](Self::time_utc) returns as an instant. [`time_parsed`](Self::time_parsed)
+    /// reads every rendering.
     pub time: String,
     /// The account to which the order was allocated.
     pub account: String,
@@ -1984,15 +2015,37 @@ impl Execution {
     /// assert_eq!(zoned.time_utc(), None);
     /// ```
     pub fn time_utc(&self) -> Option<OffsetDateTime> {
-        parse_utc_date_time(&self.time)
+        self.time_parsed()?.utc()
     }
-}
 
-/// The gateway's UTC rendering, with or without a trailing `Z`, as an instant. Live,
-/// `Execution::time` carried the `Z` and `OrderState::completed_time` did not; both fields
-/// accept either, since `completed_orders()` under UTC format is unprobed.
-fn parse_utc_date_time(text: &str) -> Option<OffsetDateTime> {
-    crate::common::timezone::parse_utc_rendering(text.strip_suffix('Z').unwrap_or(text))
+    /// [`time`](Self::time) parsed as a [`WireTime`](crate::WireTime): an instant under the
+    /// gateway's "UTC format", otherwise a wall clock and the zone name TWS sent, unresolved.
+    /// `None` when the field is empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Execution;
+    /// use ibapi::WireTime;
+    /// use time::macros::datetime;
+    ///
+    /// let execution = Execution {
+    ///     time: "20261110 20:17:28 US/Central".to_string(),
+    ///     ..Execution::default()
+    /// };
+    /// match execution.time_parsed() {
+    ///     Some(WireTime::Utc(instant)) => println!("at {instant}"),
+    ///     Some(WireTime::Zoned { local, zone }) => {
+    ///         assert_eq!(local, datetime!(2026-11-10 20:17:28));
+    ///         assert_eq!(zone, "US/Central");
+    ///     }
+    ///     Some(WireTime::Other(text)) => println!("unrecognized: {text}"),
+    ///     None => println!("no time"),
+    /// }
+    /// ```
+    pub fn time_parsed(&self) -> Option<WireTime> {
+        WireTime::parse(&self.time)
+    }
 }
 
 /// Contains execution information including the request ID, contract, and execution details.
