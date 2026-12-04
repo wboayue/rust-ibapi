@@ -18,11 +18,12 @@ mod tests;
 ///
 /// # Limits
 ///
-/// Plan for as few as two depth requests open at a time. Past TWS's limit the new request's
-/// stream ends with [`Error::Notice`] code 309 "Max number (3) of market depth requests has been
-/// reached": Gateway 226 refused the third request and TWS 223 the fourth, and the two counts
-/// are not reconciled. On TWS the count spans every client id (live: 2026-11-10 and 2026-11-24,
-/// paper; `docs/wire-facts/market-data.md#market-depth-rates-rows-and-refusals`).
+/// Plan for at most three depth requests open at a time, and as few as two. Past TWS's limit
+/// the new request's stream ends with [`Error::Notice`] code 309 "Max number (3) of market depth
+/// requests has been reached": TWS 223 and Gateway 226 each refused the fourth request, and one
+/// earlier Gateway 226 run refused the third. On TWS the count spans every client id (live:
+/// 2026-11-10, 2026-11-24 and 2026-12-04, paper;
+/// `docs/wire-facts/market-data.md#market-depth-rates-rows-and-refusals`).
 ///
 /// Expect at most 10 rows a side. Asking for more draws no error, but only positions 0-9
 /// arrive: 100 rows asked on BTC gave 0-9, and 50 on EUR.USD gave 0-9 on each side. Other
