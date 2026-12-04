@@ -1392,7 +1392,8 @@ async fn historical_ticks_writes_no_cancel_below_its_server_version() {
     assert_eq!(tick_requests_and_cancels(&bus).await, (1, 0));
 }
 
-/// A TWS rejection is the error, with its code, and ends the request at once.
+/// A TWS rejection is the result, with its code: nothing after it is awaited. A decoder that
+/// continued past the code would end in `UnexpectedEndOfStream` here instead.
 #[tokio::test]
 async fn historical_ticks_rejection_is_the_error() {
     let cases = [

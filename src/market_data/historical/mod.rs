@@ -1007,9 +1007,10 @@ impl WhatToShow {
     /// no trade data for it or the security type is not recognized.
     ///
     /// - Crypto: [`AggTrades`](Self::AggTrades). TWS serves `TRADES` bars too, the same data, after
-    ///   notice 10299. Crypto has no historical trade ticks: TWS answers
-    ///   `historical_ticks(..).last()` with 10299 and nothing after it, so `last()` fails at once
-    ///   with that error as [`Error::Notice`]. A keep-up-to-date
+    ///   notice 10299. Crypto has no historical trade ticks: TWS answers a `TRADES` historical
+    ///   ticks request with 10299 and nothing after it, so `historical_ticks(..).last()` fails at
+    ///   once with that error as [`Error::Notice`], or, from `between(..)` and `latest(..)`, a
+    ///   `TicksBetweenError` carrying it. A keep-up-to-date
     ///   [`subscribe_with_updates`](HistoricalDataBuilder::subscribe_with_updates) on
     ///   crypto must use [`Trades`](Self::Trades) instead, which
     ///   [`trades_for_updates`](Self::trades_for_updates) returns.
