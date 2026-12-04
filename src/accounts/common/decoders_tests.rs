@@ -108,7 +108,22 @@ fn decode_account_value_proto_works() {
     assert_eq!(result.key, "NetLiquidation");
     assert_eq!(result.value, "100000");
     assert_eq!(result.currency, "USD");
-    assert_eq!(result.account, Some("DU1234".into()));
+    assert_eq!(result.account, "DU1234");
+}
+
+/// An `accountName` TWS leaves out reads as `""`, as on the sibling account rows.
+#[test]
+fn decode_account_value_and_portfolio_value_absent_account_is_empty() {
+    let value = super::decode_account_value_proto(crate::proto::AccountValue::default()).unwrap();
+    assert_eq!(value.account, "");
+
+    let portfolio = super::decode_account_portfolio_value_proto(crate::proto::PortfolioValue {
+        contract: Some(crate::proto::Contract::default()),
+        position: Some("1".into()),
+        ..Default::default()
+    })
+    .unwrap();
+    assert_eq!(portfolio.account, "");
 }
 
 #[test]
@@ -134,7 +149,7 @@ fn decode_account_portfolio_value_proto_works() {
     assert_eq!(result.position, 100.0);
     assert_eq!(result.market_price, 150.0);
     assert_eq!(result.unrealized_pnl, Some(500.0));
-    assert_eq!(result.account, Some("DU1234".into()));
+    assert_eq!(result.account, "DU1234");
 }
 
 /// TWS left `unrealized_pnl` out of a flat position's row (live 2026-11-15,
@@ -317,7 +332,7 @@ fn decode_account_value_proto_via_builder() {
     assert_eq!(result.key, "NetLiquidation");
     assert_eq!(result.value, "100000");
     assert_eq!(result.currency, "USD");
-    assert_eq!(result.account, Some("DU1".into()));
+    assert_eq!(result.account, "DU1");
 }
 
 #[test]
