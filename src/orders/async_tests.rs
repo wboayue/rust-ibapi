@@ -427,28 +427,51 @@ async fn executions() {
 }
 
 #[tokio::test]
-async fn executions_cancel_and_drain_reads_to_end() {
+async fn executions_cancel_and_drain_confirms_outcome() {
     // reqExecutions has no cancel message: the drain writes nothing and reads
-    // to ExecutionDataEnd, which only a request-id subscription can confirm.
-    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+    // on to TWS's answer, which only a request-id subscription can confirm.
+    let execution = || {
         proto_response(
             IncomingMessages::ExecutionData,
             execution_data()
                 .request_id(TEST_REQ_ID_FIRST)
                 .execution_id("0001f4e5.58bbad52.01.01")
                 .encode_proto(),
+        )
+    };
+    let cases = [
+        (
+            "end marker",
+            vec![
+                execution(),
+                proto_response(IncomingMessages::ExecutionDataEnd, execution_data_end().encode_proto()),
+            ],
+            false,
         ),
-        proto_response(IncomingMessages::ExecutionDataEnd, execution_data_end().encode_proto()),
-    ]));
-    let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
+        (
+            "TWS error",
+            vec![proto_error_response(TEST_REQ_ID_FIRST, 321, "Error validating request")],
+            true,
+        ),
+    ];
 
-    let subscription = client.executions(ExecutionFilter::default()).await.expect("failed to get executions");
+    for (name, responses, rejected) in cases {
+        let message_bus = Arc::new(MessageBusStub::with_ordered_responses(responses));
+        let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
 
-    assert_eq!(
-        subscription.cancel_and_drain(Duration::from_secs(2)).await.expect("drain"),
-        crate::subscriptions::Drained::Ended
-    );
-    assert_eq!(request_message_count(&message_bus), 1, "no cancel written");
+        let subscription = client.executions(ExecutionFilter::default()).await.expect("failed to get executions");
+
+        let drained = subscription.cancel_and_drain(Duration::from_secs(2)).await.expect("drain");
+        if rejected {
+            assert!(
+                matches!(&drained, crate::subscriptions::Drained::Rejected(notice) if notice.code == 321),
+                "{name}: {drained:?}"
+            );
+        } else {
+            assert_eq!(drained, crate::subscriptions::Drained::Ended, "{name}");
+        }
+        assert_eq!(request_message_count(&message_bus), 1, "{name}: no cancel written");
+    }
 }
 
 #[tokio::test]
