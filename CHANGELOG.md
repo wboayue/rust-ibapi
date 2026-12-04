@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.1.0] - 2026-12-04
+
 ### Added
 
 - `market_data::historical::HistoricalPacer`, installed with `ClientBuilder::historical_pacer` (sync and async), paces historical bar requests of 30-second bars or smaller: at most `requests` in any `window`, with `Default` at IB's documented 60 per ten minutes. A request over the budget waits for a slot, before its one-shot timeout starts, instead of drawing a pacing violation (error 162). Clones share one budget, so clients on one account can share it. Off unless installed; ticks and larger bars are not counted (#1542).
@@ -31,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `SpreadBuilder::build()` returns `ValidationError`, without sending, for leg ratios TWS rejects with 321: a ratio below 1 (`InvalidField`), and ratios with a common factor such as 2:2 (`InvalidCombination`; send 1:1 and double the order quantity). It also returns `InvalidCombination` for fewer than two legs or a repeated contract id: TWS left a one-leg combo and the same leg bought twice unanswered (off-hours on TWS 223 and Gateway 226), so the caller waited for its own timeout. A leg with contract id 0 or below is `InvalidField` (#1271).
-- `connect()` (sync and async) fails with the new `Error::PaperDisclaimerNotAccepted` when a paper TWS sends notice 10141 ("Paper trading disclaimer must first be accepted for API connection.") in the handshake, instead of the connection reset or end of file that follows it, as it fails with `Error::ClientIdInUse` on 326. A caller's own retry loop that retried that reset should also retry this error, or use `connect_retry_for` (#1368).
+- `connect()` (sync and async) fails with the new `Error::PaperDisclaimerNotAccepted` when a paper TWS sends notice 10141 ("Paper trading disclaimer must first be accepted for API connection.") in the handshake, instead of the connection reset or end of file that follows it, as it fails with `Error::ClientIdInUse` on 326. A caller's own retry loop that retried that reset should also retry this error, or use `connect_retry_for` (#1368, #1556).
 - `contract_details(..).fetch()` and `.subscribe()` (sync and async) return `Error::InvalidArgument` for a `SecurityType::Spread` (BAG) contract, and `option_chain` and `futures_option_chain` return `Error::Validation` for contract id `0`, without sending. TWS rejects both with error 321, which the caller got only after a round trip, as `Error::Notice` (for a subscription, as a stream item after `subscribe()` returned `Ok`) (#1281).
 - `Client::resubscribing` (sync and async) decides when to reopen a request TWS ended with 10182 from `Client::link_state()` instead of re-reading the notices: it reopens on a new transport session (`Gap::Reconnected`), a 1101 or 1102 since the request was opened, or no HMDS farm whose last reported status is broken (a farm already broken when the request was opened is not waited for). It no longer reopens when its notice stream lags (#1555).
 - `historical_data(..).subscribe_with_updates()` (sync and async) returns `Error::InvalidArgument`, without sending, for `WhatToShow::AggTrades`. TWS refused it with 321 ("Source price not supported with live updates") on every type tried (crypto, stocks, futures, forex), which ended the subscription; stream `WhatToShow::Trades` instead, which crypto accepts after notice 10299 (#1286).
@@ -799,7 +801,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versions up to and including [3.0.1] predate this changelog; see the
 [GitHub Releases page](https://github.com/wboayue/rust-ibapi/releases) for their notes.
 
-[Unreleased]: https://github.com/wboayue/rust-ibapi/compare/v6.0.0...HEAD
+[Unreleased]: https://github.com/wboayue/rust-ibapi/compare/v6.1.0...HEAD
+[6.1.0]: https://github.com/wboayue/rust-ibapi/compare/v6.0.0...v6.1.0
 [6.0.0]: https://github.com/wboayue/rust-ibapi/compare/v5.6.0...v6.0.0
 [5.8.0]: https://github.com/wboayue/rust-ibapi/compare/v5.7.0...v5.8.0
 [5.7.0]: https://github.com/wboayue/rust-ibapi/compare/v5.6.0...v5.7.0

@@ -42,13 +42,13 @@ Add to your `Cargo.toml`:
 ```toml
 [dependencies]
 # Default async client
-ibapi = "6.0"
+ibapi = "6.1"
 
 # Sync-only (disable defaults)
-ibapi = { version = "6.0", default-features = false, features = ["sync"] }
+ibapi = { version = "6.1", default-features = false, features = ["sync"] }
 
 # Async + blocking together
-ibapi = { version = "6.0", default-features = false, features = ["sync", "async"] }
+ibapi = { version = "6.1", default-features = false, features = ["sync", "async"] }
 ```
 
 ### For Development
