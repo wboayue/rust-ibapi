@@ -4,16 +4,27 @@
 
 use super::tests::{bound, drain_cleanup_signals};
 use super::*;
-use crate::client::ids::{OrderId, RequestId};
-use crate::messages::encode_raw_length;
 use std::sync::Mutex;
+use std::task::Poll;
 use std::time::Duration;
+use time::macros::datetime;
+
+use crate::client::ids::{OrderId, RequestId};
+use crate::common::test_utils::helpers::{binary_proto, TEST_REQ_ID_FIRST};
+use crate::contracts::Contract;
+use crate::market_data::historical::{BarSize, HistoricalData, ToDuration};
+use crate::messages::encode_raw_length;
+use crate::server_versions;
+use crate::testdata::builders::{
+    market_data::{historical_data_end_response, historical_data_response},
+    ResponseProtoEncoder,
+};
 
 #[derive(Clone, Copy, Debug, Default)]
 enum WriteMode {
     #[default]
     Succeed,
-    /// Writes a prefix of the frame, then never completes.
+    /// Writes a prefix of the frame, then waits for the test to release it.
     Pending,
 }
 
@@ -25,6 +36,7 @@ struct SubmissionStream {
     inner: MemoryStream,
     mode: Arc<Mutex<WriteMode>>,
     attempts: Arc<Mutex<Vec<Vec<u8>>>>,
+    write_ready: Arc<tokio::sync::Notify>,
 }
 
 #[async_trait]
@@ -40,7 +52,8 @@ impl AsyncIo for SubmissionStream {
             WriteMode::Succeed => self.inner.write_all(bytes).await,
             WriteMode::Pending => {
                 self.inner.write_all(&bytes[..2]).await?;
-                std::future::pending().await
+                self.write_ready.notified().await;
+                self.inner.write_all(&bytes[2..]).await
             }
         }
     }
@@ -171,5 +184,62 @@ async fn a_completed_write_hands_cleanup_to_the_subscription() {
         drop(subscription);
         drain_cleanup_signals(&bus).await;
         assert!(kind.registered(&bus).await.is_none(), "{kind:?}: dropped subscription leaked");
+    }
+}
+
+// Here rather than with the historical tests: it needs this file's gated-writer `SubmissionStream`.
+#[tokio::test(start_paused = true)]
+async fn historical_fetch_reports_only_a_completed_write_before_the_reply() {
+    for fail in [false, true] {
+        let (stream, bus) = make_bus(WriteMode::Pending);
+        let client = crate::Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
+        let contract = Contract::stock("AAPL").build();
+        let sent = Mutex::new(Vec::new());
+        let mut fetch = std::pin::pin!(client
+            .historical_data(&contract, BarSize::Sec5)
+            .duration(300.seconds())
+            .on_sent(|id| sent.lock().unwrap().push(id))
+            .fetch());
+
+        assert!(futures::poll!(&mut fetch).is_pending());
+        assert!(sent.lock().unwrap().is_empty());
+        let attempts = stream.attempts.lock().unwrap().clone();
+        assert_eq!(attempts.len(), 1);
+        assert_eq!(stream.inner.captured(), attempts[0][..2]);
+
+        if fail {
+            stream.inner.close().await;
+        }
+        stream.write_ready.notify_one();
+        if fail {
+            assert!(matches!(futures::poll!(&mut fetch), Poll::Ready(Err(Error::Shutdown))));
+            assert_eq!(stream.inner.captured(), attempts[0][..2]);
+            assert!(sent.lock().unwrap().is_empty());
+            continue;
+        }
+
+        assert!(futures::poll!(&mut fetch).is_pending());
+        assert_eq!(stream.inner.captured(), attempts[0]);
+        assert_eq!(*sent.lock().unwrap(), [TEST_REQ_ID_FIRST]);
+
+        for frame in [
+            binary_proto(IncomingMessages::HistoricalData as i32, &historical_data_response().to_proto()),
+            binary_proto(IncomingMessages::HistoricalDataEnd as i32, &historical_data_end_response().to_proto()),
+        ] {
+            stream.inner.push_inbound(frame);
+            bus.read_and_route_message().await.unwrap();
+        }
+        let Poll::Ready(result) = futures::poll!(&mut fetch) else {
+            panic!("fetch still pending after both reply frames were routed");
+        };
+        assert_eq!(
+            result.unwrap(),
+            HistoricalData {
+                start: datetime!(2023-03-15 09:30 UTC),
+                end: datetime!(2023-03-15 10:30 UTC),
+                bars: Vec::new(),
+            }
+        );
+        assert_eq!(*sent.lock().unwrap(), [TEST_REQ_ID_FIRST]);
     }
 }

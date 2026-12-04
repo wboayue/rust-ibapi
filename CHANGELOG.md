@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `HistoricalDataBuilder::on_sent` reports each historical bar request a terminal writes, with its request id: every page and resend of a `fetch`, and the one write of `subscribe` or `subscribe_with_updates`. `HistoricalDataBuilder::duration_at_send` computes a keep-up-to-date request's duration when it is sent, after the historical pacer admits it. Both work on the sync and async clients.
+
 ## [6.1.0] - 2026-12-04
 
 ### Added
