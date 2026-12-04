@@ -1969,6 +1969,23 @@ fn overlapping_shared_request_reads_its_own_reply() -> Result<(), Error> {
     Ok(())
 }
 
+/// An `OpenOrder` with `order_id`, then its `OpenOrderEnd`.
+fn open_orders_reply(order_id: i32) -> [Vec<u8>; 2] {
+    use crate::messages::IncomingMessages as M;
+    [
+        binary_proto(
+            M::OpenOrder as i32,
+            &crate::proto::OpenOrder {
+                order_id: Some(order_id),
+                ..Default::default()
+            },
+        ),
+        binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}),
+    ]
+}
+
+/// While TWS reports its link lost, a listing is refused before it is written
+/// or counted, so a listing after the 1102 reads the next reply TWS sends.
 #[test]
 fn open_orders_refused_while_tws_link_is_lost() -> Result<(), Error> {
     use crate::messages::IncomingMessages as M;
@@ -1991,16 +2008,8 @@ fn open_orders_refused_while_tws_link_is_lost() -> Result<(), Error> {
     stream.push_inbound(error_frame(-1, 1102, "Connectivity restored"));
     bus.dispatch()?;
     let restored = bus.send_shared_request(O::RequestAllOpenOrders, b"restored")?;
-    for order_id in [41, 42] {
-        stream.push_inbound(binary_proto(
-            M::OpenOrder as i32,
-            &crate::proto::OpenOrder {
-                order_id: Some(order_id),
-                ..Default::default()
-            },
-        ));
-        bus.dispatch()?;
-        stream.push_inbound(binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}));
+    for frame in open_orders_reply(41).into_iter().chain(open_orders_reply(42)) {
+        stream.push_inbound(frame);
         bus.dispatch()?;
     }
 
@@ -2219,17 +2228,11 @@ fn positions_unavailable_during_a_write_spares_the_request_being_written() -> Re
     let first = bus.send_shared_request(OutgoingMessages::RequestPositions, &[])?;
     let (sender, receiver) = channel::unbounded();
     let lease = Lease::new();
-    bus.shared_channels.subscribe(
-        OutgoingMessages::RequestPositions,
-        None,
-        sender,
-        lease.downgrade(),
-        &bus.connection.notice_broadcaster.link,
-        || {
+    bus.shared_channels
+        .subscribe(OutgoingMessages::RequestPositions, None, sender, lease.downgrade(), || {
             stream.push_inbound(error_frame(-1, POSITIONS_UNAVAILABLE_CODE, POSITIONS_UNAVAILABLE_MSG));
             bus.dispatch()
-        },
-    )?;
+        })?;
 
     assert!(
         matches!(first.try_next_routed(), Some(RoutedItem::Notice(notice)) if notice.code == POSITIONS_UNAVAILABLE_CODE),

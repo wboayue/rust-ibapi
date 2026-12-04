@@ -301,6 +301,26 @@ impl SharedCounts {
 /// sends in place of a reply it will not send ([`refused`](Self::refused)),
 /// or by a session reset; never by a cancel or a drop. A cancel or a drop
 /// only records that no subscription waits for the reply any more.
+/// Refuses, before it is throttled, counted or written, a request whose
+/// reply TWS will not send while `tws` is lost: one ending in `OpenOrderEnd`.
+///
+/// Live (`docs/wire-facts/orders.md`), listings sent after a 1100 got no
+/// `OpenOrderEnd` during the cut, and each one counted in
+/// [`UnansweredReplies`] made every later listing wait behind it. Positions
+/// take the other path, [`refused`](UnansweredReplies::refused): TWS answers
+/// them with a 2151, and open orders have no such notice to retire a reply by.
+///
+/// The check races a 1100 that arrives after it; a request in flight when the
+/// link drops is still counted.
+#[cfg(any(feature = "sync", feature = "async"))]
+pub(crate) fn refuse_while_tws_lost(request: OutgoingMessages, tws: link_state::TwsLink) -> Result<(), Error> {
+    let lost = matches!(tws, link_state::TwsLink::Lost { .. });
+    if lost && crate::messages::shared_channel_configuration::reply_end(request) == Some(crate::messages::IncomingMessages::OpenOrderEnd) {
+        return Err(Error::TwsLinkLost);
+    }
+    Ok(())
+}
+
 #[cfg(any(feature = "sync", feature = "async"))]
 #[derive(Debug, Default)]
 pub(crate) struct UnansweredReplies {

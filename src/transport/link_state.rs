@@ -20,10 +20,9 @@ use std::time::Instant;
 
 use super::common::lock;
 use crate::messages::{
-    shared_channel_configuration, DataFarm, IncomingMessages, Notice, OutgoingMessages, CONNECTIVITY_LOST_CODE, CONNECTIVITY_RESTORED_DATA_LOST_CODE,
-    CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE, SERVER_CONNECTIVITY_BROKEN_CODE,
+    DataFarm, Notice, CONNECTIVITY_LOST_CODE, CONNECTIVITY_RESTORED_DATA_LOST_CODE, CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE,
+    SERVER_CONNECTIVITY_BROKEN_CODE,
 };
-use crate::Error;
 
 /// TWS's link to IB's servers, as its notices report it; a field of [`LinkState`].
 ///
@@ -253,13 +252,9 @@ impl LinkWatch {
         lock(&self.machine).state.clone()
     }
 
-    pub(crate) fn check_shared_request(&self, request: OutgoingMessages) -> Result<(), Error> {
-        if shared_channel_configuration::reply_end(request) == Some(IncomingMessages::OpenOrderEnd)
-            && matches!(lock(&self.machine).state.tws, TwsLink::Lost { .. })
-        {
-            return Err(Error::TwsLinkLost);
-        }
-        Ok(())
+    /// TWS's link to IB alone, without cloning the farms.
+    pub(crate) fn tws(&self) -> TwsLink {
+        lock(&self.machine).state.tws
     }
 
     fn step(&self, event: LinkEvent) {

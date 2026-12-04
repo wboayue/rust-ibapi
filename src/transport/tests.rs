@@ -268,3 +268,34 @@ pub(super) fn account_update_label(update: &crate::accounts::AccountUpdate) -> S
         other => panic!("unexpected account update {other:?}"),
     }
 }
+
+#[test]
+fn refuse_while_tws_lost_refuses_only_listings_while_lost() {
+    use crate::transport::link_state::TwsLink;
+    let now = std::time::Instant::now();
+    let lost = TwsLink::Lost { since: now };
+    let cases = [
+        ("open orders, lost", OutgoingMessages::RequestOpenOrders, lost, true),
+        ("all open orders, lost", OutgoingMessages::RequestAllOpenOrders, lost, true),
+        ("open orders, up", OutgoingMessages::RequestOpenOrders, TwsLink::Up, false),
+        (
+            "open orders, unknown",
+            OutgoingMessages::RequestOpenOrders,
+            TwsLink::Unknown { since: now },
+            false,
+        ),
+        ("positions, lost (2151 retires it)", OutgoingMessages::RequestPositions, lost, false),
+        (
+            "completed orders, lost (answered empty)",
+            OutgoingMessages::RequestCompletedOrders,
+            lost,
+            false,
+        ),
+        ("account data, lost", OutgoingMessages::RequestAccountData, lost, false),
+    ];
+    for (name, request, tws, refused) in cases {
+        let result = refuse_while_tws_lost(request, tws);
+        assert_eq!(matches!(result, Err(Error::TwsLinkLost)), refused, "{name}");
+        assert_eq!(result.is_ok(), !refused, "{name}");
+    }
+}

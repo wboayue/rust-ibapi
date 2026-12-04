@@ -1311,16 +1311,12 @@ async fn positions_unavailable_during_a_write_spares_the_request_being_written()
     let mut first = bus.send_shared_request(OutgoingMessages::RequestPositions, vec![]).await.unwrap();
     let (finish_write, can_finish) = tokio::sync::oneshot::channel();
     let started = AtomicBool::new(false);
-    let mut pending = std::pin::pin!(bus.shared_channels.subscribe(
-        OutgoingMessages::RequestPositions,
-        None,
-        &started,
-        &bus.connection.notice_broadcaster.link,
-        || async {
+    let mut pending = std::pin::pin!(bus
+        .shared_channels
+        .subscribe(OutgoingMessages::RequestPositions, None, &started, || async {
             can_finish.await.unwrap();
             Ok(())
-        }
-    ));
+        }));
     assert!(pending.as_mut().now_or_never().is_none());
 
     stream.push_inbound(error_frame(-1, POSITIONS_UNAVAILABLE_CODE, POSITIONS_UNAVAILABLE_MSG));
@@ -1479,6 +1475,8 @@ async fn route_frames(stream: &MemoryStream, bus: &AsyncTcpMessageBus<MemoryStre
     }
 }
 
+/// While TWS reports its link lost, a listing is refused before it is written
+/// or counted, so a listing after the 1102 reads the next reply TWS sends.
 #[tokio::test]
 async fn open_orders_refused_while_tws_link_is_lost() {
     use crate::messages::IncomingMessages as M;
@@ -1610,16 +1608,12 @@ async fn shared_reset_retires_receivers_during_pending_write() {
     let mut original = open_orders_subscription(&bus).await;
     let (finish_write, can_finish) = tokio::sync::oneshot::channel();
     let started = AtomicBool::new(false);
-    let mut pending = std::pin::pin!(bus.shared_channels.subscribe(
-        OutgoingMessages::RequestOpenOrders,
-        None,
-        &started,
-        &bus.connection.notice_broadcaster.link,
-        || async {
+    let mut pending = std::pin::pin!(bus
+        .shared_channels
+        .subscribe(OutgoingMessages::RequestOpenOrders, None, &started, || async {
             can_finish.await.unwrap();
             Ok(())
-        }
-    ));
+        }));
     assert!(pending.as_mut().now_or_never().is_none());
 
     let mut reset = std::pin::pin!(bus.reset_channels());

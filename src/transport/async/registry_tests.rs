@@ -37,7 +37,7 @@ fn fail_all_skips_a_closed_bounded_route() {
 
 async fn subscribe(channels: &SharedChannels, request: OutgoingMessages) -> broadcast::Receiver<RoutedItem> {
     channels
-        .subscribe(request, None, &AtomicBool::new(false), &LinkWatch::default(), || async { Ok(()) })
+        .subscribe(request, None, &AtomicBool::new(false), || async { Ok(()) })
         .await
         .unwrap()
         .receiver
@@ -63,16 +63,10 @@ async fn subscribe_during_a_reset_is_refused_unsent() {
     channels.retire_session();
     let written = AtomicBool::new(false);
     let refused = channels
-        .subscribe(
-            OutgoingMessages::RequestPositions,
-            None,
-            &AtomicBool::new(false),
-            &LinkWatch::default(),
-            || {
-                written.store(true, Ordering::Relaxed);
-                async { Ok(()) }
-            },
-        )
+        .subscribe(OutgoingMessages::RequestPositions, None, &AtomicBool::new(false), || {
+            written.store(true, Ordering::Relaxed);
+            async { Ok(()) }
+        })
         .await;
 
     assert!(matches!(refused, Err(Error::Reconnecting)));
@@ -84,13 +78,9 @@ async fn subscribe_during_a_reset_is_refused_unsent() {
 async fn subscribe_counts_only_a_written_request() {
     let channels = SharedChannels::new(|_| 8);
     let failed = channels
-        .subscribe(
-            OutgoingMessages::RequestPositions,
-            None,
-            &AtomicBool::new(false),
-            &LinkWatch::default(),
-            || async { Err(Error::ConnectionReset) },
-        )
+        .subscribe(OutgoingMessages::RequestPositions, None, &AtomicBool::new(false), || async {
+            Err(Error::ConnectionReset)
+        })
         .await;
     assert!(matches!(failed, Err(Error::ConnectionReset)));
     assert_eq!(channels.live(OutgoingMessages::RequestPositions).await, 0);
@@ -109,13 +99,7 @@ async fn close_fails_then_ends_every_channel() {
     assert!(matches!(positions.try_recv(), Ok(RoutedItem::Error(Error::Shutdown))));
     assert!(matches!(positions.try_recv(), Err(broadcast::error::TryRecvError::Closed)));
     let refused = channels
-        .subscribe(
-            OutgoingMessages::RequestPositions,
-            None,
-            &AtomicBool::new(false),
-            &LinkWatch::default(),
-            || async { Ok(()) },
-        )
+        .subscribe(OutgoingMessages::RequestPositions, None, &AtomicBool::new(false), || async { Ok(()) })
         .await;
     assert!(matches!(refused, Err(Error::InvalidArgument(_))));
 }
@@ -145,8 +129,7 @@ async fn subscribe_dropped_during_its_write_withdraws_the_count() {
     let channels = SharedChannels::new(|_| 16);
 
     let started = AtomicBool::new(false);
-    let link = LinkWatch::default();
-    let pending = channels.subscribe(OutgoingMessages::RequestOpenOrders, None, &started, &link, || {
+    let pending = channels.subscribe(OutgoingMessages::RequestOpenOrders, None, &started, || {
         std::future::pending::<Result<(), Error>>()
     });
     let timed_out = tokio::time::timeout(std::time::Duration::from_millis(10), pending).await.is_err();

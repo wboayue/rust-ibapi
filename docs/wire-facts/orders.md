@@ -1208,14 +1208,16 @@ a resting AAPL BUY 1 LMT 1.00 order placed before the cut, none placed during it
   after send, 0.2 to 0.3 s after the 1102. In B, whose 1100 lasted 6.7 s, the answers took 2.4 s
   (executions), 2.7 s (open orders), and 5.8 s (contract details, 0.2 s after the 1102). In E,
   none of the three ended in 1573.1 s.
-- *Live 2026-12-04, paper TWS, server 223:* in three cuts, the client sent 6, 6, and 4
-  `reqOpenOrders` or `reqAllOpenOrders` requests after 1100 on an intact API socket.
-  The socket received zero `OpenOrderEnd` messages during those cuts. At each restore,
-  one `OpenOrderEnd` followed the first new listing request, before 1102, so the total
-  number of outstanding replies stayed at 6, 6, and 4. The end marker carries no request ID.
-  The capture leaves open whether TWS eventually replies to each request sent during
-  the cut or to a request already in flight when 1100 arrives. If an in-flight request
-  never receives its end marker, subsequent listings on that socket can still stall after 1102.
+- *Live 2026-12-04, paper TWS, server 223:* several listings held at once get one end marker,
+  not one each. In three cuts the client sent 6, 6, and 4 `reqOpenOrders` or `reqAllOpenOrders`
+  requests after the 1100 on an intact API socket, and the socket received no `OpenOrderEnd`
+  during the cuts. At each restore one `OpenOrderEnd` followed the first new listing request,
+  before the 1102, so the client's count of unanswered listings stayed at 6, 6, and 4. This fits
+  the bullet above, where a single held listing was answered at the farms' return: in both, TWS
+  sent one end marker at the restore. The end marker carries no request ID, so the capture leaves
+  open which request it answered, and whether a listing in flight when the 1100 arrives is ever
+  answered. If it is not, later listings on that socket still stall after the 1102; the client
+  refuses listings while the link is lost (`Error::TwsLinkLost`) but cannot retire that one.
 - **Completed orders**: every request sent between the 1100 and the first farm OK returned 0 rows in 0.0 to 0.8 s (B, C,
   D, E, F; E 26 requests over 24 min), except one in B: sent 0.2 s before the 1102, it took 4.4 s
   and returned 0 rows as well. Before the 1100 the same request returned 780 (B), 783 (D), 784

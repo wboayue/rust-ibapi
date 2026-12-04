@@ -137,8 +137,11 @@ pub enum Error {
     #[error("reconnecting")]
     Reconnecting,
 
-    /// An open-orders request was refused before writing because TWS reported that its link to IB was lost.
-    /// Retry after TWS reports restoration through `Client::link_state`.
+    /// A request was refused before it was written because TWS reports its link to IB lost
+    /// ([`TwsLink::Lost`](crate::notices::TwsLink::Lost)). Only `open_orders` and
+    /// `all_open_orders` are refused: TWS answers several held listings with one end marker,
+    /// and the others would leave later listings waiting. Retry once `link_state()` no
+    /// longer reports the link lost.
     #[error("TWS lost its link to IB")]
     TwsLinkLost,
 

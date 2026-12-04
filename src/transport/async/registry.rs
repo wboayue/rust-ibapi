@@ -19,7 +19,6 @@ use crate::accounts::AccountId;
 use crate::messages::{shared_channel_configuration, IncomingMessages, OutgoingMessages, ResponseMessage};
 use crate::transport::account_snapshot::AccountSnapshot;
 use crate::transport::common::{lock, read_lock, write_lock, LeaseRef};
-use crate::transport::link_state::LinkWatch;
 use crate::transport::route_table::{Registration, RouteTable, WriteState};
 use crate::transport::{Admit, BoundState, BufferBound, ReplySkip, RoutedItem, SharedCounts, SharedTicket, UnansweredReplies};
 use crate::Error;
@@ -322,7 +321,6 @@ impl SharedChannels {
         message_type: OutgoingMessages,
         account: Option<&AccountId>,
         started: &AtomicBool,
-        link: &LinkWatch,
         write: impl FnOnce() -> F,
     ) -> Result<SharedSubscription, Error> {
         let mut counts = self.counts.lock().await;
@@ -336,7 +334,6 @@ impl SharedChannels {
             if replies.resetting {
                 return Err(Error::Reconnecting);
             }
-            link.check_shared_request(message_type)?;
             let receiver = self
                 .channels()
                 .get(&message_type)
