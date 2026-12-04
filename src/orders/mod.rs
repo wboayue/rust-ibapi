@@ -1989,12 +1989,9 @@ impl Execution {
     }
 }
 
-/// The gateway's UTC rendering, with or without a trailing `Z`, as an instant. Live,
-/// `Execution::time` carried the `Z` and `OrderState::completed_time` did not; both fields
-/// accept either, since `completed_orders()` under UTC format is unprobed.
-/// An order or contract id with `0` read as unset: TWS sends `0` for "none" on
-/// `parent_id`, `reference_contract_id` and `delta_neutral_con_id`, and the request leaves
-/// them out for `0`.
+/// An order or contract id with `0` read as unset. TWS sends `parent_id` `0` for an order with
+/// no parent; `0` is unset on `reference_contract_id` and `delta_neutral_con_id` too, and a
+/// request leaves all three out for `0`.
 pub(crate) fn nonzero_id(id: Option<i32>) -> Option<i32> {
     id.filter(|&id| id != 0)
 }
@@ -2005,6 +2002,9 @@ pub(crate) fn deserialize_optional_id<'de, D: serde::Deserializer<'de>>(deserial
     Ok(nonzero_id(Option::<i32>::deserialize(deserializer)?))
 }
 
+/// The gateway's UTC rendering, with or without a trailing `Z`, as an instant. Live,
+/// `Execution::time` carried the `Z` and `OrderState::completed_time` did not; both fields
+/// accept either, since `completed_orders()` under UTC format is unprobed.
 fn parse_utc_date_time(text: &str) -> Option<OffsetDateTime> {
     crate::common::timezone::parse_utc_rendering(text.strip_suffix('Z').unwrap_or(text))
 }

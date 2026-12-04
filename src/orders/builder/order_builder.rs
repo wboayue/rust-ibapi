@@ -10,11 +10,11 @@ use crate::market_data::TradingHours;
 use crate::orders::common::order_builder::non_guaranteed_params;
 use crate::orders::common::verify::{verify_oca_type, verify_order_ext_operator};
 use crate::orders::conditions::TriggerMethod;
+use crate::orders::{nonzero_id, OrderId, OrderType};
 use crate::orders::{
     Action, DeltaNeutralHedge, OcaType, Order, OrderComboLeg, OrderCondition, OrderOpenClose, OrderOrigin, ReferencePriceType, Rule80A,
     ShortSaleSlot, TimeInForce, VolatilityType, WhatIfType, COMPETE_AGAINST_BEST_OFFSET_UP_TO_MID,
 };
-use crate::orders::{OrderId, OrderType};
 use crate::ToField;
 use time::{Date, OffsetDateTime};
 
@@ -2651,7 +2651,7 @@ impl<T> OrderBuilder<T, Action, OrderType> {
         order.transmit = self.fields.transmit;
 
         if let Some(parent_id) = self.fields.parent_id {
-            order.parent_id = Some(parent_id);
+            order.parent_id = nonzero_id(Some(parent_id));
         }
 
         if let Some(group) = self.fields.oca_group {
@@ -2747,7 +2747,7 @@ impl<T> OrderBuilder<T, Action, OrderType> {
 
         // Set reference contract fields for pegged to benchmark orders
         if let Some(id) = self.fields.reference_contract_id {
-            order.reference_contract_id = Some(id);
+            order.reference_contract_id = nonzero_id(Some(id));
         }
 
         if let Some(exchange) = self.fields.reference_exchange {

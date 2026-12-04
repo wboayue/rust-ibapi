@@ -988,7 +988,7 @@ pub struct Adjustment {
 ///
 /// `parent_order_id` is the id `parent` is placed under, and becomes the stop's `parent_id`.
 /// `parent.order_id` is not read: `place_order` doesn't send it, and an order from the fluent
-/// builder leaves it `0`, the unset `parent_id`.
+/// builder leaves it `0`, which is not an order id.
 ///
 /// # Examples
 ///

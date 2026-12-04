@@ -538,6 +538,16 @@ fn parent_id_accepts_order_id() {
 }
 
 #[test]
+fn parent_id_zero_builds_as_none() {
+    // 0 is unset, as the decoder reads it, so a built order compares equal to its echo.
+    let client = MockClient;
+    let contract = create_test_contract();
+
+    let order = OrderBuilder::new(&client, &contract).buy(100).limit(50.00).parent(0).build().unwrap();
+    assert_eq!(order.parent_id, None);
+}
+
+#[test]
 fn oca_group_settings() {
     let client = MockClient;
     let contract = create_test_contract();
