@@ -11,7 +11,7 @@ triggers:
   - formatting an OffsetDateTime for an outbound request
 symbols: [find_timezone, resolve_local, parse_utc_rendering, WireTime, parse_connection_time, parse_historical_data_end_timestamp, parse_schedule_date_time, try_parse_time_as_utc, ToField, OffsetDateTime, formatDate]
 related: [enum-typing, proto-only-decoding]
-precedents: ["#808", "#904", "#1148", "#1467", "#1453", "#1280", "#1551"]
+precedents: ["#808", "#904", "#1148", "#1467", "#1453", "#1280", "#1573"]
 ---
 
 Don't add code whose result depends on knowing a time zone: no zone-name lookup, no
@@ -91,7 +91,7 @@ loudly, and zoned text passed through is still the caller's call.
   uses; the zoned renderings return `None`, unresolved, and the fields stay `String`. The
   accessors accept the form with or without a trailing `Z` on both fields: the live capture had
   it on `Execution.time` only, and `completed_orders()` under UTC format is unprobed.
-- #1551 — `WireTime` splits those fields into `Utc`, `Zoned { local, zone }` (zone verbatim,
+- #1573 (#1551) — `WireTime` splits those fields into `Utc`, `Zoned { local, zone }` (zone verbatim,
   split with `splitn(3, ' ')` so Windows names keep their spaces) or `Other`, through
   `Execution::time_parsed()` / `OrderState::completed_time_parsed()`. Proposed as a 7.0 retype
   of the fields; shipped as non-breaking accessors, the fields still `String`, and
