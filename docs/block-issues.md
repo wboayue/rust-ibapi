@@ -13,6 +13,7 @@ links from commits, PRs and code comments still lead somewhere.
 - [Overlapping replies during an internet outage](#overlapping-replies-during-an-internet-outage): needs live runs of the probes below
 - [State machines: open assumptions](#state-machines-open-assumptions): needs live runs of the probes below
 - [WSH event data](#wsh-event-data-1468) (#1468): needs a WSH-entitled account
+- [Realtime trade bars with real-time permission](#realtime-trade-bars-with-real-time-permission-1563) (#1563): needs CFD and exchange real-time permissions
 
 ## HistoricalDataEnd timestamp renderings (#904)
 
@@ -242,3 +243,17 @@ not allowed.") for every WSH request. Moved from #1468 and #1496 (closed).
   `WshEventFilterBuilder::subscribe()` in 6.x, remove in 7.0. Several: `fetch()` (#1511) cancels
   after the first answer.
 - **Record** both in `docs/wire-facts/`.
+
+## Realtime trade bars with real-time permission (#1563)
+
+**Unblocked by:** real-time market data permissions on the paper account for a CFD (IBUS500) and
+for at least one of STK, FUT, OPT, FOP, IND. Without them, `realtime_bars` `TRADES` draws 420
+"No market data permissions for …" and `MIDPOINT` draws 354 or 10089, which says nothing about
+the trade series. Moved from #1563 (closed).
+
+- **CFDs.** Does IBUS500 `TRADES` stream, or draw the "No historical market data for … Last 0"
+  420 that forex and `XAUUSD` draw? `realtime::WhatToShow::trades_for` returns `None` for CFDs
+  on the historical rule. If `TRADES` streams, return `Some(Trades)`, and check the
+  runtime-break policy first.
+- **STK, FUT, OPT, FOP, IND.** Confirm `TRADES` streams, as `trades_for` assumes.
+- **Record** both in the trade-price section of `docs/wire-facts/market-data.md`.

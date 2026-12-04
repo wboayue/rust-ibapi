@@ -450,7 +450,29 @@ Accepted trade-price `whatToShow`, or the error a rejected one drew:
   realtime `TRADES` bars draw 420 ("No market data permissions for ISLAND STK"), `AGGTRADES`,
   `MIDPOINT` and every tick-by-tick type draw 10089, keep-up-to-date `TRADES` draws 162 ("HMDS
   query returned no data"), and `AGGTRADES` draws 10299 and then 321.
-- **Not probed:** realtime bars for STK, FUT, OPT, FOP, IND and CFD with real-time permission;
+- **Realtime 420 texts: no trade series, not permission** (*live 2026-12-04 05:53Z, FX and
+  metals open, paper Gateway, server 226; #1563*). 420 carries two kinds of text. Missing
+  permission reads "Invalid Real-time Query:No market data permissions for `<exchange> <type>` ..."
+  (MSFT above; IBM and ESZ6 in
+  [Cancel after a request-bound terminal error](protocol.md#cancel-after-a-request-bound-terminal-error),
+  where EUR.USD `TRADES` already drew the series text below and its `MIDPOINT` streamed, on
+  2026-11-24; IBUS500 here). A missing trade series reads "Invalid
+  Real-time Query:No historical market data for `<contract>@<venue>` Last 0", or `AggLast 0`
+  for `AGGTRADES`. The venue differs by series: EUR.USD `TRADES` names `FXSUBPIP`, `AGGTRADES`
+  `IDEALPRO`:
+
+  | Contract | TRADES | AGGTRADES | MIDPOINT |
+  | --- | --- | --- | --- |
+  | EUR.USD | 420 "... for EUR/CASH@FXSUBPIP Last 0" | 420 "... for EUR/CASH@IDEALPRO AggLast 0" | a bar every 5 s |
+  | XAUUSD (CMDTY, SMART) | 420 "... for XAUUSD/CMDTY@CMDTYBBO Last 0" | 420 "... for XAUUSD/CMDTY@CMDTYBBO AggLast 0" | a bar every 5 s |
+  | IBUS500 (CFD, SMART) | 420 "... No market data permissions for SMART CFD" | 354 | 354 |
+
+  MIDPOINT streamed for EUR.USD and XAUUSD in the same session, so the account has real-time
+  data for them and only the trade series is missing. Each error came within 0.5 s (CFD
+  `TRADES` 1.8 s) and nothing followed it. The CFD row shows only that this account lacks the
+  permission.
+- **Not probed:** realtime bars for STK, FUT, OPT, FOP, IND and CFD with real-time permission
+  ([blocked](../block-issues.md#realtime-trade-bars-with-real-time-permission-1563));
   BOND, WAR, FUND, IOPT, EC, BAG; crypto on ZEROHASH; live accounts.
 
 ### Historical bar durations start at 30 S
