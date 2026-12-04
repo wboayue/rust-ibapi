@@ -185,6 +185,17 @@ three runs; #1312.*
 - **Not probed:** a cancel sent after some `Position` frames arrived; a cancel with a busier
   account whose reply takes longer than the cancel's round trip; IB Gateway.
 
+### `accountName` is on every account-updates row
+
+*Live 2026-12-04 01:11 ET off-hours, paper IB Gateway, server 226, single account, async; #1522.*
+
+- `reqAccountUpdates(true, account)`: 215 `AccountValue` and 1 `PortfolioValue` before
+  `AccountDownloadEnd`, each with `accountName` set to the subscribed account. The reporter of
+  #1522 saw the same on server 226 captures.
+- The proto field is `optional`, as on every sibling row's account; the crate reads an absent one
+  as `""`, as IB's C# client does.
+- **Not probed:** an FA or multi-account login, TWS (not Gateway), updates after the initial dump.
+
 ### A second `reqAccountUpdates` for the subscribed account draws no reply unless unsubscribed first
 
 *Live 2026-11-25 10:20-10:28 UTC off-hours, paper TWS, server 223, single account, sync.*

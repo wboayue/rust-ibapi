@@ -86,7 +86,7 @@ pub(crate) fn decode_account_value_proto(p: crate::proto::AccountValue) -> Resul
         key: p.key.unwrap_or_default(),
         value: p.value.unwrap_or_default(),
         currency: p.currency.unwrap_or_default(),
-        account: p.account_name,
+        account: p.account_name.unwrap_or_default(),
     })
 }
 
@@ -100,7 +100,7 @@ pub(crate) fn decode_account_portfolio_value_proto(p: crate::proto::PortfolioVal
         average_cost: p.average_cost.unwrap_or_default(),
         unrealized_pnl: proto::decoders::optional_f64(p.unrealized_pnl),
         realized_pnl: p.realized_pnl.unwrap_or_default(),
-        account: p.account_name,
+        account: p.account_name.unwrap_or_default(),
     })
 }
 

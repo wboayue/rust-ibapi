@@ -380,8 +380,10 @@ pub struct AccountValue {
     pub value: String,
     /// Currency of the value
     pub currency: String,
-    /// Account ID (optional)
-    pub account: Option<String>,
+    /// Account the value belongs to; empty if TWS leaves it out, as for the other account rows.
+    /// TWS sent it on every row (live: 2026-12-04, paper; see
+    /// `docs/wire-facts/accounts.md#accountname-is-on-every-account-updates-row`).
+    pub account: String,
 }
 
 /// Aggregated valuation details for a single contract within the account.
@@ -406,8 +408,10 @@ pub struct AccountPortfolioValue {
     pub unrealized_pnl: Option<f64>,
     /// Realized profit and loss
     pub realized_pnl: f64,
-    /// Account holding the position
-    pub account: Option<String>,
+    /// Account holding the position; empty if TWS leaves it out, as for the other account rows.
+    /// TWS sent it on every row (live: 2026-12-04, paper; see
+    /// `docs/wire-facts/accounts.md#accountname-is-on-every-account-updates-row`).
+    pub account: String,
 }
 
 /// Timestamp wrapper for account update streams.

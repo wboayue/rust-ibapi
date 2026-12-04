@@ -30,6 +30,7 @@ A row counts serde when the serialized form changes, not when the type derives `
 | Change | Class | Audit |
 |---|---|---|
 | [`AccountPortfolioValue::unrealized_pnl` is `Option<f64>`](#accountportfoliovalueunrealized_pnl-is-optionf64) | compile + serde | serde: unset is `null` |
+| [`AccountValue::account` and `AccountPortfolioValue::account` are `String`](#accountvalueaccount-and-accountportfoliovalueaccount-are-string) | compile + serde | serde: a stored `null` no longer deserializes; `utoipa` schema: the fields are required |
 
 ## Orders and executions
 
@@ -132,3 +133,29 @@ It does not catch the serialized form. `AccountPortfolioValue` derives `Serializ
 
 `realized_pnl` stays `f64`: TWS sent it on every probed row, as an explicit `0` on held
 positions.
+
+### `AccountValue::account` and `AccountPortfolioValue::account` are `String`
+
+`AccountValue::account` and `AccountPortfolioValue::account` were `Option<String>`, a leftover from
+the text protocol, where older message versions left the account out. They are now `String`, as
+the account is on `Position`, `PositionMulti`, `AccountSummary`, `AccountMultiValue` and
+`FamilyCode`: an account TWS leaves out reads as `""`, as IB's C# client reads it. TWS sent the
+account on every row of a live dump ([wire facts](wire-facts/accounts.md#accountname-is-on-every-account-updates-row)), so 6.x code reading it saw `Some`.
+
+```rust,ignore
+// 6.x
+if let Some(account) = &value.account {
+    println!("{account}: {} = {}", value.key, value.value);
+}
+
+// 7.0
+println!("{}: {} = {}", value.account, value.key, value.value);
+```
+
+The compiler finds every use of the field as an `Option`, struct literals included. It does not
+catch `{:?}` formatting, which prints `"DU1234567"` where 6.x printed `Some("DU1234567")`.
+
+It does not catch the serialized form either. The field now serializes as a string, as it did
+for `Some`, and in the `utoipa` schema it is required and no longer nullable. JSON written by 6.x
+deserializes unless it stored `null`, which 6.x wrote only for a row without an account; set the
+field to `""` before loading such a row.
