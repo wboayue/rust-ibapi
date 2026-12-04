@@ -13,7 +13,7 @@ use crate::orders::common::test_tables::{as_batch, assert_batch_requests, linked
 use crate::orders::{OcaType, OrderStatusKind, OrderType, TimeInForce};
 use crate::proto;
 use crate::stubs::MessageBusStub;
-use crate::subscriptions::SubscriptionItem;
+use crate::subscriptions::{Drained, SubscriptionItem};
 use crate::testdata::builders::orders::{
     auto_open_orders_request, cancel_order_request, commission_and_fees_report, completed_order, completed_orders_end, completed_orders_request,
     execution_data, execution_data_end, executions_request, global_cancel_request, next_valid_id, next_valid_order_id_request, open_order,
@@ -398,6 +398,7 @@ async fn executions() {
         vec![RequestId::nth(0)],
         "executions opens an order-class channel"
     );
+    assert_eq!(subscription.request_id(), Some(TEST_REQ_ID_FIRST), "subscription reports its request id");
 
     let exec_data = subscription.next().await;
     match exec_data {
@@ -423,6 +424,52 @@ async fn executions() {
         0,
         &executions_request().request_id(TEST_REQ_ID_FIRST).filter(ExecutionFilter::default()),
     );
+}
+
+#[tokio::test]
+async fn executions_cancel_and_drain_confirms_outcome() {
+    // reqExecutions has no cancel message: the drain writes nothing and reads
+    // on to TWS's answer, which only a request-id subscription can confirm.
+    let execution = || {
+        proto_response(
+            IncomingMessages::ExecutionData,
+            execution_data()
+                .request_id(TEST_REQ_ID_FIRST)
+                .execution_id("0001f4e5.58bbad52.01.01")
+                .encode_proto(),
+        )
+    };
+    let cases = [
+        (
+            "end marker",
+            vec![
+                execution(),
+                proto_response(IncomingMessages::ExecutionDataEnd, execution_data_end().encode_proto()),
+            ],
+            None,
+        ),
+        (
+            "TWS error",
+            vec![proto_error_response(TEST_REQ_ID_FIRST, 321, "Error validating request")],
+            Some(321),
+        ),
+    ];
+
+    // `None`: `Drained::Ended`; `Some(code)`: `Drained::Rejected` with that code.
+    for (name, responses, rejection_code) in cases {
+        let message_bus = Arc::new(MessageBusStub::with_ordered_responses(responses));
+        let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
+
+        let subscription = client.executions(ExecutionFilter::default()).await.expect("failed to get executions");
+
+        let drained = subscription.cancel_and_drain(Duration::from_secs(2)).await.expect("drain");
+        let matched = match rejection_code {
+            None => drained == Drained::Ended,
+            Some(code) => matches!(&drained, Drained::Rejected(notice) if notice.code == code),
+        };
+        assert!(matched, "{name}: {drained:?}");
+        assert_eq!(request_message_count(&message_bus), 1, "{name}: no cancel written");
+    }
 }
 
 #[tokio::test]

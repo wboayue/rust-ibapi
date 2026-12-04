@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::common::test_utils::helpers::{
     assert_request, assert_tws_error_message, create_blocking_test_client, create_blocking_test_client_with_ordered_proto_responses,
-    decode_request_proto, order_status_response, proto_error_response, proto_response, request_message_count,
+    decode_request_proto, order_status_response, proto_error_response, proto_response, request_message_count, TEST_REQ_ID_FIRST,
 };
 use crate::contracts::{ComboLeg, Contract, Currency, Exchange, LegAction, OptionRight, SecurityIdType, SecurityType, Symbol};
 use crate::messages::IncomingMessages;
@@ -535,12 +535,11 @@ fn executions() {
     assert_request(
         &message_bus,
         0,
-        &executions_request()
-            .request_id(crate::common::test_utils::helpers::TEST_REQ_ID_FIRST)
-            .filter(expected_filter),
+        &executions_request().request_id(TEST_REQ_ID_FIRST).filter(expected_filter),
     );
 
     let subscription = results.expect("executions");
+    assert_eq!(subscription.request_id(), Some(TEST_REQ_ID_FIRST), "subscription reports its request id");
     assert!(
         subscription.next().is_none(),
         "ExecutionDataEnd alone must end the stream with no executions"
