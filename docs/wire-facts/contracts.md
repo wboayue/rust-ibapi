@@ -557,7 +557,7 @@ frames.*
 - IB lists no futures calendar as a contract of its own: `FUT` with local symbol `ESZ6-ESH7`
   draws 200, and none of the 134 CL rows on NYMEX has a spread local symbol. `matching_symbols`
   reports `BAG` among the ES index's derivative types. A calendar is a BAG of the two futures'
-  con ids; see [orders](orders.md#combo-bag-shape-and-identity).
+  con ids; see [orders](orders.md#combo-bag-orders).
 - **Not probed:** other futures exchanges (ICE, EUREX), and products IB might list as
   exchange spreads.
 
