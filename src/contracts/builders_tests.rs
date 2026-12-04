@@ -433,7 +433,7 @@ fn default_implementations() {
 fn spread_builder_new_defaults_to_usd_on_smart() {
     let spread = SpreadBuilder::new("AAPL");
     assert!(spread.legs.is_empty());
-    assert_eq!(spread.symbol.as_str(), "AAPL");
+    assert_eq!(spread.symbol, Some(Symbol::from("AAPL")));
     assert_eq!(spread.currency, None, "USD is applied in build unless a leg has a currency");
     assert_eq!(spread.exchange.as_str(), "SMART");
 }
@@ -692,11 +692,12 @@ fn spread_from_legs_takes_symbol_currency_and_futures_exchange_from_legs() {
             leg_exchanges: ["", ""],
         },
         Case {
+            // TWS accepts any one leg's symbol for legs on several underlyings.
             name: "explicit symbol wins over the legs",
             builder: Contract::spread("AAPL")
                 .leg(&ibm_call, LegAction::Buy)
                 .done()
-                .leg(&blank, LegAction::Sell)
+                .leg(&aapl_call, LegAction::Sell)
                 .on_exchange("CBOE")
                 .done(),
             symbol: "AAPL",
@@ -749,6 +750,28 @@ fn spread_from_legs_keeps_leg_ids_actions_and_ratios() {
 }
 
 #[test]
+fn spread_with_empty_symbol_does_not_derive_from_legs() {
+    let leg = leg_contract(30, "IBM", SecurityType::Option, "SMART", "USD");
+    let err = Contract::spread("")
+        .leg(&leg, LegAction::Buy)
+        .done()
+        .add_leg(31, LegAction::Sell)
+        .done()
+        .build()
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            ValidationError::InvalidField {
+                field: "Contract::symbol",
+                ..
+            }
+        ),
+        "got {err:?}"
+    );
+}
+
+#[test]
 fn spread_from_legs_without_leg_symbols_rejects_empty_symbol() {
     let err = Contract::spread_from_legs().vertical(100, 105).build().unwrap_err();
     assert!(
@@ -775,8 +798,10 @@ fn spread_build_rejects_legs_tws_rejects() {
         }
         spread.build()
     }
+    /// `(contract_id, ratio)` per leg.
+    type Ratios = &'static [(i32, i32)];
     // `Some(field)`: InvalidField on that field; `None`: InvalidCombination.
-    let cases: [(&str, &[(i32, i32)], Option<&str>); 10] = [
+    let cases: [(&str, Ratios, Option<&str>); 10] = [
         ("zero ratio", &[(100, 1), (105, 0)], Some("ComboLeg::ratio")),
         ("negative ratio", &[(100, 1), (105, -1)], Some("ComboLeg::ratio")),
         ("zero contract id", &[(100, 1), (0, 1)], Some("ComboLeg::contract_id")),
@@ -797,7 +822,7 @@ fn spread_build_rejects_legs_tws_rejects() {
         assert!(matched, "{name}: {err:?}");
     }
 
-    let accepted: [(&str, &[(i32, i32)]); 4] = [
+    let accepted: [(&str, Ratios); 4] = [
         ("1:3", &[(100, 1), (105, 3)]),
         ("2:3", &[(100, 2), (105, 3)]),
         ("butterfly 1:2:1", &[(100, 1), (105, 2), (110, 1)]),

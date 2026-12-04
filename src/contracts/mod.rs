@@ -478,7 +478,7 @@ impl Contract {
     /// Creates a spread/combo contract builder for the combo `symbol`.
     ///
     /// The symbol is usually the underlying. For a combo across underlyings, join them with a
-    /// comma in the order TWS lists them, which was alphabetical in the one pair probed: legs
+    /// comma in the order TWS lists them, which was alphabetical in the two pairs probed (`AAPL,IBM` on TWS 223 too): legs
     /// SPY then QQQ need `"QQQ,SPY"`, and `"SPY,QQQ"` is rejected with 478 (live: 2026-11-26,
     /// `docs/wire-facts/orders.md#combo-bag-orders`). TWS rejects a combo without a symbol
     /// with 321, so [`build`](SpreadBuilder::build) rejects an empty one.
@@ -533,7 +533,7 @@ impl Contract {
     /// # Ok::<(), ibapi::Error>(())
     /// ```
     pub fn spread_from_legs() -> SpreadBuilder {
-        SpreadBuilder::new("")
+        SpreadBuilder::from_legs()
     }
 
     /// Creates a news contract from the specified provider code.

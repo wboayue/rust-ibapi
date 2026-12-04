@@ -239,8 +239,8 @@ frames; #1289.*
     REL+LMT order of two legs can only be set as non-guaranteed." Adding `.non_guaranteed()`
     (`smart_combo_routing_params` `NonGuaranteed=1`) → PreSubmitted. The AAPL option combos
     above needed no such flag.
-  - **Not probed:** whether the order is alphabetical in general (one pair, which also
-    sorts alphabetically); three or more legs; other order types (MKT, REL) on a stock combo;
+  - **Not probed:** whether the order is alphabetical in general (two pairs: this one, and
+    `AAPL,IBM` on TWS 223 below); three or more legs; other order types (MKT, REL) on a stock combo;
     whether a single-underlying stock combo needs `NonGuaranteed`.
 - *Live 2026-11-23 17:24-17:35 ET off-hours (CME Globex closed 17:00-18:00 ET), paper TWS,
   server 223; what-if orders on AAPL, SPY, MSFT and IBM options and stock, ES and CL futures.
