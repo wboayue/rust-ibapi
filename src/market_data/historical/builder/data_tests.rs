@@ -943,7 +943,7 @@ mod sync_tests {
     }
 
     #[test]
-    fn subscribe_with_updates_using_reserves_before_computing_duration() {
+    fn keep_up_to_date_computes_duration_after_reserving_a_pacing_slot() {
         let pacer = HistoricalPacer::new(1, StdDuration::from_secs(600));
         let (client, bus) = client_with_data_pair();
         let client = client.with_historical_pacer(pacer.clone());
@@ -953,7 +953,7 @@ mod sync_tests {
             .historical_data(&contract, BarSize::Sec5)
             .what_to_show(WhatToShow::MidPoint)
             .trading_hours(TradingHours::Extended)
-            .subscribe_with_updates_using(|| {
+            .subscribe_with_updates_using_duration(|| {
                 assert_eq!(pacer.reserved(std::time::Instant::now()), 1);
                 assert_eq!(request_message_count(&bus), 0);
                 600.seconds()
@@ -1775,11 +1775,13 @@ mod async_tests {
         let requests = RefCell::new(Vec::new());
 
         let mut stream = std::pin::pin!(client.resubscribing(|| {
-            client.historical_data(&contract, BarSize::Sec5).subscribe_with_updates_using(|| {
-                let duration = seconds.replace(seconds.get() + 600).seconds();
-                requests.borrow_mut().push((request_message_count(&bus), duration));
-                duration
-            })
+            client
+                .historical_data(&contract, BarSize::Sec5)
+                .subscribe_with_updates_using_duration(|| {
+                    let duration = seconds.replace(seconds.get() + 600).seconds();
+                    requests.borrow_mut().push((request_message_count(&bus), duration));
+                    duration
+                })
         }));
         assert!(futures::poll!(stream.next()).is_pending());
         assert!(requests.borrow().is_empty());

@@ -536,8 +536,10 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// Fetch bars and call `on_sent` with the request ID after each successful write,
     /// before collecting the reply. Split ranges and resends report each write with its own ID.
     ///
-    /// Use the callback to start a caller-side timer after pacing. It runs inline with the
-    /// fetch and confirms the transport write. TWS may still reject the request.
+    /// Use the callback to start your own reply deadline when the write completes while
+    /// keeping [`fetch`](Self::fetch)'s paging and retry behavior. Plain `fetch` already
+    /// starts the library's one-shot deadline after historical pacing.
+    /// The callback runs inline and confirms the local write. TWS may still reject the request.
     ///
     /// # Examples
     ///
@@ -765,8 +767,9 @@ impl HistoricalDataBuilder<'_, crate::client::sync::Client, DurationOnly> {
 
 #[cfg(feature = "sync")]
 impl HistoricalDataBuilder<'_, crate::client::sync::Client> {
-    /// Open a keep-up-to-date bar subscription and compute the duration after any pacing
-    /// wait, before encoding the request. The callback runs once per open that reaches encoding.
+    /// Open a keep-up-to-date bar subscription with a duration computed after historical
+    /// pacing admits the request. The callback runs once per open that reaches encoding.
+    /// The general rate limiter and socket writer can still delay the encoded request.
     /// Call this method inside the opener passed to `Client::resubscribing` to refresh the
     /// lookback on each reopen.
     ///
@@ -780,7 +783,7 @@ impl HistoricalDataBuilder<'_, crate::client::sync::Client> {
     /// # fn example(client: &Client, contract: &Contract, start: time::OffsetDateTime) -> Result<(), ibapi::Error> {
     /// let stream = client
     ///     .historical_data(contract, BarSize::Sec5)
-    ///     .subscribe_with_updates_using(|| {
+    ///     .subscribe_with_updates_using_duration(|| {
     ///         let seconds = (time::OffsetDateTime::now_utc() - start).whole_seconds();
     ///         (seconds.clamp(30, i32::MAX.into()) as i32).seconds()
     ///     })?;
@@ -788,7 +791,7 @@ impl HistoricalDataBuilder<'_, crate::client::sync::Client> {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn subscribe_with_updates_using(
+    pub fn subscribe_with_updates_using_duration(
         self,
         duration: impl FnOnce() -> Duration,
     ) -> Result<crate::subscriptions::sync::Subscription<HistoricalDataFrame>, Error> {
@@ -913,9 +916,11 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// Fetch bars and call `on_sent` with the request ID after each successful write,
     /// before collecting the reply. Split ranges and resends report each write with its own ID.
     ///
-    /// Use the callback to start a caller-side timer after pacing. It runs inline with the
-    /// fetch and confirms the transport write. TWS may still reject the request. Dropping
-    /// the future while it waits for pacing leaves that reservation without reporting a write.
+    /// Use the callback to start your own reply deadline when the write completes while
+    /// keeping [`fetch`](Self::fetch)'s paging and retry behavior. Plain `fetch` already
+    /// starts the library's one-shot deadline after historical pacing.
+    /// The callback runs inline and confirms the local write. TWS may still reject the request.
+    /// Dropping the future during pacing leaves its reservation without reporting a write.
     ///
     /// # Examples
     ///
@@ -1149,8 +1154,9 @@ impl HistoricalDataBuilder<'_, crate::client::r#async::Client, DurationOnly> {
 
 #[cfg(feature = "async")]
 impl HistoricalDataBuilder<'_, crate::client::r#async::Client> {
-    /// Open a keep-up-to-date bar subscription and compute the duration after any pacing
-    /// wait, before encoding the request. The callback runs once per open that reaches encoding.
+    /// Open a keep-up-to-date bar subscription with a duration computed after historical
+    /// pacing admits the request. The callback runs once per open that reaches encoding.
+    /// The general rate limiter and socket writer can still delay the encoded request.
     /// Call this method inside the opener passed to `Client::resubscribing` to refresh the
     /// lookback on each reopen. Dropping the future during the pacing wait leaves its
     /// reservation and skips the callback.
@@ -1166,7 +1172,7 @@ impl HistoricalDataBuilder<'_, crate::client::r#async::Client> {
     /// # async fn example(client: &Client, contract: &Contract, start: time::OffsetDateTime) -> Result<(), ibapi::Error> {
     /// let mut stream = client
     ///     .historical_data(contract, BarSize::Sec5)
-    ///     .subscribe_with_updates_using(|| {
+    ///     .subscribe_with_updates_using_duration(|| {
     ///         let seconds = (time::OffsetDateTime::now_utc() - start).whole_seconds();
     ///         (seconds.clamp(30, i32::MAX.into()) as i32).seconds()
     ///     })
@@ -1175,7 +1181,7 @@ impl HistoricalDataBuilder<'_, crate::client::r#async::Client> {
     /// # Ok(())
     /// # }
     /// ```
-    pub async fn subscribe_with_updates_using(
+    pub async fn subscribe_with_updates_using_duration(
         self,
         duration: impl FnOnce() -> Duration,
     ) -> Result<crate::subscriptions::r#async::Subscription<HistoricalDataFrame>, Error> {
