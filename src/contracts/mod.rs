@@ -371,6 +371,53 @@ impl Contract {
         ContinuousFuturesBuilder::new(symbol)
     }
 
+    /// Starts a query for the option contracts listed on `underlying`.
+    ///
+    /// Pass `underlying` as `contract_details` returns it. The query is `OPT` on `SMART` for a
+    /// stock, ETF or index, and `FOP` on the future's exchange for a future or continuous
+    /// future. It names no strike, so TWS returns every matching listed contract in one reply.
+    /// Narrow it by expiry, right or trading class, then pass it to
+    /// [`Client::option_contracts`](crate::Client::option_contracts).
+    ///
+    /// `option_chain` returns expiries and strikes, not contracts, and most of their combinations
+    /// are not listed; it stays the cheap way to see which expiries and strikes exist. What TWS
+    /// returns for this query (live 2026-11-24, server 223, and 2026-12-03, server 226):
+    ///
+    /// - A futures-option reply spans several futures: ES December 2026 options belong to ESZ6
+    ///   and ESH7. `option_contracts` keeps the ones on `underlying`.
+    /// - TWS narrows expiries by one date or one month only; filter a range of expiries or
+    ///   strikes from the rows. Strikes are in currency units, while `option_chain` strikes of a
+    ///   magnified product are in its sub-unit (see
+    ///   [`price_magnifier`](ContractDetails::price_magnifier)).
+    /// - Without an expiry a reply can take over a minute, with every row at the end; one month
+    ///   took 0.8 to 20 seconds. Asking per month bounds each reply.
+    ///
+    /// The `SMART` default was probed for US underlyings only; elsewhere set the option exchange
+    /// with [`on_exchange`](OptionsQueryBuilder::on_exchange). Measurements:
+    /// `docs/wire-facts/contracts.md`, "Listing option contracts".
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidArgument`] if `underlying` is not a stock,
+    /// index, future or continuous future, or is a future with no exchange.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth, SecurityType};
+    ///
+    /// let es = Contract::futures("ES").on_exchange("CME").expires_in(ContractMonth::new(2026, 12)?).build();
+    /// let query = Contract::options_on(&es)?.expiring_in(ContractMonth::new(2026, 12)?).puts();
+    /// assert_eq!(query.build().security_type, Some(SecurityType::FuturesOption));
+    ///
+    /// let bond = Contract { security_type: Some(SecurityType::Bond), ..Default::default() };
+    /// assert!(Contract::options_on(&bond).is_err());
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn options_on(underlying: &Contract) -> Result<OptionsQueryBuilder, crate::Error> {
+        OptionsQueryBuilder::new(underlying)
+    }
+
     /// Creates a forex contract builder.
     ///
     /// # Examples
