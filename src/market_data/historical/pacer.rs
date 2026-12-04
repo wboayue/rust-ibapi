@@ -9,16 +9,15 @@ use crate::transport::common::lock;
 /// window of time.
 ///
 /// IB documents a limit of 60 such requests in any ten minutes. At about one EUR.USD
-/// 30-second bar request per second on [paper TWS server 223], replies took longer than
+/// 30-second bar request per second on paper TWS server 223, replies took longer than
 /// at the baseline rate. Some requests reached the local 20 s deadline, and none drew
 /// error 162. One client received 78 complete replies within four minutes. The enforcement
-/// scope remains unverified.
+/// scope remains unverified
+/// (`docs/wire-facts/market-data.md#thirty-second-historical-bar-requests-slow-down-under-sustained-load`).
 ///
 /// Install a pacer with `ClientBuilder::historical_pacer` to have requests over the budget
 /// wait for a slot. The sync client blocks the sending thread, and the async client awaits
 /// without blocking the runtime. The wait comes before the request's one-shot timeout starts.
-///
-/// [paper TWS server 223]: https://github.com/wboayue/rust-ibapi/blob/main/docs/wire-facts/market-data.md#thirty-second-historical-bar-requests-slow-down-under-sustained-load
 ///
 /// # What is counted
 ///
