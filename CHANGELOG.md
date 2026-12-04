@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `HistoricalDataBuilder::on_sent` reports each historical bar request a terminal writes, with its request id: every page and resend of a `fetch`, and the one write of `subscribe` or `subscribe_with_updates`. `HistoricalDataBuilder::duration_at_send` computes a keep-up-to-date request's duration when it is sent, after the historical pacer admits it. Both work on the sync and async clients.
 - `Error::TwsLinkLost`: a request refused before it was written because TWS reports its link to IB
   lost. `is_unsent()` is `true` for it; `is_connection_lost()` is `false`, since the socket to TWS
   is up.

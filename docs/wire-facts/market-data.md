@@ -552,6 +552,39 @@ TRADES, 2000 S.*
 - **Not probed:** how long after the first request a repeat is served again; whether a repeat
   with a different `whatToShow` or bar size counts as identical.
 
+### Thirty-second historical bar requests slow down under sustained load
+
+*Live 2026-12-04 15:31-15:44 UTC (Friday, US regular hours), paper TWS, server 223; #1542, #1575.*
+
+- EUR.USD IDEALPRO `MIDPOINT` bars, 30-second size, 1800 S, extended hours, with the client
+  pacer off. The end timestamp changed for each request except the identical pair. A complete
+  reply contained `HistoricalData` and `HistoricalDataEnd`.
+- All 10 baseline requests, sent three seconds apart, completed with a median reply time of
+  0.242 s. At about one request per second on one client, 48 of 80 completed with a median of
+  6.935 s and a maximum of 19.847 s. The other 32 reached the local 20 s deadline.
+- Another 80 requests, alternating between two client IDs at about one request per second
+  without a cooldown, yielded 20 and 25 complete replies out of 40 requests per client.
+  The 45 replies had a median of 8.555 s, and 35 requests reached the deadline.
+  Across the baseline and both sustained phases, one client received 78 complete replies
+  within four minutes.
+- About 605 s after the last alternating send, six requests for the same contract,
+  exchange, and data type went out in 1.262 s. All six completed. An identical pair sent
+  3.002 s apart also completed. That disagrees with IB's documented 15 s rule and with the
+  [repeated-request probe](#a-repeated-historical-bar-request-draws-a-pacing-violation),
+  which drew 162. The two differ in host (paper TWS vs paper Gateway), series (EUR.USD
+  `MIDPOINT` vs AAPL `TRADES`), bar size (30 s vs 1 s) and timing (after a 605 s rest vs
+  straight after the first); which of these matters is not known.
+- In all, 111 of 178 requests completed, and 67 reached the local deadline. No error 162 or
+  other request refusal appeared in the capture. For this workload, paper TWS served more
+  than the documented 60 small-bar requests in ten minutes. An
+  [earlier paper Gateway probe](#a-repeated-historical-bar-request-draws-a-pacing-violation)
+  drew error 162 for a repeated identical AAPL 1-second `TRADES` request.
+- **Not probed:** whether the delays were scoped per connection or shared across clients,
+  the one-minute bar boundary, or recovery time after a pacing refusal. The boundary and
+  recovery phases required a refusal and did not run. Timed-out subscriptions were dropped
+  (the drop sends `cancelHistoricalData`),
+  and the capture contains no later replies for them. Their eventual outcome is unknown.
+
 ### Second-sized bar limits from 5 to 30 seconds
 
 *Live 2026-11-23 22:23-22:27Z (Monday, after the US close), paper TWS, server 223. AAPL TRADES,

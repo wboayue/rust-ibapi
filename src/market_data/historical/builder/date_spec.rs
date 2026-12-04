@@ -13,6 +13,7 @@
 //! | [`Missing`] | `historical_data(..)` | none |
 //! | [`EndingOnly`] | `.ending(t)` | none; add `.duration(d)` |
 //! | [`DurationOnly`] | `.duration(d)` | `fetch`, `subscribe`, `subscribe_with_updates` |
+//! | [`DurationAtSend`] | `.duration_at_send(f)` | `subscribe_with_updates` |
 //! | [`DurationEnding`] | `.duration(d).ending(t)` or `.ending(t).duration(d)` | `fetch`, `subscribe` |
 //! | [`Between`] | `.between(start, end)` | `fetch`, `subscribe` |
 //!
@@ -35,9 +36,15 @@ use crate::builder::Missing;
 #[derive(Debug, Clone, Copy)]
 pub struct EndingOnly(pub(super) OffsetDateTime);
 
-/// A duration ending now. The only state with `subscribe_with_updates`.
+/// A duration ending now. With [`DurationAtSend`], the only states with `subscribe_with_updates`.
 #[derive(Debug, Clone, Copy)]
 pub struct DurationOnly(pub(super) Duration);
+
+/// A duration ending now, computed by the closure when the request is sent: after
+/// [`HistoricalPacer`](crate::market_data::historical::HistoricalPacer) admits it. Only
+/// `subscribe_with_updates` takes it.
+#[derive(Clone, Copy)]
+pub struct DurationAtSend<F>(pub(super) F);
 
 /// A duration ending at an explicit end date.
 #[derive(Debug, Clone, Copy)]
@@ -61,6 +68,15 @@ pub trait DateSpec: sealed::Sealed {}
 impl DateSpec for DurationOnly {}
 impl DateSpec for DurationEnding {}
 impl DateSpec for Between {}
+
+/// A date spec `subscribe_with_updates` takes: [`DurationOnly`] or [`DurationAtSend`]. Both end
+/// now, as IBKR requires for `keepUpToDate`.
+///
+/// Sealed; bounds the builder's `subscribe_with_updates`.
+pub trait UpdatesSpec: sealed::SealedUpdates {}
+
+impl UpdatesSpec for DurationOnly {}
+impl<F: FnOnce() -> Duration> UpdatesSpec for DurationAtSend<F> {}
 
 const SECONDS_PER_DAY: u64 = 86_400;
 /// IBKR rejects `S` durations above one day and `D` durations above 365.
@@ -147,6 +163,23 @@ mod sealed {
         /// for what only a runtime value can show: `end <= start`, or an end
         /// date TWS rejects for a continuous future.
         fn resolve(&self, contract: &Contract, bar_size: BarSize) -> Result<Resolved, Error>;
+    }
+
+    pub trait SealedUpdates {
+        /// The request's duration. Called after pacing, just before the request is encoded.
+        fn into_duration(self) -> Duration;
+    }
+
+    impl SealedUpdates for DurationOnly {
+        fn into_duration(self) -> Duration {
+            self.0
+        }
+    }
+
+    impl<F: FnOnce() -> Duration> SealedUpdates for DurationAtSend<F> {
+        fn into_duration(self) -> Duration {
+            (self.0)()
+        }
     }
 
     impl Sealed for DurationOnly {

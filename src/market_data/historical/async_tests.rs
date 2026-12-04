@@ -980,7 +980,7 @@ async fn historical_data_end_of_stream_is_not_retried() {
 
 /// A resend is a new request to IB, so it takes a pacer slot, but without waiting: a one-slot
 /// pacer would otherwise hold it for the whole window.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn historical_data_resend_takes_a_pacer_slot_without_waiting() {
     let message_bus = Arc::new(
         MessageBusStub::with_ordered_responses(vec![
@@ -996,18 +996,27 @@ async fn historical_data_resend_takes_a_pacer_slot_without_waiting() {
     );
     let pacer = crate::market_data::historical::HistoricalPacer::new(1, std::time::Duration::from_secs(600));
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3).with_historical_pacer(pacer.clone());
-    let started = std::time::Instant::now();
+    let sent = std::sync::Mutex::new(Vec::new());
+    let contract = test_contract();
 
-    client
-        .historical_data(&test_contract(), BarSize::Sec5)
+    let mut fetch = std::pin::pin!(client
+        .historical_data(&contract, BarSize::Sec5)
         .duration(Duration::seconds(1800))
-        .fetch()
-        .await
-        .expect("the reset must be retried, not surfaced");
+        .on_sent(|id| {
+            let count = count_proto_msgs(&message_bus.request_messages(), OutgoingMessages::RequestHistoricalData);
+            sent.lock().unwrap().push((id, count));
+        })
+        .fetch());
+    let now = tokio::time::Instant::now();
+    let std::task::Poll::Ready(result) = futures::poll!(&mut fetch) else {
+        panic!("resend waited with the stub connection and reply already ready");
+    };
+    result.expect("the reset must be retried, not surfaced");
 
+    assert_eq!(tokio::time::Instant::now(), now);
     assert_eq!(request_message_count(&message_bus), 2, "the retry must re-send the request");
     assert_eq!(pacer.reserved(std::time::Instant::now()), 2, "the resend takes a slot");
-    assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
+    assert_eq!(*sent.lock().unwrap(), [(TEST_REQ_ID_FIRST, 1), (TEST_REQ_ID_FIRST + 1, 2)]);
 }
 
 #[tokio::test]

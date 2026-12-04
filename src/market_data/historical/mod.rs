@@ -775,10 +775,10 @@ pub enum HistoricalDataFrame {
 
 /// A historical bar request's parameters, as its builder resolved them.
 #[derive(Clone, Copy)]
-pub(crate) struct BarRequest<'a> {
+pub(crate) struct BarRequest<'a, D = Duration> {
     pub(crate) contract: &'a crate::contracts::Contract,
     pub(crate) end_date: Option<OffsetDateTime>,
-    pub(crate) duration: Duration,
+    pub(crate) duration: D,
     pub(crate) bar_size: BarSize,
     pub(crate) what_to_show: WhatToShow,
     pub(crate) trading_hours: crate::market_data::TradingHours,
@@ -799,12 +799,32 @@ impl BarRequest<'_> {
             keep_up_to_date,
         )
     }
+}
 
-    /// Whether a [`HistoricalPacer`] counts this request; see [`BarSize::is_paced`].
-    pub(crate) fn is_paced(&self) -> bool {
-        self.bar_size.is_paced()
+impl<'a, D> BarRequest<'a, D> {
+    /// The same request with its duration mapped through `f`.
+    pub(crate) fn map_duration<E>(self, f: impl FnOnce(D) -> E) -> BarRequest<'a, E> {
+        BarRequest {
+            contract: self.contract,
+            end_date: self.end_date,
+            duration: f(self.duration),
+            bar_size: self.bar_size,
+            what_to_show: self.what_to_show,
+            trading_hours: self.trading_hours,
+        }
     }
 }
+
+impl<'a, D: FnOnce() -> Duration> BarRequest<'a, D> {
+    /// Calls the duration closure: after pacing, just before encoding.
+    pub(crate) fn resolve_duration(self) -> BarRequest<'a> {
+        self.map_duration(|duration| duration())
+    }
+}
+
+/// Called with the request id after each completed write of a historical bar request; set by
+/// [`HistoricalDataBuilder::on_sent`]. `Send` so an async request's future stays `Send`.
+pub(crate) type OnSent<'a> = dyn FnMut(i32) + Send + 'a;
 
 /// `fetch` sends without `keep_up_to_date`, so TWS has no updates to send it.
 const UPDATE_WITHOUT_UPDATES: &str = "historical data: update on a request without updates";
