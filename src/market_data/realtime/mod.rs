@@ -241,8 +241,8 @@ pub enum WhatToShow {
     ///
     /// For crypto. TWS also accepts [`Trades`](Self::Trades) for crypto on
     /// `reqRealTimeBars` and sends the same bars (see [`trades_for`](Self::trades_for)).
-    /// Forex pairs and `XAUUSD` drew error 420; other types were not probed with real-time
-    /// permission.
+    /// Forex pairs and `XAUUSD` drew error 420 "No historical market data for … AggLast 0":
+    /// they have no trade series. Other types were not probed with real-time permission.
     AggTrades,
 }
 
@@ -253,9 +253,12 @@ impl WhatToShow {
     /// - Crypto: [`AggTrades`](Self::AggTrades). TWS sends the same bars for `TRADES`; this
     ///   returns `AGGTRADES` by convention, to match the historical
     ///   [`trades_for`](crate::market_data::historical::WhatToShow::trades_for).
-    /// - Forex pairs and commodities (`XAUUSD`): `None`. TWS answers `TRADES` with error 420;
-    ///   request [`MidPoint`](Self::MidPoint), [`Bid`](Self::Bid) or [`Ask`](Self::Ask) instead.
-    /// - CFDs: `None`, following the historical rule; not live-checked for realtime bars.
+    /// - Forex pairs and commodities (`XAUUSD`): `None`. TWS answers `TRADES` with error 420
+    ///   "No historical market data for … Last 0", a missing trade series rather than a missing
+    ///   permission: `MIDPOINT` bars stream for the same contracts. Request
+    ///   [`MidPoint`](Self::MidPoint), [`Bid`](Self::Bid) or [`Ask`](Self::Ask) instead.
+    /// - CFDs: `None`, following the historical rule; not live-checked for realtime bars (the
+    ///   paper account lacks CFD real-time permission).
     /// - News and [`SecurityType::Unknown`]: `None`.
     /// - Every other security type: [`Trades`](Self::Trades); not live-checked for realtime bars
     ///   with real-time permission.
