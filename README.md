@@ -28,13 +28,13 @@ Add to your `Cargo.toml`:
 
 ```toml
 # Async only (default features)
-ibapi = "6.1"
+ibapi = "6.2"
 
 # Blocking only
-ibapi = { version = "6.1", default-features = false, features = ["sync"] }
+ibapi = { version = "6.2", default-features = false, features = ["sync"] }
 
 # Async + blocking together
-ibapi = { version = "6.1", default-features = false, features = ["sync", "async"] }
+ibapi = { version = "6.2", default-features = false, features = ["sync", "async"] }
 ```
 
 When both features are enabled, `ibapi::Client` is the async client; alias the blocking one to use both in the same module:

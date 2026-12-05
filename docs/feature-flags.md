@@ -39,13 +39,13 @@ The crate enforces that at least one of the two features is enabled; both may be
 ```toml
 [dependencies]
 # Default async client
-ibapi = "6.1"
+ibapi = "6.2"
 
 # Sync-only (disable defaults)
-ibapi = { version = "6.1", default-features = false, features = ["sync"] }
+ibapi = { version = "6.2", default-features = false, features = ["sync"] }
 
 # Async + blocking together
-ibapi = { version = "6.1", default-features = false, features = ["sync", "async"] }
+ibapi = { version = "6.2", default-features = false, features = ["sync", "async"] }
 ```
 
 ## Testing with Features
