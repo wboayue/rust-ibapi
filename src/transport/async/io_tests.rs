@@ -145,6 +145,27 @@ async fn reconnect_clears_a_broken_connection() {
     assert_eq!(socket.read_message().await.unwrap(), [0, 0, 0, 9, 42]);
 }
 
+/// Async twin of `socket_reads_back_to_back_frames_and_drops_read_ahead_on_reconnect`.
+#[tokio::test]
+async fn socket_reads_back_to_back_frames_and_drops_read_ahead_on_reconnect() {
+    let (socket, mut first_peer, listener) = socket_pair().await;
+
+    let (one, two, three) = ([0, 0, 0, 1], [0, 0, 0, 2], [0, 0, 0, 3]);
+    let mut burst = [one, two].iter().flat_map(|body| encode_raw_length(body)).collect::<Vec<u8>>();
+    burst.extend_from_slice(&encode_raw_length(&three)[..6]);
+    first_peer.write_all(&burst).await.unwrap();
+    assert_eq!(socket.read_message().await.unwrap(), one);
+    assert_eq!(socket.read_message().await.unwrap(), two);
+
+    let (reconnected, accepted) = tokio::join!(socket.reconnect(), listener.accept());
+    reconnected.unwrap();
+    let mut new_peer = accepted.unwrap().0;
+    drop(first_peer);
+
+    new_peer.write_all(&encode_raw_length(&[0, 0, 0, 9, 42])).await.unwrap();
+    assert_eq!(socket.read_message().await.unwrap(), [0, 0, 0, 9, 42]);
+}
+
 /// Terminal close interrupts a blocked read, releases TCP, and cannot reconnect.
 #[tokio::test]
 async fn physical_close_wakes_read_and_is_terminal() {
