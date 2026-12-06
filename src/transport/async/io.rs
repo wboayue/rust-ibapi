@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use log::warn;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{watch, Mutex, MutexGuard};
 
 use crate::connection::common::Endpoint;
@@ -86,6 +86,8 @@ impl SocketState {
     }
 }
 
+/// Buffered at the connector: a frame is a 4-byte prefix and a body, which an
+/// unbuffered stream reads with one syscall each.
 type Reader = Box<dyn AsyncRead + Send + Unpin>;
 type Writer = Box<dyn AsyncWrite + Send + Unpin>;
 type ConnectFuture = Pin<Box<dyn Future<Output = io::Result<(Reader, Writer)>> + Send>>;
@@ -108,7 +110,7 @@ impl Connector {
             let connecting = connect();
             Box::pin(async move {
                 let (reader, writer) = tokio::io::split(connecting.await?);
-                Ok((Box::new(reader) as Reader, Box::new(writer) as Writer))
+                Ok((Box::new(BufReader::new(reader)) as Reader, Box::new(writer) as Writer))
             })
         }))
     }
@@ -125,7 +127,7 @@ impl Connector {
                 stream.set_nodelay(tcp_no_delay)?;
                 // Owned halves, not `tokio::io::split`: no lock between them.
                 let (reader, writer) = stream.into_split();
-                Ok((Box::new(reader) as Reader, Box::new(writer) as Writer))
+                Ok((Box::new(BufReader::new(reader)) as Reader, Box::new(writer) as Writer))
             })
         }))
     }

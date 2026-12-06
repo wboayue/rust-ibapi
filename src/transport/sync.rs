@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::fmt::{Debug, Display};
 use std::io::prelude::*;
+use std::io::BufReader;
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, TryLockError};
@@ -1532,7 +1533,9 @@ struct CloseHandle {
 /// panics in its own I/O breaks that: `lock` recovers the guard, and the
 /// stream may be left mid-frame, as a cut-short read leaves it.
 pub(crate) struct Socket {
-    reader: Mutex<BoxedStream>,
+    /// Buffered: a frame is a 4-byte prefix and a body, which an unbuffered
+    /// stream reads with one syscall each. Replaced, never reused, on reconnect.
+    reader: Mutex<BufReader<BoxedStream>>,
     writer: Mutex<BoxedStream>,
     close_handle: Mutex<CloseHandle>,
     connector: Connector,
@@ -1559,7 +1562,7 @@ impl Socket {
 
         Ok(Self {
             writer: Mutex::new(stream.try_clone_boxed()?),
-            reader: Mutex::new(stream),
+            reader: Mutex::new(BufReader::new(stream)),
             close_handle: Mutex::new(close_handle),
             connector,
             tap: RawFrameTap::from_env(),
@@ -1592,7 +1595,7 @@ impl Reconnect for Socket {
             // Dropping `stream` closes the new connection.
             return Err(Error::Shutdown);
         }
-        *reader = stream.try_clone_boxed()?;
+        *reader = BufReader::new(stream.try_clone_boxed()?);
         *writer = stream.try_clone_boxed()?;
         handle.stream = stream;
         handle.severed = false;
