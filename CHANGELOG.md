@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The TCP reader of the sync and async clients is buffered, so a frame no longer costs two `read` syscalls (length prefix, then body). Reading a backlog of small frames over loopback went from about 650 to 55 ns a frame on the sync client and from about 680 to 145 ns on the async client. Frames and error behavior are unchanged.
+
 ## [6.2.0] - 2026-12-05
 
 ### Added
