@@ -7,12 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.2.0] - 2026-12-05
+
 ### Added
 
-- `HistoricalDataBuilder::on_sent` reports each historical bar request a terminal writes, with its request id: every page and resend of a `fetch`, and the one write of `subscribe` or `subscribe_with_updates`. `HistoricalDataBuilder::duration_at_send` computes a keep-up-to-date request's duration when it is sent, after the historical pacer admits it. Both work on the sync and async clients.
+- `HistoricalDataBuilder::on_sent` reports each historical bar request a terminal writes, with its request id: every page and resend of a `fetch`, and the one write of `subscribe` or `subscribe_with_updates`. `HistoricalDataBuilder::duration_at_send` computes a keep-up-to-date request's duration when it is sent, after the historical pacer admits it. Both work on the sync and async clients (#1575).
 - `Error::TwsLinkLost`: a request refused before it was written because TWS reports its link to IB
   lost. `is_unsent()` is `true` for it; `is_connection_lost()` is `false`, since the socket to TWS
-  is up.
+  is up (#1576).
 
 ### Changed
 
@@ -21,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answered several held listings with one end marker, so the rest made every later listing wait
   until a reconnect, and listings sent after the link returned timed out. A single listing, which
   TWS answered when its farms returned, is now refused too; retry once the link is restored. Other
-  requests are not refused.
+  requests are not refused (#1576).
 
 ## [6.1.0] - 2026-12-04
 
@@ -817,7 +819,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versions up to and including [3.0.1] predate this changelog; see the
 [GitHub Releases page](https://github.com/wboayue/rust-ibapi/releases) for their notes.
 
-[Unreleased]: https://github.com/wboayue/rust-ibapi/compare/v6.1.0...HEAD
+[Unreleased]: https://github.com/wboayue/rust-ibapi/compare/v6.2.0...HEAD
+[6.2.0]: https://github.com/wboayue/rust-ibapi/compare/v6.1.0...v6.2.0
 [6.1.0]: https://github.com/wboayue/rust-ibapi/compare/v6.0.0...v6.1.0
 [6.0.0]: https://github.com/wboayue/rust-ibapi/compare/v5.6.0...v6.0.0
 [5.8.0]: https://github.com/wboayue/rust-ibapi/compare/v5.7.0...v5.8.0
