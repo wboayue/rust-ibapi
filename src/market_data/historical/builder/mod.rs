@@ -12,4 +12,6 @@ pub mod tick_anchor;
 pub mod ticks;
 pub use data::HistoricalDataBuilder;
 pub use schedule::HistoricalScheduleBuilder;
-pub use ticks::{HistoricalTicksBetweenBuilder, HistoricalTicksBuilder, PagingStop, TicksBetween, TicksBetweenError};
+pub use ticks::{
+    HistoricalTickRows, HistoricalTicksBetweenBuilder, HistoricalTicksBuilder, HistoricalTicksError, PagingStop, TicksBetween, TicksBetweenError,
+};
