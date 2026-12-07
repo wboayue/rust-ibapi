@@ -3400,6 +3400,51 @@ fn execution_data_end_orphan_dropped() -> Result<(), Error> {
 }
 
 #[test]
+fn live_pending_commission_does_not_hide_confirmed_fee() -> Result<(), Error> {
+    for (reports, expected) in [
+        (&[1.25, 2.0][..], &[1.25][..]),
+        (&[-1.0, -1.0, 1.25, 2.0][..], &[-1.0, 1.25][..]),
+        (&[-1.0][..], &[-1.0][..]),
+    ] {
+        let (stream, bus) = make_bus();
+        let updates = bus.create_order_update_subscription()?;
+        let exec_id = "exec-confirmed";
+        stream.push_inbound(execution_data_frame(CLIENT_ID, -1, 7, exec_id));
+        bus.dispatch()?;
+        assert_eq!(
+            updates.next_timeout(TICK).expect("missing execution")?.message_type(),
+            IncomingMessages::ExecutionData
+        );
+
+        for &fee in reports {
+            stream.push_inbound(binary_proto(
+                IncomingMessages::CommissionsAndFeesReport as i32,
+                &crate::proto::CommissionAndFeesReport {
+                    exec_id: Some(exec_id.into()),
+                    commission_and_fees: Some(fee),
+                    currency: Some("USD".into()),
+                    ..Default::default()
+                },
+            ));
+            bus.dispatch()?;
+        }
+
+        let received: Vec<_> = std::iter::from_fn(|| updates.try_next_routed())
+            .map(|item| match item {
+                RoutedItem::Response(message) => {
+                    let report = <crate::proto::CommissionAndFeesReport as prost::Message>::decode(message.raw_bytes().unwrap()).unwrap();
+                    assert_eq!(report.exec_id.as_deref(), Some(exec_id));
+                    report.commission_and_fees.unwrap()
+                }
+                other => panic!("unexpected update: {other:?}"),
+            })
+            .collect();
+        assert_eq!(received, expected, "wire reports {reports:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn commission_and_fees_report_without_mapping_dropped() -> Result<(), Error> {
     let (stream, bus) = make_bus();
     let unrelated = bus.send_order_request(OrderId::from(7), &[])?;

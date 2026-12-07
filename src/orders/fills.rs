@@ -116,9 +116,10 @@ pub struct Unpaired {
 /// a partial reply. A reply carries a report for each execution it lists before its end
 /// marker, except for a fill that raced the request (see [`Unpaired::executions`]).
 ///
-/// It pairs one reply. On `place_order` and `order_update_stream` each fill's execution is
-/// followed by its first report, once, so a map keyed by `execution_id` joins them there;
-/// how long to wait for a report is the caller's choice.
+/// It pairs one reply. On `place_order` and `order_update_stream`, a map keyed by
+/// `execution_id` joins a fill with its report. If the first fee is `-1.0`, the stream
+/// can also deliver a later report with a different fee. Callers decide how long to
+/// wait and how to handle a fee of `-1.0`.
 ///
 /// # Examples
 ///

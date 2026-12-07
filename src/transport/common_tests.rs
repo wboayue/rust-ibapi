@@ -186,16 +186,16 @@ fn session_state_verdicts() {
 #[test]
 fn live_executions_pass_only_the_first_report() {
     let live = LiveExecutions::default();
-    assert!(!live.take("exec-1"), "never seen live");
+    assert!(!live.routes_report("exec-1", false), "never seen live");
 
     live.insert("exec-1");
     live.insert("exec-1");
-    assert!(live.take("exec-1"), "first report");
-    assert!(!live.take("exec-1"), "a reply's copy");
+    assert!(live.routes_report("exec-1", false), "first report");
+    assert!(!live.routes_report("exec-1", false), "a reply's copy");
 
     live.insert("exec-2");
     live.clear();
-    assert!(!live.take("exec-2"), "cleared by a reset");
+    assert!(!live.routes_report("exec-2", false), "cleared by a reset");
 }
 
 #[test]
@@ -205,16 +205,16 @@ fn live_executions_evict_the_oldest_past_capacity() {
         live.insert(&format!("exec-{n}"));
     }
     assert_eq!(live.len(), LIVE_EXECUTIONS_CAPACITY);
-    assert!(!live.take("exec-0"), "oldest evicted");
-    assert!(live.take(&format!("exec-{LIVE_EXECUTIONS_CAPACITY}")), "newest kept");
+    assert!(!live.routes_report("exec-0", false), "oldest evicted");
+    assert!(live.routes_report(&format!("exec-{LIVE_EXECUTIONS_CAPACITY}"), false), "newest kept");
 
     // Taken ids linger in arrival order; eviction skips them.
     for n in 1..=LIVE_EXECUTIONS_CAPACITY {
-        live.take(&format!("exec-{n}"));
+        live.routes_report(&format!("exec-{n}"), false);
     }
     for n in 0..LIVE_EXECUTIONS_CAPACITY {
         live.insert(&format!("next-{n}"));
     }
     assert_eq!(live.len(), LIVE_EXECUTIONS_CAPACITY);
-    assert!(live.take("next-0"), "nothing evicted below capacity");
+    assert!(live.routes_report("next-0", false), "nothing evicted below capacity");
 }

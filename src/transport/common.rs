@@ -1,6 +1,6 @@
 //! Common utilities shared between sync and async transport implementations
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{hash_map::Entry, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 use std::time::Duration;
 
@@ -251,9 +251,9 @@ pub(crate) const LIVE_EXECUTIONS_CAPACITY: usize = 10_000;
 ///
 /// A commission report carries an execution id and no request or client id,
 /// and TWS sends one for the live fill plus one inside each `executions`
-/// reply that lists the fill (`docs/wire-facts/orders.md`). Only the first
-/// report for a live execution goes to the order subscriptions and the order
-/// update stream; the copies in replies reach only the requests that asked.
+/// reply that lists the fill (`docs/wire-facts/orders.md`). Live streams get
+/// the first report, and one report with a different fee if the first was
+/// `-1.0`. Further copies reach only the requests that are awaiting them.
 #[derive(Debug, Default)]
 pub(crate) struct LiveExecutions {
     state: Mutex<LiveExecutionsState>,
@@ -261,9 +261,10 @@ pub(crate) struct LiveExecutions {
 
 #[derive(Debug, Default)]
 struct LiveExecutionsState {
-    ids: HashSet<String>,
+    /// Whether the live streams have received a `-1.0` report for each id.
+    ids: HashMap<String, bool>,
     /// `ids` in arrival order, oldest first, for eviction. May hold ids
-    /// already taken; eviction skips them.
+    /// already removed; eviction skips them.
     order: VecDeque<String>,
 }
 
@@ -271,9 +272,10 @@ impl LiveExecutions {
     /// Record a live execution of this client's.
     pub(crate) fn insert(&self, execution_id: &str) {
         let mut state = lock(&self.state);
-        if !state.ids.insert(execution_id.to_owned()) {
+        let Entry::Vacant(entry) = state.ids.entry(execution_id.to_owned()) else {
             return;
-        }
+        };
+        entry.insert(false);
         state.order.push_back(execution_id.to_owned());
         while state.ids.len() > LIVE_EXECUTIONS_CAPACITY {
             let Some(oldest) = state.order.pop_front() else { break };
@@ -282,15 +284,28 @@ impl LiveExecutions {
         // Taken ids linger in `order`; drop them once they dominate.
         if state.order.len() > 2 * LIVE_EXECUTIONS_CAPACITY {
             let LiveExecutionsState { ids, order } = &mut *state;
-            order.retain(|id| ids.contains(id));
+            order.retain(|id| ids.contains_key(id));
         }
     }
 
-    /// Whether this is the first commission report for a live execution,
-    /// which the live streams receive. Takes the id, so later reports for it
-    /// (the copies in `executions` replies) return false.
-    pub(crate) fn take(&self, execution_id: &str) -> bool {
-        lock(&self.state).ids.remove(execution_id)
+    /// Decodes the execution id and decides whether the live streams get this copy.
+    pub(crate) fn commission_route(&self, message: &ResponseMessage) -> Option<(String, bool)> {
+        let report: crate::proto::CommissionAndFeesReport = message.proto().ok()?;
+        let execution_id = report.exec_id?;
+        let pending = report.commission_and_fees.is_some_and(|fee| fee.to_bits() == (-1.0_f64).to_bits());
+        let live = self.routes_report(&execution_id, pending);
+        Some((execution_id, live))
+    }
+
+    fn routes_report(&self, execution_id: &str, pending: bool) -> bool {
+        let mut state = lock(&self.state);
+        if pending {
+            // A genuine rebate can also equal -1.0. Deliver the first copy,
+            // and leave a route for a confirmed fee if one follows.
+            state.ids.get_mut(execution_id).is_some_and(|sent| !std::mem::replace(sent, true))
+        } else {
+            state.ids.remove(execution_id).is_some()
+        }
     }
 
     /// Forget every execution: a reset ends the session.

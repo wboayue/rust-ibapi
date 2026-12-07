@@ -971,13 +971,11 @@ impl<S: Stream> TcpMessageBus<S> {
                 }
             }
             OrderRoutingStrategy::ByExecutionId => {
-                let Some(execution_id) = message.execution_id() else {
+                let Some((execution_id, route_live)) = self.live_executions.commission_route(&message) else {
                     warn!("commission report without an execution id {message:?}");
                     return;
                 };
-                // Only the first report for a live fill reaches the live streams;
-                // the copies in `executions` replies reach only the requests.
-                let live_routed = if self.live_executions.take(&execution_id) {
+                let live_routed = if route_live {
                     let sent_to_update_stream = self.send_order_update(&message);
                     let delivered = self.executions.deliver(&execution_id, message.clone().into()).is_ok();
                     delivered || sent_to_update_stream

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Live order streams deliver a confirmed commission report that follows a `-1.0`
+  report for the same execution, on both the sync and async clients.
+
 ## [6.2.0] - 2026-12-05
 
 ### Added
