@@ -1380,10 +1380,85 @@ fn historical_ticks_empty_reply() {
 /// and the request is cancelled at TWS.
 #[test]
 fn historical_ticks_closed_before_done_is_an_error() {
-    for responses in [vec![], vec![last_frame(1.0, false)]] {
-        let (result, bus) = fetch_last(responses);
-        assert!(matches!(result, Err(Error::UnexpectedEndOfStream)), "{result:?}");
-        assert_eq!(tick_requests_and_cancels(&bus), (1, 1));
+    let (result, bus) = fetch_last(vec![]);
+    assert!(matches!(result, Err(Error::UnexpectedEndOfStream)), "{result:?}");
+    assert_eq!(tick_requests_and_cancels(&bus), (1, 1));
+
+    let (result, bus) = fetch_last(vec![last_frame(1.0, false)]);
+    assert!(matches!(result, Err(Error::HistoricalTicks(partial)) if matches!(partial.error, Error::UnexpectedEndOfStream)));
+    assert_eq!(tick_requests_and_cancels(&bus), (1, 1));
+}
+
+#[test]
+fn interrupted_one_shot_tick_page_keeps_its_error_and_rows() {
+    let frames = [
+        ("trades", last_frame(11.63, false)),
+        (
+            "bid/ask",
+            proto_response(
+                IncomingMessages::HistoricalTickBidAsk,
+                historical_ticks_bid_ask_response()
+                    .tick(tick_bid_ask(1_681_133_400, 11.64, 11.84, 2.0, 3.0))
+                    .done(false)
+                    .encode_proto(),
+            ),
+        ),
+        (
+            "midpoint",
+            proto_response(
+                IncomingMessages::HistoricalTick,
+                historical_ticks_response()
+                    .tick(tick_midpoint(1_681_133_400, 91.36))
+                    .done(false)
+                    .encode_proto(),
+            ),
+        ),
+    ];
+
+    let errors: Vec<_> = {
+        let mut errors = Vec::new();
+        for (kind, frame) in frames {
+            let bus = Arc::new(MessageBusStub::with_ordered_responses(vec![frame]));
+            let client = Client::stubbed(bus, server_versions::CANCEL_CONTRACT_DATA);
+            let contract = Contract::stock("MSFT").build();
+            let request = client.historical_ticks(&contract).ending(datetime!(2023-04-11 00:00 UTC)).count(10);
+            let error = match kind {
+                "trades" => request.last().unwrap_err(),
+                "bid/ask" => request.bid_ask(IgnoreSize::No).unwrap_err(),
+                _ => request.mid_point().unwrap_err(),
+            };
+            errors.push((kind, error));
+        }
+        errors
+    };
+
+    use crate::market_data::historical::HistoricalTickRows;
+
+    for (kind, error) in errors {
+        let Error::HistoricalTicks(partial) = error else {
+            panic!("{kind}: expected partial rows, got {error:?}");
+        };
+        assert!(matches!(partial.error, Error::UnexpectedEndOfStream), "{kind}: {partial:?}");
+        let expected_time = time::OffsetDateTime::from_unix_timestamp(1_681_133_400).unwrap();
+        match (kind, partial.ticks) {
+            ("trades", HistoricalTickRows::Trades(rows)) => {
+                assert_eq!(prices(&rows), [11.63]);
+                assert_eq!(rows[0].time, expected_time);
+            }
+            ("bid/ask", HistoricalTickRows::BidAsk(rows)) => {
+                let [tick] = rows.as_slice() else {
+                    panic!("expected one bid/ask tick, got {rows:?}")
+                };
+                assert_eq!((tick.time, tick.price_bid, tick.price_ask), (expected_time, 11.64, 11.84));
+            }
+            ("midpoint", HistoricalTickRows::Midpoint(rows)) => {
+                let [tick] = rows.as_slice() else {
+                    panic!("expected one midpoint tick, got {rows:?}")
+                };
+                assert_eq!((tick.time, tick.price), (expected_time, 91.36));
+            }
+            (kind, rows) => panic!("{kind}: unexpected rows {rows:?}"),
+        }
     }
 }
 
@@ -1391,7 +1466,14 @@ fn historical_ticks_closed_before_done_is_an_error() {
 #[test]
 fn historical_ticks_writes_no_cancel_below_its_server_version() {
     let (result, bus) = fetch_last_at(server_versions::CANCEL_CONTRACT_DATA - 1, vec![last_frame(1.0, false)]);
-    assert!(matches!(result, Err(Error::UnexpectedEndOfStream)), "{result:?}");
+    let Error::HistoricalTicks(partial) = result.unwrap_err() else {
+        panic!("expected an error carrying the received ticks");
+    };
+    assert!(matches!(partial.error, Error::UnexpectedEndOfStream), "{partial:?}");
+    let crate::market_data::historical::HistoricalTickRows::Trades(ticks) = partial.ticks else {
+        panic!("expected trade ticks");
+    };
+    assert_eq!(prices(&ticks), [1.0]);
     assert_eq!(tick_requests_and_cancels(&bus), (1, 0));
 }
 
@@ -1510,7 +1592,14 @@ fn historical_ticks_one_shot_timeout_cancels_between_frames() {
         .count(10)
         .last();
 
-    assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+    let Error::HistoricalTicks(partial) = result.unwrap_err() else {
+        panic!("expected an error carrying the received ticks");
+    };
+    assert!(matches!(partial.error, Error::Timeout), "{partial:?}");
+    let crate::market_data::historical::HistoricalTickRows::Trades(ticks) = partial.ticks else {
+        panic!("expected trade ticks");
+    };
+    assert_eq!(prices(&ticks), [1.0]);
     assert_eq!(tick_requests_and_cancels(&bus), (1, 1));
 }
 

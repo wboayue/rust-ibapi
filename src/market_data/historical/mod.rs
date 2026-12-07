@@ -35,8 +35,8 @@ pub(crate) mod common;
 mod builder;
 mod pacer;
 pub use builder::{
-    date_spec, tick_anchor, HistoricalDataBuilder, HistoricalScheduleBuilder, HistoricalTicksBetweenBuilder, HistoricalTicksBuilder, PagingStop,
-    TicksBetween, TicksBetweenError,
+    date_spec, tick_anchor, HistoricalDataBuilder, HistoricalScheduleBuilder, HistoricalTickRows, HistoricalTicksBetweenBuilder,
+    HistoricalTicksBuilder, HistoricalTicksError, PagingStop, TicksBetween, TicksBetweenError,
 };
 pub use pacer::HistoricalPacer;
 
@@ -1161,10 +1161,25 @@ pub(crate) trait TickDecoder<T> {
     /// single-type form of the `_ =>` backstop and is *not* redundant with
     /// [`TickFrame`]'s const. See `docs/rules/wire/proto-only-decoding.md`.
     fn decode(message: &ResponseMessage) -> Result<(Vec<T>, bool), Error>;
+
+    fn partial_rows(ticks: Vec<T>) -> HistoricalTickRows;
+
+    fn interrupted(error: Error, ticks: Vec<T>) -> Error {
+        if ticks.is_empty() {
+            error
+        } else {
+            let ticks = Self::partial_rows(ticks);
+            Error::HistoricalTicks(Box::new(HistoricalTicksError { error, ticks }))
+        }
+    }
 }
 
 impl TickDecoder<TickBidAsk> for TickBidAsk {
     const WHAT_TO_SHOW: WhatToShow = WhatToShow::BidAsk;
+
+    fn partial_rows(ticks: Vec<TickBidAsk>) -> HistoricalTickRows {
+        HistoricalTickRows::BidAsk(ticks)
+    }
 
     fn decode(message: &ResponseMessage) -> Result<(Vec<TickBidAsk>, bool), Error> {
         common::decoders::decode_historical_ticks_bid_ask(message.expect_type(IncomingMessages::HistoricalTickBidAsk)?)
@@ -1174,6 +1189,10 @@ impl TickDecoder<TickBidAsk> for TickBidAsk {
 impl TickDecoder<TickLast> for TickLast {
     const WHAT_TO_SHOW: WhatToShow = WhatToShow::Trades;
 
+    fn partial_rows(ticks: Vec<TickLast>) -> HistoricalTickRows {
+        HistoricalTickRows::Trades(ticks)
+    }
+
     fn decode(message: &ResponseMessage) -> Result<(Vec<TickLast>, bool), Error> {
         common::decoders::decode_historical_ticks_last(message.expect_type(IncomingMessages::HistoricalTickLast)?)
     }
@@ -1181,6 +1200,10 @@ impl TickDecoder<TickLast> for TickLast {
 
 impl TickDecoder<TickMidpoint> for TickMidpoint {
     const WHAT_TO_SHOW: WhatToShow = WhatToShow::MidPoint;
+
+    fn partial_rows(ticks: Vec<TickMidpoint>) -> HistoricalTickRows {
+        HistoricalTickRows::Midpoint(ticks)
+    }
 
     fn decode(message: &ResponseMessage) -> Result<(Vec<TickMidpoint>, bool), Error> {
         common::decoders::decode_historical_ticks_mid_point(message.expect_type(IncomingMessages::HistoricalTick)?)
