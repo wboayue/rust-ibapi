@@ -67,6 +67,8 @@ pub(crate) struct TickPages<T> {
     limit: Option<usize>,
     request_end: OffsetDateTime,
     pages: Vec<Vec<T>>,
+    /// Ticks in the earliest second awaiting a re-fetch. Keep them for a failed request.
+    partial_earliest: Vec<T>,
     /// The ticks in the pages that fall in the range, which `limit` counts.
     collected: usize,
 }
@@ -96,6 +98,7 @@ impl<T: PagedTick> TickPages<T> {
                 whole_second(end) + Duration::SECOND
             },
             pages: Vec::new(),
+            partial_earliest: Vec::new(),
             collected: 0,
         })
     }
@@ -135,7 +138,8 @@ impl<T: PagedTick> TickPages<T> {
         }
 
         let (from, to) = (complete_from, self.request_end);
-        let page: Vec<T> = page.into_iter().filter(|tick| (from..to).contains(&tick.time())).collect();
+        let (page, partial): (Vec<_>, _) = page.into_iter().filter(|tick| tick.time() < to).partition(|tick| tick.time() >= from);
+        self.partial_earliest = partial;
         self.collected += page.iter().filter(|tick| in_range(self.start, self.end, tick.time())).count();
         self.pages.push(page);
 
@@ -174,12 +178,16 @@ impl<T: PagedTick> TickPages<T> {
     }
 
     /// The ticks fetched before a request failed with `error`.
-    pub(crate) fn fail(self, error: Error) -> TicksBetweenError<T> {
-        TicksBetweenError {
-            from: self.complete_from(),
-            ticks: self.into_ticks(),
-            error,
-        }
+    pub(crate) fn fail(mut self, error: Error) -> TicksBetweenError<T> {
+        let from = self.complete_from();
+        let (start, end) = (self.start, self.end);
+        let partial = std::mem::take(&mut self.partial_earliest);
+        let ticks = partial
+            .into_iter()
+            .filter(|tick| in_range(start, end, tick.time()))
+            .chain(self.into_ticks())
+            .collect();
+        TicksBetweenError { from, ticks, error }
     }
 
     // Each page pushed without reaching `start` moved the request end to where its complete
