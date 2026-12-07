@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Historical tick requests fail on absent or out-of-range timestamps. A bounded
+  request can no longer mistake those ticks for the start of the requested range.
+
 ## [6.2.0] - 2026-12-05
 
 ### Added
