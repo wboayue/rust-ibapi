@@ -1547,6 +1547,44 @@ async fn historical_ticks_retries_a_connection_reset() {
     assert_eq!(tick_requests_and_cancels(&bus).await.0, 2, "the retry must re-send the request");
 }
 
+#[tokio::test]
+async fn historical_tick_rows_follow_the_attempt_that_produced_them() {
+    use crate::market_data::historical::HistoricalTickRows;
+
+    for (retry_done, expected) in [(Some(true), 2.25), (Some(false), 2.25), (None, 1.25)] {
+        let retry = retry_done.map(|done| last_frame(2.25, done)).into_iter().collect();
+        let bus = Arc::new(MessageBusStub::with_items_then_responses(
+            vec![RoutedItem::Response(last_frame(1.25, false)), RoutedItem::Error(Error::ConnectionReset)],
+            vec![retry],
+        ));
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+        let result = client
+            .historical_ticks(&test_contract())
+            .ending(datetime!(2023-04-01 16:00 UTC))
+            .count(10)
+            .last()
+            .await;
+
+        let rows = if retry_done == Some(true) {
+            result.expect("retry finished")
+        } else {
+            let error = result.expect_err("retry stopped before its end frame");
+            let Error::HistoricalTicks(partial) = error else {
+                panic!("expected interrupted trade rows, got {error:?}");
+            };
+            assert!(matches!(partial.error, Error::UnexpectedEndOfStream), "{partial:?}");
+            let HistoricalTickRows::Trades(rows) = partial.ticks else {
+                panic!("expected interrupted trade rows, got {:?}", partial.ticks);
+            };
+            rows
+        };
+        assert_eq!(prices(&rows), [expected], "retry done = {retry_done:?}");
+        let messages = bus.request_messages.read().unwrap();
+        assert_eq!(count_proto_msgs(&messages, OutgoingMessages::RequestHistoricalTicks), 2);
+    }
+}
+
 /// A TRADES request for a contract without trades (EUR.USD, XAUUSD, an index
 /// CFD) is answered with one midpoint frame, `done` set, and nothing more on a
 /// channel that stays open. The call ends with `UnexpectedTickKind` rather than
