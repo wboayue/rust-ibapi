@@ -52,6 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   they returned the tick dated 1970-01-01. A `between` request returns `TicksBetweenError` with
   the ticks fetched before that page, and no longer takes such a tick as reaching its start.
 
+- Historical trade, bid/ask, and midpoint requests return `Error::HistoricalTicks`
+  with the decoded rows when a page fails before its end marker. Both clients
+  retain the original request error.
+
 ## [6.2.0] - 2026-12-05
 
 ### Added

@@ -380,6 +380,7 @@ pub(crate) fn historical_ticks<T: TickDecoder<T>>(
 ) -> Result<Vec<T>, Error> {
     let deadline = request_helpers::blocking::one_shot_deadline(client, OneShotKind::Download);
 
+    let mut partial = Vec::new();
     retry_on_connection_reset(client, deadline, || {
         request_helpers::blocking::check_deadline(deadline)?;
         let builder = client.request();
@@ -400,13 +401,22 @@ pub(crate) fn historical_ticks<T: TickDecoder<T>>(
 
         let mut ticks = Vec::new();
         loop {
-            let (batch, done) = request_helpers::blocking::next_frame(&subscription, deadline)?.into_ticks()?;
+            let (batch, done) = match request_helpers::blocking::next_frame(&subscription, deadline).and_then(TickFrame::into_ticks) {
+                Ok(frame) => frame,
+                Err(error) => {
+                    if !ticks.is_empty() {
+                        partial = ticks;
+                    }
+                    return Err(error);
+                }
+            };
             ticks.extend(batch);
             if done {
                 return Ok(ticks);
             }
         }
     })
+    .map_err(|error| T::interrupted(error, partial))
 }
 
 // Pages `historical_ticks` backward from `end`, back to `start` or until `limit` ticks; see
