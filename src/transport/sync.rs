@@ -608,7 +608,7 @@ impl<S: Stream> TcpMessageBus<S> {
     /// progress, whatever the state signal says yet, so the write is refused
     /// as `ensure_connected` would refuse it once the signal catches up.
     fn write_now(&self, message: &[u8]) -> Result<(), Error> {
-        self.write_gated(None, message)
+        self.write_gated(None, None, message)
     }
 
     /// [`write_now`](Self::write_now) for a request whose subscription belongs to `session`:
@@ -616,14 +616,14 @@ impl<S: Stream> TcpMessageBus<S> {
     /// `Error::Reconnecting`, as a write during the reconnect is. Nothing is written, and the
     /// reset already ended the subscription, so a request written into the new session would
     /// stay live at TWS with no subscription to read or cancel it.
-    fn write_in_session(&self, session: u64, message: &[u8]) -> Result<(), Error> {
-        self.write_gated(Some(session), message)
+    fn write_in_session(&self, session: u64, socket: Option<super::SocketRequest>, message: &[u8]) -> Result<(), Error> {
+        self.write_gated(Some(session), socket, message)
     }
 
     /// The write under the `session` gate. A reset can still move the session on after the
     /// check, but the new socket is not dialed until the dispatcher holds the gate for write, so
     /// a write that passed the check reaches only the old session's socket, already severed.
-    fn write_gated(&self, session: Option<u64>, message: &[u8]) -> Result<(), Error> {
+    fn write_gated(&self, session: Option<u64>, socket: Option<super::SocketRequest>, message: &[u8]) -> Result<(), Error> {
         let _gate = match self.session.try_read() {
             Ok(guard) => guard,
             // Poison recovery, as `common::lock`: the guard holds nothing.
@@ -635,6 +635,9 @@ impl<S: Stream> TcpMessageBus<S> {
         self.ensure_connected()?;
         if session.is_some_and(|session| session != self.session_generation()) {
             return Err(Error::Reconnecting);
+        }
+        if let Some(socket) = socket {
+            socket.check(&self.connection.notice_broadcaster.link)?;
         }
         self.connection.write_message(message)
     }
@@ -1014,7 +1017,13 @@ impl<S: Stream> TcpMessageBus<S> {
 
     /// Register `request_id`'s channel, optionally with an unread-item cap,
     /// then write the request.
-    fn open_request(&self, request_id: RequestId, message: &[u8], bound: Option<BufferBound>) -> Result<InternalSubscription, Error> {
+    fn open_request(
+        &self,
+        request_id: RequestId,
+        message: &[u8],
+        bound: Option<BufferBound>,
+        socket: Option<super::SocketRequest>,
+    ) -> Result<InternalSubscription, Error> {
         // Throttle before registering, as `send_order_request` does: a reset
         // during the wait then leaves nothing behind, and the request goes
         // out on the new session.
@@ -1038,7 +1047,7 @@ impl<S: Stream> TcpMessageBus<S> {
         // `ensure_connected` and the write, so take the registration back out
         // on failure rather than leave a channel no reset will clear.
         // `remove_if_same` so a newer registration under the same id survives.
-        if let Err(e) = self.write_in_session(session, message) {
+        if let Err(e) = self.write_in_session(session, socket, message) {
             self.requests.remove_if_same(request_id, &lease_ref);
             return Err(e);
         }
@@ -1125,7 +1134,13 @@ impl<S: Stream> TcpMessageBus<S> {
 
     // Registers a subscription of `message_type` and writes its request;
     // `account` for account updates (see `SharedCounts`).
-    fn send_shared(&self, message_type: OutgoingMessages, account: Option<&AccountId>, message: &[u8]) -> Result<InternalSubscription, Error> {
+    fn send_shared(
+        &self,
+        message_type: OutgoingMessages,
+        account: Option<&AccountId>,
+        message: &[u8],
+        expected_session: Option<u64>,
+    ) -> Result<InternalSubscription, Error> {
         // Read before the throttle, unlike `open_request`: the shared counts
         // are per session, so a reset during the wait refuses the request
         // with `Reconnecting` rather than send it into the new session.
@@ -1137,11 +1152,14 @@ impl<S: Stream> TcpMessageBus<S> {
         let (sender, receiver) = channel::unbounded();
         let lease = Lease::new();
         self.throttle(message);
-        super::refuse_while_tws_lost(message_type, self.connection.notice_broadcaster.link.tws())?;
+        let socket = expected_session.map(|session| super::SocketRequest::new(session, message_type));
+        if socket.is_none() {
+            super::refuse_while_tws_lost(message_type, self.connection.notice_broadcaster.link.tws())?;
+        }
         let ticket = self
             .shared_channels
             .subscribe(message_type, account, sender.clone(), lease.downgrade(), || {
-                self.write_in_session(session, message)
+                self.write_in_session(session, socket, message)
             })?;
 
         // The lease is the drop signal's identity: `Signal::Shared` removes
@@ -1161,7 +1179,12 @@ impl<S: Stream> TcpMessageBus<S> {
 
 impl<S: Stream> MessageBus for TcpMessageBus<S> {
     fn send_request_capped(&self, request_id: RequestId, message: &[u8], bound: Option<BufferBound>) -> Result<InternalSubscription, Error> {
-        self.open_request(request_id, message, bound)
+        self.open_request(request_id, message, bound, None)
+    }
+
+    fn send_executions_request(&self, request_id: RequestId, message: &[u8], expected_session: Option<u64>) -> Result<InternalSubscription, Error> {
+        let socket = expected_session.map(|session| super::SocketRequest::new(session, OutgoingMessages::RequestExecutions));
+        self.open_request(request_id, message, None, socket)
     }
 
     fn send_order_request(&self, order_id: OrderId, message: &[u8]) -> Result<InternalSubscription, Error> {
@@ -1181,7 +1204,7 @@ impl<S: Stream> MessageBus for TcpMessageBus<S> {
         debug!("Registered order subscription for order_id={}", order_id);
 
         // See `send_request`: a failed write takes its registration with it.
-        if let Err(e) = self.write_in_session(session, message) {
+        if let Err(e) = self.write_in_session(session, None, message) {
             self.orders.remove_if_same(order_id, &lease_ref);
             return Err(e);
         }
@@ -1240,12 +1263,17 @@ impl<S: Stream> MessageBus for TcpMessageBus<S> {
             .build())
     }
 
-    fn send_shared_request(&self, message_type: OutgoingMessages, message: &[u8]) -> Result<InternalSubscription, Error> {
-        self.send_shared(message_type, None, message)
+    fn send_shared_request_in_session(
+        &self,
+        message_type: OutgoingMessages,
+        message: &[u8],
+        expected_session: Option<u64>,
+    ) -> Result<InternalSubscription, Error> {
+        self.send_shared(message_type, None, message, expected_session)
     }
 
     fn send_account_updates_request(&self, account: &AccountId, message: &[u8]) -> Result<InternalSubscription, Error> {
-        self.send_shared(OutgoingMessages::RequestAccountData, Some(account), message)
+        self.send_shared(OutgoingMessages::RequestAccountData, Some(account), message, None)
     }
 
     fn cancel_shared_subscription(&self, ticket: SharedTicket, message: Option<&[u8]>) -> Result<(), Error> {
