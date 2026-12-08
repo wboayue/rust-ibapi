@@ -376,6 +376,53 @@ mod farm_loss {
         error_frame(-1, 2104, "Market data farm connection is OK:cashfarm")
     }
 
+    pub(super) fn queue_interruption(mut push: impl FnMut(Vec<u8>)) {
+        for frame in [hmds_broken(), ended(FIRST), hmds_ok()] {
+            push(frame);
+        }
+    }
+
+    pub(super) fn assert_farm_notice(event: Option<crate::notices::NoticeEvent>, code: i32) {
+        use crate::notices::NoticeEvent;
+        match event {
+            Some(NoticeEvent::Notice(notice)) => assert_eq!(notice.code, code),
+            other => panic!("expected farm notice {code}, got {other:?}"),
+        }
+    }
+
+    pub(super) fn assert_reported_interruption(item: crate::subscriptions::ResubscriptionItem<super::HistoricalDataFrame>) {
+        use crate::messages::Notice;
+        use crate::subscriptions::ResubscriptionItem;
+
+        assert_eq!(
+            item,
+            ResubscriptionItem::Interrupted {
+                notice: Notice {
+                    request_id: Some(FIRST),
+                    code: 10182,
+                    message: "Failed to request live updates (disconnected).".into(),
+                    error_time: None,
+                    advanced_order_reject_json: None,
+                },
+                session: 0,
+            }
+        );
+    }
+
+    pub(super) fn assert_reopened_gap(item: crate::subscriptions::ResubscriptionItem<super::HistoricalDataFrame>) {
+        use crate::subscriptions::{Gap, ResubscriptionItem, SubscriptionItem};
+        assert_eq!(item, ResubscriptionItem::Item(SubscriptionItem::Gap(Gap::LiveUpdatesLost)));
+    }
+
+    pub(super) fn assert_reopened_bars(item: crate::subscriptions::ResubscriptionItem<super::HistoricalDataFrame>) {
+        use crate::subscriptions::{ResubscriptionItem, SubscriptionItem};
+        let ResubscriptionItem::Item(SubscriptionItem::Data(super::HistoricalDataFrame::Bars(bars))) = item else {
+            panic!("expected reopened bars, got {item:?}");
+        };
+        assert_eq!(bars.len(), 1);
+        assert_eq!(bars[0].close, 1.5);
+    }
+
     pub(super) fn count(captured: &[u8], message: OutgoingMessages) -> usize {
         let frames: Vec<Vec<u8>> = captured_frames(captured).into_iter().map(<[u8]>::to_vec).collect();
         count_proto_msgs(&frames, message)
@@ -619,13 +666,113 @@ async fn resubscribing_reopens_after_10182_once_tws_reports_recovery_async() {
     }
 }
 
+#[cfg(feature = "sync")]
+#[test]
+fn resubscribing_reports_queued_interruption_sync() {
+    use crate::client::sync::Client;
+    use crate::connection::sync::Connection;
+    use crate::market_data::historical::{BarSize, ToDuration};
+    use crate::transport::sync::{MemoryStream, TcpMessageBus};
+    use farm_loss::*;
+    use std::time::Duration;
+
+    const WAIT: Duration = Duration::from_secs(5);
+
+    let wire = MemoryStream::default();
+    let connection = Connection::stubbed(wire.clone(), 100);
+    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+    let bus = Arc::new(TcpMessageBus::new(connection));
+    bus.process_messages().unwrap();
+    let client = Client::stubbed(bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+    let (results, received) = std::sync::mpsc::channel();
+
+    let consumer = std::thread::spawn(move || {
+        let contract = Contract::crypto("BTC").build();
+        let mut fence = Some(client.notice_stream());
+        let items = client.resubscribing_with_interruptions(|| {
+            let subscription = client
+                .historical_data(&contract, BarSize::Min)
+                .duration(1.days())
+                .subscribe_with_updates()?;
+            if let Some(notices) = fence.take() {
+                queue_interruption(|frame| wire.push_inbound(frame));
+                assert_farm_notice(notices.next_timeout(WAIT), 2105);
+                assert_farm_notice(notices.next_timeout(WAIT), 2106);
+            } else {
+                for frame in bars(SECOND) {
+                    wire.push_inbound(frame);
+                }
+            }
+            Ok(subscription)
+        });
+        for item in items.take(3) {
+            results.send(item).unwrap();
+        }
+    });
+
+    assert_reported_interruption(received.recv_timeout(WAIT).unwrap().unwrap());
+    assert_reopened_gap(received.recv_timeout(WAIT).unwrap().unwrap());
+    assert_reopened_bars(received.recv_timeout(WAIT).unwrap().unwrap());
+    consumer.join().unwrap();
+}
+
+#[cfg(feature = "async")]
+#[tokio::test]
+async fn resubscribing_reports_queued_interruption_async() {
+    use crate::client::r#async::Client;
+    use crate::connection::r#async::AsyncConnection;
+    use crate::market_data::historical::{BarSize, ToDuration};
+    use crate::transport::r#async::{AsyncTcpMessageBus, MemoryStream};
+    use farm_loss::*;
+    use futures::StreamExt;
+    use std::time::Duration;
+
+    let wire = MemoryStream::default();
+    let connection = AsyncConnection::stubbed(wire.clone(), 100);
+    connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
+    let bus = Arc::new(AsyncTcpMessageBus::new(connection));
+    bus.clone().process_messages().unwrap();
+    let client = Client::stubbed(bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+    let contract = Contract::crypto("BTC").build();
+    let mut fence = Some(client.notice_stream());
+    let mut items = std::pin::pin!(client.resubscribing_with_interruptions(|| {
+        let fence = fence.take();
+        let (client, contract, wire) = (&client, &contract, &wire);
+        async move {
+            let subscription = client
+                .historical_data(contract, BarSize::Min)
+                .duration(1.days())
+                .subscribe_with_updates()
+                .await?;
+            if let Some(mut notices) = fence {
+                queue_interruption(|frame| wire.push_inbound(frame));
+                assert_farm_notice(notices.next().await, 2105);
+                assert_farm_notice(notices.next().await, 2106);
+            } else {
+                for frame in bars(SECOND) {
+                    wire.push_inbound(frame);
+                }
+            }
+            Ok(subscription)
+        }
+    }));
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        assert_reported_interruption(items.next().await.unwrap().unwrap());
+        assert_reopened_gap(items.next().await.unwrap().unwrap());
+        assert_reopened_bars(items.next().await.unwrap().unwrap());
+    })
+    .await
+    .unwrap();
+}
+
 /// The decisions the sync and async drivers share, step by step. The driver
 /// tests above run them through the dispatcher; these name each one.
 mod steps {
     use crate::common::test_utils::helpers::test_notice;
     use crate::subscriptions::farm_recovery::{FarmRecovery, Recovery};
     use crate::subscriptions::resubscribe::{notices_ended, opened, read, waited, State, Step};
-    use crate::subscriptions::{Gap, SubscriptionItem};
+    use crate::subscriptions::{Gap, ResubscriptionItem, SubscriptionItem};
     use crate::transport::link_state::LinkMachine;
     use crate::Error;
 
@@ -641,11 +788,12 @@ mod steps {
         }
     }
 
-    fn item(item: Result<SubscriptionItem<u32>, Error>) -> String {
+    fn item(item: Result<ResubscriptionItem<u32>, Error>) -> String {
         match item {
-            Ok(SubscriptionItem::Data(data)) => format!("data {data}"),
-            Ok(SubscriptionItem::Notice(notice)) => format!("notice {}", notice.code),
-            Ok(SubscriptionItem::Gap(gap)) => format!("gap {gap:?}"),
+            Ok(ResubscriptionItem::Item(SubscriptionItem::Data(data))) => format!("data {data}"),
+            Ok(ResubscriptionItem::Item(SubscriptionItem::Notice(notice))) => format!("notice {}", notice.code),
+            Ok(ResubscriptionItem::Item(SubscriptionItem::Gap(gap))) => format!("gap {gap:?}"),
+            Ok(ResubscriptionItem::Interrupted { notice, session }) => format!("interruption {} on session {session}", notice.code),
             Err(Error::Notice(notice)) => format!("error {}", notice.code),
             Err(e) => format!("error {e:?}"),
         }
@@ -719,42 +867,42 @@ mod steps {
         run(&[
             Case {
                 name: "an item: read on",
-                step: || read(Some(Ok(SubscriptionItem::Data(1))), "sub", watch(), false),
+                step: || read(Some(Ok(SubscriptionItem::Data(1))), "sub", watch(), false, 7),
                 expected: "yield data 1, then Reading sub, watching farms",
             },
             Case {
                 name: "a finished snapshot's last item ends the stream",
-                step: || read(Some(Ok(SubscriptionItem::Data(1))), "sub", None, true),
+                step: || read(Some(Ok(SubscriptionItem::Data(1))), "sub", None, true, 7),
                 expected: "yield data 1, then Done",
             },
             Case {
                 name: "a notice is passed on",
-                step: || read(Some(Ok(SubscriptionItem::Notice(test_notice(2104, "")))), "sub", None, false),
+                step: || read(Some(Ok(SubscriptionItem::Notice(test_notice(2104, "")))), "sub", None, false, 7),
                 expected: "yield notice 2104, then Reading sub",
             },
             Case {
                 name: "connection lost: reopen after the reconnect, behind Gap::Reconnected",
-                step: || read(Some(Err(Error::ConnectionReset)), "sub", watch(), false),
+                step: || read(Some(Err(Error::ConnectionReset)), "sub", watch(), false, 7),
                 expected: "wait for the reconnect, then Opening Some(Reconnected)",
             },
             Case {
                 name: "10182 on a watched request: wait for TWS to report recovery",
-                step: || read(Some(Err(ended_by_farm_loss())), "sub", watch(), false),
-                expected: "continue in Waiting",
+                step: || read(Some(Err(ended_by_farm_loss())), "sub", watch(), false, 7),
+                expected: "yield interruption 10182 on session 7, then Waiting",
             },
             Case {
                 name: "10182 on a type TWS does not end that way: yield it and end",
-                step: || read(Some(Err(ended_by_farm_loss())), "sub", None, false),
+                step: || read(Some(Err(ended_by_farm_loss())), "sub", None, false, 7),
                 expected: "yield error 10182, then Done",
             },
             Case {
                 name: "another error ends the stream, watched or not",
-                step: || read(Some(Err(rejected())), "sub", watch(), false),
+                step: || read(Some(Err(rejected())), "sub", watch(), false, 7),
                 expected: "yield error 200, then Done",
             },
             Case {
                 name: "the subscription ended",
-                step: || read(None, "sub", watch(), false),
+                step: || read(None, "sub", watch(), false, 7),
                 expected: "continue in Done",
             },
         ]);

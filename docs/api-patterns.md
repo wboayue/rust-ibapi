@@ -552,6 +552,12 @@ match the items to see it. A `keep_up_to_date` bar request that TWS ends with 10
 the HMDS farm back; the wrapper yields `Gap::LiveUpdatesLost` before the reopened request's bars,
 which replace the earlier ones.
 
+Use `client.resubscribing_with_interruptions(open)` to receive the cause of the interruption
+in the same stream. It yields `ResubscriptionItem::Interrupted { notice, session }` after any
+earlier data and before reopening. `session` identifies the request's API socket on that
+client. Other items arrive as `ResubscriptionItem::Item`, including the gap before the reopened
+request's bars. The same method is available on both clients.
+
 ```rust
 for item in client.resubscribing(|| client.realtime_bars(&contract).subscribe()) {
     match item {

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Client::resubscribing_with_interruptions` yields the TWS notice 10182 and its request's
+  socket generation before reopening a keep-up-to-date historical bar subscription. Available
+  on the async and blocking clients.
+
 - `Action::closing_action()`: the side that closes a position the action opened, `Sell` for
   `Buy` and `Buy` for `Sell`, `SellShort` or `SellLong` (#1586).
 - `Client::peek_next_order_id()` (sync and async) returns the ID the next `next_order_id()`
