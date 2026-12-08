@@ -115,6 +115,20 @@ during the outage), 1101 or 1102 when it is back, and a farm notice when a data 
 recovers, connects or goes idle. It sends nothing while the link is up, so a healthy session stays
 `Unknown`. The client applies each notice before the notice stream delivers it.
 
+[`Client::restored_outages()`](https://docs.rs/ibapi/latest/ibapi/client/struct.Client.html#method.restored_outages)
+reads `RestoredOutages::session` and `count` under one lock. The count advances when a
+1101 or 1102 follows a loss reported by 1100 or 2110 on the same API socket. Repeated 1100s
+during a loss count as one outage. A lone restore notice still advances `epoch`.
+
+Compare readings on the same client. A higher count for the same socket generation marks a
+completed outage. A different generation marks a socket change, and the count belongs to that
+generation. The transport clears the pending loss and count when it reports a drop or opens
+a socket. The generation also advances when a reconnect retries a failed handshake, while
+`LinkState::session` counts the resets that end requests.
+
+The loss and restore sequence, including repeated 1100s, is recorded in
+[Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume).
+
 The machine is `LinkMachine::step` in `src/transport/link_state.rs`, and its tables live in
 `link_state_tests.rs`. It has two independent parts: the link table decides `tws` and the
 counters from the link and the event, and the farm table decides a farm's status from its kind,
@@ -124,7 +138,7 @@ gap logged, are compared.
 
 The link table's columns: `tws` before the event; the event: a notice, the client opening a
 socket to TWS before the handshake (on the connect and on every reconnect attempt), or a lost
-connection. Then gives what changes, in `LinkState` fields.
+connection. Then gives what changes in `LinkState` and `RestoredOutages`.
 
 A 1101 or 1102 while the link is up means the 1100 was missed or never sent. The machine still
 applies the notice, since the link is up and a 1101 still counts as data lost, and logs a warning
@@ -145,10 +159,10 @@ and `Up` goes to `Lost` with a spec gap.
 | Up | 1100 (link lost) | `tws` Lost since now | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume) |
 | Unknown | 1100 (link lost) | `tws` Lost since now | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume) |
 | Lost | 1100 (link lost) | nothing changes | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume) |
-| Lost | 1102 (restored, data kept) | `tws` Up; `epoch` + 1 | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume) |
+| Lost | 1102 (restored, data kept) | `tws` Up; `epoch` + 1; `RestoredOutages::count` + 1 | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume) |
 | Unknown | 1102 (restored, data kept) | `tws` Up; `epoch` + 1 | ASSUMED: [a 1101 or 1102 with no 1100 before it on the session](block-issues.md#a-1101-or-1102-with-no-1100-before-it-on-the-session) |
 | Up | 1102 (restored, data kept) | `epoch` + 1; logs a spec gap | ASSUMED: [a 1101 or 1102 with no 1100 before it on the session](block-issues.md#a-1101-or-1102-with-no-1100-before-it-on-the-session) |
-| Lost | 1101 (restored, data lost) | `tws` Up; `epoch` + 1; `data_losses` + 1 | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)<br>ASSUMED: [an outage that ends in 1101](block-issues.md#an-outage-that-ends-in-1101) |
+| Lost | 1101 (restored, data lost) | `tws` Up; `epoch` + 1; `data_losses` + 1; `RestoredOutages::count` + 1 | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)<br>ASSUMED: [an outage that ends in 1101](block-issues.md#an-outage-that-ends-in-1101) |
 | Unknown | 1101 (restored, data lost) | `tws` Up; `epoch` + 1; `data_losses` + 1 | ASSUMED: [an outage that ends in 1101](block-issues.md#an-outage-that-ends-in-1101)<br>ASSUMED: [a 1101 or 1102 with no 1100 before it on the session](block-issues.md#a-1101-or-1102-with-no-1100-before-it-on-the-session) |
 | Up | 1101 (restored, data lost) | `epoch` + 1; `data_losses` + 1; logs a spec gap | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)<br>ASSUMED: [an outage that ends in 1101](block-issues.md#an-outage-that-ends-in-1101)<br>ASSUMED: [a 1101 or 1102 with no 1100 before it on the session](block-issues.md#a-1101-or-1102-with-no-1100-before-it-on-the-session) |
 | Unknown | 2110 | `tws` Lost since now | [A session that connects during an internet outage](wire-facts/protocol.md#a-session-that-connects-during-an-internet-outage) |
@@ -157,10 +171,10 @@ and `Up` goes to `Lost` with a spec gap.
 | any | 1300 | nothing changes | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)<br>ASSUMED: [a 1300 during an outage or a TWS restart](block-issues.md#a-1300-during-an-outage-or-a-tws-restart) |
 | any | any other notice | nothing changes | LIBRARY: the machine reads 1100, 1101, 1102, 2110 and the farm codes only |
 | any | a farm notice | the farm table applies | LIBRARY: a farm notice changes only its farm's status; see the farm table |
-| Up, Unknown | connection lost | `tws` Unknown since now; every farm forgotten; `session` + 1 | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect) |
-| Lost | connection lost | `tws` Unknown since now; every farm forgotten; `session` + 1 | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)<br>ASSUMED: [an outage that drops the API socket](block-issues.md#an-outage-that-drops-the-api-socket) |
-| Unknown | socket opened | `tws` Unknown since now; every farm forgotten | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect) |
-| Up, Lost | socket opened | `tws` Unknown since now; every farm forgotten | LIBRARY: a connect or reconnect attempt failed in its handshake after TWS sent notices, and the next attempt opens a socket |
+| Up, Unknown | connection lost | `tws` Unknown since now; every farm forgotten; `session` + 1; `RestoredOutages::session` + 1; `RestoredOutages::count` reset | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect) |
+| Lost | connection lost | `tws` Unknown since now; every farm forgotten; `session` + 1; `RestoredOutages::session` + 1; `RestoredOutages::count` reset | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)<br>ASSUMED: [an outage that drops the API socket](block-issues.md#an-outage-that-drops-the-api-socket) |
+| Unknown | socket opened | `tws` Unknown since now; every farm forgotten; `RestoredOutages::session` + 1; `RestoredOutages::count` reset | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect) |
+| Up, Lost | socket opened | `tws` Unknown since now; every farm forgotten; `RestoredOutages::session` + 1; `RestoredOutages::count` reset | LIBRARY: a connect or reconnect attempt failed in its handshake after TWS sent notices, and the next attempt opens a socket |
 
 The farm table's columns: the kind of the farm the notice names, its last status this session,
 and the status the notice reports. Which statuses a kind can have comes from its notice codes. A

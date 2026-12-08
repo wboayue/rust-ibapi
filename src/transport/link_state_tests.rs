@@ -72,26 +72,30 @@ enum Farms {
     Table,
 }
 
-/// A link row's outcome. `counts` add to `epoch`, `data_losses` and
-/// `session`; `gap` logs a spec gap.
+/// A link row's outcome. `counts` add to `epoch`, `data_losses`,
+/// `session`, and the restored-outage count. `reset_outages`
+/// advances the socket generation and clears its count.
 #[derive(Clone, Copy)]
 struct Then {
     to: To,
     farms: Farms,
-    counts: [u64; 3],
+    counts: [u64; 4],
+    reset_outages: bool,
     gap: bool,
 }
 
 const NOTHING: Then = Then {
     to: To::Keep,
     farms: Farms::Keep,
-    counts: [0, 0, 0],
+    counts: [0, 0, 0, 0],
+    reset_outages: false,
     gap: false,
 };
 
 const NEW_SESSION: Then = Then {
     to: To::UnknownNow,
     farms: Farms::Clear,
+    reset_outages: true,
     ..NOTHING
 };
 
@@ -139,7 +143,7 @@ const LINK_ROWS: &[LinkRow] = &[
         on: &[On::Restored1102],
         then: Then {
             to: To::Up,
-            counts: [1, 0, 0],
+            counts: [1, 0, 0, 1],
             ..NOTHING
         },
         evidence: &[OUTAGE],
@@ -149,7 +153,7 @@ const LINK_ROWS: &[LinkRow] = &[
         on: &[On::Restored1102],
         then: Then {
             to: To::Up,
-            counts: [1, 0, 0],
+            counts: [1, 0, 0, 0],
             ..NOTHING
         },
         evidence: &[RESTORED_WITHOUT_LOSS],
@@ -158,7 +162,7 @@ const LINK_ROWS: &[LinkRow] = &[
         links: &[L::Up],
         on: &[On::Restored1102],
         then: Then {
-            counts: [1, 0, 0],
+            counts: [1, 0, 0, 0],
             gap: true,
             ..NOTHING
         },
@@ -169,7 +173,7 @@ const LINK_ROWS: &[LinkRow] = &[
         on: &[On::DataLost1101],
         then: Then {
             to: To::Up,
-            counts: [1, 1, 0],
+            counts: [1, 1, 0, 1],
             ..NOTHING
         },
         evidence: &[OUTAGE, OUTAGE_ENDS_IN_1101],
@@ -179,7 +183,7 @@ const LINK_ROWS: &[LinkRow] = &[
         on: &[On::DataLost1101],
         then: Then {
             to: To::Up,
-            counts: [1, 1, 0],
+            counts: [1, 1, 0, 0],
             ..NOTHING
         },
         evidence: &[OUTAGE_ENDS_IN_1101, RESTORED_WITHOUT_LOSS],
@@ -188,7 +192,7 @@ const LINK_ROWS: &[LinkRow] = &[
         links: &[L::Up],
         on: &[On::DataLost1101],
         then: Then {
-            counts: [1, 1, 0],
+            counts: [1, 1, 0, 0],
             gap: true,
             ..NOTHING
         },
@@ -241,7 +245,7 @@ const LINK_ROWS: &[LinkRow] = &[
         links: &[L::Up, L::Unknown],
         on: &[On::TransportLost],
         then: Then {
-            counts: [0, 0, 1],
+            counts: [0, 0, 1, 0],
             ..NEW_SESSION
         },
         evidence: &[RESTART],
@@ -250,7 +254,7 @@ const LINK_ROWS: &[LinkRow] = &[
         links: &[L::Lost],
         on: &[On::TransportLost],
         then: Then {
-            counts: [0, 0, 1],
+            counts: [0, 0, 1, 0],
             ..NEW_SESSION
         },
         evidence: &[OUTAGE, SOCKET_DROPS_IN_OUTAGE],
@@ -291,6 +295,7 @@ fn link_machine(link: L, then: Instant) -> LinkMachine {
     machine.state.epoch = 3;
     machine.state.data_losses = 1;
     machine.state.session = 2;
+    machine.restored_outages = RestoredOutages { session: 4, count: 2 };
     machine
 }
 
@@ -348,10 +353,14 @@ fn every_link_input_is_one_row() {
                 Farms::Clear => vec![],
                 Farms::Table => vec![usfarm(Broken)],
             };
-            let [epoch, data_losses, session] = t.counts;
+            let [epoch, data_losses, session, restored_outages] = t.counts;
             expected.state.epoch += epoch;
             expected.state.data_losses += data_losses;
             expected.state.session += session;
+            if t.reset_outages {
+                expected.restored_outages = RestoredOutages { session: 5, count: 0 };
+            }
+            expected.restored_outages.count += restored_outages;
             let gaps: Vec<String> = if t.gap {
                 let notice = notice.expect("a gap on a notice");
                 vec![format!(
@@ -364,6 +373,64 @@ fn every_link_input_is_one_row() {
             assert_eq!((actual, take_gaps()), (expected, gaps), "{link:?}, {on:?}");
         }
     }
+}
+
+#[test]
+fn restore_on_new_socket_requires_a_loss_on_that_socket() {
+    let now = Instant::now();
+    let mut machine = LinkMachine::new(now);
+    let lost = link_notice(On::Lost1100).unwrap();
+    let restored = link_notice(On::Restored1102).unwrap();
+    let broken = link_notice(On::ServerBroken2110).unwrap();
+    machine.step(LinkEvent::Notice(&lost), now);
+    machine.step(LinkEvent::Notice(&restored), now);
+    machine.step(LinkEvent::Notice(&lost), now);
+    assert_eq!(machine.restored_outages, RestoredOutages { session: 0, count: 1 });
+
+    machine.step(LinkEvent::TransportLost { session: 1 }, now);
+    assert_eq!(machine.restored_outages, RestoredOutages { session: 1, count: 0 });
+
+    machine.step(LinkEvent::TransportUp, now);
+    machine.step(LinkEvent::Notice(&restored), now);
+    assert_eq!(machine.restored_outages, RestoredOutages { session: 2, count: 0 });
+
+    machine.step(LinkEvent::TransportUp, now);
+    machine.step(LinkEvent::Notice(&broken), now);
+    machine.step(LinkEvent::Notice(&restored), now);
+    assert_eq!(machine.restored_outages, RestoredOutages { session: 3, count: 1 });
+    assert_eq!(machine.state.session, 1);
+}
+
+#[test]
+fn restored_outages_distinguish_which_socket_saw_the_loss() {
+    let lost = link_notice(On::Lost1100).unwrap();
+    let restored = link_notice(On::Restored1102).unwrap();
+    let [(old_state, old_outages), (new_state, new_outages)] = [true, false].map(|loss_on_old_socket| {
+        let watch = LinkWatch::default();
+        watch.transport_up();
+        let before = watch.restored_outages();
+        if loss_on_old_socket {
+            watch.observe(&lost);
+        }
+        watch.observe(&restored);
+        watch.transport_lost(1);
+        watch.transport_up();
+        if !loss_on_old_socket {
+            watch.observe(&lost);
+        }
+        watch.observe(&restored);
+        let after = watch.restored_outages();
+
+        assert_eq!(before, RestoredOutages { session: 1, count: 0 });
+        (watch.state(), after)
+    });
+    assert_eq!(old_state, new_state);
+    assert_eq!(
+        (new_state.tws, new_state.epoch, new_state.data_losses, new_state.session),
+        (TwsLink::Up, 2, 0, 1)
+    );
+    assert_eq!(old_outages, RestoredOutages { session: 3, count: 0 });
+    assert_eq!(new_outages, RestoredOutages { session: 3, count: 1 });
 }
 
 // ---------------------------------------------------------------- farm table
@@ -695,10 +762,18 @@ fn link_outcome(then: Then) -> String {
         Farms::Clear => parts.push("every farm forgotten".to_string()),
         Farms::Table => parts.push("the farm table applies".to_string()),
     }
-    for (count, label) in then.counts.iter().zip(["`epoch`", "`data_losses`", "`session`"]) {
+    for (count, label) in then
+        .counts
+        .iter()
+        .zip(["`epoch`", "`data_losses`", "`session`", "`RestoredOutages::count`"])
+    {
         if *count > 0 {
             parts.push(format!("{label} + {count}"));
         }
+    }
+    if then.reset_outages {
+        parts.push("`RestoredOutages::session` + 1".to_string());
+        parts.push("`RestoredOutages::count` reset".to_string());
     }
     if then.gap {
         parts.push("logs a spec gap".to_string());

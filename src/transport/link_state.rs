@@ -84,7 +84,8 @@ pub enum TwsLink {
 /// loop, read it once and keep the copy.
 ///
 /// Not `#[non_exhaustive]`, so a caller can build one to test its own logic;
-/// a new field waits for a major release.
+/// a new field waits for a major release. Use `Client::restored_outages` to
+/// read the current socket's completed outages.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinkState {
     /// TWS's link to IB.
@@ -108,10 +109,25 @@ pub struct LinkState {
     pub session: u64,
 }
 
+/// A snapshot of completed TWS-to-IB link outages on the current API socket.
+///
+/// Compare snapshots taken from the same client.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RestoredOutages {
+    /// The socket generation. It changes when the transport opens a socket or
+    /// reports a socket drop, including when a failed handshake is retried.
+    /// [`LinkState::session`] instead counts transport resets that end requests.
+    pub session: u64,
+    /// Outages that ended with a restore notice on this socket. It resets to
+    /// zero on a reported socket drop and on each socket open.
+    pub count: u64,
+}
+
 /// The machine behind [`LinkState`].
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LinkMachine {
     pub(crate) state: LinkState,
+    restored_outages: RestoredOutages,
 }
 
 /// What [`LinkMachine::step`] consumes.
@@ -147,15 +163,16 @@ impl LinkMachine {
                 data_losses: 0,
                 session: 0,
             },
+            restored_outages: RestoredOutages { session: 0, count: 0 },
         }
     }
 
     /// Apply `event`, observed at `now`.
     ///
-    /// A 1101 or 1102 while the link is up is a gap: it logs a spec-gap
-    /// warning, and still counts, since whatever the missed 1100, it says the
-    /// link was restored, and a 1101 that the data is lost. A 2110 while the
-    /// link is up is a gap too, and still reports the link lost.
+    /// A 1101 or 1102 while the link is up logs a spec gap and still advances
+    /// `epoch` because it reports a restore. A 1101 also advances
+    /// `data_losses`. A 2110 while the link is up logs a spec gap and
+    /// reports the link lost.
     pub(crate) fn step(&mut self, event: LinkEvent, now: Instant) {
         match event {
             LinkEvent::Notice(notice) => self.notice(notice, now),
@@ -171,6 +188,8 @@ impl LinkMachine {
     fn begin(&mut self, now: Instant) {
         self.state.tws = TwsLink::Unknown { since: now };
         self.state.farms.clear();
+        self.restored_outages.session += 1;
+        self.restored_outages.count = 0;
     }
 
     fn notice(&mut self, notice: &Notice, now: Instant) {
@@ -189,8 +208,10 @@ impl LinkMachine {
             },
             code @ (CONNECTIVITY_RESTORED_DATA_LOST_CODE | CONNECTIVITY_RESTORED_DATA_MAINTAINED_CODE) => {
                 // The farm list in a 1102 is not read: it disagrees with the OKs sent.
-                if self.state.tws == TwsLink::Up {
-                    warn_spec_gap(&self.state.tws, &LinkEvent::Notice(notice));
+                match self.state.tws {
+                    TwsLink::Lost { .. } => self.restored_outages.count += 1,
+                    TwsLink::Up => warn_spec_gap(&self.state.tws, &LinkEvent::Notice(notice)),
+                    TwsLink::Unknown { .. } => {}
                 }
                 self.state.epoch += 1;
                 if code == CONNECTIVITY_RESTORED_DATA_LOST_CODE {
@@ -250,6 +271,10 @@ impl LinkWatch {
 
     pub(crate) fn state(&self) -> LinkState {
         lock(&self.machine).state.clone()
+    }
+
+    pub(crate) fn restored_outages(&self) -> RestoredOutages {
+        lock(&self.machine).restored_outages
     }
 
     /// TWS's link to IB alone, without cloning the farms.
