@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Paged historical tick requests can set a request-wide timeout and keep the
+  ticks received before it expires on either client.
+
 ### Fixed
 
 - Historical trade, bid/ask, and midpoint requests return `Error::HistoricalTicks`
