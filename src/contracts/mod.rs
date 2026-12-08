@@ -1106,6 +1106,20 @@ impl ContractDetails {
     }
 }
 
+/// Contract details with the time zone carried by the last-trade timestamp.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContractDetailsWithLastTradeZone {
+    /// The contract details returned by the request.
+    pub details: ContractDetails,
+    /// The zone suffix in the last-trade timestamp, or `"UTC"` for IB's
+    /// `YYYYMMDD-HH:MM:SS` UTC format. A date alone or a bare time yields `None`.
+    ///
+    /// This preserves the zone IB sends, which can differ from the trading-hours zone in
+    /// [`ContractDetails::time_zone_id`]. IB can label US equity option times with the requested
+    /// exchange's zone even when the clock is in New York time.
+    pub last_trade_time_zone: Option<String>,
+}
+
 /// Parses `trading_hours` / `liquid_hours` entries, skipping empty ones.
 fn parse_sessions(entries: &[String]) -> Result<Vec<TradingSession>, Error> {
     entries

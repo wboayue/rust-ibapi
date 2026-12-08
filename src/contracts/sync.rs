@@ -24,6 +24,10 @@ impl Client {
     ///   [`collect_to_end_within`](crate::subscriptions::sync::Subscription::collect_to_end_within)
     ///   collects the whole result within a time bound.
     ///
+    /// Use [`fetch_with_last_trade_zone`](ContractDetailsBuilder::fetch_with_last_trade_zone) or
+    /// [`subscribe_with_last_trade_zone`](ContractDetailsBuilder::subscribe_with_last_trade_zone)
+    /// to read the last-trade zone from each reply.
+    ///
     /// The request id is allocated when the builder is made, so
     /// [`request_id`](ContractDetailsBuilder::request_id) is known before anything is sent.
     ///
@@ -438,12 +442,12 @@ impl Client {
 
 /// Send a contract-details request with a pre-allocated id. Reached through
 /// [`ContractDetailsBuilder::subscribe`].
-pub(in crate::contracts) fn contract_details(
+pub(in crate::contracts) fn contract_details<D: crate::subscriptions::StreamDecoder<D>>(
     client: &Client,
     contract: &Contract,
     request_id: RequestId,
     buffer_limit: Option<usize>,
-) -> Result<Subscription<ContractDetails>, Error> {
+) -> Result<Subscription<D>, Error> {
     let packet = encoders::encode_request_contract_data(request_id.raw(), contract)?;
     client.request_with_id(request_id).send_capped(packet, buffer_limit)
 }

@@ -57,13 +57,21 @@ next; on this date, December 2026.
   NYMEX (CL), CBOT (ZN), CFE (VIX), EUREX (DAX, ESTX50 → `MET`), ICEEU (Z → `GB-Eire`),
   OSE.JPN (N225 → `Japan`), HKFE (HSI → `Hongkong`); FOP ES 202612 (6943 contracts); OPT SPX
   (`US/Central`) and SAP on EUREX. AAPL OPT on SMART sends the date alone (`20261218`), no time
-  or zone. So dropping the zone loses nothing.
+  or zone.
 - *Live 2026-11-23, paper TWS, server 223:* the label still matches `time_zone_id` when the
   clock does not: AAPL options on CBOE carry New York times under `US/Central`
   ([last trade time](#last-trade-time-and-the-expiry-session)).
 - **Not probed:** the gateway build behind server 226 (the handshake doesn't report it), so
   an NT adapter note of 10372 on Gateway 10.51 is neither confirmed nor ruled out; live
   (non-what-if) orders; bonds.
+
+*Live 2026-11-30, paper TWS, server 223, archived raw `ContractData` responses.*
+
+- `MESZ6` (FUT) sent `20261218 08:30:00 US/Central`. The expired `ESU6` (FUT) sent
+  the date `20260918` alone. SPY options sent `20261218` and
+  `20261204 16:15:00 US/Eastern` for different contracts.
+- Across 12,418 frames, tag 4 held a date alone, a date and time with an explicit zone,
+  or was absent. No tag 4 in these captures held a bare time or a dash between date and time.
 
 ### `GB-Eire` last trade dates
 

@@ -49,6 +49,19 @@ impl CancellableOneShot for ImpliedVolatilityRequest {
 }
 
 impl StreamDecoder<ContractDetails> for ContractDetails {
+    const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages] = ContractDetailsWithLastTradeZone::RESPONSE_MESSAGE_IDS;
+    const END_MESSAGES: &'static [IncomingMessages] = ContractDetailsWithLastTradeZone::END_MESSAGES;
+
+    fn decode(context: &DecoderContext, message: &ResponseMessage) -> Result<ContractDetails, Error> {
+        ContractDetailsWithLastTradeZone::decode(context, message).map(|row| row.details)
+    }
+
+    fn cancel_message(server_version: i32, request_id: Option<i32>, context: Option<&DecoderContext>) -> Result<Option<Vec<u8>>, Error> {
+        ContractDetailsWithLastTradeZone::cancel_message(server_version, request_id, context)
+    }
+}
+
+impl StreamDecoder<ContractDetailsWithLastTradeZone> for ContractDetailsWithLastTradeZone {
     const RESPONSE_MESSAGE_IDS: &'static [IncomingMessages] = &[
         IncomingMessages::ContractData,
         IncomingMessages::BondContractData,
@@ -56,7 +69,7 @@ impl StreamDecoder<ContractDetails> for ContractDetails {
     ];
     const END_MESSAGES: &'static [IncomingMessages] = &[IncomingMessages::ContractDataEnd];
 
-    fn decode(_context: &DecoderContext, message: &ResponseMessage) -> Result<ContractDetails, Error> {
+    fn decode(_context: &DecoderContext, message: &ResponseMessage) -> Result<ContractDetailsWithLastTradeZone, Error> {
         match message.message_type() {
             IncomingMessages::ContractData => decoders::decode_contract_details(message),
             IncomingMessages::BondContractData => decoders::decode_bond_contract_details(message),

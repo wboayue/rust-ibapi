@@ -644,6 +644,41 @@ async fn contract_details_subscribe_yields_rows_then_ends_without_cancel() {
 }
 
 #[tokio::test]
+async fn contract_details_with_last_trade_zone_returns_wire_zone() {
+    let (client, message_bus) = stream_client(
+        vec![
+            proto_response(
+                IncomingMessages::ContractData,
+                contract_data()
+                    .request_id(TEST_REQ_ID_FIRST)
+                    .contract_id(932)
+                    .security_type("FUT")
+                    .last_trade_date_or_contract_month("20261214-15:16:00")
+                    .time_zone_id("US/Central")
+                    .encode_proto(),
+            ),
+            proto_response(
+                IncomingMessages::ContractDataEnd,
+                contract_data_end().request_id(TEST_REQ_ID_FIRST).encode_proto(),
+            ),
+        ],
+        server_versions::CANCEL_CONTRACT_DATA,
+    );
+    let contract = Contract::futures("EUR").on_exchange("CME").any_month().build();
+
+    let rows = client.contract_details(&contract).fetch_with_last_trade_zone().await.unwrap();
+    let [row] = rows.as_slice() else {
+        panic!("expected exactly one contract-details row, got {rows:?}");
+    };
+
+    assert_eq!(row.details.contract.contract_id, 932);
+    assert_eq!(row.details.last_trade_time, "15:16:00");
+    assert_eq!(row.details.time_zone_id, "US/Central");
+    assert_eq!(row.last_trade_time_zone.as_deref(), Some("UTC"));
+    assert_eq!(request_message_count(&message_bus), 1);
+}
+
+#[tokio::test]
 async fn contract_details_subscribe_early_drop_cancels() {
     let (client, message_bus) = stream_client(vec![detail_row(1), detail_row(2), detail_row(3)], server_versions::CANCEL_CONTRACT_DATA);
     let contract = Contract::stock("AAPL").build();

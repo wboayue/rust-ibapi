@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Contract details can expose the last-trade zone from TWS through
+  `fetch_with_last_trade_zone` and `subscribe_with_last_trade_zone` on both clients.
+
 ## [6.2.0] - 2026-12-05
 
 ### Added
