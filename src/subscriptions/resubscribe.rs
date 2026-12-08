@@ -74,7 +74,7 @@ resubscribable!(
 );
 
 /// Where the loop is. Shared by the sync iterator and the async stream.
-enum State<S> {
+enum State<S, T> {
     /// Opening a subscription; `gap` is yielded before its first item when it
     /// replaces one the reconnect killed or TWS ended with 10182.
     Opening {
@@ -82,11 +82,18 @@ enum State<S> {
     },
     /// Reading the subscription, with the link state it was opened in for a
     /// type TWS can end with 10182 ([`StreamDecoder::ENDED_BY_FARM_LOSS`]).
-    Reading(S, Option<FarmRecovery>),
+    Reading(Reading<S, T>),
     /// TWS ended the request with 10182: wait for the client's link state to
     /// report a recovery, looking again on each notice.
     Waiting(FarmRecovery),
     Done,
+}
+
+struct Reading<S, T> {
+    subscription: S,
+    watch: Option<FarmRecovery>,
+    interruption_reported: bool,
+    buffered: Option<SubscriptionItem<T>>,
 }
 
 /// Where `error` leaves a watched or unwatched stream: the link state to wait
@@ -118,19 +125,24 @@ fn reopened(gap: Gap) -> Option<Gap> {
 /// [`State::Done`] ends the stream.
 enum Step<S, T> {
     /// Go on in the state, yielding nothing.
-    Continue(State<S>),
+    Continue(State<S, T>),
     /// Yield the item, then go on in the state.
-    Yield(Result<ResubscriptionItem<T>, Error>, State<S>),
+    Yield(Result<ResubscriptionItem<T>, Error>, State<S, T>),
     /// Wait for the client to reconnect, then go on in the state; if it can't,
     /// yield its error and end.
-    WaitConnected(State<S>),
+    WaitConnected(State<S, T>),
 }
 
 /// The step after `open()` returned `result`, in [`State::Opening`] with `gap`.
 fn opened<S, T>(result: Result<S, Error>, gap: Option<Gap>, watch: Option<FarmRecovery>) -> Step<S, T> {
     match result {
         Ok(subscription) => {
-            let state = State::Reading(subscription, watch);
+            let state = State::Reading(Reading {
+                subscription,
+                watch,
+                interruption_reported: false,
+                buffered: None,
+            });
             match gap {
                 Some(gap) => Step::Yield(Ok(ResubscriptionItem::Item(SubscriptionItem::Gap(gap))), state),
                 None => Step::Continue(state),
@@ -146,29 +158,38 @@ fn opened<S, T>(result: Result<S, Error>, gap: Option<Gap>, watch: Option<FarmRe
 /// that item was a finished snapshot's last.
 fn read<S, T>(
     next: Option<Result<SubscriptionItem<T>, Error>>,
-    subscription: S,
-    watch: Option<FarmRecovery>,
+    mut reading: Reading<S, T>,
     snapshot_ended: bool,
     session: u64,
+    interruption: impl FnOnce(&S) -> Option<Notice>,
 ) -> Step<S, T> {
     match next {
         Some(Err(e)) if e.is_connection_lost() => {
             // Its request died with the old session; dropping it sends no cancel.
-            drop(subscription);
+            drop(reading.subscription);
             Step::WaitConnected(State::Opening { gap: Some(Gap::Reconnected) })
         }
         // A finished snapshot sends nothing more and its channel stays open:
         // end here rather than block, and don't resend it after a later reconnect.
         Some(Ok(item)) => {
-            let state = if snapshot_ended {
-                State::Done
-            } else {
-                State::Reading(subscription, watch)
-            };
+            // Check after reading so a 10182 routed while the read was pending
+            // can precede the item that woke it.
+            if let Some(notice) = reading
+                .watch
+                .as_ref()
+                .filter(|_| !reading.interruption_reported)
+                .and_then(|_| interruption(&reading.subscription))
+            {
+                reading.interruption_reported = true;
+                reading.buffered = Some(item);
+                return Step::Yield(Ok(ResubscriptionItem::Interrupted { notice, session }), State::Reading(reading));
+            }
+            let state = if snapshot_ended { State::Done } else { State::Reading(reading) };
             Step::Yield(Ok(ResubscriptionItem::Item(item)), state)
         }
         // Dropping the ended subscription still writes the cancel.
-        Some(Err(e)) => match ended(e, watch) {
+        Some(Err(e)) => match ended(e, reading.watch) {
+            Ended::FarmLost { watch, .. } if reading.interruption_reported => Step::Continue(State::Waiting(watch)),
             Ended::FarmLost { notice, watch } => Step::Yield(Ok(ResubscriptionItem::Interrupted { notice, session }), State::Waiting(watch)),
             Ended::Failed(e) => Step::Yield(Err(e), State::Done),
         },
@@ -206,7 +227,7 @@ mod sync_impl {
     pub struct Resubscribing<'a, T: Resubscribable, F> {
         client: &'a Client,
         open: F,
-        state: State<Subscription<T>>,
+        state: State<Subscription<T>, T>,
     }
 
     impl<'a, T: Resubscribable, F> Resubscribing<'a, T, F> {
@@ -245,11 +266,14 @@ mod sync_impl {
                         let watch = T::ENDED_BY_FARM_LOSS.then(|| FarmRecovery::opened(&self.client.link_state()));
                         opened((self.open)(), gap, watch)
                     }
-                    State::Reading(subscription, watch) => {
-                        let next = subscription.next();
-                        let snapshot_ended = subscription.snapshot_ended();
-                        let session = subscription.session();
-                        read(next, subscription, watch, snapshot_ended, session)
+                    State::Reading(mut reading) => {
+                        let next = match reading.buffered.take() {
+                            Some(item) => Some(Ok(item)),
+                            None => reading.subscription.next(),
+                        };
+                        let snapshot_ended = reading.subscription.snapshot_ended();
+                        let session = reading.subscription.session();
+                        read(next, reading, snapshot_ended, session, Subscription::interruption)
                     }
                     State::Waiting(recovery) => {
                         // Opened before the first look, so a notice after it wakes the wait.
@@ -303,7 +327,7 @@ mod async_impl {
         F: FnMut() -> Fut + 'a,
         Fut: Future<Output = Result<Subscription<T>, Error>> + 'a,
     {
-        let start: State<Subscription<T>> = State::Opening { gap: None };
+        let start: State<Subscription<T>, T> = State::Opening { gap: None };
         futures::stream::unfold((start, open), move |(mut state, mut open)| async move {
             loop {
                 let step = match state {
@@ -312,11 +336,14 @@ mod async_impl {
                         let watch = T::ENDED_BY_FARM_LOSS.then(|| FarmRecovery::opened(&client.link_state()));
                         opened(open().await, gap, watch)
                     }
-                    State::Reading(mut subscription, watch) => {
-                        let next = subscription.next().await;
-                        let snapshot_ended = subscription.snapshot_ended();
-                        let session = subscription.session();
-                        read(next, subscription, watch, snapshot_ended, session)
+                    State::Reading(mut reading) => {
+                        let next = match reading.buffered.take() {
+                            Some(item) => Some(Ok(item)),
+                            None => reading.subscription.next().await,
+                        };
+                        let snapshot_ended = reading.subscription.snapshot_ended();
+                        let session = reading.subscription.session();
+                        read(next, reading, snapshot_ended, session, Subscription::interruption)
                     }
                     State::Waiting(recovery) => {
                         // Opened before the first look, so a notice after it wakes the wait;

@@ -512,9 +512,10 @@ impl Client {
     ///
     /// For keep-up-to-date historical bars, a TWS 10182 notice arrives as
     /// [`ResubscriptionItem::Interrupted`](crate::subscriptions::ResubscriptionItem::Interrupted)
-    /// after the request's earlier items and before recovery can reopen it. The event
-    /// includes the socket generation of the request that ended. The reopened request
-    /// still starts with a gap, wrapped like other items in
+    /// with the socket generation of the request that ended. If 10182 is already
+    /// routed to that request when a read starts, the event comes before any of its
+    /// remaining buffered items. Those items follow in their original order before
+    /// reopening. The reopened request still starts with a gap, wrapped in
     /// [`ResubscriptionItem::Item`](crate::subscriptions::ResubscriptionItem::Item).
     ///
     /// # Examples

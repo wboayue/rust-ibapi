@@ -566,6 +566,10 @@ pub(crate) struct InternalSubscription {
 
 #[cfg(feature = "sync")]
 impl InternalSubscription {
+    pub(crate) fn interruption(&self) -> Option<crate::messages::Notice> {
+        common::lock(&self.lease).as_ref().and_then(Lease::interruption)
+    }
+
     fn pick_receiver(&self) -> Option<&Receiver<RoutedItem>> {
         self.receiver.as_ref()
     }
