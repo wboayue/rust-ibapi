@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Client::restored_outages()` returns the socket generation and its completed TWS-to-IB
   link outage count in one snapshot. Sync and async callers can compare readings even if
   they miss the notices.
+- `Client::in_session(expected_session)` restricts open orders, all open orders,
+  completed orders, and execution queries to the selected socket on both clients.
+  A socket mismatch returns `Error::Reconnecting` before the request is written.
 
 ### Changed
 

@@ -301,6 +301,30 @@ pub(crate) fn refuse_while_tws_lost(request: OutgoingMessages, tws: link_state::
     Ok(())
 }
 
+#[cfg(any(feature = "sync", feature = "async"))]
+#[derive(Clone, Copy)]
+pub(crate) struct SocketRequest {
+    expected_session: u64,
+    message_type: OutgoingMessages,
+}
+
+#[cfg(any(feature = "sync", feature = "async"))]
+impl SocketRequest {
+    pub(crate) fn new(expected_session: u64, message_type: OutgoingMessages) -> Self {
+        Self {
+            expected_session,
+            message_type,
+        }
+    }
+
+    fn check(self, link: &link_state::LinkWatch) -> Result<(), Error> {
+        if self.expected_session != link.restored_outages().session {
+            return Err(Error::Reconnecting);
+        }
+        refuse_while_tws_lost(self.message_type, link.tws())
+    }
+}
+
 /// Requests written but not yet answered, per reply end marker, for the
 /// shared requests TWS answers one at a time with a full reply each
 /// (`ChannelMapping::reply_end`).
@@ -501,7 +525,18 @@ pub(crate) trait MessageBus: Send + Sync {
         self.send_request_capped(request_id, packet, None)
     }
 
-    fn send_shared_request(&self, message_id: OutgoingMessages, packet: &[u8]) -> Result<InternalSubscription, Error>;
+    fn send_executions_request(&self, request_id: RequestId, packet: &[u8], expected_session: Option<u64>) -> Result<InternalSubscription, Error>;
+
+    fn send_shared_request(&self, message_id: OutgoingMessages, packet: &[u8]) -> Result<InternalSubscription, Error> {
+        self.send_shared_request_in_session(message_id, packet, None)
+    }
+
+    fn send_shared_request_in_session(
+        &self,
+        message_id: OutgoingMessages,
+        packet: &[u8],
+        expected_session: Option<u64>,
+    ) -> Result<InternalSubscription, Error>;
 
     /// `send_shared_request` for `RequestAccountData`, refused with
     /// `Error::AccountUpdatesInUse` while another account is live.

@@ -216,11 +216,25 @@ pub trait AsyncMessageBus: Send + Sync {
 
     /// [`send_request`](Self::send_request) for `executions`: an order-class
     /// route, which `ClientBuilder::channel_capacity` can raise but not shrink.
-    async fn send_executions_request(&self, request_id: RequestId, message: Vec<u8>) -> Result<AsyncInternalSubscription, Error>;
+    async fn send_executions_request(
+        &self,
+        request_id: RequestId,
+        message: Vec<u8>,
+        expected_session: Option<u64>,
+    ) -> Result<AsyncInternalSubscription, Error>;
 
     async fn send_order_request(&self, order_id: OrderId, message: Vec<u8>) -> Result<AsyncInternalSubscription, Error>;
 
-    async fn send_shared_request(&self, message_type: OutgoingMessages, message: Vec<u8>) -> Result<AsyncInternalSubscription, Error>;
+    async fn send_shared_request(&self, message_type: OutgoingMessages, message: Vec<u8>) -> Result<AsyncInternalSubscription, Error> {
+        self.send_shared_request_in_session(message_type, message, None).await
+    }
+
+    async fn send_shared_request_in_session(
+        &self,
+        message_type: OutgoingMessages,
+        message: Vec<u8>,
+        expected_session: Option<u64>,
+    ) -> Result<AsyncInternalSubscription, Error>;
 
     /// `send_shared_request` for `RequestAccountData`, refused with
     /// `Error::AccountUpdatesInUse` while another account is live.
@@ -930,7 +944,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
     /// progress, whatever the state signal says yet, so the write is refused
     /// as `ensure_connected` would refuse it once the signal catches up.
     async fn write_now(&self, message: &[u8]) -> Result<(), Error> {
-        self.write_gated(None, message, &AtomicBool::new(false)).await
+        self.write_gated(None, None, message, &AtomicBool::new(false)).await
     }
 
     /// Fail all registered channels with `Error::ConnectionReset`, before a
@@ -1169,9 +1183,12 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         id: K,
         key: fn(K) -> RouteKey,
         message: Vec<u8>,
-        class: ChannelClass,
-        bound: Option<BufferBound>,
+        route: RouteOptions,
     ) -> Result<AsyncInternalSubscription, Error> {
+        let (class, bound, socket) = match route {
+            RouteOptions::MarketData(bound) => (ChannelClass::MarketData, bound, None),
+            RouteOptions::Order(socket) => (ChannelClass::Order, None, socket),
+        };
         // Throttle before registering, so a modify or cancel waiting on the
         // rate limiter holds no route on the order id meanwhile. Order ids
         // are the only keys with several routes; for the others the order
@@ -1212,7 +1229,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         // `ensure_connected` and the write, so take the registration back out
         // on failure rather than leave a channel no reset will clear.
         // `remove_if_same` so a newer registration under the same id survives.
-        if let Err(e) = self.write_in_session(session, &message).await {
+        if let Err(e) = self.write_in_session(session, socket, &message).await {
             routes.remove_if_same(id, &lease_ref);
             return Err(e);
         }
@@ -1249,6 +1266,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         message_type: OutgoingMessages,
         account: Option<&AccountId>,
         message: Vec<u8>,
+        expected_session: Option<u64>,
     ) -> Result<AsyncInternalSubscription, Error> {
         // Read before the throttle, unlike `open_route`: the shared counts
         // are per session, so a reset during the wait refuses the request
@@ -1256,9 +1274,12 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         let session = self.session_generation();
         self.ensure_connected()?;
         self.throttle(&message).await;
-        super::refuse_while_tws_lost(message_type, self.connection.notice_broadcaster.link.tws())?;
+        let socket = expected_session.map(|session| super::SocketRequest::new(session, message_type));
+        if socket.is_none() {
+            super::refuse_while_tws_lost(message_type, self.connection.notice_broadcaster.link.tws())?;
+        }
         let started = AtomicBool::new(false);
-        let write = || self.write_in_session_tracked(session, &message, &started);
+        let write = || self.write_gated(Some(session), socket, &message, &started);
         let shared = self.shared_channels.subscribe(message_type, account, &started, write).await?;
 
         Ok(AsyncInternalSubscription::with_cleanup(shared.receiver, self.cleanup_sender.clone())
@@ -1273,20 +1294,20 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
     /// `Error::Reconnecting`, as a write during the reconnect is. Nothing is written, and the
     /// reset already ended the subscription, so a request written into the new session would
     /// stay live at TWS with no subscription to read or cancel it.
-    async fn write_in_session(&self, session: u64, message: &[u8]) -> Result<(), Error> {
-        self.write_in_session_tracked(session, message, &AtomicBool::new(false)).await
-    }
-
-    /// [`write_in_session`](Self::write_in_session) that sets `started` once a byte reaches
-    /// the writer, for `send_shared`.
-    async fn write_in_session_tracked(&self, session: u64, message: &[u8], started: &AtomicBool) -> Result<(), Error> {
-        self.write_gated(Some(session), message, started).await
+    async fn write_in_session(&self, session: u64, socket: Option<super::SocketRequest>, message: &[u8]) -> Result<(), Error> {
+        self.write_gated(Some(session), socket, message, &AtomicBool::new(false)).await
     }
 
     /// The write under the `session` gate. A reset can still move the session on after the
     /// check, but the new socket is not dialed until the dispatcher holds the gate for write, so
     /// a write that passed the check reaches only the old session's socket.
-    async fn write_gated(&self, session: Option<u64>, message: &[u8], started: &AtomicBool) -> Result<(), Error> {
+    async fn write_gated(
+        &self,
+        session: Option<u64>,
+        socket: Option<super::SocketRequest>,
+        message: &[u8],
+        started: &AtomicBool,
+    ) -> Result<(), Error> {
         let Ok(_gate) = self.session.try_read() else {
             return Err(self.ended_reason(Error::Reconnecting));
         };
@@ -1296,8 +1317,16 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         if session.is_some_and(|session| session != self.session_generation()) {
             return Err(Error::Reconnecting);
         }
+        if let Some(socket) = socket {
+            socket.check(&self.connection.notice_broadcaster.link)?;
+        }
         self.connection.write_message_tracked(message, started).await
     }
+}
+
+enum RouteOptions {
+    MarketData(Option<BufferBound>),
+    Order(Option<super::SocketRequest>),
 }
 
 #[async_trait]
@@ -1308,26 +1337,37 @@ impl<S: AsyncStream> AsyncMessageBus for AsyncTcpMessageBus<S> {
         message: Vec<u8>,
         bound: Option<BufferBound>,
     ) -> Result<AsyncInternalSubscription, Error> {
-        self.open_route(&self.requests, request_id, RouteKey::Request, message, ChannelClass::MarketData, bound)
+        self.open_route(&self.requests, request_id, RouteKey::Request, message, RouteOptions::MarketData(bound))
             .await
     }
 
-    async fn send_executions_request(&self, request_id: RequestId, message: Vec<u8>) -> Result<AsyncInternalSubscription, Error> {
-        self.open_route(&self.requests, request_id, RouteKey::Request, message, ChannelClass::Order, None)
+    async fn send_executions_request(
+        &self,
+        request_id: RequestId,
+        message: Vec<u8>,
+        expected_session: Option<u64>,
+    ) -> Result<AsyncInternalSubscription, Error> {
+        let socket = expected_session.map(|session| super::SocketRequest::new(session, OutgoingMessages::RequestExecutions));
+        self.open_route(&self.requests, request_id, RouteKey::Request, message, RouteOptions::Order(socket))
             .await
     }
 
     async fn send_order_request(&self, order_id: OrderId, message: Vec<u8>) -> Result<AsyncInternalSubscription, Error> {
-        self.open_route(&self.orders, order_id, RouteKey::Order, message, ChannelClass::Order, None)
+        self.open_route(&self.orders, order_id, RouteKey::Order, message, RouteOptions::Order(None))
             .await
     }
 
-    async fn send_shared_request(&self, message_type: OutgoingMessages, message: Vec<u8>) -> Result<AsyncInternalSubscription, Error> {
-        self.send_shared(message_type, None, message).await
+    async fn send_shared_request_in_session(
+        &self,
+        message_type: OutgoingMessages,
+        message: Vec<u8>,
+        expected_session: Option<u64>,
+    ) -> Result<AsyncInternalSubscription, Error> {
+        self.send_shared(message_type, None, message, expected_session).await
     }
 
     async fn send_account_updates_request(&self, account: &AccountId, message: Vec<u8>) -> Result<AsyncInternalSubscription, Error> {
-        self.send_shared(OutgoingMessages::RequestAccountData, Some(account), message).await
+        self.send_shared(OutgoingMessages::RequestAccountData, Some(account), message, None).await
     }
 
     async fn cancel_shared_subscription(&self, ticket: SharedTicket, message: Option<Vec<u8>>) -> Result<(), Error> {

@@ -44,6 +44,15 @@ mod exercise_options_builder;
 mod fills;
 mod order_type;
 
+/// Order and execution queries restricted to the socket selected by `Client::in_session`.
+///
+/// Each request checks the socket at the write gate. If the socket has changed, the
+/// request returns [`Error::Reconnecting`](crate::Error::Reconnecting) before writing.
+pub struct OrderRequests<'a, C> {
+    client: &'a C,
+    expected_session: Option<u64>,
+}
+
 /// Convenience re-export for low-level order builder helpers.
 pub use common::order_builder;
 
