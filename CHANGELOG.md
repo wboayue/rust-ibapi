@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Paged historical tick requests can set a request-wide timeout and keep the
+  ticks received before it expires on either client.
+
 - `Action::closing_action()`: the side that closes a position the action opened, `Sell` for
   `Buy` and `Buy` for `Sell`, `SellShort` or `SellLong` (#1586).
 - `Client::peek_next_order_id()` (sync and async) returns the ID the next `next_order_id()`
