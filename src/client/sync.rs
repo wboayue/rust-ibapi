@@ -403,6 +403,34 @@ impl Client {
         self.message_bus.link_state()
     }
 
+    /// Returns the socket generation and completed TWS-to-IB link outages
+    /// together, under the same lock that applies notices.
+    ///
+    /// The count advances when 1101 or 1102 follows a loss reported by
+    /// 1100 or 2110 on that socket. Repeated loss notices during one outage
+    /// count once. The transport clears the pending loss and count when
+    /// it reports a socket drop or opens another socket.
+    ///
+    /// Compare readings from the same client to detect a completed outage
+    /// even if you missed its notices. A different generation marks a socket
+    /// change. A higher count within one generation marks a completed outage.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # fn check(client: &ibapi::client::blocking::Client, previous: ibapi::notices::RestoredOutages) {
+    /// let current = client.restored_outages();
+    /// if current.session != previous.session {
+    ///     println!("API socket changed. Completed outages on the new socket: {}", current.count);
+    /// } else if current.count > previous.count {
+    ///     println!("{} link outages ended since the last check", current.count - previous.count);
+    /// }
+    /// # }
+    /// ```
+    pub fn restored_outages(&self) -> crate::notices::RestoredOutages {
+        self.message_bus.restored_outages()
+    }
+
     /// Blocks until the client is connected to TWS/IB Gateway again, so a
     /// stream loop can resubscribe after [`Error::is_connection_lost`].
     ///
