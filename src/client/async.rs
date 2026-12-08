@@ -607,6 +607,15 @@ impl Client {
         self.id_manager.next_order_id().value()
     }
 
+    /// Reads the next order ID without reserving it.
+    ///
+    /// The value includes server floor increases the client has processed.
+    /// Concurrent allocation or a later server update can advance it.
+    /// Use [`next_order_id`](Self::next_order_id) to reserve an ID.
+    pub fn peek_next_order_id(&self) -> i32 {
+        self.id_manager.current_order_id()
+    }
+
     /// The pacer installed with `ClientBuilder::historical_pacer`, if any.
     pub(crate) fn historical_pacer(&self) -> Option<&HistoricalPacer> {
         self.historical_pacer.as_ref()

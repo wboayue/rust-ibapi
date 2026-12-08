@@ -142,7 +142,6 @@ impl ClientIdManager {
     }
 
     /// Gets the current order ID without incrementing
-    #[allow(dead_code)]
     pub(crate) fn current_order_id(&self) -> i32 {
         self.order_ids.current()
     }

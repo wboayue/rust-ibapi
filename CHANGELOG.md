@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Client::peek_next_order_id()` reads the next order ID on both clients without
+  reserving it. The value includes server floor increases the client has processed.
+
 ## [6.2.0] - 2026-12-05
 
 ### Added
