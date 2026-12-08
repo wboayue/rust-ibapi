@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Client::resubscribing_with_interruptions` yields the TWS notice 10182 and its request's
+  socket generation before reopening a keep-up-to-date historical bar subscription. Available
+  on the async and blocking clients.
+
 ## [6.2.0] - 2026-12-05
 
 ### Added
