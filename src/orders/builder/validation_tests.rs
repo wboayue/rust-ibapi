@@ -89,16 +89,30 @@ fn stop_price_no_current_price() {
 }
 
 #[test]
-fn sell_short_bracket() {
-    let result = validate_bracket_prices(
-        &Action::SellShort,
-        &BracketPrices {
+fn sell_short_and_sell_long_brackets_are_checked_as_sells() {
+    for action in [Action::SellShort, Action::SellLong] {
+        let valid = BracketPrices {
             entry: 50.0,
             take_profit: 45.0,
             stop_loss: 55.0,
-        },
-    );
-    assert!(result.is_ok());
+        };
+        assert_eq!(validate_bracket_prices(&action, &valid), Ok(()), "{action:?}");
+
+        // (take_profit, stop_loss, message) on the wrong side of an entry of 50.0
+        let wrong_side = [
+            (55.0, 60.0, "Take profit (55) must be below entry (50) for sell orders"),
+            (45.0, 48.0, "Stop loss (48) must be above entry (50) for sell orders"),
+        ];
+        for (take_profit, stop_loss, message) in wrong_side {
+            let prices = BracketPrices {
+                entry: 50.0,
+                take_profit,
+                stop_loss,
+            };
+            let err = validate_bracket_prices(&action, &prices).unwrap_err();
+            assert_eq!(err, ValidationError::InvalidBracketOrder(message.to_string()), "{action:?}");
+        }
+    }
 }
 
 #[test]

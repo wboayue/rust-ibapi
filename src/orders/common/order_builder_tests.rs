@@ -153,6 +153,23 @@ mod complex_order_tests {
     }
 
     #[test]
+    fn bracket_order_children_of_a_sell_are_buys() {
+        let prices = BracketPrices {
+            entry: 50.0,
+            take_profit: 45.0,
+            stop_loss: 55.0,
+        };
+
+        for action in [Action::Sell, Action::SellShort, Action::SellLong] {
+            let orders = bracket_order(1000, action, 100.0, prices).unwrap();
+
+            assert_eq!(orders[0].action, action);
+            assert_eq!(orders[1].action, Action::Buy, "take profit of {action:?}");
+            assert_eq!(orders[2].action, Action::Buy, "stop loss of {action:?}");
+        }
+    }
+
+    #[test]
     fn bracket_order_rejects_non_finite_prices() {
         let valid = BracketPrices {
             entry: 50.0,
@@ -185,6 +202,8 @@ mod complex_order_tests {
             (Action::Buy, 55.0, 52.0),
             (Action::Sell, 55.0, 60.0),
             (Action::Sell, 45.0, 48.0),
+            (Action::SellShort, 55.0, 60.0),
+            (Action::SellLong, 45.0, 48.0),
         ];
 
         for (action, take_profit, stop_loss) in cases {
@@ -491,6 +510,17 @@ mod adjustable_order_tests {
         assert_eq!(order.aux_price, Some(45.0));
         assert_eq!(order.parent_id, 7);
         assert_eq!(order.trigger_price, Some(48.0));
+    }
+
+    #[test]
+    fn attached_stop_of_a_sell_is_a_buy() {
+        for action in [Action::Sell, Action::SellShort, Action::SellLong] {
+            let parent = stop(action, 100.0, 50.0);
+            let to = AdjustTo::Stop { stop_price: 54.0 };
+            let order = attach_adjustable_stop(7, &parent, 55.0, Adjustment { trigger_price: 52.0, to });
+
+            assert_eq!(order.action, Action::Buy, "{action:?}");
+        }
     }
 
     #[test]

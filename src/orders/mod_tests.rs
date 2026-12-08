@@ -135,6 +135,20 @@ fn time_in_force_round_trips_every_wire_value() {
 }
 
 #[test]
+fn action_reverse_gives_the_opposite_side() {
+    let cases = [
+        (Action::Buy, Action::Sell),
+        (Action::Sell, Action::Buy),
+        (Action::SellShort, Action::Buy),
+        (Action::SellLong, Action::Buy),
+    ];
+
+    for (action, opposite) in cases {
+        assert_eq!(action.reverse(), opposite, "{action:?}");
+    }
+}
+
+#[test]
 fn action_round_trip() {
     check_wire_enum_round_trip(&[
         (Action::Buy, "BUY"),

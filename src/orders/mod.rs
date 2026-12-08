@@ -901,7 +901,13 @@ pub enum Action {
 }
 
 impl Action {
-    /// Return the logical opposite action (buy ↔ sell).
+    /// Return the opposite side: [`Sell`](Action::Sell) for a buy, [`Buy`](Action::Buy) for any
+    /// of the three sells.
+    ///
+    /// The order actions are `BUY`, `SELL`, `SSHORT` and `SLONG`: there is one buy.
+    /// [`SellShort`](Action::SellShort) and [`SellLong`](Action::SellLong) are sells that also
+    /// state the kind of sale, so the only action that opposes any of the three sells is `Buy`,
+    /// and reversing twice does not give back `SellShort` or `SellLong`.
     ///
     /// # Examples
     ///
@@ -910,14 +916,13 @@ impl Action {
     ///
     /// // The side that closes a position opened with `Buy`.
     /// assert_eq!(Action::Buy.reverse(), Action::Sell);
-    /// assert_eq!(Action::SellShort.reverse(), Action::SellLong);
+    /// // A short sale is covered by a buy.
+    /// assert_eq!(Action::SellShort.reverse(), Action::Buy);
     /// ```
     pub fn reverse(self) -> Action {
         match self {
             Action::Buy => Action::Sell,
-            Action::Sell => Action::Buy,
-            Action::SellShort => Action::SellLong,
-            Action::SellLong => Action::SellShort,
+            Action::Sell | Action::SellShort | Action::SellLong => Action::Buy,
         }
     }
 

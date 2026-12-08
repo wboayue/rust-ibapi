@@ -25,7 +25,7 @@ pub(crate) fn validate_bracket_prices(action: &Action, prices: &BracketPrices) -
                 )));
             }
         }
-        Action::Sell | Action::SellShort => {
+        Action::Sell | Action::SellShort | Action::SellLong => {
             if take_profit >= entry {
                 return Err(ValidationError::InvalidBracketOrder(format!(
                     "Take profit ({}) must be below entry ({}) for sell orders",
@@ -39,7 +39,6 @@ pub(crate) fn validate_bracket_prices(action: &Action, prices: &BracketPrices) -
                 )));
             }
         }
-        _ => {}
     }
 
     Ok(())
