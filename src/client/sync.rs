@@ -508,6 +508,50 @@ impl Client {
         crate::subscriptions::Resubscribing::new(self, open)
     }
 
+    /// Resubscribes like [`Self::resubscribing`] and also yields interruption notices.
+    ///
+    /// For keep-up-to-date historical bars, a TWS 10182 notice arrives as
+    /// [`ResubscriptionItem::Interrupted`](crate::subscriptions::ResubscriptionItem::Interrupted)
+    /// with the socket generation of the request that ended. If 10182 is already
+    /// routed to that request when a read starts, the event comes before any of its
+    /// remaining buffered items. Those items follow in their original order before
+    /// reopening. The reopened request still starts with a gap, wrapped in
+    /// [`ResubscriptionItem::Item`](crate::subscriptions::ResubscriptionItem::Item).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::{BarSize, ToDuration};
+    /// use ibapi::subscriptions::ResubscriptionItem;
+    ///
+    /// # fn run(client: &Client) -> Result<(), ibapi::Error> {
+    /// let contract = Contract::stock("AAPL").build();
+    /// let events = client.resubscribing_with_interruptions(|| {
+    ///     client.historical_data(&contract, BarSize::Min).duration(1.days()).subscribe_with_updates()
+    /// });
+    /// for event in events {
+    ///     match event? {
+    ///         ResubscriptionItem::Interrupted { notice, session } => eprintln!("socket {session}: {notice}"),
+    ///         item => println!("{item:?}"),
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn resubscribing_with_interruptions<T, F>(
+        &self,
+        open: F,
+    ) -> impl Iterator<Item = Result<crate::subscriptions::ResubscriptionItem<T>, Error>> + use<'_, T, F>
+    where
+        T: crate::subscriptions::Resubscribable,
+        F: FnMut() -> Result<crate::subscriptions::sync::Subscription<T>, Error>,
+    {
+        let mut items = self.resubscribing(open);
+        std::iter::from_fn(move || items.next_event())
+    }
+
     /// Cleanly shuts down the message bus.
     ///
     /// All outstanding [`Subscription`](crate::subscriptions::Subscription)s see their channels

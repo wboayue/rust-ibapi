@@ -524,6 +524,10 @@ impl AsyncInternalSubscription {
         self.session
     }
 
+    pub(crate) fn interruption(&self) -> Option<crate::messages::Notice> {
+        self.lease.as_ref().and_then(|(lease, _)| lease.interruption())
+    }
+
     /// Send the cleanup signal, releasing this handle's lease first.
     ///
     /// The order matters: the cleanup task removes a registration only once

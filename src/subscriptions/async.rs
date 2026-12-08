@@ -880,6 +880,14 @@ impl<T: StreamDecoder<T>> Subscription<T> {
 
 #[allow(private_bounds)]
 impl<T: StreamDecoder<T>> Subscription<T> {
+    pub(crate) fn session(&self) -> u64 {
+        self.request.session_generation
+    }
+
+    pub(crate) fn interruption(&self) -> Option<crate::messages::Notice> {
+        self.subscription.interruption()
+    }
+
     /// Whether the stream ended with TWS's end marker, as opposed to an
     /// error or a closed channel (both of which also end the stream).
     pub(crate) fn ended_natively(&self) -> bool {

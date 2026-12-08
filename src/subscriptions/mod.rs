@@ -47,10 +47,10 @@ pub(crate) mod notice_stream;
 mod farm_recovery;
 mod resubscribe;
 #[cfg(feature = "async")]
-pub(crate) use resubscribe::resubscribing;
-pub use resubscribe::Resubscribable;
+pub(crate) use resubscribe::resubscribing_with_interruptions;
 #[cfg(feature = "sync")]
 pub use resubscribe::Resubscribing;
+pub use resubscribe::{Resubscribable, ResubscriptionItem};
 
 // Re-export the appropriate subscription types based on feature
 #[cfg(feature = "sync")]
