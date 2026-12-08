@@ -241,7 +241,7 @@ fn historical_label(item: Result<SubscriptionItem<HistoricalDataFrame>, Error>) 
     match item {
         Ok(SubscriptionItem::Data(HistoricalDataFrame::Bars(_))) => "bars".into(),
         Ok(SubscriptionItem::Data(HistoricalDataFrame::End { .. })) => "end".into(),
-        Ok(SubscriptionItem::Data(HistoricalDataFrame::Update(_))) => "update".into(),
+        Ok(SubscriptionItem::Data(HistoricalDataFrame::Update(bar))) => format!("update {}", bar.close),
         other => label_notice_or_error(other),
     }
 }
@@ -335,7 +335,9 @@ async fn resubscribing_historical_subscribe_async() {
 mod farm_loss {
     use crate::common::test_utils::helpers::{binary_proto, captured_frames, count_proto_msgs, error_frame, TEST_REQ_ID_FIRST};
     use crate::messages::{IncomingMessages, OutgoingMessages};
-    use crate::testdata::builders::market_data::{historical_data_bar, historical_data_end_response, historical_data_response};
+    use crate::testdata::builders::market_data::{
+        historical_data_bar, historical_data_end_response, historical_data_response, historical_data_update_response,
+    };
     use crate::testdata::builders::ResponseProtoEncoder;
 
     pub(super) const FIRST: i32 = TEST_REQ_ID_FIRST;
@@ -377,9 +379,14 @@ mod farm_loss {
     }
 
     pub(super) fn queue_interruption(mut push: impl FnMut(Vec<u8>)) {
-        for frame in [hmds_broken(), ended(FIRST), hmds_ok()] {
+        for frame in [hmds_broken(), update(1.25), update(1.75), ended(FIRST), hmds_ok()] {
             push(frame);
         }
+    }
+
+    pub(super) fn update(close: f64) -> Vec<u8> {
+        let update = historical_data_update_response().bar(historical_data_bar(1_678_886_400).ohlc(1.0, 2.0, 0.5, close));
+        binary_proto(IncomingMessages::HistoricalDataUpdate as i32, &update.to_proto())
     }
 
     pub(super) fn assert_farm_notice(event: Option<crate::notices::NoticeEvent>, code: i32) {
@@ -412,6 +419,14 @@ mod farm_loss {
     pub(super) fn assert_reopened_gap(item: crate::subscriptions::ResubscriptionItem<super::HistoricalDataFrame>) {
         use crate::subscriptions::{Gap, ResubscriptionItem, SubscriptionItem};
         assert_eq!(item, ResubscriptionItem::Item(SubscriptionItem::Gap(Gap::LiveUpdatesLost)));
+    }
+
+    pub(super) fn assert_buffered_update(item: crate::subscriptions::ResubscriptionItem<super::HistoricalDataFrame>, close: f64) {
+        use crate::subscriptions::{ResubscriptionItem, SubscriptionItem};
+        let ResubscriptionItem::Item(SubscriptionItem::Data(super::HistoricalDataFrame::Update(bar))) = item else {
+            panic!("expected buffered update, got {item:?}");
+        };
+        assert_eq!(bar.close, close);
     }
 
     pub(super) fn assert_reopened_bars(item: crate::subscriptions::ResubscriptionItem<super::HistoricalDataFrame>) {
@@ -521,6 +536,9 @@ fn resubscribing_reopens_after_10182_once_tws_reports_recovery_sync() {
 
         let with_ended = (case.with_ended)();
         let unrouted = with_ended.len() - 1;
+        for close in [1.25, 1.75] {
+            stream.push_inbound(update(close));
+        }
         for frame in with_ended {
             stream.push_inbound(frame);
         }
@@ -534,6 +552,9 @@ fn resubscribing_reopens_after_10182_once_tws_reports_recovery_sync() {
                 None => panic!("{}: notices not dispatched", case.name),
             }
         }
+        assert_eq!(next().as_deref(), Some("update 1.25"), "{}", case.name);
+        assert_eq!(next().as_deref(), Some("update 1.75"), "{}", case.name);
+
         // The 10182 is not an item: the next one is the gap, once the request is reopened.
         let recovery = (case.recovery)();
         go.send(()).unwrap();
@@ -624,6 +645,9 @@ async fn resubscribing_reopens_after_10182_once_tws_reports_recovery_async() {
 
         let with_ended = (case.with_ended)();
         let unrouted = with_ended.len() - 1;
+        for close in [1.25, 1.75] {
+            stream.push_inbound(update(close));
+        }
         for frame in with_ended {
             stream.push_inbound(frame);
         }
@@ -636,6 +660,10 @@ async fn resubscribing_reopens_after_10182_once_tws_reports_recovery_async() {
                 None => panic!("{}: notice stream ended", case.name),
             }
         }
+        for expected in ["update 1.25", "update 1.75"] {
+            assert_eq!(next(tokio::time::timeout(WAIT, items.next()).await.unwrap()), expected, "{}", case.name);
+        }
+
         // The 10182 is not an item: the next one is the gap, once the request is reopened.
         let recovery = (case.recovery)();
         if !recovery.is_empty() {
@@ -705,12 +733,14 @@ fn resubscribing_reports_queued_interruption_sync() {
             }
             Ok(subscription)
         });
-        for item in items.take(3) {
+        for item in items.take(5) {
             results.send(item).unwrap();
         }
     });
 
     assert_reported_interruption(received.recv_timeout(WAIT).unwrap().unwrap());
+    assert_buffered_update(received.recv_timeout(WAIT).unwrap().unwrap(), 1.25);
+    assert_buffered_update(received.recv_timeout(WAIT).unwrap().unwrap(), 1.75);
     assert_reopened_gap(received.recv_timeout(WAIT).unwrap().unwrap());
     assert_reopened_bars(received.recv_timeout(WAIT).unwrap().unwrap());
     consumer.join().unwrap();
@@ -759,6 +789,8 @@ async fn resubscribing_reports_queued_interruption_async() {
 
     tokio::time::timeout(Duration::from_secs(5), async {
         assert_reported_interruption(items.next().await.unwrap().unwrap());
+        assert_buffered_update(items.next().await.unwrap().unwrap(), 1.25);
+        assert_buffered_update(items.next().await.unwrap().unwrap(), 1.75);
         assert_reopened_gap(items.next().await.unwrap().unwrap());
         assert_reopened_bars(items.next().await.unwrap().unwrap());
     })
@@ -771,18 +803,18 @@ async fn resubscribing_reports_queued_interruption_async() {
 mod steps {
     use crate::common::test_utils::helpers::test_notice;
     use crate::subscriptions::farm_recovery::{FarmRecovery, Recovery};
-    use crate::subscriptions::resubscribe::{notices_ended, opened, read, waited, State, Step};
+    use crate::subscriptions::resubscribe::{notices_ended, opened, waited, Reading, State, Step};
     use crate::subscriptions::{Gap, ResubscriptionItem, SubscriptionItem};
     use crate::transport::link_state::LinkMachine;
     use crate::Error;
 
     type TestStep = Step<&'static str, u32>;
 
-    fn state(state: State<&'static str>) -> String {
+    fn state(state: State<&'static str, u32>) -> String {
         match state {
             State::Opening { gap } => format!("Opening {gap:?}"),
-            State::Reading(subscription, None) => format!("Reading {subscription}"),
-            State::Reading(subscription, Some(_)) => format!("Reading {subscription}, watching farms"),
+            State::Reading(reading) if reading.watch.is_some() => format!("Reading {}, watching farms", reading.subscription),
+            State::Reading(reading) => format!("Reading {}", reading.subscription),
             State::Waiting(_) => "Waiting".to_string(),
             State::Done => "Done".to_string(),
         }
@@ -817,6 +849,22 @@ mod steps {
 
     fn rejected() -> Error {
         Error::Notice(test_notice(200, "No security definition has been found for the request"))
+    }
+
+    fn read(
+        next: Option<Result<SubscriptionItem<u32>, Error>>,
+        subscription: &'static str,
+        watch: Option<FarmRecovery>,
+        snapshot_ended: bool,
+        session: u64,
+    ) -> TestStep {
+        let reading = Reading {
+            subscription,
+            watch,
+            interruption_reported: false,
+            buffered: None,
+        };
+        super::super::read(next, reading, snapshot_ended, session, |_| None)
     }
 
     struct Case {
