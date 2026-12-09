@@ -52,12 +52,13 @@ next; on this date, December 2026.
   Gateway, server 226*): ES sent as `20261218 08:30:00 US/Central`, `20261218 08:30:00`,
   `20261218` and `202612` each resolved in `contract_details`, `head_timestamp`, a market-data
   snapshot and a what-if limit order (same margin for all four). No 10372.
-- **Zone equals `time_zone_id`** (*live 2026-11-14 14:00 ET off-hours, paper Gateway, server
-  226*): every contract carrying a zone in tag 4 matched its `time_zone_id`. FUT on CME (ES),
+- **Zone equals `time_zone_id`** under the gateway's default "instrument timezone" setting
+  (*live 2026-11-14 14:00 ET off-hours, paper Gateway, server 226*): every contract carrying a zone in tag 4 matched its `time_zone_id`. FUT on CME (ES),
   NYMEX (CL), CBOT (ZN), CFE (VIX), EUREX (DAX, ESTX50 → `MET`), ICEEU (Z → `GB-Eire`),
   OSE.JPN (N225 → `Japan`), HKFE (HSI → `Hongkong`); FOP ES 202612 (6943 contracts); OPT SPX
   (`US/Central`) and SAP on EUREX. AAPL OPT on SMART sends the date alone (`20261218`), no time
-  or zone.
+  or zone. Under the other two settings tag 4 is in UTC or the operator's zone and
+  `time_zone_id` does not follow: [gateway date setting](#last-trade-time-and-the-gateway-date-setting).
 - *Live 2026-11-23, paper TWS, server 223:* the label still matches `time_zone_id` when the
   clock does not: AAPL options on CBOE carry New York times under `US/Central`
   ([last trade time](#last-trade-time-and-the-expiry-session)).
@@ -70,8 +71,8 @@ next; on this date, December 2026.
 - `MESZ6` (FUT) sent `20261218 08:30:00 US/Central`. The expired `ESU6` (FUT) sent
   the date `20260918` alone. SPY options sent `20261218` and
   `20261204 16:15:00 US/Eastern` for different contracts.
-- Across 12,418 frames, tag 4 held a date alone, a date and time with an explicit zone,
-  or was absent. No tag 4 in these captures held a bare time or a dash between date and time.
+- No tag 4 in these captures held a bare time or a dash between date and time; they ran under
+  the default setting.
 
 ### `GB-Eire` last trade dates
 
@@ -84,7 +85,37 @@ next; on this date, December 2026.
 - C#'s `SetLastTradeDate` splits on `-` whenever the text holds one, so it cuts these inside the
   zone name: date `20261218 16:30:00 GB`, time `Eire`. The decoder splits text holding
   whitespace on whitespace and keeps the `-` split for text without it.
-- **Not probed:** whether TWS ever sends the `YYYYMMDD-HH:MM:SS` form the `-` split exists for.
+- *Answered 2026-12-09:* TWS sends the `YYYYMMDD-HH:MM:SS` form the `-` split exists for under
+  the gateway's "UTC format" setting: [gateway date setting](#last-trade-time-and-the-gateway-date-setting).
+
+### Last trade time and the gateway date setting
+
+*Live 2026-12-09 00:14-00:16 UTC (19:14 ET, off-hours), paper Gateway, server 226;
+contract_details, raw tag 4 printed from the decoder; #1591. First reported from a paper
+Gateway in UTC mode in nautechsystems/nautilus_trader#5846.*
+
+The gateway setting "Send instrument-specific attributes for dual-mode API client in" (Configure
+→ Settings → API → Settings) picks the rendering of tag 4. The same four requests under each:
+
+| Contract | Instrument timezone (default) | UTC format | Operator timezone | `timeZoneId` |
+| --- | --- | --- | --- | --- |
+| M6EZ6 (CME) | `20261214 09:16:00 US/Central` | `20261214-15:16:00` | `20261214 10:16:00 America/New_York` | `US/Central` |
+| ESZ6 (CME) | `20261218 08:30:00 US/Central` | `20261218-14:30:00` | `20261218 09:30:00 America/New_York` | `US/Central` |
+| ZZ6 (ICEEU) | `20261218 10:15:00 GB-Eire` | `20261218-10:15:00` | `20261218 05:15:00 America/New_York` | `GB-Eire` |
+| AAPL 20261218 250 C (CBOE) | `20261218 16:15:00 US/Central` | `20261218-22:15:00` | `20261218 17:15:00 America/New_York` | `US/Central` |
+| Bond 912810TM0 (by CUSIP and by conid) | empty | empty | empty | `US/Eastern` |
+
+- `timeZoneId` is the same under every setting; only tag 4 changes. So a wall clock split from
+  tag 4 and localized with `timeZoneId` is right only under the default: six hours off for
+  M6EZ6 under UTC format, five for ZZ6 under operator timezone.
+- The UTC form has seconds and no trailing `Z`, unlike `Execution::time`'s `20261111-02:17:28Z`
+  under the same setting. The operator zone comes as an IANA name (`America/New_York`), not
+  the legacy `US/Eastern`.
+- TWS converts from its own label. The AAPL CBOE time, New York time labeled `US/Central`
+  ([last trade time](#last-trade-time-and-the-expiry-session)), came back as 22:15 UTC and
+  17:15 New York: the label's one-hour error carries into both conversions.
+- **Not probed:** bonds with tag 4 set (this account sends it empty), so whether a bond's
+  `HH:MM` time keeps its form under UTC format; summer time; live TWS; other operator zones.
 
 ### Open-order echo of `lastTradeDateOrContractMonth` (tag 4)
 

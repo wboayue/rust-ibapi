@@ -24,9 +24,9 @@ impl Client {
     ///   [`collect_to_end_within`](crate::subscriptions::sync::Subscription::collect_to_end_within)
     ///   collects the whole result within a time bound.
     ///
-    /// Use [`fetch_with_last_trade_zone`](ContractDetailsBuilder::fetch_with_last_trade_zone) or
-    /// [`subscribe_with_last_trade_zone`](ContractDetailsBuilder::subscribe_with_last_trade_zone)
-    /// to read the last-trade zone from each reply.
+    /// [`fetch_with_last_trade`](ContractDetailsBuilder::fetch_with_last_trade) also returns each
+    /// row's last trade date and time with the zone TWS sent, which
+    /// [`ContractDetails`](crate::contracts::ContractDetails) drops.
     ///
     /// The request id is allocated when the builder is made, so
     /// [`request_id`](ContractDetailsBuilder::request_id) is known before anything is sent.

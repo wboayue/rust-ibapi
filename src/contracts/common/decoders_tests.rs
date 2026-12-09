@@ -3,6 +3,7 @@ use super::*;
 use crate::common::test_utils::helpers::{assert_decimal_parse_error, assert_missing_field, assert_rejects_text_framing};
 use crate::contracts::{ContractMonth, ExpirationDate, FundAssetType, FundDistributionPolicyIndicator, SecurityType};
 use crate::messages::IncomingMessages;
+use crate::WireTime;
 use prost::Message;
 
 #[test]
@@ -220,32 +221,20 @@ fn bond_frame(last_trade_date_or_contract_month: &str) -> ResponseMessage {
 fn decode_bond_contract_details_splits_last_trade_date() {
     // Mirrors C# EDecoderUtils.SetLastTradeDate(.., isBond: true). A bond keeps the
     // contract field as sent; only maturity, last_trade_time and the zone change.
+    // These forms come from C#; this paper account sends bonds with tag 4 empty
+    // (docs/wire-facts/contracts.md#bond-contract-details-on-a-paper-account). An `HH:MM` time
+    // is not a WireTime rendering, so `last_trade` is None for each.
     let cases = [
-        (
-            "20430504 16:00 Europe/London",
-            "20430504",
-            "16:00",
-            "Europe/London",
-            Some("Europe/London"),
-        ),
-        ("20430504-16:00:00", "20430504", "16:00:00", "US/Eastern", Some("UTC")),
-        ("20430504-16:00", "20430504", "16:00", "US/Eastern", None),
-        ("20430504 16:00 GB-Eire", "20430504", "16:00", "GB-Eire", Some("GB-Eire")),
-        (
-            "20430504 16:00 Greenwich Mean Time",
-            "20430504",
-            "16:00",
-            "Greenwich",
-            Some("Greenwich Mean Time"),
-        ),
-        ("20430504 16:00", "20430504", "16:00", "US/Eastern", None),
-        ("20430504", "20430504", "", "US/Eastern", None),
-        ("", "", "", "US/Eastern", None),
+        ("20430504 16:00 Europe/London", "20430504", "16:00", "Europe/London"),
+        ("20430504-16:00", "20430504", "16:00", "US/Eastern"),
+        ("20430504 16:00 GB-Eire", "20430504", "16:00", "GB-Eire"),
+        ("20430504", "20430504", "", "US/Eastern"),
+        ("", "", "", "US/Eastern"),
     ];
-    for (raw, maturity, time, zone, wire_zone) in cases {
+    for (raw, maturity, time, zone) in cases {
         let row = decode_bond_contract_details(&bond_frame(raw)).expect("bond frame decodes");
+        assert_eq!(row.last_trade, None, "last_trade for {raw:?}");
         let details = row.details;
-        assert_eq!(row.last_trade_time_zone.as_deref(), wire_zone, "wire zone for {raw:?}");
         assert_eq!(details.maturity, maturity, "maturity for {raw:?}");
         assert_eq!(details.last_trade_time, time, "time for {raw:?}");
         assert_eq!(details.time_zone_id, zone, "zone for {raw:?}");
@@ -278,26 +267,54 @@ fn decode_contract_details_reads_last_trade_date() {
 
 #[test]
 fn decode_contract_details_splits_last_trade_date() {
+    // Mirrors C# EDecoderUtils.SetLastTradeDate(.., isBond: false): the date stays
+    // in the contract, the time moves to last_trade_time, the zone is dropped, and
+    // maturity and time_zone_id are untouched. `last_trade` keeps the whole timestamp.
     use crate::common::test_utils::helpers::proto_response;
     use crate::testdata::builders::contracts::contract_data;
     use crate::testdata::builders::ResponseProtoEncoder;
+    use time::macros::datetime;
 
+    let zoned = |local, zone: &str| {
+        Some(WireTime::Zoned {
+            local,
+            zone: zone.to_string(),
+        })
+    };
     let cases = [
-        ("20261218 08:30:00 US/Central", "20261218", "08:30:00", Some("US/Central")),
-        ("20261218-08:30:00", "20261218", "08:30:00", Some("UTC")),
-        ("20261218 10:15:00 GB-Eire", "20261218", "10:15:00", Some("GB-Eire")),
         (
-            "20261218 \t10:15:00 Greenwich Mean Time",
+            "20261218 08:30:00 US/Central",
+            "20261218",
+            "08:30:00",
+            zoned(datetime!(2026-12-18 08:30), "US/Central"),
+        ),
+        // Gateway "UTC format" (ESZ6, paper Gateway, server 226, 2026-12-09).
+        (
+            "20261218-14:30:00",
+            "20261218",
+            "14:30:00",
+            Some(WireTime::Utc(datetime!(2026-12-18 14:30 UTC))),
+        ),
+        // ICE Europe zone name holds a `-` (Z 202612, paper TWS, server 223, 2026-11-23).
+        (
+            "20261218 10:15:00 GB-Eire",
             "20261218",
             "10:15:00",
-            Some("Greenwich Mean Time"),
+            zoned(datetime!(2026-12-18 10:15), "GB-Eire"),
+        ),
+        // A Windows zone name keeps its spaces.
+        (
+            "20261218 10:15:00 Greenwich Mean Time",
+            "20261218",
+            "10:15:00",
+            zoned(datetime!(2026-12-18 10:15), "Greenwich Mean Time"),
         ),
         ("20261218 10:15:00", "20261218", "10:15:00", None),
         ("20261218", "20261218", "", None),
         ("202612", "202612", "", None),
         ("", "", "", None),
     ];
-    for (raw, date, time, wire_zone) in cases {
+    for (raw, date, time, last_trade) in cases {
         let frame = proto_response(
             IncomingMessages::ContractData,
             contract_data()
@@ -308,8 +325,8 @@ fn decode_contract_details_splits_last_trade_date() {
                 .encode_proto(),
         );
         let row = decode_contract_details(&frame).unwrap();
+        assert_eq!(row.last_trade, last_trade, "last_trade for {raw:?}");
         let details = row.details;
-        assert_eq!(row.last_trade_time_zone.as_deref(), wire_zone, "wire zone for {raw:?}");
         assert_eq!(
             details.contract.last_trade_date_or_contract_month,
             Expiry::from_wire(date),
@@ -327,33 +344,49 @@ fn decode_contract_details_splits_last_trade_date() {
     }
 }
 
+/// The same expiry under each value of the gateway setting "Send instrument-specific attributes
+/// for dual-mode API client in" resolves to one instant, though `last_trade_time` and
+/// `time_zone_id` disagree for two of the three. Tag 4 as sent by paper Gateway, server 226,
+/// 2026-12-09 (docs/wire-facts/contracts.md#last-trade-time-and-the-gateway-date-setting).
 #[test]
-fn last_trade_zone_distinguishes_utc_and_central_instants() {
+fn last_trade_resolves_to_one_instant_under_every_gateway_setting() {
     use crate::common::test_utils::helpers::proto_response;
     use crate::testdata::builders::contracts::contract_data;
     use crate::testdata::builders::ResponseProtoEncoder;
     use time::macros::datetime;
     use time_tz::{timezones, PrimitiveDateTimeExt};
 
+    // (local symbol, tag 4, time_zone_id, instant)
     let cases = [
-        ("20261214 15:16:00 US/Central", datetime!(2026-12-14 21:16 UTC)),
-        ("20261214-15:16:00", datetime!(2026-12-14 15:16 UTC)),
+        ("M6EZ6", "20261214 09:16:00 US/Central", "US/Central", datetime!(2026-12-14 15:16 UTC)),
+        ("M6EZ6", "20261214-15:16:00", "US/Central", datetime!(2026-12-14 15:16 UTC)),
+        (
+            "M6EZ6",
+            "20261214 10:16:00 America/New_York",
+            "US/Central",
+            datetime!(2026-12-14 15:16 UTC),
+        ),
+        ("ZZ6", "20261218 10:15:00 GB-Eire", "GB-Eire", datetime!(2026-12-18 10:15 UTC)),
+        ("ZZ6", "20261218-10:15:00", "GB-Eire", datetime!(2026-12-18 10:15 UTC)),
+        ("ZZ6", "20261218 05:15:00 America/New_York", "GB-Eire", datetime!(2026-12-18 10:15 UTC)),
     ];
-    for (raw, expected) in cases {
+    for (symbol, raw, time_zone_id, expected) in cases {
         let frame = proto_response(
             IncomingMessages::ContractData,
             contract_data()
                 .request_id(9000)
                 .security_type("FUT")
                 .last_trade_date_or_contract_month(raw)
-                .time_zone_id("US/Central")
+                .time_zone_id(time_zone_id)
                 .encode_proto(),
         );
         let row = decode_contract_details(&frame).unwrap();
-        let wall_clock = row.details.last_trade_date_time().unwrap().unwrap();
-        let zone = timezones::get_by_name(row.last_trade_time_zone.as_deref().unwrap()).unwrap();
-        let instant = wall_clock.assume_timezone(zone).unwrap();
-        assert_eq!(instant, expected, "instant for {raw}");
+        let instant = match row.last_trade {
+            Some(WireTime::Utc(instant)) => instant,
+            Some(WireTime::Zoned { local, zone }) => local.assume_timezone(timezones::get_by_name(&zone).unwrap()).unwrap(),
+            other => panic!("{symbol} {raw}: expected a timestamp, got {other:?}"),
+        };
+        assert_eq!(instant, expected, "{symbol} {raw}");
     }
 }
 

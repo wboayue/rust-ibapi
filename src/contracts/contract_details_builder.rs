@@ -7,7 +7,7 @@
 
 use crate::client::ids::RequestId;
 use crate::common::deadline::deadline_after;
-use crate::contracts::{Contract, ContractDetails, ContractDetailsWithLastTradeZone};
+use crate::contracts::{Contract, ContractDetails, ContractDetailsWithLastTrade};
 use crate::subscriptions::StreamDecoder;
 use crate::Error;
 
@@ -182,7 +182,8 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
         self.fetch_details()
     }
 
-    /// Fetch contract details with the last-trade zone from each reply.
+    /// Fetch contract details with each row's last trade date and time as TWS rendered it,
+    /// zone or UTC included: see [`ContractDetailsWithLastTrade::last_trade`].
     ///
     /// The request, timeout, and errors are the same as for [`fetch`](Self::fetch).
     ///
@@ -194,13 +195,13 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
     ///
     /// # fn example(client: &Client) -> Result<(), ibapi::Error> {
     /// let contract = Contract::futures("ES").on_exchange("CME").any_month().build();
-    /// for row in client.contract_details(&contract).fetch_with_last_trade_zone()? {
-    ///     println!("{} {:?}", row.details.last_trade_time, row.last_trade_time_zone);
+    /// for row in client.contract_details(&contract).fetch_with_last_trade()? {
+    ///     println!("{} {:?}", row.details.contract.local_symbol, row.last_trade);
     /// }
     /// # Ok(())
     /// # }
     /// ```
-    pub fn fetch_with_last_trade_zone(self) -> Result<Vec<ContractDetailsWithLastTradeZone>, Error> {
+    pub fn fetch_with_last_trade(self) -> Result<Vec<ContractDetailsWithLastTrade>, Error> {
         self.fetch_details()
     }
 
@@ -259,29 +260,6 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
         self.subscribe_details()
     }
 
-    /// Subscribe to contract details with the last-trade zone from each reply.
-    ///
-    /// The stream behavior and errors are the same as for [`subscribe`](Self::subscribe).
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::client::blocking::Client;
-    /// use ibapi::contracts::Contract;
-    ///
-    /// # fn example(client: &Client) -> Result<(), ibapi::Error> {
-    /// let contract = Contract::futures("ES").on_exchange("CME").any_month().build();
-    /// let subscription = client.contract_details(&contract).subscribe_with_last_trade_zone()?;
-    /// if let Some(Ok(ibapi::subscriptions::SubscriptionItem::Data(row))) = subscription.next() {
-    ///     println!("{} {:?}", row.details.last_trade_time, row.last_trade_time_zone);
-    /// }
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub fn subscribe_with_last_trade_zone(self) -> Result<crate::subscriptions::sync::Subscription<ContractDetailsWithLastTradeZone>, Error> {
-        self.subscribe_details()
-    }
-
     fn subscribe_details<D: StreamDecoder<D>>(self) -> Result<crate::subscriptions::sync::Subscription<D>, Error> {
         self.check_request()?;
         crate::contracts::sync::contract_details(self.client, self.contract, self.request_id, self.buffer_limit)
@@ -333,7 +311,8 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
         self.fetch_details().await
     }
 
-    /// Fetch contract details with the last-trade zone from each reply.
+    /// Fetch contract details with each row's last trade date and time as TWS rendered it,
+    /// zone or UTC included: see [`ContractDetailsWithLastTrade::last_trade`].
     ///
     /// The request, timeout, and errors are the same as for [`fetch`](Self::fetch).
     ///
@@ -344,13 +323,13 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
     ///
     /// # async fn example(client: &Client) -> Result<(), ibapi::Error> {
     /// let contract = Contract::futures("ES").on_exchange("CME").any_month().build();
-    /// for row in client.contract_details(&contract).fetch_with_last_trade_zone().await? {
-    ///     println!("{} {:?}", row.details.last_trade_time, row.last_trade_time_zone);
+    /// for row in client.contract_details(&contract).fetch_with_last_trade().await? {
+    ///     println!("{} {:?}", row.details.contract.local_symbol, row.last_trade);
     /// }
     /// # Ok(())
     /// # }
     /// ```
-    pub async fn fetch_with_last_trade_zone(self) -> Result<Vec<ContractDetailsWithLastTradeZone>, Error> {
+    pub async fn fetch_with_last_trade(self) -> Result<Vec<ContractDetailsWithLastTrade>, Error> {
         self.fetch_details().await
     }
 
@@ -407,30 +386,6 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
     /// }
     /// ```
     pub async fn subscribe(self) -> Result<crate::subscriptions::r#async::Subscription<ContractDetails>, Error> {
-        self.subscribe_details().await
-    }
-
-    /// Subscribe to contract details with the last-trade zone from each reply.
-    ///
-    /// The stream behavior and errors are the same as for [`subscribe`](Self::subscribe).
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use ibapi::prelude::*;
-    ///
-    /// # async fn example(client: &Client) -> Result<(), ibapi::Error> {
-    /// let contract = Contract::futures("ES").on_exchange("CME").any_month().build();
-    /// let mut subscription = client.contract_details(&contract).subscribe_with_last_trade_zone().await?;
-    /// if let Some(Ok(ibapi::subscriptions::SubscriptionItem::Data(row))) = subscription.next().await {
-    ///     println!("{} {:?}", row.details.last_trade_time, row.last_trade_time_zone);
-    /// }
-    /// # Ok(())
-    /// # }
-    /// ```
-    pub async fn subscribe_with_last_trade_zone(
-        self,
-    ) -> Result<crate::subscriptions::r#async::Subscription<ContractDetailsWithLastTradeZone>, Error> {
         self.subscribe_details().await
     }
 
