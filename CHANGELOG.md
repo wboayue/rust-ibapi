@@ -11,7 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `Action::closing_action()`: the side that closes a position the action opened, `Sell` for
   `Buy` and `Buy` for `Sell`, `SellShort` or `SellLong` (#1586).
-
+- `Client::peek_next_order_id()` (sync and async) returns the ID the next `next_order_id()`
+  call would return, without reserving it. It is a snapshot: any allocation on the client, order
+  builders included, or a TWS next-valid-ID update can advance it (#1588).
 - `ContractDetailsBuilder::fetch_with_last_trade()` and `subscribe_with_last_trade()` (sync and
   async) return `ContractDetailsWithLastTrade`: each row's `ContractDetails` plus `last_trade`,
   the last trade timestamp as TWS sent it (`WireTime`: a UTC instant or a zoned wall clock).

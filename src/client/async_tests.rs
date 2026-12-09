@@ -42,6 +42,20 @@ async fn accessors_round_trip() {
 }
 
 #[tokio::test]
+async fn reading_next_order_id_preserves_the_last_partition_id() {
+    let client = stubbed_client();
+    let last_id = crate::client::ids::REQUEST_ID_FLOOR - 1;
+    client.id_manager().raise_order_id_from_server(last_id - 1);
+
+    assert_eq!(client.peek_next_order_id(), last_id - 1);
+    assert_eq!(client.peek_next_order_id(), last_id - 1);
+    client.id_manager().raise_order_id_from_server(last_id);
+    assert_eq!(client.peek_next_order_id(), last_id);
+    assert_eq!(client.next_order_id(), last_id);
+    assert_eq!(client.peek_next_order_id(), last_id + 1);
+}
+
+#[tokio::test]
 async fn debug_shows_server_version_and_client_id() {
     let client = stubbed_client();
 
