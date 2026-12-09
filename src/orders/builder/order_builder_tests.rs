@@ -1018,6 +1018,45 @@ fn bracket_order_build_details() {
 }
 
 #[test]
+fn bracket_order_children_of_a_short_or_long_sale_are_buys() {
+    let client = MockClient;
+    let contract = create_test_contract();
+
+    for action in [Action::SellShort, Action::SellLong] {
+        let entry = OrderBuilder::new(&client, &contract);
+        let entry = match action {
+            Action::SellShort => entry.sell_short(100),
+            _ => entry.sell_long(100),
+        };
+        let orders = entry.bracket().entry_limit(50.0).take_profit(45.0).stop_loss(55.0).build().unwrap();
+
+        assert_eq!(orders[0].action, action);
+        assert_eq!(orders[1].action, Action::Buy, "take profit of {action:?}");
+        assert_eq!(orders[2].action, Action::Buy, "stop loss of {action:?}");
+    }
+}
+
+#[test]
+fn bracket_order_rejects_wrong_side_prices_for_sell_long() {
+    let client = MockClient;
+    let contract = create_test_contract();
+
+    let err = OrderBuilder::new(&client, &contract)
+        .sell_long(100)
+        .bracket()
+        .entry_limit(50.0)
+        .take_profit(55.0)
+        .stop_loss(45.0)
+        .build()
+        .unwrap_err();
+
+    assert_validation(
+        err,
+        ValidationError::InvalidBracketOrder("Take profit (55) must be below entry (50) for sell orders".to_string()),
+    );
+}
+
+#[test]
 fn bracket_order_sell() {
     let client = MockClient;
     let contract = create_test_contract();

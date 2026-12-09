@@ -3099,7 +3099,7 @@ impl<C> BracketOrderBuilder<'_, C, OrderType, f64, f64> {
 
         // Build take profit order
         let take_profit_order = Order {
-            action: parent.action.reverse(),
+            action: parent.action.closing_action(),
             order_type: Some(OrderType::Limit),
             total_quantity: parent.total_quantity,
             limit_price: Some(take_profit.value()),
@@ -3112,7 +3112,7 @@ impl<C> BracketOrderBuilder<'_, C, OrderType, f64, f64> {
 
         // Build stop loss order
         let stop_loss_order = Order {
-            action: parent.action.reverse(),
+            action: parent.action.closing_action(),
             order_type: Some(OrderType::Stop),
             total_quantity: parent.total_quantity,
             aux_price: Some(stop_loss.value()),
