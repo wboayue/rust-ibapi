@@ -6,7 +6,7 @@ argument-hint: "<issue number> [--auto]"
 
 # Implement an issue
 
-Issue number in, open PR out. Merging is a separate step: `/ship`, or "review and merge".
+Issue number in, open PR out. Merging is a separate step: `/land`, or "review and merge".
 
 The user invoking this skill authorizes the push and `gh pr create` for this issue, and the
 label edits of `/review-issue` when step 0 runs it. It does not
@@ -107,16 +107,16 @@ In `$W`, on the chosen approach:
   users would notice.
 - Wire facts from the plan's `## Wire facts`, moved into `docs/wire-facts/`.
 
-Then `cargo fmt`, the `/ship` §3 self-review checklist (leftovers: temp `#[ignore]` probe
+Then `cargo fmt`, the `/land` §3 self-review checklist (leftovers: temp `#[ignore]` probe
 tests, `plans/` paths, `file.rs:NNN`), and commit so the reviewer sees a fixed tree. Message
 `<area>: <change>`, no AI attribution; anything longer than one line goes through
-`git commit -F $S/msg.txt` (`/ship` §4).
+`git commit -F $S/msg.txt` (`/land` §4).
 
 ## 5–7. Gates, smoke test, review — in parallel
 
 **Gates** (background Bash in `$W`): the full list in
 [pre-PR checks](../../../docs/rules/workflow/pre-pr-checks.md), plus what the diff triggers
-per [`/ship`](../ship/SKILL.md) §2. Redirect output to a file and check exit codes; a
+per [`/land`](../land/SKILL.md) §2. Redirect output to a file and check exit codes; a
 filtered tail hides failures.
 
 **Smoke test** (this session or one agent): [`/live-probe`](../live-probe/SKILL.md) §1–5,
@@ -144,7 +144,7 @@ Then:
 
 ## 8. PR
 
-Write `$S/pr-$N.md` from the plan and the results. Body rules are `/ship` §4; this template
+Write `$S/pr-$N.md` from the plan and the results. Body rules are `/land` §4; this template
 adds the alternatives:
 
 ````markdown
@@ -184,10 +184,10 @@ gh pr create --base <base> --title "<area>: <change>" --body-file $S/pr-$N.md
 Rule nodes the change proves or contradicts: append the new PR number to their `precedents:`
 with one line on how it ended, `just rules-check`, commit, push.
 
-Wait for CI on the head SHA (`/ship` §5). A red leg: reproduce with that leg's flags, fix,
+Wait for CI on the head SHA (`/land` §5). A red leg: reproduce with that leg's flags, fix,
 push.
 
 ## 9. Report
 
 Give the owner the PR link, the CI state, the smoke result, and the review findings in full
-(fixed, and left for them). Leave the worktree for the merge; `/ship` §7 cleans it up.
+(fixed, and left for them). Leave the worktree for the merge; `/land` §7 cleans it up.

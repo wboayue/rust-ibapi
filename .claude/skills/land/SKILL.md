@@ -1,10 +1,10 @@
 ---
-name: ship
+name: land
 description: Take a finished change from local gates to a merged PR — pick the gates the diff needs, self-review, open the PR, get CI to run, choose the merge strategy, handle stacks and fork PRs, clean up. Asks before merging.
-argument-hint: "[PR number to merge, or empty to ship the current branch]"
+argument-hint: "[PR number to merge, or empty to land the current branch]"
 ---
 
-# Ship a change
+# Land a change
 
 From "the code is done" to merged on `main`. Releases are a separate flow: `/release`.
 
