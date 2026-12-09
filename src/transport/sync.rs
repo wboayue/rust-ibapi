@@ -1511,8 +1511,8 @@ impl Debug for Connector {
 /// What `close` shuts down, and whether it has.
 ///
 /// Lock order: take this after `reader` / `writer`, never wait on them while
-/// holding it. `reconnect` and the error path of `read_message` / `write_all`
-/// follow it, and `close` takes only this, so a reconnect waiting behind a
+/// holding it. `reconnect`, `read_message` (before each frame and on error)
+/// and the error path of `write_all` follow it, and `close` takes only this, so a reconnect waiting behind a
 /// stuck write can never hold up the close that unsticks that write.
 struct CloseHandle {
     /// A clone of the active stream; `reconnect` refreshes it.

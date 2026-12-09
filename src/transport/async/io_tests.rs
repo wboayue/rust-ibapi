@@ -166,10 +166,12 @@ async fn socket_reads_back_to_back_frames_and_drops_read_ahead_on_reconnect() {
     assert_eq!(socket.read_message().await.unwrap(), [0, 0, 0, 9, 42]);
 }
 
-/// Async twin of `socket_refuses_buffered_frames_after_close_or_sever`.
+/// Async twin of `socket_refuses_buffered_frames_after_close_or_sever`. A
+/// parity pin, not a regression test: `open_half` refused these reads before
+/// the reader was buffered.
 #[tokio::test]
 async fn socket_refuses_buffered_frames_after_close_or_sever() {
-    for (name, expected) in [("close", Error::Shutdown), ("sever", Error::ConnectionReset)] {
+    for (name, close, expected) in [("close", true, Error::Shutdown), ("sever", false, Error::ConnectionReset)] {
         let (socket, mut peer, _listener) = socket_pair().await;
         let burst = [encode_raw_length(&[0, 0, 0, 1]), encode_raw_length(&[0, 0, 0, 2])].concat();
         peer.write_all(&burst).await.unwrap();
@@ -177,9 +179,10 @@ async fn socket_refuses_buffered_frames_after_close_or_sever() {
         let buffered = socket.reader.lock().await.as_ref().is_some_and(|reader| !reader.buffer().is_empty());
         assert!(buffered, "{name}: second frame should be buffered");
 
-        match name {
-            "close" => socket.close().await,
-            _ => socket.sever(),
+        if close {
+            socket.close().await;
+        } else {
+            socket.sever();
         }
         let err = socket.read_message().await.unwrap_err();
         assert_eq!(std::mem::discriminant(&err), std::mem::discriminant(&expected), "{name}: got {err:?}");

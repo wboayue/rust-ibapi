@@ -89,7 +89,9 @@ impl SocketState {
 /// What a connect function returns; [`Connector::connect`] buffers it.
 type RawReader = Box<dyn AsyncRead + Send + Unpin>;
 /// Buffered: a frame is a 4-byte prefix and a body, which an unbuffered
-/// stream reads with one syscall each.
+/// stream reads with one syscall each. Buffered bytes can't outlive `close`
+/// or `sever`: `open_half` checks the state before each read, and `close`
+/// drops the reader.
 type Reader = BufReader<RawReader>;
 type Writer = Box<dyn AsyncWrite + Send + Unpin>;
 type ConnectFuture = Pin<Box<dyn Future<Output = io::Result<(RawReader, Writer)>> + Send>>;
