@@ -547,6 +547,7 @@ pub(crate) trait MessageBus: Send + Sync {
     /// What the global notices and the transport have reported about TWS's
     /// link to IB and the data farms; see `Client::link_state`.
     fn link_state(&self) -> link_state::LinkState;
+    fn restored_outages(&self) -> link_state::RestoredOutages;
 }
 
 // InternalSubscription - handles receiving messages for sync subscriptions

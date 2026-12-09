@@ -41,7 +41,7 @@ use crate::subscriptions::Gap;
 use crate::Error;
 
 use super::common::{lock, log_orphan, report_unroutable_frame, Lease, LeaseRef, LiveExecutions};
-use super::link_state::{LinkState, LinkWatch};
+use super::link_state::{LinkState, LinkWatch, RestoredOutages};
 use super::order_taps::{NewTap, OrderTaps};
 use super::rate_limiter::RateLimiter;
 use super::routing::{
@@ -268,6 +268,7 @@ pub trait AsyncMessageBus: Send + Sync {
     /// What the global notices and the transport have reported about TWS's
     /// link to IB and the data farms; see `Client::link_state`.
     fn link_state(&self) -> LinkState;
+    fn restored_outages(&self) -> RestoredOutages;
 
     /// The runtime the bus was built on. `Drop` impls spawn their async
     /// cleanup here, so it runs even when the drop is on a thread with no
@@ -1415,6 +1416,10 @@ impl<S: AsyncStream> AsyncMessageBus for AsyncTcpMessageBus<S> {
 
     fn link_state(&self) -> LinkState {
         self.connection.notice_broadcaster.link.state()
+    }
+
+    fn restored_outages(&self) -> RestoredOutages {
+        self.connection.notice_broadcaster.link.restored_outages()
     }
 
     fn runtime_handle(&self) -> &Handle {
