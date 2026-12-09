@@ -25,8 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Historical tick requests fail on absent or out-of-range timestamps. A bounded
-  request can no longer mistake those ticks for the start of the requested range.
+- `historical_ticks` terminals (`last`, `mid_point`, `bid_ask`, sync and async) fail with
+  `Error::Parse` on the `time` field when a tick's timestamp is absent or out of range, where
+  they returned the tick dated 1970-01-01. A `between` request returns `TicksBetweenError` with
+  the ticks fetched before that page, and no longer takes such a tick as reaching its start.
 
 ## [6.2.0] - 2026-12-05
 
