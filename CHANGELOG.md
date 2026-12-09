@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ContractDetailsBuilder::fetch_with_last_trade()` and `subscribe_with_last_trade()` (sync and
+  async) return `ContractDetailsWithLastTrade`: each row's `ContractDetails` plus `last_trade`,
+  the last trade timestamp as TWS sent it (`WireTime`: a UTC instant or a zoned wall clock).
+  Under the gateway's "UTC format" or "operator timezone" setting,
+  `ContractDetails::last_trade_time` is not in `time_zone_id`'s zone; `last_trade` says which
+  zone it is (#1591).
+
+### Changed
+
+- The socket reader of the sync and async clients (TCP and caller-supplied streams) is
+  buffered, so a frame no longer costs two `read` syscalls (length prefix, then body). Reading
+  a backlog of frames, such as historical data or a startup account dump, is faster. Frames
+  and error behavior are unchanged (#1581).
+
 ### Fixed
 
 - Historical tick requests fail on absent or out-of-range timestamps. A bounded
