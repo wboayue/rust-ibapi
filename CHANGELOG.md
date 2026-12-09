@@ -48,6 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   they returned the tick dated 1970-01-01. A `between` request returns `TicksBetweenError` with
   the ticks fetched before that page, and no longer takes such a tick as reaching its start.
 
+- A failed quote boundary re-fetch retains the ticks already received for that
+  second in `TicksBetweenError`. The `from` field still marks the first complete second.
+
 ## [6.2.0] - 2026-12-05
 
 ### Added
