@@ -5982,6 +5982,29 @@ fn socket_reads_back_to_back_frames_and_drops_read_ahead_on_reconnect() {
     assert_eq!(socket.read_message().unwrap(), FRAME_BODY);
 }
 
+/// Frames already read ahead into the buffer don't outlive `close` or
+/// `sever`: the next read fails as an unbuffered stream would.
+#[test]
+fn socket_refuses_buffered_frames_after_close_or_sever() {
+    use std::io::Write;
+
+    let cases = [
+        ("close", <Socket as Io>::close as fn(&Socket), Error::Shutdown),
+        ("sever", <Socket as Reconnect>::sever, Error::ConnectionReset),
+    ];
+    for (name, end, expected) in cases {
+        let (socket, mut peer, _listener) = tcp_socket_pair();
+        let burst = [encode_raw_length(&FRAME_BODY), encode_raw_length(&FRAME_BODY)].concat();
+        peer.write_all(&burst).unwrap();
+        assert_eq!(socket.read_message().unwrap(), FRAME_BODY, "{name}");
+        assert!(!lock(&socket.reader).buffer().is_empty(), "{name}: second frame should be buffered");
+
+        end(&socket);
+        let err = socket.read_message().unwrap_err();
+        assert_eq!(std::mem::discriminant(&err), std::mem::discriminant(&expected), "{name}: got {err:?}");
+    }
+}
+
 /// An error from the caller's `open` fails the connect with that error.
 #[test]
 fn connector_open_error_fails_connect() {

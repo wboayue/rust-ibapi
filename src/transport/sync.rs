@@ -1535,6 +1535,8 @@ struct CloseHandle {
 pub(crate) struct Socket {
     /// Buffered: a frame is a 4-byte prefix and a body, which an unbuffered
     /// stream reads with one syscall each. Replaced, never reused, on reconnect.
+    /// Its buffer outlives a `shutdown` of the stream, so `read_message`
+    /// checks the close handle before serving from it.
     reader: Mutex<BufReader<BoxedStream>>,
     writer: Mutex<BoxedStream>,
     close_handle: Mutex<CloseHandle>,
@@ -1569,17 +1571,22 @@ impl Socket {
         })
     }
 
+    /// The error I/O fails with after `close` or `sever`; `Ok` while open.
+    fn check_open(&self) -> Result<(), Error> {
+        let handle = lock(&self.close_handle);
+        if handle.closed {
+            Err(Error::Shutdown)
+        } else if handle.severed {
+            Err(Error::ConnectionReset)
+        } else {
+            Ok(())
+        }
+    }
+
     /// An I/O failure after `close` is the close, and after `sever` the
     /// abandoned connection, not the peer.
     fn closed_or(&self, err: Error) -> Error {
-        let handle = lock(&self.close_handle);
-        if handle.closed {
-            Error::Shutdown
-        } else if handle.severed {
-            Error::ConnectionReset
-        } else {
-            err
-        }
+        self.check_open().err().unwrap_or(err)
     }
 }
 
@@ -1721,6 +1728,9 @@ pub(crate) fn read_message(reader: &mut impl Read, tap: &RawFrameTap) -> Result<
 impl Io for Socket {
     fn read_message(&self) -> Result<Vec<u8>, Error> {
         let mut reader = lock(&self.reader);
+        // `shutdown` fails reads on the stream, not on bytes already buffered
+        // from it, so check before serving those.
+        self.check_open()?;
         read_message(&mut *reader, &self.tap).map_err(|err| self.closed_or(err))
     }
 
