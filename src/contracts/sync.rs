@@ -24,8 +24,9 @@ impl Client {
     ///   [`collect_to_end_within`](crate::subscriptions::sync::Subscription::collect_to_end_within)
     ///   collects the whole result within a time bound.
     ///
-    /// [`fetch_with_last_trade`](ContractDetailsBuilder::fetch_with_last_trade) also returns each
-    /// row's last trade date and time with the zone TWS sent, which
+    /// [`fetch_with_last_trade`](ContractDetailsBuilder::fetch_with_last_trade) and
+    /// [`subscribe_with_last_trade`](ContractDetailsBuilder::subscribe_with_last_trade) also
+    /// return each row's last trade date and time with the zone TWS sent, which
     /// [`ContractDetails`](crate::contracts::ContractDetails) drops.
     ///
     /// The request id is allocated when the builder is made, so
@@ -440,8 +441,8 @@ impl Client {
     }
 }
 
-/// Send a contract-details request with a pre-allocated id. Reached through
-/// [`ContractDetailsBuilder::subscribe`].
+/// Send a contract-details request with a pre-allocated id, decoding each row as `D`. Reached
+/// through the builder's `subscribe*` and `fetch*` terminals.
 pub(in crate::contracts) fn contract_details<D: crate::subscriptions::StreamDecoder<D>>(
     client: &Client,
     contract: &Contract,

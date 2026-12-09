@@ -9,13 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `ContractDetailsBuilder::fetch_with_last_trade()` (sync and async) returns
-  `ContractDetailsWithLastTrade`: each row's `ContractDetails` and its last trade date and time
-  as TWS rendered it, a `WireTime`. `ContractDetails::last_trade_time` keeps the wall clock only,
-  and its zone depends on the gateway setting "Send instrument-specific attributes for
-  dual-mode API client in": under "UTC format" it is UTC, under "operator timezone" the
-  operator's zone, while `time_zone_id` keeps the instrument's zone. `last_trade` carries the
-  UTC instant or the zone TWS sent (#1591).
+- `ContractDetailsBuilder::fetch_with_last_trade()` and `subscribe_with_last_trade()` (sync and
+  async) return `ContractDetailsWithLastTrade`: each row's `ContractDetails` plus `last_trade`,
+  the last trade timestamp as TWS sent it (`WireTime`: a UTC instant or a zoned wall clock).
+  Under the gateway's "UTC format" or "operator timezone" setting,
+  `ContractDetails::last_trade_time` is not in `time_zone_id`'s zone; `last_trade` says which
+  zone it is (#1591).
 
 ## [6.2.0] - 2026-12-05
 

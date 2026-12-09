@@ -348,6 +348,10 @@ fn decode_contract_details_splits_last_trade_date() {
 /// for dual-mode API client in" resolves to one instant, though `last_trade_time` and
 /// `time_zone_id` disagree for two of the three. Tag 4 as sent by paper Gateway, server 226,
 /// 2026-12-09 (docs/wire-facts/contracts.md#last-trade-time-and-the-gateway-date-setting).
+///
+/// The crate never resolves a zone; this test does, with `time_tz`, to check that the recorded
+/// probe values agree. A failure after a tz-database update is a test-data issue, not a decoder
+/// bug.
 #[test]
 fn last_trade_resolves_to_one_instant_under_every_gateway_setting() {
     use crate::common::test_utils::helpers::proto_response;

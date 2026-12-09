@@ -260,6 +260,31 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::sync::Client> {
         self.subscribe_details()
     }
 
+    /// Subscribe to contract details with each row's last trade date and time as TWS rendered
+    /// it: see [`ContractDetailsWithLastTrade::last_trade`].
+    ///
+    /// The stream behavior and errors are the same as for [`subscribe`](Self::subscribe).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    ///
+    /// # fn example(client: &Client) -> Result<(), ibapi::Error> {
+    /// let contract = Contract::futures("ES").on_exchange("CME").any_month().build();
+    /// let subscription = client.contract_details(&contract).subscribe_with_last_trade()?;
+    /// for row in subscription.iter_data() {
+    ///     let row = row?;
+    ///     println!("{} {:?}", row.details.contract.local_symbol, row.last_trade);
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn subscribe_with_last_trade(self) -> Result<crate::subscriptions::sync::Subscription<ContractDetailsWithLastTrade>, Error> {
+        self.subscribe_details()
+    }
+
     fn subscribe_details<D: StreamDecoder<D>>(self) -> Result<crate::subscriptions::sync::Subscription<D>, Error> {
         self.check_request()?;
         crate::contracts::sync::contract_details(self.client, self.contract, self.request_id, self.buffer_limit)
@@ -386,6 +411,34 @@ impl<'a> ContractDetailsBuilder<'a, crate::client::r#async::Client> {
     /// }
     /// ```
     pub async fn subscribe(self) -> Result<crate::subscriptions::r#async::Subscription<ContractDetails>, Error> {
+        self.subscribe_details().await
+    }
+
+    /// Subscribe to contract details with each row's last trade date and time as TWS rendered
+    /// it: see [`ContractDetailsWithLastTrade::last_trade`].
+    ///
+    /// The stream behavior and errors are the same as for [`subscribe`](Self::subscribe).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::prelude::*;
+    /// use ibapi::subscriptions::SubscriptionItem;
+    ///
+    /// # async fn example(client: &Client) -> Result<(), ibapi::Error> {
+    /// let contract = Contract::futures("ES").on_exchange("CME").any_month().build();
+    /// let mut subscription = client.contract_details(&contract).subscribe_with_last_trade().await?;
+    /// while let Some(item) = subscription.next().await {
+    ///     match item? {
+    ///         SubscriptionItem::Data(row) => println!("{} {:?}", row.details.contract.local_symbol, row.last_trade),
+    ///         SubscriptionItem::Notice(notice) => eprintln!("notice: {notice}"),
+    ///         SubscriptionItem::Gap(gap) => eprintln!("gap: {gap}"),
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub async fn subscribe_with_last_trade(self) -> Result<crate::subscriptions::r#async::Subscription<ContractDetailsWithLastTrade>, Error> {
         self.subscribe_details().await
     }
 

@@ -643,33 +643,53 @@ async fn contract_details_subscribe_yields_rows_then_ends_without_cancel() {
     assert_eq!(request_message_count(&message_bus), 1, "no cancel after ContractDataEnd");
 }
 
+/// One `ContractData` row with tag 4 in the gateway's "UTC format", then the end marker.
+fn utc_last_trade_rows() -> Vec<crate::messages::ResponseMessage> {
+    vec![
+        proto_response(
+            IncomingMessages::ContractData,
+            contract_data()
+                .request_id(TEST_REQ_ID_FIRST)
+                .contract_id(932)
+                .security_type("FUT")
+                .last_trade_date_or_contract_month("20261214-15:16:00")
+                .time_zone_id("US/Central")
+                .encode_proto(),
+        ),
+        proto_response(
+            IncomingMessages::ContractDataEnd,
+            contract_data_end().request_id(TEST_REQ_ID_FIRST).encode_proto(),
+        ),
+    ]
+}
+
 #[tokio::test]
 async fn contract_details_fetch_with_last_trade_keeps_utc_rendering() {
-    let (client, message_bus) = stream_client(
-        vec![
-            proto_response(
-                IncomingMessages::ContractData,
-                contract_data()
-                    .request_id(TEST_REQ_ID_FIRST)
-                    .contract_id(932)
-                    .security_type("FUT")
-                    .last_trade_date_or_contract_month("20261214-15:16:00")
-                    .time_zone_id("US/Central")
-                    .encode_proto(),
-            ),
-            proto_response(
-                IncomingMessages::ContractDataEnd,
-                contract_data_end().request_id(TEST_REQ_ID_FIRST).encode_proto(),
-            ),
-        ],
-        server_versions::CANCEL_CONTRACT_DATA,
-    );
+    let (client, message_bus) = stream_client(utc_last_trade_rows(), server_versions::CANCEL_CONTRACT_DATA);
     let contract = Contract::futures("EUR").on_exchange("CME").any_month().build();
 
     let rows = client.contract_details(&contract).fetch_with_last_trade().await.unwrap();
     let [row] = rows.as_slice() else {
         panic!("expected exactly one contract-details row, got {rows:?}");
     };
+
+    assert_eq!(row.details.contract.contract_id, 932);
+    assert_eq!(row.details.last_trade_time, "15:16:00");
+    assert_eq!(row.details.time_zone_id, "US/Central");
+    assert_eq!(row.last_trade, Some(crate::WireTime::Utc(time::macros::datetime!(2026-12-14 15:16 UTC))));
+    assert_eq!(request_message_count(&message_bus), 1);
+}
+
+#[tokio::test]
+async fn contract_details_subscribe_with_last_trade_keeps_utc_rendering() {
+    let (client, message_bus) = stream_client(utc_last_trade_rows(), server_versions::CANCEL_CONTRACT_DATA);
+    let contract = Contract::futures("EUR").on_exchange("CME").any_month().build();
+
+    let mut subscription = client.contract_details(&contract).subscribe_with_last_trade().await.unwrap();
+    let Some(Ok(SubscriptionItem::Data(row))) = subscription.next().await else {
+        panic!("expected a contract-details row");
+    };
+    assert!(subscription.next().await.is_none());
 
     assert_eq!(row.details.contract.contract_id, 932);
     assert_eq!(row.details.last_trade_time, "15:16:00");

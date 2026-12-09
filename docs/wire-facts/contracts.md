@@ -53,8 +53,8 @@ next; on this date, December 2026.
   `20261218` and `202612` each resolved in `contract_details`, `head_timestamp`, a market-data
   snapshot and a what-if limit order (same margin for all four). No 10372.
 - **Zone equals `time_zone_id`** under the gateway's default "instrument timezone" setting
-  (*live 2026-11-14 14:00 ET off-hours, paper Gateway, server 226*): every contract carrying a zone in tag 4 matched its `time_zone_id`. FUT on CME (ES),
-  NYMEX (CL), CBOT (ZN), CFE (VIX), EUREX (DAX, ESTX50 → `MET`), ICEEU (Z → `GB-Eire`),
+  (*live 2026-11-14 14:00 ET off-hours, paper Gateway, server 226*): every contract carrying a
+  zone in tag 4 matched its `time_zone_id`. FUT on CME (ES), NYMEX (CL), CBOT (ZN), CFE (VIX), EUREX (DAX, ESTX50 → `MET`), ICEEU (Z → `GB-Eire`),
   OSE.JPN (N225 → `Japan`), HKFE (HSI → `Hongkong`); FOP ES 202612 (6943 contracts); OPT SPX
   (`US/Central`) and SAP on EUREX. AAPL OPT on SMART sends the date alone (`20261218`), no time
   or zone. Under the other two settings tag 4 is in UTC or the operator's zone and
@@ -115,7 +115,8 @@ The gateway setting "Send instrument-specific attributes for dual-mode API clien
   ([last trade time](#last-trade-time-and-the-expiry-session)), came back as 22:15 UTC and
   17:15 New York: the label's one-hour error carries into both conversions.
 - **Not probed:** bonds with tag 4 set (this account sends it empty), so whether a bond's
-  `HH:MM` time keeps its form under UTC format; summer time; live TWS; other operator zones.
+  `HH:MM` time keeps its form under UTC format; US equity options on CBOE2 or PSE under the
+  non-default settings; summer time; live TWS; other operator zones.
 
 ### Open-order echo of `lastTradeDateOrContractMonth` (tag 4)
 

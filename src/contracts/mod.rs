@@ -1142,8 +1142,9 @@ pub struct ContractDetailsWithLastTrade {
     /// TWS converts between the settings from its own label, so the CBOE mislabel described on
     /// [`last_trade_date_time`](ContractDetails::last_trade_date_time) carries through: an AAPL
     /// option on CBOE came back as `16:15:00 US/Central`, `22:15:00` UTC and
-    /// `17:15:00 America/New_York`. For an option on a US stock or ETF on CBOE, CBOE2 or PSE,
-    /// none of the three is the instant trading stops.
+    /// `17:15:00 America/New_York`, so none of the three is the instant trading stops. CBOE2 and
+    /// PSE, mislabeled the same way under the default setting, were not probed under the
+    /// other two.
     /// *Live 2026-12-09, paper Gateway, server 226;
     /// `docs/wire-facts/contracts.md#last-trade-time-and-the-gateway-date-setting`.*
     pub last_trade: Option<WireTime>,
