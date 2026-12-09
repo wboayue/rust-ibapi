@@ -13,6 +13,8 @@
 //!   [`Gap`](crate::subscriptions::Gap)).
 //! - [`LinkState`] is what the global notices and the transport have reported
 //!   about TWS's link to IB and the data farms, from `Client::link_state`.
+//! - [`RestoredOutages`] counts completed link outages on the current API
+//!   socket, from `Client::restored_outages`.
 //! - The code constants and ranges below are the codes the classification
 //!   reads.
 //!
@@ -21,7 +23,8 @@
 //! codes), `subscriptions::notice_stream`
 //! (`src/subscriptions/notice_stream.rs`: [`NoticeStream`], [`NoticeEvent`],
 //! [`DroppedFrame`]) and `transport::link_state`
-//! (`src/transport/link_state.rs`: [`LinkState`], [`TwsLink`]). Edit them there.
+//! (`src/transport/link_state.rs`: [`LinkState`], [`TwsLink`], [`RestoredOutages`]).
+//! Edit them there.
 //!
 //! `NoticeStream` is the async stream when the `async` feature is on (the
 //! default), the blocking one otherwise. The blocking stream is also at
@@ -48,7 +51,7 @@ pub use crate::messages::{
     ORDER_REJECTION_CODE_RANGE, POSITIONS_UNAVAILABLE_CODE, REQUEST_ERROR_CODES, SYSTEM_MESSAGE_CODES, WARNING_CODE_RANGE,
 };
 pub use crate::subscriptions::notice_stream::{DroppedFrame, NoticeEvent};
-pub use crate::transport::link_state::{LinkState, TwsLink};
+pub use crate::transport::link_state::{LinkState, RestoredOutages, TwsLink};
 
 #[cfg(feature = "async")]
 pub use crate::subscriptions::notice_stream::async_impl::NoticeStream;

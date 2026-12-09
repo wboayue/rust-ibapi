@@ -358,6 +358,13 @@ impl MessageBus for MessageBusStub {
         Ok(mock_request(self, MockRoute::Request(request_id), message))
     }
 
+    fn send_executions_request(&self, request_id: RequestId, message: &[u8], expected_session: Option<u64>) -> Result<InternalSubscription, Error> {
+        if expected_session.is_some_and(|session| session != MessageBus::restored_outages(self).session) {
+            return Err(Error::Reconnecting);
+        }
+        MessageBus::send_request_capped(self, request_id, message, None)
+    }
+
     fn send_order_request(&self, order_id: OrderId, message: &[u8]) -> Result<InternalSubscription, Error> {
         Ok(mock_request(self, MockRoute::Order(order_id), message))
     }
@@ -419,7 +426,15 @@ impl MessageBus for MessageBusStub {
         Ok(subscription)
     }
 
-    fn send_shared_request(&self, message_type: OutgoingMessages, message: &[u8]) -> Result<InternalSubscription, Error> {
+    fn send_shared_request_in_session(
+        &self,
+        message_type: OutgoingMessages,
+        message: &[u8],
+        expected_session: Option<u64>,
+    ) -> Result<InternalSubscription, Error> {
+        if expected_session.is_some_and(|session| session != MessageBus::restored_outages(self).session) {
+            return Err(Error::Reconnecting);
+        }
         Ok(mock_request(self, MockRoute::Shared(message_type), message))
     }
 
@@ -465,6 +480,10 @@ impl MessageBus for MessageBusStub {
 
     fn link_state(&self) -> crate::notices::LinkState {
         self.link.state()
+    }
+
+    fn restored_outages(&self) -> crate::notices::RestoredOutages {
+        self.link.restored_outages()
     }
 
     // fn process_messages(&mut self, _server_version: i32) -> Result<(), Error> {
@@ -522,7 +541,15 @@ impl AsyncMessageBus for MessageBusStub {
         Ok(self.seeded_subscription(message))
     }
 
-    async fn send_executions_request(&self, request_id: RequestId, message: Vec<u8>) -> Result<AsyncInternalSubscription, Error> {
+    async fn send_executions_request(
+        &self,
+        request_id: RequestId,
+        message: Vec<u8>,
+        expected_session: Option<u64>,
+    ) -> Result<AsyncInternalSubscription, Error> {
+        if expected_session.is_some_and(|session| session != AsyncMessageBus::restored_outages(self).session) {
+            return Err(Error::Reconnecting);
+        }
         self.executions_requests.write().unwrap().push(request_id);
         Ok(self.seeded_subscription(message))
     }
@@ -531,7 +558,15 @@ impl AsyncMessageBus for MessageBusStub {
         Ok(self.seeded_subscription(message))
     }
 
-    async fn send_shared_request(&self, _message_type: OutgoingMessages, message: Vec<u8>) -> Result<AsyncInternalSubscription, Error> {
+    async fn send_shared_request_in_session(
+        &self,
+        _message_type: OutgoingMessages,
+        message: Vec<u8>,
+        expected_session: Option<u64>,
+    ) -> Result<AsyncInternalSubscription, Error> {
+        if expected_session.is_some_and(|session| session != AsyncMessageBus::restored_outages(self).session) {
+            return Err(Error::Reconnecting);
+        }
         Ok(self.seeded_subscription(message))
     }
 
@@ -641,6 +676,10 @@ impl AsyncMessageBus for MessageBusStub {
 
     fn link_state(&self) -> crate::notices::LinkState {
         self.link.state()
+    }
+
+    fn restored_outages(&self) -> crate::notices::RestoredOutages {
+        self.link.restored_outages()
     }
 
     fn runtime_handle(&self) -> &tokio::runtime::Handle {
