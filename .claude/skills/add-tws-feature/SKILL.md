@@ -8,7 +8,7 @@ argument-hint: "[C# method or field, e.g. reqUserInfo or Order.conditionsInclude
 
 Target: `$ARGUMENTS`. The worked example with code is
 [Extending the API](../../../docs/extending-api.md#adding-new-api-functionality) (steps 1–9);
-this skill is the order of work and the checks around it. Ship with `/ship`.
+this skill is the order of work and the checks around it. Land with `/land`.
 
 **C# reference**: `tws-api/source/csharpclient/client/` in the IBKR TWS API distribution (the
 maintainer's checkout: `/Users/wboayue/projects/tws-api/`). Protos: `tws-api/source/proto/`.
@@ -133,4 +133,4 @@ observable behavior on a paper account ([integration tests](../../../docs/integr
 For anything C# didn't settle (units, accepted values, absent-field defaults), `/live-probe`,
 and record the result in `docs/wire-facts/`.
 
-Then `/ship`: wire changes also need the integration crate builds.
+Then `/land`: wire changes also need the integration crate builds.

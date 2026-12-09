@@ -567,7 +567,7 @@ pub fn bracket_order(
 
     let take_profit = Order {
         order_id: parent.order_id + 1,
-        action: action.reverse(),
+        action: action.closing_action(),
         order_type: Some(OrderType::Limit),
         total_quantity: quantity,
         limit_price: Some(prices.take_profit),
@@ -578,7 +578,7 @@ pub fn bracket_order(
 
     let stop_loss = Order {
         order_id: parent.order_id + 2,
-        action: action.reverse(),
+        action: action.closing_action(),
         order_type: Some(OrderType::Stop),
         //Stop trigger price
         aux_price: Some(prices.stop_loss),
@@ -1012,7 +1012,7 @@ pub struct Adjustment {
 /// assert_eq!(stop.adjustable_trailing_unit, AdjustableTrailingUnit::Percent);
 /// ```
 pub fn attach_adjustable_stop(parent_order_id: impl Into<OrderId>, parent: &Order, stop_price: f64, adjustment: Adjustment) -> Order {
-    let mut order = stop(parent.action.reverse(), parent.total_quantity, stop_price);
+    let mut order = stop(parent.action.closing_action(), parent.total_quantity, stop_price);
     order.parent_id = parent_order_id.into().value();
     order.trigger_price = Some(adjustment.trigger_price);
 

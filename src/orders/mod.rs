@@ -901,17 +901,48 @@ pub enum Action {
 }
 
 impl Action {
-    /// Return the logical opposite action (buy ↔ sell).
+    /// The side that closes a position this action opened: [`Sell`](Action::Sell) for
+    /// [`Buy`](Action::Buy), and `Buy` for any of the three sells.
+    ///
+    /// The order actions are `BUY`, `SELL`, `SSHORT` and `SLONG`: there is one buy.
+    /// [`SellShort`](Action::SellShort) and [`SellLong`](Action::SellLong) are sells that also
+    /// state the kind of sale, so a short or long sale is closed by `Buy`. Bracket and attached
+    /// stop children take their side from this.
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::Action;
     ///
-    /// // The side that closes a position opened with `Buy`.
+    /// assert_eq!(Action::Buy.closing_action(), Action::Sell);
+    /// // A short sale is covered by a buy.
+    /// assert_eq!(Action::SellShort.closing_action(), Action::Buy);
+    /// ```
+    pub fn closing_action(self) -> Action {
+        match self {
+            Action::Buy => Action::Sell,
+            Action::Sell | Action::SellShort | Action::SellLong => Action::Buy,
+        }
+    }
+
+    /// Swap buy and sell, and [`SellShort`](Action::SellShort) and
+    /// [`SellLong`](Action::SellLong) with each other.
+    ///
+    /// `SellShort` maps to `SellLong`, a sale, so this is not the side that closes a short sale;
+    /// use [`closing_action`](Action::closing_action).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Action;
+    ///
+    /// # #[allow(deprecated)]
+    /// # {
     /// assert_eq!(Action::Buy.reverse(), Action::Sell);
     /// assert_eq!(Action::SellShort.reverse(), Action::SellLong);
+    /// # }
     /// ```
+    #[deprecated(since = "6.3.0", note = "maps SellShort to SellLong, not the closing side; use `closing_action`")]
     pub fn reverse(self) -> Action {
         match self {
             Action::Buy => Action::Sell,

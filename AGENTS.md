@@ -138,8 +138,8 @@ precedents.
 
 - **About to commit, open, or merge a PR** → [pre-PR checks](docs/rules/workflow/pre-pr-checks.md) —
   the integration crate builds are the one local-only gate; CI covers the rest. The full flow
-  through merge (stacked and fork PRs, CI quirks, merge strategy) is the `/ship` skill
-  ([`.claude/skills/ship`](.claude/skills/ship/SKILL.md))
+  through merge (stacked and fork PRs, CI quirks, merge strategy) is the `/land` skill
+  ([`.claude/skills/land`](.claude/skills/land/SKILL.md))
 - **Triaging an issue: is it real, does it belong in the library, what fix** → the
   `/review-issue` skill ([`.claude/skills/review-issue`](.claude/skills/review-issue/SKILL.md)):
   evidence, alternatives, labels reviewed and applied; drafts the issue comment, posts it on the owner's go-ahead
@@ -294,4 +294,4 @@ IBAPI_RAW_CAPTURE_DIR=/tmp/tws-raw cargo run --example <example_name>
 - No "Generated with Claude Code" or similar attribution in commits or PRs
 - Messages describe the technical change and its purpose
 - Merge strategy follows what the branch holds; the table and the stacked-PR order are in the
-  `/ship` skill ([`.claude/skills/ship`](.claude/skills/ship/SKILL.md))
+  `/land` skill ([`.claude/skills/land`](.claude/skills/land/SKILL.md))

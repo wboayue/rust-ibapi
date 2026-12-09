@@ -1590,7 +1590,32 @@ slot `Broker`; `ThirdParty` with location `XYZ`; `ThirdParty` with no location; 
 - **Not probed:** an institutional or away-clearing account, so neither a slot nor a location
   was ever accepted on an order or a leg. Untested there: whether TWS keeps a location sent
   with `Broker` or `None`, and whether it rejects `ThirdParty` with no location. Also untested:
-  what-if, and TWS as opposed to the Gateway.
+  TWS as opposed to the Gateway, and a what-if with a slot or location. A what-if of the side
+  alone is in [`SSHORT` and `SLONG` on a paper account](#sshort-and-slong-on-a-paper-account).
+
+### `SSHORT` and `SLONG` on a paper account
+
+*Live 2026-12-08 08:27 ET (Tuesday, pre-market), paper Gateway, server 226; #1586. Every order
+1 AAPL, `Day`, priced so it could not fill: sell LMT 1000 or 1100, buy LMT 1, buy STP 1100, sell
+STP 1. Brackets sent parent and first child with `transmit` off, last child with it on.*
+
+- **Alone:** `Action::SellShort` and `Action::SellLong` LMT 1000 each drew 321 "Invalid side
+  field was entered", placed and as a what-if. The same order as `Action::Sell` was accepted as a
+  what-if (`PreSubmitted`).
+- **`SellShort` parent, `Buy` children** (what `bracket_order` builds since #1586): 321 on the
+  parent, then 135 "Can't find order with id = 9" on each child, 9 being the parent's id.
+- **`SellShort` parent, `SellLong` children:** 321 on all three.
+- **`Sell` parent, `SellLong` children:** 321 on each child. The parent drew no status; a cancel
+  then drew `Cancelled` with 202 "Order Canceled - reason:Order was discarded.", then 161 "Cancel
+  attempted when order is not in a cancellable state."
+- **`Sell` parent, `Buy` children** (control): all three `PreSubmitted`.
+- A cancel of each order refused with 321 or 135 drew 10147 "OrderId N that needs to be cancelled
+  is not found". `all_open_orders` listed nothing after the runs.
+- On this account TWS rejects the side itself, so these runs do not show what it does with a
+  short-sale bracket.
+- **Not probed:** an institutional account, where `SSHORT` or `SLONG` is accepted: whether TWS
+  takes a `SellLong` child of a `SellShort` parent there. A `SellLong` parent,
+  `attach_adjustable_stop`, a regular session, and TWS as opposed to the Gateway.
 
 ### Open order fields TWS leaves out
 

@@ -502,6 +502,33 @@ mod sync_between_tests {
         assert_request_ends(&bus, &contract, &[datetime!(2026-11-13 14:30:00 UTC), datetime!(2026-11-13 14:28:35 UTC)]);
     }
 
+    // A tick dated 1970 would read as reaching the start, so a bad time fails the page instead
+    #[test]
+    fn between_failing_on_an_invalid_tick_time_keeps_the_ticks_before_it() {
+        let bad_page = proto_response(
+            IncomingMessages::HistoricalTickLast,
+            historical_ticks_last_response()
+                .tick(tick_last(i64::MAX, 7_099.00, 1.0, "CME"))
+                .tick(tick_last(1_794_580_080, 7_099.50, 1.0, "CME"))
+                .done(true)
+                .encode_proto(),
+        );
+        let (client, bus) = create_blocking_test_client_with_responses_per_request(vec![vec![page()], vec![bad_page]]);
+        let contract = Contract::stock("AAPL").build();
+
+        let error = client
+            .historical_ticks(&contract)
+            .between(START, END)
+            .trading_hours(TradingHours::Extended)
+            .last()
+            .expect_err("between succeeded");
+
+        assert!(matches!(error.error, Error::Parse { field: Some("time"), .. }), "got {:?}", error.error);
+        assert_eq!(prices(&error.ticks), vec![7_100.25, 7_101.50]);
+        assert_eq!(error.from, Some(datetime!(2026-11-13 14:28:35 UTC)));
+        assert_request_ends(&bus, &contract, &[datetime!(2026-11-13 14:30:00 UTC), datetime!(2026-11-13 14:28:35 UTC)]);
+    }
+
     // A page is one `historical_ticks` call, so a connection reset resends it
     #[test]
     fn between_resends_a_page_after_a_connection_reset() {
@@ -947,6 +974,33 @@ mod async_between_tests {
         assert_eq!(prices(&error.ticks), vec![7_100.375, 7_100.625]);
         assert_eq!(error.from, Some(datetime!(2026-11-23 09:17:00 UTC)));
         assert_tws_error_message(error.error, 162, "pacing violation");
+        assert_request_ends(&bus, &contract, &[datetime!(2026-11-23 09:17:02 UTC), datetime!(2026-11-23 09:17:00 UTC)]);
+    }
+
+    // A tick dated 1970 would read as reaching the start, so a bad time fails the page instead
+    #[tokio::test]
+    async fn between_failing_on_an_invalid_tick_time_keeps_the_ticks_before_it() {
+        let bad_page = proto_response(
+            IncomingMessages::HistoricalTick,
+            historical_ticks_response()
+                .tick(tick_midpoint(i64::MAX, 7_099.875))
+                .tick(tick_midpoint(1_795_425_419, 7_100.125))
+                .done(true)
+                .encode_proto(),
+        );
+        let (client, bus) = create_test_client_with_responses_per_request(vec![vec![page()], vec![bad_page]]);
+        let contract = Contract::stock("AAPL").build();
+
+        let error = client
+            .historical_ticks(&contract)
+            .between(START, END)
+            .mid_point()
+            .await
+            .expect_err("between succeeded");
+
+        assert!(matches!(error.error, Error::Parse { field: Some("time"), .. }), "got {:?}", error.error);
+        assert_eq!(prices(&error.ticks), vec![7_100.375, 7_100.625]);
+        assert_eq!(error.from, Some(datetime!(2026-11-23 09:17:00 UTC)));
         assert_request_ends(&bus, &contract, &[datetime!(2026-11-23 09:17:02 UTC), datetime!(2026-11-23 09:17:00 UTC)]);
     }
 

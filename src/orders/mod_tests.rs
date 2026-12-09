@@ -135,6 +135,35 @@ fn time_in_force_round_trips_every_wire_value() {
 }
 
 #[test]
+fn action_closing_action_gives_the_side_that_closes() {
+    let cases = [
+        (Action::Buy, Action::Sell),
+        (Action::Sell, Action::Buy),
+        (Action::SellShort, Action::Buy),
+        (Action::SellLong, Action::Buy),
+    ];
+
+    for (action, opposite) in cases {
+        assert_eq!(action.closing_action(), opposite, "{action:?}");
+    }
+}
+
+#[test]
+#[allow(deprecated)]
+fn action_reverse_swaps_short_and_long_sales() {
+    let cases = [
+        (Action::Buy, Action::Sell),
+        (Action::Sell, Action::Buy),
+        (Action::SellShort, Action::SellLong),
+        (Action::SellLong, Action::SellShort),
+    ];
+
+    for (action, reversed) in cases {
+        assert_eq!(action.reverse(), reversed, "{action:?}");
+    }
+}
+
+#[test]
 fn action_round_trip() {
     check_wire_enum_round_trip(&[
         (Action::Buy, "BUY"),
