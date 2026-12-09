@@ -609,3 +609,32 @@ fn window_edge_in_dst_fold_or_gap_decodes() {
     let gap = super::parse_schedule_date_time("20260308-02:30:00", tz).expect("gap resolves");
     assert_eq!(gap, datetime!(2026-03-08 07:30:00 UTC));
 }
+
+#[test]
+fn historical_tick_decoders_reject_invalid_wire_times() {
+    for time in [None, Some(i64::MAX)] {
+        let bid_ask = crate::proto::HistoricalTicksBidAsk {
+            historical_ticks_bid_ask: vec![crate::proto::HistoricalTickBidAsk { time, ..Default::default() }],
+            ..Default::default()
+        };
+        let last = crate::proto::HistoricalTicksLast {
+            historical_ticks_last: vec![crate::proto::HistoricalTickLast { time, ..Default::default() }],
+            ..Default::default()
+        };
+        let midpoint = crate::proto::HistoricalTicks {
+            historical_ticks: vec![crate::proto::HistoricalTick { time, ..Default::default() }],
+            ..Default::default()
+        };
+
+        for result in [
+            super::decode_historical_ticks_bid_ask_proto(bid_ask).map(|_| ()),
+            super::decode_historical_ticks_last_proto(last).map(|_| ()),
+            super::decode_historical_ticks_proto(midpoint).map(|_| ()),
+        ] {
+            assert!(
+                matches!(result, Err(crate::Error::Parse { field: Some("time"), .. })),
+                "wire time {time:?}: {result:?}"
+            );
+        }
+    }
+}

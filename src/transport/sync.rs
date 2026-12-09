@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::fmt::{Debug, Display};
 use std::io::prelude::*;
+use std::io::BufReader;
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, TryLockError};
@@ -1510,8 +1511,8 @@ impl Debug for Connector {
 /// What `close` shuts down, and whether it has.
 ///
 /// Lock order: take this after `reader` / `writer`, never wait on them while
-/// holding it. `reconnect` and the error path of `read_message` / `write_all`
-/// follow it, and `close` takes only this, so a reconnect waiting behind a
+/// holding it. `reconnect`, `read_message` (before each frame and on error)
+/// and the error path of `write_all` follow it, and `close` takes only this, so a reconnect waiting behind a
 /// stuck write can never hold up the close that unsticks that write.
 struct CloseHandle {
     /// A clone of the active stream; `reconnect` refreshes it.
@@ -1532,7 +1533,11 @@ struct CloseHandle {
 /// panics in its own I/O breaks that: `lock` recovers the guard, and the
 /// stream may be left mid-frame, as a cut-short read leaves it.
 pub(crate) struct Socket {
-    reader: Mutex<BoxedStream>,
+    /// Buffered: a frame is a 4-byte prefix and a body, which an unbuffered
+    /// stream reads with one syscall each. Replaced, never reused, on reconnect.
+    /// Its buffer outlives a `shutdown` of the stream, so `read_message`
+    /// checks the close handle before serving from it.
+    reader: Mutex<BufReader<BoxedStream>>,
     writer: Mutex<BoxedStream>,
     close_handle: Mutex<CloseHandle>,
     connector: Connector,
@@ -1559,24 +1564,29 @@ impl Socket {
 
         Ok(Self {
             writer: Mutex::new(stream.try_clone_boxed()?),
-            reader: Mutex::new(stream),
+            reader: Mutex::new(BufReader::new(stream)),
             close_handle: Mutex::new(close_handle),
             connector,
             tap: RawFrameTap::from_env(),
         })
     }
 
+    /// The error I/O fails with after `close` or `sever`; `Ok` while open.
+    fn check_open(&self) -> Result<(), Error> {
+        let handle = lock(&self.close_handle);
+        if handle.closed {
+            Err(Error::Shutdown)
+        } else if handle.severed {
+            Err(Error::ConnectionReset)
+        } else {
+            Ok(())
+        }
+    }
+
     /// An I/O failure after `close` is the close, and after `sever` the
     /// abandoned connection, not the peer.
     fn closed_or(&self, err: Error) -> Error {
-        let handle = lock(&self.close_handle);
-        if handle.closed {
-            Error::Shutdown
-        } else if handle.severed {
-            Error::ConnectionReset
-        } else {
-            err
-        }
+        self.check_open().err().unwrap_or(err)
     }
 }
 
@@ -1592,7 +1602,7 @@ impl Reconnect for Socket {
             // Dropping `stream` closes the new connection.
             return Err(Error::Shutdown);
         }
-        *reader = stream.try_clone_boxed()?;
+        *reader = BufReader::new(stream.try_clone_boxed()?);
         *writer = stream.try_clone_boxed()?;
         handle.stream = stream;
         handle.severed = false;
@@ -1718,6 +1728,9 @@ pub(crate) fn read_message(reader: &mut impl Read, tap: &RawFrameTap) -> Result<
 impl Io for Socket {
     fn read_message(&self) -> Result<Vec<u8>, Error> {
         let mut reader = lock(&self.reader);
+        // `shutdown` fails reads on the stream, not on bytes already buffered
+        // from it, so check before serving those.
+        self.check_open()?;
         read_message(&mut *reader, &self.tap).map_err(|err| self.closed_or(err))
     }
 

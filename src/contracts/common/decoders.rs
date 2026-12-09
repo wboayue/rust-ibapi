@@ -1,7 +1,10 @@
 use crate::messages::ResponseMessage;
 use crate::Error;
+use crate::WireTime;
 
-use crate::contracts::{ContractDescription, ContractDetails, Expiry, IneligibilityReason, MarketRule, OptionChain, SmartComponent};
+use crate::contracts::{
+    ContractDescription, ContractDetails, ContractDetailsWithLastTrade, Expiry, IneligibilityReason, MarketRule, OptionChain, SmartComponent,
+};
 use crate::proto;
 use crate::proto::decoders::{decode_contract, parse_decimal_or_zero, parse_optional, parse_optional_decimal, s, tag_values};
 
@@ -17,20 +20,20 @@ pub(crate) use crate::market_data::realtime::common::decode_tick_option_computat
 // arrival is rejected via `ResponseMessage::require_proto`, which raises
 // `Error::UnexpectedWireFormat` (docs/rules/wire/proto-only-decoding.md).
 
-pub(in crate::contracts) fn decode_contract_details(message: &ResponseMessage) -> Result<ContractDetails, Error> {
+pub(in crate::contracts) fn decode_contract_details(message: &ResponseMessage) -> Result<ContractDetailsWithLastTrade, Error> {
     decode_contract_data_split(message.proto()?, LastTradeDateSplit::NonBond)
 }
 
 /// TWS answers a bond query with `BondContractData` (msg 18): the same
 /// `ContractData` proto as other securities, with the bond handling of the
 /// last trade date.
-pub(in crate::contracts) fn decode_bond_contract_details(message: &ResponseMessage) -> Result<ContractDetails, Error> {
+pub(in crate::contracts) fn decode_bond_contract_details(message: &ResponseMessage) -> Result<ContractDetailsWithLastTrade, Error> {
     decode_contract_data_split(message.proto()?, LastTradeDateSplit::Bond)
 }
 
 /// Decodes `ContractData`, then splits tag 4 from the raw wire text: the
 /// typed contract field no longer holds the time and zone.
-fn decode_contract_data_split(p: proto::ContractData, split: LastTradeDateSplit) -> Result<ContractDetails, Error> {
+fn decode_contract_data_split(p: proto::ContractData, split: LastTradeDateSplit) -> Result<ContractDetailsWithLastTrade, Error> {
     let raw = p
         .contract
         .as_ref()
@@ -38,7 +41,18 @@ fn decode_contract_data_split(p: proto::ContractData, split: LastTradeDateSplit)
         .unwrap_or_default();
     let mut details = decode_contract_data_proto(p)?;
     split_last_trade_date(&mut details, &raw, split);
-    Ok(details)
+    Ok(ContractDetailsWithLastTrade {
+        details,
+        last_trade: last_trade(&raw),
+    })
+}
+
+/// Tag 4 as a timestamp, when it holds one in a rendering [`WireTime`] reads: the zoned
+/// `yyyymmdd HH:MM:SS <zone>` or the UTC `yyyymmdd-HH:MM:SS`. A date alone, a contract month and
+/// a bond's `HH:MM` time are [`WireTime::Other`] there, and `None` here: the split already put
+/// their parts in [`ContractDetails`].
+fn last_trade(raw: &str) -> Option<WireTime> {
+    WireTime::parse(raw).filter(|time| !matches!(time, WireTime::Other(_)))
 }
 
 /// Which of C#'s `SetLastTradeDate` rules [`split_last_trade_date`] applies (its `isBond` flag).
@@ -60,7 +74,7 @@ enum LastTradeDateSplit {
 /// contract field is left as sent (a zoned value stays [`Expiry::Unknown`] and
 /// goes back to TWS byte for byte). Any other contract keeps only the date in
 /// that field, so a contract sent back carries what IB's own clients send, and
-/// its zone is dropped, as in C#.
+/// its zone is dropped, as in C#; [`last_trade`] keeps it.
 fn split_last_trade_date(details: &mut ContractDetails, raw: &str, split: LastTradeDateSplit) {
     let parts: Vec<&str> = if raw.contains(char::is_whitespace) {
         raw.split_whitespace().collect()
