@@ -177,7 +177,7 @@ fn check_tick<T: TickDecoder<T>>(roster: &mut Roster) {
 /// kept honest by [`decoder_roster_is_complete`].
 fn check_all() -> Roster {
     use crate::accounts::{AccountSummaryResult, AccountUpdate, AccountUpdateMulti, PnL, PnLSingle, PositionUpdate, PositionUpdateMulti};
-    use crate::contracts::{ContractDetails, OptionChain};
+    use crate::contracts::{ContractDetails, ContractDetailsWithLastTrade, OptionChain};
     use crate::display_groups::DisplayGroupUpdate;
     use crate::market_data::historical::HistoricalDataFrame;
     use crate::market_data::realtime::{Bar, MarketDepths, TickTypes};
@@ -197,6 +197,7 @@ fn check_all() -> Roster {
     check_stream::<PositionUpdate>(&mut roster);
     check_stream::<PositionUpdateMulti>(&mut roster);
     check_stream::<ContractDetails>(&mut roster);
+    check_stream::<ContractDetailsWithLastTrade>(&mut roster);
     check_stream::<OptionChain>(&mut roster);
     check_stream::<DisplayGroupUpdate>(&mut roster);
     check_stream::<HistoricalDataFrame>(&mut roster);
