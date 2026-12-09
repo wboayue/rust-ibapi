@@ -55,7 +55,6 @@ impl IdGenerator {
     }
 
     /// Gets the current ID without incrementing
-    #[allow(dead_code)]
     pub(crate) fn current(&self) -> i32 {
         self.next_id.load(Ordering::Relaxed)
     }

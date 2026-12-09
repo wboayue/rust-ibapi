@@ -607,11 +607,28 @@ impl Client {
         self.id_manager.next_order_id().value()
     }
 
-    /// Reads the next order ID without reserving it.
+    /// Returns the ID the next call to [`next_order_id`](Self::next_order_id) would return,
+    /// without reserving it.
     ///
-    /// The value includes server floor increases the client has processed.
-    /// Concurrent allocation or a later server update can advance it.
-    /// Use [`next_order_id`](Self::next_order_id) to reserve an ID.
+    /// The value reflects IDs this client has allocated or placed and next-valid-ID updates
+    /// from TWS. It is a snapshot: any allocation on this client, order builders included, or a
+    /// later TWS update can advance it. It is safe to plan a range of IDs from it only when
+    /// every order ID comes from your own allocator: the order builders, OCA groups and
+    /// exercise requests call `next_order_id` themselves and can take an ID inside your range,
+    /// which TWS would treat as a modify of the other order.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::Client;
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///     let peeked = client.peek_next_order_id();
+    ///     assert_eq!(client.next_order_id(), peeked, "peeking does not reserve the id");
+    /// }
+    /// ```
     pub fn peek_next_order_id(&self) -> i32 {
         self.id_manager.current_order_id()
     }
