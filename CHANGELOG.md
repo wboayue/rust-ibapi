@@ -23,6 +23,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a backlog of frames, such as historical data or a startup account dump, is faster. Frames
   and error behavior are unchanged (#1581).
 
+### Fixed
+
+- `historical_ticks` terminals (`last`, `mid_point`, `bid_ask`, sync and async) fail with
+  `Error::Parse` on the `time` field when a tick's timestamp is absent or out of range, where
+  they returned the tick dated 1970-01-01. A `between` request returns `TicksBetweenError` with
+  the ticks fetched before that page, and no longer takes such a tick as reaching its start.
+
 ## [6.2.0] - 2026-12-05
 
 ### Added

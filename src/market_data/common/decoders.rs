@@ -1,12 +1,17 @@
 use crate::market_data::{TickAttributeBidAsk, TickAttributeLast, TickBidAsk, TickLast, TickMidpoint};
 use crate::proto;
-use crate::proto::decoders::{parse_decimal_or_zero, parse_optional_decimal, ts};
+use crate::proto::decoders::{parse_decimal_or_zero, parse_optional_decimal};
 use crate::Error;
+use time::OffsetDateTime;
 
-pub(in crate::market_data) fn decode_tick_last(t: proto::HistoricalTickLast) -> Result<TickLast, Error> {
+// The tick decoders take the time already decoded: a historical page rejects a tick without a
+// valid time, while a tick-by-tick stream keeps the epoch fallback (`ts`) so one bad frame does
+// not end the subscription.
+
+pub(in crate::market_data) fn decode_tick_last(t: proto::HistoricalTickLast, time: OffsetDateTime) -> Result<TickLast, Error> {
     let attr = t.tick_attrib_last.as_ref();
     Ok(TickLast {
-        time: ts(t.time.unwrap_or_default()),
+        time,
         price: t.price.unwrap_or_default(),
         size: parse_decimal_or_zero(t.size.as_deref())?,
         attributes: TickAttributeLast {
@@ -18,10 +23,10 @@ pub(in crate::market_data) fn decode_tick_last(t: proto::HistoricalTickLast) -> 
     })
 }
 
-pub(in crate::market_data) fn decode_tick_bid_ask(t: proto::HistoricalTickBidAsk) -> Result<TickBidAsk, Error> {
+pub(in crate::market_data) fn decode_tick_bid_ask(t: proto::HistoricalTickBidAsk, time: OffsetDateTime) -> Result<TickBidAsk, Error> {
     let attr = t.tick_attrib_bid_ask.as_ref();
     Ok(TickBidAsk {
-        time: ts(t.time.unwrap_or_default()),
+        time,
         price_bid: t.price_bid.unwrap_or_default(),
         price_ask: t.price_ask.unwrap_or_default(),
         size_bid: parse_decimal_or_zero(t.size_bid.as_deref())?,
@@ -34,9 +39,9 @@ pub(in crate::market_data) fn decode_tick_bid_ask(t: proto::HistoricalTickBidAsk
 }
 
 /// Infallible: the wire `size` is not decoded (see [`TickMidpoint`]).
-pub(in crate::market_data) fn decode_tick_midpoint(t: proto::HistoricalTick) -> TickMidpoint {
+pub(in crate::market_data) fn decode_tick_midpoint(t: proto::HistoricalTick, time: OffsetDateTime) -> TickMidpoint {
     TickMidpoint {
-        time: ts(t.time.unwrap_or_default()),
+        time,
         price: t.price.unwrap_or_default(),
     }
 }
