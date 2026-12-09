@@ -5952,6 +5952,59 @@ fn connector_reopens_caller_stream_with_read_timeout() {
     assert_peer_sees_eof(new_peer);
 }
 
+/// The socket reads ahead of the frame it returns. Frames sent back to back
+/// come out whole and in order, and what was read ahead of a dropped stream
+/// (here, half of a second frame) does not leak into the next one.
+#[test]
+fn socket_reads_back_to_back_frames_and_drops_read_ahead_on_reconnect() {
+    use std::io::Write;
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let socket = Arc::new(Socket::connect(Connector::tcp(listener.local_addr().unwrap().to_string(), true)).unwrap());
+    let (mut first_peer, _) = listener.accept().unwrap();
+
+    let (one, two, three) = ([0, 0, 0, 1], [0, 0, 0, 2], [0, 0, 0, 3]);
+    let mut burst = [one, two].iter().flat_map(|body| encode_raw_length(body)).collect::<Vec<u8>>();
+    burst.extend_from_slice(&encode_raw_length(&three)[..6]);
+    first_peer.write_all(&burst).unwrap();
+    assert_eq!(socket.read_message().unwrap(), one);
+    assert_eq!(socket.read_message().unwrap(), two);
+
+    let reconnect = std::thread::spawn({
+        let socket = socket.clone();
+        move || socket.reconnect()
+    });
+    let (mut new_peer, _) = listener.accept().unwrap();
+    reconnect.join().unwrap().expect("reconnect");
+    drop(first_peer);
+
+    new_peer.write_all(&encode_raw_length(&FRAME_BODY)).unwrap();
+    assert_eq!(socket.read_message().unwrap(), FRAME_BODY);
+}
+
+/// Frames already read ahead into the buffer don't outlive `close` or
+/// `sever`: the next read fails as an unbuffered stream would.
+#[test]
+fn socket_refuses_buffered_frames_after_close_or_sever() {
+    use std::io::Write;
+
+    let cases = [
+        ("close", <Socket as Io>::close as fn(&Socket), Error::Shutdown),
+        ("sever", <Socket as Reconnect>::sever, Error::ConnectionReset),
+    ];
+    for (name, end, expected) in cases {
+        let (socket, mut peer, _listener) = tcp_socket_pair();
+        let burst = [encode_raw_length(&FRAME_BODY), encode_raw_length(&FRAME_BODY)].concat();
+        peer.write_all(&burst).unwrap();
+        assert_eq!(socket.read_message().unwrap(), FRAME_BODY, "{name}");
+        assert!(!lock(&socket.reader).buffer().is_empty(), "{name}: second frame should be buffered");
+
+        end(&socket);
+        let err = socket.read_message().unwrap_err();
+        assert_eq!(std::mem::discriminant(&err), std::mem::discriminant(&expected), "{name}: got {err:?}");
+    }
+}
+
 /// An error from the caller's `open` fails the connect with that error.
 #[test]
 fn connector_open_error_fails_connect() {

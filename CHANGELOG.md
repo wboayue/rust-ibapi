@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ContractDetails::last_trade_time` is not in `time_zone_id`'s zone; `last_trade` says which
   zone it is (#1591).
 
+### Changed
+
+- The socket reader of the sync and async clients (TCP and caller-supplied streams) is
+  buffered, so a frame no longer costs two `read` syscalls (length prefix, then body). Reading
+  a backlog of frames, such as historical data or a startup account dump, is faster. Frames
+  and error behavior are unchanged (#1581).
+
 ## [6.2.0] - 2026-12-05
 
 ### Added
