@@ -135,7 +135,7 @@ fn time_in_force_round_trips_every_wire_value() {
 }
 
 #[test]
-fn action_reverse_gives_the_opposite_side() {
+fn action_closing_action_gives_the_side_that_closes() {
     let cases = [
         (Action::Buy, Action::Sell),
         (Action::Sell, Action::Buy),
@@ -144,7 +144,22 @@ fn action_reverse_gives_the_opposite_side() {
     ];
 
     for (action, opposite) in cases {
-        assert_eq!(action.reverse(), opposite, "{action:?}");
+        assert_eq!(action.closing_action(), opposite, "{action:?}");
+    }
+}
+
+#[test]
+#[allow(deprecated)]
+fn action_reverse_swaps_short_and_long_sales() {
+    let cases = [
+        (Action::Buy, Action::Sell),
+        (Action::Sell, Action::Buy),
+        (Action::SellShort, Action::SellLong),
+        (Action::SellLong, Action::SellShort),
+    ];
+
+    for (action, reversed) in cases {
+        assert_eq!(action.reverse(), reversed, "{action:?}");
     }
 }
 

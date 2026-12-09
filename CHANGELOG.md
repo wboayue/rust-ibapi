@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Action::closing_action()`: the side that closes a position the action opened, `Sell` for
+  `Buy` and `Buy` for `Sell`, `SellShort` or `SellLong` (#1586).
+
 - `ContractDetailsBuilder::fetch_with_last_trade()` and `subscribe_with_last_trade()` (sync and
   async) return `ContractDetailsWithLastTrade`: each row's `ContractDetails` plus `last_trade`,
   the last trade timestamp as TWS sent it (`WireTime`: a UTC instant or a zoned wall clock).
@@ -23,20 +26,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a backlog of frames, such as historical data or a startup account dump, is faster. Frames
   and error behavior are unchanged (#1581).
 
+### Deprecated
+
+- `Action::reverse()`: it maps `SellShort` to `SellLong` and back, which is not the side that
+  closes a short or long sale. Use `Action::closing_action()` (#1586).
+
 ### Fixed
+
+- A bracket or an attached adjustable stop on a `sell_short` or `sell_long` order built its child
+  orders as sells (`SLONG` for a `sell_short` order, `SSHORT` for a `sell_long` one), so no child
+  bought back what the parent sold. TWS may reject such a child; an account that accepts it would
+  add to the position when the child fills. The children are now `Action::Buy` (#1586).
+- A bracket on a `sell_long` order did not check its take-profit and stop-loss prices against the
+  entry price. It now returns `ValidationError::InvalidBracketOrder` for a take-profit at or above
+  the entry or a stop-loss at or below it, as for `sell` and `sell_short` (#1586).
 
 - `historical_ticks` terminals (`last`, `mid_point`, `bid_ask`, sync and async) fail with
   `Error::Parse` on the `time` field when a tick's timestamp is absent or out of range, where
   they returned the tick dated 1970-01-01. A `between` request returns `TicksBetweenError` with
   the ticks fetched before that page, and no longer takes such a tick as reaching its start.
-- A bracket or an attached adjustable stop on a `sell_short` or `sell_long` order built its child
-  orders as sells (`SLONG` for a `sell_short` order, `SSHORT` for a `sell_long` one), so no child
-  bought back what the parent sold: TWS either rejects such a child or accepts it, and then a
-  fill of the child sells more. The children are now `Action::Buy`: `Action::reverse` returns
-  `Buy` for `SellShort` and `SellLong` (#1586).
-- A bracket on a `sell_long` order did not check its take-profit and stop-loss prices against the
-  entry price. It now returns `ValidationError::InvalidBracketOrder` for a take-profit at or above
-  the entry or a stop-loss at or below it, as for `sell` and `sell_short` (#1586).
 
 ## [6.2.0] - 2026-12-05
 

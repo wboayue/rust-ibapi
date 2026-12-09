@@ -1022,11 +1022,13 @@ fn bracket_order_children_of_a_short_or_long_sale_are_buys() {
     let client = MockClient;
     let contract = create_test_contract();
 
-    let short = OrderBuilder::new(&client, &contract).sell_short(100).bracket();
-    let long = OrderBuilder::new(&client, &contract).sell_long(100).bracket();
-
-    for (bracket, action) in [(short, Action::SellShort), (long, Action::SellLong)] {
-        let orders = bracket.entry_limit(50.0).take_profit(45.0).stop_loss(55.0).build().unwrap();
+    for action in [Action::SellShort, Action::SellLong] {
+        let entry = OrderBuilder::new(&client, &contract);
+        let entry = match action {
+            Action::SellShort => entry.sell_short(100),
+            _ => entry.sell_long(100),
+        };
+        let orders = entry.bracket().entry_limit(50.0).take_profit(45.0).stop_loss(55.0).build().unwrap();
 
         assert_eq!(orders[0].action, action);
         assert_eq!(orders[1].action, Action::Buy, "take profit of {action:?}");

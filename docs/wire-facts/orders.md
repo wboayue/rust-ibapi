@@ -1602,8 +1602,8 @@ STP 1. Brackets sent parent and first child with `transmit` off, last child with
 - **Alone:** `Action::SellShort` and `Action::SellLong` LMT 1000 each drew 321 "Invalid side
   field was entered", placed and as a what-if. The same order as `Action::Sell` was accepted as a
   what-if (`PreSubmitted`).
-- **`SellShort` parent, `Buy` children** (what `bracket_order` builds): 321 on the parent, then
-  135 "Can't find order with id = 9" on each child, 9 being the parent's id.
+- **`SellShort` parent, `Buy` children** (what `bracket_order` builds since #1586): 321 on the
+  parent, then 135 "Can't find order with id = 9" on each child, 9 being the parent's id.
 - **`SellShort` parent, `SellLong` children:** 321 on all three.
 - **`Sell` parent, `SellLong` children:** 321 on each child. The parent drew no status; a cancel
   then drew `Cancelled` with 202 "Order Canceled - reason:Order was discarded.", then 161 "Cancel
