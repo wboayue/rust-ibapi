@@ -4,7 +4,9 @@ use log::warn;
 
 use crate::client::ids::{OrderId, WireId};
 use crate::errors::Error;
-use crate::messages::{is_informational_code, routes_by_request_id, IncomingMessages, Notice, ResponseMessage, POSITIONS_UNAVAILABLE_CODE};
+use crate::messages::{
+    is_informational_code, routes_by_request_id, IncomingMessages, Notice, ResponseMessage, MESSAGE_RATE_EXCEEDED_CODE, POSITIONS_UNAVAILABLE_CODE,
+};
 
 use super::RoutedItem;
 
@@ -239,8 +241,12 @@ pub(crate) use crate::client::ids::UNSPECIFIED_REQUEST_ID;
 /// by the id's range alone ([`WireId::classify`]), so whether a request
 /// happens to be registered under the number cannot change the answer.
 /// A request-less 1104 that names orders is copied by its own disposition
-/// ([`ErrorDisposition::NoticeAndOrders`]).
+/// ([`ErrorDisposition::NoticeAndOrders`]). A [`MESSAGE_RATE_EXCEEDED_CODE`]
+/// frame is never order-bound: its id is a message type.
 pub(crate) fn order_update_notice(payload: &DecodedError) -> Option<Notice> {
+    if payload.error_code == MESSAGE_RATE_EXCEEDED_CODE {
+        return None;
+    }
     matches!(WireId::classify(payload.request_id), Some(WireId::Order(_))).then(|| Notice::from(payload.clone()))
 }
 
@@ -292,6 +298,14 @@ pub(crate) fn classify_error(payload: DecodedError) -> ErrorDisposition {
     // when request-less, fail the pending one-shots. Code 0 - a code-less
     // frame, or the fallback for an undecodable one - is informational.
     let is_informational = is_informational_code(payload.error_code, &payload.error_message);
+
+    // The id of this frame is the wire type of the message that went over the
+    // rate (209 for a contract details request), which falls in the order
+    // range. It is about the connection: no request or order gets it, and it
+    // fails no one-shot, since TWS still answers the requests.
+    if payload.error_code == MESSAGE_RATE_EXCEEDED_CODE {
+        return ErrorDisposition::NoticeOnly(Notice::from(payload));
+    }
 
     match WireId::classify(payload.request_id) {
         None => {

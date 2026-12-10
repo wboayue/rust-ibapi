@@ -848,6 +848,21 @@ fn advanced_order_reject_json_serde() {
     }
 }
 
+/// A message-rate frame's id is a message type (live: 209, 259), so the
+/// notice carries none; any other code keeps its id.
+#[test]
+fn message_rate_notice_has_no_request_id() {
+    let notice = |error_code| {
+        Notice::from(crate::transport::routing::DecodedError {
+            request_id: 209,
+            error_code,
+            ..Default::default()
+        })
+    };
+    assert_eq!(notice(MESSAGE_RATE_EXCEEDED_CODE).request_id, None);
+    assert_eq!(notice(201).request_id, Some(209));
+}
+
 #[test]
 fn is_hmds_no_data_reads_code_and_message() {
     const NO_DATA: &str = "Historical Market Data Service error message:HMDS query returned no data: AAPL@SMART Trades";
