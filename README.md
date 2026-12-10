@@ -575,6 +575,7 @@ TWS emits two flavors of notification alongside subscription data. Routing depen
 - **Per-subscription notices** — warnings in the 2100..=2199 band and order-cancel code 202 that carry a `request_id` mapping back to a specific subscription. They arrive on that subscription as `SubscriptionItem::Notice(_)`; the stream stays open.
   - **Code 165, "Historical Market Data Service query message"** — a warning on any request: TWS goes on with the query. It reports an empty scan ("no items retrieved", common before regular hours), a bond scan's partial result ("10 out of 18957 items retrieved"), and the data farm connecting before historical bars. A subscription delivers it as `SubscriptionItem::Notice(_)` and stays open.
 - **Globally routed notices** — connectivity codes 1100/1101/1102 and farm-status codes (2103–2108, 2119, 2157, 2158 — inside the 2100 band, but sent without a `request_id`) are not delivered to any subscription; subscribe via [`Client::notice_stream()`](https://docs.rs/ibapi/latest/ibapi/struct.Client.html#method.notice_stream) instead.
+  - **Code 100, "Max rate of messages per second has been exceeded"** — delivered here although its frame carries an id: the id is the type of the message that went over the rate, not a request or an order, and `Notice::request_id` is `None`. With the gateway set to reject messages above the rate, TWS sends one per breach and closes the connection after the third.
 
 ### Per-subscription notices
 

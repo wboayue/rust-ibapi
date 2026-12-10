@@ -9,8 +9,12 @@ use super::common::lock;
 ///
 /// TWS limits the messages an API client may send (IBKR documents 50 per
 /// second, rejecting the excess with error 100 and possibly disconnecting a
-/// session that keeps exceeding it). The library enforces nothing unless a
-/// limiter is installed with `ClientBuilder::rate_limiter`. With one installed,
+/// session that keeps exceeding it). Error 100 arrives on
+/// [`Client::notice_stream`](crate::Client::notice_stream). A paper gateway
+/// set to reject sent one per breach and went on answering requests, then
+/// closed the connection after the third (live: 2026-12-10). The library
+/// enforces nothing unless a limiter is installed with
+/// `ClientBuilder::rate_limiter`. With one installed,
 /// a message over the budget is delayed, never rejected: the sync client
 /// blocks the sending thread, the async client awaits without blocking the
 /// runtime.

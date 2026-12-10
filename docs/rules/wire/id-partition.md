@@ -10,7 +10,7 @@ triggers:
   - adding an Order field that carries another order's id
 symbols: [REQUEST_ID_FLOOR, RequestId, OrderId, WireId, WireId::classify, OrderId::checked, OrderId::checked_from_caller, verify_and_reserve_order_ids, prepare_place_order, prepare_place_orders, carried_order_ids, Client::mint_request_id]
 related: [proto-aware-accessors, id-parameters]
-precedents: ["#789", "#1069", "#1231", "#1335", "#1391", "#1392", "#1283", "#1407"]
+precedents: ["#789", "#1069", "#1231", "#1335", "#1391", "#1392", "#1283", "#1407", "#1596"]
 ---
 
 An error frame carries one integer for both requests and orders, so the two id domains must
@@ -45,7 +45,10 @@ belongs in `carried_order_ids`, which checking and reserving both read.
 request table, `Order` only in the order table, `None` (TWS's `-1`) is request-less. A frame with
 separate request-id and order-id fields (`ExecutionData`) converts each with
 `RequestId::from_raw` / `OrderId::from` — different fields, not one ambiguous number. No "try
-requests, then orders" fallback, no ownership check on the error path.
+requests, then orders" fallback, no ownership check on the error path. One error frame's id is
+neither: code 100 (message rate exceeded) carries the wire type of the over-rate message (209,
+259), so `classify_error` sends it to the notice stream before the id is classified
+([wire facts](../../wire-facts/protocol.md#code-100-counts-message-rate-breaches-and-the-third-closes-the-connection)).
 
 **Tests** → derive request ids from `RequestId::nth(n)` (floor + `n`) and put `.raw()` of the
 same value in the frames meant for them; keep order ids small. A sub-floor id is an order frame.
@@ -89,3 +92,7 @@ only on user demand. The general form, for every id newtype, is [id parameters](
   route. #1283 also deduplicated commission reports by payload per route; #1407 kept the routing
   fix and passed only the first report after a live fill to the live streams, the one wire fact
   the probe established.
+- #1596 — a counter-example to "an inbound id's range names its domain": a probe found the id on a
+  code-100 frame is the over-rate message's wire type (209, 259). It routed as order 209: it was
+  copied to the order-update stream, and it would have ended order 209's subscription had one
+  been open. Code 100 now goes to the notice stream before the id is classified.

@@ -4168,7 +4168,6 @@ async fn order_status_stream_skips_earlier_non_rejection_errors() {
     let cases = [
         (10148, "cannot be cancelled, state: Filled."),
         (161, "Cancel attempted when order is not in a cancellable state."),
-        (100, "Max rate of messages per second has been exceeded."),
         (10363, "Non-ASCII symbol in field PlaceOrderRequest.order.extOperator"),
     ];
     for (code, message) in cases {
@@ -4660,6 +4659,31 @@ async fn pending_orders_notice_reaches_named_orders() {
     assert!(one_shot.try_next_routed().is_none(), "1104 must not fail a one-shot shared request");
     let notice = tokio::time::timeout(TICK, notice_stream.next()).await.unwrap().unwrap().expect_notice();
     assert!(notice.is_system_message());
+}
+
+/// Code 100 with id 209 (live: the wire type of a contract details request)
+/// reaches the notice stream only: not order 209, not the order-update
+/// stream, and it fails no one-shot.
+#[tokio::test]
+async fn message_rate_notice_reaches_the_notice_stream_only() {
+    use crate::messages::MESSAGE_RATE_EXCEEDED_CODE;
+    const MESSAGE_RATE_MSG: &str = "Max rate of messages per second has been exceeded:max=50 rec=109 (1)";
+
+    let (stream, bus) = make_bus();
+    let mut notice_stream = bus.notice_subscribe();
+    let mut updates = bus.create_order_update_subscription().await.unwrap();
+    let mut one_shot = bus.send_shared_request(OutgoingMessages::RequestIds, vec![]).await.unwrap();
+    let mut order_209 = bus.send_order_request(OrderId::from(209), vec![]).await.unwrap();
+
+    stream.push_inbound(error_frame(209, MESSAGE_RATE_EXCEEDED_CODE, MESSAGE_RATE_MSG));
+    bus.read_and_route_message().await.unwrap();
+
+    let notice = tokio::time::timeout(TICK, notice_stream.next()).await.unwrap().unwrap().expect_notice();
+    assert_eq!((notice.code, notice.request_id), (MESSAGE_RATE_EXCEEDED_CODE, None));
+    assert_eq!(notice.message, MESSAGE_RATE_MSG);
+    assert!(try_next_routed(&mut order_209).await.is_none(), "order 209 got the frame");
+    assert!(try_next_routed(&mut updates).await.is_none(), "order-update stream got the frame");
+    assert!(one_shot.try_next_routed().is_none(), "code 100 must not fail a one-shot shared request");
 }
 
 /// A 1104 whose text names no readable id reaches the notice stream only.

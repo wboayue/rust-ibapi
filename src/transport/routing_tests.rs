@@ -360,6 +360,31 @@ fn order_update_notice_gating() {
     assert!(order_update_notice(&request_less).is_none());
 }
 
+/// Code 100 carries the wire type of the over-rate message as its id (live:
+/// 209 and 259). Whatever the id, it is a notice for the notice stream, with
+/// no id, and no order-update copy.
+#[test]
+fn classify_error_message_rate_is_notice_only() {
+    use crate::messages::MESSAGE_RATE_EXCEEDED_CODE;
+
+    for request_id in [209, 259, RequestId::nth(3).raw(), UNSPECIFIED_REQUEST_ID] {
+        let payload = DecodedError {
+            request_id,
+            error_code: MESSAGE_RATE_EXCEEDED_CODE,
+            error_message: "Max rate of messages per second has been exceeded:max=50 rec=109 (1)".into(),
+            ..Default::default()
+        };
+        assert!(order_update_notice(&payload).is_none(), "id {request_id}");
+        match classify_error(payload) {
+            ErrorDisposition::NoticeOnly(notice) => {
+                assert_eq!(notice.code, MESSAGE_RATE_EXCEEDED_CODE, "id {request_id}");
+                assert_eq!(notice.request_id, None, "id {request_id}");
+            }
+            other => panic!("id {request_id}: expected NoticeOnly, got {other:?}"),
+        }
+    }
+}
+
 /// An error frame's id picks the request or order side by range.
 #[test]
 fn classify_error_routes_by_id_range() {

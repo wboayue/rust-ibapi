@@ -313,7 +313,7 @@ impl<S: TapSender> OrderTaps<S> {
     /// ([`NoticeCategory::OrderChangeRejection`](crate::notices::NoticeCategory::OrderChangeRejection))
     /// changed nothing, so a 10148 or 10147 for an order filled before this
     /// connection must not end a wait that would find the fill; and an
-    /// uncategorized code (161, 100, 10363) has no recording that shows TWS
+    /// uncategorized code (161, 10363) has no recording that shows TWS
     /// discarding the order. The wait then ends on a status or at its deadline.
     pub(crate) fn publish_rejection(&self, id: WireId, item: &RoutedItem, floor: OrderId) {
         let (WireId::Order(order_id), RoutedItem::Error(Error::Notice(notice))) = (id, item) else {
