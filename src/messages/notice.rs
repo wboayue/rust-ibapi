@@ -118,7 +118,8 @@ pub(crate) const ORDER_HELD_FOR_LOCATE_CODE: i32 = 404;
 /// type of the message that went over (contract details and market data type requests), not a
 /// request or an order, and the client reads every code-100 id that way (live: 2026-12-10, paper;
 /// `docs/wire-facts/protocol.md#code-100-counts-message-rate-breaches-and-the-third-closes-the-connection`).
-pub(crate) const MESSAGE_RATE_EXCEEDED_CODE: i32 = 100;
+/// [`Notice::message_rate_breach_count`] reads which breach a notice reports.
+pub const MESSAGE_RATE_EXCEEDED_CODE: i32 = 100;
 
 /// "No security definition has been found for the request".
 pub(crate) const NO_SECURITY_DEFINITION_CODE: i32 = 200;
@@ -1047,6 +1048,43 @@ impl Notice {
         let (_, ids) = self.message.rsplit_once(':')?;
         let ids = ids.trim();
         ids.strip_suffix(',').unwrap_or(ids).split(',').map(|id| id.trim().parse().ok()).collect()
+    }
+
+    /// The number TWS puts at the end of an error 100 ("Max rate of messages per second has been
+    /// exceeded"): its count of the times this connection has gone over the message rate.
+    /// `None` for every other notice.
+    ///
+    /// TWS closes the connection about half a second after the notice numbered 3. Up to then
+    /// it goes on answering requests, so 1 and 2 are a warning to slow down. The count did not
+    /// fall back in five minutes, and a new connection starts again at 1 (live: 2026-12-10,
+    /// paper;
+    /// `docs/wire-facts/protocol.md#code-100-counts-message-rate-breaches-and-the-third-closes-the-connection`).
+    /// TWS sends these only when the gateway is set to reject messages above the rate.
+    ///
+    /// The number comes from the message text, which TWS writes in English on the paper
+    /// account probed. A TWS set to another language was not probed; a message this method
+    /// cannot read gives `None`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::notices::{Notice, MESSAGE_RATE_EXCEEDED_CODE};
+    ///
+    /// let notice = Notice {
+    ///     request_id: None,
+    ///     code: MESSAGE_RATE_EXCEEDED_CODE,
+    ///     message: "Max rate of messages per second has been exceeded:max=50 rec=109 (2)".into(),
+    ///     error_time: None,
+    ///     advanced_order_reject_json: None,
+    /// };
+    /// assert_eq!(notice.message_rate_breach_count(), Some(2));
+    /// ```
+    pub fn message_rate_breach_count(&self) -> Option<u32> {
+        if self.code != MESSAGE_RATE_EXCEEDED_CODE {
+            return None;
+        }
+        let (_, count) = self.message.trim_end().rsplit_once('(')?;
+        count.strip_suffix(')')?.parse().ok()
     }
 
     /// What this notice says about a cancel of an order: 202 (cancelled), 10147

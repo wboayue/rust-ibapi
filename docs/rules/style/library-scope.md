@@ -13,7 +13,7 @@ triggers:
   - adding a public item, or reviewing a PR that adds one
 symbols: [Quote, account_summary_snapshots, resubscribing, between, Notice]
 related: [review-claims, restrict-after-callers, narrow-reexports, param-budget, user-docs-sync]
-precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1272", "#1385", "#1401", "#1408", "#1525", "#1538", "#1542", "#1595", "#1615"]
+precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1272", "#1385", "#1401", "#1408", "#1525", "#1538", "#1542", "#1595", "#1615", "#1628"]
 ---
 
 A public item belongs in `ibapi` when at least one holds:
@@ -124,3 +124,6 @@ leaves a deprecated shape behind.
   inside one `fetch` from outside it (condition 1). The result is `Ok` with
   `HistoricalData::start` where the bars begin, as `historical_ticks(..).between().limit()`
   reports `from`.
+- #1628 — `Notice::message_rate_breach_count` and a public `MESSAGE_RATE_EXCEEDED_CODE`: in under
+  condition 3. The method reads the number TWS puts at the end of one error 100 and applies no
+  policy; slowing down on 1 or 2 stays with the caller.

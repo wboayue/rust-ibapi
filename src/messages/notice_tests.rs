@@ -849,6 +849,47 @@ fn advanced_order_reject_json_serde() {
 }
 
 #[test]
+fn message_rate_breach_count_reads_100() {
+    // The first three messages are as the paper Gateway sent them
+    // (docs/wire-facts/protocol.md#code-100-counts-message-rate-breaches-and-the-third-closes-the-connection).
+    let cases = [
+        ("Max rate of messages per second has been exceeded:max=50 rec=109 (1)", Some(1)),
+        ("Max rate of messages per second has been exceeded:max=50 rec=4183 (2)", Some(2)),
+        ("Max rate of messages per second has been exceeded:max=50 rec=60 (3)", Some(3)),
+        ("Max rate of messages per second has been exceeded:max=50 rec=60 (3)  ", Some(3)),
+        ("Max rate of messages per second has been exceeded:max=50 rec=60", None),
+        ("Max rate of messages per second has been exceeded:max=50 rec=60 ()", None),
+        ("Max rate of messages per second has been exceeded:max=50 rec=60 (x)", None),
+        ("Max rate of messages per second has been exceeded:max=50 rec=60 (-1)", None),
+        ("Max rate of messages per second has been exceeded:max=50 rec=60 (2", None),
+        ("Max rate of messages per second has been exceeded:max=50 rec=60 (2) more", None),
+        ("Max rate of messages per second has been exceeded:max=50 rec=60 (99999999999)", None),
+        ("Max rate of messages per second has been exceeded (x):max=50 rec=60 (2)", Some(2)),
+        ("", None),
+    ];
+    for (message, expected) in cases {
+        assert_eq!(
+            helpers::test_notice(MESSAGE_RATE_EXCEEDED_CODE, message).message_rate_breach_count(),
+            expected,
+            "{message:?}"
+        );
+    }
+    assert_eq!(
+        helpers::test_notice(101, "Max number of tickers has been reached (1)").message_rate_breach_count(),
+        None
+    );
+
+    // Through the decoder: the frame as TWS sends it, with a message type as its id.
+    let frame = helpers::proto_error_response(
+        209,
+        MESSAGE_RATE_EXCEEDED_CODE,
+        "Max rate of messages per second has been exceeded:max=50 rec=109 (1)",
+    );
+    let notice = Notice::from(&frame);
+    assert_eq!((notice.request_id, notice.message_rate_breach_count()), (None, Some(1)));
+}
+
+#[test]
 fn is_hmds_no_data_reads_code_and_message() {
     const NO_DATA: &str = "Historical Market Data Service error message:HMDS query returned no data: AAPL@SMART Trades";
     let cases = [

@@ -60,6 +60,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is then later than the range's start, and `between(start, data.start)` fetches the rest. Each
   request of a split counts toward IB's 60 in ten minutes, so the maximum bounds what one `fetch`
   spends of it (#1615).
+- `Notice::message_rate_breach_count()` reads the number at the end of error 100 ("Max rate of
+  messages per second has been exceeded:max=50 rec=109 (2)"): TWS's count of the times the
+  connection has gone over the message rate. On the paper Gateway, set to reject messages above
+  the rate, TWS closed the connection after the notice numbered 3, so 1 and 2 are a warning to
+  slow down. The code is `MESSAGE_RATE_EXCEEDED_CODE` (#1628).
 
 ### Changed
 
