@@ -574,15 +574,17 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     ///
     /// For a `between` range over 2000 seconds of one-second bars, this sends one request per
     /// 2000 seconds or less, starting at least 0.5 seconds apart, each with its own one-shot
-    /// timeout. An HMDS no-data reply (error 162) counts as an empty page; when every request
-    /// draws one, the first is returned, as for a single request. IB documents a limit of 60
-    /// requests for bars of 30 seconds or less in any ten minutes, shared with every other
-    /// historical request on the account, and refuse more with a pacing violation (error 162),
-    /// as they do a request identical to one sent in the last 15 seconds (live: 2026-12-03). A
-    /// failure after the first request returns [`Error::BarsBetween`] with the bars already
-    /// fetched: to finish the range, fetch `between(start, partial.fetched.start)` once the
-    /// pacing window allows. A client built with a [`HistoricalPacer`](crate::market_data::historical::HistoricalPacer)
-    /// holds each request until the pacer has a slot for it.
+    /// timeout. An HMDS no-data reply (error 162,
+    /// [`Notice::is_hmds_no_data`](crate::notices::Notice::is_hmds_no_data)) counts as an empty
+    /// page; when every request draws one, the first is returned, as for a single request. IB
+    /// documents a limit of 60 requests for bars of 30 seconds or less in any ten minutes, shared
+    /// with every other historical request on the account, and refuse more with a pacing violation
+    /// (error 162), as they do a request identical to one sent in the last 15 seconds (live:
+    /// 2026-12-03). A failure after the first request returns [`Error::BarsBetween`] with the bars
+    /// already fetched: to finish the range, fetch `between(start, partial.fetched.start)` once the
+    /// pacing window allows. A client built with a
+    /// [`HistoricalPacer`](crate::market_data::historical::HistoricalPacer) holds each request
+    /// until the pacer has a slot for it.
     ///
     /// # Errors
     /// - [`Error::Validation`] with [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange)
@@ -875,15 +877,17 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     ///
     /// For a `between` range over 2000 seconds of one-second bars, this sends one request per
     /// 2000 seconds or less, starting at least 0.5 seconds apart, each with its own one-shot
-    /// timeout. An HMDS no-data reply (error 162) counts as an empty page; when every request
-    /// draws one, the first is returned, as for a single request. IB documents a limit of 60
-    /// requests for bars of 30 seconds or less in any ten minutes, shared with every other
-    /// historical request on the account, and refuse more with a pacing violation (error 162),
-    /// as they do a request identical to one sent in the last 15 seconds (live: 2026-12-03). A
-    /// failure after the first request returns [`Error::BarsBetween`] with the bars already
-    /// fetched: to finish the range, fetch `between(start, partial.fetched.start)` once the
-    /// pacing window allows. A client built with a [`HistoricalPacer`](crate::market_data::historical::HistoricalPacer)
-    /// holds each request until the pacer has a slot for it.
+    /// timeout. An HMDS no-data reply (error 162,
+    /// [`Notice::is_hmds_no_data`](crate::notices::Notice::is_hmds_no_data)) counts as an empty
+    /// page; when every request draws one, the first is returned, as for a single request. IB
+    /// documents a limit of 60 requests for bars of 30 seconds or less in any ten minutes, shared
+    /// with every other historical request on the account, and refuse more with a pacing violation
+    /// (error 162), as they do a request identical to one sent in the last 15 seconds (live:
+    /// 2026-12-03). A failure after the first request returns [`Error::BarsBetween`] with the bars
+    /// already fetched: to finish the range, fetch `between(start, partial.fetched.start)` once the
+    /// pacing window allows. A client built with a
+    /// [`HistoricalPacer`](crate::market_data::historical::HistoricalPacer) holds each request
+    /// until the pacer has a slot for it.
     ///
     /// # Errors
     /// - [`Error::Validation`] with [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange)

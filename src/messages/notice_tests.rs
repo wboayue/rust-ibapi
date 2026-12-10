@@ -860,6 +860,12 @@ fn is_hmds_no_data_reads_code_and_message() {
             "Historical Market Data Service error message:invalid step: 1",
             false,
         ),
+        (
+            "162 no trade series",
+            162,
+            "Historical Market Data Service error message:No historical market data for EUR/CASH@FXSUBPIP Last 3600",
+            false,
+        ),
         ("other code, no-data text", 200, NO_DATA, false),
     ];
     for (case, code, message, expected) in cases {
