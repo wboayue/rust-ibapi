@@ -8,7 +8,7 @@
 //! before its own end in wall-clock time if that is earlier: a duration in trading time covers at
 //! least as much wall-clock time, so the bars in between, if any, came back already. Each request
 //! so moves back at least one limit, and a range of `n` limits takes at most `n` requests. Paging
-//! stops once a request covers `start`.
+//! stops once a request covers `start`, or after the caller's maximum number of requests.
 //!
 //! Unlike [`TickPages`](super::tick_pages::TickPages), an empty page does not stop paging: an
 //! empty window of trading time (a halt, a session break, an illiquid contract) says nothing about
@@ -42,6 +42,10 @@ pub(crate) struct BarPages {
     no_data: Option<Error>,
     /// Whether any request returned bars, even none in the range.
     any_reply: bool,
+    /// The most requests to send, when the caller set one.
+    max_requests: Option<u32>,
+    /// The requests answered so far, empty pages included.
+    requests: u32,
 }
 
 impl BarPages {
@@ -55,11 +59,23 @@ impl BarPages {
             pages: Vec::new(),
             no_data: None,
             any_reply: false,
+            max_requests: None,
+            requests: 0,
         }
     }
 
-    /// The end date and duration of the next request, or `None` once the requests reach `start`.
+    /// Stops paging after `max_requests` requests, empty pages included; `None` pages to `start`.
+    pub(crate) fn with_max_requests(mut self, max_requests: Option<u32>) -> Self {
+        self.max_requests = max_requests;
+        self
+    }
+
+    /// The end date and duration of the next request, or `None` once the requests reach `start`
+    /// or number the caller's maximum.
     pub(crate) fn next_request(&self) -> Option<(OffsetDateTime, Duration)> {
+        if self.max_requests.is_some_and(|max| self.requests >= max) {
+            return None;
+        }
         let end = self.request_end?;
         Some((end, covering_duration((end - self.start).min(self.limit))))
     }
@@ -88,6 +104,7 @@ impl BarPages {
         let Some(request_end) = self.request_end else {
             return;
         };
+        self.requests += 1;
         let before = BarTimestamp::from(request_end);
         let bars: Vec<Bar> = bars.into_iter().filter(|bar| bar.date < before).collect();
         let next_end = match bars.iter().map(|bar| bar.date).min() {
@@ -102,8 +119,14 @@ impl BarPages {
     }
 
     /// The bars in `[start, end)`, oldest first, or the first no-data notice when every request
-    /// drew one.
+    /// drew one. When the caller's maximum stopped the requests short of `start`: the bars in
+    /// `[from, end)`, where `from` is the end the next request would have had, as the result's
+    /// `start`.
     pub(crate) fn finish(mut self) -> Result<HistoricalData, Error> {
+        if let Some(from) = self.request_end {
+            let end = self.end;
+            return Ok(self.fetched(from).trim_to(from, end));
+        }
         if !self.any_reply {
             if let Some(no_data) = self.no_data.take() {
                 return Err(no_data);

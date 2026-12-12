@@ -49,6 +49,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Notice::is_hmds_no_data()` is public: `true` for error 162 with the text "HMDS query
   returned no data", a historical data request that matched no data. Error 162 also carries
   rejections such as a pacing violation, and only the message distinguishes between them (#1595).
+- `historical_data(..).between(..).max_requests(n)` (sync and async) stops a split `fetch` of
+  1-second bars after `n` requests and returns `Ok` with the bars fetched. `HistoricalData::start`
+  is then later than the range's start, and `between(start, data.start)` fetches the rest. Each
+  request of a split counts toward IB's 60 in ten minutes, so the maximum bounds what one `fetch`
+  spends of it (#1615).
 
 ### Changed
 

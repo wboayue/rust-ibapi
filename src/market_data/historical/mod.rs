@@ -650,7 +650,9 @@ pub struct HistogramEntry {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HistoricalData {
-    /// Start timestamp of the requested window.
+    /// Start timestamp of the requested window. Later than the start asked for when
+    /// [`max_requests`](HistoricalDataBuilder::max_requests) stopped a split `fetch`: the bars
+    /// are complete from here to `end`.
     pub start: OffsetDateTime,
     /// End timestamp of the requested window.
     pub end: OffsetDateTime,

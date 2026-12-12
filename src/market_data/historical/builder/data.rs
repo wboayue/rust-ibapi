@@ -42,6 +42,7 @@ pub struct HistoricalDataBuilder<'a, C, D = Missing> {
     dates: D,
     buffer_limit: Option<usize>,
     request_timeout: Option<std::time::Duration>,
+    max_requests: Option<u32>,
     // In a `Mutex` only so the builder stays `Sync` for an `on_sent` that is not; never locked.
     on_sent: Mutex<Box<OnSent<'a>>>,
 }
@@ -58,6 +59,7 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
             dates: Missing,
             buffer_limit: None,
             request_timeout: None,
+            max_requests: None,
             // A zero-sized closure: boxing it does not allocate.
             on_sent: Mutex::new(Box::new(|_| {})),
         }
@@ -173,7 +175,8 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
     /// requests of up to 2000 seconds each. A full 6.5-hour U.S. equities regular session takes
     /// 12 requests when each full page covers exactly 2000 seconds of wall-clock time. IB's pacing
     /// rules allow 60 such requests in any ten minutes, so a longer range can end in a pacing
-    /// violation; see `fetch`. `subscribe` sends a single request and rejects a range that needs
+    /// violation; see `fetch`. [`max_requests`](HistoricalDataBuilder::max_requests) stops the
+    /// split after a number of requests. `subscribe` sends a single request and rejects a range that needs
     /// splitting. Other bar sizes are never split. TWS still applies its
     /// bar-size step limit (error 162), and a large request is slow: a month of 1-minute ES
     /// bars took over a minute (live: 2026-11-22).
@@ -249,6 +252,57 @@ impl<C> HistoricalDataBuilder<'_, C, Between> {
     /// ```
     pub fn request_timeout(mut self, timeout: std::time::Duration) -> Self {
         self.request_timeout = Some(timeout);
+        self
+    }
+
+    /// Stop a split `fetch` after `requests` requests, and return the bars fetched so far.
+    ///
+    /// `fetch` splits a range of one-second bars over 2000 seconds into one request per 2000
+    /// seconds or less, from `end` backward (see [`between`](HistoricalDataBuilder::between)).
+    /// With a maximum, it sends at most `requests` of them, counting a request that drew the
+    /// no-data reply, and then returns `Ok` with the bars it has. [`HistoricalData::start`] says
+    /// where they begin: the range's `start` when the requests covered the range, and a later
+    /// time when the maximum stopped them. The bars are complete from that time to `end`, so
+    /// `between(start, data.start)` fetches the rest. A result that stopped early can hold no
+    /// bars, when each of its requests drew the no-data reply.
+    ///
+    /// The maximum bounds what one `fetch` spends of IB's pacing budget: each request counts
+    /// toward the 60 allowed in ten minutes, a no-data reply included
+    /// (`docs/wire-facts/market-data.md#one-second-bar-requests-are-refused-under-three-pacing-rules`).
+    /// A request resent after a connection reset is not counted again here.
+    ///
+    /// It has no effect on a range one request serves. `fetch` returns
+    /// [`Error::InvalidArgument`] for a maximum of `0`, and `subscribe`, which sends one request,
+    /// returns it for any maximum.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::{BarSize, HistoricalData};
+    /// use time::macros::datetime;
+    /// use time::OffsetDateTime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// let (start, end) = (datetime!(2026-12-11 14:30 UTC), datetime!(2026-12-11 21:00 UTC));
+    /// // A full session is 12 requests; `fetch` on this takes the latest 4.
+    /// let request = client
+    ///     .historical_data(&contract, BarSize::Sec)
+    ///     .between(start, end)
+    ///     .max_requests(4);
+    /// # }
+    ///
+    /// // `request.fetch()` (`.fetch().await` on the async client) returns the `HistoricalData`.
+    /// // Given that, and the start of the range asked for:
+    /// fn report(data: &HistoricalData, start: OffsetDateTime) {
+    ///     if data.start > start {
+    ///         println!("{} bars from {}; [{start}, {}) is still to fetch", data.bars.len(), data.start, data.start);
+    ///     }
+    /// }
+    /// ```
+    pub fn max_requests(mut self, requests: u32) -> Self {
+        self.max_requests = Some(requests);
         self
     }
 }
@@ -527,6 +581,7 @@ println!("received {} bars", data.bars.len());
             dates,
             buffer_limit: self.buffer_limit,
             request_timeout: self.request_timeout,
+            max_requests: self.max_requests,
             on_sent: self.on_sent,
         }
     }
@@ -553,6 +608,11 @@ impl<C, D: DateSpec> HistoricalDataBuilder<'_, C, D> {
                 "historical_data().fetch(): buffer_limit applies to .subscribe() and .subscribe_with_updates() only".to_owned(),
             ));
         }
+        if self.max_requests == Some(0) {
+            return Err(Error::InvalidArgument(
+                "historical_data().between().max_requests(): must be at least 1".to_owned(),
+            ));
+        }
         self.dates.resolve(self.contract, self.bar_size)
     }
 
@@ -563,13 +623,18 @@ impl<C, D: DateSpec> HistoricalDataBuilder<'_, C, D> {
         // none, and `resolve` already rejected its range if it needs paging.
         resolved.end_date?;
         let limit = max_request_span(self.bar_size).filter(|limit| end - start > *limit)?;
-        Some(BarPages::new(start, end, limit))
+        Some(BarPages::new(start, end, limit).with_max_requests(self.max_requests))
     }
 
     fn resolve_for_subscribe(&self) -> Result<Resolved, Error> {
         if self.request_timeout.is_some() {
             return Err(Error::InvalidArgument(
                 "historical_data().subscribe(): request_timeout applies to .fetch() only".to_owned(),
+            ));
+        }
+        if self.max_requests.is_some() {
+            return Err(Error::InvalidArgument(
+                "historical_data().subscribe(): max_requests applies to .fetch() only".to_owned(),
             ));
         }
         let resolved = self.dates.resolve(self.contract, self.bar_size)?;
@@ -639,7 +704,10 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// fetched: to finish the range, fetch `between(start, partial.fetched.start)` once the
     /// pacing window allows. A client built with a
     /// [`HistoricalPacer`](crate::market_data::historical::HistoricalPacer) holds each request
-    /// until the pacer has a slot for it.
+    /// until the pacer has a slot for it. With
+    /// [`max_requests`](HistoricalDataBuilder::max_requests) set, the split stops after that many
+    /// requests and returns `Ok` with the bars fetched: [`HistoricalData::start`] is then later
+    /// than the range's `start`, and the rest is `between(start, data.start)`.
     ///
     /// # Errors
     /// - [`Error::Validation`] with [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange)
@@ -649,8 +717,9 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     ///   [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
     ///   [`Duration`] that is not positive, or, with 1-second bars, over 2000 S. Nothing is sent.
     /// - [`Error::InvalidArgument`] for [`ending`](HistoricalDataBuilder::ending) on a continuous
-    ///   future, [`WhatToShow::Schedule`] (use `historical_schedule`), or if
-    ///   [`buffer_limit`](Self::buffer_limit) is set; nothing is sent.
+    ///   future, [`WhatToShow::Schedule`] (use `historical_schedule`), if
+    ///   [`buffer_limit`](Self::buffer_limit) is set, or for a
+    ///   [`max_requests`](HistoricalDataBuilder::max_requests) of `0`; nothing is sent.
     /// - [`Error::Notice`] when TWS rejects the request (e.g. 162, no data), or, for a split
     ///   range, rejects the first request.
     /// - [`Error::BarsBetween`] when a request after the first of a split range fails; it carries
@@ -787,7 +856,8 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// [`ending`](HistoricalDataBuilder::ending) on a continuous future,
     /// [`WhatToShow::AdjustedLast`] with an end date, [`WhatToShow::Schedule`], a `buffer_limit`
     /// outside `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT), or a
-    /// [`request_timeout`](HistoricalDataBuilder::request_timeout).
+    /// [`request_timeout`](HistoricalDataBuilder::request_timeout) or a
+    /// [`max_requests`](HistoricalDataBuilder::max_requests) setting, which apply to `fetch` only.
     ///
     /// # Examples
     ///
@@ -959,7 +1029,10 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// fetched: to finish the range, fetch `between(start, partial.fetched.start)` once the
     /// pacing window allows. A client built with a
     /// [`HistoricalPacer`](crate::market_data::historical::HistoricalPacer) holds each request
-    /// until the pacer has a slot for it.
+    /// until the pacer has a slot for it. With
+    /// [`max_requests`](HistoricalDataBuilder::max_requests) set, the split stops after that many
+    /// requests and returns `Ok` with the bars fetched: [`HistoricalData::start`] is then later
+    /// than the range's `start`, and the rest is `between(start, data.start)`.
     ///
     /// # Errors
     /// - [`Error::Validation`] with [`ValidationError::InvalidRange`](crate::builder::ValidationError::InvalidRange)
@@ -969,8 +1042,9 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     ///   [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
     ///   [`Duration`] that is not positive, or, with 1-second bars, over 2000 S. Nothing is sent.
     /// - [`Error::InvalidArgument`] for [`ending`](HistoricalDataBuilder::ending) on a continuous
-    ///   future, [`WhatToShow::Schedule`] (use `historical_schedule`), or if
-    ///   [`buffer_limit`](Self::buffer_limit) is set; nothing is sent.
+    ///   future, [`WhatToShow::Schedule`] (use `historical_schedule`), if
+    ///   [`buffer_limit`](Self::buffer_limit) is set, or for a
+    ///   [`max_requests`](HistoricalDataBuilder::max_requests) of `0`; nothing is sent.
     /// - [`Error::Notice`] when TWS rejects the request (e.g. 162, no data), or, for a split
     ///   range, rejects the first request.
     /// - [`Error::BarsBetween`] when a request after the first of a split range fails; it carries
@@ -1112,7 +1186,8 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// [`ending`](HistoricalDataBuilder::ending) on a continuous future,
     /// [`WhatToShow::AdjustedLast`] with an end date, [`WhatToShow::Schedule`], a `buffer_limit`
     /// outside `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT), or a
-    /// [`request_timeout`](HistoricalDataBuilder::request_timeout).
+    /// [`request_timeout`](HistoricalDataBuilder::request_timeout) or a
+    /// [`max_requests`](HistoricalDataBuilder::max_requests) setting, which apply to `fetch` only.
     ///
     /// # Examples
     ///

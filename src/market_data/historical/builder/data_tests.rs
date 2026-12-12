@@ -461,6 +461,72 @@ mod sync_tests {
     }
 
     #[test]
+    fn between_max_requests_stops_the_split_and_reports_where_the_bars_begin() {
+        let bus = super::split_bus(super::split_replies());
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
+        let contract = Contract::stock("AAPL").build();
+
+        let data = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_END)
+            .max_requests(2)
+            .fetch()
+            .expect("fetch should return the bars of two requests");
+
+        super::assert_split_requests(&bus, &contract, 2);
+        assert_eq!((data.start, data.end), (super::SPLIT_REQUESTS[2].0, super::SPLIT_END));
+        let dates: Vec<_> = data.bars.iter().map(|bar| bar.date).collect();
+        assert_eq!(dates, super::SPLIT_BARS[2..].iter().copied().map(Into::into).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn between_max_requests_at_or_over_the_split_fetches_the_range() {
+        let bus = super::split_bus(super::split_replies());
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
+        let contract = Contract::stock("AAPL").build();
+
+        let data = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_END)
+            .max_requests(3)
+            .fetch()
+            .expect("fetch should succeed");
+
+        super::assert_split_requests(&bus, &contract, 3);
+        super::assert_split_bars(&data, &super::SPLIT_BARS);
+    }
+
+    #[test]
+    fn between_max_requests_rejects_zero_and_subscribe() {
+        let bus = super::split_bus(super::split_replies());
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
+        let contract = Contract::stock("AAPL").build();
+
+        let zero = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_END)
+            .max_requests(0)
+            .fetch();
+        assert!(
+            matches!(&zero, Err(Error::InvalidArgument(message)) if message.contains("max_requests(): must be at least 1")),
+            "fetch: {zero:?}"
+        );
+
+        // `Subscription` has no `Debug`, so this message can't print the result.
+        let subscribed = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_REQUESTS[1].0, super::SPLIT_END)
+            .max_requests(1)
+            .subscribe();
+        assert!(
+            matches!(&subscribed, Err(Error::InvalidArgument(message)) if message.contains("max_requests applies to .fetch() only")),
+            "subscribe"
+        );
+
+        assert_eq!(request_message_count(&bus), 0);
+    }
+
+    #[test]
     fn between_split_no_data_page_preserves_populated_pages() {
         let mut replies = super::split_replies();
         replies[1] = super::no_data_reply(1);
@@ -575,6 +641,24 @@ mod sync_tests {
                 .what_to_show(WhatToShow::Trades)
                 .use_rth(true),
         );
+    }
+
+    #[test]
+    fn between_max_requests_leaves_a_single_request_range_as_it_is() {
+        let (client, bus) = client_with_data_pair();
+        let contract = Contract::stock("AAPL").build();
+        let end = datetime!(2026-11-23 16:30 UTC);
+        let start = end - time::Duration::seconds(2000);
+
+        let data = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(start, end)
+            .max_requests(1)
+            .fetch()
+            .expect("fetch should succeed");
+
+        assert_eq!(request_message_count(&bus), 1);
+        assert_eq!((data.start, data.end), (start, end));
     }
 
     #[test]
@@ -1401,6 +1485,76 @@ mod async_tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn between_max_requests_stops_the_split_and_reports_where_the_bars_begin() {
+        let bus = super::split_bus(super::split_replies());
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
+        let contract = Contract::stock("AAPL").build();
+
+        let data = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_END)
+            .max_requests(2)
+            .fetch()
+            .await
+            .expect("fetch should return the bars of two requests");
+
+        super::assert_split_requests(&bus, &contract, 2);
+        assert_eq!((data.start, data.end), (super::SPLIT_REQUESTS[2].0, super::SPLIT_END));
+        let dates: Vec<_> = data.bars.iter().map(|bar| bar.date).collect();
+        assert_eq!(dates, super::SPLIT_BARS[2..].iter().copied().map(Into::into).collect::<Vec<_>>());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn between_max_requests_at_or_over_the_split_fetches_the_range() {
+        let bus = super::split_bus(super::split_replies());
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
+        let contract = Contract::stock("AAPL").build();
+
+        let data = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_END)
+            .max_requests(3)
+            .fetch()
+            .await
+            .expect("fetch should succeed");
+
+        super::assert_split_requests(&bus, &contract, 3);
+        super::assert_split_bars(&data, &super::SPLIT_BARS);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn between_max_requests_rejects_zero_and_subscribe() {
+        let bus = super::split_bus(super::split_replies());
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
+        let contract = Contract::stock("AAPL").build();
+
+        let zero = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_END)
+            .max_requests(0)
+            .fetch()
+            .await;
+        assert!(
+            matches!(&zero, Err(Error::InvalidArgument(message)) if message.contains("max_requests(): must be at least 1")),
+            "fetch: {zero:?}"
+        );
+
+        // `Subscription` has no `Debug`, so this message can't print the result.
+        let subscribed = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_REQUESTS[1].0, super::SPLIT_END)
+            .max_requests(1)
+            .subscribe()
+            .await;
+        assert!(
+            matches!(&subscribed, Err(Error::InvalidArgument(message)) if message.contains("max_requests applies to .fetch() only")),
+            "subscribe"
+        );
+
+        assert_eq!(request_message_count(&bus), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn between_split_no_data_page_preserves_populated_pages() {
         let mut replies = super::split_replies();
         replies[1] = super::no_data_reply(1);
@@ -1521,6 +1675,25 @@ mod async_tests {
                 .what_to_show(WhatToShow::Trades)
                 .use_rth(true),
         );
+    }
+
+    #[tokio::test]
+    async fn between_max_requests_leaves_a_single_request_range_as_it_is() {
+        let (client, bus) = client_with_data_pair();
+        let contract = Contract::stock("AAPL").build();
+        let end = datetime!(2026-11-23 16:30 UTC);
+        let start = end - time::Duration::seconds(2000);
+
+        let data = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(start, end)
+            .max_requests(1)
+            .fetch()
+            .await
+            .expect("fetch should succeed");
+
+        assert_eq!(request_message_count(&bus), 1);
+        assert_eq!((data.start, data.end), (start, end));
     }
 
     #[tokio::test]

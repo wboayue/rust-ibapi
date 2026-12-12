@@ -91,6 +91,81 @@ fn last_request_asks_for_at_least_thirty_seconds() {
 
 /// What `finish` returns after each sequence of replies to a 2-request range: the first no-data
 /// notice only when no request returned bars, as a single request over the range would.
+// A range of three requests under a maximum: the requests stop at the maximum, and the result
+// starts where the next request would have ended.
+#[test]
+fn max_requests_stops_the_requests_and_reports_where_the_bars_begin() {
+    let (start, end) = (datetime!(2026-11-23 15:00 UTC), datetime!(2026-11-23 16:30 UTC));
+    let replies = || -> [Result<HistoricalData, Error>; 3] {
+        let ok = |times: &[OffsetDateTime]| {
+            Ok(HistoricalData {
+                start,
+                end,
+                bars: bars(times),
+            })
+        };
+        [
+            ok(&[datetime!(2026-11-23 15:56:40 UTC), datetime!(2026-11-23 16:29:59 UTC)]),
+            Err(notice(162, NO_DATA)),
+            ok(&[datetime!(2026-11-23 15:00:00 UTC), datetime!(2026-11-23 15:23:19 UTC)]),
+        ]
+    };
+    // (maximum, requests sent, start of the result, bars)
+    type Case = (Option<u32>, usize, OffsetDateTime, Vec<OffsetDateTime>);
+    let page_1 = vec![datetime!(2026-11-23 15:56:40 UTC), datetime!(2026-11-23 16:29:59 UTC)];
+    let all = vec![
+        datetime!(2026-11-23 15:00:00 UTC),
+        datetime!(2026-11-23 15:23:19 UTC),
+        datetime!(2026-11-23 15:56:40 UTC),
+        datetime!(2026-11-23 16:29:59 UTC),
+    ];
+    let cases: [Case; 5] = [
+        (Some(1), 1, datetime!(2026-11-23 15:56:40 UTC), page_1.clone()),
+        // The second request drew no data: the next would end one limit before it.
+        (Some(2), 2, datetime!(2026-11-23 15:23:20 UTC), page_1),
+        (Some(3), 3, start, all.clone()),
+        (Some(4), 3, start, all.clone()),
+        (None, 3, start, all),
+    ];
+
+    for (max_requests, sent, from, times) in cases {
+        let mut pages = BarPages::new(start, end, LIMIT).with_max_requests(max_requests);
+        let mut count = 0;
+        for reply in replies() {
+            if pages.next_request().is_none() {
+                break;
+            }
+            count += 1;
+            pages = pages.with_response(reply).expect("page");
+        }
+        assert_eq!(count, sent, "{max_requests:?}: requests");
+        assert_eq!(pages.next_request(), None, "{max_requests:?}: no further request");
+        let data = pages.finish().expect("bars");
+        assert_eq!((data.start, data.end), (from, end), "{max_requests:?}: window");
+        let got: Vec<_> = data.bars.iter().map(|bar| bar.date).collect();
+        assert_eq!(
+            got,
+            times.into_iter().map(BarTimestamp::from).collect::<Vec<_>>(),
+            "{max_requests:?}: bars"
+        );
+    }
+}
+
+// Every request under the maximum drew no data: an empty result that starts where the next
+// request would have ended, not the notice, since the requests did not reach `start`.
+#[test]
+fn max_requests_with_only_no_data_pages_returns_an_empty_result() {
+    let (start, end) = (datetime!(2026-11-23 15:00 UTC), datetime!(2026-11-23 16:30 UTC));
+    let mut pages = BarPages::new(start, end, LIMIT).with_max_requests(Some(2));
+    for _ in 0..2 {
+        pages = pages.with_response(Err(notice(162, NO_DATA))).expect("page");
+    }
+    assert_eq!(pages.next_request(), None);
+    let data = pages.finish().expect("an empty result");
+    assert_eq!((data.start, data.end), (datetime!(2026-11-23 15:23:20 UTC), end));
+    assert!(data.bars.is_empty());
+}
+
 #[test]
 fn finish_returns_no_data_only_when_every_request_drew_it() {
     let (start, end) = (datetime!(2026-11-23 15:00 UTC), datetime!(2026-11-23 15:40 UTC));
