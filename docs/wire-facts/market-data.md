@@ -552,6 +552,120 @@ TRADES, 2000 S.*
 - **Not probed:** how long after the first request a repeat is served again; whether a repeat
   with a different `whatToShow` or bar size counts as identical.
 
+### One-second bar requests are refused under three pacing rules
+
+*Live 2026-12-11 21:27Z to 2026-12-12 01:06Z (Friday, from after the US close into the weekend;
+forex closed from 22:00Z, crypto open), paper Gateway, server 226, client pacer off, client ids
+451 to 453. Requests are 1-second bars over 1800 S or 2000 S with an end time, without
+`keepUpToDate`, unless stated. The Gateway API setting that rejects messages above the allowed
+message rate was on until about 22:45Z and off after.*
+
+Each refusal below is 162 `Historical Market Data Service error message:Historical data request
+pacing violation`, answered in 60 to 250 ms. The text is the same for all three rules.
+
+- **Identical request.** A request repeated 0.3 s after it was served drew the refusal every
+  time (AAPL `TRADES` and EUR.USD `MIDPOINT`, also at 60 S; three repeats each, in both states
+  of the setting). The same repeat at 5, 10, 15 and 30 seconds and 1 minute (AAPL, three
+  requests per size) was served each time.
+- **60 in ten minutes.** Six runs served 60 requests with distinct end times and refused the
+  next: EUR.USD twice (once in each state of the setting), VOD on LSE, and AAPL three times.
+  The refusals went on until about ten minutes after the first counted request (EUR.USD:
+  first counted 21:27:04Z, refused at 21:36:47Z, served at 21:37:27Z). One EUR.USD request
+  was served 4 s before a strict 600 s sliding window would allow, so the window's exact form
+  is not settled.
+- The 60 is not per contract and not one count for the login. With EUR.USD refused, GBP.USD
+  was refused (6 of 6) while AAPL, MSFT and VOD were served; with AAPL and ESZ6 refused, VOD
+  was served. One count per group of instruments fits: forex pairs, US stocks, LSE stocks.
+  Which group a future belongs to is not settled: ESZ6 was refused along with AAPL in one
+  run, and in a later run 13 requests (3 US stock, 10 ES) followed within ten minutes by 53
+  US stock requests drew no refusal.
+- The 60 is shared across client ids. After 60 EUR.USD requests were served to client ids 451
+  (57) and 453 (3), the next on 451 was refused, and so were 3 of 3 on 453.
+- Requests with `keepUpToDate` count. 62 EUR.USD `MIDPOINT` opens with distinct durations,
+  each dropped after its first item: the first 53 were served and the last 9 refused, after 7
+  other 1-second requests served in the same ten minutes (7 + 53 = 60).
+- The no-data reply counts as a served request, under both rules. 162 `HMDS query returned no
+  data: ESU6@CME Trades` (an expired future): an identical repeat 0.3 s later drew the pacing
+  refusal on each of 3 repeats, and 60 distinct requests at 2 a second drew 24 no-data replies
+  and then 36 pacing refusals, at a point where the count stood at 32 served and 4 no-data
+  (32 + 28 = 60). With `keepUpToDate`: 33 no-data replies, then 27 AAPL requests served and
+  the 28th refused.
+- Other refusals do not count: 60 each of 321 (a future with no expiry), 200 (unknown symbol),
+  10372 and 162 `No market data permissions for IBIS STK` were sent, and after them exactly 60
+  requests were served before the first pacing refusal. Requests refused for pacing are not
+  counted either. Nor are requests for larger bars: 21 requests at 5 seconds and larger fell
+  inside a ten minutes whose count came to exactly 60 without them.
+- Larger bars drew no refusal. 62 EUR.USD `MIDPOINT` requests at each of 5, 10 and 15-second
+  bars, 186 in seven minutes, and 70 AAPL `TRADES` requests at 5 seconds in under three
+  minutes, were all served. Many were delayed instead, in a cycle of about 25 requests.
+- **Burst.** 70 EUR.USD `MIDPOINT` requests with distinct end times, each sent when the one
+  before was answered, 7.8 s in all: served in runs of 5 with 4 or 5 refusals between runs,
+  38 served and 32 refused. Sent at a fixed period, 12 requests each: every 200, 250 and 300
+  ms the sixth was refused (and one more later); every 350 ms all 12 were served. AAPL
+  `TRADES` at about 364 ms per request had its sixth refused 1.88 s after the first, and in
+  another run a sixth at 1.99 s was served. BTC `AGGTRADES` at 440 and 480 ms per request: 30
+  of 30 served. This fits IB's documented rule, no six requests within two seconds, for the
+  AAPL runs; EUR.USD was served a sixth at 1.75 s.
+- The burst count is per contract and `whatToShow`, shared across client ids. Two client ids
+  in parallel, 10 requests each with no gap: AAPL `TRADES` with MSFT `TRADES`, 20 of 20
+  served; AAPL `TRADES` with AAPL `MIDPOINT`, 19 of 20; AAPL `TRADES` on both, 14 of 20 (3
+  refused on each). One run of each.
+- Burst refusals did not count toward the 60: the 38 served in the 70-request run counted as
+  38.
+- Settles, for this Gateway: the 60 in ten minutes is enforced with a refusal at 1-second
+  bars, and it is not per connection. `between(..).fetch()` starts its requests 0.5 s apart,
+  slower than any spacing refused here.
+- **Not probed:** a live account; TWS (the
+  [30-second probe](#thirty-second-historical-bar-requests-slow-down-under-sustained-load) on
+  paper TWS drew no refusal); 30-second bars on the Gateway; regular trading hours; which instruments
+  share a count; the exact window of the 60 and of the burst rule; how long after a request
+  an identical one is served again.
+
+### A `BID_ASK` bar request counts twice toward the 60
+
+*Live 2026-12-12 00:55-00:56Z (Friday evening US, LSE closed), paper Gateway, server 226; one
+run.*
+
+- VOD on LSE, 1-second `BID_ASK` bars over 2000 S, 40 requests with distinct end times about
+  750 ms apart, with no VOD request in the three hours before: the first 30 returned 2000 bars
+  each, and the last 10 drew the
+  [pacing refusal](#one-second-bar-requests-are-refused-under-three-pacing-rules). Three
+  `MIDPOINT` requests 2 s apart straight after were refused too. A `TRADES` run on VOD
+  earlier that evening was served 60.
+- Agrees with IB's documentation that a `BID_ASK` request counts as two.
+- **Not probed:** another contract or bar size; `BID_ASK` with `keepUpToDate`; whether a
+  `BID_ASK` request counts twice toward the burst rule.
+
+### Delayed one-second bars stop 900 s before the request
+
+*Live 2026-12-12 00:44-00:52Z (Friday, US after-hours session), paper Gateway, server 226. AAPL
+on SMART, extended hours, on an account without live data for it.*
+
+- A request ending now for 2000 S of 1-second `TRADES` bars, sent 00:46:22Z, returned 1101
+  bars, 00:13:02Z to 00:31:22Z: the bars stop 900 s before the send time, and the reply does
+  not reach further back to make up the count (2000 - 900 + 1). `MIDPOINT` the same. The
+  window reported with the bars is the full 2000 s to now.
+- The cut is at the send time less 900 s whatever the end time: requests sent 00:46:26Z to
+  00:46:35Z with ends 00:41:22Z and 00:36:22Z returned 1405 and 1707 bars, each stopping at
+  the send time less 900 s; ends 00:31:22Z and earlier returned 2000 bars.
+- A window wholly inside the 900 s draws the no-data reply: 600 S ending now returned 162
+  `Historical Market Data Service error message:HMDS query returned no data: AAPL@SMART
+  Trades` in 126 ms. 900 S returned 1 bar, 905 S 6 bars and 960 S 61. With `keepUpToDate`,
+  300 S drew the same 162.
+- With `keepUpToDate`, 2000 S: notice 2188 ("Up-to-the-second historical data requires
+  additional subscription for the API."), then 1101 bars, then the end frame for the full
+  2000 s. No update arrived in 40 s (`TRADES` and `MIDPOINT`), nor in 150 s on a 1200 S
+  `TRADES` request. At 5-second bars the same: 3600 S returned 538 bars, the last starting
+  918 s before the send, and no update in 60 s.
+- EUR.USD and crypto (BTC, ETH) on the same account were not held: their bars reached the
+  second before the request.
+- Settles that a caller polling the latest seconds of a delayed instrument gets the no-data
+  162, not an empty reply. An expired contract's no-data reply
+  [counts toward the 60](#one-second-bar-requests-are-refused-under-three-pacing-rules);
+  whether this form counts was not measured.
+- **Not probed:** the regular session, where a delayed stream may send updates; an instrument
+  other than AAPL; whether the no-data reply of this form counts toward the 60.
+
 ### Thirty-second historical bar requests slow down under sustained load
 
 *Live 2026-12-04 15:31-15:44 UTC (Friday, US regular hours), paper TWS, server 223; #1542, #1575.*
