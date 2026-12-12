@@ -78,7 +78,7 @@ fn validate_passes_historical_pacer_through() {
     state.historical_pacer = Some(pacer.clone());
     let passed = state.validate().expect("validate").historical_pacer.expect("pacer dropped");
     let now = std::time::Instant::now();
-    passed.reserve(now);
+    passed.reserve(now, 1);
     assert_eq!(pacer.reserved(now), 1);
 }
 
