@@ -9,11 +9,16 @@ use crate::transport::common::lock;
 /// window of time.
 ///
 /// IB documents a limit of 60 such requests in any ten minutes, counted across every connection
-/// to the account, and a pacing violation (error 162) for more. On paper TWS (server 223), going
-/// over that rate slowed replies, some past 20 s, and drew no error 162. Whether live accounts or
-/// other servers refuse instead, and whether the limit is per connection or per account, is
-/// unverified
+/// to the account, and a pacing violation (error 162) for more. On a paper Gateway (server 226)
+/// 1-second bars were refused that way: 60 requests served, the next refused, with the count
+/// shared across client ids and, it appears, kept per group of instruments (live:
+/// 2026-12-11;
+/// `docs/wire-facts/market-data.md#one-second-bar-requests-are-refused-under-three-pacing-rules`).
+/// On paper TWS (server 223), going over that rate at 30-second bars slowed replies, some past
+/// 20 s, and drew no error 162
 /// (`docs/wire-facts/market-data.md#thirty-second-historical-bar-requests-slow-down-under-sustained-load`).
+/// On the Gateway, 5-second to 15-second bars over that rate were delayed, not refused. Live
+/// accounts, and 30-second bars on the Gateway, are unverified.
 ///
 /// The library paces nothing unless a pacer is installed with `ClientBuilder::historical_pacer`.
 /// With one installed, a request over the budget waits for a slot and is never rejected: the
@@ -31,7 +36,7 @@ use crate::transport::common::lock;
 /// IB's other pacing rules are not enforced: no six requests for one contract and
 /// `whatToShow` within two seconds (`between(..).fetch()` spaces its own requests 0.5 s
 /// apart, so at most four fall in two seconds), and no request identical to one sent within 15
-/// seconds.
+/// seconds. The paper Gateway refused 1-second requests under both.
 ///
 /// # The limit
 ///
@@ -41,7 +46,8 @@ use crate::transport::common::lock;
 ///
 /// # Sharing
 ///
-/// IB documents one budget for every client on the account. Clones of a pacer share one
+/// IB documents one budget for every client on the account, and the paper Gateway shared its
+/// count across client ids. Clones of a pacer share one
 /// budget, so pass clones to every client connected to the account. Sync and async clients can share one. Requests from other applications
 /// are not seen; leave room for them with a smaller `requests`.
 ///

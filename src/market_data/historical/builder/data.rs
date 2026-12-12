@@ -579,7 +579,10 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// requests for bars of 30 seconds or less in any ten minutes, shared with every other
     /// historical request on the account, and refuse more with a pacing violation (error 162),
     /// as they do a request identical to one sent in the last 15 seconds (live: 2026-12-03). A
-    /// failure after the first request returns [`Error::BarsBetween`] with the bars already
+    /// paper Gateway refused the 61st 1-second request in ten minutes, counting the no-data
+    /// replies and the requests of other client ids (live: 2026-12-11;
+    /// `docs/wire-facts/market-data.md#one-second-bar-requests-are-refused-under-three-pacing-rules`).
+    /// A failure after the first request returns [`Error::BarsBetween`] with the bars already
     /// fetched: to finish the range, fetch `between(start, partial.fetched.start)` once the
     /// pacing window allows. A client built with a [`HistoricalPacer`](crate::market_data::historical::HistoricalPacer)
     /// holds each request until the pacer has a slot for it.
@@ -880,7 +883,10 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// requests for bars of 30 seconds or less in any ten minutes, shared with every other
     /// historical request on the account, and refuse more with a pacing violation (error 162),
     /// as they do a request identical to one sent in the last 15 seconds (live: 2026-12-03). A
-    /// failure after the first request returns [`Error::BarsBetween`] with the bars already
+    /// paper Gateway refused the 61st 1-second request in ten minutes, counting the no-data
+    /// replies and the requests of other client ids (live: 2026-12-11;
+    /// `docs/wire-facts/market-data.md#one-second-bar-requests-are-refused-under-three-pacing-rules`).
+    /// A failure after the first request returns [`Error::BarsBetween`] with the bars already
     /// fetched: to finish the range, fetch `between(start, partial.fetched.start)` once the
     /// pacing window allows. A client built with a [`HistoricalPacer`](crate::market_data::historical::HistoricalPacer)
     /// holds each request until the pacer has a slot for it.
