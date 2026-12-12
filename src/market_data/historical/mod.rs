@@ -531,6 +531,24 @@ impl Duration {
             Err(invalid_input("Duration", &self.to_string(), "count must be positive"))
         }
     }
+
+    /// `self`, or the error for a duration TWS refuses for `bar_size`: more than 2000 S of
+    /// 1-second bars, which TWS answers with error 162 "invalid step: 1" for an `S` count over
+    /// 2000 and for any count of `D`, `W`, `M` or `Y`
+    /// (`docs/wire-facts/market-data.md#one-second-bars-reach-back-at-most-2000-s`).
+    pub(crate) fn check_for(self, bar_size: BarSize) -> Result<Self, ValidationError> {
+        let Some(limit) = builder::date_spec::max_request_span(bar_size) else {
+            return Ok(self);
+        };
+        if self.unit == 'S' && i64::from(self.value) <= limit.whole_seconds() {
+            return Ok(self);
+        }
+        Err(invalid_input(
+            "Duration",
+            &self.to_string(),
+            "TWS serves at most 2000 S of 1-second bars per request (error 162)",
+        ))
+    }
 }
 
 impl Display for Duration {
