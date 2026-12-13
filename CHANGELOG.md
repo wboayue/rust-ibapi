@@ -48,6 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   they returned the tick dated 1970-01-01. A `between` request returns `TicksBetweenError` with
   the ticks fetched before that page, and no longer takes such a tick as reaching its start.
 
+- Cancelling an `account_updates` subscription (sync and async) now stops the account stream on
+  an IB Gateway that manages several accounts. The cancel omitted the account, and such a
+  gateway ignored it: no 2100, and the account frames went on. It now names the subscribed
+  account, `reqAccountUpdates(false, account)` as in the TWS API (#1600).
+
 ## [6.2.0] - 2026-12-05
 
 ### Added

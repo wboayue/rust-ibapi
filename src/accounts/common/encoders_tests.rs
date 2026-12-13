@@ -4,8 +4,8 @@ use crate::common::test_utils::helpers::assert_proto_msg_id;
 use crate::contracts::ContractId;
 use crate::messages::OutgoingMessages;
 use crate::testdata::builders::accounts::{
-    cancel_account_summary, cancel_account_updates_multi, cancel_pnl, cancel_pnl_single, request_current_time, request_current_time_in_millis,
-    request_family_codes, request_managed_accounts,
+    cancel_account_summary, cancel_account_updates, cancel_account_updates_multi, cancel_pnl, cancel_pnl_single, request_current_time,
+    request_current_time_in_millis, request_family_codes, request_managed_accounts,
 };
 use crate::testdata::builders::positions::{cancel_positions, cancel_positions_multi, request_positions};
 use crate::testdata::builders::RequestEncoder;
@@ -120,7 +120,20 @@ fn encode_request_account_updates_works() {
 
 #[test]
 fn encode_cancel_account_updates_works() {
-    let bytes = super::encode_cancel_account_updates().unwrap();
+    let account = AccountId("DU123".to_string());
+    let bytes = super::encode_cancel_account_updates(Some(&account)).unwrap();
+    assert_eq!(bytes, cancel_account_updates().account("DU123").encode_request());
+    assert_eq!(bytes, super::encode_request_account_updates(false, &account).unwrap());
+
+    // reqAccountUpdates(false, account): `subscribe` left at its default
+    // (false), as `some_bool` writes it, and the account named.
+    assert_proto_msg_id(&bytes, OutgoingMessages::RequestAccountData);
+    assert_eq!(&bytes[4..], b"\x12\x05DU123");
+}
+
+#[test]
+fn encode_cancel_account_updates_without_an_account() {
+    let bytes = super::encode_cancel_account_updates(None).unwrap();
     assert_proto_msg_id(&bytes, OutgoingMessages::RequestAccountData);
 
     use prost::Message;

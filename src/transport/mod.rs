@@ -42,7 +42,7 @@ pub(crate) use crate::subscriptions::common::RoutedItem;
 
 /// A request route's unread-item cap (`buffer_limit`), opened with
 /// `send_request_capped`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct BufferBound {
     /// The most unread items the route queues.
     pub limit: usize,

@@ -105,7 +105,14 @@ pub(in crate::accounts) fn encode_request_account_updates(subscribe: bool, accou
     ))
 }
 
-pub(in crate::accounts) fn encode_cancel_account_updates() -> Result<Vec<u8>, Error> {
+/// The cancel of [`encode_request_account_updates`]: `reqAccountUpdates(false, account)`,
+/// which names the subscribed account. A multi-account IB Gateway ignores a cancel
+/// without one (`docs/wire-facts/accounts.md#a-multi-account-ib-gateway-ignores-an-account-updates-cancel-without-the-account`);
+/// `None` still writes that cancel, for a caller that does not know the account.
+pub(in crate::accounts) fn encode_cancel_account_updates(account: Option<&AccountId>) -> Result<Vec<u8>, Error> {
+    if let Some(account) = account {
+        return encode_request_account_updates(false, account);
+    }
     use crate::messages::encode_protobuf_message;
     use prost::Message;
     let request = crate::proto::AccountDataRequest {

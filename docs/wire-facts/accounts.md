@@ -180,7 +180,9 @@ three runs; #1312.*
   starts that caller from the latest frames the client recorded on the stream
   (`transport::account_snapshot`).
 - Follow-up (*live 2026-11-26 23:59 UTC, paper TWS, server 223, single account*): the last
-  subscriber's cancel sends an explicit `subscribe=false` with the account field omitted.
+  subscriber's cancel then sent an explicit `subscribe=false` with the account field omitted
+  (it now names the account:
+  [a multi-account IB Gateway ignores the unnamed cancel](#a-multi-account-ib-gateway-ignores-an-account-updates-cancel-without-the-account)).
   Sending `true` then that cancel before reading produced the initial dump and
   `AccountDownloadEnd`, followed by 2100. A replacement `true` produced a second complete dump
   whether it was sent immediately after the cancel or after a 3 s wait. A named unsubscribe
@@ -190,6 +192,24 @@ three runs; #1312.*
   account has no second account to switch to, and no change happened in the window), an FA
   account, RTH, or an unsubscribe while a dump is stalled. A position that closes while the
   stream is live: [a zero row](#a-closed-position-stays-in-the-account-updates-as-a-zero-row).
+
+### A multi-account IB Gateway ignores an account updates cancel without the account
+
+*Live 2026-12-13 weekend, IB Gateway, server 228, two managed accounts, async.*
+
+- `reqAccountUpdates(true, account)` for one of the two accounts, then, after its
+  `AccountDownloadEnd`, the cancel `account_updates` wrote at the time: `AccountDataRequest`
+  with `subscribe=false` and no account code. No 2100 came for the rest of the recording.
+  `AccountUpdateTime` and `PortfolioValue` frames went on after the cancel, followed by a second
+  `AccountDownloadEnd`.
+- The single-account paper TWS above answered the same cancel with 2100. The TWS API's cancel
+  names the account, `reqAccountUpdates(false, accountCode)`; `account_updates` now writes the
+  account field, with `subscribe` omitted (false).
+- The named cancel on the same gateway, same day (the account field only, as
+  `account_updates` now writes it): 2100 came right after the `AccountDownloadEnd`, and no
+  account frame followed it for the rest of the session.
+- **Not probed:** whether the difference comes from the second account or from IB Gateway
+  rather than TWS.
 
 ### A closed position stays in the account updates as a zero row
 

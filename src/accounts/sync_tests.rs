@@ -292,7 +292,8 @@ fn account_updates() {
 
     assert!(request_message_count(&message_bus) >= 2, "Expected subscribe and cancel messages");
     assert_request(&message_bus, 0, &request_account_updates().account(TEST_ACCOUNT));
-    assert_request(&message_bus, 1, &cancel_account_updates());
+    // The cancel names the subscribed account: reqAccountUpdates(false, account).
+    assert_request(&message_bus, 1, &cancel_account_updates().account(TEST_ACCOUNT));
 }
 
 #[test]

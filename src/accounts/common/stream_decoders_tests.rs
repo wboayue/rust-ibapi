@@ -358,6 +358,16 @@ mod account_update_tests {
     }
 
     #[test]
+    fn cancel_message_names_the_context_account() {
+        let account = crate::accounts::AccountId("DU123".to_string());
+        let context = test_context().with_account(&account);
+        let bytes = AccountUpdate::cancel_message(TEST_SERVER_VERSION, None, Some(&context))
+            .unwrap()
+            .expect("type has a cancel");
+        assert_eq!(bytes, encoders::encode_request_account_updates(false, &account).unwrap());
+    }
+
+    #[test]
     fn response_message_ids() {
         assert_eq!(
             AccountUpdate::RESPONSE_MESSAGE_IDS,

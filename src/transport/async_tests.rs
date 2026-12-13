@@ -3682,7 +3682,7 @@ async fn bounded_historical_route_delivers_the_bars_after_10299() {
     let request_id = RequestId::nth(0);
     let context = DecoderContext::new(server_versions::PROTOBUF_HISTORICAL_DATA);
     let (stream, bus) = make_bus();
-    let bound = BufferBound::for_stream::<HistoricalDataFrame>(Some(4), context).unwrap();
+    let bound = BufferBound::for_stream::<HistoricalDataFrame>(Some(4), context.clone()).unwrap();
     let internal = bus.send_request_capped(request_id, vec![], bound).await.unwrap();
     let mut subscription: Subscription<HistoricalDataFrame> =
         Subscription::new_from_internal(internal, bus.clone(), Some(request_id.raw()), None, context);

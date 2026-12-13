@@ -342,7 +342,7 @@ impl Client {
             self.message_bus.clone(),
             None,
             None,
-            self.decoder_context(),
+            self.decoder_context().with_account(account),
         ))
     }
 

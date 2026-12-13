@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::accounts::AccountId;
 use crate::errors::Error;
 use crate::messages::{IncomingMessages, Notice, OutgoingMessages, ResponseMessage};
 
@@ -439,7 +440,7 @@ pub(crate) fn notice_outcome<T: StreamDecoder<T>>(notice: Notice, batch_ended: b
 }
 
 /// Context for decoding responses, providing all necessary state for decoders.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct DecoderContext {
     /// Server version for protocol compatibility
     pub server_version: i32,
@@ -453,6 +454,9 @@ pub struct DecoderContext {
     /// Whether this is a market data snapshot (`snapshot` or regulatory
     /// snapshot) rather than a stream.
     pub is_snapshot: bool,
+    /// The account of an account updates subscription, which its cancel
+    /// names: TWS's `reqAccountUpdates(false, account)`.
+    pub account: Option<AccountId>,
 }
 
 impl DecoderContext {
@@ -464,6 +468,7 @@ impl DecoderContext {
             is_smart_depth: false,
             keep_up_to_date: false,
             is_snapshot: false,
+            account: None,
         }
     }
 
@@ -489,6 +494,12 @@ impl DecoderContext {
     /// Set the market data snapshot flag
     pub fn with_snapshot(mut self, is_snapshot: bool) -> Self {
         self.is_snapshot = is_snapshot;
+        self
+    }
+
+    /// Set the account of an account updates subscription
+    pub fn with_account(mut self, account: &AccountId) -> Self {
+        self.account = Some(account.clone());
         self
     }
 }

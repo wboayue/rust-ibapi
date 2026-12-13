@@ -666,7 +666,7 @@ impl RequestEncoder for AccountUpdatesRequestBuilder {
 
     fn to_proto(&self) -> Self::Proto {
         proto::AccountDataRequest {
-            subscribe: Some(self.subscribe),
+            subscribe: some_bool(self.subscribe),
             acct_code: self.account.clone(),
         }
     }
@@ -1249,7 +1249,7 @@ pub fn request_account_updates() -> AccountUpdatesRequestBuilder {
 pub fn cancel_account_updates() -> AccountUpdatesRequestBuilder {
     AccountUpdatesRequestBuilder {
         subscribe: false,
-        account: None,
+        account: Some(TEST_ACCOUNT.to_string()),
     }
 }
 
