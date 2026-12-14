@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `MarketDataBuilder::streaming()` (sync and async) now undoes `regulatory_snapshot()` as well
+  as `snapshot()`. Previously `.regulatory_snapshot().streaming().subscribe()` still sent a
+  regulatory snapshot request where the caller asked for a stream (#1642).
+
 ## [6.3.1] - 2026-12-29
 
 ### Fixed
