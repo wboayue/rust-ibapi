@@ -1081,6 +1081,10 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// accepts that form and echoes the same instant as zoned text (see
     /// [`Order::good_till_date`](crate::orders::Order::good_till_date)). For a date with no
     /// time, use [`good_till_day`](Self::good_till_day).
+    /// [`build`](Self::build) keeps the expiry in the order only if the time in force at that
+    /// point is `GoodTillDate`: a later setter for another time in force, such as
+    /// [`day_order`](Self::day_order), drops it, and setting `GoodTillDate` again with
+    /// [`time_in_force`](Self::time_in_force) restores it.
     ///
     /// # Examples
     ///
@@ -1106,6 +1110,10 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// `yyyymmdd`. TWS accepts a date alone for GTD only and echoes it unchanged
     /// (live: 2026-12-02, paper; see [`Order::good_till_date`](crate::orders::Order::good_till_date)).
     /// TWS chooses the day's end and its zone; not probed.
+    /// [`build`](Self::build) keeps the date in the order only if the time in force at that
+    /// point is `GoodTillDate`: a later setter for another time in force, such as
+    /// [`day_order`](Self::day_order), drops it, and setting `GoodTillDate` again with
+    /// [`time_in_force`](Self::time_in_force) restores it.
     ///
     /// # Examples
     ///
@@ -2668,8 +2676,11 @@ impl<T> OrderBuilder<T, Action, OrderType> {
             order.good_after_time = time;
         }
 
-        if let Some(date_time) = self.fields.good_till_date {
-            order.good_till_date = date_time;
+        // The date belongs to GTD: it is left out when a later setter chose another time in force.
+        if order.tif == TimeInForce::GoodTillDate {
+            if let Some(date_time) = self.fields.good_till_date {
+                order.good_till_date = date_time;
+            }
         }
 
         if let Some(strategy) = self.fields.algo_strategy {

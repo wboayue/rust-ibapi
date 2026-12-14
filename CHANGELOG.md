@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- An order built with a time in force other than `TimeInForce::GoodTillDate` no longer carries
+  a date set earlier with `OrderBuilder::good_till_date` or `good_till_day`, as after
+  `.good_till_date(d).day_order()`. Previously `Order::good_till_date` kept it and it was sent
+  with the other time in force (#1641).
+
 ## [6.3.1] - 2026-12-29
 
 ### Fixed

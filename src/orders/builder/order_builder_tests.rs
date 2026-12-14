@@ -424,6 +424,61 @@ fn good_till_day_sends_a_bare_date() {
     assert_eq!(order.good_till_date, "20240630");
 }
 
+type BuiltOrderBuilder = OrderBuilder<Detached, Action, OrderType>;
+type TifSetter = fn(BuiltOrderBuilder) -> BuiltOrderBuilder;
+
+// The date belongs to GTD: build() leaves it out after any setter for another time in force.
+#[test]
+fn a_later_time_in_force_drops_the_good_till_date() {
+    let dated: [(&str, TifSetter, &str); 2] = [
+        (
+            "good_till_date",
+            |b| b.good_till_date(time::macros::datetime!(2024-06-30 23:59:59 UTC)),
+            "20240630 23:59:59 UTC",
+        ),
+        ("good_till_day", |b| b.good_till_day(time::macros::date!(2024 - 06 - 30)), "20240630"),
+    ];
+    let later: [(&str, TifSetter, TimeInForce); 11] = [
+        ("day_order", |b| b.day_order(), TimeInForce::Day),
+        ("good_till_canceled", |b| b.good_till_canceled(), TimeInForce::GoodTillCanceled),
+        ("good_till_crossing", |b| b.good_till_crossing(), TimeInForce::GoodTillCrossing),
+        ("day_till_canceled", |b| b.day_till_canceled(), TimeInForce::DayTillCanceled),
+        ("fill_or_kill", |b| b.fill_or_kill(), TimeInForce::FillOrKill),
+        ("immediate_or_cancel", |b| b.immediate_or_cancel(), TimeInForce::ImmediateOrCancel),
+        ("minutes", |b| b.minutes(), TimeInForce::Minutes),
+        ("time_in_force", |b| b.time_in_force(TimeInForce::Day), TimeInForce::Day),
+        ("at_auction", |b| b.at_auction(50.0), TimeInForce::Auction),
+        ("market_on_open", |b| b.market_on_open(), TimeInForce::OnOpen),
+        ("limit_on_open", |b| b.limit_on_open(50.0), TimeInForce::OnOpen),
+    ];
+
+    for (dated_name, set_date, sent) in dated {
+        for (later_name, set_tif, tif) in later.clone() {
+            let order = set_tif(set_date(Order::builder().buy(100).limit(50.0))).build().unwrap();
+            assert_eq!(order.tif, tif, "{dated_name} then {later_name}");
+            assert_eq!(order.good_till_date, "", "{dated_name} then {later_name}");
+            assert_eq!(encode_order(&order).good_till_date, None, "{dated_name} then {later_name}");
+        }
+
+        // Setting GTD again is not another time in force.
+        let order = set_date(Order::builder().buy(100).limit(50.0))
+            .time_in_force(TimeInForce::GoodTillDate)
+            .build()
+            .unwrap();
+        assert_eq!(order.tif, TimeInForce::GoodTillDate, "{dated_name}");
+        assert_eq!(order.good_till_date, sent, "{dated_name}");
+
+        // The check is on the time in force at build(): GTD set again after another one sends the date.
+        let order = set_date(Order::builder().buy(100).limit(50.0))
+            .day_order()
+            .time_in_force(TimeInForce::GoodTillDate)
+            .build()
+            .unwrap();
+        assert_eq!(order.tif, TimeInForce::GoodTillDate, "{dated_name}");
+        assert_eq!(order.good_till_date, sent, "{dated_name}");
+    }
+}
+
 #[test]
 fn good_after_time_sends_utc() {
     let client = MockClient;
