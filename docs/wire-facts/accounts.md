@@ -191,6 +191,27 @@ three runs; #1312.*
   account, RTH, or an unsubscribe while a dump is stalled. A position that closes while the
   stream is live: [a zero row](#a-closed-position-stays-in-the-account-updates-as-a-zero-row).
 
+### An unsubscribe ends account updates with or without the account code
+
+*Live 2026-12-15 06:51-06:53 UTC off-hours, paper IB Gateway, server 226, single account, sync;
+#1601.*
+
+- Each cancel form ran on its own fresh connection: `reqAccountUpdates(true, account)`, the
+  cancel 6 s later, then `true` for the account again 10 s after that. Inbound frames were
+  counted from `IBAPI_RECORDING_DIR`.
+- The subscribe gets the initial dump: 215 `AccountValue`, 1 `PortfolioValue`, 2
+  `AccountUpdateTime`, then `AccountDownloadEnd`.
+- `subscribe=false` with the account field omitted (the cancel `account_updates` sent before
+  #1601): one request-less 2100 "API client has been unsubscribed from account data.", then
+  nothing for 10 s. The second `true` got the full dump again with its end marker (same counts).
+- `subscribe=false` with the account, and `subscribe` omitted with the account (the C# client's
+  `createAccountDataRequestProto(false, acctCode)`): the same.
+- So IB Gateway, like TWS ([above](#a-second-reqaccountupdates-for-the-subscribed-account-draws-no-reply-unless-unsubscribed-first)),
+  ends the subscription whether or not the cancel names the account. Updates that keep
+  arriving after a cancel, with no 2100, mean the cancel never reached the gateway.
+- **Not probed:** the 3-minute `AccountUpdateTime` cadence after a cancel (the window was 10 s),
+  RTH, an FA or multi-account login.
+
 ### A closed position stays in the account updates as a zero row
 
 *Live 2026-12-01 14:58-15:04 UTC RTH, paper IB Gateway, server 226, single account, async;
