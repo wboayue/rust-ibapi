@@ -1249,7 +1249,7 @@ pub fn request_account_updates() -> AccountUpdatesRequestBuilder {
 pub fn cancel_account_updates() -> AccountUpdatesRequestBuilder {
     AccountUpdatesRequestBuilder {
         subscribe: false,
-        account: None,
+        account: Some(TEST_ACCOUNT.to_string()),
     }
 }
 

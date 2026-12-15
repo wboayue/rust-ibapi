@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buffered, so a frame no longer costs two `read` syscalls (length prefix, then body). Reading
   a backlog of frames, such as historical data or a startup account dump, is faster. Frames
   and error behavior are unchanged (#1581).
+- Dropping or cancelling the last `account_updates` subscription for an account sends an unsubscribe
+  that names the account, as the reference client does. TWS and IB Gateway ended the subscription
+  without it too, so behavior is unchanged (#1601).
 
 ### Deprecated
 
