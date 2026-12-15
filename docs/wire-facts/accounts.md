@@ -180,7 +180,8 @@ three runs; #1312.*
   starts that caller from the latest frames the client recorded on the stream
   (`transport::account_snapshot`).
 - Follow-up (*live 2026-11-26 23:59 UTC, paper TWS, server 223, single account*): the last
-  subscriber's cancel sends an explicit `subscribe=false` with the account field omitted.
+  subscriber's cancel sent an explicit `subscribe=false` with the account field omitted (it
+  names the account since #1601).
   Sending `true` then that cancel before reading produced the initial dump and
   `AccountDownloadEnd`, followed by 2100. A replacement `true` produced a second complete dump
   whether it was sent immediately after the cancel or after a 3 s wait. A named unsubscribe
