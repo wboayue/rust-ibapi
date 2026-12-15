@@ -46,20 +46,21 @@ fn decoder_context_builder() {
 }
 
 #[test]
-fn decoder_context_copy() {
+fn decoder_context_clone() {
     let context = DecoderContext {
         server_version: 176,
         is_smart_depth: true,
         keep_up_to_date: false,
         is_snapshot: false,
+        account: None,
         request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
     };
 
-    let copied = context;
-    assert_eq!(context, copied);
-    assert_eq!(copied.server_version, 176);
-    assert!(copied.is_smart_depth);
-    assert_eq!(copied.request_type, Some(crate::messages::OutgoingMessages::RequestMarketData));
+    let cloned = context.clone();
+    assert_eq!(context, cloned);
+    assert_eq!(cloned.server_version, 176);
+    assert!(cloned.is_smart_depth);
+    assert_eq!(cloned.request_type, Some(crate::messages::OutgoingMessages::RequestMarketData));
 }
 
 #[test]
@@ -85,6 +86,7 @@ fn decoder_context_equality() {
                 is_smart_depth: true,
                 keep_up_to_date: false,
                 is_snapshot: false,
+                account: None,
                 request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
             },
             context2: DecoderContext {
@@ -92,6 +94,7 @@ fn decoder_context_equality() {
                 is_smart_depth: true,
                 keep_up_to_date: false,
                 is_snapshot: false,
+                account: None,
                 request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
             },
             expected: true,
@@ -148,6 +151,7 @@ fn decoder_context_debug_format() {
         is_smart_depth: true,
         keep_up_to_date: false,
         is_snapshot: false,
+        account: None,
         request_type: Some(crate::messages::OutgoingMessages::RequestMarketData),
     };
 
