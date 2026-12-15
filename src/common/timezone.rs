@@ -8,7 +8,7 @@ use log::{debug, warn};
 use time::format_description::FormatItem;
 use time::macros::format_description;
 use time::{Duration, OffsetDateTime, PrimitiveDateTime};
-use time_tz::{timezones, Offset, OffsetDateTimeExt, OffsetResult, PrimitiveDateTimeExt, TimeZone, Tz};
+use time_tz::{timezones, Offset, OffsetError, PrimitiveDateTimeExt, TimeZone, ToTimezone, Tz};
 
 use crate::Error;
 
@@ -170,12 +170,12 @@ pub fn find_timezone(name: &str) -> Option<&'static Tz> {
 ///   03:00:00 EDT.
 pub(crate) fn resolve_local(dt: PrimitiveDateTime, tz: &Tz) -> OffsetDateTime {
     match dt.assume_timezone(tz) {
-        OffsetResult::Some(v) => v,
-        OffsetResult::Ambiguous(earlier, later) => {
+        Ok(v) => v,
+        Err(OffsetError::Ambiguous(earlier, later)) => {
             debug!("ambiguous local time {dt} in {}: taking {earlier} over {later}", tz.name());
             earlier
         }
-        OffsetResult::None => {
+        Err(OffsetError::Undefined) => {
             // The offset in force just before the gap. A day back from the
             // reading (taken as UTC) is on the far side of the transition
             // whatever the zone's offset, and no zone transitions twice in a day.
