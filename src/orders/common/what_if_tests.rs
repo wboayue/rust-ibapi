@@ -107,12 +107,3 @@ fn over_margin_frame_waits_for_the_rejection() {
 
     assert_eq!(reply.observe(over_margin()), None);
 }
-
-#[test]
-fn reply_deadline_is_none_for_an_unrepresentable_wait() {
-    let start = Instant::now();
-    let wait = Duration::from_secs(60);
-
-    assert_eq!(reply_deadline(start, wait), Some(start + wait));
-    assert_eq!(reply_deadline(start, Duration::MAX), None);
-}

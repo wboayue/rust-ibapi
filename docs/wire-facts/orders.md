@@ -239,9 +239,48 @@ frames; #1289.*
     REL+LMT order of two legs can only be set as non-guaranteed." Adding `.non_guaranteed()`
     (`smart_combo_routing_params` `NonGuaranteed=1`) → PreSubmitted. The AAPL option combos
     above needed no such flag.
-  - **Not probed:** whether the order is alphabetical in general (one pair, which also
-    sorts alphabetically); three or more legs; other order types (MKT, REL) on a stock combo;
+  - **Not probed:** whether the order is alphabetical in general (two pairs: this one, and
+    `AAPL,IBM` on TWS 223 below); three or more legs; other order types (MKT, REL) on a stock combo;
     whether a single-underlying stock combo needs `NonGuaranteed`.
+- *Live 2026-11-23 17:24-17:35 ET off-hours (CME Globex closed 17:00-18:00 ET), paper TWS,
+  server 223; what-if orders on AAPL, SPY, MSFT and IBM options and stock, ES and CL futures.
+  Guard: `SpreadBuilder::build` (ratios), `SpreadBuilder::leg` (symbol, currency, futures leg
+  exchange):*
+  - **Symbol**: another symbol than the legs' draws 478 "Requested symbol MSFT, in legs AAPL".
+    For legs on several underlyings TWS accepts any one leg's symbol or all of them sorted and
+    comma-joined, and echoes the joined form (`AAPL,IBM`, though IBM's con id sorts first).
+    `IBM,AAPL` draws 478 "... in legs AAPL,IBM".
+  - **Currency**: required on SMART (empty: 321 "Currency null isn't supported for smart
+    combo"), but its value is not checked: `EUR` on USD legs echoed `USD`. Empty was accepted
+    on CME.
+  - **Exchange**: required (empty: 321 "Missing order exchange"). Options take `SMART` or
+    `CBOE`. A stock leg takes only `SMART` (10125). A futures calendar takes the legs' exchange
+    (`CME`, `NYMEX`), or `SMART` only when each leg names that exchange; `SMART` with blank leg
+    exchanges, or a wrong exchange, draws 200. SMART and CME gave the same margin for the ES
+    calendar.
+  - **Leg exchange**: ignored for options (blank, `SMART` and `CBOE` all echoed the combo
+    exchange). Blank is fine for futures on their own exchange; `NYMEX` on ES legs drew 200.
+  - **Ratios**: positive and with no common factor. 2:2, 2:4 and a single leg at 3 draw 321
+    "Invalid leg ratio"; 1:3 and 2:3 were accepted. A zero or negative ratio draws 321 "The
+    combo details for leg ... are invalid", as on Gateway above.
+  - **Not answered** in this session (no reply within 20-40 s, no error): a BAG with one leg at
+    ratio 1 (option or stock), the same leg twice, and the collar, with or without
+    `NonGuaranteed`. Gateway accepted the collar on 2026-10-29 (above), so the collar was this
+    session, not a rule; the other two hold on Gateway (next bullet).
+  - **Stock pair** (AAPL/MSFT, AAPL/IBM): 10043 unless the order is `NonGuaranteed`, as on
+    Gateway below.
+  - **Not probed:** RTH; other directed option exchanges; non-USD combos; legs in different
+    currencies; a stock leg with a listing exchange (`NASDAQ`, as `positions()` reports it).
+    ES/NQ on CME drew 201 "Unknown contract" (no native inter-commodity listing), so a
+    directed multi-underlying combo stays untested.
+- *Live 2026-12-03 19:02 ET off-hours, paper Gateway, server 226; AAPL 20261231 C300/C305
+  (944454093, 944454099) and ES Z6/H7 (515416632, 649180684) what-if, legs from
+  `contract_details` via `SpreadBuilder::leg`; #1271:*
+  - The C300/C305 vertical on SMART and the ES calendar on SMART with leg exchange `CME`:
+    `PreSubmitted`.
+  - A BAG with one leg (C300 Buy 1), and C300 Buy 1 twice: no reply and no error before
+    `analyze` timed out. The two accepted combos above were answered in the same session.
+  - **Not probed:** the same leg as Buy and Sell; a one-leg BAG in RTH.
 - *Live 2026-11-24 US market open, paper TWS, server 223, AAPL Dec 2026 350/355 call vertical
   on `SMART`; #1275:* a combo buy sent while a single-leg sell of one of its legs was still
   working → OrderStatus `Inactive`, then 201 "Order rejected - reason:Cannot have open orders
@@ -338,6 +377,24 @@ fills, all read in `executions`, 13 with executions on `place_order` and `order_
   `Execution.exchange` held on the `SMART` fills, a leg filled by more than one execution within one combo fill, a leg execution before
   its combo-level execution, a combo-level report, execution corrections (an id ending `.02`),
   several combo fills interleaved, Gateway.
+
+### Combo (BAG) identity and echo
+
+*Live 2026-11-23 17:24-17:35 ET off-hours, paper TWS, server 223; the session in
+[Combo (BAG) orders](#combo-bag-orders); three AAPL and MSFT verticals placed at 0.01 and
+cancelled.*
+
+- **No combo contract id**: the echoed BAG `contract_id` is a placeholder per combo exchange,
+  the same for every combo there: 28812380 for every SMART combo (AAPL, SPY, MSFT and AAPL/IBM
+  combos, and futures combos sent to SMART), 14442663 on CBOE, 16472979 on CME (Z6/H7 and H7/M7
+  ES calendars), 40348702 on NYMEX. Placed orders echo the same id in `open_orders` and
+  `completed_orders`. So the legs identify a combo, not the id.
+- **Echo**: legs come back sorted by con id ascending, whatever order they were sent in; ratio
+  positive with the side in `action`; leg exchange filled (`SMART`, or the futures exchange).
+  `local_symbol` repeats the symbol, `trading_class` is `COMB`, and `combo_legs_description` is
+  `conid|signed ratio` per leg (`692808040|-1,838697388|1`), with `|CME` appended per leg when a
+  futures combo goes to SMART.
+- **Not probed:** Gateway; non-US combo exchanges.
 
 ### `use_price_mgmt_algo` / `route_marketable_to_bbo` echo and acceptance
 
@@ -1165,6 +1222,15 @@ a resting AAPL BUY 1 LMT 1.00 order placed before the cut, none placed during it
   after send, 0.2 to 0.3 s after the 1102. In B, whose 1100 lasted 6.7 s, the answers took 2.4 s
   (executions), 2.7 s (open orders), and 5.8 s (contract details, 0.2 s after the 1102). In E,
   none of the three ended in 1573.1 s.
+- *Live 2026-12-04, paper TWS, server 223:* several listings held at once get one end marker,
+  not one each. In three cuts the client sent 6, 6, and 4 `reqOpenOrders` or `reqAllOpenOrders`
+  requests after the 1100 on an intact API socket, and the socket received no `OpenOrderEnd`
+  during the cuts. At each restore one `OpenOrderEnd` followed the first new listing request,
+  before the 1102, so the client's count of unanswered listings stayed at 6, 6, and 4. This fits
+  the bullet above, where a single held listing was answered at the farms' return: in both, TWS
+  sent one end marker at the restore. The end marker carries no request ID, so the capture leaves
+  open which request it answered, and whether a listing in flight when the 1100 arrives is ever
+  answered. Run labels, cut durations and the issue are not recorded for these cuts (#1576).
 - **Completed orders**: every request sent between the 1100 and the first farm OK returned 0 rows in 0.0 to 0.8 s (B, C,
   D, E, F; E 26 requests over 24 min), except one in B: sent 0.2 s before the 1102, it took 4.4 s
   and returned 0 rows as well. Before the 1100 the same request returned 780 (B), 783 (D), 784
@@ -1538,7 +1604,32 @@ slot `Broker`; `ThirdParty` with location `XYZ`; `ThirdParty` with no location; 
 - **Not probed:** an institutional or away-clearing account, so neither a slot nor a location
   was ever accepted on an order or a leg. Untested there: whether TWS keeps a location sent
   with `Broker` or `None`, and whether it rejects `ThirdParty` with no location. Also untested:
-  what-if, and TWS as opposed to the Gateway.
+  TWS as opposed to the Gateway, and a what-if with a slot or location. A what-if of the side
+  alone is in [`SSHORT` and `SLONG` on a paper account](#sshort-and-slong-on-a-paper-account).
+
+### `SSHORT` and `SLONG` on a paper account
+
+*Live 2026-12-08 08:27 ET (Tuesday, pre-market), paper Gateway, server 226; #1586. Every order
+1 AAPL, `Day`, priced so it could not fill: sell LMT 1000 or 1100, buy LMT 1, buy STP 1100, sell
+STP 1. Brackets sent parent and first child with `transmit` off, last child with it on.*
+
+- **Alone:** `Action::SellShort` and `Action::SellLong` LMT 1000 each drew 321 "Invalid side
+  field was entered", placed and as a what-if. The same order as `Action::Sell` was accepted as a
+  what-if (`PreSubmitted`).
+- **`SellShort` parent, `Buy` children** (what `bracket_order` builds since #1586): 321 on the
+  parent, then 135 "Can't find order with id = 9" on each child, 9 being the parent's id.
+- **`SellShort` parent, `SellLong` children:** 321 on all three.
+- **`Sell` parent, `SellLong` children:** 321 on each child. The parent drew no status; a cancel
+  then drew `Cancelled` with 202 "Order Canceled - reason:Order was discarded.", then 161 "Cancel
+  attempted when order is not in a cancellable state."
+- **`Sell` parent, `Buy` children** (control): all three `PreSubmitted`.
+- A cancel of each order refused with 321 or 135 drew 10147 "OrderId N that needs to be cancelled
+  is not found". `all_open_orders` listed nothing after the runs.
+- On this account TWS rejects the side itself, so these runs do not show what it does with a
+  short-sale bracket.
+- **Not probed:** an institutional account, where `SSHORT` or `SLONG` is accepted: whether TWS
+  takes a `SellLong` child of a `SellShort` parent there. A `SellLong` parent,
+  `attach_adjustable_stop`, a regular session, and TWS as opposed to the Gateway.
 
 ### Open order fields TWS leaves out
 

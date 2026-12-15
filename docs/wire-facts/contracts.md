@@ -52,18 +52,27 @@ next; on this date, December 2026.
   Gateway, server 226*): ES sent as `20261218 08:30:00 US/Central`, `20261218 08:30:00`,
   `20261218` and `202612` each resolved in `contract_details`, `head_timestamp`, a market-data
   snapshot and a what-if limit order (same margin for all four). No 10372.
-- **Zone equals `time_zone_id`** (*live 2026-11-14 14:00 ET off-hours, paper Gateway, server
-  226*): every contract carrying a zone in tag 4 matched its `time_zone_id`. FUT on CME (ES),
-  NYMEX (CL), CBOT (ZN), CFE (VIX), EUREX (DAX, ESTX50 → `MET`), ICEEU (Z → `GB-Eire`),
+- **Zone equals `time_zone_id`** under the gateway's default "instrument timezone" setting
+  (*live 2026-11-14 14:00 ET off-hours, paper Gateway, server 226*): every contract carrying a
+  zone in tag 4 matched its `time_zone_id`. FUT on CME (ES), NYMEX (CL), CBOT (ZN), CFE (VIX), EUREX (DAX, ESTX50 → `MET`), ICEEU (Z → `GB-Eire`),
   OSE.JPN (N225 → `Japan`), HKFE (HSI → `Hongkong`); FOP ES 202612 (6943 contracts); OPT SPX
   (`US/Central`) and SAP on EUREX. AAPL OPT on SMART sends the date alone (`20261218`), no time
-  or zone. So dropping the zone loses nothing.
+  or zone. Under the other two settings tag 4 is in UTC or the operator's zone and
+  `time_zone_id` does not follow: [gateway date setting](#last-trade-time-and-the-gateway-date-setting).
 - *Live 2026-11-23, paper TWS, server 223:* the label still matches `time_zone_id` when the
   clock does not: AAPL options on CBOE carry New York times under `US/Central`
   ([last trade time](#last-trade-time-and-the-expiry-session)).
 - **Not probed:** the gateway build behind server 226 (the handshake doesn't report it), so
   an NT adapter note of 10372 on Gateway 10.51 is neither confirmed nor ruled out; live
   (non-what-if) orders; bonds.
+
+*Live 2026-11-30, paper TWS, server 223, archived raw `ContractData` responses.*
+
+- `MESZ6` (FUT) sent `20261218 08:30:00 US/Central`. The expired `ESU6` (FUT) sent
+  the date `20260918` alone. SPY options sent `20261218` and
+  `20261204 16:15:00 US/Eastern` for different contracts.
+- No tag 4 in these captures held a bare time or a dash between date and time; they ran under
+  the default setting.
 
 ### `GB-Eire` last trade dates
 
@@ -76,7 +85,38 @@ next; on this date, December 2026.
 - C#'s `SetLastTradeDate` splits on `-` whenever the text holds one, so it cuts these inside the
   zone name: date `20261218 16:30:00 GB`, time `Eire`. The decoder splits text holding
   whitespace on whitespace and keeps the `-` split for text without it.
-- **Not probed:** whether TWS ever sends the `YYYYMMDD-HH:MM:SS` form the `-` split exists for.
+- *Answered 2026-12-09:* TWS sends the `YYYYMMDD-HH:MM:SS` form the `-` split exists for under
+  the gateway's "UTC format" setting: [gateway date setting](#last-trade-time-and-the-gateway-date-setting).
+
+### Last trade time and the gateway date setting
+
+*Live 2026-12-09 00:14-00:16 UTC (19:14 ET, off-hours), paper Gateway, server 226;
+contract_details, raw tag 4 printed from the decoder; #1591. First reported from a paper
+Gateway in UTC mode in nautechsystems/nautilus_trader#5846.*
+
+The gateway setting "Send instrument-specific attributes for dual-mode API client in" (Configure
+→ Settings → API → Settings) picks the rendering of tag 4. The same four requests under each:
+
+| Contract | Instrument timezone (default) | UTC format | Operator timezone | `timeZoneId` |
+| --- | --- | --- | --- | --- |
+| M6EZ6 (CME) | `20261214 09:16:00 US/Central` | `20261214-15:16:00` | `20261214 10:16:00 America/New_York` | `US/Central` |
+| ESZ6 (CME) | `20261218 08:30:00 US/Central` | `20261218-14:30:00` | `20261218 09:30:00 America/New_York` | `US/Central` |
+| ZZ6 (ICEEU) | `20261218 10:15:00 GB-Eire` | `20261218-10:15:00` | `20261218 05:15:00 America/New_York` | `GB-Eire` |
+| AAPL 20261218 250 C (CBOE) | `20261218 16:15:00 US/Central` | `20261218-22:15:00` | `20261218 17:15:00 America/New_York` | `US/Central` |
+| Bond 912810TM0 (by CUSIP and by conid) | empty | empty | empty | `US/Eastern` |
+
+- `timeZoneId` is the same under every setting; only tag 4 changes. So a wall clock split from
+  tag 4 and localized with `timeZoneId` is right only under the default: six hours off for
+  M6EZ6 under UTC format, five for ZZ6 under operator timezone.
+- The UTC form has seconds and no trailing `Z`, unlike `Execution::time`'s `20261111-02:17:28Z`
+  under the same setting. The operator zone comes as an IANA name (`America/New_York`), not
+  the legacy `US/Eastern`.
+- TWS converts from its own label. The AAPL CBOE time, New York time labeled `US/Central`
+  ([last trade time](#last-trade-time-and-the-expiry-session)), came back as 22:15 UTC and
+  17:15 New York: the label's one-hour error carries into both conversions.
+- **Not probed:** bonds with tag 4 set (this account sends it empty), so whether a bond's
+  `HH:MM` time keeps its form under UTC format; US equity options on CBOE2 or PSE under the
+  non-default settings; summer time; live TWS; other operator zones.
 
 ### Open-order echo of `lastTradeDateOrContractMonth` (tag 4)
 
@@ -545,8 +585,21 @@ frames.*
   (legs 515416632 and 649180684) (server 226).
 - `contract_details(..).fetch()` and `.subscribe()` return `Error::InvalidArgument` for a
   `SecurityType::Spread` contract without sending (`ContractDetailsBuilder::check_request`).
-- **Not probed:** option combos, BAGs on non-US exchanges, and the combo placeholder contract id
-  without a `secType`.
+- **Not probed:** option combos and BAGs on non-US exchanges.
+
+### Futures spreads are BAGs
+
+*Live 2026-11-23 17:26 ET off-hours, paper TWS, server 223.*
+
+- TWS answers a BAG's contract details with 321, see
+  [No contract details for a BAG](#no-contract-details-for-a-bag). The combo placeholder con id
+  alone (no `secType`) draws 200.
+- IB lists no futures calendar as a contract of its own: `FUT` with local symbol `ESZ6-ESH7`
+  draws 200, and none of the 134 CL rows on NYMEX has a spread local symbol. `matching_symbols`
+  reports `BAG` among the ES index's derivative types. A calendar is a BAG of the two futures'
+  con ids; see [orders](orders.md#combo-bag-orders).
+- **Not probed:** other futures exchanges (ICE, EUREX), and products IB might list as
+  exchange spreads.
 
 ### `f64::MAX` strike is read as unset in contract details
 
@@ -624,6 +677,51 @@ frames.*
   8-digit `YYYYMMDD` date, weeklies and dailies included.
 - Settles typing `OptionChain::expirations` as dates. No contract month (`YYYYMM`) form appeared.
 - **Not probed:** bond or warrant chains; other futures roots.
+
+### Listing option contracts: `option_chain` against one `contract_details` query
+
+*Live 2026-11-24 04:50-05:20 ET off-hours, paper TWS, server 223; `reqSecDefOptParams` and
+`reqContractDetails` with no strike.*
+
+| Underlying | `option_chain` | Contracts from `contract_details` |
+| --- | --- | --- |
+| AAPL (265598) | 22 chains, one per exchange (SMART, CBOE, ... IBUSOPT), each 24 expiries x 133 strikes | 3,546 on SMART (49 s), 3,546 on CBOE (62 s); 980 for 202612 (0.8 s); 156 for 20261127 (0.4 s) |
+| SPX (416904, IND) | 9 chains: SPX, SPXW and SPXO each on SMART, CBOE and IBUSOPT; SPXW 38 x 843 | 33,502 on SMART (72 s); 23,248 for class SPXW (38 s); 13,156 for 202612 (20 s) |
+| ESZ6 (515416632, CME) | 19 chains, one per trading class (ES, EW, EW1-EW4, E1A-E4C), 1 expiry each | `FOP` ES on CME: 25,847 over 13 underlying futures (66 s); 11,583 for 202612 over ESZ6 and ESH7 (4.9 s) |
+| ZCH7 (748101140, CBOT) | 12 chains, strikes `360`, `365`, ... | `FOP` ZC 202612: 776 over ZCH7 and ZCZ7, strikes `3.6` to `5.85`, magnifier 100 |
+| VOD (ICEEU) | not run | 2,140 options, 60 expiries (41 s) |
+
+- `option_chain` answers in 2 ms to 1.2 s with expiry and strike lists. Their combinations
+  far exceed the listed contracts: AAPL's 24 x 133 x 2 = 6,384 per exchange, against 3,546
+  real ones. The chain also lists the expiry that ended the day before (20261123).
+- A `contract_details` query with symbol, security type, exchange and currency and no strike
+  returns every listed contract, each once, when the exchange is named. With an empty exchange,
+  AAPL 20261127 came back 3,432 times for 156 contracts: once per listing exchange.
+- The query contract's security type follows the underlying: `OPT` for a stock, ETF or index,
+  `FOP` for a future, with the future's exchange.
+- A futures-option query returns options on several futures. Neither a date nor a month
+  narrows it to one: ZC 20261224 returned 266 `OZC` options on ZCH7 and 204 `OCD` options on
+  ZCZ7. Select one future's options by `underConId`.
+- Expiry narrows to one date or one month. For `OPT` the month is the expiry month (SPX
+  202612: 20261201 to 20261231). For `FOP` it is the option's contract month: `OZC` January
+  2027 options expire 20261224, `202701` with class `OZC` returned 266, and `202612` with class
+  `OZC` drew 200.
+- Without an expiry a reply takes 40 to 75 s, and the rows can all come at the end: AAPL on
+  CBOE sent its first row at 61 s of 62, SPX on SMART at 49 s of 72 (AAPL on SMART at 2.7 s
+  of 49).
+- Right narrows: AAPL calls only returned 1,773 of 3,546. A strike narrows to that strike, and
+  one not listed draws 200 (AAPL 20261127 267.5).
+- Strikes in contract details are in currency units, and in `option_chain` they are in the
+  sub-unit for a magnified product (ZC `3.6` against `360`, `priceMagnifier` 100).
+- Every row carries the underlying's contract id in `underConId` for stock and index options
+  (2026-12-03, server 226: AAPL 202612, 1,226 rows, all 265598; SPX 202701, 4,882 rows, all
+  416904). For futures options it names the row's own future: ES 202612 split 10,366 on ESZ6
+  (515416632) and 4,454 on ESH7 (649180684). `contract_details` on the ES continuous future
+  returns ESZ6's id, so filtering by it keeps the front future's options.
+- `FOP` with an empty exchange draws no error: ES 202612 returned 14,998 rows against 14,820
+  on CME, where the same CME query returned 11,583 on 2026-11-24.
+- **Not probed:** pacing of many back-to-back per-strike requests, queries during market
+  hours, and chains of more than one currency.
 
 ### Market rule ids align with valid exchanges
 

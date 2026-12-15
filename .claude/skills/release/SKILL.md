@@ -8,8 +8,10 @@ disable-model-invocation: true
 # Release ibapi
 
 Releases are cut from `main`, except while `main` develops the next major: then minor and patch
-releases of the current major come from its `release/N.x` branch (see
-[Maintenance releases](#maintenance-releases-releasenx)). `v2-stable` / `v1-stable` are out of scope.
+releases of the current major come from its `release/N.x` branch, and after the next major
+ships, that branch carries the previous major's critical fixes (see
+[Maintenance releases](#maintenance-releases-releasenx) and the README's Supported Versions).
+`v2-stable` / `v1-stable` are not maintained.
 
 Every outward-facing step (merge, tag push, draft release) is **asked before it runs**. The
 owner publishes the GitHub release and runs `cargo publish`; this skill never does either.
@@ -86,7 +88,7 @@ In `$WT`: `git switch -c release-X.Y.Z`.
      milestone paragraph says the changes were tracked there.
    - `AGENTS.md` "Versioning and branches", the `main` row in `CONTRIBUTING.md`,
      `docs/rules/docs/user-docs-sync.md` and the breaking-change row in
-     `.claude/skills/ship/SKILL.md`: `main` is no longer `N.0`
+     `.claude/skills/land/SKILL.md`: `main` is no longer `N.0`
      development. Ask the owner what `main` is now (`N.x`, or `N+1.0` development) and write
      that; don't infer it.
 
@@ -94,7 +96,7 @@ In `$WT`: `git switch -c release-X.Y.Z`.
    matches; expect no hits:
    ```bash
    grep -rnE 'in development|next major release|N\.0\.0-dev|N\.0 development|for N\.0\)' \
-     README.md AGENTS.md CONTRIBUTING.md docs/ .claude/skills/ship/
+     README.md AGENTS.md CONTRIBUTING.md docs/ .claude/skills/land/
    ```
    Hits in `precedents:` lists are history; leave them.
 
@@ -179,7 +181,9 @@ Not `release/7.x`: that branch runs ahead of `main`, parking breaking changes fo
 merges from `main` rather than cherry-picks. Nothing releases from it.
 
 Used while `main` is on the next major (for example 5.7.0 from `release/5.x` while `main` is
-6.0-dev, #1192). The steps above apply, with these differences:
+6.0-dev, #1192), and after that major ships for the previous major's critical-fix patches (for
+example a 5.8.x from `release/5.x` while `main` is 6.x). The steps above apply, with these
+differences:
 
 - **Branch.** `release/N.x` is cut from the last N.x tag on `main` and pushed once. A new one
   needs its name added to the `pull_request` and `push` branches in

@@ -6,7 +6,7 @@
 //! binary-text-payload framing that `parse_raw_message` expects post-floor-213:
 //! `[4-byte BE msg_id][NUL-delimited remaining fields]`, produced by `body()`.
 
-use crate::client::handshake_state::{HandshakeState, ServerVersion};
+use crate::client::server_assigned::{ServerAssigned, ServerVersion};
 use crate::common::test_utils::helpers::order_status_frame;
 use crate::orders::OrderStatusKind;
 use std::sync::atomic::AtomicBool;
@@ -29,6 +29,7 @@ use crate::testdata::builders::contracts::contract_data;
 use crate::testdata::builders::orders::order_bound;
 use crate::testdata::builders::ResponseProtoEncoder;
 use crate::transport::common::poison_with;
+use crate::transport::tests::open_orders_reply;
 
 /// The client id the test buses connect with. Order fixtures default to
 /// client 100, so a frame for this client's own order sets it explicitly.
@@ -1435,21 +1436,6 @@ async fn account_updates_same_account_shares() {
     assert_eq!(account_updates_slot(&bus).await, None);
 }
 
-/// An open-orders reply naming `order_id`: one `OpenOrder`, then `OpenOrderEnd`.
-fn open_orders_reply(order_id: i32) -> [Vec<u8>; 2] {
-    use crate::messages::IncomingMessages as M;
-    [
-        binary_proto(
-            M::OpenOrder as i32,
-            &crate::proto::OpenOrder {
-                order_id: Some(order_id),
-                ..Default::default()
-            },
-        ),
-        binary_proto(M::OpenOrderEnd as i32, &crate::proto::OpenOrdersEnd {}),
-    ]
-}
-
 /// What `sub` has queued: the order id of each `OpenOrder`, `None` for each
 /// `OpenOrderEnd`.
 fn queued_open_orders(sub: &mut AsyncInternalSubscription) -> Vec<Option<i32>> {
@@ -1473,6 +1459,35 @@ async fn route_frames(stream: &MemoryStream, bus: &AsyncTcpMessageBus<MemoryStre
         stream.push_inbound(frame);
         bus.read_and_route_message().await.unwrap();
     }
+}
+
+/// While TWS reports its link lost, a listing is refused before it is written
+/// or counted, so a listing after the 1102 reads the next reply TWS sends.
+#[tokio::test]
+async fn open_orders_refused_while_tws_link_is_lost() {
+    use crate::messages::IncomingMessages as M;
+    use crate::messages::OutgoingMessages as O;
+
+    let (stream, bus) = make_bus();
+    let _before_loss = open_orders_subscription(&bus).await;
+    let before_loss = stream.captured();
+
+    route_frames(&stream, &bus, [error_frame(-1, 1100, "Connectivity lost")]).await;
+
+    for request in [O::RequestOpenOrders, O::RequestAllOpenOrders] {
+        let result = bus.send_shared_request(request, b"refused".to_vec()).await;
+        assert!(matches!(result, Err(Error::TwsLinkLost)), "{request:?} was not refused");
+        assert_eq!(stream.captured(), before_loss, "{request:?} wrote to the socket");
+        assert_eq!(bus.shared_channels.unanswered(M::OpenOrderEnd), 1, "{request:?} changed the reply queue");
+    }
+
+    route_frames(&stream, &bus, [error_frame(-1, 1102, "Connectivity restored")]).await;
+    let mut restored = bus.send_shared_request(O::RequestAllOpenOrders, b"restored".to_vec()).await.unwrap();
+    route_frames(&stream, &bus, open_orders_reply(41).into_iter().chain(open_orders_reply(42))).await;
+
+    assert_eq!(stream.captured(), [before_loss, encode_raw_length(b"restored")].concat());
+    assert_eq!(queued_open_orders(&mut restored), [Some(42), None]);
+    assert_eq!(bus.shared_channels.unanswered(M::OpenOrderEnd), 0);
 }
 
 /// A clone of a subscription still skipping an earlier reply skips what the
@@ -2955,7 +2970,7 @@ async fn ensure_shutdown_joins_processing_task() {
 /// bus must refresh both on the client: before this, only the initial
 /// connection set them (#1105).
 #[tokio::test]
-async fn reconnect_refreshes_handshake_state() {
+async fn reconnect_refreshes_server_assigned() {
     let stream = MemoryStream::default();
     let connection = AsyncConnection::stubbed(stream.clone(), 28);
     connection.set_server_version_for_test(server_versions::PROTOBUF_REST_MESSAGES_3);
@@ -2972,7 +2987,7 @@ async fn reconnect_refreshes_handshake_state() {
     let bus = Arc::new(AsyncTcpMessageBus::new(connection));
     let order_ids = Arc::new(crate::client::id_generator::ClientIdManager::new(100).unwrap());
     let server_version = Arc::new(ServerVersion::new(server_versions::PROTOBUF_REST_MESSAGES_3));
-    bus.set_handshake_state(HandshakeState {
+    bus.set_server_assigned(ServerAssigned {
         order_ids: order_ids.clone(),
         server_version: server_version.clone(),
     });
@@ -3003,7 +3018,7 @@ async fn foreign_open_order_raises_order_id_floor() {
     for case in listed_order_cases(CLIENT_ID) {
         let (stream, bus) = make_bus();
         let order_ids = Arc::new(ClientIdManager::new(case.start).unwrap());
-        bus.set_handshake_state(HandshakeState {
+        bus.set_server_assigned(ServerAssigned {
             order_ids: order_ids.clone(),
             server_version: Arc::new(ServerVersion::new(server_versions::PROTOBUF_REST_MESSAGES_3)),
         });
@@ -3667,7 +3682,7 @@ async fn bounded_historical_route_delivers_the_bars_after_10299() {
     let request_id = RequestId::nth(0);
     let context = DecoderContext::new(server_versions::PROTOBUF_HISTORICAL_DATA);
     let (stream, bus) = make_bus();
-    let bound = BufferBound::for_stream::<HistoricalDataFrame>(Some(4), context).unwrap();
+    let bound = BufferBound::for_stream::<HistoricalDataFrame>(Some(4), context.clone()).unwrap();
     let internal = bus.send_request_capped(request_id, vec![], bound).await.unwrap();
     let mut subscription: Subscription<HistoricalDataFrame> =
         Subscription::new_from_internal(internal, bus.clone(), Some(request_id.raw()), None, context);

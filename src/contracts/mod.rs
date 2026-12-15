@@ -15,6 +15,7 @@ use tick_types::TickType;
 use crate::orders::ShortSaleSlot;
 use crate::Error;
 use crate::ToField;
+use crate::WireTime;
 
 // Re-export builder and contract types
 pub use builders::*;
@@ -371,6 +372,53 @@ impl Contract {
         ContinuousFuturesBuilder::new(symbol)
     }
 
+    /// Starts a query for the option contracts listed on `underlying`.
+    ///
+    /// Pass `underlying` as `contract_details` returns it. The query is `OPT` on `SMART` for a
+    /// stock, ETF or index, and `FOP` on the future's exchange for a future or continuous
+    /// future. It names no strike, so TWS returns every matching listed contract in one reply.
+    /// Narrow it by expiry, right or trading class, then pass it to
+    /// [`Client::option_contracts`](crate::Client::option_contracts).
+    ///
+    /// `option_chain` returns expiries and strikes, not contracts, and most of their combinations
+    /// are not listed; it stays the cheap way to see which expiries and strikes exist. What TWS
+    /// returns for this query (live 2026-11-24, server 223, and 2026-12-03, server 226):
+    ///
+    /// - A futures-option reply spans several futures: ES December 2026 options belong to ESZ6
+    ///   and ESH7. `option_contracts` keeps the ones on `underlying`.
+    /// - TWS narrows expiries by one date or one month only; filter a range of expiries or
+    ///   strikes from the rows. Strikes are in currency units, while `option_chain` strikes of a
+    ///   magnified product are in its sub-unit (see
+    ///   [`price_magnifier`](ContractDetails::price_magnifier)).
+    /// - Without an expiry a reply can take over a minute, with every row at the end; one month
+    ///   took 0.8 to 20 seconds. Asking per month bounds each reply.
+    ///
+    /// The `SMART` default was probed for US underlyings only; elsewhere set the option exchange
+    /// with [`on_exchange`](OptionsQueryBuilder::on_exchange). Measurements:
+    /// `docs/wire-facts/contracts.md`, "Listing option contracts".
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidArgument`] if `underlying` is not a stock,
+    /// index, future or continuous future, or is a future with no exchange.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth, SecurityType};
+    ///
+    /// let es = Contract::futures("ES").on_exchange("CME").expires_in(ContractMonth::new(2026, 12)?).build();
+    /// let query = Contract::options_on(&es)?.expiring_in(ContractMonth::new(2026, 12)?).puts();
+    /// assert_eq!(query.build().security_type, Some(SecurityType::FuturesOption));
+    ///
+    /// let bond = Contract { security_type: Some(SecurityType::Bond), ..Default::default() };
+    /// assert!(Contract::options_on(&bond).is_err());
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn options_on(underlying: &Contract) -> Result<OptionsQueryBuilder, crate::Error> {
+        OptionsQueryBuilder::new(underlying)
+    }
+
     /// Creates a forex contract builder.
     ///
     /// # Examples
@@ -478,7 +526,7 @@ impl Contract {
     /// Creates a spread/combo contract builder for the combo `symbol`.
     ///
     /// The symbol is usually the underlying. For a combo across underlyings, join them with a
-    /// comma in the order TWS lists them, which was alphabetical in the one pair probed: legs
+    /// comma in the order TWS lists them, which was alphabetical in the two pairs probed (`AAPL,IBM` on TWS 223 too): legs
     /// SPY then QQQ need `"QQQ,SPY"`, and `"SPY,QQQ"` is rejected with 478 (live: 2026-11-26,
     /// `docs/wire-facts/orders.md#combo-bag-orders`). TWS rejects a combo without a symbol
     /// with 321, so [`build`](SpreadBuilder::build) rejects an empty one.
@@ -494,6 +542,46 @@ impl Contract {
     /// ```
     pub fn spread(symbol: impl Into<Symbol>) -> SpreadBuilder {
         SpreadBuilder::new(symbol)
+    }
+
+    /// Creates a spread/combo contract builder whose symbol and currency come from its legs.
+    ///
+    /// Add the legs with [`leg`](SpreadBuilder::leg), from the leg contracts
+    /// [`contract_details`](crate::client::Client::contract_details) returns.
+    /// [`build`](SpreadBuilder::build) then sets:
+    ///
+    /// - **Symbol**: the leg symbols, sorted bytewise and joined with a comma (`"AAPL,IBM"`).
+    ///   TWS rejects a symbol that doesn't match the legs with 478, and echoes this form for
+    ///   the pairs probed (`docs/wire-facts/orders.md#combo-bag-orders`).
+    /// - **Currency**: the first leg's that has one, else `USD`. TWS rejects a SMART combo
+    ///   without one with 321.
+    ///
+    /// [`in_currency`](SpreadBuilder::in_currency) overrides the currency. To name the symbol
+    /// yourself, start from [`spread`](Self::spread). Legs added by contract id with
+    /// [`add_leg`](SpreadBuilder::add_leg) carry no symbol, so a combo built only from them
+    /// fails `build` with an empty symbol.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, LegAction};
+    ///
+    /// // Leg contracts as `contract_details` returns them.
+    /// let long_call = Contract { contract_id: 101, symbol: "AAPL".into(), currency: "USD".into(), ..Default::default() };
+    /// let short_call = Contract { contract_id: 102, symbol: "AAPL".into(), currency: "USD".into(), ..Default::default() };
+    ///
+    /// let vertical = Contract::spread_from_legs()
+    ///     .leg(&long_call, LegAction::Buy)
+    ///     .done()
+    ///     .leg(&short_call, LegAction::Sell)
+    ///     .done()
+    ///     .build()?;
+    /// assert_eq!(vertical.symbol.as_str(), "AAPL");
+    /// assert_eq!(vertical.combo_legs[1].contract_id, 102);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn spread_from_legs() -> SpreadBuilder {
+        SpreadBuilder::from_legs()
     }
 
     /// Creates a news contract from the specified provider code.
@@ -747,7 +835,9 @@ pub struct ContractDetails {
     /// time in another form also decodes to `None` rather than failing the response.
     /// [`last_trade_date_time`](Self::last_trade_date_time) joins it with the date. For an
     /// option on a US stock or ETF it was New York time in every probe, whatever
-    /// [`time_zone_id`](Self::time_zone_id) says.
+    /// [`time_zone_id`](Self::time_zone_id) says. Under the gateway's "UTC format" or "operator
+    /// timezone" setting the clock is UTC or the operator's zone instead;
+    /// [`ContractDetailsWithLastTrade::last_trade`] says which.
     #[serde(
         default,
         serialize_with = "types::hh_mm_ss::option::serialize",
@@ -996,6 +1086,12 @@ impl ContractDetails {
     /// seen in `time_zone_id`; the AM-settled SPX time is unexplained
     /// (`docs/wire-facts/contracts.md#last-trade-time-and-the-expiry-session`).
     ///
+    /// **`time_zone_id` describes the default gateway setting only.** Under "UTC format" the
+    /// wall clock is UTC (ESZ6: `14:30:00`, not `08:30:00`), and under "operator timezone" it is
+    /// the operator's zone, while `time_zone_id` stays `US/Central`. Fetch with
+    /// [`fetch_with_last_trade`](ContractDetailsBuilder::fetch_with_last_trade) to get the
+    /// rendering TWS sent in [`ContractDetailsWithLastTrade::last_trade`].
+    ///
     /// # Examples
     ///
     /// ```
@@ -1013,6 +1109,41 @@ impl ContractDetails {
         let date = self.contract.last_trade_date_or_contract_month.as_ref().and_then(Expiry::date)?;
         Some(time::Date::from(date).with_time(self.last_trade_time?))
     }
+}
+
+/// A contract-details row with the last-trade timestamp in the rendering TWS sent it in,
+/// from [`ContractDetailsBuilder::fetch_with_last_trade`].
+///
+/// [`ContractDetails`] keeps only the wall clock of that timestamp
+/// ([`last_trade_time`](ContractDetails::last_trade_time)), and which zone the clock is in
+/// depends on a gateway setting that [`time_zone_id`](ContractDetails::time_zone_id) does not
+/// follow. [`last_trade`](Self::last_trade) keeps the rest.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContractDetailsWithLastTrade {
+    /// The contract details returned by the request.
+    pub details: ContractDetails,
+    /// The last trade date and time as TWS rendered it, picked by the gateway setting "Send
+    /// instrument-specific attributes for dual-mode API client in". For ESZ6, whose
+    /// [`time_zone_id`](ContractDetails::time_zone_id) is `US/Central` under every setting:
+    ///
+    /// | Setting | Tag 4 | `last_trade` |
+    /// |---|---|---|
+    /// | Instrument timezone (default) | `20261218 08:30:00 US/Central` | [`WireTime::Zoned`] |
+    /// | Operator timezone | `20261218 09:30:00 America/New_York` | [`WireTime::Zoned`] |
+    /// | UTC format | `20261218-14:30:00` | [`WireTime::Utc`] |
+    ///
+    /// `None` when TWS sent the date alone, a contract month, or text in neither shape (a bond's
+    /// `HH:MM` time).
+    ///
+    /// TWS converts between the settings from its own label, so the CBOE mislabel described on
+    /// [`last_trade_date_time`](ContractDetails::last_trade_date_time) carries through: an AAPL
+    /// option on CBOE came back as `16:15:00 US/Central`, `22:15:00` UTC and
+    /// `17:15:00 America/New_York`, so none of the three is the instant trading stops. CBOE2 and
+    /// PSE, mislabeled the same way under the default setting, were not probed under the
+    /// other two.
+    /// *Live 2026-12-09, paper Gateway, server 226;
+    /// `docs/wire-facts/contracts.md#last-trade-time-and-the-gateway-date-setting`.*
+    pub last_trade: Option<WireTime>,
 }
 
 /// Parses `trading_hours` / `liquid_hours` entries, skipping empty ones.

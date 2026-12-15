@@ -94,7 +94,8 @@ pub(crate) fn decode_trade_tick_proto(msg: crate::proto::TickByTickData) -> Resu
     let Some(crate::proto::tick_by_tick_data::Tick::HistoricalTickLast(t)) = msg.tick else {
         return Err(Error::invalid_field("tick", "missing HistoricalTickLast in TickByTickData"));
     };
-    decode_tick_last(t)
+    let time = ts(t.time.unwrap_or_default());
+    decode_tick_last(t, time)
 }
 
 pub(crate) fn decode_bid_ask_tick_proto(msg: crate::proto::TickByTickData) -> Result<TickBidAsk, Error> {
@@ -105,7 +106,8 @@ pub(crate) fn decode_bid_ask_tick_proto(msg: crate::proto::TickByTickData) -> Re
     let Some(crate::proto::tick_by_tick_data::Tick::HistoricalTickBidAsk(t)) = msg.tick else {
         return Err(Error::invalid_field("tick", "missing HistoricalTickBidAsk in TickByTickData"));
     };
-    decode_tick_bid_ask(t)
+    let time = ts(t.time.unwrap_or_default());
+    decode_tick_bid_ask(t, time)
 }
 
 pub(crate) fn decode_mid_point_tick_proto(msg: crate::proto::TickByTickData) -> Result<TickMidpoint, Error> {
@@ -116,7 +118,8 @@ pub(crate) fn decode_mid_point_tick_proto(msg: crate::proto::TickByTickData) -> 
     let Some(crate::proto::tick_by_tick_data::Tick::HistoricalTickMidPoint(t)) = msg.tick else {
         return Err(Error::invalid_field("tick", "missing HistoricalTickMidPoint in TickByTickData"));
     };
-    Ok(decode_tick_midpoint(t))
+    let time = ts(t.time.unwrap_or_default());
+    Ok(decode_tick_midpoint(t, time))
 }
 
 pub(crate) fn decode_market_depth_exchanges_proto(p: crate::proto::MarketDepthExchanges) -> Result<Vec<DepthMarketDataDescription>, Error> {

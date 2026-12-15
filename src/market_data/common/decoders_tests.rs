@@ -3,6 +3,9 @@
 
 use super::*;
 use crate::common::test_utils::helpers::assert_decimal_parse_error;
+use time::macros::datetime;
+
+const TIME: OffsetDateTime = datetime!(2023-04-10 13:30:00 UTC);
 
 /// An absent size or the unset sentinel decodes as `0.0`; a sent value, fractional included
 /// (#716), decodes as itself.
@@ -32,25 +35,25 @@ fn bid_ask(size_bid: Option<&str>, size_ask: Option<&str>) -> proto::HistoricalT
 #[test]
 fn tick_last_size() {
     for (label, wire, expected) in SIZE_CASES {
-        assert_eq!(decode_tick_last(last(wire)).expect(label).size, expected, "{label}");
+        assert_eq!(decode_tick_last(last(wire), TIME).expect(label).size, expected, "{label}");
     }
 }
 
 #[test]
 fn tick_bid_ask_sizes() {
     for (label, wire, expected) in SIZE_CASES {
-        let bid_only = decode_tick_bid_ask(bid_ask(wire, Some("1"))).expect(label);
+        let bid_only = decode_tick_bid_ask(bid_ask(wire, Some("1")), TIME).expect(label);
         assert_eq!((bid_only.size_bid, bid_only.size_ask), (expected, 1.0), "bid {label}");
-        let ask_only = decode_tick_bid_ask(bid_ask(Some("1"), wire)).expect(label);
+        let ask_only = decode_tick_bid_ask(bid_ask(Some("1"), wire), TIME).expect(label);
         assert_eq!((ask_only.size_bid, ask_only.size_ask), (1.0, expected), "ask {label}");
     }
 }
 
 #[test]
 fn malformed_sizes_are_parse_errors() {
-    assert_decimal_parse_error(decode_tick_last(last(Some("abc"))), "abc");
-    assert_decimal_parse_error(decode_tick_bid_ask(bid_ask(Some("abc"), Some("1"))), "abc");
-    assert_decimal_parse_error(decode_tick_bid_ask(bid_ask(Some("1"), Some("abc"))), "abc");
+    assert_decimal_parse_error(decode_tick_last(last(Some("abc")), TIME), "abc");
+    assert_decimal_parse_error(decode_tick_bid_ask(bid_ask(Some("abc"), Some("1")), TIME), "abc");
+    assert_decimal_parse_error(decode_tick_bid_ask(bid_ask(Some("1"), Some("abc")), TIME), "abc");
 }
 
 /// A midpoint has no size, so whatever the wire carries in the field, malformed included,
@@ -58,19 +61,15 @@ fn malformed_sizes_are_parse_errors() {
 #[test]
 fn tick_midpoint_ignores_size() {
     for wire in [None, Some("0"), Some("abc")] {
-        let mid = decode_tick_midpoint(proto::HistoricalTick {
-            time: Some(1_681_133_400),
-            price: Some(150.5),
-            size: wire.map(str::to_string),
-        });
-        assert_eq!(
-            mid,
-            TickMidpoint {
-                time: ts(1_681_133_400),
-                price: 150.5
+        let mid = decode_tick_midpoint(
+            proto::HistoricalTick {
+                time: Some(TIME.unix_timestamp()),
+                price: Some(150.5),
+                size: wire.map(str::to_string),
             },
-            "{wire:?}"
+            TIME,
         );
+        assert_eq!(mid, TickMidpoint { time: TIME, price: 150.5 }, "{wire:?}");
     }
 }
 

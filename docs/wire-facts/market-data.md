@@ -191,7 +191,9 @@ for 30 s on AAPL Dec 2026 350 call and put, Nov 27 350 call and Dec 500 call, an
   checked by slots instead: with six rerouted depth requests left uncancelled, a SMART-depth
   stock request is still accepted. The control, real depth requests left uncancelled,
   draws 309 "Max number (3) of market depth requests" on the third. A later TWS 223 run drew it
-  on the fourth ([Market depth rates, rows and refusals](#market-depth-rates-rows-and-refusals)).
+  on the fourth ([Market depth rates, rows and refusals](#market-depth-rates-rows-and-refusals)),
+  and so did Gateway 226 on 2026-12-04 ([Depth request limit and the cancel after
+  309](#depth-request-limit-and-the-cancel-after-309)).
 - Index CFDs (IBUS500, IBDE40) are not rerouted: `reqMktData` draws 354 (not subscribed)
   and `reqMktDepth` draws 10092 (deep data not supported for the security type/exchange).
 - **Not probed:** delayed market data (type 3/4) on a CFD; snapshot requests; FX or
@@ -313,6 +315,166 @@ MES  daily  "20261125 06:50:06 US/Central"  "20261130 06:50:06 US/Central"
   daily bar's is `yyyymmdd` (`"20261120"`).
 - **Not probed:** the other API date and time settings; the Gateway.
 
+### Keep-up-to-date bar updates
+
+*Live 2026-11-24 Tue 09:15-09:35 UTC (FX, crypto and Xetra open; US equities overnight), paper,
+server 223; #1293.*
+
+- `reqHistoricalData` with `keepUpToDate`, EUR.USD MIDPOINT (5-second, 30-second, 1-minute and
+  5-minute bars), BTC PAXOS MIDPOINT and SAP IBIS TRADES (1-minute bars): `HistoricalDataUpdate`
+  arrives on a 5-second grid of the wall clock, mostly 0.05 to 1 s after each boundary; a bar's
+  last update came up to 2.6 s after it (next bullet), and one update 4.3 s after. Each carries
+  the bar that holds the 5 seconds just ended, sent even when nothing changed: 16 identical
+  consecutive updates in 3 minutes of SAP, 10 in 5 minutes of EUR.USD.
+- A 1-minute bar gets 12 updates. The 12th arrives 0.3 to 2.6 s after the bar ends and carries
+  its final values; the next bar's first update arrives 5.3 to 6.1 s after that bar starts. A
+  5-second bar gets one update, 5.3 to 9.3 s after it starts, so every update is already final.
+- The initial batch sometimes ends with the forming bar (1-minute at 34 s into the bar, 5-minute
+  at 2 min in), and the first update repeats or revises it. Other times it ends with the last
+  complete bar (30-second at 6 s into the bar), and the first update is for the next bar. Once,
+  with 5-second bars, the bar between the batch and the first update was never sent: the batch
+  ended at 09:16:25, the first update was for 09:16:35.
+- No update carried an earlier bar than the one before it (700+ updates).
+- MIDPOINT updates send `volume`, `WAP` and `barCount` as `-1`, like the batch. TRADES updates
+  send real values, but a bar's first update can report `barCount` 0 with volume 305.
+- Refused or silent: crypto `AGGTRADES` and `BID_ASK` draw 321 "Source price not supported with
+  live updates"; crypto `TRADES` draws notice 10299 and streams anyway. Without real-time
+  permission (ES, DAX and ESTX50 indices) and for AAPL and NVDA overnight, TWS sends the batch and
+  then no update and no error.
+- **Batch, then nothing** (*11:23 UTC, ES Dec 26 TRADES 1-minute, no real-time permission*): the
+  batch's 30 bars ended with the 21:59 UTC bar of the previous day, the last before CME's
+  daily break, followed by the batch end and no update in 150 s. `BarCompletion::apply` left
+  that bar forming; `BarCompletion::expire` with a 10 s grace completed it at once. EUR.USD
+  MIDPOINT on the same connection: updates completed each bar 0.3 to 0.5 s after its end, and
+  `expire` with a 10 s grace never fired.
+- Settles `historical::BarCompletion`: a bar is final when
+  an update for it arrives after its end, or when an update for a later bar arrives.
+- **Not probed:** RTH-only requests; daily and longer bars; BID, ASK and other MIDPOINT
+  contracts. Session ends: see
+  [keep-up-to-date bars at session boundaries](#keep-up-to-date-bars-at-session-boundaries).
+
+### Keep-up-to-date bars at session boundaries
+
+*Live 2026-11-24 16:24-16:49 UTC (Xetra close), 21:41-22:35 UTC (FX daily break, CME close),
+paper TWS, server 223; 1-minute bars; #1293.*
+
+- **Xetra close, SAP SMART TRADES** (primary IBIS, continuous trading ends 16:30 UTC, closing
+  auction after it): updates kept coming every 5 seconds through the end of the run at 16:49,
+  because SMART includes German venues that trade until 21:00 UTC. The 16:30 to 16:33 bars
+  carried volume 0 and `barCount` 0 at the last price, updated 12 times each. The closing
+  auction reached the 16:35 bar at 16:35:25 as volume 1,053,001 with `barCount` 0; later
+  updates of that bar moved its open from 189.42 to 190.1.
+- The full-day historical request for the same contract afterwards returned the same zero-volume
+  bars (168 of 930 bars between 06:30 and 21:59 had volume 0: 16:30 to 16:33, 16:37 and 16:42 around
+  the close), so they are TWS's bars, not artifacts of the stream. Several carried a new price with
+  volume 0 (16:37: 190.08 after 189.94).
+- The last update of each streamed bar matched that bar in the later historical reply on open,
+  high, low, close and volume, for all 26 bars from 16:23 to 16:48. WAP matched to the three
+  decimals the historical reply sends, except the auction bar: streamed 189.4236, historical
+  190.1.
+- **FX daily break, EUR.USD MIDPOINT**: a stream opened at 22:01:57 got a batch ending with the
+  21:59 bar, then no update and no notice until 22:15:06, when the first update carried the
+  22:15 bar. No bar for 22:00 to 22:14 was ever sent, neither in the batch nor later. The stream
+  survived the break; `BarCompletion` completed the 22:15 bar at 22:16:00.8 from its last
+  update.
+- **Farm disconnect ends the stream**: at 21:56:59 notice 2105 "HMDS data farm connection is
+  broken:cashhmds" was followed on the EUR.USD stream (and on a second client's EUR.USD stream)
+  by error 10182 "Failed to request live updates (disconnected)." No update followed it. Reuse
+  the `BarCompletion` across the new subscription.
+- **No real-time permission, CME close**: ES and MES TRADES streams, with and without
+  `switch_market_data_type(Delayed)`, got a batch whose last bar was 10 to 11 minutes old
+  (21:35 at 21:46) and no update through the 22:00 close and the break. `BarCompletion::expire`
+  completed the batch's last bar one second after the batch.
+- **Historical service silent** (*2026-11-25 00:55-06:19 UTC, until a TWS restart*): every
+  historical request, keep-up-to-date or not, on 700 SEHK, the HSI future and EUR.USD, got no
+  batch, no update and no error, while `reqMktData` and realtime bars on the same connections
+  kept working. A stream gives no sign of this: it looks like a session break.
+  Contract-detail and completed-order requests went unanswered in the same stall.
+- **SEHK close, 700 TRADES** (*2026-11-25 07:45-08:11 UTC*; continuous trading ends 08:00,
+  closing auction to 08:10): the 07:59 bar got its last update at 08:00:01.2 and
+  `BarCompletion::apply` completed it then. Bars for 08:00 to 08:09 followed through the auction,
+  updated every 5 seconds at volume 0 and the last price; the auction print came in the 08:08
+  bar's first update (08:08:06, volume 1,521,600, `barCount` 1, 337.4). The 08:09 bar's last
+  update at 08:10:01.2 was the last frame: nothing followed to 08:11. Realtime 5-second bars on
+  the same contract showed the same, ending with the 08:09:55 bar at 08:10:01.2.
+- **Not probed:** the last bar before the FX daily break (the farm disconnect ended that stream
+  first) and before the SEHK and HKFE lunch break (historical service silent); RTH-only
+  requests at a close.
+
+### Trade-price `whatToShow` by security type
+
+*Live 2026-11-23 Mon 18:55-19:05 ET (FX, crypto and CME Globex open, US equities after hours),
+paper TWS, server 223. Contracts: AAPL, ES Dec 26, EUR.USD, SPX, an AAPL option, a CBOT corn
+option (OZC), the IBUS500 index CFD, XAUUSD, BTC on PAXOS.*
+
+Accepted trade-price `whatToShow`, or the error a rejected one drew:
+
+| Security type      | Historical bars                      | Realtime bars       | Historical ticks   |
+| ------------------ | ------------------------------------ | ------------------- | ------------------ |
+| STK, FUT, OPT, FOP | TRADES                               | not probed          | TRADES             |
+| IND (SPX)          | TRADES (volume `0`)                  | not probed          | TRADES             |
+| CASH (EUR.USD)     | none: TRADES 162                     | none: TRADES 420    | none: see below    |
+| CMDTY (XAUUSD)     | none: TRADES 162                     | none: TRADES 420    | none: no answer    |
+| CFD (IBUS500)      | none: TRADES 162                     | not probed          | none: no answer    |
+| CRYPTO (BTC)       | AGGTRADES; TRADES after notice 10299 | AGGTRADES or TRADES | none: TRADES 10299 |
+
+- AGGTRADES drew 10299 on historical bars for every type except crypto, and 420 on realtime bars
+  for EUR.USD and XAUUSD. After that 10299, AAPL and ES historical bars arrive anyway as the
+  TRADES series; EUR.USD draws 162 (2026-11-24, #1298). "Not probed" realtime cells drew 10089,
+  354 or 420 for missing real-time permission. SPX drew 10187 for BID_ASK and MIDPOINT historical ticks.
+- MIDPOINT, BID and ASK bars worked for every type except IND (162). ADJUSTED_LAST follows TRADES.
+  HISTORICAL_VOLATILITY and OPTION_IMPLIED_VOLATILITY drew 162 except OPTION_IMPLIED_VOLATILITY
+  on AAPL and SPX.
+- 10299 names the expected value: "Expected what to show is AGGTRADES, please use that instead
+  of TRADES" for BTC, and the reverse for the other types. 162 reads "No historical market data
+  for EUR/CASH@FXSUBPIP Last 3600" (XAUUSD: `CMDTYBBO`, IBUS500: `UKBBO`).
+- Realtime TRADES and AGGTRADES on BTC sent identical bars for five 5-second intervals in a row,
+  so the realtime 10299 for crypto TRADES that the `AggTrades` rustdoc stated is not what this
+  server does.
+- 10299 on crypto TRADES bars is a substitution, not a rejection, and with `keepUpToDate`
+  AGGTRADES draws 321 on every type tried; see
+  [10299 `whatToShow` substitution](#10299-whattoshow-substitution).
+- Historical ticks TRADES on EUR.USD: TWS answers with one `HistoricalTicks` frame (midpoint
+  ticks, size `"0"`, `done`), not `HistoricalTicksLast`, so `historical_ticks(..).last()` fails
+  with `Error::UnexpectedTickKind`. XAUUSD and IBUS500 drew no ticks and no error in 30 s in this
+  section's run; a raw capture an hour later (2026-11-24 00:46Z) showed a midpoint frame for both; see
+  [Historical ticks of another kind](#historical-ticks-of-another-kind).
+- A stock CFD (AAPL, rerouted on `reqMktData`) drew no answer to TRADES or MIDPOINT historical
+  bars within 40 s; realtime bars drew notice 2127 and no bars.
+- The account has crypto market data (BTC on PAXOS) though it has no crypto trading permission.
+- **Streaming requests during US hours** (*live 2026-11-24 16:41-16:43 UTC, paper TWS, server
+  223; BTC on PAXOS and MSFT*): BTC realtime bars stream for `TRADES`, `AGGTRADES` and
+  `MIDPOINT`; keep-up-to-date `TRADES` draws 10299, then the batch, `HistoricalDataEnd` and an
+  update every 5 seconds, and `AGGTRADES` draws 321 alone. Tick-by-tick `Last`, `AllLast` and
+  `BidAsk` stream BTC; tick-by-tick takes no `whatToShow`. MSFT, without real-time permission:
+  realtime `TRADES` bars draw 420 ("No market data permissions for ISLAND STK"), `AGGTRADES`,
+  `MIDPOINT` and every tick-by-tick type draw 10089, keep-up-to-date `TRADES` draws 162 ("HMDS
+  query returned no data"), and `AGGTRADES` draws 10299 and then 321.
+- **Realtime 420 texts: no trade series, not permission** (*live 2026-12-04 05:53Z, FX and
+  metals open, paper Gateway, server 226; #1563*). 420 carries two kinds of text. Missing
+  permission reads "Invalid Real-time Query:No market data permissions for `<exchange> <type>` ..."
+  (MSFT above; IBM and ESZ6 in
+  [Cancel after a request-bound terminal error](protocol.md#cancel-after-a-request-bound-terminal-error),
+  where EUR.USD `TRADES` already drew the series text below and its `MIDPOINT` streamed, on
+  2026-11-24; IBUS500 here). A missing trade series reads "Invalid
+  Real-time Query:No historical market data for `<contract>@<venue>` Last 0", or `AggLast 0`
+  for `AGGTRADES`. The venue differs by series: EUR.USD `TRADES` names `FXSUBPIP`, `AGGTRADES`
+  `IDEALPRO`:
+
+  | Contract | TRADES | AGGTRADES | MIDPOINT |
+  | --- | --- | --- | --- |
+  | EUR.USD | 420 "... for EUR/CASH@FXSUBPIP Last 0" | 420 "... for EUR/CASH@IDEALPRO AggLast 0" | a bar every 5 s |
+  | XAUUSD (CMDTY, SMART) | 420 "... for XAUUSD/CMDTY@CMDTYBBO Last 0" | 420 "... for XAUUSD/CMDTY@CMDTYBBO AggLast 0" | a bar every 5 s |
+  | IBUS500 (CFD, SMART) | 420 "... No market data permissions for SMART CFD" | 354 | 354 |
+
+  MIDPOINT streamed for EUR.USD and XAUUSD in the same session, so the account has real-time
+  data for them and only the trade series is missing. Each error came within 0.5 s (CFD
+  `TRADES` 1.8 s) and nothing followed it. The CFD row shows only that this account lacks the
+  permission.
+- **Not probed:** realtime bars for STK, FUT, OPT, FOP, IND and CFD with real-time permission
+  ([blocked](../block-issues.md#realtime-trade-bars-with-real-time-permission-1563));
+  BOND, WAR, FUND, IOPT, EC, BAG; crypto on ZEROHASH; live accounts.
+
 ### Historical bar durations start at 30 S
 
 *Live 2026-11-23 22:21-22:23Z (Monday, after the US close), paper TWS, server 223. AAPL TRADES,
@@ -389,6 +551,39 @@ TRADES, 2000 S.*
   that overlap a recent one are refused where they repeat a request, not up front.
 - **Not probed:** how long after the first request a repeat is served again; whether a repeat
   with a different `whatToShow` or bar size counts as identical.
+
+### Thirty-second historical bar requests slow down under sustained load
+
+*Live 2026-12-04 15:31-15:44 UTC (Friday, US regular hours), paper TWS, server 223; #1542, #1575.*
+
+- EUR.USD IDEALPRO `MIDPOINT` bars, 30-second size, 1800 S, extended hours, with the client
+  pacer off. The end timestamp changed for each request except the identical pair. A complete
+  reply contained `HistoricalData` and `HistoricalDataEnd`.
+- All 10 baseline requests, sent three seconds apart, completed with a median reply time of
+  0.242 s. At about one request per second on one client, 48 of 80 completed with a median of
+  6.935 s and a maximum of 19.847 s. The other 32 reached the local 20 s deadline.
+- Another 80 requests, alternating between two client IDs at about one request per second
+  without a cooldown, yielded 20 and 25 complete replies out of 40 requests per client.
+  The 45 replies had a median of 8.555 s, and 35 requests reached the deadline.
+  Across the baseline and both sustained phases, one client received 78 complete replies
+  within four minutes.
+- About 605 s after the last alternating send, six requests for the same contract,
+  exchange, and data type went out in 1.262 s. All six completed. An identical pair sent
+  3.002 s apart also completed. That disagrees with IB's documented 15 s rule and with the
+  [repeated-request probe](#a-repeated-historical-bar-request-draws-a-pacing-violation),
+  which drew 162. The two differ in host (paper TWS vs paper Gateway), series (EUR.USD
+  `MIDPOINT` vs AAPL `TRADES`), bar size (30 s vs 1 s) and timing (after a 605 s rest vs
+  straight after the first); which of these matters is not known.
+- In all, 111 of 178 requests completed, and 67 reached the local deadline. No error 162 or
+  other request refusal appeared in the capture. For this workload, paper TWS served more
+  than the documented 60 small-bar requests in ten minutes. An
+  [earlier paper Gateway probe](#a-repeated-historical-bar-request-draws-a-pacing-violation)
+  drew error 162 for a repeated identical AAPL 1-second `TRADES` request.
+- **Not probed:** whether the delays were scoped per connection or shared across clients,
+  the one-minute bar boundary, or recovery time after a pacing refusal. The boundary and
+  recovery phases required a refusal and did not run. Timed-out subscriptions were dropped
+  (the drop sends `cancelHistoricalData`),
+  and the capture contains no later replies for them. Their eventual outcome is unknown.
 
 ### Second-sized bar limits from 5 to 30 seconds
 
@@ -1020,6 +1215,13 @@ instead of TRADES" on crypto, "Expected what to show is TRADES ..." on others. W
 | `keepUpToDate` bars | AAPL, EUR.USD, ES `AGGTRADES` | 321 "Source price not supported with live updates" at once (AAPL, again 2026-11-26: same millisecond, then nothing for 65 s); a cancel draws 366 |
 | Historical ticks | BTC, ETH `TRADES` | nothing for 20 s; a cancel draws no reply |
 
+- Historical ticks: since nothing follows 10299 there, the crate ends the request on it; only
+  the bar decoder continues past 10299. *Live 2026-12-04 05:45Z, paper Gateway, server 226, BTC
+  (PAXOS); #1562:* `historical_ticks(..).count(50).last()` returned `Error::Notice` 10299 after
+  79 ms, and `between(..).last()` a `TicksBetweenError` carrying it, with no ticks, after
+  147 ms. `mid_point()` on the same contract drew 10187 "Failed to request historical ticks:No
+  market data permissions for PAXOS CRYPTO": this account has crypto bars but not crypto
+  midpoint ticks.
 - Without 10299: crypto `AGGTRADES` bars come with no notice; crypto `AGGTRADES` with
   `keepUpToDate` draws 321 and nothing else, so `TRADES` is the only way to stream crypto bars.
 - `head_timestamp` with crypto `TRADES` or `AGGTRADES` answers with no 10299 (2019-03-13 for
@@ -1029,7 +1231,7 @@ instead of TRADES" on crypto, "Expected what to show is TRADES ..." on others. W
   run) drew 366 while the updates kept coming: TWS had not yet set up the substituted query.
   One sent seconds later drew 162 and stopped them.
 - **Not probed:** other crypto venues (ZEROHASH), RTH equities, bar sizes other than 1 hour
-  and 1 minute.
+  and 1 minute; crypto bid/ask historical ticks.
 
 ### Realtime bars across the SEHK and HKFE lunch break
 
@@ -1107,9 +1309,10 @@ USD.JPY, AAPL, SAP and ES runs were shorter, lengths not recorded.*
   150 s EUR.USD run saw inserts and deletes after the first rows
   ([EUR.USD depth rows are fixed positions](#eurusd-depth-rows-are-fixed-positions)).
 - A fourth concurrent request, from any client id on the same TWS, draws 309 "Max number (3) of
-  market depth requests has been reached" and ends the stream. An earlier Gateway 226 run drew
-  309 on the third ([CFD reroute](#cfd-reroute-ends-the-request-on-the-tws-side)); the two
-  counts are not reconciled.
+  market depth requests has been reached" and ends the stream. Gateway 226 also refused the
+  fourth on 2026-12-04 ([Depth request limit and the cancel after
+  309](#depth-request-limit-and-the-cancel-after-309)); an earlier Gateway 226 run drew 309 on the
+  third ([CFD reroute](#cfd-reroute-ends-the-request-on-the-tws-side)), not explained.
 - Refusals: SAP `IBIS` and ES draw 354. AAPL `SMART` without smart depth draws 10092 and ends
   ([Market depth rows](#market-depth-rows)), and AAPL `ISLAND` draws 10089 and then no rows
   ([Market data type and permission notices](#market-data-type-and-permission-notices)). AAPL
@@ -1118,6 +1321,22 @@ USD.JPY, AAPL, SAP and ES runs were shorter, lengths not recorded.*
 - No one-sided stall (one side silent while the other updates) reproduced on FX depth.
 - **Not probed:** US stock depth during US trading hours; a 317 reset (which rows TWS resends
   after it); depth longer than 26 minutes.
+
+### Depth request limit and the cancel after 309
+
+*Live 2026-12-04 Fri 04:14 UTC (FX open), paper Gateway, server 226; client id 917, the only
+depth requests on the gateway; EUR.USD, GBP.USD, USD.JPY, AUD.USD on IDEALPRO, 5 rows; frames from
+`IBAPI_RECORDING_DIR`.*
+
+- The first three requests each streamed rows. The fourth (AUD.USD) drew 309 "Max number (3) of
+  market depth requests has been reached" and no rows.
+- The client then sent `cancelMktDepth` for the refused request id. TWS sent nothing back for it
+  in the next 6 s: no 310, no other error frame on that id. The three open requests kept
+  streaming: 980 `MarketDepth` frames between that cancel and theirs.
+- Cancelling the three open requests drew no error frames either.
+- **Not probed:** TWS (only Gateway this run); whether a refused request holds a slot; why the
+  2026-11-10 Gateway run refused the third
+  ([CFD reroute](#cfd-reroute-ends-the-request-on-the-tws-side)).
 
 ### Long historical bar requests take minutes
 

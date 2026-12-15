@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::accounts::AccountId;
 use crate::errors::Error;
 use crate::messages::{IncomingMessages, Notice, OutgoingMessages, ResponseMessage};
 
@@ -290,6 +291,14 @@ pub(crate) enum Bound<I> {
     Idle(Duration),
 }
 
+impl<I: crate::common::deadline::Clock> Bound<I> {
+    /// [`Bound::At`] `timeout` from now, or [`Bound::None`] for a timeout past
+    /// the clock's range (such as `Duration::MAX`).
+    pub(crate) fn within(timeout: Duration) -> Self {
+        crate::common::deadline::deadline_after(timeout).map_or(Bound::None, Bound::At)
+    }
+}
+
 /// Applies one item to `rows`. Returns `Some` when collection ends: on a
 /// terminal error, a snapshot end (appended only when it carries data,
 /// [`StreamDecoder::SNAPSHOT_END_CARRIES_DATA`]), or once `stop` fires on the
@@ -431,7 +440,7 @@ pub(crate) fn notice_outcome<T: StreamDecoder<T>>(notice: Notice, batch_ended: b
 }
 
 /// Context for decoding responses, providing all necessary state for decoders.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct DecoderContext {
     /// Server version for protocol compatibility
     pub server_version: i32,
@@ -445,6 +454,9 @@ pub struct DecoderContext {
     /// Whether this is a market data snapshot (`snapshot` or regulatory
     /// snapshot) rather than a stream.
     pub is_snapshot: bool,
+    /// The account an `account_updates` stream is for, so its cancel can name
+    /// it the way the reference client does.
+    pub account: Option<AccountId>,
 }
 
 impl DecoderContext {
@@ -456,6 +468,7 @@ impl DecoderContext {
             is_smart_depth: false,
             keep_up_to_date: false,
             is_snapshot: false,
+            account: None,
         }
     }
 
@@ -481,6 +494,12 @@ impl DecoderContext {
     /// Set the market data snapshot flag
     pub fn with_snapshot(mut self, is_snapshot: bool) -> Self {
         self.is_snapshot = is_snapshot;
+        self
+    }
+
+    /// Set the account an `account_updates` stream is for
+    pub fn with_account(mut self, account: AccountId) -> Self {
+        self.account = Some(account);
         self
     }
 }

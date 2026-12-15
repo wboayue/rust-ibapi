@@ -1000,3 +1000,26 @@ fn drain_without_request_id_cancels_and_returns_unconfirmed() {
     assert_eq!(sub.cancel_and_drain(DRAIN_TIMEOUT).unwrap(), Drained::Unconfirmed);
     drop(sender);
 }
+
+/// A timeout past the clock's range (`Duration::MAX`) is no deadline, not a
+/// panic, on every method that takes the caller's timeout (#1549).
+#[test]
+fn unrepresentable_timeouts_wait_without_a_deadline() {
+    type Terminal = fn(&Subscription<CollectItem>) -> Vec<CollectItem>;
+    let terminals: [(&str, Terminal); 4] = [
+        ("collect_until", |sub| sub.collect_until(Duration::MAX, |_| false).unwrap()),
+        ("collect_to_end_within", |sub| sub.collect_to_end_within(Duration::MAX).unwrap()),
+        ("next_timeout", |sub| match sub.next_timeout(Duration::MAX) {
+            Some(Ok(SubscriptionItem::Data(item))) => vec![item],
+            other => panic!("expected a data item, got {other:?}"),
+        }),
+        ("next_batch", |sub| sub.next_batch(Duration::MAX).unwrap().unwrap()),
+    ];
+    for (name, terminal) in terminals {
+        let (sub, _keep) = collect_subscription(vec![data(10), end_frame()], true);
+        assert_eq!(terminal(&sub), vec![CollectItem(10)], "{name}");
+    }
+
+    let (sub, _bus, _signals) = request_subscription::<DrainItem>(vec![data(1), end_frame()]);
+    assert_eq!(sub.cancel_and_drain(Duration::MAX).unwrap(), Drained::Ended, "cancel_and_drain");
+}

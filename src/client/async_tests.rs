@@ -42,6 +42,20 @@ async fn accessors_round_trip() {
 }
 
 #[tokio::test]
+async fn reading_next_order_id_preserves_the_last_partition_id() {
+    let client = stubbed_client();
+    let last_id = crate::client::ids::REQUEST_ID_FLOOR - 1;
+    client.id_manager().raise_order_id_from_server(last_id - 1);
+
+    assert_eq!(client.peek_next_order_id(), last_id - 1);
+    assert_eq!(client.peek_next_order_id(), last_id - 1);
+    client.id_manager().raise_order_id_from_server(last_id);
+    assert_eq!(client.peek_next_order_id(), last_id);
+    assert_eq!(client.next_order_id(), last_id);
+    assert_eq!(client.peek_next_order_id(), last_id + 1);
+}
+
+#[tokio::test]
 async fn debug_shows_server_version_and_client_id() {
     let client = stubbed_client();
 
@@ -259,7 +273,7 @@ async fn server_version_follows_reconnect_handshake() {
         ..Default::default()
     };
 
-    client.handshake_state().refresh(&metadata);
+    client.server_assigned().refresh(&metadata);
 
     assert_eq!(client.server_version(), server_versions::CONDITIONS_INCLUDE_OVERNIGHT);
     assert_eq!(client.decoder_context().server_version, server_versions::CONDITIONS_INCLUDE_OVERNIGHT);
@@ -488,11 +502,7 @@ fn ended(result: &Result<Client, Error>) -> Ended {
         }
         Err(Error::ConnectionRejected(_)) => Ended::Rejected,
         Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::ConnectionRefused => Ended::Refused,
-        Err(Error::Notice(notice))
-            if notice.code == 10141 && notice.message == "Paper trading disclaimer must first be accepted for API connection." =>
-        {
-            Ended::Disclaimer
-        }
+        Err(Error::PaperDisclaimerNotAccepted) => Ended::Disclaimer,
         Err(e) => {
             assert_startup_stall(e);
             Ended::Stalled
@@ -540,7 +550,7 @@ async fn connect_retry_for_against_a_scripted_tws() {
             3,
         ),
         (
-            "notice 10141 to the budget's end: the error is the notice",
+            "notice 10141 to the budget's end: the error is the disclaimer",
             &[Disclaimer; 4],
             Some(Duration::from_millis(2500)),
             Ended::Disclaimer,
@@ -555,7 +565,7 @@ async fn connect_retry_for_against_a_scripted_tws() {
         ),
         ("without retry, a refusal fails", &[Refuse, Handshake], None, Ended::Refused, 1),
         (
-            "without retry, notice 10141 fails with the notice",
+            "without retry, notice 10141 fails with the disclaimer",
             &[Disclaimer, Handshake],
             None,
             Ended::Disclaimer,

@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::fmt::{Debug, Display};
 use std::io::prelude::*;
+use std::io::BufReader;
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock, TryLockError};
@@ -15,8 +16,8 @@ use crossbeam::channel::{self, Receiver, Sender};
 use log::{debug, error, info, trace, warn};
 
 use crate::accounts::AccountId;
-use crate::client::handshake_state::HandshakeState;
 use crate::client::ids::{OrderId, RequestId, WireId};
+use crate::client::server_assigned::ServerAssigned;
 use crate::connection::common::STARTUP_STALL;
 use crate::connection::sync::Connection;
 
@@ -450,11 +451,11 @@ pub struct TcpMessageBus<S: Stream> {
     shutdown_recv: Receiver<()>,
     /// Shared with the connection so a reconnect in progress sees the request.
     shutdown: Arc<ShutdownSignal>,
-    /// The client state a reconnect's handshake refreshes (order-id floor,
-    /// server version). Installed once via [`Self::set_handshake_state`]
-    /// before the dispatcher thread starts; absent in bus-only test fixtures,
-    /// which never reconnect a client.
-    handshake_state: OnceLock<HandshakeState>,
+    /// The client state TWS assigns (order-id floor, server version), refreshed
+    /// by a reconnect's handshake and a listed foreign order. Installed once
+    /// via [`Self::set_server_assigned`] before the dispatcher thread starts; absent in
+    /// bus-only test fixtures, which never reconnect a client.
+    server_assigned: OnceLock<ServerAssigned>,
     /// See [`MessageBus::session_generation`]; bumped in `reset`.
     session_generation: AtomicU64,
     /// Outbound rate limiter, if the client was built with one. Installed
@@ -494,7 +495,7 @@ impl<S: Stream> TcpMessageBus<S> {
             shutdown_send,
             shutdown_recv,
             shutdown,
-            handshake_state: OnceLock::new(),
+            server_assigned: OnceLock::new(),
             session_generation: AtomicU64::new(0),
             rate_limiter: OnceLock::new(),
             order_taps,
@@ -503,10 +504,11 @@ impl<S: Stream> TcpMessageBus<S> {
         }
     }
 
-    /// Installs the client state a successful reconnect refreshes from its
-    /// handshake. Called exactly once, before the dispatcher thread starts.
-    pub(crate) fn set_handshake_state(&self, state: HandshakeState) {
-        self.handshake_state.set(state).expect("handshake state installed twice");
+    /// Installs the client state TWS assigns (order-id floor, server version),
+    /// which a reconnect's handshake and a listed foreign order refresh. Called
+    /// exactly once, before the dispatcher thread starts.
+    pub(crate) fn set_server_assigned(&self, state: ServerAssigned) {
+        self.server_assigned.set(state).expect("server-assigned state installed twice");
     }
 
     /// Installs the outbound rate limiter. Called at most once, before the
@@ -761,8 +763,8 @@ impl<S: Stream> TcpMessageBus<S> {
                 }
 
                 // Before reporting the session as live; see
-                // `HandshakeState::refresh`.
-                if let Some(state) = self.handshake_state.get() {
+                // `ServerAssigned::refresh`.
+                if let Some(state) = self.server_assigned.get() {
                     state.refresh(&self.connection.connection_metadata());
                 }
 
@@ -921,7 +923,7 @@ impl<S: Stream> TcpMessageBus<S> {
 
         if !foreign {
             self.order_taps.publish_status(&message);
-        } else if let (Some(state), Some(order_id)) = (self.handshake_state.get(), listed_foreign_order(&message, foreign)) {
+        } else if let (Some(state), Some(order_id)) = (self.server_assigned.get(), listed_foreign_order(&message, foreign)) {
             state.raise_past_listed_order(order_id);
         }
 
@@ -1135,6 +1137,7 @@ impl<S: Stream> TcpMessageBus<S> {
         let (sender, receiver) = channel::unbounded();
         let lease = Lease::new();
         self.throttle(message);
+        super::refuse_while_tws_lost(message_type, self.connection.notice_broadcaster.link.tws())?;
         let ticket = self
             .shared_channels
             .subscribe(message_type, account, sender.clone(), lease.downgrade(), || {
@@ -1508,8 +1511,8 @@ impl Debug for Connector {
 /// What `close` shuts down, and whether it has.
 ///
 /// Lock order: take this after `reader` / `writer`, never wait on them while
-/// holding it. `reconnect` and the error path of `read_message` / `write_all`
-/// follow it, and `close` takes only this, so a reconnect waiting behind a
+/// holding it. `reconnect`, `read_message` (before each frame and on error)
+/// and the error path of `write_all` follow it, and `close` takes only this, so a reconnect waiting behind a
 /// stuck write can never hold up the close that unsticks that write.
 struct CloseHandle {
     /// A clone of the active stream; `reconnect` refreshes it.
@@ -1530,7 +1533,11 @@ struct CloseHandle {
 /// panics in its own I/O breaks that: `lock` recovers the guard, and the
 /// stream may be left mid-frame, as a cut-short read leaves it.
 pub(crate) struct Socket {
-    reader: Mutex<BoxedStream>,
+    /// Buffered: a frame is a 4-byte prefix and a body, which an unbuffered
+    /// stream reads with one syscall each. Replaced, never reused, on reconnect.
+    /// Its buffer outlives a `shutdown` of the stream, so `read_message`
+    /// checks the close handle before serving from it.
+    reader: Mutex<BufReader<BoxedStream>>,
     writer: Mutex<BoxedStream>,
     close_handle: Mutex<CloseHandle>,
     connector: Connector,
@@ -1557,24 +1564,29 @@ impl Socket {
 
         Ok(Self {
             writer: Mutex::new(stream.try_clone_boxed()?),
-            reader: Mutex::new(stream),
+            reader: Mutex::new(BufReader::new(stream)),
             close_handle: Mutex::new(close_handle),
             connector,
             tap: RawFrameTap::from_env(),
         })
     }
 
+    /// The error I/O fails with after `close` or `sever`; `Ok` while open.
+    fn check_open(&self) -> Result<(), Error> {
+        let handle = lock(&self.close_handle);
+        if handle.closed {
+            Err(Error::Shutdown)
+        } else if handle.severed {
+            Err(Error::ConnectionReset)
+        } else {
+            Ok(())
+        }
+    }
+
     /// An I/O failure after `close` is the close, and after `sever` the
     /// abandoned connection, not the peer.
     fn closed_or(&self, err: Error) -> Error {
-        let handle = lock(&self.close_handle);
-        if handle.closed {
-            Error::Shutdown
-        } else if handle.severed {
-            Error::ConnectionReset
-        } else {
-            err
-        }
+        self.check_open().err().unwrap_or(err)
     }
 }
 
@@ -1590,7 +1602,7 @@ impl Reconnect for Socket {
             // Dropping `stream` closes the new connection.
             return Err(Error::Shutdown);
         }
-        *reader = stream.try_clone_boxed()?;
+        *reader = BufReader::new(stream.try_clone_boxed()?);
         *writer = stream.try_clone_boxed()?;
         handle.stream = stream;
         handle.severed = false;
@@ -1716,6 +1728,9 @@ pub(crate) fn read_message(reader: &mut impl Read, tap: &RawFrameTap) -> Result<
 impl Io for Socket {
     fn read_message(&self) -> Result<Vec<u8>, Error> {
         let mut reader = lock(&self.reader);
+        // `shutdown` fails reads on the stream, not on bytes already buffered
+        // from it, so check before serving those.
+        self.check_open()?;
         read_message(&mut *reader, &self.tap).map_err(|err| self.closed_or(err))
     }
 

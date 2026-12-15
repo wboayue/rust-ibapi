@@ -9,16 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `market_data::historical::HistoricalPacer`, installed with `ClientBuilder::historical_pacer` (sync and async), paces historical bar requests of 30-second bars or smaller: at most `requests` in any `window`, with `Default` at IB's documented 60 per ten minutes. A request over the budget waits for a slot, before its one-shot timeout starts, instead of drawing a pacing violation (error 162). Clones share one budget, so clients on one account can share it. Off unless installed; ticks and larger bars are not counted (#1542).
-- `SoftDollarTier::is_unset`: `true` for the default tier, all three strings empty, which `Order::soft_dollar_tier` uses to mean no tier and the encoder leaves out of a request (#1546).
-- `Error::BarsBetween` and `market_data::historical::BarsBetweenError`: a split `between(..).fetch()` of 1-second bars that fails after its first request returns that request's error (its `source`) with the bars fetched before it, so the rest of the range can be fetched later (#1270).
-- `Order::trailing()` reads a `TRAIL` or `TRAIL LIMIT` order's trail back as `orders::Trailing`: the `TrailBy` amount or percent, the stop price, and for a `TRAIL LIMIT` its limit as `orders::TrailLimit`, an offset from the stop or an absolute price. It is the inverse of `trailing_stop` and `trailing_stop_limit` (`TrailLimit::Price` reads an order placed with a raw `limit_price`), and reads the orders TWS sends back: there the stop is TWS's current stop, and an absolute limit reads as an offset once the stop trails. It returns `None` for other order types, so a plain limit order whose echo carries a `trail_stop_price` (seen live) is not mistaken for a trailing one (#1274).
-- `ContractDetails::last_trade_date_time()` joins the expiry date and `last_trade_time` into a `time::PrimitiveDateTime`, wall clock with no zone applied; `None` when TWS sends the date alone. Don't localize it with `time_zone_id` for an option on a US stock or ETF: its time was New York time in every probe, labeled `US/Central` on CBOE and CBOE2 and `US/Pacific` on PSE (#1276).
-- `From<ExpirationDate> for time::Date`, so an expiry converts to a calendar date without rebuilding it from `year()`, `month()` and `day()` (#1276).
-- `Client::link_state()` (sync and async) returns a `LinkState`: TWS's link to IB as `TwsLink::Up`, `Lost { since }` (after 1100, or the 2110 a session connecting during an outage gets) or `Unknown { since }` (nothing reported this session, which is how a healthy session looks too), the last status of each data farm, and counters of restorations (`epoch`), 1101s (`data_losses`) and transport sessions ended (`session`). It includes the notices of the connect's handshake, which a notice stream opened afterwards never sees, and is current before the notice stream delivers each notice. Key what you learn on `(session, epoch)`. `LinkState` and `TwsLink` are in `ibapi::notices` and the prelude (#1367).
-- `ClientBuilder::connect_retry_for(budget)` (sync and async) retries the first connect while TWS turns it away as a restarting TWS does: a refused port (TWS not running gives the same), a reset handshake, and notice 10141 from a paper TWS. Attempts are paced like the reconnect and start for up to `budget`; anything else fails at once, and when the budget ends the last attempt's error is returned (#1368).
-- `Client::analyze_order(order_id, &contract, &order)` (sync and async): what-if analysis of an order built elsewhere, with the frame rules of `OrderBuilder::analyze`, which now calls it with the client's next order id. It sends a copy of the order with `what_if` set and its `order_id` set to the id it is sent under, and leaves the caller's order unchanged. The id is the caller's, as for `place_order`, so a caller that keeps its own order id sequence analyzes without taking an id from the client's; TWS counts a what-if's id as used and answers a later order under it, or under a lower id, with 103 (#1289).
-- `Execution::time_utc()` and `OrderState::completed_time_utc()` return the field as an instant when it holds the UTC rendering (`yyyymmdd-HH:MM:SS`, with or without a trailing `Z`; gateway setting "UTC format"), and `None` for the zone-named renderings, which the crate does not resolve (#1280).
+- `Action::closing_action()`: the side that closes a position the action opened, `Sell` for
+  `Buy` and `Buy` for `Sell`, `SellShort` or `SellLong` (#1586).
+- `Client::peek_next_order_id()` (sync and async) returns the ID the next `next_order_id()`
+  call would return, without reserving it. It is a snapshot: any allocation on the client, order
+  builders included, or a TWS next-valid-ID update can advance it (#1588).
+- `ContractDetailsBuilder::fetch_with_last_trade()` and `subscribe_with_last_trade()` (sync and
+  async) return `ContractDetailsWithLastTrade`: each row's `ContractDetails` plus `last_trade`,
+  the last trade timestamp as TWS sent it (`WireTime`: a UTC instant or a zoned wall clock).
+  Under the gateway's "UTC format" or "operator timezone" setting,
+  `ContractDetails::last_trade_time` is not in `time_zone_id`'s zone; `last_trade` says which
+  zone it is (#1591).
 
 ### Changed
 
@@ -28,11 +29,88 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ExecutionData::request_id` is `Option<i32>`: `Some` with the request's id on a row that answers `executions`, `None` on an execution that answers no request, such as a live fill on `place_order` or `order_update_stream`, which read `-1`, and `0` when TWS left the id out. A live fill serializes `null`; 6.x JSON loads as stored. See [`docs/migration-7.0.md`](docs/migration-7.0.md#executiondatarequest_id-is-optioni32) (#1533).
 - `AccountValue::account` and `AccountPortfolioValue::account` are `String`, as on the other account rows (`Position`, `PositionMulti`, `AccountSummary`, `AccountMultiValue`, `FamilyCode`), where they were `Option<String>`; an account TWS leaves out reads as `""`. TWS sent it on every row in a live dump ([wire facts](docs/wire-facts/accounts.md#accountname-is-on-every-account-updates-row)). A stored `null` no longer deserializes. See [`docs/migration-7.0.md`](docs/migration-7.0.md#accountvalueaccount-and-accountportfoliovalueaccount-are-string) (#1522).
 - `AccountPortfolioValue::unrealized_pnl` is `Option<f64>`, `None` where TWS leaves the figure out, as it did on a flat position's row (live 2026-11-15), which read as `0.0`. Unset serializes as `null`; a stored `0.0` loads as `Some(0.0)`. See [`docs/migration-7.0.md`](docs/migration-7.0.md#accountportfoliovalueunrealized_pnl-is-optionf64) (#1529).
-- `connect()` (sync and async) fails with `Error::Notice` (code 10141, "Paper trading disclaimer must first be accepted for API connection.") when a paper TWS sends that notice in the handshake, instead of the connection reset or end of file that follows it (`notices::PAPER_DISCLAIMER_CODE`). A caller's own retry loop that retried that reset should also retry this notice, or use `connect_retry_for` (#1368).
-- `contract_details(..).fetch()` and `.subscribe()` (sync and async) return `Error::InvalidArgument` for a `SecurityType::Spread` (BAG) contract, and `option_chain` and `futures_option_chain` return `Error::Validation` for contract id `0`, without sending. TWS rejects both with error 321, which the caller got only after a round trip, as `Error::Notice` (for a subscription, as a stream item after `subscribe()` returned `Ok`) (#1281).
+- The socket reader of the sync and async clients (TCP and caller-supplied streams) is
+  buffered, so a frame no longer costs two `read` syscalls (length prefix, then body). Reading
+  a backlog of frames, such as historical data or a startup account dump, is faster. Frames
+  and error behavior are unchanged (#1581).
+
+### Deprecated
+
+- `Action::reverse()`: it maps `SellShort` to `SellLong` and back, which is not the side that
+  closes a short or long sale. Use `Action::closing_action()` (#1586).
 
 ### Fixed
 
+- Dropping or cancelling the last `account_updates` subscription for an account sends an
+  unsubscribe that names the account, as the reference client does. An IB Gateway managing
+  several accounts ignored the unnamed cancel: no 2100, and the account's frames kept arriving.
+  A single-account login was not affected (#1600, #1601, #1604).
+- A bracket or an attached adjustable stop on a `sell_short` or `sell_long` order built its child
+  orders as sells (`SLONG` for a `sell_short` order, `SSHORT` for a `sell_long` one), so no child
+  bought back what the parent sold. TWS may reject such a child; an account that accepts it would
+  add to the position when the child fills. The children are now `Action::Buy` (#1586).
+- A bracket on a `sell_long` order did not check its take-profit and stop-loss prices against the
+  entry price. It now returns `ValidationError::InvalidBracketOrder` for a take-profit at or above
+  the entry or a stop-loss at or below it, as for `sell` and `sell_short` (#1586).
+
+- `historical_ticks` terminals (`last`, `mid_point`, `bid_ask`, sync and async) fail with
+  `Error::Parse` on the `time` field when a tick's timestamp is absent or out of range, where
+  they returned the tick dated 1970-01-01. A `between` request returns `TicksBetweenError` with
+  the ticks fetched before that page, and no longer takes such a tick as reaching its start.
+
+## [6.2.0] - 2026-12-05
+
+### Added
+
+- `HistoricalDataBuilder::on_sent` reports each historical bar request a terminal writes, with its request id: every page and resend of a `fetch`, and the one write of `subscribe` or `subscribe_with_updates`. `HistoricalDataBuilder::duration_at_send` computes a keep-up-to-date request's duration when it is sent, after the historical pacer admits it. Both work on the sync and async clients (#1575).
+- `Error::TwsLinkLost`: a request refused before it was written because TWS reports its link to IB
+  lost. `is_unsent()` is `true` for it; `is_connection_lost()` is `false`, since the socket to TWS
+  is up (#1576).
+
+### Changed
+
+- `open_orders` and `all_open_orders` (sync and async) now fail at once with `Error::TwsLinkLost`
+  while `link_state()` reports `TwsLink::Lost`. TWS holds a listing sent during the outage, and
+  answered several held listings with one end marker, so the rest made every later listing wait
+  until a reconnect, and listings sent after the link returned timed out. A single listing, which
+  TWS answered when its farms returned, is now refused too; retry once the link is restored. Other
+  requests are not refused (#1576).
+
+## [6.1.0] - 2026-12-04
+
+### Added
+
+- `market_data::historical::HistoricalPacer`, installed with `ClientBuilder::historical_pacer` (sync and async), paces historical bar requests of 30-second bars or smaller: at most `requests` in any `window`, with `Default` at IB's documented 60 per ten minutes. A request over the budget waits for a slot, before its one-shot timeout starts, instead of drawing a pacing violation (error 162). Clones share one budget, so clients on one account can share it. Off unless installed; ticks and larger bars are not counted (#1542).
+- `SoftDollarTier::is_unset`: `true` for the default tier, all three strings empty, which `Order::soft_dollar_tier` uses to mean no tier and the encoder leaves out of a request (#1546).
+- `Error::BarsBetween` and `market_data::historical::BarsBetweenError`: a split `between(..).fetch()` of 1-second bars that fails after its first request returns that request's error (its `source`) with the bars fetched before it, so the rest of the range can be fetched later (#1270).
+- `Order::trailing()` reads a `TRAIL` or `TRAIL LIMIT` order's trail back as `orders::Trailing`: the `TrailBy` amount or percent, the stop price, and for a `TRAIL LIMIT` its limit as `orders::TrailLimit`, an offset from the stop or an absolute price. It is the inverse of `trailing_stop` and `trailing_stop_limit` (`TrailLimit::Price` reads an order placed with a raw `limit_price`), and reads the orders TWS sends back: there the stop is TWS's current stop, and an absolute limit reads as an offset once the stop trails. It returns `None` for other order types, so a plain limit order whose echo carries a `trail_stop_price` (seen live) is not mistaken for a trailing one (#1274).
+- `ContractDetails::last_trade_date_time()` joins the expiry date and `last_trade_time` into a `time::PrimitiveDateTime`, wall clock with no zone applied; `None` when TWS sends the date alone. Don't localize it with `time_zone_id` for an option on a US stock or ETF: its time was New York time in every probe, labeled `US/Central` on CBOE and CBOE2 and `US/Pacific` on PSE (#1276).
+- `From<ExpirationDate> for time::Date`, so an expiry converts to a calendar date without rebuilding it from `year()`, `month()` and `day()` (#1276).
+- `orders::pair_executions` joins the rows of one `executions` reply into `orders::Fill`s, each execution with its `CommissionAndFeesReport`, in execution order, and returns the executions and reports that found no partner as `orders::Unpaired` (#1268).
+- `ExecutionData::expects_commission_report()` is `false` for the executions TWS sends no report for: a combo-level (`BAG`) execution and an option exercise (#1268).
+- `Client::link_state()` (sync and async) returns a `LinkState`: TWS's link to IB as `TwsLink::Up`, `Lost { since }` (after 1100, or the 2110 a session connecting during an outage gets) or `Unknown { since }` (nothing reported this session, which is how a healthy session looks too), the last status of each data farm, and counters of restorations (`epoch`), 1101s (`data_losses`) and transport sessions ended (`session`). It includes the notices of the connect's handshake, which a notice stream opened afterwards never sees, and is current before the notice stream delivers each notice. Key what you learn on `(session, epoch)`. `LinkState` and `TwsLink` are in `ibapi::notices` and the prelude (#1367).
+- `ClientBuilder::connect_retry_for(budget)` (sync and async) retries the first connect while TWS turns it away as a restarting TWS does: a refused port (TWS not running gives the same), a reset handshake, and notice 10141 from a paper TWS. Attempts are paced like the reconnect and start for up to `budget`; anything else fails at once, and when the budget ends the last attempt's error is returned (#1368).
+- `Client::analyze_order(order_id, &contract, &order)` (sync and async): what-if analysis of an order built elsewhere, with the frame rules of `OrderBuilder::analyze`, which now calls it with the client's next order id. It sends a copy of the order with `what_if` set and its `order_id` set to the id it is sent under, and leaves the caller's order unchanged. The id is the caller's, as for `place_order`, so a caller that keeps its own order id sequence analyzes without taking an id from the client's; TWS counts a what-if's id as used and answers a later order under it, or under a lower id, with 103 (#1289).
+- `WireTime` (crate root) reads a TWS text timestamp in any of the gateway's renderings: `Utc(OffsetDateTime)` under "UTC format", `Zoned { local, zone }` (wall clock and zone name as sent, unresolved) under the instrument or operator timezone settings, `Other(String)` otherwise. `Execution::time_parsed()` and `OrderState::completed_time_parsed()` return it (`None` for an empty field), so callers on the default setting, for whom `time_utc()` returns `None`, get the wall clock and zone. The fields stay `String` (#1551).
+- `Execution::time_utc()` and `OrderState::completed_time_utc()` return the field as an instant when it holds the UTC rendering (`yyyymmdd-HH:MM:SS`, with or without a trailing `Z`; gateway setting "UTC format"), and `None` for the zone-named renderings, which the crate does not resolve (#1280).
+- `Contract::spread_from_legs()` and `SpreadBuilder::leg(&contract, action)` build a combo (BAG) from the leg contracts `contract_details` returns: the symbol is the leg symbols sorted and comma-joined, as TWS echoes them, the currency the first leg's, and a futures leg keeps its exchange, which a futures combo on `SMART` needs (#1271).
+- `Client::option_contracts(query)` (sync and async) lists the option contracts of one underlying in one `contract_details` request, from a query made by `Contract::options_on(&underlying)` (`OptionsQueryBuilder`): `OPT` on `SMART` for a stock, ETF or index, `FOP` on the future's exchange for a future, with no strike, narrowed by `.expiring(date)`, `.expiring_in(month)`, `.calls()`, `.puts()`, `.trading_class(..)` or `.on_exchange(..)`. A futures-option reply spans several futures, so for futures options it keeps the rows whose `underlying_contract_id` is the future's; a futures underlying needs its `contract_id`. `option_chain` lists expiries and strikes, most of whose combinations are not listed contracts (#1290).
+- `historical::WhatToShow::trades_for` and `realtime::WhatToShow::trades_for` return the `whatToShow` that requests trade prices for a `SecurityType`: `AggTrades` for crypto (TWS serves `TRADES` bars too, the same data, after notice 10299, but refuses `TRADES` historical ticks); `None` for forex pairs, commodities and CFDs, which have no trade data (162 or 420), and for `News` and `Unknown`; `Trades` otherwise, a default for the types not live-checked (bonds, warrants, funds, spreads, continuous futures, structured products, event contracts). The realtime `AggTrades` docs no longer say TWS rejects `TRADES` for crypto realtime bars: it accepts both and sends the same bars (#1286).
+- `historical::WhatToShow::trades_for_updates` returns the `whatToShow` for a keep-up-to-date `subscribe_with_updates()` of trade-price bars: `Trades` wherever `trades_for` is `Some`, crypto included, where TWS streams `TRADES` after notice 10299 (#1286).
+- `historical::BarCompletion` and `StreamedBar` turn a keep-up-to-date `historical_data(..).subscribe_with_updates()` stream into completed bars: `apply` returns each bar as `Completed` once, oldest first, and its revisions as `Forming`, and `expire(grace)` completes a forming bar no update follows, such as the last before a session break. TWS repeats the forming bar every 5 seconds and never marks one final. `apply_at` and `expire_at` take the time instead of reading the local clock, for replayed or late updates (#1293).
+
+### Changed
+
+- `SpreadBuilder::build()` returns `ValidationError`, without sending, for leg ratios TWS rejects with 321: a ratio below 1 (`InvalidField`), and ratios with a common factor such as 2:2 (`InvalidCombination`; send 1:1 and double the order quantity). It also returns `InvalidCombination` for fewer than two legs or a repeated contract id: TWS left a one-leg combo and the same leg bought twice unanswered (off-hours on TWS 223 and Gateway 226), so the caller waited for its own timeout. A leg with contract id 0 or below is `InvalidField` (#1271).
+- `connect()` (sync and async) fails with the new `Error::PaperDisclaimerNotAccepted` when a paper TWS sends notice 10141 ("Paper trading disclaimer must first be accepted for API connection.") in the handshake, instead of the connection reset or end of file that follows it, as it fails with `Error::ClientIdInUse` on 326. A caller's own retry loop that retried that reset should also retry this error, or use `connect_retry_for` (#1368, #1556).
+- `contract_details(..).fetch()` and `.subscribe()` (sync and async) return `Error::InvalidArgument` for a `SecurityType::Spread` (BAG) contract, and `option_chain` and `futures_option_chain` return `Error::Validation` for contract id `0`, without sending. TWS rejects both with error 321, which the caller got only after a round trip, as `Error::Notice` (for a subscription, as a stream item after `subscribe()` returned `Ok`) (#1281).
+- `Client::resubscribing` (sync and async) decides when to reopen a request TWS ended with 10182 from `Client::link_state()` instead of re-reading the notices: it reopens on a new transport session (`Gap::Reconnected`), a 1101 or 1102 since the request was opened, or no HMDS farm whose last reported status is broken (a farm already broken when the request was opened is not waited for). It no longer reopens when its notice stream lags (#1555).
+- `historical_data(..).subscribe_with_updates()` (sync and async) returns `Error::InvalidArgument`, without sending, for `WhatToShow::AggTrades`. TWS refused it with 321 ("Source price not supported with live updates") on every type tried (crypto, stocks, futures, forex), which ended the subscription; stream `WhatToShow::Trades` instead, which crypto accepts after notice 10299 (#1286).
+
+### Fixed
+
+- Async `Client::executions` subscription now reports its request id from `Subscription::request_id()`, as the blocking client's does; it returned `None`. `cancel_and_drain` on it now reads, and discards, the reply's remaining rows to the end marker and returns `Drained::Ended`, or `Drained::Rejected` after a TWS error; with no end marker it waits up to its timeout before returning `Drained::Unconfirmed`, which it used to return at once (#1545).
+- A `Duration::MAX` timeout, or any past the clock's range, no longer panics, sync and async; it now waits without a deadline, as `analyze_order` already did. That covers `ClientBuilder::one_shot_timeout` (shared and request-id one-shots, `contract_details(..).fetch()`, `option_chain(..).fetch()`, `futures_option_chain(..).fetch()`, `find_order`, `find_order_by_perm_id`) and `Subscription::collect_until`, `collect_to_end_within`, `next_batch`, `cancel_and_drain` and the blocking `next_timeout` (#1549, #1553).
 - A blocking-client request still waiting on the rate limiter when a reconnect starts no longer stays active at TWS with nothing to cancel it. It used to be written into the new session after its subscription had already ended with `ConnectionReset`, and dropping that subscription skips the cancel for a request from an ended session. It now waits on the rate limiter before registering, as orders and the async client already did, so it goes out in the new session with a working subscription (#1365).
 - A request or order (sync and async) whose route was registered just before a reconnect started is refused with `Error::Reconnecting` (`is_unsent()` is `true`) instead of being written into the new session, where it would stay active at TWS with no subscription to cancel it (#1365).
 - `OrderBuilder::analyze` (sync and async) returns the margins and commission of a US stock limit what-if order. Outside regular trading hours, paper TWS (server 223) answered one with a warning-only frame first, which `analyze` returned, so every margin field was `None` and the commission `0`; the returned state now carries the second frame's figures and the first frame's `warning_text`. Gateway 226 during regular trading hours answered with one frame. A what-if order the account's margin cannot carry returns TWS's 201 rejection instead of `Ok` with the margins of an order TWS refused. TWS sends no end marker for a what-if order, so `analyze` and `analyze_order` wait at most the client's one-shot timeout (30 s unless set) for that state: then they return the warning-only frame if one came, as before, or fail with `Error::Timeout` (#1289).
@@ -792,7 +870,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versions up to and including [3.0.1] predate this changelog; see the
 [GitHub Releases page](https://github.com/wboayue/rust-ibapi/releases) for their notes.
 
-[Unreleased]: https://github.com/wboayue/rust-ibapi/compare/v6.0.0...HEAD
+[Unreleased]: https://github.com/wboayue/rust-ibapi/compare/v6.2.0...HEAD
+[6.2.0]: https://github.com/wboayue/rust-ibapi/compare/v6.1.0...v6.2.0
+[6.1.0]: https://github.com/wboayue/rust-ibapi/compare/v6.0.0...v6.1.0
 [6.0.0]: https://github.com/wboayue/rust-ibapi/compare/v5.6.0...v6.0.0
 [5.8.0]: https://github.com/wboayue/rust-ibapi/compare/v5.7.0...v5.8.0
 [5.7.0]: https://github.com/wboayue/rust-ibapi/compare/v5.6.0...v5.7.0

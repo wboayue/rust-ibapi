@@ -203,6 +203,22 @@ fn option_chain() {
     }
 }
 
+/// `Instant + Duration::MAX` overflows; `fetch` then waits with no deadline.
+#[test]
+fn option_chain_fetch_accepts_an_unrepresentable_timeout() {
+    let test_case = option_chain_test_cases().into_iter().next().expect("a case");
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(test_case.ordered_responses.clone()));
+    let client = Client::stubbed(message_bus.clone(), server_versions::SEC_DEF_OPT_PARAMS_REQ).with_one_shot_timeout(std::time::Duration::MAX);
+
+    let chains = client
+        .option_chain(test_case.symbol, test_case.security_type.clone(), test_case.contract_id)
+        .fetch()
+        .expect("a wait past the clock's range is unbounded, not a panic");
+
+    assert_eq!(chains.len(), test_case.expected_count);
+    assert_eq!(request_message_count(&message_bus), 1);
+}
+
 #[test]
 fn stream_decoders() {
     for test_case in stream_decoder_test_cases() {
@@ -550,6 +566,61 @@ fn contract_details_subscribe_yields_rows_then_ends_without_cancel() {
     assert_eq!(request_message_count(&message_bus), 1, "no cancel after ContractDataEnd");
 }
 
+/// One `ContractData` row with tag 4 in the gateway's "UTC format", then the end marker.
+fn utc_last_trade_rows() -> Vec<crate::messages::ResponseMessage> {
+    vec![
+        proto_response(
+            IncomingMessages::ContractData,
+            contract_data()
+                .request_id(TEST_REQ_ID_FIRST)
+                .contract_id(932)
+                .security_type("FUT")
+                .last_trade_date_or_contract_month("20261214-15:16:00")
+                .time_zone_id("US/Central")
+                .encode_proto(),
+        ),
+        proto_response(
+            IncomingMessages::ContractDataEnd,
+            contract_data_end().request_id(TEST_REQ_ID_FIRST).encode_proto(),
+        ),
+    ]
+}
+
+#[test]
+fn contract_details_fetch_with_last_trade_keeps_utc_rendering() {
+    let (client, message_bus) = stream_client(utc_last_trade_rows(), server_versions::CANCEL_CONTRACT_DATA);
+    let contract = Contract::futures("EUR").on_exchange("CME").any_month().build();
+
+    let rows = client.contract_details(&contract).fetch_with_last_trade().unwrap();
+    let [row] = rows.as_slice() else {
+        panic!("expected exactly one contract-details row, got {rows:?}");
+    };
+
+    assert_eq!(row.details.contract.contract_id, 932);
+    assert_eq!(row.details.last_trade_time, Some(time::macros::time!(15:16)));
+    assert_eq!(row.details.time_zone_id, "US/Central");
+    assert_eq!(row.last_trade, Some(crate::WireTime::Utc(time::macros::datetime!(2026-12-14 15:16 UTC))));
+    assert_eq!(request_message_count(&message_bus), 1);
+}
+
+#[test]
+fn contract_details_subscribe_with_last_trade_keeps_utc_rendering() {
+    let (client, message_bus) = stream_client(utc_last_trade_rows(), server_versions::CANCEL_CONTRACT_DATA);
+    let contract = Contract::futures("EUR").on_exchange("CME").any_month().build();
+
+    let subscription = client.contract_details(&contract).subscribe_with_last_trade().unwrap();
+    let Some(Ok(SubscriptionItem::Data(row))) = subscription.next() else {
+        panic!("expected a contract-details row");
+    };
+    assert!(subscription.next().is_none());
+
+    assert_eq!(row.details.contract.contract_id, 932);
+    assert_eq!(row.details.last_trade_time, Some(time::macros::time!(15:16)));
+    assert_eq!(row.details.time_zone_id, "US/Central");
+    assert_eq!(row.last_trade, Some(crate::WireTime::Utc(time::macros::datetime!(2026-12-14 15:16 UTC))));
+    assert_eq!(request_message_count(&message_bus), 1);
+}
+
 #[test]
 fn contract_details_subscribe_early_drop_cancels() {
     let (client, message_bus) = stream_client(vec![detail_row(1), detail_row(2), detail_row(3)], server_versions::CANCEL_CONTRACT_DATA);
@@ -646,21 +717,24 @@ fn contract_details_times_out_at_the_one_shot_timeout() {
 
 #[test]
 fn contract_details_within_the_one_shot_timeout_returns_every_row() {
-    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
-        detail_row(1),
-        detail_row(2),
-        proto_response(
-            IncomingMessages::ContractDataEnd,
-            contract_data_end().request_id(TEST_REQ_ID_FIRST).encode_proto(),
-        ),
-    ]));
-    let client = Client::stubbed(message_bus.clone(), server_versions::CANCEL_CONTRACT_DATA).with_one_shot_timeout(std::time::Duration::from_secs(5));
+    // `Duration::MAX` is past the clock's range: no deadline, not a panic.
+    for timeout in [std::time::Duration::from_secs(5), std::time::Duration::MAX] {
+        let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+            detail_row(1),
+            detail_row(2),
+            proto_response(
+                IncomingMessages::ContractDataEnd,
+                contract_data_end().request_id(TEST_REQ_ID_FIRST).encode_proto(),
+            ),
+        ]));
+        let client = Client::stubbed(message_bus.clone(), server_versions::CANCEL_CONTRACT_DATA).with_one_shot_timeout(timeout);
 
-    let details = client.contract_details(&Contract::stock("AAPL").build()).fetch().unwrap();
+        let details = client.contract_details(&Contract::stock("AAPL").build()).fetch().unwrap();
 
-    let ids: Vec<i32> = details.iter().map(|d| d.contract.contract_id).collect();
-    assert_eq!(ids, vec![1, 2]);
-    assert_eq!(request_message_count(&message_bus), 1, "no cancel after ContractDataEnd");
+        let ids: Vec<i32> = details.iter().map(|d| d.contract.contract_id).collect();
+        assert_eq!(ids, vec![1, 2], "{timeout:?}");
+        assert_eq!(request_message_count(&message_bus), 1, "{timeout:?}: no cancel after ContractDataEnd");
+    }
 }
 
 // ---- buffer_limit ----------------------------------------------------------
@@ -928,7 +1002,7 @@ fn front_month() {
                 assert_eq!(details.contract.contract_id, id, "{}", case.name);
                 assert_eq!(details.contract.security_type, Some(SecurityType::Future), "{}", case.name);
             }
-            (Err(e), Err(label)) => assert_eq!(front_month_error_label(&e), label, "{}", case.name),
+            (Err(e), Err(label)) => assert_eq!(error_label(&e), label, "{}", case.name),
             (got, want) => panic!("{}: got {got:?}, want {want:?}", case.name),
         }
     }
@@ -940,6 +1014,45 @@ fn front_month_rejects_a_dated_future_before_sending() {
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
 
     let err = client.front_month(&Contract::futures("CL").next_quarter().build()).unwrap_err();
+
+    assert!(matches!(err, crate::Error::InvalidArgument(_)), "got {err:?}");
+    assert_eq!(request_message_count(&message_bus), 0);
+}
+
+// ---- option_contracts -----------------------------------------------------
+
+#[test]
+fn option_contracts() {
+    for case in option_contracts_cases() {
+        let message_bus = Arc::new(MessageBusStub::with_responses_per_request(vec![case.responses]));
+        // Below CANCEL_CONTRACT_DATA, so a TWS error sends no native cancel to count.
+        let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+        let result = client.option_contracts(case.query.clone());
+
+        assert_eq!(request_message_count(&message_bus), 1, "{}: requests", case.name);
+        assert_request(
+            &message_bus,
+            0,
+            &contract_data_request().request_id(TEST_REQ_ID_FIRST).contract(&case.query.build()),
+        );
+        match (result, case.expected) {
+            (Ok(rows), Ok(classes)) => {
+                let kept: Vec<&str> = rows.iter().map(|row| row.contract.trading_class.as_str()).collect();
+                assert_eq!(kept, classes, "{}", case.name);
+            }
+            (Err(e), Err(label)) => assert_eq!(error_label(&e), label, "{}", case.name),
+            (got, want) => panic!("{}: got {got:?}, want {want:?}", case.name),
+        }
+    }
+}
+
+#[test]
+fn option_contracts_rejects_an_underlying_with_no_contract_id_before_sending() {
+    let message_bus = Arc::new(MessageBusStub::with_responses_per_request(vec![]));
+    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let err = client.option_contracts(option_contracts_query_without_id()).unwrap_err();
 
     assert!(matches!(err, crate::Error::InvalidArgument(_)), "got {err:?}");
     assert_eq!(request_message_count(&message_bus), 0);

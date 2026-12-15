@@ -6,7 +6,7 @@ use crate::common::test_utils::helpers::{
 };
 use crate::contracts::Contract;
 use crate::market_data::historical::common::test_tables::{HMDS_CONNECTED_MESSAGE, PRE_DATA_NOTICES};
-use crate::market_data::historical::BarTimestamp;
+use crate::market_data::historical::{BarCompletion, BarTimestamp, StreamedBar};
 use crate::market_data::historical::{TickBidAsk, TickLast, TickMidpoint, ToDuration};
 use crate::market_data::{IgnoreSize, TradingHours};
 use crate::messages::{IncomingMessages, OutgoingMessages, HMDS_QUERY_MESSAGE_CODE};
@@ -567,6 +567,78 @@ fn historical_data_streaming_with_updates() {
     );
 }
 
+// Stream items fed to `BarCompletion` with fixed receive times: the 13:21 bar's update at
+// 13:22:00.4 comes after its end and completes it; the 13:22 bar's first update leaves it forming.
+#[test]
+fn historical_data_streaming_bar_completion() {
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        proto_response(
+            IncomingMessages::HistoricalData,
+            historical_data_response()
+                .bar(historical_data_bar(1_678_886_400).ohlc(1.0, 1.0, 1.0, 1.0))
+                .bar(historical_data_bar(1_678_886_460).ohlc(2.0, 2.0, 2.0, 2.0))
+                .encode_proto(),
+        ),
+        proto_response(
+            IncomingMessages::HistoricalDataEnd,
+            historical_data_end_response()
+                .start_date_str("20230314 13:21:00 UTC")
+                .end_date_str("20230315 13:21:00 UTC")
+                .encode_proto(),
+        ),
+        proto_response(
+            IncomingMessages::HistoricalDataUpdate,
+            historical_data_update_response()
+                .bar(historical_data_bar(1_678_886_460).ohlc(2.0, 2.5, 2.0, 2.5))
+                .encode_proto(),
+        ),
+        proto_response(
+            IncomingMessages::HistoricalDataUpdate,
+            historical_data_update_response()
+                .bar(historical_data_bar(1_678_886_520).ohlc(3.0, 3.0, 3.0, 3.0))
+                .encode_proto(),
+        ),
+    ]));
+    let client = Client::stubbed(message_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+    let contract = Contract::stock("SPY").build();
+    let subscription = client
+        .historical_data(&contract, BarSize::Min)
+        .duration(Duration::days(1))
+        .subscribe_with_updates()
+        .expect("streaming request should succeed");
+
+    let mut completion = BarCompletion::new(BarSize::Min);
+    let mut items = Vec::new();
+    // Bars, End, Update, Update.
+    let received = [
+        datetime!(2023-03-15 13:21:20 UTC),
+        datetime!(2023-03-15 13:21:20 UTC),
+        datetime!(2023-03-15 13:22:00.4 UTC),
+        datetime!(2023-03-15 13:22:05.4 UTC),
+    ];
+    for received_at in received {
+        let update = subscription.next_data().expect("update").expect("expected Ok");
+        items.extend(completion.apply_at(update, received_at));
+    }
+
+    let summary: Vec<(&str, BarTimestamp, f64)> = items
+        .iter()
+        .map(|item| match item {
+            StreamedBar::Completed(bar) => ("completed", bar.date, bar.close),
+            StreamedBar::Forming(bar) => ("forming", bar.date, bar.close),
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("completed", BarTimestamp::DateTime(datetime!(2023-03-15 13:20 UTC)), 1.0),
+            ("forming", BarTimestamp::DateTime(datetime!(2023-03-15 13:21 UTC)), 2.0),
+            ("completed", BarTimestamp::DateTime(datetime!(2023-03-15 13:21 UTC)), 2.5),
+            ("forming", BarTimestamp::DateTime(datetime!(2023-03-15 13:22 UTC)), 3.0),
+        ]
+    );
+}
+
 // The dispatcher classifies the error frame; this asserts that *this API* hands
 // it to the caller rather than swallowing it. The transport tests prove
 // delivery, not consumption — see blocking `matching_symbols` (#735).
@@ -821,17 +893,26 @@ fn historical_data_resend_takes_a_pacer_slot_without_waiting() {
     );
     let pacer = crate::market_data::historical::HistoricalPacer::new(1, std::time::Duration::from_secs(600));
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3).with_historical_pacer(pacer.clone());
-    let started = std::time::Instant::now();
-
-    client
-        .historical_data(&Contract::stock("MSFT").build(), BarSize::Sec5)
-        .duration(Duration::seconds(1800))
-        .fetch()
-        .expect("the reset must be retried, not surfaced");
+    let (finished, result) = std::sync::mpsc::channel();
+    let bus = Arc::clone(&message_bus);
+    let worker = std::thread::spawn(move || {
+        let mut sent = Vec::new();
+        let data = client
+            .historical_data(&Contract::stock("MSFT").build(), BarSize::Sec5)
+            .duration(Duration::seconds(1800))
+            .on_sent(|id| sent.push((id, historical_requests_and_cancels(&bus).0)))
+            .fetch();
+        let _ = finished.send((data, sent));
+    });
+    let (data, sent) = result
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("resend did not finish within the failure deadline");
+    worker.join().unwrap();
+    data.expect("the reset must be retried, not surfaced");
 
     assert_eq!(historical_requests_and_cancels(&message_bus).0, 2, "the retry must re-send the request");
     assert_eq!(pacer.reserved(std::time::Instant::now()), 2, "the resend takes a slot");
-    assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
+    assert_eq!(sent, [(TEST_REQ_ID_FIRST, 1), (TEST_REQ_ID_FIRST + 1, 2)]);
 }
 
 #[test]
@@ -1314,17 +1395,25 @@ fn historical_ticks_writes_no_cancel_below_its_server_version() {
     assert_eq!(tick_requests_and_cancels(&bus), (1, 0));
 }
 
-/// A TWS rejection is the error, with its code.
+/// A TWS rejection is the result, with its code: nothing after it is awaited. A decoder that
+/// continued past the code would end in `UnexpectedEndOfStream` here instead.
 #[test]
 fn historical_ticks_rejection_is_the_error() {
-    let rejection = proto_error_response(TEST_REQ_ID_FIRST, 10187, "Failed to request historical ticks:Max length exceeded");
-    let (result, _bus) = fetch_last(vec![rejection]);
-    match result {
-        Err(Error::Notice(notice)) => assert_eq!(
-            (notice.code, notice.message.as_str()),
-            (10187, "Failed to request historical ticks:Max length exceeded")
+    let cases = [
+        ("count over 1000", 10187, "Failed to request historical ticks:Max length exceeded"),
+        // Crypto TRADES ticks: unlike bars, nothing follows 10299 here.
+        (
+            "crypto trades",
+            10299,
+            "Expected what to show is AGGTRADES, please use that instead of TRADES.",
         ),
-        other => panic!("expected the 10187 rejection, got {other:?}"),
+    ];
+    for (name, code, message) in cases {
+        let (result, _bus) = fetch_last(vec![proto_error_response(TEST_REQ_ID_FIRST, code, message)]);
+        match result {
+            Err(Error::Notice(notice)) => assert_eq!((notice.code, notice.message.as_str()), (code, message), "{name}"),
+            other => panic!("{name}: expected the {code} rejection, got {other:?}"),
+        }
     }
 }
 

@@ -521,7 +521,8 @@ let client = Client::builder()
     .client_id(100)
     // Retries a refused port, a reset handshake and notice 10141 (a paper TWS not yet taking
     // sessions), paced like the reconnect, starting attempts for up to 60 s. Anything else fails
-    // at once. If the budget ends on a 10141, accept the paper disclaimer in TWS.
+    // at once. If the budget ends on `Error::PaperDisclaimerNotAccepted` (10141), accept the paper
+    // disclaimer in TWS.
     .connect_retry_for(Duration::from_secs(60))
     .connect()?;
 ```
@@ -659,6 +660,10 @@ let mut executions: HashMap<String, ExecutionData> = HashMap::new();
 let updates = client.order_update_stream()?;
 for update in updates.iter_data() {
     match update? {
+        // A combo-level (BAG) execution or an option exercise gets no report.
+        OrderUpdate::ExecutionData(exec) if !exec.expects_commission_report() => {
+            println!("{} x {} no commission", exec.execution.shares, exec.contract.symbol);
+        }
         OrderUpdate::ExecutionData(exec) => {
             // The execution arrives first: index it by execution_id.
             executions.insert(exec.execution.execution_id.clone(), exec);
@@ -672,6 +677,21 @@ for update in updates.iter_data() {
         _ => {}
     }
 }
+```
+
+An execution still in the map with no report has not had one yet; how long to wait before
+treating it as a fill without a commission is up to you.
+
+For an `executions` reply, `orders::pair_executions` does the join: read the reply to its end
+and it returns the `Fill`s, in execution order, and the executions and reports that found no
+partner (`Unpaired`).
+
+```rust
+use ibapi::orders::{pair_executions, ExecutionFilter};
+use std::time::Duration;
+
+let rows = client.executions(ExecutionFilter::default())?.collect_to_end_within(Duration::from_secs(10))?;
+let (fills, unpaired) = pair_executions(rows);
 ```
 
 ### Concurrent Subscriptions

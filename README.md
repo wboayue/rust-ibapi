@@ -29,13 +29,13 @@ Add to your `Cargo.toml`:
 
 ```toml
 # Async only (default features)
-ibapi = "6.0"
+ibapi = "6.2"
 
 # Blocking only
-ibapi = { version = "6.0", default-features = false, features = ["sync"] }
+ibapi = { version = "6.2", default-features = false, features = ["sync"] }
 
 # Async + blocking together
-ibapi = { version = "6.0", default-features = false, features = ["sync", "async"] }
+ibapi = { version = "6.2", default-features = false, features = ["sync", "async"] }
 ```
 
 When both features are enabled, `ibapi::Client` is the async client; alias the blocking one to use both in the same module:
@@ -823,6 +823,21 @@ fn main() {
     }
 }
 ```
+
+## Supported Versions
+
+We support the current major release and the one before it.
+
+| Version | Branch | Support |
+|---|---|---|
+| 6.x | `main` | Features and fixes |
+| 5.x | `release/5.x` | Critical fixes |
+| ≤ 4.x | — | Not maintained |
+
+Critical fixes cover security issues, data loss or corruption, and order-handling bugs (wrong
+side, size or price). When a new major ships, the outgoing major moves to critical fixes on its
+own `release/` branch and the one before it is no longer maintained. For example, when 7.0
+ships, 6.x moves to `release/6.x` and 5.x is not maintained.
 
 ## Contributions
 

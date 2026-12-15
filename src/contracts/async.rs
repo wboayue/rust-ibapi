@@ -25,6 +25,11 @@ impl Client {
     ///   [`collect_to_end_within`](crate::subscriptions::Subscription::collect_to_end_within)
     ///   collects the whole result within a time bound.
     ///
+    /// [`fetch_with_last_trade`](ContractDetailsBuilder::fetch_with_last_trade) and
+    /// [`subscribe_with_last_trade`](ContractDetailsBuilder::subscribe_with_last_trade) also
+    /// return each row's last trade date and time with the zone TWS sent, which
+    /// [`ContractDetails`](crate::contracts::ContractDetails) drops.
+    ///
     /// The request id is allocated when the builder is made, so
     /// [`request_id`](ContractDetailsBuilder::request_id) is known before anything is sent.
     ///
@@ -121,6 +126,58 @@ impl Client {
         let row = front_month::single_row(self.contract_details(continuous_future).fetch().await?, "continuous future")?;
         let by_id = front_month::by_id_query(&row);
         front_month::single_row(self.contract_details(&by_id).fetch().await?, "contract id lookup")
+    }
+
+    /// The option contracts listed on one underlying, from a query made by
+    /// [`Contract::options_on`](crate::contracts::Contract::options_on).
+    ///
+    /// Sends one `contract_details` request with no strike. For futures options it keeps the rows
+    /// whose [`underlying_contract_id`](ContractDetails::underlying_contract_id) is the future's
+    /// `contract_id`: TWS answers an `FOP` query with the options of every future that lists them
+    /// in the month asked (ES December 2026: ESZ6 and ESH7), so the result can be empty when the
+    /// month's options are all on other futures. For a continuous future, the `contract_id`
+    /// `contract_details` returns is the front future's, so its options are the ones kept. Stock
+    /// and index option replies carry only the underlying's options (live: 2026-12-03) and are
+    /// returned whole.
+    ///
+    /// Returns the rows together once TWS ends the reply, with no time bound, as for
+    /// [`contract_details(..).fetch()`](ContractDetailsBuilder::fetch). Without an expiry that
+    /// can take over a minute; narrow the query to a month or date to bound it. To read rows as
+    /// they arrive, pass the query's [`build`](crate::contracts::OptionsQueryBuilder::build) to
+    /// `contract_details` and filter by `underlying_contract_id` yourself.
+    ///
+    /// # Errors
+    /// - [`Error::InvalidArgument`] if a futures underlying's `contract_id` is not set, before
+    ///   anything is sent.
+    /// - [`Error::Notice`] with the error TWS sends, such as code 200 when nothing matches.
+    /// - The errors of [`contract_details(..).fetch()`](ContractDetailsBuilder::fetch).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::Client;
+    /// use ibapi::contracts::{Contract, ContractMonth};
+    ///
+    /// #[tokio::main]
+    /// async fn main() {
+    ///     let client = Client::connect("127.0.0.1:4002", 100).await.expect("connection failed");
+    ///
+    ///     let es = Contract::futures("ES").on_exchange("CME").expires_in(ContractMonth::new(2026, 12).unwrap()).build();
+    ///     let es = client.contract_details(&es).fetch().await.expect("request failed").remove(0).contract;
+    ///
+    ///     let query = Contract::options_on(&es).expect("a future").expiring_in(ContractMonth::new(2026, 12).unwrap()).puts();
+    ///     for option in client.option_contracts(query).await.expect("request failed") {
+    ///         println!("{} {:?} {:?}", option.contract.local_symbol, option.contract.strike, option.contract.last_trade_date);
+    ///     }
+    /// }
+    /// ```
+    pub async fn option_contracts(&self, query: OptionsQueryBuilder) -> Result<Vec<ContractDetails>, Error> {
+        let (contract, underlying_contract_id) = query.into_request()?;
+        let mut rows = self.contract_details(&contract).fetch().await?;
+        if let Some(id) = underlying_contract_id {
+            rows.retain(|row| row.underlying_contract_id == id);
+        }
+        Ok(rows)
     }
 
     /// Requests matching stock symbols.
@@ -328,6 +385,9 @@ impl Client {
     /// terminal return [`Error::InvalidArgument`] with nothing sent, since TWS would answer
     /// 321 ("Missing exchange for security type FUT").
     ///
+    /// A chain lists expiries and strikes, not contracts, and most of their combinations are
+    /// not listed. To get the contracts, use [`option_contracts`](Self::option_contracts).
+    ///
     /// # Arguments
     /// * `symbol` - Symbol of the underlying.
     /// * `security_type` - Security type of the underlying, e.g. `SecurityType::Stock`.
@@ -422,14 +482,14 @@ impl Client {
     }
 }
 
-/// Send a contract-details request with a pre-allocated id. Reached through
-/// [`ContractDetailsBuilder::subscribe`].
-pub(in crate::contracts) async fn contract_details(
+/// Send a contract-details request with a pre-allocated id, decoding each row as `D`. Reached
+/// through the builder's `subscribe*` and `fetch*` terminals.
+pub(in crate::contracts) async fn contract_details<D: crate::subscriptions::StreamDecoder<D> + Send + 'static>(
     client: &Client,
     contract: &Contract,
     request_id: RequestId,
     buffer_limit: Option<usize>,
-) -> Result<Subscription<ContractDetails>, Error> {
+) -> Result<Subscription<D>, Error> {
     let packet = encoders::encode_request_contract_data(request_id.raw(), contract)?;
     client.request_with_id(request_id).send_capped(packet, buffer_limit).await
 }

@@ -135,6 +135,35 @@ fn time_in_force_round_trips_every_wire_value() {
 }
 
 #[test]
+fn action_closing_action_gives_the_side_that_closes() {
+    let cases = [
+        (Action::Buy, Action::Sell),
+        (Action::Sell, Action::Buy),
+        (Action::SellShort, Action::Buy),
+        (Action::SellLong, Action::Buy),
+    ];
+
+    for (action, opposite) in cases {
+        assert_eq!(action.closing_action(), opposite, "{action:?}");
+    }
+}
+
+#[test]
+#[allow(deprecated)]
+fn action_reverse_swaps_short_and_long_sales() {
+    let cases = [
+        (Action::Buy, Action::Sell),
+        (Action::Sell, Action::Buy),
+        (Action::SellShort, Action::SellLong),
+        (Action::SellLong, Action::SellShort),
+    ];
+
+    for (action, reversed) in cases {
+        assert_eq!(action.reverse(), reversed, "{action:?}");
+    }
+}
+
+#[test]
 fn action_round_trip() {
     check_wire_enum_round_trip(&[
         (Action::Buy, "BUY"),
@@ -804,4 +833,29 @@ fn optional_id_fields_serde_unset_is_null_and_read_legacy_zero() {
     assert!(status["parent_id"].is_null());
     status["parent_id"] = 0.into();
     assert_eq!(serde_json::from_value::<OrderStatus>(status).unwrap().parent_id, None);
+}
+
+#[test]
+fn parsed_time_accessors_read_their_fields() {
+    use time::macros::datetime;
+
+    let zoned = Some(WireTime::Zoned {
+        local: datetime!(2026-11-10 20:17:28),
+        zone: "US/Central".to_string(),
+    });
+    // The renderings are covered in common/wire_time_tests.rs; this pins the field wiring.
+    let cases = [("zoned", "20261110 20:17:28 US/Central", zoned), ("empty", "", None)];
+
+    for (name, text, expected) in cases {
+        let execution = Execution {
+            time: text.to_string(),
+            ..Execution::default()
+        };
+        let state = OrderState {
+            completed_time: text.to_string(),
+            ..OrderState::default()
+        };
+        assert_eq!(execution.time_parsed(), expected, "Execution::time {name}");
+        assert_eq!(state.completed_time_parsed(), expected, "OrderState::completed_time {name}");
+    }
 }

@@ -25,7 +25,7 @@ pub(crate) fn validate_bracket_prices(action: &Action, prices: &BracketPrices) -
                 )));
             }
         }
-        Action::Sell | Action::SellShort => {
+        Action::Sell | Action::SellShort | Action::SellLong => {
             if take_profit >= entry {
                 return Err(ValidationError::InvalidBracketOrder(format!(
                     "Take profit ({}) must be below entry ({}) for sell orders",
@@ -38,21 +38,6 @@ pub(crate) fn validate_bracket_prices(action: &Action, prices: &BracketPrices) -
                     stop_loss, entry
                 )));
             }
-        }
-        _ => {}
-    }
-
-    Ok(())
-}
-
-/// Validates stop price relative to current market price
-#[cfg(test)]
-pub fn validate_stop_price(action: &Action, stop_price: f64, current_price: Option<f64>) -> Result<(), ValidationError> {
-    if let Some(current) = current_price {
-        match action {
-            Action::Buy if stop_price <= current => return Err(ValidationError::InvalidStopPrice { stop: stop_price, current }),
-            Action::Sell | Action::SellShort if stop_price >= current => return Err(ValidationError::InvalidStopPrice { stop: stop_price, current }),
-            _ => {}
         }
     }
 

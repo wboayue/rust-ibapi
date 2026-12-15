@@ -43,6 +43,20 @@ fn accessors_round_trip() {
 }
 
 #[test]
+fn reading_next_order_id_preserves_the_last_partition_id() {
+    let client = stubbed_client();
+    let last_id = crate::client::ids::REQUEST_ID_FLOOR - 1;
+    client.id_manager().raise_order_id_from_server(last_id - 1);
+
+    assert_eq!(client.peek_next_order_id(), last_id - 1);
+    assert_eq!(client.peek_next_order_id(), last_id - 1);
+    client.id_manager().raise_order_id_from_server(last_id);
+    assert_eq!(client.peek_next_order_id(), last_id);
+    assert_eq!(client.next_order_id(), last_id);
+    assert_eq!(client.peek_next_order_id(), last_id + 1);
+}
+
+#[test]
 fn decoder_context_is_constructable() {
     let client = stubbed_client();
 
@@ -245,7 +259,7 @@ fn server_version_follows_reconnect_handshake() {
         ..Default::default()
     };
 
-    client.handshake_state().refresh(&metadata);
+    client.server_assigned().refresh(&metadata);
 
     assert_eq!(client.server_version(), server_versions::CONDITIONS_INCLUDE_OVERNIGHT);
     assert_eq!(client.decoder_context().server_version, server_versions::CONDITIONS_INCLUDE_OVERNIGHT);
@@ -351,17 +365,14 @@ fn connect_meets_a_reset_handshake_as_a_startup_refusal() {
 }
 
 /// A paper TWS that will not take the session yet sends notice 10141 in the
-/// handshake: the connect fails with that notice, not the reset after it.
+/// handshake: the connect fails with `PaperDisclaimerNotAccepted`, not the
+/// reset after it.
 #[test]
-fn connect_fails_with_notice_10141() {
+fn connect_fails_with_paper_disclaimer_not_accepted() {
     let (addr, _h) = spawn_handshake_listener_after(&[TurnAway::Disclaimer], default_handshake_frames());
     let result = Client::connect(&addr.to_string(), 100);
 
-    assert!(
-        matches!(&result, Err(Error::Notice(notice)) if notice.code == 10141),
-        "{:?}",
-        result.err()
-    );
+    assert!(matches!(result, Err(Error::PaperDisclaimerNotAccepted)), "{:?}", result.err());
 }
 
 /// A reset, then notice 10141, then a handshake: both turn-aways are retried

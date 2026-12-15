@@ -42,7 +42,7 @@ pub(crate) use crate::subscriptions::common::RoutedItem;
 
 /// A request route's unread-item cap (`buffer_limit`), opened with
 /// `send_request_capped`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct BufferBound {
     /// The most unread items the route queues.
     pub limit: usize,
@@ -275,6 +275,30 @@ impl SharedCounts {
     pub(crate) fn account_updates(&self) -> Option<&AccountId> {
         self.account_updates.as_ref()
     }
+}
+
+/// Refuses a request whose reply TWS will not send while `tws` is lost: one
+/// ending in `OpenOrderEnd`. Runs after the throttle, before the request is
+/// counted in [`UnansweredReplies`] or written.
+///
+/// Live (`docs/wire-facts/orders.md`), TWS answered several listings held
+/// during a cut with one `OpenOrderEnd`, and each listing left counted made
+/// every later one wait behind it until a reconnect. Positions take the other
+/// path, [`refused`](UnansweredReplies::refused): TWS answers them with a
+/// 2151, and open orders have no such notice to retire a reply by.
+///
+/// Probed only for a loss reported by 1100; a 2110 (a session connected during
+/// an outage) is assumed to behave the same. The check races a 1100 still on
+/// the wire, and a listing in flight when the link drops is still counted.
+#[cfg(any(feature = "sync", feature = "async"))]
+pub(crate) fn refuse_while_tws_lost(request: OutgoingMessages, tws: link_state::TwsLink) -> Result<(), Error> {
+    use crate::messages::{shared_channel_configuration::reply_end, IncomingMessages};
+
+    let held = reply_end(request) == Some(IncomingMessages::OpenOrderEnd);
+    if held && matches!(tws, link_state::TwsLink::Lost { .. }) {
+        return Err(Error::TwsLinkLost);
+    }
+    Ok(())
 }
 
 /// Requests written but not yet answered, per reply end marker, for the

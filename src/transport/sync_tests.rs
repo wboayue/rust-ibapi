@@ -1,7 +1,7 @@
 use super::*;
-use crate::client::handshake_state::{HandshakeState, ServerVersion};
 use crate::client::id_generator::ClientIdManager;
 use crate::client::ids::{OrderId, RequestId};
+use crate::client::server_assigned::{ServerAssigned, ServerVersion};
 use crate::common::test_utils::helpers::order_status_frame;
 use crate::connection::common::{ConnectionHandler, ConnectionProtocol};
 use crate::connection::sync::Connection;
@@ -10,6 +10,7 @@ use crate::subscriptions::DecoderContext;
 use crate::tests::assert_send_and_sync;
 use crate::transport::common::poison_with;
 use crate::transport::common::MAX_RECONNECT_ATTEMPTS;
+use crate::transport::tests::open_orders_reply;
 
 // Additional imports for connection tests
 use crate::client::sync::Client;
@@ -525,7 +526,7 @@ fn is_connected_stays_true_after_reconnect() -> Result<(), Error> {
 /// bus must refresh both on the client: before this, only the initial
 /// connection set them (#1105).
 #[test]
-fn reconnect_refreshes_handshake_state() -> Result<(), Error> {
+fn reconnect_refreshes_server_assigned() -> Result<(), Error> {
     let handler = ConnectionHandler::default();
     let sv = handler.min_version;
     let new_sv = handler.max_version;
@@ -558,7 +559,7 @@ fn reconnect_refreshes_handshake_state() -> Result<(), Error> {
 
     let order_ids = Arc::new(ClientIdManager::new(100)?);
     let server_version = Arc::new(ServerVersion::new(sv));
-    bus.set_handshake_state(HandshakeState {
+    bus.set_server_assigned(ServerAssigned {
         order_ids: order_ids.clone(),
         server_version: server_version.clone(),
     });
@@ -586,7 +587,7 @@ fn foreign_open_order_raises_order_id_floor() -> Result<(), Error> {
     for case in listed_order_cases(CLIENT_ID) {
         let (stream, bus) = make_bus();
         let order_ids = Arc::new(ClientIdManager::new(case.start)?);
-        bus.set_handshake_state(HandshakeState {
+        bus.set_server_assigned(ServerAssigned {
             order_ids: order_ids.clone(),
             server_version: Arc::new(ServerVersion::new(crate::server_versions::PROTOBUF_REST_MESSAGES_3)),
         });
@@ -1966,6 +1967,47 @@ fn overlapping_shared_request_reads_its_own_reply() -> Result<(), Error> {
         assert!(second.try_next_routed().is_none(), "{request:?}: second request read past its reply");
         assert_eq!(read(&first, 3), [data_type, end_type, data_type], "{request:?}");
     }
+    Ok(())
+}
+
+/// While TWS reports its link lost, a listing is refused before it is written
+/// or counted, so a listing after the 1102 reads the next reply TWS sends.
+#[test]
+fn open_orders_refused_while_tws_link_is_lost() -> Result<(), Error> {
+    use crate::messages::IncomingMessages as M;
+    use crate::messages::OutgoingMessages as O;
+
+    let (stream, bus) = make_bus();
+    let _before_loss = bus.send_shared_request(O::RequestOpenOrders, b"before loss")?;
+    let before_loss = stream.captured();
+
+    stream.push_inbound(error_frame(-1, 1100, "Connectivity lost"));
+    bus.dispatch()?;
+
+    for request in [O::RequestOpenOrders, O::RequestAllOpenOrders] {
+        let result = bus.send_shared_request(request, b"refused");
+        assert!(matches!(result, Err(Error::TwsLinkLost)), "{request:?} was not refused");
+        assert_eq!(stream.captured(), before_loss, "{request:?} wrote to the socket");
+        assert_eq!(unanswered(&bus, M::OpenOrderEnd), 1, "{request:?} changed the reply queue");
+    }
+
+    stream.push_inbound(error_frame(-1, 1102, "Connectivity restored"));
+    bus.dispatch()?;
+    let restored = bus.send_shared_request(O::RequestAllOpenOrders, b"restored")?;
+    for frame in open_orders_reply(41).into_iter().chain(open_orders_reply(42)) {
+        stream.push_inbound(frame);
+        bus.dispatch()?;
+    }
+
+    let reply: Vec<_> = std::iter::from_fn(|| restored.try_next_routed())
+        .map(|item| match item {
+            RoutedItem::Response(message) => (message.message_type(), message.order_id()),
+            other => panic!("unexpected item {other:?}"),
+        })
+        .collect();
+    assert_eq!(stream.captured(), [before_loss, encode_raw_length(b"restored")].concat());
+    assert_eq!(reply, [(M::OpenOrder, Some(42)), (M::OpenOrderEnd, None)]);
+    assert_eq!(unanswered(&bus, M::OpenOrderEnd), 0);
     Ok(())
 }
 
@@ -4536,7 +4578,7 @@ fn bounded_historical_route_delivers_the_bars_after_10299() -> Result<(), Error>
     let request_id = RequestId::nth(0);
     let context = DecoderContext::new(crate::server_versions::PROTOBUF_HISTORICAL_DATA);
     let (stream, bus) = make_bus();
-    let bound = BufferBound::for_stream::<HistoricalDataFrame>(Some(4), context)?;
+    let bound = BufferBound::for_stream::<HistoricalDataFrame>(Some(4), context.clone())?;
     let internal = bus.send_request_capped(request_id, &[], bound)?;
     let subscription: Subscription<HistoricalDataFrame> = Subscription::new(bus.clone(), internal, context);
 
@@ -5908,6 +5950,59 @@ fn connector_reopens_caller_stream_with_read_timeout() {
     socket.close();
     assert_eq!(shutdowns.load(Ordering::SeqCst), 1);
     assert_peer_sees_eof(new_peer);
+}
+
+/// The socket reads ahead of the frame it returns. Frames sent back to back
+/// come out whole and in order, and what was read ahead of a dropped stream
+/// (here, half of a second frame) does not leak into the next one.
+#[test]
+fn socket_reads_back_to_back_frames_and_drops_read_ahead_on_reconnect() {
+    use std::io::Write;
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let socket = Arc::new(Socket::connect(Connector::tcp(listener.local_addr().unwrap().to_string(), true)).unwrap());
+    let (mut first_peer, _) = listener.accept().unwrap();
+
+    let (one, two, three) = ([0, 0, 0, 1], [0, 0, 0, 2], [0, 0, 0, 3]);
+    let mut burst = [one, two].iter().flat_map(|body| encode_raw_length(body)).collect::<Vec<u8>>();
+    burst.extend_from_slice(&encode_raw_length(&three)[..6]);
+    first_peer.write_all(&burst).unwrap();
+    assert_eq!(socket.read_message().unwrap(), one);
+    assert_eq!(socket.read_message().unwrap(), two);
+
+    let reconnect = std::thread::spawn({
+        let socket = socket.clone();
+        move || socket.reconnect()
+    });
+    let (mut new_peer, _) = listener.accept().unwrap();
+    reconnect.join().unwrap().expect("reconnect");
+    drop(first_peer);
+
+    new_peer.write_all(&encode_raw_length(&FRAME_BODY)).unwrap();
+    assert_eq!(socket.read_message().unwrap(), FRAME_BODY);
+}
+
+/// Frames already read ahead into the buffer don't outlive `close` or
+/// `sever`: the next read fails as an unbuffered stream would.
+#[test]
+fn socket_refuses_buffered_frames_after_close_or_sever() {
+    use std::io::Write;
+
+    let cases = [
+        ("close", <Socket as Io>::close as fn(&Socket), Error::Shutdown),
+        ("sever", <Socket as Reconnect>::sever, Error::ConnectionReset),
+    ];
+    for (name, end, expected) in cases {
+        let (socket, mut peer, _listener) = tcp_socket_pair();
+        let burst = [encode_raw_length(&FRAME_BODY), encode_raw_length(&FRAME_BODY)].concat();
+        peer.write_all(&burst).unwrap();
+        assert_eq!(socket.read_message().unwrap(), FRAME_BODY, "{name}");
+        assert!(!lock(&socket.reader).buffer().is_empty(), "{name}: second frame should be buffered");
+
+        end(&socket);
+        let err = socket.read_message().unwrap_err();
+        assert_eq!(std::mem::discriminant(&err), std::mem::discriminant(&expected), "{name}: got {err:?}");
+    }
 }
 
 /// An error from the caller's `open` fails the connect with that error.

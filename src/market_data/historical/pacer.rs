@@ -9,12 +9,16 @@ use crate::transport::common::lock;
 /// window of time.
 ///
 /// IB documents a limit of 60 such requests in any ten minutes, counted across every connection
-/// to the account, and a pacing violation (error 162) for more; neither the limit nor its scope
-/// has been probed live. The library
-/// paces nothing unless a pacer is installed with `ClientBuilder::historical_pacer`. With one
-/// installed, a request over the budget waits for a slot and is never rejected: the sync client
-/// blocks the sending thread, the async client awaits without blocking the runtime. The wait
-/// comes before the request's one-shot timeout starts.
+/// to the account, and a pacing violation (error 162) for more. On paper TWS (server 223), going
+/// over that rate slowed replies, some past 20 s, and drew no error 162. Whether live accounts or
+/// other servers refuse instead, and whether the limit is per connection or per account, is
+/// unverified
+/// (`docs/wire-facts/market-data.md#thirty-second-historical-bar-requests-slow-down-under-sustained-load`).
+///
+/// The library paces nothing unless a pacer is installed with `ClientBuilder::historical_pacer`.
+/// With one installed, a request over the budget waits for a slot and is never rejected: the
+/// sync client blocks the sending thread, and the async client awaits without blocking the
+/// runtime. The wait comes before the request's one-shot timeout starts.
 ///
 /// # What is counted
 ///
@@ -37,10 +41,9 @@ use crate::transport::common::lock;
 ///
 /// # Sharing
 ///
-/// IB counts the requests of every client on the account together. Clones of a pacer share
-/// one budget, so pass clones to every client connected to the account. Sync and async clients
-/// can share one. Requests from other applications are not seen; leave room for them with a
-/// smaller `requests`.
+/// IB documents one budget for every client on the account. Clones of a pacer share one
+/// budget, so pass clones to every client connected to the account. Sync and async clients can share one. Requests from other applications
+/// are not seen; leave room for them with a smaller `requests`.
 ///
 /// An async request that is cancelled while waiting (dropped by a timeout, say) still uses its
 /// slot.
