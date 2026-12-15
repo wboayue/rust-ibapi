@@ -5,8 +5,8 @@ use crate::common::test_utils::helpers::{
 };
 use crate::contracts::{Contract, Currency, Exchange, SecurityType, Symbol};
 use crate::market_data::historical::common::test_tables::{HMDS_CONNECTED_MESSAGE, PRE_DATA_NOTICES};
-use crate::market_data::historical::BarTimestamp;
 use crate::market_data::historical::TickLast;
+use crate::market_data::historical::{BarCompletion, BarTimestamp, StreamedBar};
 use crate::market_data::IgnoreSize;
 use crate::messages::{IncomingMessages, OutgoingMessages, HMDS_QUERY_MESSAGE_CODE};
 use crate::server_versions;
@@ -542,6 +542,80 @@ async fn historical_data_streaming_with_updates() {
     );
 }
 
+// Async twin of the sync test: fixed receive times, so the test pins the end-time rule.
+#[tokio::test]
+async fn historical_data_streaming_bar_completion() {
+    let message_bus = Arc::new(MessageBusStub::with_ordered_responses(vec![
+        proto_response(
+            IncomingMessages::HistoricalData,
+            historical_data_response()
+                .bar(historical_data_bar(1_678_886_400).ohlc(1.0, 1.0, 1.0, 1.0))
+                .bar(historical_data_bar(1_678_886_460).ohlc(2.0, 2.0, 2.0, 2.0))
+                .encode_proto(),
+        ),
+        proto_response(
+            IncomingMessages::HistoricalDataEnd,
+            historical_data_end_response()
+                .start_date_str("20230314 13:21:00 UTC")
+                .end_date_str("20230315 13:21:00 UTC")
+                .encode_proto(),
+        ),
+        proto_response(
+            IncomingMessages::HistoricalDataUpdate,
+            historical_data_update_response()
+                .bar(historical_data_bar(1_678_886_460).ohlc(2.0, 2.5, 2.0, 2.5))
+                .encode_proto(),
+        ),
+        proto_response(
+            IncomingMessages::HistoricalDataUpdate,
+            historical_data_update_response()
+                .bar(historical_data_bar(1_678_886_520).ohlc(3.0, 3.0, 3.0, 3.0))
+                .encode_proto(),
+        ),
+    ]));
+    let client = Client::stubbed(message_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+    let contract = Contract::stock("SPY").build();
+    let mut subscription = client
+        .historical_data(&contract, BarSize::Min)
+        .duration(Duration::days(1))
+        .subscribe_with_updates()
+        .await
+        .expect("streaming request should succeed");
+
+    let mut completion = BarCompletion::new(BarSize::Min);
+    let mut items = Vec::new();
+    // Bars, End, Update, Update.
+    let received = [
+        datetime!(2023-03-15 13:21:20 UTC),
+        datetime!(2023-03-15 13:21:20 UTC),
+        datetime!(2023-03-15 13:22:00.4 UTC),
+        datetime!(2023-03-15 13:22:05.4 UTC),
+    ];
+    for received_at in received {
+        let Some(Ok(SubscriptionItem::Data(update))) = subscription.next().await else {
+            panic!("expected an update");
+        };
+        items.extend(completion.apply_at(update, received_at));
+    }
+
+    let summary: Vec<(&str, BarTimestamp, f64)> = items
+        .iter()
+        .map(|item| match item {
+            StreamedBar::Completed(bar) => ("completed", bar.date, bar.close),
+            StreamedBar::Forming(bar) => ("forming", bar.date, bar.close),
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("completed", BarTimestamp::DateTime(datetime!(2023-03-15 13:20 UTC)), 1.0),
+            ("forming", BarTimestamp::DateTime(datetime!(2023-03-15 13:21 UTC)), 2.0),
+            ("completed", BarTimestamp::DateTime(datetime!(2023-03-15 13:21 UTC)), 2.5),
+            ("forming", BarTimestamp::DateTime(datetime!(2023-03-15 13:22 UTC)), 3.0),
+        ]
+    );
+}
+
 // Async twin of the sync `historical_data_streaming_error_response`; see
 // that test for why this path is covered per API rather than only at the transport.
 #[tokio::test]
@@ -906,7 +980,7 @@ async fn historical_data_end_of_stream_is_not_retried() {
 
 /// A resend is a new request to IB, so it takes a pacer slot, but without waiting: a one-slot
 /// pacer would otherwise hold it for the whole window.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn historical_data_resend_takes_a_pacer_slot_without_waiting() {
     let message_bus = Arc::new(
         MessageBusStub::with_ordered_responses(vec![
@@ -922,18 +996,27 @@ async fn historical_data_resend_takes_a_pacer_slot_without_waiting() {
     );
     let pacer = crate::market_data::historical::HistoricalPacer::new(1, std::time::Duration::from_secs(600));
     let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3).with_historical_pacer(pacer.clone());
-    let started = std::time::Instant::now();
+    let sent = std::sync::Mutex::new(Vec::new());
+    let contract = test_contract();
 
-    client
-        .historical_data(&test_contract(), BarSize::Sec5)
+    let mut fetch = std::pin::pin!(client
+        .historical_data(&contract, BarSize::Sec5)
         .duration(Duration::seconds(1800))
-        .fetch()
-        .await
-        .expect("the reset must be retried, not surfaced");
+        .on_sent(|id| {
+            let count = count_proto_msgs(&message_bus.request_messages(), OutgoingMessages::RequestHistoricalData);
+            sent.lock().unwrap().push((id, count));
+        })
+        .fetch());
+    let now = tokio::time::Instant::now();
+    let std::task::Poll::Ready(result) = futures::poll!(&mut fetch) else {
+        panic!("resend waited with the stub connection and reply already ready");
+    };
+    result.expect("the reset must be retried, not surfaced");
 
+    assert_eq!(tokio::time::Instant::now(), now);
     assert_eq!(request_message_count(&message_bus), 2, "the retry must re-send the request");
     assert_eq!(pacer.reserved(std::time::Instant::now()), 2, "the resend takes a slot");
-    assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
+    assert_eq!(*sent.lock().unwrap(), [(TEST_REQ_ID_FIRST, 1), (TEST_REQ_ID_FIRST + 1, 2)]);
 }
 
 #[tokio::test]
@@ -1318,17 +1401,25 @@ async fn historical_ticks_writes_no_cancel_below_its_server_version() {
     assert_eq!(tick_requests_and_cancels(&bus).await, (1, 0));
 }
 
-/// A TWS rejection is the error, with its code.
+/// A TWS rejection is the result, with its code: nothing after it is awaited. A decoder that
+/// continued past the code would end in `UnexpectedEndOfStream` here instead.
 #[tokio::test]
 async fn historical_ticks_rejection_is_the_error() {
-    let rejection = proto_error_response(TEST_REQ_ID_FIRST, 10187, "Failed to request historical ticks:Max length exceeded");
-    let (result, _bus) = fetch_last(vec![rejection]).await;
-    match result {
-        Err(Error::Notice(notice)) => assert_eq!(
-            (notice.code, notice.message.as_str()),
-            (10187, "Failed to request historical ticks:Max length exceeded")
+    let cases = [
+        ("count over 1000", 10187, "Failed to request historical ticks:Max length exceeded"),
+        // Crypto TRADES ticks: unlike bars, nothing follows 10299 here.
+        (
+            "crypto trades",
+            10299,
+            "Expected what to show is AGGTRADES, please use that instead of TRADES.",
         ),
-        other => panic!("expected the 10187 rejection, got {other:?}"),
+    ];
+    for (name, code, message) in cases {
+        let (result, _bus) = fetch_last(vec![proto_error_response(TEST_REQ_ID_FIRST, code, message)]).await;
+        match result {
+            Err(Error::Notice(notice)) => assert_eq!((notice.code, notice.message.as_str()), (code, message), "{name}"),
+            other => panic!("{name}: expected the {code} rejection, got {other:?}"),
+        }
     }
 }
 

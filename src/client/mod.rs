@@ -18,9 +18,9 @@
 //! are crate-private; the two spellings above are the canonical public paths.
 
 pub(crate) mod builders;
-pub(crate) mod handshake_state;
 pub(crate) mod id_generator;
 pub(crate) mod ids;
+pub(crate) mod server_assigned;
 
 #[cfg(feature = "sync")]
 pub(crate) mod sync;

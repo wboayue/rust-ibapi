@@ -26,32 +26,41 @@ recording, and the next row.
 keeps a stream open across a lost connection, and for keep-up-to-date historical bars across a
 10182 "Failed to request live updates (disconnected)". TWS sends 10182 when the request's
 historical-data (HMDS) farm breaks and never serves that request again. The wrapper reopens
-once the notices say TWS has recovered, with no timer; a reopen that comes early is harmless,
+once TWS reports it has recovered, with no timer; a reopen that comes early is harmless,
 since TWS holds a new request rather than refusing it. It yields `Gap::LiveUpdatesLost` before the new request's first item,
 or `Gap::Reconnected` when a reconnect killed the old request.
 
 The loop has four states: opening a request, reading it, waiting for a recovery after a 10182,
 and done. `src/subscriptions/resubscribe.rs` makes each decision in one place, shared by the sync
-iterator and the async stream. The decision that rests on TWS behavior is when to reopen: each
-row below is a sequence of notices read since the request was opened (from the client's notice
-stream; the HMDS farm's 2105 comes just before the 10182), and whether the wrapper reopens (table in `farm_recovery_tests.rs`). Farm names are the samples the
-test uses; the request's own farm can't be known from the 10182.
+iterator and the async stream. The decision that rests on TWS behavior is when to reopen. The
+wrapper records [`LinkState`](#link-state)'s `session` and `epoch` when it opens the request, and
+after a 10182 reads the link state again on each notice: a changed `session` reopens behind
+`Gap::Reconnected`; a changed `epoch` (a 1101 or 1102), or no HMDS farm `Broken` other than those
+already broken at the open, reopens behind `Gap::LiveUpdatesLost`. Both simplifications (a farm
+broken before the open, an 1102 before the break) err toward an early reopen, which TWS holds. The 10182 comes just after its farm's 2105, so the state shows that farm
+broken when the wrapper reads the 10182, unless it is back already. Each row below lists
+the link events up to the wrapper's look, and whether it reopens (table in
+`farm_recovery_tests.rs`). Farm names are the samples the test uses; the request's own farm can't
+be known from the 10182.
 
-| Case | Notices since the request was opened | Next | Evidence |
+| Case | Link events (the request opened before the first, unless listed) | Next | Evidence |
 | --- | --- | --- | --- |
-| nothing seen | none | wait | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held) |
 | farm broke, nothing since | 2105 cashhmds | wait | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held) |
 | farm broke and came back | 2105 cashhmds, 2106 cashhmds | reopen behind `Gap::LiveUpdatesLost` | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held)<br>[Keep-up-to-date bars after an internet cut](wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut) |
+| 10182 with no HMDS farm broken in the link state | none | reopen behind `Gap::LiveUpdatesLost` | [Keep-up-to-date bars after an internet cut](wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut)<br>[Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held) |
 | one of two broken farms back | 2105 cashhmds, 2105 ushmds, 2106 ushmds | wait | LIBRARY: the request's farm can't be known, so every broken HMDS farm is waited for |
 | both broken farms back | 2105 cashhmds, 2105 ushmds, 2106 ushmds, 2106 cashhmds | reopen behind `Gap::LiveUpdatesLost` | [Keep-up-to-date bars after an internet cut](wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut) |
 | broken farm went inactive (available on demand) | 2105 cashhmds, 2107 cashhmds | reopen behind `Gap::LiveUpdatesLost` | ASSUMED: [A broken HMDS farm that goes inactive (2107) instead of OK](block-issues.md#a-broken-hmds-farm-that-goes-inactive-2107-instead-of-ok) |
-| 1102 while a farm is still broken (TWS holds the new request until it returns) | 2105 cashhmds, 1102 | reopen behind `Gap::LiveUpdatesLost` | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held)<br>[Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume) |
-| 1101 | 2105 cashhmds, 1101 | reopen behind `Gap::LiveUpdatesLost` | ASSUMED: [Keep-up-to-date bars ended by 10182, then a 1101](block-issues.md#keep-up-to-date-bars-ended-by-10182-then-a-1101) |
-| an earlier recovery does not cover a later break | 2105 euhmds, 2106 euhmds, 2105 cashhmds | wait | LIBRARY: only a recovery after the last break counts |
-| an earlier recovery does not survive a later 1100 | 2106 euhmds, 1100 | wait | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume) |
+| 1102 while a farm is still broken (TWS holds the new request until it returns) | 2105 cashhmds, 1100, 1102 | reopen behind `Gap::LiveUpdatesLost` | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held)<br>[Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume) |
+| 1101 | 2105 cashhmds, 1100, 1101 | reopen behind `Gap::LiveUpdatesLost` | ASSUMED: [Keep-up-to-date bars ended by 10182, then a 1101](block-issues.md#keep-up-to-date-bars-ended-by-10182-then-a-1101) |
+| an 1102 before the request was opened is not a recovery | 1100, 1102, request opened, 2105 cashhmds | wait | LIBRARY: only a restore after the request was opened counts |
+| an earlier recovery does not cover a later break | 2105 euhmds, 2106 euhmds, 2105 cashhmds | wait | LIBRARY: a farm's OK counts only for the farm it names |
+| an 1102 after the open counts, even before the break (TWS holds the early reopen) | 1100, 1102, 2105 cashhmds | reopen behind `Gap::LiveUpdatesLost` | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held) |
+| a farm broken before the open is not waited for (TWS holds the early reopen) | 2105 euhmds, request opened, 2105 cashhmds, 2106 cashhmds | reopen behind `Gap::LiveUpdatesLost` | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)<br>[Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held) |
+| a farm broken before the open, and the request's farm still broken | 2105 euhmds, request opened, 2105 cashhmds | wait | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held) |
+| the link lost is not a recovery | 2105 cashhmds, 1100 | wait | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume) |
 | a market data farm's OK is not an HMDS recovery | 2105 cashhmds, 2104 cashfarm | wait | [Data-farm notices](wire-facts/protocol.md#data-farm-notices)<br>[Keep-up-to-date bars after an internet cut](wire-facts/market-data.md#keep-up-to-date-bars-after-an-internet-cut) |
-| notices dropped: the recovery may have been one of them | 2105 cashhmds, `Gap::Lagged { skipped: 3 }` | reopen behind `Gap::LiveUpdatesLost` | [Historical requests sent during an internet cut are held](wire-facts/market-data.md#historical-requests-sent-during-an-internet-cut-are-held) |
-| reconnected: reopen with a gap | 2105 cashhmds, `Gap::Reconnected` | reopen behind `Gap::Reconnected` | LIBRARY: the request died with the old session |
+| connection lost: reopen with a gap | 2105 cashhmds, connection lost | reopen behind `Gap::Reconnected` | LIBRARY: the request died with the old session |
 
 ## Cancel replies
 
@@ -202,14 +211,14 @@ Waits follow the reconnect's backoff (1, 2, 3, 5 s ... up to 30 s), the last cut
 attempt starts as the budget ends; each attempt runs to its own limits, and both clients return
 the same error.
 
-The handshake itself, with or without the retry, ends with `Error::Notice` when TWS sends 10141,
-as it ends with `Error::ClientIdInUse` on 326: TWS resets the socket after either, and the reset
-says less than the notice. So the policy reads the error alone. Only a paper account sends 10141;
-a paper TWS restart has shown it for under 15 s, and after a weekend restart until a person
-accepted the disclaimer ([A paper TWS waiting at its disclaimer after a
+The handshake itself, with or without the retry, ends with `Error::PaperDisclaimerNotAccepted`
+when TWS sends 10141, as it ends with `Error::ClientIdInUse` on 326: TWS resets the socket after
+either, and the reset says less than the notice. So the policy reads the error alone. Only a
+paper account sends 10141; a paper TWS restart has shown it for under 15 s, and after a weekend
+restart until a person accepted the disclaimer ([A paper TWS waiting at its disclaimer after a
 restart](wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart)). A
-client cannot tell those two apart, so the budget decides; when it ends on a 10141, that notice
-is the error.
+client cannot tell those two apart, so the budget decides; when it ends on a 10141, that is the
+error.
 
 Unlike the machines above, this table does not cover every input: its rows are samples of the
 policy (each kind of error, and the budget's edges), and a test runs each row through `delay`
@@ -222,7 +231,7 @@ clock (async).
 | reset in the handshake | 0 | wait 1 s, try again | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect)<br>ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
 | the reset met on a write | 0 | wait 1 s, try again | ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
 | a broken socket (the async socket after a write the reset cut off) | 0 | wait 1 s, try again | ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
-| notice 10141 (paper disclaimer not accepted) | 0 | wait 1 s, try again | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect)<br>[A paper TWS waiting at its disclaimer after a restart](wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart) |
+| paper disclaimer not accepted (10141) | 0 | wait 1 s, try again | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect)<br>[A paper TWS waiting at its disclaimer after a restart](wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart) |
 | another notice | 0 | fail with the error | LIBRARY: only 10141 was seen from a restarting TWS |
 | handshake closed | 0 | fail with the error | ASSUMED: [connect to TWS with its API disabled, and from a host it does not trust, and record each error](block-issues.md#connect-to-tws-with-its-api-disabled-and-from-a-host-it-does-not-trust-and-record-each-error) |
 | end of file after the handshake ack | 0 | fail with the error | ASSUMED: [start a client with connect_retry_for while TWS restarts, and record each attempt's error](block-issues.md#start-a-client-with-connect_retry_for-while-tws-restarts-and-record-each-attempts-error) |
@@ -233,5 +242,5 @@ clock (async).
 | port refused, wait ends at the budget | 9 | wait 1 s, try again | LIBRARY: the budget bounds when attempts start |
 | port refused, last wait cut to the budget | 9.5 | wait 0.5 s, try again | [A paper TWS waiting at its disclaimer after a restart](wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart)<br>LIBRARY: the last attempt starts as the budget ends, and runs to its own limits |
 | port refused, no budget left | 10 | fail with the error | LIBRARY: the budget is spent; the error is the last attempt's |
-| notice 10141, no budget left | 10 | fail with the error | [A paper TWS waiting at its disclaimer after a restart](wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart)<br>LIBRARY: the budget is spent; the error is the last attempt's |
+| paper disclaimer not accepted, no budget left | 10 | fail with the error | [A paper TWS waiting at its disclaimer after a restart](wire-facts/protocol.md#a-paper-tws-waiting-at-its-disclaimer-after-a-restart)<br>LIBRARY: the budget is spent; the error is the last attempt's |
 

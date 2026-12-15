@@ -41,6 +41,7 @@ pub mod builder;
 pub mod conditions;
 mod delta_neutral;
 mod exercise_options_builder;
+mod fills;
 mod order_type;
 
 /// Convenience re-export for low-level order builder helpers.
@@ -53,6 +54,7 @@ pub use builder::order_builder::{AttachedOrdersBuilder, BracketOrderBuilder, Cli
 pub use builder::types::{AttachedOrderIds, BracketOrderIds};
 pub use delta_neutral::{DeltaNeutralHedge, HedgeShortSale};
 pub use exercise_options_builder::ExerciseOptionsBuilder;
+pub use fills::{pair_executions, Fill, Unpaired};
 pub use order_type::OrderType;
 
 // Re-export condition types and builders
@@ -68,6 +70,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::contracts::Contract;
+use crate::WireTime;
 
 // Public types - always available regardless of feature flags
 
@@ -903,17 +906,48 @@ pub enum Action {
 }
 
 impl Action {
-    /// Return the logical opposite action (buy ↔ sell).
+    /// The side that closes a position this action opened: [`Sell`](Action::Sell) for
+    /// [`Buy`](Action::Buy), and `Buy` for any of the three sells.
+    ///
+    /// The order actions are `BUY`, `SELL`, `SSHORT` and `SLONG`: there is one buy.
+    /// [`SellShort`](Action::SellShort) and [`SellLong`](Action::SellLong) are sells that also
+    /// state the kind of sale, so a short or long sale is closed by `Buy`. Bracket and attached
+    /// stop children take their side from this.
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::orders::Action;
     ///
-    /// // The side that closes a position opened with `Buy`.
+    /// assert_eq!(Action::Buy.closing_action(), Action::Sell);
+    /// // A short sale is covered by a buy.
+    /// assert_eq!(Action::SellShort.closing_action(), Action::Buy);
+    /// ```
+    pub fn closing_action(self) -> Action {
+        match self {
+            Action::Buy => Action::Sell,
+            Action::Sell | Action::SellShort | Action::SellLong => Action::Buy,
+        }
+    }
+
+    /// Swap buy and sell, and [`SellShort`](Action::SellShort) and
+    /// [`SellLong`](Action::SellLong) with each other.
+    ///
+    /// `SellShort` maps to `SellLong`, a sale, so this is not the side that closes a short sale;
+    /// use [`closing_action`](Action::closing_action).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Action;
+    ///
+    /// # #[allow(deprecated)]
+    /// # {
     /// assert_eq!(Action::Buy.reverse(), Action::Sell);
     /// assert_eq!(Action::SellShort.reverse(), Action::SellLong);
+    /// # }
     /// ```
+    #[deprecated(since = "6.3.0", note = "maps SellShort to SellLong, not the closing side; use `closing_action`")]
     pub fn reverse(self) -> Action {
         match self {
             Action::Buy => Action::Sell,
@@ -1639,7 +1673,8 @@ pub struct OrderState {
     pub warning_text: String,
     /// Timestamp when the order completed, passed through unparsed. Rendered like
     /// [`Execution::time`], except the UTC format has no trailing `Z` (`yyyymmdd-HH:MM:SS`).
-    /// [`completed_time_utc`](Self::completed_time_utc) returns that form as an instant.
+    /// [`completed_time_utc`](Self::completed_time_utc) returns that form as an instant, and
+    /// [`completed_time_parsed`](Self::completed_time_parsed) every rendering.
     pub completed_time: String,
     /// Free-form descriptive status sent at completion (e.g. `"Cancelled by Trader"`,
     /// `"Filled Size: 1"`). For the canonical lifecycle state, use [`status`](Self::status).
@@ -1681,7 +1716,9 @@ impl OrderState {
     ///
     /// `None` for an empty field and for any other text, including the zone-named renderings
     /// of the other settings, which this crate does not resolve. `None` on a non-empty field
-    /// usually means the gateway is not set to "UTC format".
+    /// usually means the gateway is not set to "UTC format". Shorthand for
+    /// [`completed_time_parsed`](Self::completed_time_parsed)`()?.utc()`; use
+    /// `completed_time_parsed` to read the other renderings.
     ///
     /// # Examples
     ///
@@ -1696,7 +1733,35 @@ impl OrderState {
     /// assert_eq!(state.completed_time_utc(), Some(datetime!(2026-11-11 02:17:28 UTC)));
     /// ```
     pub fn completed_time_utc(&self) -> Option<OffsetDateTime> {
-        parse_utc_date_time(&self.completed_time)
+        self.completed_time_parsed()?.utc()
+    }
+
+    /// [`completed_time`](Self::completed_time) parsed as a [`WireTime`]: an
+    /// instant under the gateway's "UTC format", otherwise a wall clock and the zone name TWS
+    /// sent, unresolved. `None` when the field is empty, as on an order that has not completed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::OrderState;
+    /// use ibapi::WireTime;
+    /// use time::macros::datetime;
+    ///
+    /// let state = OrderState {
+    ///     completed_time: "20261203 09:21:43 US/Central".to_string(),
+    ///     ..OrderState::default()
+    /// };
+    /// assert_eq!(
+    ///     state.completed_time_parsed(),
+    ///     Some(WireTime::Zoned {
+    ///         local: datetime!(2026-12-03 09:21:43),
+    ///         zone: "US/Central".to_string(),
+    ///     })
+    /// );
+    /// assert_eq!(OrderState::default().completed_time_parsed(), None);
+    /// ```
+    pub fn completed_time_parsed(&self) -> Option<WireTime> {
+        WireTime::parse(&self.completed_time)
     }
 }
 
@@ -1774,6 +1839,8 @@ impl_wire_enum!(OrderOpenClose, fallback Unknown);
 /// [`place_order`](crate::Client::place_order), and
 /// [`order_update_stream`](crate::Client::order_update_stream)); index
 /// commissions by `execution_id` rather than by position in the stream.
+/// [`pair_executions`] does the join for a whole `executions` reply. TWS sends no report
+/// for some executions; [`ExecutionData::expects_commission_report`] tells which.
 ///
 /// A combo fill is one combo-level execution and then one per leg, and only the leg
 /// executions get a report, live or in the [`executions`](crate::Client::executions) replay.
@@ -1915,7 +1982,8 @@ pub struct Execution {
     /// instrument-specific attributes for dual-mode API client in" picks the rendering:
     /// `yyyymmdd HH:MM:SS <zone>` in the instrument's or operator's zone
     /// (`20261110 20:17:28 US/Central`), or `yyyymmdd-HH:MM:SSZ` under UTC format, which
-    /// [`time_utc`](Self::time_utc) returns as an instant.
+    /// [`time_utc`](Self::time_utc) returns as an instant. [`time_parsed`](Self::time_parsed)
+    /// reads every rendering.
     pub time: String,
     /// The account to which the order was allocated.
     pub account: String,
@@ -1965,7 +2033,9 @@ impl Execution {
     ///
     /// `None` for an empty field and for any other text, including the zone-named renderings
     /// of the other settings, which this crate does not resolve. `None` on a non-empty field
-    /// usually means the gateway is not set to "UTC format".
+    /// usually means the gateway is not set to "UTC format". Shorthand for
+    /// [`time_parsed`](Self::time_parsed)`()?.utc()`; use `time_parsed` to read the other
+    /// renderings.
     ///
     /// # Examples
     ///
@@ -1985,7 +2055,36 @@ impl Execution {
     /// assert_eq!(zoned.time_utc(), None);
     /// ```
     pub fn time_utc(&self) -> Option<OffsetDateTime> {
-        parse_utc_date_time(&self.time)
+        self.time_parsed()?.utc()
+    }
+
+    /// [`time`](Self::time) parsed as a [`WireTime`]: an instant under the
+    /// gateway's "UTC format", otherwise a wall clock and the zone name TWS sent, unresolved.
+    /// `None` when the field is empty.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::orders::Execution;
+    /// use ibapi::WireTime;
+    /// use time::macros::datetime;
+    ///
+    /// let execution = Execution {
+    ///     time: "20261110 20:17:28 US/Central".to_string(),
+    ///     ..Execution::default()
+    /// };
+    /// match execution.time_parsed() {
+    ///     Some(WireTime::Utc(instant)) => println!("at {instant}"),
+    ///     Some(WireTime::Zoned { local, zone }) => {
+    ///         assert_eq!(local, datetime!(2026-11-10 20:17:28));
+    ///         assert_eq!(zone, "US/Central");
+    ///     }
+    ///     Some(WireTime::Other(text)) => println!("unrecognized: {text}"),
+    ///     None => println!("no time"),
+    /// }
+    /// ```
+    pub fn time_parsed(&self) -> Option<WireTime> {
+        WireTime::parse(&self.time)
     }
 }
 
@@ -2000,13 +2099,6 @@ pub(crate) fn nonzero_id(id: Option<i32>) -> Option<i32> {
 /// unset id as `0`, so its JSON still loads.
 pub(crate) fn deserialize_optional_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<i32>, D::Error> {
     Ok(nonzero_id(Option::<i32>::deserialize(deserializer)?))
-}
-
-/// The gateway's UTC rendering, with or without a trailing `Z`, as an instant. Live,
-/// `Execution::time` carried the `Z` and `OrderState::completed_time` did not; both fields
-/// accept either, since `completed_orders()` under UTC format is unprobed.
-fn parse_utc_date_time(text: &str) -> Option<OffsetDateTime> {
-    crate::common::timezone::parse_utc_rendering(text.strip_suffix('Z').unwrap_or(text))
 }
 
 /// Contains execution information including the request ID, contract, and execution details.

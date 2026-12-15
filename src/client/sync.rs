@@ -23,9 +23,9 @@ use crate::messages::OutgoingMessages;
 use crate::transport::sync::NoticeBroadcaster;
 use crate::transport::{InternalSubscription, MessageBus, TcpMessageBus};
 
-use super::handshake_state::{HandshakeState, ServerVersion};
 use super::id_generator::ClientIdManager;
 use super::ids::{OrderId, RequestId};
+use super::server_assigned::{ServerAssigned, ServerVersion};
 
 // Client
 
@@ -63,7 +63,9 @@ impl Client {
     /// # Errors
     ///
     /// [`Error::ClientIdInUse`] when another connection holds `client_id`;
-    /// connect with a different id. Not retried here.
+    /// connect with a different id. [`Error::PaperDisclaimerNotAccepted`] when
+    /// a paper TWS is not taking API sessions yet; accept its disclaimer, or
+    /// use `ClientBuilder::connect_retry_for`. Neither is retried here.
     ///
     /// # Examples
     ///
@@ -116,10 +118,10 @@ impl Client {
         client.one_shot_timeout = config.one_shot_timeout;
         client.historical_pacer = config.historical_pacer;
 
-        // Share the state a reconnect's handshake refreshes (order-id floor,
-        // server version) with the bus; must be installed before the
+        // Share the state TWS assigns (order-id floor, server version) with the
+        // bus, which refreshes it; must be installed before the
         // dispatcher thread starts.
-        message_bus.set_handshake_state(client.handshake_state());
+        message_bus.set_server_assigned(client.server_assigned());
         if let Some(limiter) = config.rate_limiter {
             message_bus.set_rate_limiter(limiter);
         }
@@ -146,9 +148,9 @@ impl Client {
         Ok(client)
     }
 
-    /// The state the transport refreshes on reconnect, sharing this client's.
-    fn handshake_state(&self) -> HandshakeState {
-        HandshakeState {
+    /// The state TWS assigns, sharing this client's, for the transport to refresh.
+    fn server_assigned(&self) -> ServerAssigned {
+        ServerAssigned {
             order_ids: self.id_manager.clone(),
             server_version: self.server_version.clone(),
         }
@@ -187,6 +189,29 @@ impl Client {
         self.id_manager.next_order_id().value()
     }
 
+    /// Returns the ID the next call to [`next_order_id`](Self::next_order_id) would return,
+    /// without reserving it.
+    ///
+    /// The value reflects IDs this client has allocated or placed and next-valid-ID updates
+    /// from TWS. It is a snapshot: any allocation on this client, order builders included, or a
+    /// later TWS update can advance it. It is safe to plan a range of IDs from it only when
+    /// every order ID comes from your own allocator: the order builders, OCA groups and
+    /// exercise requests call `next_order_id` themselves and can take an ID inside your range,
+    /// which TWS would treat as a modify of the other order.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    ///
+    /// let client = Client::connect("127.0.0.1:4002", 100).expect("connection failed");
+    /// let peeked = client.peek_next_order_id();
+    /// assert_eq!(client.next_order_id(), peeked, "peeking does not reserve the id");
+    /// ```
+    pub fn peek_next_order_id(&self) -> i32 {
+        self.id_manager.current_order_id()
+    }
+
     /// The pacer installed with `ClientBuilder::historical_pacer`, if any.
     pub(crate) fn historical_pacer(&self) -> Option<&HistoricalPacer> {
         self.historical_pacer.as_ref()
@@ -199,7 +224,9 @@ impl Client {
     }
 
     /// How long a shared one-shot (answered without a request id) waits for
-    /// TWS's answer. Never unbounded: a TWS error can't end the wait.
+    /// TWS's answer. `no_one_shot_timeout` keeps the default bound, since a TWS
+    /// error can't end the wait. Callers treat a value past the clock's range
+    /// (such as `Duration::MAX`) as no deadline.
     pub(crate) fn one_shot_wait(&self) -> Duration {
         self.one_shot_timeout.shared()
     }
@@ -439,6 +466,8 @@ impl Client {
     /// request's first item. Its `Bars` hold the outage's bars and overlap the bars already
     /// received: replace them, don't append. The recoveries probed are the 1102 and the HMDS
     /// farm's OK; a 1101, or a broken farm going inactive, is treated the same, unprobed.
+    /// It reads them from [`link_state`](Self::link_state), so a lagging notice stream
+    /// does not hide one.
     ///
     /// The wait has no time limit: a request sent before TWS recovers is held until it does,
     /// and in the probe where TWS reported no recovery it answered no request for 27 minutes.

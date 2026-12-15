@@ -3,13 +3,14 @@ use std::time::{Duration, Instant};
 
 use super::common::fill::FillTracker;
 use super::common::lookup::{lookup_wait, recheck_delay, OrderKey};
-use super::common::what_if::{reply_deadline, WhatIfReply};
+use super::common::what_if::WhatIfReply;
 use super::common::{decoders, encoders, verify};
 use super::{
     ApiOnly, AutoBind, CancelOrder, ClientBound, ExecutionFilter, Executions, ExerciseOptionsBuilder, OcaType, OrderBuilder, OrderCancel,
     OrderLookup, OrderOutcome, OrderState, OrderStatus, OrderUpdate, Orders, PlaceOrder,
 };
 use crate::client::blocking::Subscription;
+use crate::common::deadline::deadline_after;
 use crate::common::request_helpers::{self, expect_proto};
 use crate::contracts::Contract;
 use crate::messages::OutgoingMessages;
@@ -50,7 +51,9 @@ impl Client {
     /// so the rest of an abandoned reply cannot be told from a later request's. A later
     /// `all_open_orders` or [`open_orders`](Self::open_orders) call passes over the
     /// abandoned reply before reading its own, and waits until TWS sends it.
-    /// Reconnecting resets the count.
+    /// If TWS reports link loss after the request goes out and never sends its
+    /// `OpenOrderEnd`, later listings on the same socket can still stall after
+    /// restoration. Reconnecting resets the count.
     ///
     /// The reply lists other clients' orders too. TWS then raises this
     /// client's next valid order id above the highest order id listed, and
@@ -61,6 +64,11 @@ impl Client {
     /// above it. Read the reply to its end before placing orders: an order
     /// placed while it is still arriving can get an id TWS refuses. Use
     /// [`open_orders`](Self::open_orders) when this client's orders are enough.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TwsLinkLost`] before sending when TWS reports that its link
+    /// to IB is lost. Retry after [`link_state`](Self::link_state) reports restoration.
     ///
     /// # Examples
     ///
@@ -308,8 +316,8 @@ impl Client {
     /// [`ExecutionFilter::last_n_days`] or [`ExecutionFilter::specific_dates`]
     /// to reach earlier days.
     /// Along with the [`crate::orders::ExecutionData`], the [`crate::orders::CommissionAndFeesReport`] will also be returned.
-    /// Join a commission to its execution by `execution_id` (see the
-    /// [`CommissionAndFeesReport`](crate::orders::CommissionAndFeesReport) docs) — the commission follows its execution.
+    /// To join each commission to its execution, read the reply with
+    /// `collect_to_end_within` and pass it to [`pair_executions`](crate::orders::pair_executions).
     /// When requesting executions, a filter can be specified to receive only a subset of them.
     ///
     /// The reply reaches only this subscription, never `place_order` or
@@ -457,7 +465,14 @@ impl Client {
     /// so the rest of an abandoned reply cannot be told from a later request's. A later
     /// `open_orders` or [`all_open_orders`](Self::all_open_orders) call passes over the
     /// abandoned reply before reading its own, and waits until TWS sends it.
-    /// Reconnecting resets the count.
+    /// If TWS reports link loss after the request goes out and never sends its
+    /// `OpenOrderEnd`, later listings on the same socket can still stall after
+    /// restoration. Reconnecting resets the count.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::TwsLinkLost`] before sending when TWS reports that its link
+    /// to IB is lost. Retry after [`link_state`](Self::link_state) reports restoration.
     ///
     /// # Examples
     ///
@@ -667,7 +682,7 @@ impl Client {
 
         // `?` propagates a rejected what-if order (#735), including the 201 that follows the
         // margins of an order the account cannot carry.
-        let deadline = reply_deadline(Instant::now(), self.one_shot_wait());
+        let deadline: Option<Instant> = deadline_after(self.one_shot_wait());
         let mut reply = WhatIfReply::default();
         loop {
             let response = match deadline {
@@ -1159,7 +1174,7 @@ impl Client {
         let statuses = self.order_status_stream(order_id)?;
         let mut tracker = FillTracker::default();
         // `None` for a timeout too large to represent: wait without one.
-        let deadline = Instant::now().checked_add(timeout);
+        let deadline: Option<Instant> = deadline_after(timeout);
         // Nothing queued: this client has no status for the order (e.g.
         // placed on an earlier connection). Look it up.
         let mut first = statuses.try_next();
@@ -1354,6 +1369,7 @@ impl Client {
                 None => subscription.collect_to_end(),
             }
         }
+        // Not `deadline_after`: `start` also paces the rechecks.
         let start = Instant::now();
         let deadline = start.checked_add(within);
         if let Some(working) = key.working(read(self.open_orders()?, reply_wait())?) {

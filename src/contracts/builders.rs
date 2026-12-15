@@ -1,11 +1,13 @@
 //! Type-safe builders for different contract types.
 
+use std::collections::BTreeSet;
 use std::marker::PhantomData;
 
 use super::types::*;
 use super::{ComboLeg, Contract, SecurityType};
 use crate::builder::{Missing, ValidationError};
 use crate::contracts::ContractId;
+use crate::Error;
 
 /// Stock contract builder with type-safe API
 #[derive(Debug, Clone)]
@@ -441,6 +443,219 @@ impl OptionBuilder<f64, ExpirationDate> {
             trading_class: self.trading_class.unwrap_or_default(),
             ..Default::default()
         })
+    }
+}
+
+/// Builder for a query that lists the option contracts of one underlying.
+///
+/// Made by [`Contract::options_on`]. Pass it to
+/// [`Client::option_contracts`](crate::Client::option_contracts), which returns the
+/// contracts on the underlying alone, or [`build`](Self::build) the query contract for
+/// `contract_details`. The query names no strike, so TWS answers with every listed contract that
+/// matches the fields set here, in one reply.
+///
+/// The filters take one value each; setting one again replaces it. Unlike
+/// [`OptionBuilder::expires`], which sets a contract's expiry, `expiring` and `expiring_in` narrow
+/// a query.
+#[derive(Debug, Clone)]
+#[must_use = "OptionsQueryBuilder does nothing until passed to Client::option_contracts or built"]
+pub struct OptionsQueryBuilder {
+    underlying_contract_id: i32,
+    symbol: Symbol,
+    security_type: SecurityType,
+    exchange: Exchange,
+    currency: Currency,
+    expiry: Option<Expiry>,
+    right: Option<OptionRight>,
+    trading_class: String,
+}
+
+impl OptionsQueryBuilder {
+    /// `OPT` on `SMART` for a stock (ETFs included) or an index; `FOP` on the future's exchange for
+    /// a future or continuous future. Anything else has no mapping TWS was seen to answer.
+    pub(crate) fn new(underlying: &Contract) -> Result<Self, Error> {
+        let (security_type, exchange) = match &underlying.security_type {
+            Some(SecurityType::Stock | SecurityType::Index) => (SecurityType::Option, Exchange::from("SMART")),
+            Some(SecurityType::Future | SecurityType::ContinuousFuture) if underlying.exchange.is_empty() => {
+                return Err(Error::InvalidArgument(
+                    "options_on: a futures underlying needs its exchange, where its options are listed".into(),
+                ));
+            }
+            Some(SecurityType::Future | SecurityType::ContinuousFuture) => (SecurityType::FuturesOption, underlying.exchange.clone()),
+            other => {
+                return Err(Error::InvalidArgument(format!(
+                    "options_on takes a stock, ETF, index, future or continuous future, got security type {other:?}"
+                )));
+            }
+        };
+        Ok(OptionsQueryBuilder {
+            underlying_contract_id: underlying.contract_id,
+            symbol: underlying.symbol.clone(),
+            security_type,
+            exchange,
+            currency: underlying.currency.clone(),
+            expiry: None,
+            right: None,
+            trading_class: String::new(),
+        })
+    }
+
+    /// Only the options expiring on `date`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth, ExpirationDate};
+    ///
+    /// let spx = Contract::index("SPX").on_exchange("CBOE").build();
+    /// let query = Contract::options_on(&spx)?.expiring(ExpirationDate::new(2026, 12, 18)?).build();
+    /// assert_eq!(query.last_trade_date_or_contract_month.map(|e| e.to_string()).as_deref(), Some("20261218"));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn expiring(mut self, date: ExpirationDate) -> Self {
+        self.expiry = Some(date.into());
+        self
+    }
+
+    /// Only the options of one contract month. For stock and index options that is the month
+    /// they expire in. For futures options it is the option's own contract month, which can
+    /// differ: CBOT's January 2027 corn options (trading class `OZC`) expire on 2026-12-24 and
+    /// match `202701`, not `202612`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth, ExpirationDate};
+    ///
+    /// let spx = Contract::index("SPX").on_exchange("CBOE").build();
+    /// let query = Contract::options_on(&spx)?.expiring_in(ContractMonth::new(2026, 12)?).build();
+    /// assert_eq!(query.last_trade_date_or_contract_month.map(|e| e.to_string()).as_deref(), Some("202612"));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn expiring_in(mut self, month: ContractMonth) -> Self {
+        self.expiry = Some(month.into());
+        self
+    }
+
+    /// Only calls.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth, ExpirationDate};
+    ///
+    /// let spx = Contract::index("SPX").on_exchange("CBOE").build();
+    /// let query = Contract::options_on(&spx)?.calls().build();
+    /// assert_eq!(query.right, Some(ibapi::contracts::OptionRight::Call));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn calls(mut self) -> Self {
+        self.right = Some(OptionRight::Call);
+        self
+    }
+
+    /// Only puts.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth, ExpirationDate};
+    ///
+    /// let spx = Contract::index("SPX").on_exchange("CBOE").build();
+    /// let query = Contract::options_on(&spx)?.puts().build();
+    /// assert_eq!(query.right, Some(ibapi::contracts::OptionRight::Put));
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn puts(mut self) -> Self {
+        self.right = Some(OptionRight::Put);
+        self
+    }
+
+    /// Only one trading class, such as `SPXW` for SPX's PM-settled options.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth, ExpirationDate};
+    ///
+    /// let spx = Contract::index("SPX").on_exchange("CBOE").build();
+    /// let query = Contract::options_on(&spx)?.trading_class("SPXW").build();
+    /// assert_eq!(query.trading_class, "SPXW");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn trading_class(mut self, class: impl Into<String>) -> Self {
+        self.trading_class = class.into();
+        self
+    }
+
+    /// Ask one exchange instead of the default: `SMART` for stock and index options, the
+    /// future's exchange for futures options. `SMART` was probed for US options only; for an
+    /// underlying listed outside the US, name its option exchange (VOD's options were listed on
+    /// `ICEEU`). An empty exchange returns each contract once per exchange that lists it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth, ExpirationDate};
+    ///
+    /// let spx = Contract::index("SPX").on_exchange("CBOE").build();
+    /// let query = Contract::options_on(&spx)?.on_exchange("CBOE").build();
+    /// assert_eq!(query.exchange.as_str(), "CBOE");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn on_exchange(mut self, exchange: impl Into<Exchange>) -> Self {
+        self.exchange = exchange.into();
+        self
+    }
+
+    /// The query contract and, for futures options, the underlying's contract id, which
+    /// `Client::option_contracts` keeps rows by: an `FOP` reply spans several futures. An `OPT`
+    /// reply carries only the underlying's options (every row its id, live: 2026-12-03), so it
+    /// is not filtered and needs no id.
+    pub(crate) fn into_request(self) -> Result<(Contract, Option<i32>), Error> {
+        if self.security_type != SecurityType::FuturesOption {
+            return Ok((self.build(), None));
+        }
+        if self.underlying_contract_id <= 0 {
+            return Err(Error::InvalidArgument(format!(
+                "option_contracts needs the future's contract id, as contract_details returns it; got {}",
+                self.underlying_contract_id
+            )));
+        }
+        let underlying_contract_id = self.underlying_contract_id;
+        Ok((self.build(), Some(underlying_contract_id)))
+    }
+
+    /// The query contract, for `contract_details`. It names the underlying by symbol, not by its
+    /// contract id, so its reply is not narrowed to the underlying:
+    /// for futures options keep the rows whose
+    /// [`underlying_contract_id`](crate::contracts::ContractDetails::underlying_contract_id) is
+    /// the future's, or use [`Client::option_contracts`](crate::Client::option_contracts), which
+    /// does.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, ContractMonth, SecurityType};
+    ///
+    /// let es = Contract::futures("ES").on_exchange("CME").expires_in(ContractMonth::new(2026, 12)?).build();
+    /// let query = Contract::options_on(&es)?.expiring_in(ContractMonth::new(2026, 12)?).puts().build();
+    /// assert_eq!(query.security_type, Some(SecurityType::FuturesOption));
+    /// assert_eq!(query.exchange.as_str(), "CME");
+    /// assert_eq!(query.strike, None);
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn build(self) -> Contract {
+        Contract {
+            symbol: self.symbol,
+            security_type: Some(self.security_type),
+            last_trade_date_or_contract_month: self.expiry,
+            right: self.right,
+            exchange: self.exchange,
+            currency: self.currency,
+            trading_class: self.trading_class,
+            ..Default::default()
+        }
     }
 }
 
@@ -1036,8 +1251,10 @@ impl IndexBuilder<Exchange> {
 #[must_use = "SpreadBuilder does nothing until you call .build()"]
 pub struct SpreadBuilder<L = Missing> {
     legs: Vec<Leg>,
-    symbol: Symbol,
-    currency: Currency,
+    // `None`: derived from the legs' symbols in `build`.
+    symbol: Option<Symbol>,
+    // `None`: the first leg's currency in `build`, else USD.
+    currency: Option<Currency>,
     exchange: Exchange,
     has_legs: PhantomData<L>,
 }
@@ -1054,6 +1271,9 @@ pub(crate) struct Leg {
     action: LegAction,
     ratio: i32,
     exchange: Option<Exchange>,
+    // From the leg contract when added with `leg`; `None` from `add_leg`.
+    symbol: Option<Symbol>,
+    currency: Option<Currency>,
 }
 
 impl SpreadBuilder {
@@ -1072,10 +1292,19 @@ impl SpreadBuilder {
     pub fn new(symbol: impl Into<Symbol>) -> Self {
         SpreadBuilder {
             legs: Vec::new(),
-            symbol: symbol.into(),
-            currency: "USD".into(),
+            symbol: Some(symbol.into()),
+            currency: None,
             exchange: "SMART".into(),
             has_legs: PhantomData,
+        }
+    }
+
+    /// A spread builder whose symbol `build` derives from the legs added with
+    /// [`leg`](SpreadBuilder::leg). See [`Contract::spread_from_legs`].
+    pub(crate) fn from_legs() -> Self {
+        SpreadBuilder {
+            symbol: None,
+            ..Self::new("")
         }
     }
 }
@@ -1118,8 +1347,51 @@ impl<L> SpreadBuilder<L> {
                 action,
                 ratio: 1,
                 exchange: None,
+                symbol: None,
+                currency: None,
             },
         }
+    }
+
+    /// Begin configuring a leg from its contract, as
+    /// [`contract_details`](crate::client::Client::contract_details) returns it.
+    ///
+    /// Takes the leg's contract id and currency (unless [`in_currency`](Self::in_currency) set
+    /// one), and, for a builder started with [`Contract::spread_from_legs`], its symbol. For a
+    /// futures leg it also takes the contract's exchange: a futures combo on `SMART` needs each
+    /// leg to name its exchange (200 without), while an option leg's exchange is ignored (live:
+    /// 2026-11-23, `docs/wire-facts/orders.md#combo-bag-orders`). Other legs get no exchange,
+    /// including futures options, which were not probed, and stock legs, whose listing exchange
+    /// (`NASDAQ` from `positions()`) was not probed as a leg exchange. Set one with
+    /// [`on_exchange`](LegBuilder::on_exchange).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::contracts::{Contract, LegAction, SecurityType};
+    ///
+    /// let near = Contract { contract_id: 515416632, symbol: "ES".into(), security_type: Some(SecurityType::Future), exchange: "CME".into(), ..Default::default() };
+    /// let far = Contract { contract_id: 649180684, symbol: "ES".into(), security_type: Some(SecurityType::Future), exchange: "CME".into(), ..Default::default() };
+    ///
+    /// let calendar = Contract::spread_from_legs()
+    ///     .leg(&near, LegAction::Sell)
+    ///     .done()
+    ///     .leg(&far, LegAction::Buy)
+    ///     .done()
+    ///     .build()?;
+    /// assert_eq!(calendar.symbol.as_str(), "ES");
+    /// assert_eq!(calendar.combo_legs[0].exchange, "CME");
+    /// # Ok::<(), ibapi::Error>(())
+    /// ```
+    pub fn leg(self, contract: &Contract, action: LegAction) -> LegBuilder {
+        let mut builder = self.add_leg(contract.contract_id, action);
+        let leg = &mut builder.leg;
+        leg.symbol = Some(contract.symbol.clone()).filter(|s| !s.as_str().is_empty());
+        leg.currency = Some(contract.currency.clone()).filter(|c| !c.as_str().is_empty());
+        if contract.security_type == Some(SecurityType::Future) && !contract.exchange.as_str().is_empty() {
+            leg.exchange = Some(contract.exchange.clone());
+        }
+        builder
     }
 
     /// Long calendar spread: sell the near-dated leg, buy the far-dated leg.
@@ -1311,7 +1583,7 @@ impl<L> SpreadBuilder<L> {
     /// # Ok::<(), ibapi::Error>(())
     /// ```
     pub fn in_currency(mut self, currency: impl Into<Currency>) -> Self {
-        self.currency = currency.into();
+        self.currency = Some(currency.into());
         self
     }
 
@@ -1337,30 +1609,64 @@ impl SpreadBuilder<HasLegs> {
     ///
     /// # Errors
     ///
-    /// [`ValidationError::InvalidField`] for an empty symbol: TWS rejects a combo
-    /// without one with 321.
+    /// TWS's combo rules, checked before sending (live: 2026-11-23,
+    /// `docs/wire-facts/orders.md#combo-bag-orders`):
+    ///
+    /// - [`ValidationError::InvalidField`] for an empty symbol (TWS: 321), a leg without a
+    ///   contract id, or a leg ratio below 1 (TWS: 321 "The combo details for leg ... are
+    ///   invalid").
+    /// - [`ValidationError::InvalidCombination`] when the leg ratios share a common factor:
+    ///   TWS rejects 2:2 and 2:4 with 321 "Invalid leg ratio". Divide the ratios by the factor
+    ///   and multiply the order quantity by it.
+    /// - [`ValidationError::InvalidCombination`] for fewer than two legs or a repeated contract
+    ///   id. TWS left a one-leg combo and the same leg bought twice unanswered (no reply and no
+    ///   error; off-hours on TWS 223 and Gateway 226, live 2026-12-03). A repeat with the other
+    ///   action was not probed; it nets out, so every repeat is rejected.
     ///
     /// # Examples
     ///
     /// ```
     /// use ibapi::builder::ValidationError;
-    /// use ibapi::contracts::Contract;
+    /// use ibapi::contracts::{Contract, LegAction};
     ///
     /// let spread = Contract::spread("AAPL").vertical(100, 105).build()?;
     /// assert_eq!(spread.combo_legs.len(), 2);
     ///
     /// let err = Contract::spread("").vertical(100, 105).build().unwrap_err();
     /// assert!(matches!(err, ValidationError::InvalidField { field: "Contract::symbol", .. }));
+    ///
+    /// // 2:2 is 1:1 at twice the quantity.
+    /// let err = Contract::spread("AAPL")
+    ///     .add_leg(100, LegAction::Buy)
+    ///     .ratio(2)
+    ///     .done()
+    ///     .add_leg(105, LegAction::Sell)
+    ///     .ratio(2)
+    ///     .done()
+    ///     .build()
+    ///     .unwrap_err();
+    /// assert!(matches!(err, ValidationError::InvalidCombination(_)));
     /// # Ok::<(), ValidationError>(())
     /// ```
     pub fn build(self) -> Result<Contract, ValidationError> {
-        if self.symbol.as_str().is_empty() {
+        let symbol = self.symbol.unwrap_or_else(|| {
+            let symbols: BTreeSet<&str> = self.legs.iter().filter_map(|leg| leg.symbol.as_ref()).map(Symbol::as_str).collect();
+            Symbol::from(symbols.into_iter().collect::<Vec<_>>().join(","))
+        });
+        if symbol.as_str().is_empty() {
             return Err(ValidationError::InvalidField {
                 field: "Contract::symbol",
                 value: String::new(),
                 reason: "a combo needs a symbol, usually the underlying; TWS rejects one without (321)".to_owned(),
             });
         }
+
+        check_legs(&self.legs)?;
+
+        let currency = self
+            .currency
+            .or_else(|| self.legs.iter().find_map(|leg| leg.currency.clone()))
+            .unwrap_or_default();
 
         let combo_legs: Vec<ComboLeg> = self
             .legs
@@ -1375,9 +1681,9 @@ impl SpreadBuilder<HasLegs> {
             .collect();
 
         Ok(Contract {
-            symbol: self.symbol,
+            symbol,
             security_type: Some(SecurityType::Spread),
-            currency: self.currency,
+            currency,
             exchange: self.exchange,
             combo_legs,
             ..Default::default()
@@ -1443,8 +1749,16 @@ impl LegBuilder {
     /// ```
     /// use ibapi::contracts::{Contract, LegAction};
     ///
-    /// let spread = Contract::spread("AAPL").add_leg(100, LegAction::Sell).ratio(2).done().build()?;
-    /// assert_eq!(spread.combo_legs[0].ratio, 2);
+    /// let butterfly = Contract::spread("AAPL")
+    ///     .add_leg(100, LegAction::Buy)
+    ///     .done()
+    ///     .add_leg(105, LegAction::Sell)
+    ///     .ratio(2)
+    ///     .done()
+    ///     .add_leg(110, LegAction::Buy)
+    ///     .done()
+    ///     .build()?;
+    /// assert_eq!(butterfly.combo_legs[1].ratio, 2);
     /// # Ok::<(), ibapi::Error>(())
     /// ```
     pub fn ratio(mut self, ratio: i32) -> Self {
@@ -1459,7 +1773,13 @@ impl LegBuilder {
     /// ```
     /// use ibapi::contracts::{Contract, LegAction};
     ///
-    /// let spread = Contract::spread("AAPL").add_leg(100, LegAction::Buy).on_exchange("CBOE").done().build()?;
+    /// let spread = Contract::spread("AAPL")
+    ///     .add_leg(100, LegAction::Buy)
+    ///     .on_exchange("CBOE")
+    ///     .done()
+    ///     .add_leg(105, LegAction::Sell)
+    ///     .done()
+    ///     .build()?;
     /// assert_eq!(spread.combo_legs[0].exchange, "CBOE");
     /// # Ok::<(), ibapi::Error>(())
     /// ```
@@ -1475,13 +1795,65 @@ impl LegBuilder {
     /// ```
     /// use ibapi::contracts::{Contract, LegAction};
     ///
-    /// let spread = Contract::spread("AAPL").add_leg(100, LegAction::Buy).done().build()?;
-    /// assert_eq!(spread.combo_legs.len(), 1);
+    /// let spread = Contract::spread("AAPL")
+    ///     .add_leg(100, LegAction::Buy)
+    ///     .done()
+    ///     .add_leg(105, LegAction::Sell)
+    ///     .done()
+    ///     .build()?;
+    /// assert_eq!(spread.combo_legs.len(), 2);
     /// # Ok::<(), ibapi::Error>(())
     /// ```
     pub fn done(mut self) -> SpreadBuilder<HasLegs> {
         self.parent.legs.push(self.leg);
         self.parent
+    }
+}
+
+/// TWS's rules for combo legs; see [`SpreadBuilder::build`].
+fn check_legs(legs: &[Leg]) -> Result<(), ValidationError> {
+    let mut common_factor = 0;
+    let mut seen = BTreeSet::new();
+    for leg in legs {
+        if leg.contract_id <= 0 {
+            return Err(ValidationError::InvalidField {
+                field: "ComboLeg::contract_id",
+                value: leg.contract_id.to_string(),
+                reason: "a combo leg needs its contract id, as contract_details returns it".to_owned(),
+            });
+        }
+        if leg.ratio < 1 {
+            return Err(ValidationError::InvalidField {
+                field: "ComboLeg::ratio",
+                value: leg.ratio.to_string(),
+                reason: format!("leg {} needs a ratio of at least 1; TWS rejects it (321)", leg.contract_id),
+            });
+        }
+        if !seen.insert(leg.contract_id) {
+            return Err(ValidationError::InvalidCombination(format!(
+                "leg {} appears twice; TWS did not answer a combo repeating a leg",
+                leg.contract_id
+            )));
+        }
+        common_factor = gcd(common_factor, leg.ratio);
+    }
+    if legs.len() < 2 {
+        return Err(ValidationError::InvalidCombination("a combo needs at least two legs".to_owned()));
+    }
+    if common_factor > 1 {
+        return Err(ValidationError::InvalidCombination(format!(
+            "leg ratios share the factor {common_factor}, which TWS rejects (321 \"Invalid leg ratio\"); \
+             divide them by it and multiply the order quantity"
+        )));
+    }
+    Ok(())
+}
+
+fn gcd(a: i32, b: i32) -> i32 {
+    if b == 0 {
+        a
+    } else {
+        gcd(b, a % b)
     }
 }
 

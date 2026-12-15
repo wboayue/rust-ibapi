@@ -14,9 +14,9 @@ error: You must enable at least one of the 'sync' or 'async' features to use thi
 **Solution:**
 Default features are off and neither client is enabled. In a dependency, add one back in `Cargo.toml`:
 ```toml
-ibapi = { version = "6.0", default-features = false, features = ["async"] }
+ibapi = { version = "6.2", default-features = false, features = ["async"] }
 # OR
-ibapi = { version = "6.0", default-features = false, features = ["sync"] }
+ibapi = { version = "6.2", default-features = false, features = ["sync"] }
 ```
 When building this repository with `--no-default-features`, add `--features sync` or `--features async` to the command.
 
@@ -68,6 +68,25 @@ TWS allows one connection per client id. It answers a second one with error 326 
 2. Match on `Error::ClientIdInUse` to retry with another id
 
 After a dropped connection, TWS can keep the old session until it notices the socket is dead. The automatic reconnect retries 326 for that reason. If its attempts run out, the client fails with `ConnectionFailed`, and the error log names the cause.
+
+### Paper Trading Disclaimer Not Accepted
+
+**Error:**
+```
+Error: PaperDisclaimerNotAccepted
+the paper trading disclaimer has not been accepted in TWS (notice 10141); accept it there, or wait for TWS to finish starting
+```
+
+A paper TWS sends notice 10141 during the handshake, then resets the socket, until it takes API
+sessions. A restarting paper TWS sent it for under 15 s; after a weekend restart one showed its
+disclaimer dialog and sent it on every attempt until a person accepted it.
+
+**Solutions:**
+1. Accept the paper trading disclaimer in TWS
+2. Start the client with `ClientBuilder::connect_retry_for`, which retries it (and a refused port)
+   while TWS starts
+
+The automatic reconnect retries 10141 like any failure. If its attempts run out, the client fails with `ConnectionFailed`, and the error log names the cause.
 
 ### Gateway Maintenance Windows
 
@@ -133,6 +152,9 @@ Setting the gateway's "Send instrument-specific attributes ... in" option to
 UTC format makes `HistoricalDataEnd` timestamps zone-less, so they need no lookup.
 Under that setting `Execution::time_utc()` and `OrderState::completed_time_utc()`
 also return the text fields as instants; the fields themselves stay unparsed.
+Under any setting, `Execution::time_parsed()` and `OrderState::completed_time_parsed()`
+return an `ibapi::WireTime`: the instant, or the wall clock and the zone name as the
+gateway sent it, which the crate leaves for you to resolve.
 
 **Lookup order** (first match wins, names are matched exactly):
 1. Aliases you register (`register_timezone_alias`, `IBAPI_TIMEZONE_ALIASES`)

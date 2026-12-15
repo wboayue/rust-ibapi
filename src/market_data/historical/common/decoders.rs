@@ -126,14 +126,19 @@ pub(crate) fn decode_head_timestamp_proto(msg: crate::proto::HeadTimestamp) -> R
 }
 
 pub(crate) fn decode_historical_ticks_proto(msg: crate::proto::HistoricalTicks) -> Result<(Vec<TickMidpoint>, bool), Error> {
-    let ticks = msg.historical_ticks.into_iter().map(decode_tick_midpoint).collect();
+    let mut ticks = Vec::with_capacity(msg.historical_ticks.len());
+    for tick in msg.historical_ticks {
+        let time = historical_tick_time(tick.time)?;
+        ticks.push(decode_tick_midpoint(tick, time));
+    }
     Ok((ticks, msg.is_done.unwrap_or_default()))
 }
 
 pub(crate) fn decode_historical_ticks_last_proto(msg: crate::proto::HistoricalTicksLast) -> Result<(Vec<TickLast>, bool), Error> {
     let mut ticks = Vec::with_capacity(msg.historical_ticks_last.len());
-    for t in msg.historical_ticks_last {
-        ticks.push(decode_tick_last(t)?);
+    for tick in msg.historical_ticks_last {
+        let time = historical_tick_time(tick.time)?;
+        ticks.push(decode_tick_last(tick, time)?);
     }
 
     Ok((ticks, msg.is_done.unwrap_or_default()))
@@ -141,11 +146,21 @@ pub(crate) fn decode_historical_ticks_last_proto(msg: crate::proto::HistoricalTi
 
 pub(crate) fn decode_historical_ticks_bid_ask_proto(msg: crate::proto::HistoricalTicksBidAsk) -> Result<(Vec<TickBidAsk>, bool), Error> {
     let mut ticks = Vec::with_capacity(msg.historical_ticks_bid_ask.len());
-    for t in msg.historical_ticks_bid_ask {
-        ticks.push(decode_tick_bid_ask(t)?);
+    for tick in msg.historical_ticks_bid_ask {
+        let time = historical_tick_time(tick.time)?;
+        ticks.push(decode_tick_bid_ask(tick, time)?);
     }
 
     Ok((ticks, msg.is_done.unwrap_or_default()))
+}
+
+/// A historical tick's time. Absent or out of range is an error, not the epoch: a tick dated
+/// 1970 reads as real data, and `TickPages` would take it as reaching a `between` request's
+/// start. The C# client defaults an absent time to 0; this crate departs from it here, as no
+/// capture shows TWS omitting the field.
+fn historical_tick_time(time: Option<i64>) -> Result<OffsetDateTime, Error> {
+    let seconds = time.ok_or_else(|| Error::invalid_field("time", "missing in historical tick"))?;
+    OffsetDateTime::from_unix_timestamp(seconds).map_err(|e| Error::invalid_field("time", format!("invalid Unix timestamp {seconds}: {e}")))
 }
 
 pub(crate) fn decode_historical_data_end_proto(p: crate::proto::HistoricalDataEnd) -> Result<(OffsetDateTime, OffsetDateTime), Error> {

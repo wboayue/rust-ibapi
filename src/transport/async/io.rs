@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use log::warn;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{watch, Mutex, MutexGuard};
 
 use crate::connection::common::Endpoint;
@@ -86,9 +86,15 @@ impl SocketState {
     }
 }
 
-type Reader = Box<dyn AsyncRead + Send + Unpin>;
+/// What a connect function returns; [`Connector::connect`] buffers it.
+type RawReader = Box<dyn AsyncRead + Send + Unpin>;
+/// Buffered: a frame is a 4-byte prefix and a body, which an unbuffered
+/// stream reads with one syscall each. Buffered bytes can't outlive `close`
+/// or `sever`: `open_half` checks the state before each read, and `close`
+/// drops the reader.
+type Reader = BufReader<RawReader>;
 type Writer = Box<dyn AsyncWrite + Send + Unpin>;
-type ConnectFuture = Pin<Box<dyn Future<Output = io::Result<(Reader, Writer)>> + Send>>;
+type ConnectFuture = Pin<Box<dyn Future<Output = io::Result<(RawReader, Writer)>> + Send>>;
 
 /// Opens one byte stream to TWS, already split. [`AsyncSocket`] calls it to
 /// connect and again on every reconnect.
@@ -108,7 +114,7 @@ impl Connector {
             let connecting = connect();
             Box::pin(async move {
                 let (reader, writer) = tokio::io::split(connecting.await?);
-                Ok((Box::new(reader) as Reader, Box::new(writer) as Writer))
+                Ok((Box::new(reader) as RawReader, Box::new(writer) as Writer))
             })
         }))
     }
@@ -125,13 +131,14 @@ impl Connector {
                 stream.set_nodelay(tcp_no_delay)?;
                 // Owned halves, not `tokio::io::split`: no lock between them.
                 let (reader, writer) = stream.into_split();
-                Ok((Box::new(reader) as Reader, Box::new(writer) as Writer))
+                Ok((Box::new(reader) as RawReader, Box::new(writer) as Writer))
             })
         }))
     }
 
     async fn connect(&self) -> io::Result<(Reader, Writer)> {
-        (self.0)().await
+        let (reader, writer) = (self.0)().await?;
+        Ok((BufReader::new(reader), writer))
     }
 }
 

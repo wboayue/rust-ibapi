@@ -13,6 +13,7 @@ links from commits, PRs and code comments still lead somewhere.
 - [Overlapping replies during an internet outage](#overlapping-replies-during-an-internet-outage): needs live runs of the probes below
 - [State machines: open assumptions](#state-machines-open-assumptions): needs live runs of the probes below
 - [WSH event data](#wsh-event-data-1468) (#1468): needs a WSH-entitled account
+- [Realtime trade bars with real-time permission](#realtime-trade-bars-with-real-time-permission-1563) (#1563): needs CFD and exchange real-time permissions
 
 ## HistoricalDataEnd timestamp renderings (#904)
 
@@ -94,6 +95,29 @@ Rebuild the probe as a temporary `#[ignore]`d in-crate async test: open `order_u
 - **Run on paper TWS:** send `reqOpenOrders` 1 s after the 1100 and a second one 30 s later, both
   held, and record which reply arrives first. Change a resting order between the two to see
   whether a held reply lists the orders as they were when it was sent or when it was answered.
+- **When:** needs an outage; a weekend is fine.
+
+### An order listing in flight when the link drops (#1578)
+
+- **Problem:** since #1576, `open_orders` and `all_open_orders` return `Error::TwsLinkLost`
+  while `link_state()` reports the link lost. A listing written *before* the 1100 is still
+  counted in `UnansweredReplies`. If TWS never sends its `OpenOrderEnd`, every later listing on
+  that socket waits behind it until a reconnect, even after the 1102.
+- **Evidence so far:** in run E of the 2026-11-30 cuts, an open-orders request got no end
+  marker in 1573.1 s; in the 2026-12-04 cuts, several held listings drew one `OpenOrderEnd` at
+  the restore
+  ([Order and execution lists during an internet cut](wire-facts/orders.md#order-and-execution-lists-during-an-internet-cut)).
+  Neither shows which request that end marker answers, nor whether a listing in flight at the
+  1100 is answered at all.
+- **Run on paper TWS**, cutting the internet at the gateway host:
+  1. One listing in flight when the 1100 arrives, none sent during the cut: is it answered,
+     and when (farms OK, 1102, never)?
+  2. The same, plus a listing sent at the restore: one `OpenOrderEnd` or two?
+  3. A session that connects during an outage (2110): does a listing behave as after a 1100?
+     #1576 assumes so.
+- **Fix, by outcome:** if TWS answers at most one held listing at the restore, retire the
+  extras on 1101/1102, as the positions 2151 path does (`UnansweredReplies::refused`). If a
+  listing in flight is never answered, retire it at the restore.
 - **When:** needs an outage; a weekend is fine.
 
 ## State machines: open assumptions
@@ -242,3 +266,17 @@ not allowed.") for every WSH request. Moved from #1468 and #1496 (closed).
   `WshEventFilterBuilder::subscribe()` in 6.x, remove in 7.0. Several: `fetch()` (#1511) cancels
   after the first answer.
 - **Record** both in `docs/wire-facts/`.
+
+## Realtime trade bars with real-time permission (#1563)
+
+**Unblocked by:** real-time market data permissions on the paper account for a CFD (IBUS500) and
+for at least one of STK, FUT, OPT, FOP, IND. Without them, `realtime_bars` `TRADES` draws 420
+"No market data permissions for …" and `MIDPOINT` draws 354 or 10089, which says nothing about
+the trade series. Moved from #1563 (closed).
+
+- **CFDs.** Does IBUS500 `TRADES` stream, or draw the "No historical market data for … Last 0"
+  420 that forex and `XAUUSD` draw? `realtime::WhatToShow::trades_for` returns `None` for CFDs
+  on the historical rule. If `TRADES` streams, return `Some(Trades)`, and check the
+  runtime-break policy first.
+- **STK, FUT, OPT, FOP, IND.** Confirm `TRADES` streams, as `trades_for` assumes.
+- **Record** both in the trade-price section of `docs/wire-facts/market-data.md`.

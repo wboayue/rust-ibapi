@@ -39,6 +39,7 @@ fn error_display() {
         (Error::ConnectionFailed, "connection failed"),
         (Error::ConnectionReset, "connection reset"),
         (Error::Reconnecting, "reconnecting"),
+        (Error::TwsLinkLost, "TWS lost its link to IB"),
         (Error::Cancelled, "canceled"),
         (Error::Shutdown, "client shut down"),
         (Error::UnexpectedResponse("frame".into()), "unexpected response: frame"),
@@ -239,11 +240,13 @@ fn clone_preserves_unit_variants() {
         Error::ConnectionFailed,
         Error::ConnectionReset,
         Error::Reconnecting,
+        Error::TwsLinkLost,
         Error::Cancelled,
         Error::Shutdown,
         Error::UnexpectedEndOfStream,
         Error::Timeout,
         Error::AlreadySubscribed,
+        Error::PaperDisclaimerNotAccepted,
     ] {
         let cloned = variant.clone();
         assert_eq!(variant.to_string(), cloned.to_string());
@@ -404,7 +407,10 @@ fn is_connection_lost_false_for_non_connection() {
         // Reconnection exhausted — terminal, not a recoverable mid-stream loss.
         Error::ConnectionFailed,
         Error::ConnectionRejected("allow-list mismatch".to_string()),
+        Error::PaperDisclaimerNotAccepted,
         Error::Cancelled,
+        // TWS's link to IB is down, not the socket to TWS: no reconnect follows.
+        Error::TwsLinkLost,
         tws_error_notice(200, "No security found"),
         Error::Io(io::Error::new(io::ErrorKind::NotFound, "missing")),
         Error::InvalidArgument("boom".to_string()),
@@ -451,9 +457,11 @@ fn is_unsent_only_for_errors_raised_before_a_write() {
         (Error::ConnectionFailed, false),
         (Error::ConnectionRejected("allow-list".into()), false),
         (Error::ClientIdInUse { client_id: 7 }, false),
+        (Error::PaperDisclaimerNotAccepted, false),
         (Error::UnsupportedTimeZone("US/Foo".into()), false),
         (Error::ConnectionReset, false),
         (Error::Reconnecting, true),
+        (Error::TwsLinkLost, true),
         (Error::Cancelled, false),
         (Error::Shutdown, false),
         (Error::unexpected_response(&response), false),

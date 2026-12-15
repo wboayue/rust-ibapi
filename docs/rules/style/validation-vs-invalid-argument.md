@@ -9,7 +9,7 @@ triggers:
   - about to write Error::InvalidArgument(format!(..))
 symbols: [Error::Validation, Error::InvalidArgument, ValidationError, ibapi::builder]
 related: [builder-enum-coverage, param-budget, id-partition]
-precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428", "#1444", "#1467", "#1482", "#1495", "#1483", "#1518", "#1527"]
+precedents: ["#1169", "#1249", "#1331", "#1332", "#1333", "#1354", "#1374", "#1379", "#1428", "#1444", "#1467", "#1482", "#1495", "#1483", "#1518", "#1527", "#1271"]
 ---
 
 Classify by what the check rejects, not by where the value probably came from or who is likely
@@ -162,3 +162,8 @@ fields still pays for typestate only in the setters that change the state.
   the same shape as `WhatToShow::Schedule` in #1482. The same check gives an empty exchange passed
   to `futures_option_chain` `ValidationError::InvalidField`: there the request shape is right and
   the value is bad, though TWS answers both with the same 321.
+- #1271 — `SpreadBuilder::build()` grew from the #1333 empty-symbol check to TWS's leg rules,
+  all `ValidationError` returned bare: a ratio below 1 or a contract id at or below 0 is
+  `InvalidField` on that leg field, and a combo whose legs are wrong together (ratios with a
+  common factor, fewer than two legs, a repeated contract id) is `InvalidCombination`. TWS
+  answers the first group with 321 and leaves the one-leg and repeated-leg combos unanswered.
