@@ -130,6 +130,8 @@ fn encode_cancel_account_updates_works() {
     assert_eq!(req.acct_code.as_deref(), Some("DU123"));
 }
 
+// Fallback only: `account_updates` always sets the context's account, but
+// `cancel_message` takes an optional context.
 #[test]
 fn encode_cancel_account_updates_without_account() {
     let bytes = super::encode_cancel_account_updates(None).unwrap();

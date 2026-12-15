@@ -110,10 +110,11 @@ pub(in crate::accounts) fn encode_request_account_updates(subscribe: bool, accou
 /// subscription when it is omitted (docs/wire-facts/accounts.md).
 pub(in crate::accounts) fn encode_cancel_account_updates(account: Option<&AccountId>) -> Result<Vec<u8>, Error> {
     use crate::messages::encode_protobuf_message;
+    use crate::proto::encoders::some_str;
     use prost::Message;
     let request = crate::proto::AccountDataRequest {
         subscribe: Some(false),
-        acct_code: account.map(|account| account.to_string()),
+        acct_code: account.and_then(|account| some_str(account)),
     };
     Ok(encode_protobuf_message(
         OutgoingMessages::RequestAccountData as i32,
