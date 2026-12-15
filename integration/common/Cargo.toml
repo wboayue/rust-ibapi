@@ -6,4 +6,4 @@ publish = false
 
 [dependencies]
 time = { version = "0.3", features = ["macros"] }
-time-tz = "2.0.0"
+time-tz = "4.1.1"

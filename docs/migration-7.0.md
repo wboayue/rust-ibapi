@@ -38,6 +38,12 @@ A row counts serde when the serialized form changes, not when the type derives `
 |---|---|---|
 | [`ContractDetails::last_trade_time` is `Option<time::Time>`](#contractdetailslast_trade_time-is-optiontimetime) | compile + serde | serde: unset is `null` where it was `""`; `utoipa` schema: the field is nullable |
 
+**[Time zones](#time-zones)**
+
+| Change | Class | Audit |
+|---|---|---|
+| [`ibapi::Tz` and `ibapi::TimeZone` come from `time-tz` 4](#ibapitz-and-ibapitimezone-come-from-time-tz-4) | compile | — |
+
 ## Orders and executions
 
 ### `ExecutionData::request_id` is `Option<i32>`
@@ -198,3 +204,44 @@ The compiler flags every use of the field as text, every struct literal and ever
 It does not catch the serialized form. A set time serializes as `"08:30:00"`, as in 6.x; an
 unset one as `null`, where it was `""`, and in the `utoipa` schema the field is nullable and no
 longer required. JSON written by 6.x still loads: `""` reads back as `None`.
+
+## Time zones
+
+### `ibapi::Tz` and `ibapi::TimeZone` come from `time-tz` 4
+
+`ibapi::Tz` and `ibapi::TimeZone`, the type `Client::time_zone()` returns and the trait that
+reads it, are re-exports from `time-tz`, which moved from 2.x to 4.x. Code that only calls
+`client.time_zone()` and `tz.name()` through the re-exports is unchanged. Code with its own
+`time-tz` dependency that hands `ibapi::Tz` to it breaks:
+
+- A `time-tz` 2 dependency's traits don't apply to the 4.x `Tz`. Move it to `time-tz = "4"`,
+  with `features = ["db_impl"]` if the code names `time_tz::Tz` itself (4.x exports it only
+  under that feature).
+- `TimeZone` takes a lifetime: a bound `T: TimeZone` becomes `T: TimeZone<'a>`.
+- Converting an `OffsetDateTime` into the zone is the `ToTimezone` trait, where it was
+  `OffsetDateTimeExt`.
+- `OffsetResult` is a `Result`: `Ok(v)`, `Err(OffsetError::Ambiguous(earlier, later))` and
+  `Err(OffsetError::Undefined)`, where it was `Some`, `Ambiguous` and `None`.
+
+```rust,ignore
+// 6.x (time-tz 2)
+use time_tz::{OffsetDateTimeExt, OffsetResult, PrimitiveDateTimeExt};
+let local = now.to_timezone(tz);
+match wall.assume_timezone(tz) {
+    OffsetResult::Some(at) => at,
+    OffsetResult::Ambiguous(earlier, _) => earlier,
+    OffsetResult::None => return None,
+}
+
+// 7.0 (time-tz 4)
+use time_tz::{OffsetError, PrimitiveDateTimeExt, ToTimezone};
+let local = now.to_timezone(tz);
+match wall.assume_timezone(tz) {
+    Ok(at) => at,
+    Err(OffsetError::Ambiguous(earlier, _)) => earlier,
+    Err(OffsetError::Undefined) => return None,
+}
+```
+
+The compiler flags every site. The crate's own decoding is unchanged: a wall-clock reading
+TWS sends still resolves the same way in an ambiguous or skipped hour.

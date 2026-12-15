@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 use time::Weekday;
-use time_tz::{timezones::db::america::NEW_YORK, OffsetDateTimeExt};
+use time_tz::{timezones::db::america::NEW_YORK, ToTimezone};
 
 pub const GATEWAY: &str = "127.0.0.1:4002";
 
