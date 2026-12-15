@@ -27,9 +27,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buffered, so a frame no longer costs two `read` syscalls (length prefix, then body). Reading
   a backlog of frames, such as historical data or a startup account dump, is faster. Frames
   and error behavior are unchanged (#1581).
-- Dropping or cancelling the last `account_updates` subscription for an account sends an unsubscribe
-  that names the account, as the reference client does. TWS and IB Gateway ended the subscription
-  without it too, so behavior is unchanged (#1601).
 
 ### Deprecated
 
@@ -38,6 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Dropping or cancelling the last `account_updates` subscription for an account sends an
+  unsubscribe that names the account, as the reference client does. An IB Gateway managing
+  several accounts ignored the unnamed cancel: no 2100, and the account's frames kept arriving.
+  A single-account login was not affected (#1600, #1601, #1604).
 - A bracket or an attached adjustable stop on a `sell_short` or `sell_long` order built its child
   orders as sells (`SLONG` for a `sell_short` order, `SSHORT` for a `sell_long` one), so no child
   bought back what the parent sold. TWS may reject such a child; an account that accepts it would

@@ -280,6 +280,17 @@ mod position_update_multi_tests {
 mod account_update_tests {
     use super::*;
 
+    // From #1600.
+    #[test]
+    fn cancel_message_names_the_context_account() {
+        let account = crate::accounts::AccountId("DU123".to_string());
+        let context = test_context().with_account(account.clone());
+        let bytes = AccountUpdate::cancel_message(TEST_SERVER_VERSION, None, Some(&context))
+            .unwrap()
+            .expect("type has a cancel");
+        assert_eq!(bytes, encoders::encode_cancel_account_updates(Some(&account)).unwrap());
+    }
+
     #[test]
     fn decode_account_value() {
         let message = proto_response(

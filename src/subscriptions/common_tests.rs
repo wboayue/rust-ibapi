@@ -21,6 +21,7 @@ fn decoder_context_default() {
     assert!(context.request_type.is_none());
     assert!(!context.is_smart_depth);
     assert!(!context.keep_up_to_date);
+    assert!(context.account.is_none());
 }
 
 #[test]
@@ -30,6 +31,7 @@ fn decoder_context_new() {
     assert!(context.request_type.is_none());
     assert!(!context.is_smart_depth);
     assert!(!context.keep_up_to_date);
+    assert!(context.account.is_none());
 }
 
 #[test]
@@ -37,12 +39,14 @@ fn decoder_context_builder() {
     let context = DecoderContext::new(176)
         .with_request_type(crate::messages::OutgoingMessages::RequestMarketData)
         .with_smart_depth(true)
-        .with_keep_up_to_date(true);
+        .with_keep_up_to_date(true)
+        .with_account(crate::accounts::AccountId("DU123".to_string()));
 
     assert_eq!(context.server_version, 176);
     assert_eq!(context.request_type, Some(crate::messages::OutgoingMessages::RequestMarketData));
     assert!(context.is_smart_depth);
     assert!(context.keep_up_to_date);
+    assert_eq!(context.account, Some(crate::accounts::AccountId("DU123".to_string())));
 }
 
 #[test]
