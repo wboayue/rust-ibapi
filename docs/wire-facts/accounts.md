@@ -181,7 +181,8 @@ three runs; #1312.*
   (`transport::account_snapshot`).
 - Follow-up (*live 2026-11-26 23:59 UTC, paper TWS, server 223, single account*): the last
   subscriber's cancel sent an explicit `subscribe=false` with the account field omitted (it
-  names the account since #1601).
+  names the account since #1604:
+  [a multi-account IB Gateway ignores the unnamed cancel](#a-multi-account-ib-gateway-ignores-an-account-updates-cancel-without-the-account)).
   Sending `true` then that cancel before reading produced the initial dump and
   `AccountDownloadEnd`, followed by 2100. A replacement `true` produced a second complete dump
   whether it was sent immediately after the cancel or after a 3 s wait. A named unsubscribe
@@ -192,7 +193,7 @@ three runs; #1312.*
   account, RTH, or an unsubscribe while a dump is stalled. A position that closes while the
   stream is live: [a zero row](#a-closed-position-stays-in-the-account-updates-as-a-zero-row).
 
-### An unsubscribe ends account updates with or without the account code
+### A single-account IB Gateway ends account updates with or without the account code
 
 *Live 2026-12-15 06:51-06:53 UTC off-hours, paper IB Gateway, server 226, single account, sync;
 #1601.*
@@ -207,11 +208,29 @@ three runs; #1312.*
   nothing for 10 s. The second `true` got the full dump again with its end marker (same counts).
 - `subscribe=false` with the account, and `subscribe` omitted with the account (the C# client's
   `createAccountDataRequestProto(false, acctCode)`): the same.
-- So IB Gateway, like TWS ([above](#a-second-reqaccountupdates-for-the-subscribed-account-draws-no-reply-unless-unsubscribed-first)),
-  ends the subscription whether or not the cancel names the account. Updates that keep
-  arriving after a cancel, with no 2100, mean the cancel never reached the gateway.
+- So a single-account IB Gateway, like single-account TWS
+  ([above](#a-second-reqaccountupdates-for-the-subscribed-account-draws-no-reply-unless-unsubscribed-first)),
+  ends the subscription whether or not the cancel names the account. A multi-account IB Gateway
+  does not ([below](#a-multi-account-ib-gateway-ignores-an-account-updates-cancel-without-the-account)).
 - **Not probed:** the 3-minute `AccountUpdateTime` cadence after a cancel (the window was 10 s),
-  RTH, an FA or multi-account login.
+  RTH, an FA login.
+
+### A multi-account IB Gateway ignores an account updates cancel without the account
+
+*Live 2026-12-13 weekend, IB Gateway, server 228, two managed accounts, async; contributed in
+#1600.*
+
+- `reqAccountUpdates(true, account)` for one of the two accounts, then, after its
+  `AccountDownloadEnd`, `AccountDataRequest` with `subscribe=false` and no account code. No 2100
+  came for the rest of the recording. `AccountUpdateTime` and `PortfolioValue` frames went on
+  after the cancel, followed by a second `AccountDownloadEnd`.
+- The named cancel on the same gateway, same day (account field only, `subscribe` omitted):
+  2100 came right after the `AccountDownloadEnd`, and no account frame followed it for the rest
+  of the session.
+- Together with the single-account Gateway entry above (server 226), the second account is the
+  likely factor; server 228 vs 226 is not ruled out. `account_updates` names the account since
+  #1604.
+- **Not probed:** a cancel that names the *other* managed account; an FA login.
 
 ### A closed position stays in the account updates as a zero row
 

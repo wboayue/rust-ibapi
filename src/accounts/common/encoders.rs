@@ -106,8 +106,9 @@ pub(in crate::accounts) fn encode_request_account_updates(subscribe: bool, accou
 }
 
 /// The unsubscribe names the account, as the reference client's
-/// `reqAccountUpdates(false, acctCode)` does. TWS and IB Gateway also end the
-/// subscription when it is omitted (docs/wire-facts/accounts.md).
+/// `reqAccountUpdates(false, acctCode)` does. An IB Gateway managing several
+/// accounts ignores it without the account; a single-account login does not
+/// (docs/wire-facts/accounts.md).
 pub(in crate::accounts) fn encode_cancel_account_updates(account: Option<&AccountId>) -> Result<Vec<u8>, Error> {
     use crate::messages::encode_protobuf_message;
     use crate::proto::encoders::some_str;
