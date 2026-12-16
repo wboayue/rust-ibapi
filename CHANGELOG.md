@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buffered, so a frame no longer costs two `read` syscalls (length prefix, then body). Reading
   a backlog of frames, such as historical data or a startup account dump, is faster. Frames
   and error behavior are unchanged (#1581).
+- A historical bar request for more than 2000 S of 1-second bars returns `Error::Validation`
+  (`ValidationError::InvalidField`) without sending, from `fetch`, `subscribe` and
+  `subscribe_with_updates` (sync and async). Previously it was sent, and TWS refused it with
+  error 162 "invalid step: 1": for an `S` count over 2000 and for any `D`, `W`, `M` or `Y`
+  count. `between(..).fetch()` splits a longer range (#1599).
 
 ### Deprecated
 

@@ -1571,6 +1571,47 @@ fn non_positive_duration_rejected_before_sending() {
     assert_eq!(request_message_count(&message_bus), 0);
 }
 
+/// TWS answers more than 2000 S of 1-second bars with 162 "invalid step: 1" on every terminal.
+// One call per terminal, not a table: each terminal is on a different builder type.
+#[test]
+fn second_bars_over_2000_s_rejected_before_sending() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
+    let contract = Contract::stock("MSFT").build();
+    let expected = |duration: Duration| crate::builder::ValidationError::InvalidField {
+        field: "Duration",
+        value: duration.to_string(),
+        reason: "TWS serves at most 2000 S of 1-second bars per request (error 162)".to_owned(),
+    };
+    let is = |e: &Error, duration: Duration| matches!(e, Error::Validation(inner) if *inner == expected(duration));
+
+    let over = Duration::seconds(2001);
+    let fetched = client.historical_data(&contract, BarSize::Sec).duration(over).fetch();
+    assert!(fetched.as_ref().is_err_and(|e| is(e, over)), "fetch: {fetched:?}");
+
+    let ending = client
+        .historical_data(&contract, BarSize::Sec)
+        .duration(Duration::DAY)
+        .ending(datetime!(2026-12-11 21:00 UTC))
+        .fetch();
+    assert!(ending.as_ref().is_err_and(|e| is(e, Duration::DAY)), "fetch ending: {ending:?}");
+
+    // `Subscription` has no `Debug`, so these messages can't print the result.
+    let subscribed = client.historical_data(&contract, BarSize::Sec).duration(over).subscribe();
+    assert!(subscribed.as_ref().is_err_and(|e| is(e, over)), "subscribe");
+
+    let updates = client.historical_data(&contract, BarSize::Sec).duration(over).subscribe_with_updates();
+    assert!(updates.as_ref().is_err_and(|e| is(e, over)), "subscribe_with_updates");
+
+    let at_send = client
+        .historical_data(&contract, BarSize::Sec)
+        .duration_at_send(|| Duration::seconds(3600))
+        .subscribe_with_updates();
+    assert!(at_send.as_ref().is_err_and(|e| is(e, Duration::seconds(3600))), "duration_at_send");
+
+    assert_eq!(request_message_count(&message_bus), 0);
+}
+
 /// A zero or negative period is refused before sending: TWS answers it with 321.
 #[test]
 fn histogram_data_rejects_a_non_positive_period() {

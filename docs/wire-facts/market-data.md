@@ -256,7 +256,9 @@ hours), paper TWS, server 223; raw capture; #1285.*
 ### One-second bars reach back at most 2000 S
 
 *Live 2026-11-23 21:21-21:32Z (after the US close; the ES runs during the 21:15-21:30Z CME halt
-and after it), paper TWS, server 223. TRADES, regular hours.*
+and after it), paper TWS, server 223. TRADES, regular hours. The Gateway bullet: live
+2026-12-11 23:13Z and 2026-12-12 02:49Z (Friday, after the US and forex closes), paper Gateway,
+server 226.*
 
 - AAPL, ending 2026-11-23 21:00 UTC: 1-second bars over 1800 S return 1800 bars and over 2000 S
   2000 bars (20:26:40 to 20:59:59 UTC). 2001, 2100, 2200, 2300, 2399, 2400 and 3600 S each draw
@@ -275,8 +277,15 @@ and after it), paper TWS, server 223. TRADES, regular hours.*
   bar size), not on bars returned. ESZ6 returns fewer bars than steps (1192 over 1800 S), so
   its 2400 S request would hold about 1600 bars, yet it failed. Nor is it a bar cap shared by
   every bar size: 5760 five-second bars passed.
+- The Gateway agrees, with and without `keepUpToDate`. EUR.USD `MIDPOINT` with `keepUpToDate`:
+  1800 S and 2000 S returned bars; 2001 S, 3600 S, 28800 S, 86399 S, 1 D and 2 D each drew the
+  same 162 in about 60 ms, twice each. Without it: 2000 S returned bars, 2001 S, 3600 S and 1 D
+  drew the 162. AAPL `TRADES` with `keepUpToDate` at 3600 S, 86399 S and 1 D drew it too. In
+  the second run 1 D, 1 W, 1 M and 1 Y each drew it for EUR.USD `MIDPOINT` and AAPL `TRADES`,
+  with and without `keepUpToDate` (16 of 16). So every unit but `S` is refused at 1-second bars
+  at a count of 1, and the crate rejects such a request before sending.
 - **Not probed:** 5-second bars above 28800 S; other bar sizes' limits; ES in the
-  22:00-23:00Z closure; the Gateway.
+  22:00-23:00Z closure.
 
 ### Weekly and monthly bars are dated at the end of the period
 

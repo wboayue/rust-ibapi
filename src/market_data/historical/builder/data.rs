@@ -88,8 +88,8 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
     ///
     /// Only `subscribe_with_updates` follows, and it calls `duration` once per open. Inside the
     /// opener passed to `Client::resubscribing`, each reopen computes a fresh duration. A
-    /// [`Duration`] that is not positive is rejected after the pacer slot is taken, and still uses
-    /// it.
+    /// [`Duration`] that is not positive, or over 2000 S with 1-second bars, is rejected after the
+    /// pacer slot is taken, and still uses it.
     ///
     /// On the async client, the `subscribe_with_updates` future is `Send` only if `duration` is.
     ///
@@ -590,7 +590,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     ///   on a continuous future, `start` not before now, or, with 1-second bars, more than 2000 s
     ///   before now; with
     ///   [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
-    ///   [`Duration`] that is not positive. Nothing is sent.
+    ///   [`Duration`] that is not positive, or, with 1-second bars, over 2000 S. Nothing is sent.
     /// - [`Error::InvalidArgument`] for [`ending`](HistoricalDataBuilder::ending) on a continuous
     ///   future, [`WhatToShow::Schedule`] (use `historical_schedule`), or if
     ///   [`buffer_limit`](Self::buffer_limit) is set; nothing is sent.
@@ -715,7 +715,8 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// (`fetch` splits one), or, on a continuous future, a `start` more than 2000 s before now;
     /// and with
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
-    /// [`Duration`] that is not positive; [`Error::InvalidArgument`] for
+    /// [`Duration`] that is not positive, or, with 1-second bars, over 2000 S;
+    /// [`Error::InvalidArgument`] for
     /// [`ending`](HistoricalDataBuilder::ending) on a continuous future,
     /// [`WhatToShow::AdjustedLast`] with an end date, [`WhatToShow::Schedule`], or a `buffer_limit`
     /// outside `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT).
@@ -817,7 +818,8 @@ impl<D: UpdatesSpec> HistoricalDataBuilder<'_, crate::client::sync::Client, D> {
     /// # Errors
     /// With nothing sent: [`Error::Validation`] with
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
-    /// [`Duration`] that is not positive; [`Error::InvalidArgument`] for
+    /// [`Duration`] that is not positive, or, with 1-second bars, over 2000 S;
+    /// [`Error::InvalidArgument`] for
     /// [`WhatToShow::Schedule`], [`WhatToShow::AggTrades`] or a `buffer_limit` outside
     /// `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT).
     ///
@@ -891,7 +893,7 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     ///   on a continuous future, `start` not before now, or, with 1-second bars, more than 2000 s
     ///   before now; with
     ///   [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
-    ///   [`Duration`] that is not positive. Nothing is sent.
+    ///   [`Duration`] that is not positive, or, with 1-second bars, over 2000 S. Nothing is sent.
     /// - [`Error::InvalidArgument`] for [`ending`](HistoricalDataBuilder::ending) on a continuous
     ///   future, [`WhatToShow::Schedule`] (use `historical_schedule`), or if
     ///   [`buffer_limit`](Self::buffer_limit) is set; nothing is sent.
@@ -1020,7 +1022,8 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// (`fetch` splits one), or, on a continuous future, a `start` more than 2000 s before now;
     /// and with
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
-    /// [`Duration`] that is not positive; [`Error::InvalidArgument`] for
+    /// [`Duration`] that is not positive, or, with 1-second bars, over 2000 S;
+    /// [`Error::InvalidArgument`] for
     /// [`ending`](HistoricalDataBuilder::ending) on a continuous future,
     /// [`WhatToShow::AdjustedLast`] with an end date, [`WhatToShow::Schedule`], or a `buffer_limit`
     /// outside `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT).
@@ -1123,7 +1126,8 @@ impl<D: UpdatesSpec> HistoricalDataBuilder<'_, crate::client::r#async::Client, D
     /// # Errors
     /// With nothing sent: [`Error::Validation`] with
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
-    /// [`Duration`] that is not positive; [`Error::InvalidArgument`] for
+    /// [`Duration`] that is not positive, or, with 1-second bars, over 2000 S;
+    /// [`Error::InvalidArgument`] for
     /// [`WhatToShow::Schedule`], [`WhatToShow::AggTrades`] or a `buffer_limit` outside
     /// `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT).
     ///
