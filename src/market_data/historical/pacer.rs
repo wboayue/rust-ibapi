@@ -28,6 +28,10 @@ use crate::transport::common::lock;
 /// timestamps are not counted. A request resent after a connection reset takes a slot without
 /// waiting for one: the request's one-shot timeout is already running.
 ///
+/// A [`WhatToShow::BidAsk`](crate::market_data::historical::WhatToShow::BidAsk) request takes two
+/// slots, as IB counts it twice: it waits until both are free, and both are counted from the
+/// time it is sent. With `requests` of `1` it takes the one slot.
+///
 /// IB's other pacing rules are not enforced: no six requests for one contract and
 /// `whatToShow` within two seconds (`between(..).fetch()` spaces its own requests 0.5 s
 /// apart, so at most four fall in two seconds), and no request identical to one sent within 15
@@ -123,29 +127,34 @@ impl HistoricalPacer {
         self.state().window
     }
 
-    /// Reserve a slot at `now`; returns how long to wait before sending.
-    pub(crate) fn reserve(&self, now: Instant) -> Duration {
-        self.state().reserve(now)
+    /// Reserve `slots` slots at `now` for one request; returns how long to wait before sending,
+    /// which is the wait for the last of them.
+    pub(crate) fn reserve(&self, now: Instant, slots: u32) -> Duration {
+        self.state().reserve(now, slots)
     }
 
-    /// Count a send at `now` that did not wait for a slot: a resend after a connection reset.
-    pub(crate) fn record(&self, now: Instant) {
-        self.state().record(now);
+    /// Count a send of `slots` slots at `now` that did not wait for them: a resend after a
+    /// connection reset.
+    pub(crate) fn record(&self, now: Instant, slots: u32) {
+        let mut state = self.state();
+        for _ in 0..slots {
+            state.record(now);
+        }
     }
 
-    /// Block the calling thread until a slot is free.
+    /// Block the calling thread until `slots` slots are free.
     #[cfg(feature = "sync")]
-    pub(crate) fn acquire_blocking(&self) {
-        let wait = self.reserve(Instant::now());
+    pub(crate) fn acquire_blocking(&self, slots: u32) {
+        let wait = self.reserve(Instant::now(), slots);
         if !wait.is_zero() {
             std::thread::sleep(wait);
         }
     }
 
-    /// Wait, without blocking the runtime, until a slot is free.
+    /// Wait, without blocking the runtime, until `slots` slots are free.
     #[cfg(feature = "async")]
-    pub(crate) async fn acquire(&self) {
-        let wait = self.reserve(Instant::now());
+    pub(crate) async fn acquire(&self, slots: u32) {
+        let wait = self.reserve(Instant::now(), slots);
         if !wait.is_zero() {
             tokio::time::sleep(wait).await;
         }
@@ -181,17 +190,27 @@ struct SlidingLog {
 }
 
 impl SlidingLog {
-    fn reserve(&mut self, now: Instant) -> Duration {
+    /// Reserve `slots` slots for one request, all at the time it may be sent. A request of more
+    /// slots than `requests` takes `requests` of them, or it could never be sent.
+    fn reserve(&mut self, now: Instant, slots: u32) -> Duration {
         self.expire(now);
         let requests = self.requests as usize;
-        let send_at = if self.sends.len() < requests {
+        let slots = (slots as usize).min(requests);
+        if slots == 0 {
+            return Duration::ZERO;
+        }
+        let taken = self.sends.len() + slots;
+        let send_at = if taken <= requests {
             now
         } else {
-            // Once the send `requests` from the latest is a window old, at most `requests - 1`
-            // remain inside it. Later than now, since `expire` dropped every send a window old.
-            self.sends[self.sends.len() - requests] + self.window
+            // Once the send `requests - slots + 1` from the latest is a window old, at most
+            // `requests - slots` remain inside it. Later than now, since `expire` dropped every
+            // send a window old.
+            self.sends[taken - requests - 1] + self.window
         };
-        self.insert(send_at);
+        for _ in 0..slots {
+            self.insert(send_at);
+        }
         send_at - now
     }
 

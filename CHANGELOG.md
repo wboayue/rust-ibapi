@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   buffered, so a frame no longer costs two `read` syscalls (length prefix, then body). Reading
   a backlog of frames, such as historical data or a startup account dump, is faster. Frames
   and error behavior are unchanged (#1581).
+- A `HistoricalPacer` counts a `WhatToShow::BidAsk` bar request of 30 seconds or smaller as two
+  requests, as IB does: 30 such requests use the default budget of 60 in ten minutes. Previously
+  it counted one, so a client sending only `BidAsk` requests was paced at twice the rate IB
+  allows (#1598).
 
 ### Deprecated
 

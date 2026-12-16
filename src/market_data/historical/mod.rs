@@ -802,6 +802,18 @@ impl BarRequest<'_> {
 }
 
 impl<'a, D> BarRequest<'a, D> {
+    /// The slots this request takes from a [`HistoricalPacer`]: none for bars over 30 seconds,
+    /// two for [`WhatToShow::BidAsk`], which IB counts twice
+    /// (`docs/wire-facts/market-data.md#a-bid_ask-bar-request-counts-twice-toward-the-60`),
+    /// otherwise one.
+    pub(crate) fn pacer_slots(&self) -> u32 {
+        match (self.bar_size.is_paced(), self.what_to_show) {
+            (false, _) => 0,
+            (true, WhatToShow::BidAsk) => 2,
+            (true, _) => 1,
+        }
+    }
+
     /// The same request with its duration mapped through `f`.
     pub(crate) fn map_duration<E>(self, f: impl FnOnce(D) -> E) -> BarRequest<'a, E> {
         BarRequest {

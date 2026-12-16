@@ -190,14 +190,30 @@ enum PacedSend {
     SubscribeWithUpdates,
 }
 
-/// Each bar request and the slots it takes from a `HistoricalPacer`: one for bars of 30 seconds
-/// or smaller, none for larger.
-const PACED_SENDS: [(&str, BarSize, PacedSend, usize); 5] = [
-    ("30-second fetch", BarSize::Sec30, PacedSend::Fetch, 1),
-    ("1-minute fetch", BarSize::Min, PacedSend::Fetch, 0),
-    ("5-second subscribe", BarSize::Sec5, PacedSend::Subscribe, 1),
-    ("1-second subscribe with updates", BarSize::Sec, PacedSend::SubscribeWithUpdates, 1),
-    ("1-hour subscribe with updates", BarSize::Hour, PacedSend::SubscribeWithUpdates, 0),
+/// Each bar request and the slots it takes from a `HistoricalPacer`: none for bars larger than
+/// 30 seconds, two for `BidAsk` and one for anything else at 30 seconds or smaller.
+const PACED_SENDS: [(&str, BarSize, WhatToShow, PacedSend, usize); 9] = [
+    ("30-second fetch", BarSize::Sec30, WhatToShow::Trades, PacedSend::Fetch, 1),
+    ("1-minute fetch", BarSize::Min, WhatToShow::Trades, PacedSend::Fetch, 0),
+    ("5-second subscribe", BarSize::Sec5, WhatToShow::Trades, PacedSend::Subscribe, 1),
+    (
+        "1-second subscribe with updates",
+        BarSize::Sec,
+        WhatToShow::Trades,
+        PacedSend::SubscribeWithUpdates,
+        1,
+    ),
+    (
+        "1-hour subscribe with updates",
+        BarSize::Hour,
+        WhatToShow::Trades,
+        PacedSend::SubscribeWithUpdates,
+        0,
+    ),
+    ("1-second midpoint fetch", BarSize::Sec, WhatToShow::MidPoint, PacedSend::Fetch, 1),
+    ("1-second bid/ask fetch", BarSize::Sec, WhatToShow::BidAsk, PacedSend::Fetch, 2),
+    ("30-second bid/ask subscribe", BarSize::Sec30, WhatToShow::BidAsk, PacedSend::Subscribe, 2),
+    ("1-minute bid/ask fetch", BarSize::Min, WhatToShow::BidAsk, PacedSend::Fetch, 0),
 ];
 
 #[cfg(feature = "sync")]
@@ -890,12 +906,15 @@ mod sync_tests {
 
     #[test]
     fn historical_pacer_counts_bar_requests_of_30_seconds_or_less() {
-        for (name, bar_size, send, slots) in super::PACED_SENDS {
+        for (name, bar_size, what_to_show, send, slots) in super::PACED_SENDS {
             let pacer = HistoricalPacer::default();
             let (client, _bus) = client_with_data_pair();
             let client = client.with_historical_pacer(pacer.clone());
             let contract = Contract::stock("AAPL").build();
-            let request = client.historical_data(&contract, bar_size).duration(1800.seconds());
+            let request = client
+                .historical_data(&contract, bar_size)
+                .what_to_show(what_to_show)
+                .duration(1800.seconds());
 
             match send {
                 super::PacedSend::Fetch => drop(request.fetch().expect(name)),
@@ -911,7 +930,7 @@ mod sync_tests {
     fn historical_pacer_holds_a_request_over_the_budget() {
         let window = StdDuration::from_millis(200);
         let pacer = HistoricalPacer::new(1, window);
-        pacer.reserve(std::time::Instant::now());
+        pacer.reserve(std::time::Instant::now(), 1);
         let (client, _bus) = client_with_data_pair();
         let client = client.with_historical_pacer(pacer);
         let contract = Contract::stock("AAPL").build();
@@ -1723,12 +1742,15 @@ mod async_tests {
 
     #[tokio::test]
     async fn historical_pacer_counts_bar_requests_of_30_seconds_or_less() {
-        for (name, bar_size, send, slots) in super::PACED_SENDS {
+        for (name, bar_size, what_to_show, send, slots) in super::PACED_SENDS {
             let pacer = HistoricalPacer::default();
             let (client, _bus) = client_with_data_pair();
             let client = client.with_historical_pacer(pacer.clone());
             let contract = Contract::stock("AAPL").build();
-            let request = client.historical_data(&contract, bar_size).duration(1800.seconds());
+            let request = client
+                .historical_data(&contract, bar_size)
+                .what_to_show(what_to_show)
+                .duration(1800.seconds());
 
             match send {
                 super::PacedSend::Fetch => drop(request.fetch().await.expect(name)),
@@ -1744,7 +1766,7 @@ mod async_tests {
     async fn on_sent_fetch_waits_for_pacing_before_the_deadline_and_write() {
         let window = StdDuration::from_secs(600);
         let pacer = HistoricalPacer::new(1, window);
-        pacer.reserve(std::time::Instant::now());
+        pacer.reserve(std::time::Instant::now(), 1);
         let (client, bus) = client_with_data_pair();
         let client = client.with_historical_pacer(pacer).with_one_shot_timeout(StdDuration::from_secs(30));
         let contract = Contract::stock("AAPL").build();
@@ -1770,7 +1792,7 @@ mod async_tests {
     #[tokio::test(start_paused = true)]
     async fn dropping_fetch_during_pacing_leaves_its_reservation_without_reporting_a_write() {
         let pacer = HistoricalPacer::new(1, StdDuration::from_secs(600));
-        pacer.reserve(std::time::Instant::now());
+        pacer.reserve(std::time::Instant::now(), 1);
         let (client, bus) = client_with_data_pair();
         let client = client.with_historical_pacer(pacer.clone());
         let contract = Contract::stock("AAPL").build();
@@ -1819,7 +1841,7 @@ mod async_tests {
         use std::cell::{Cell, RefCell};
 
         let pacer = HistoricalPacer::new(1, StdDuration::from_secs(600));
-        pacer.reserve(std::time::Instant::now());
+        pacer.reserve(std::time::Instant::now(), 1);
         let bus = Arc::new(MessageBusStub::with_ordered_responses(historical_data_response_pair()).with_connection_resets(1));
         let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA).with_historical_pacer(pacer.clone());
         let contract = Contract::stock("AAPL").build();

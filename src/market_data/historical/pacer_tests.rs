@@ -20,22 +20,22 @@ fn up_to_the_limit_goes_out_at_once_then_waits_for_the_oldest() {
     let pacer = HistoricalPacer::new(3, WINDOW);
     let start = Instant::now();
 
-    let waits: Vec<Duration> = (0..3).map(|_| pacer.reserve(start)).collect();
+    let waits: Vec<Duration> = (0..3).map(|_| pacer.reserve(start, 1)).collect();
     assert_eq!(waits, vec![Duration::ZERO; 3]);
 
     // The fourth takes the oldest's place one window later, the fifth the next one's.
-    assert_eq!(pacer.reserve(start + Duration::from_secs(10)), WINDOW - Duration::from_secs(10));
-    assert_eq!(pacer.reserve(start + Duration::from_secs(10)), WINDOW - Duration::from_secs(10));
+    assert_eq!(pacer.reserve(start + Duration::from_secs(10), 1), WINDOW - Duration::from_secs(10));
+    assert_eq!(pacer.reserve(start + Duration::from_secs(10), 1), WINDOW - Duration::from_secs(10));
 }
 
 #[test]
 fn a_send_a_window_old_no_longer_counts() {
     let pacer = HistoricalPacer::new(2, WINDOW);
     let start = Instant::now();
-    pacer.reserve(start);
-    pacer.reserve(start + Duration::from_secs(300));
+    pacer.reserve(start, 1);
+    pacer.reserve(start + Duration::from_secs(300), 1);
 
-    assert_eq!(pacer.reserve(start + WINDOW), Duration::ZERO);
+    assert_eq!(pacer.reserve(start + WINDOW, 1), Duration::ZERO);
     assert_eq!(pacer.reserved(start + WINDOW), 2);
 }
 
@@ -49,7 +49,7 @@ fn greedy_sends_never_exceed_the_limit_in_any_window() {
         let sends: Vec<Instant> = (0..count)
             .map(|i| {
                 let now = start + Duration::from_secs(3 * i);
-                now + pacer.reserve(now)
+                now + pacer.reserve(now, 1)
             })
             .collect();
 
@@ -61,14 +61,49 @@ fn greedy_sends_never_exceed_the_limit_in_any_window() {
 fn a_recorded_send_counts_against_the_next_reservation() {
     let pacer = HistoricalPacer::new(2, WINDOW);
     let start = Instant::now();
-    pacer.reserve(start);
-    pacer.record(start + Duration::from_secs(10));
-    pacer.record(start + Duration::from_secs(20));
+    pacer.reserve(start, 1);
+    pacer.record(start + Duration::from_secs(10), 1);
+    pacer.record(start + Duration::from_secs(20), 1);
 
     // Three sends in the window: the next waits until two of them are a window old.
     let now = start + Duration::from_secs(30);
-    assert_eq!(pacer.reserve(now), WINDOW + Duration::from_secs(10) - Duration::from_secs(30));
+    assert_eq!(pacer.reserve(now, 1), WINDOW + Duration::from_secs(10) - Duration::from_secs(30));
     assert_eq!(pacer.reserved(now), 4);
+}
+
+// A request of two slots waits for the second of them, and a later request sees both.
+#[test]
+fn a_request_of_two_slots_waits_until_both_are_free() {
+    let start = Instant::now();
+    // (requests, slots already taken at `start`, wait for a two-slot request, reserved after)
+    let cases = [
+        (3, 0, Duration::ZERO, 2),
+        (3, 1, Duration::ZERO, 3),
+        (3, 2, WINDOW, 4),
+        (3, 3, WINDOW, 5),
+        // More slots than the budget: the request takes the whole budget.
+        (1, 0, Duration::ZERO, 1),
+    ];
+    for (requests, taken, wait, reserved) in cases {
+        let pacer = HistoricalPacer::new(requests, WINDOW);
+        pacer.reserve(start, taken);
+        assert_eq!(pacer.reserve(start, 2), wait, "{requests} requests, {taken} taken");
+        assert_eq!(pacer.reserved(start), reserved, "{requests} requests, {taken} taken");
+    }
+
+    // Both slots are counted from the send, a window after `start`: of two more requests at
+    // that time, the budget of three has room for one.
+    let pacer = HistoricalPacer::new(3, WINDOW);
+    pacer.reserve(start, 2);
+    assert_eq!(pacer.reserve(start, 2), WINDOW);
+    assert_eq!(pacer.reserve(start + WINDOW, 1), Duration::ZERO);
+    assert_eq!(pacer.reserve(start + WINDOW, 1), WINDOW);
+
+    let pacer = HistoricalPacer::new(2, WINDOW);
+    assert_eq!(pacer.reserve(start, 0), Duration::ZERO, "no slots, no wait");
+    pacer.record(start, 2);
+    assert_eq!(pacer.reserved(start), 2);
+    assert_eq!(pacer.reserve(start, 1), WINDOW);
 }
 
 #[test]
@@ -77,15 +112,15 @@ fn clones_share_one_budget() {
     let other = pacer.clone();
     let start = Instant::now();
 
-    assert_eq!(pacer.reserve(start), Duration::ZERO);
-    assert_eq!(other.reserve(start), WINDOW);
+    assert_eq!(pacer.reserve(start, 1), Duration::ZERO);
+    assert_eq!(other.reserve(start, 1), WINDOW);
 }
 
 #[test]
 fn default_is_ibs_documented_limit() {
     let pacer = HistoricalPacer::default();
     let start = Instant::now();
-    let waits: Vec<Duration> = (0..61).map(|_| pacer.reserve(start)).collect();
+    let waits: Vec<Duration> = (0..61).map(|_| pacer.reserve(start, 1)).collect();
 
     assert_eq!(pacer.requests(), 60);
     assert!(waits[..60].iter().all(Duration::is_zero));
