@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Under the gateway's "UTC format" or "operator timezone" setting,
   `ContractDetails::last_trade_time` is not in `time_zone_id`'s zone; `last_trade` says which
   zone it is (#1591).
+- `Notice::is_hmds_no_data()` is public: `true` for error 162 with the text "HMDS query
+  returned no data", a historical data request that matched no data. Error 162 also carries
+  rejections such as a pacing violation, and only the message distinguishes between them (#1595).
 
 ### Changed
 
