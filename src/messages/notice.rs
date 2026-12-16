@@ -113,6 +113,12 @@ pub(crate) const ORDER_PRESET_TIF_CODE: i32 = 10349;
 /// (`docs/wire-facts/orders.md#short-sales-locate-hold-and-not-available-for-short-sale`).
 pub(crate) const ORDER_HELD_FOR_LOCATE_CODE: i32 = 404;
 
+/// "Max rate of messages per second has been exceeded". TWS sends one per breach and closes the
+/// connection after the third; until then it answers the requests. The frame's id is the wire
+/// type of the message that went over, not a request or an order (live: 2026-12-10, paper;
+/// `docs/wire-facts/protocol.md#code-100-counts-message-rate-breaches-and-the-third-closes-the-connection`).
+pub(crate) const MESSAGE_RATE_EXCEEDED_CODE: i32 = 100;
+
 /// "No security definition has been found for the request".
 pub(crate) const NO_SECURITY_DEFINITION_CODE: i32 = 200;
 
@@ -1096,8 +1102,10 @@ impl From<crate::transport::routing::DecodedError> for Notice {
         let error_time = payload
             .error_time
             .and_then(|millis| OffsetDateTime::from_unix_timestamp_nanos(millis as i128 * 1_000_000).ok());
+        // A message-rate frame's id is a message type, which would read as an order id.
+        let has_id = payload.request_id != crate::transport::routing::UNSPECIFIED_REQUEST_ID && payload.error_code != MESSAGE_RATE_EXCEEDED_CODE;
         Notice {
-            request_id: (payload.request_id != crate::transport::routing::UNSPECIFIED_REQUEST_ID).then_some(payload.request_id),
+            request_id: has_id.then_some(payload.request_id),
             code: payload.error_code,
             message: payload.error_message,
             error_time,

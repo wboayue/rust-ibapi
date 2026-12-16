@@ -605,6 +605,45 @@ TWS, server 223, macOS; clients connecting once a second from the socket loss, a
 - **Not probed:** the cause; IB Gateway; whether a reconnect of every client, short of a restart,
   clears it.
 
+### Code 100 counts message-rate breaches, and the third closes the connection
+
+*Live 2026-12-10 19:42-19:49 and 20:53-21:02 UTC (US regular hours, the last runs across the
+close), paper Gateway, server 226, async client, one new connection and client id per run.*
+
+- With the gateway's API setting "Reject messages above maximum allowed message rate vs.
+  applying pacing" off, 900 contract-details requests sent at once were all answered, over
+  18.5 s (about 49 per second). No code 100 and no warning arrived.
+- With the setting on, the same 900 drew three error frames, code 100, 0.24 s, 0.30 s and
+  0.46 s after the burst started: "Max rate of messages per second has been exceeded:max=50
+  rec=109 (1)", "... rec=4183 (2)", "... rec=1549 (3)". TWS closed the socket 0.50 s after the
+  third. 74 requests had been answered (359 in a second run); the others were lost with the
+  connection. A reconnect 1 s later was accepted.
+- The frames count breaches, and the earlier ones end nothing. 150 requests at once drew no
+  frame. 300 drew "(1)" alone, and 500 drew "(1)" and "(2)". In both, every request was
+  answered within 0.75 s and the connection stayed up for the 10 s the run watched it.
+- The count belongs to the connection and did not fall back in five minutes. On one
+  connection, bursts of 300 drew "(1)", "(2)" 10 s later, and "(3)" 60 s after that, with the
+  close 0.50 s after it. On another, "(2)" came five minutes after "(1)". The socket that
+  reconnected after a close started again at "(1)". A second client, idle on the gateway
+  while another drew three frames and the close, received nothing and stayed connected.
+- A steady 60 contract-details requests per second drew "(1)" 7.2 s after the first request,
+  "(2)" and "(3)" 4.2 s apart, and the close 0.50 s after the third: 16 s in all. After the
+  reconnect the same rate drew the three frames again, 4.2 s apart.
+- `rec=` was 60 (once 59) on the frames of the 60-per-second run. In the bursts it was 91 to
+  121 on the first frame and up to 83666 on later ones, after 900 messages, far more than
+  were sent. So it is most likely a rate per second, not a count.
+- The id in the frame is the wire type of the message that went over the rate, not a request
+  id or an order id: 209 for contract-details requests (outgoing message 9 plus the protobuf
+  offset 200) and 259 for 900 `RequestMarketDataType` messages (59 plus 200), which also drew
+  three frames and a close 0.46 s after the third. 100 contract-details requests followed at
+  once by 300 `RequestMarketDataType` messages drew one frame, with id 259. The request ids
+  were 1,500,000,000 and up and the client ids 451 to 479.
+- So a code-100 frame's id is in the order range and names no order. The client delivers the
+  frame to `notice_stream()` only, with `Notice::request_id` `None`.
+- **Not probed:** whether the count falls back after more than five minutes; a steady rate
+  between 50 and 60 per second; which type the id reports when messages of several types go
+  over together; orders; a live account; TWS rather than Gateway.
+
 ### `config` string fields
 
 *Live 2026-12-02 09:55 ET (US RTH), paper Gateway, server 226; #1453. One `config()` read, no

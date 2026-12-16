@@ -4,8 +4,10 @@
 //! [`SubscriptionItem::Notice`](super::SubscriptionItem::Notice). This module
 //! handles the *unrouted* notices — connectivity codes (1100/1101/1102),
 //! farm-status (2104/2105/2106/2107/2108), and any error/warning that lacks a
-//! request owner. Each call to `Client::notice_stream` returns a fresh,
-//! independent notice stream; late subscribers do not see prior notices.
+//! request owner. Code 100 (message rate exceeded) arrives here whatever id
+//! its frame carries, since that id is a message type. Each call to
+//! `Client::notice_stream` returns a fresh, independent notice stream; late
+//! subscribers do not see prior notices.
 //!
 //! The stream yields [`NoticeEvent`]: a TWS [`Notice`], or an event the client
 //! itself observed — a [`Gap`] in the stream, or a [`DroppedFrame`].
