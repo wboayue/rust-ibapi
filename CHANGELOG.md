@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Under the gateway's "UTC format" or "operator timezone" setting,
   `ContractDetails::last_trade_time` is not in `time_zone_id`'s zone; `last_trade` says which
   zone it is (#1591).
+- `Client::restored_outages()` returns the socket generation and its completed TWS-to-IB
+  link outage count in one snapshot. Sync and async callers can compare readings even if
+  they miss the notices.
 
 ### Changed
 

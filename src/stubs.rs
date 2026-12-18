@@ -467,6 +467,10 @@ impl MessageBus for MessageBusStub {
         self.link.state()
     }
 
+    fn restored_outages(&self) -> crate::notices::RestoredOutages {
+        self.link.restored_outages()
+    }
+
     // fn process_messages(&mut self, _server_version: i32) -> Result<(), Error> {
     //     Ok(())
     // }
@@ -641,6 +645,10 @@ impl AsyncMessageBus for MessageBusStub {
 
     fn link_state(&self) -> crate::notices::LinkState {
         self.link.state()
+    }
+
+    fn restored_outages(&self) -> crate::notices::RestoredOutages {
+        self.link.restored_outages()
     }
 
     fn runtime_handle(&self) -> &tokio::runtime::Handle {

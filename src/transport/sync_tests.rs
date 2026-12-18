@@ -1970,6 +1970,23 @@ fn overlapping_shared_request_reads_its_own_reply() -> Result<(), Error> {
     Ok(())
 }
 
+#[test]
+fn restored_outages_survive_without_a_notice_subscriber() -> Result<(), Error> {
+    let (stream, bus) = make_bus();
+    let client = crate::client::blocking::Client::stubbed(bus.clone(), crate::server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let before = client.restored_outages();
+    stream.push_inbound(error_frame(-1, 1100, "Connectivity lost"));
+    bus.dispatch()?;
+    stream.push_inbound(error_frame(-1, 1101, "Connectivity restored, data lost"));
+    bus.dispatch()?;
+    let after = client.restored_outages();
+
+    assert_eq!(before, RestoredOutages { session: 0, count: 0 });
+    assert_eq!(after, RestoredOutages { session: 0, count: 1 });
+    Ok(())
+}
+
 /// While TWS reports its link lost, a listing is refused before it is written
 /// or counted, so a listing after the 1102 reads the next reply TWS sends.
 #[test]
@@ -6104,5 +6121,6 @@ fn link_state_follows_a_reconnect_and_its_handshake() -> Result<(), Error> {
         }]
     );
     assert_eq!((after.session, bus.session_generation()), (1, 1));
+    assert_eq!(bus.restored_outages(), RestoredOutages { session: 2, count: 0 });
     Ok(())
 }

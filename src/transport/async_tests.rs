@@ -1461,6 +1461,33 @@ async fn route_frames(stream: &MemoryStream, bus: &AsyncTcpMessageBus<MemoryStre
     }
 }
 
+#[tokio::test]
+async fn restored_outages_survive_without_a_notice_subscriber() {
+    let (stream, bus) = make_bus();
+    let client = crate::Client::stubbed(bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let before = client.restored_outages();
+    route_frames(&stream, &bus, [error_frame(-1, 1102, "Connectivity restored")]).await;
+    let after_lone_restore = client.restored_outages();
+
+    route_frames(
+        &stream,
+        &bus,
+        [
+            error_frame(-1, 1100, "Connectivity lost"),
+            error_frame(-1, 1100, "Connectivity still lost"),
+            error_frame(-1, 1102, "Connectivity restored"),
+        ],
+    )
+    .await;
+    let after_outage = client.restored_outages();
+
+    let initial = RestoredOutages { session: 0, count: 0 };
+    assert_eq!(before, initial);
+    assert_eq!(after_lone_restore, initial);
+    assert_eq!(after_outage, RestoredOutages { session: 0, count: 1 });
+}
+
 /// While TWS reports its link lost, a listing is refused before it is written
 /// or counted, so a listing after the 1102 reads the next reply TWS sends.
 #[tokio::test]
@@ -4964,4 +4991,5 @@ async fn link_state_follows_a_reconnect_and_its_handshake() {
         }]
     );
     assert_eq!((after.session, bus.session_generation()), (1, 1));
+    assert_eq!(bus.restored_outages(), RestoredOutages { session: 2, count: 0 });
 }
