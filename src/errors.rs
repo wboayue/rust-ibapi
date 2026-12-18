@@ -6,8 +6,8 @@
 use thiserror::Error;
 
 use crate::builder::ValidationError;
-use crate::market_data::historical::BarsBetweenError;
 use crate::market_data::historical::WhatToShow;
+use crate::market_data::historical::{BarsBetweenError, HistoricalTicksError};
 use crate::messages::{Notice, ResponseMessage};
 use crate::subscriptions::Gap;
 
@@ -326,6 +326,10 @@ pub enum Error {
     /// [`source`](std::error::Error::source), and the bars fetched before it.
     #[error(transparent)]
     BarsBetween(Box<BarsBetweenError>),
+
+    /// A historical tick page failed after delivering rows and before its end marker.
+    #[error(transparent)]
+    HistoricalTicks(Box<HistoricalTicksError>),
 }
 
 /// A protobuf message from TWS failed to decode. Payload of
@@ -486,7 +490,7 @@ impl Error {
     /// `ConnectionFailed` / `Shutdown` if it never will be.
     ///
     /// [`Error::OrdersPartiallySent`] returns `true` when its `source` does, and
-    /// [`Error::BarsBetween`] when the failed request's error does.
+    /// [`Error::BarsBetween`] and [`Error::HistoricalTicks`] when their underlying errors do.
     ///
     /// # Examples
     ///
@@ -520,6 +524,7 @@ impl Error {
             Error::ConnectionReset | Error::Reconnecting | Error::InvalidFrame(_) => true,
             Error::OrdersPartiallySent { source, .. } => source.is_connection_lost(),
             Error::BarsBetween(partial) => partial.error.is_connection_lost(),
+            Error::HistoricalTicks(partial) => partial.error.is_connection_lost(),
             _ => false,
         }
     }
@@ -623,7 +628,8 @@ impl Error {
             | Error::Gap(_)
             | Error::ProtobufDecode(_)
             | Error::OrdersPartiallySent { .. }
-            | Error::BarsBetween(_) => false,
+            | Error::BarsBetween(_)
+            | Error::HistoricalTicks(_) => false,
         }
     }
 
@@ -701,6 +707,7 @@ impl Clone for Error {
                 source: source.clone(),
             },
             Error::BarsBetween(e) => Error::BarsBetween(e.clone()),
+            Error::HistoricalTicks(e) => Error::HistoricalTicks(e.clone()),
         }
     }
 }

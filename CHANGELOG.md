@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Paged historical tick requests can set a request-wide timeout and keep the
+  ticks received before it expires on either client.
+
 - `Action::closing_action()`: the side that closes a position the action opened, `Sell` for
   `Buy` and `Buy` for `Sell`, `SellShort` or `SellLong` (#1586).
 - `Client::peek_next_order_id()` (sync and async) returns the ID the next `next_order_id()`
@@ -51,6 +54,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Error::Parse` on the `time` field when a tick's timestamp is absent or out of range, where
   they returned the tick dated 1970-01-01. A `between` request returns `TicksBetweenError` with
   the ticks fetched before that page, and no longer takes such a tick as reaching its start.
+
+- Historical trade, bid/ask, and midpoint requests return `Error::HistoricalTicks`
+  with the decoded rows when a page fails before its end marker. Both clients
+  retain the original request error.
 
 ## [6.2.0] - 2026-12-05
 

@@ -1,9 +1,11 @@
 use std::ops::ControlFlow;
+use std::time::Instant;
 
 use time::OffsetDateTime;
 
 use crate::client::blocking::ClientRequestBuilders;
 use crate::client::ids::RequestId;
+use crate::common::deadline::deadline_after;
 use crate::common::request_helpers::{self, empty_on_end_of_stream, OneShotKind};
 use crate::common::retry::blocking::retry_on_connection_reset;
 use crate::contracts::Contract;
@@ -372,14 +374,16 @@ pub(crate) fn historical_data_subscription(
 pub(crate) fn historical_ticks<T: TickDecoder<T>>(
     client: &Client,
     contract: &Contract,
-    start: Option<OffsetDateTime>,
-    end: Option<OffsetDateTime>,
+    (start, end): (Option<OffsetDateTime>, Option<OffsetDateTime>),
     number_of_ticks: i32,
     trading_hours: TradingHours,
     ignore_size: bool,
+    request_deadline: Option<Instant>,
 ) -> Result<Vec<T>, Error> {
-    let deadline = request_helpers::blocking::one_shot_deadline(client, OneShotKind::Download);
+    let page_deadline = request_helpers::blocking::one_shot_deadline(client, OneShotKind::Download);
+    let deadline = request_deadline.into_iter().chain(page_deadline).min();
 
+    let mut partial = Vec::new();
     retry_on_connection_reset(client, deadline, || {
         request_helpers::blocking::check_deadline(deadline)?;
         let builder = client.request();
@@ -400,28 +404,37 @@ pub(crate) fn historical_ticks<T: TickDecoder<T>>(
 
         let mut ticks = Vec::new();
         loop {
-            let (batch, done) = request_helpers::blocking::next_frame(&subscription, deadline)?.into_ticks()?;
+            let (batch, done) = match request_helpers::blocking::next_frame(&subscription, deadline).and_then(TickFrame::into_ticks) {
+                Ok(frame) => frame,
+                Err(error) => {
+                    if !ticks.is_empty() {
+                        partial = ticks;
+                    }
+                    return Err(error);
+                }
+            };
             ticks.extend(batch);
             if done {
                 return Ok(ticks);
             }
         }
     })
+    .map_err(|error| T::interrupted(error, partial))
 }
 
 // Pages `historical_ticks` backward from `end`, back to `start` or until `limit` ticks; see
-// `TickPages` for the rules. Each page is one `historical_ticks` call, so it takes its own
-// one-shot bound deadline and is resent after a connection reset. Same builder-to-encoder
-// seam as `historical_ticks`.
+// `TickPages` for the rules. Each page and its retries share a one-shot deadline capped
+// by the deadline for the whole request.
 pub(crate) fn historical_ticks_between<T: TickDecoder<T> + PagedTick>(
     client: &Client,
     contract: &Contract,
-    start: Option<OffsetDateTime>,
-    end: OffsetDateTime,
+    (start, end): (Option<OffsetDateTime>, OffsetDateTime),
     limit: Option<usize>,
     trading_hours: TradingHours,
     ignore_size: bool,
+    request_timeout: Option<std::time::Duration>,
 ) -> Result<TicksBetween<T>, TicksBetweenError<T>> {
+    let request_deadline = request_timeout.and_then(deadline_after);
     let mut pages = TickPages::new(start, end, limit)?;
 
     loop {
@@ -432,11 +445,11 @@ pub(crate) fn historical_ticks_between<T: TickDecoder<T> + PagedTick>(
         let page = historical_ticks::<T>(
             client,
             contract,
-            None,
-            Some(pages.request_end()),
+            (None, Some(pages.request_end())),
             MAX_TICKS_PER_REQUEST,
             trading_hours,
             ignore_size,
+            request_deadline,
         );
         match page {
             Ok(page) => {
