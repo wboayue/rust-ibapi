@@ -1,14 +1,14 @@
 //! Common utilities shared between sync and async transport implementations
 
 use std::collections::{HashSet, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 use std::time::Duration;
 
 use log::info;
 
 use crate::client::ids::WireId;
 use crate::errors::Error;
-use crate::messages::{IncomingMessages, ResponseMessage, MESSAGE_ID_LEN};
+use crate::messages::{IncomingMessages, Notice, ResponseMessage, LIVE_UPDATES_DISCONNECTED_CODE, MESSAGE_ID_LEN};
 use crate::notices::{DroppedFrame, NoticeEvent};
 use crate::subscriptions::common::RoutedItem;
 
@@ -180,7 +180,7 @@ pub(crate) fn validate_frame_length(length: usize) -> Result<usize, Error> {
 /// A dropping subscription releases its lease *before* sending its cleanup
 /// signal, so the cleanup that signal triggers sees the registration dead.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Lease(Arc<()>);
+pub(crate) struct Lease(Arc<OnceLock<Box<Notice>>>);
 
 impl Lease {
     pub(crate) fn new() -> Self {
@@ -191,13 +191,17 @@ impl Lease {
     pub(crate) fn downgrade(&self) -> LeaseRef {
         LeaseRef(Arc::downgrade(&self.0))
     }
+
+    pub(crate) fn interruption(&self) -> Option<Notice> {
+        self.0.get().map(|notice| (**notice).clone())
+    }
 }
 
 /// Held beside a registration: tells whether its subscription is still live,
 /// and identifies which subscription it belongs to, so a late cleanup signal
 /// never removes a newer registration under the same key.
 #[derive(Clone, Debug)]
-pub(crate) struct LeaseRef(Weak<()>);
+pub(crate) struct LeaseRef(Weak<OnceLock<Box<Notice>>>);
 
 impl LeaseRef {
     /// Whether any holder of the lease remains.
@@ -208,6 +212,20 @@ impl LeaseRef {
     /// Whether `other` refers to the same lease.
     pub(crate) fn is(&self, other: &LeaseRef) -> bool {
         Weak::ptr_eq(&self.0, &other.0)
+    }
+
+    // The route table's read lock keeps cleanup from counting this temporary
+    // lease while 10182 is recorded. The FIFO send still wakes the reader.
+    pub(crate) fn record_interruption(&self, item: &RoutedItem) {
+        let RoutedItem::Error(Error::Notice(notice)) = item else {
+            return;
+        };
+        if notice.code != LIVE_UPDATES_DISCONNECTED_CODE || !matches!(notice.request_id.and_then(WireId::classify), Some(WireId::Request(_))) {
+            return;
+        }
+        if let Some(lease) = self.0.upgrade() {
+            lease.get_or_init(|| Box::new(notice.clone()));
+        }
     }
 }
 
