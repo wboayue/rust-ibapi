@@ -53,6 +53,10 @@ mod tests;
 /// - [`Error::Gap`] (async only) if the client fell behind and lost a frame of
 ///   the reply.
 ///
+/// If the request fails after receiving ticks, [`Error::HistoricalTicks`] carries the
+/// decoded rows and the underlying error. A failure before any rows arrive returns
+/// the underlying error directly.
+///
 /// After `no_one_shot_timeout`, a terminal waits without a time limit. Any
 /// error before the reply is complete cancels the request at TWS.
 #[must_use = "HistoricalTicksBuilder does nothing until you anchor it with .starting()/.ending() (or page with .between()/.latest()) and call a terminal"]
@@ -752,12 +756,36 @@ pub enum PagingStop {
     LimitReached,
 }
 
+/// The decoded rows received from one interrupted historical tick request.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum HistoricalTickRows {
+    /// Rows from a trades request.
+    Trades(Vec<TickLast>),
+    /// Rows from a bid/ask request.
+    BidAsk(Vec<TickBidAsk>),
+    /// Rows from a midpoint request.
+    Midpoint(Vec<TickMidpoint>),
+}
+
+/// A page that failed after yielding ticks. The rows may cover only part of the page.
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("historical tick page ended after receiving rows: {error}")]
+pub struct HistoricalTicksError {
+    /// The underlying request failure.
+    #[source]
+    pub error: Error,
+    /// Rows from the last attempt that delivered any ticks, in wire order.
+    pub ticks: HistoricalTickRows,
+}
+
 /// A failed request in a [`HistoricalTicksBetweenBuilder`] terminal, with the ticks fetched
 /// before it.
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{error} ({} ticks fetched before the failed request)", .ticks.len())]
 pub struct TicksBetweenError<T> {
-    /// Why the request failed.
+    /// Why the request failed. If the failed page already delivered rows, this is
+    /// [`Error::HistoricalTicks`], which carries those rows separately from `ticks`.
     #[source]
     pub error: Error,
     /// The ticks in the range from the pages read before the failure, oldest first: complete
