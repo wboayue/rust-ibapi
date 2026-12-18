@@ -761,7 +761,9 @@ pub struct TicksBetweenError<T> {
     #[source]
     pub error: Error,
     /// The ticks in the range from the pages read before the failure, oldest first: complete
-    /// from [`from`](Self::from) up to `end`. Fewer than the limit, if one was set.
+    /// from [`from`](Self::from) up to `end`. If a boundary re-fetch fails, this includes the
+    /// ticks already observed in the partial second before `from`. Replace that second when
+    /// a retry returns it whole.
     pub ticks: Vec<T>,
     /// The earliest complete second fetched, or `None` when no page held a tick.
     pub from: Option<OffsetDateTime>,
