@@ -35,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Historical bar downloads and subscriptions decode Unix-second timestamps in
+  `HistoricalDataEnd`, as sent by TWS 10.54 with `formatDate=2`.
+
 - Dropping or cancelling the last `account_updates` subscription for an account sends an
   unsubscribe that names the account, as the reference client does. An IB Gateway managing
   several accounts ignored the unnamed cancel: no 2100, and the account's frames kept arriving.

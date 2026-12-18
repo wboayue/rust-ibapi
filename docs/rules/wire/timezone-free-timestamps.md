@@ -46,9 +46,10 @@ copy them, and don't route a new field through them:
 
 - `connection::common::parse_connection_time`: the handshake's `YYYYMMDD HH:MM:SS <zone>`,
   which also sets `Client::time_zone()`.
-- `parse_historical_data_end_timestamp` (`market_data/historical/common/decoders.rs`): the two
-  `HistoricalDataEnd` shapes captured on a live gateway (#808). An unknown shape fails loudly
-  rather than being guessed (#904).
+- `parse_historical_data_end_timestamp` (`market_data/historical/common/decoders.rs`): the zoned
+  and UTC text `HistoricalDataEnd` shapes captured on a live gateway (#808), and Unix seconds
+  captured on [TWS server 228](../../wire-facts/market-data.md#epoch-second-end-markers-on-tws-1054).
+  An unknown shape fails loudly rather than being guessed (#904).
 - `parse_schedule_date_time`: historical schedule sessions, resolved in the schedule's own
   `time_zone`.
 

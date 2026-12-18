@@ -217,7 +217,7 @@ fn decode_historical_data_end_proto_works() {
 
 #[test]
 fn decode_historical_data_end_accepted_renderings() {
-    // The two wire-verified renderings, selected by the gateway's timezone setting:
+    // The text renderings, selected by the gateway's timezone setting:
     // instrument timezone (wall clock + zone, zone may contain spaces) and the UTC
     // format captured from a 10.50 gateway in #808.
     let cases = [
@@ -242,6 +242,19 @@ fn decode_historical_data_end_accepted_renderings() {
 }
 
 #[test]
+fn decode_historical_data_end_epoch_seconds() {
+    let proto_msg = crate::proto::HistoricalDataEnd {
+        req_id: Some(9002),
+        start_date_str: Some("1797622800".into()),
+        end_date_str: Some("1797623040".into()),
+    };
+
+    let (start, end) = decode_historical_data_end_proto(proto_msg).unwrap();
+    assert_eq!(start, datetime!(2026-12-18 19:40:00 UTC));
+    assert_eq!(end, datetime!(2026-12-18 19:44:00 UTC));
+}
+
+#[test]
 fn decode_historical_data_end_rejected_renderings() {
     // Unverified shapes fail loudly instead of being resolved in a guessed zone
     // (#904). A malformed clock is a parse error;
@@ -250,6 +263,8 @@ fn decode_historical_data_end_rejected_renderings() {
     // (rendering, the text `Error::Parse` reports in `value`)
     let parse_errors = [
         ("", ""),
+        ("999999999999999999999999", "999999999999999999999999"),
+        ("9223372036854775807", "9223372036854775807"),
         ("20260101 09:30:00", "20260101 09:30:00"),
         ("20260101  09:30:00 US/Eastern", ""),
         ("2026-01-01 09:30:00", "2026-01-01 09:30:00"),

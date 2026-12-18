@@ -315,6 +315,27 @@ MES  daily  "20261125 06:50:06 US/Central"  "20261130 06:50:06 US/Central"
   daily bar's is `yyyymmdd` (`"20261120"`).
 - **Not probed:** the other API date and time settings; the Gateway.
 
+#### Epoch-second end markers on TWS 10.54
+
+*Live 2026-12-18 19:56 UTC, US RTH, paper TWS, server 228, raw protobuf capture (messages 217
+and 308). AAPL SMART and MES March 2027 CME, TRADES, 1-minute bars, 300 S ending
+20261218 19:45:00 UTC, `keepUpToDate=false`.*
+
+| Contract | formatDate | useRTH | First bar date | start_date_str | end_date_str |
+| --- | --- | --- | --- | --- | --- |
+| AAPL | 2 | true | `1797622800` | `1797622800` | `1797622800` |
+| MES | 2 | true | `1797622800` | `1797622800` | `1797623040` |
+| AAPL | 2 | false | `1797622800` | `1797622800` | `1797622800` |
+| AAPL | 1 | true | `20261218 14:40:00 US/Eastern` | `20261218 14:40:00 US/Eastern` | `20261218 14:40:00 US/Eastern` |
+| MES | 1 | true | `20261218 13:40:00 US/Central` | `20261218 13:40:00 US/Central` | `20261218 13:44:00 US/Central` |
+
+- On this TWS, the request's `formatDate` selects the rendering for the bar rows and
+  `HistoricalDataEnd`. The library requests 2, so decode both end-marker fields as Unix seconds.
+- MES returned five bars. The end marker's bounds are the first and last bar start times
+  (19:40 and 19:44 UTC), while the requested end is 19:45 UTC. AAPL returned one bar in this capture.
+- **Not probed:** other TWS date and time settings, a Gateway on server 228, or daily bars.
+  Keep-up-to-date requests returned no bar data in this run.
+
 ### Keep-up-to-date bar updates
 
 *Live 2026-11-24 Tue 09:15-09:35 UTC (FX, crypto and Xetra open; US equities overnight), paper,
