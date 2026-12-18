@@ -95,7 +95,7 @@ async fn channel_classes_under_small_channel_capacity() {
     let send = || drop(sender.send(cancelled()));
     assert_capacity_and_class("request", &mut market, send, 1, ChannelClass::MarketData).await;
 
-    let mut executions = bus.send_executions_request(RequestId::nth(2), vec![]).await.unwrap();
+    let mut executions = bus.send_executions_request(RequestId::nth(2), vec![], None).await.unwrap();
     let sender = bus.requests.sender(&RequestId::nth(2)).unwrap();
     let send = || drop(sender.send(cancelled()));
     assert_capacity_and_class("executions", &mut executions, send, ORDER_CAPACITY, ChannelClass::Order).await;
@@ -1459,6 +1459,33 @@ async fn route_frames(stream: &MemoryStream, bus: &AsyncTcpMessageBus<MemoryStre
         stream.push_inbound(frame);
         bus.read_and_route_message().await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn restored_outages_survive_without_a_notice_subscriber() {
+    let (stream, bus) = make_bus();
+    let client = crate::Client::stubbed(bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let before = client.restored_outages();
+    route_frames(&stream, &bus, [error_frame(-1, 1102, "Connectivity restored")]).await;
+    let after_lone_restore = client.restored_outages();
+
+    route_frames(
+        &stream,
+        &bus,
+        [
+            error_frame(-1, 1100, "Connectivity lost"),
+            error_frame(-1, 1100, "Connectivity still lost"),
+            error_frame(-1, 1102, "Connectivity restored"),
+        ],
+    )
+    .await;
+    let after_outage = client.restored_outages();
+
+    let initial = RestoredOutages { session: 0, count: 0 };
+    assert_eq!(before, initial);
+    assert_eq!(after_lone_restore, initial);
+    assert_eq!(after_outage, RestoredOutages { session: 0, count: 1 });
 }
 
 /// While TWS reports its link lost, a listing is refused before it is written
@@ -4831,7 +4858,7 @@ async fn write_from_an_ended_session_is_refused_unsent() {
     let session = bus.session_generation();
     bus.reset_channels().await;
 
-    let refused = bus.write_in_session(session, MARKER).await;
+    let refused = bus.write_in_session(session, None, MARKER).await;
 
     assert!(matches!(refused, Err(Error::Reconnecting)), "got {refused:?}");
     assert!(refused.is_err_and(|e| e.is_unsent()), "a refusal before the write must read as unsent");
@@ -4964,4 +4991,102 @@ async fn link_state_follows_a_reconnect_and_its_handshake() {
         }]
     );
     assert_eq!((after.session, bus.session_generation()), (1, 1));
+    assert_eq!(bus.restored_outages(), RestoredOutages { session: 2, count: 0 });
+}
+
+#[tokio::test]
+async fn recovery_requests_refuse_replacement_socket() {
+    let (stream, bus) = make_bus();
+    let client = crate::Client::stubbed(bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+    let expected = client.restored_outages().session;
+    let requests = client.in_session(expected);
+
+    reconnect_for_recovery(&stream, &bus).await;
+    let before = stream.captured();
+    let results = [
+        requests.open_orders().await.map(|_| ()),
+        requests.all_open_orders().await.map(|_| ()),
+        requests.completed_orders(crate::orders::ApiOnly::No).await.map(|_| ()),
+        requests.executions(crate::orders::ExecutionFilter::default()).await.map(|_| ()),
+    ];
+
+    assert_ne!(expected, client.restored_outages().session);
+    assert_eq!(before, stream.captured(), "recovery request reached the replacement socket");
+    for result in results {
+        assert!(matches!(result, Err(Error::Reconnecting)), "{result:?}");
+        assert!(result.is_err_and(|error| error.is_unsent()));
+    }
+    let current = client.in_session(client.restored_outages().session);
+    assert!(matches!(current.open_orders().await, Err(Error::TwsLinkLost)));
+    assert_eq!(before, stream.captured());
+}
+
+#[tokio::test]
+async fn recovery_requests_match_plain_wire_bytes() {
+    use crate::orders::{ApiOnly, ExecutionFilter};
+
+    let (plain_stream, plain_bus) = make_bus();
+    let plain = crate::Client::stubbed(plain_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+    let (scoped_stream, scoped_bus) = make_bus();
+    let scoped = crate::Client::stubbed(scoped_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
+    let scoped = scoped.in_session(scoped.restored_outages().session);
+    let filter = ExecutionFilter {
+        client_id: Some(CLIENT_ID),
+        ..ExecutionFilter::default()
+    };
+
+    let _open = plain.open_orders().await.unwrap();
+    let _all = plain.all_open_orders().await.unwrap();
+    let _completed = plain.completed_orders(ApiOnly::Yes).await.unwrap();
+    let _executions = plain.executions(filter.clone()).await.unwrap();
+    let _open = scoped.open_orders().await.unwrap();
+    let _all = scoped.all_open_orders().await.unwrap();
+    let _completed = scoped.completed_orders(ApiOnly::Yes).await.unwrap();
+    let _executions = scoped.executions(filter).await.unwrap();
+
+    assert_eq!(&plain_stream.captured()[..8], &[0, 0, 0, 4, 0, 0, 0, 205]);
+    assert_eq!(plain_stream.captured(), scoped_stream.captured());
+}
+
+#[tokio::test(start_paused = true)]
+async fn recovery_execution_refuses_socket_replaced_while_throttled() {
+    let (stream, bus) = make_bus();
+    let client = crate::Client::stubbed(bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+    let requests = client.in_session(client.restored_outages().session);
+    bus.set_rate_limiter(crate::RateLimiter::per_second(1));
+    bus.send_message(b"spends-the-burst".to_vec()).await.unwrap();
+
+    let mut send = std::pin::pin!(requests.executions(crate::orders::ExecutionFilter::default()));
+    tokio::select! {
+        biased;
+        result = &mut send => panic!("expected a send waiting on the rate limiter, got {:?}", result.map(|_| ())),
+        () = tokio::task::yield_now() => {}
+    }
+    reconnect_for_recovery(&stream, &bus).await;
+    let before = stream.captured();
+    let result = send.await.map(|_| ());
+
+    assert_eq!(before, stream.captured(), "queued execution request reached the replacement socket");
+    assert!(matches!(result, Err(Error::Reconnecting)), "{result:?}");
+    assert!(result.is_err_and(|error| error.is_unsent()));
+}
+
+async fn reconnect_for_recovery(stream: &MemoryStream, bus: &Arc<AsyncTcpMessageBus<MemoryStream>>) {
+    let mut notices = bus.notice_subscribe();
+    stream.push_inbound(b"xx".to_vec());
+    let mut handshake = handshake_frames(server_versions::PROTOBUF_REST_MESSAGES_3, "EST", 5000);
+    handshake.insert(1, error_frame(-1, 2110, "Connectivity between TWS and IB is broken."));
+    for frame in handshake {
+        stream.push_inbound(frame);
+    }
+    bus.clone().process_messages().unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if notices.next().await.expect("notice stream closed") == NoticeEvent::Gap(Gap::Reconnected) {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("no reconnect gap");
 }

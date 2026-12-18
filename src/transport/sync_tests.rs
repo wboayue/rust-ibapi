@@ -1970,6 +1970,23 @@ fn overlapping_shared_request_reads_its_own_reply() -> Result<(), Error> {
     Ok(())
 }
 
+#[test]
+fn restored_outages_survive_without_a_notice_subscriber() -> Result<(), Error> {
+    let (stream, bus) = make_bus();
+    let client = crate::client::blocking::Client::stubbed(bus.clone(), crate::server_versions::PROTOBUF_REST_MESSAGES_3);
+
+    let before = client.restored_outages();
+    stream.push_inbound(error_frame(-1, 1100, "Connectivity lost"));
+    bus.dispatch()?;
+    stream.push_inbound(error_frame(-1, 1101, "Connectivity restored, data lost"));
+    bus.dispatch()?;
+    let after = client.restored_outages();
+
+    assert_eq!(before, RestoredOutages { session: 0, count: 0 });
+    assert_eq!(after, RestoredOutages { session: 0, count: 1 });
+    Ok(())
+}
+
 /// While TWS reports its link lost, a listing is refused before it is written
 /// or counted, so a listing after the 1102 reads the next reply TWS sends.
 #[test]
@@ -5771,7 +5788,7 @@ fn write_from_an_ended_session_is_refused_unsent() {
     let session = bus.session_generation();
     bus.reset();
 
-    let refused = bus.write_in_session(session, MARKER);
+    let refused = bus.write_in_session(session, None, MARKER);
 
     assert!(matches!(refused, Err(Error::Reconnecting)), "got {refused:?}");
     assert!(refused.is_err_and(|e| e.is_unsent()), "a refusal before the write must read as unsent");
@@ -6104,5 +6121,96 @@ fn link_state_follows_a_reconnect_and_its_handshake() -> Result<(), Error> {
         }]
     );
     assert_eq!((after.session, bus.session_generation()), (1, 1));
+    assert_eq!(bus.restored_outages(), RestoredOutages { session: 2, count: 0 });
     Ok(())
+}
+
+#[test]
+fn recovery_requests_refuse_replacement_socket() {
+    let (stream, bus) = make_bus();
+    let client = Client::stubbed(bus.clone(), crate::server_versions::PROTOBUF_REST_MESSAGES_3);
+    let expected = client.restored_outages().session;
+    let requests = client.in_session(expected);
+
+    reconnect_for_recovery(&stream, &bus);
+    let before = stream.captured();
+    let results = [
+        requests.open_orders().map(|_| ()),
+        requests.all_open_orders().map(|_| ()),
+        requests.completed_orders(crate::orders::ApiOnly::No).map(|_| ()),
+        requests.executions(crate::orders::ExecutionFilter::default()).map(|_| ()),
+    ];
+
+    assert_ne!(expected, client.restored_outages().session);
+    assert_eq!(before, stream.captured(), "recovery request reached the replacement socket");
+    for result in results {
+        assert!(matches!(result, Err(Error::Reconnecting)), "{result:?}");
+        assert!(result.is_err_and(|error| error.is_unsent()));
+    }
+    let current = client.in_session(client.restored_outages().session);
+    assert!(matches!(current.open_orders(), Err(Error::TwsLinkLost)));
+    assert_eq!(before, stream.captured());
+}
+
+#[test]
+fn recovery_requests_match_plain_wire_bytes() {
+    use crate::orders::{ApiOnly, ExecutionFilter};
+    use crate::server_versions::PROTOBUF_REST_MESSAGES_3;
+
+    let (plain_stream, plain_bus) = make_bus();
+    let plain = Client::stubbed(plain_bus, PROTOBUF_REST_MESSAGES_3);
+    let (scoped_stream, scoped_bus) = make_bus();
+    let scoped = Client::stubbed(scoped_bus, PROTOBUF_REST_MESSAGES_3);
+    let scoped = scoped.in_session(scoped.restored_outages().session);
+    let filter = ExecutionFilter {
+        client_id: Some(CLIENT_ID),
+        ..ExecutionFilter::default()
+    };
+
+    let _open = plain.open_orders().unwrap();
+    let _all = plain.all_open_orders().unwrap();
+    let _completed = plain.completed_orders(ApiOnly::Yes).unwrap();
+    let _executions = plain.executions(filter.clone()).unwrap();
+    let _open = scoped.open_orders().unwrap();
+    let _all = scoped.all_open_orders().unwrap();
+    let _completed = scoped.completed_orders(ApiOnly::Yes).unwrap();
+    let _executions = scoped.executions(filter).unwrap();
+
+    assert_eq!(&plain_stream.captured()[..8], &[0, 0, 0, 4, 0, 0, 0, 205]);
+    assert_eq!(plain_stream.captured(), scoped_stream.captured());
+}
+
+#[test]
+fn recovery_execution_refuses_socket_replaced_while_throttled() {
+    let limiter = crate::RateLimiter::per_second(1);
+    let (stream, bus) = rate_limited_bus(&limiter);
+    let client = Client::stubbed(bus.clone(), crate::server_versions::PROTOBUF_REST_MESSAGES_3);
+    let requests = client.in_session(client.restored_outages().session);
+    bus.send_message(b"spends-the-burst").unwrap();
+    let burst_spent = limiter.reserved_until();
+
+    let (before, result) = std::thread::scope(|scope| {
+        let send = scope.spawn(|| requests.executions(crate::orders::ExecutionFilter::default()).map(|_| ()));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while limiter.reserved_until() == burst_spent {
+            assert!(Instant::now() < deadline, "the send never reached the limiter");
+            std::thread::yield_now();
+        }
+        reconnect_for_recovery(&stream, &bus);
+        (stream.captured(), send.join().unwrap())
+    });
+
+    assert_eq!(before, stream.captured(), "queued execution request reached the replacement socket");
+    assert!(matches!(result, Err(Error::Reconnecting)), "{result:?}");
+    assert!(result.is_err_and(|error| error.is_unsent()));
+}
+
+fn reconnect_for_recovery(stream: &MemoryStream, bus: &TcpMessageBus<MemoryStream>) {
+    stream.push_inbound(b"xx".to_vec());
+    let mut handshake = helpers::handshake_frames(crate::server_versions::PROTOBUF_REST_MESSAGES_3, "EST", 5000);
+    handshake.insert(1, error_frame(-1, 2110, "Connectivity between TWS and IB is broken."));
+    for frame in handshake {
+        stream.push_inbound(frame);
+    }
+    bus.dispatch().unwrap();
 }
