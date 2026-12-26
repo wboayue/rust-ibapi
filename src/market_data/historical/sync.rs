@@ -14,8 +14,8 @@ use super::common::bar_pages::{self, BarPages};
 use super::common::tick_pages::{PagedTick, TickPages, MAX_TICKS_PER_REQUEST};
 use super::common::{self, encoders};
 use super::{
-    BarRequest, BarSize, Duration, HeadTimestampRequest, HistogramEntry, HistogramRequest, HistoricalData, HistoricalDataFrame, OnSent, PagingStop,
-    Schedule, ScheduleRequest, TickDecoder, TickFrame, TicksBetween, TicksBetweenError, WhatToShow,
+    interrupted, BarRequest, BarSize, Duration, HeadTimestampRequest, HistogramEntry, HistogramRequest, HistoricalData, HistoricalDataFrame, OnSent,
+    PagingStop, Schedule, ScheduleRequest, TickDecoder, TickFrame, TicksBetween, TicksBetweenError, WhatToShow,
 };
 use crate::market_data::TradingHours;
 
@@ -416,7 +416,7 @@ pub(crate) fn historical_ticks<T: TickDecoder<T>>(
             }
         }
     })
-    .map_err(|error| T::interrupted(error, partial))
+    .map_err(|error| interrupted(error, partial))
 }
 
 // Pages `historical_ticks` backward from `end`, back to `start` or until `limit` ticks; see

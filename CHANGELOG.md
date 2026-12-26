@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Under the gateway's "UTC format" or "operator timezone" setting,
   `ContractDetails::last_trade_time` is not in `time_zone_id`'s zone; `last_trade` says which
   zone it is (#1591).
+- `Error::TicksInterrupted` (`TicksInterruptedError`, `HistoricalTickRows`): `historical_ticks`
+  terminals (`last`, `mid_point`, `bid_ask`, sync and async) return it, carrying the decoded
+  ticks and the original error, when a reply fails after delivering ticks and before its end
+  marker. A failure before any ticks arrive returns the original error, as before. Only a reply
+  TWS splits across frames can fail this way, and none has been seen split; code matching
+  `Error::Timeout`, `Error::UnexpectedEndOfStream` or `Error::Notice` there should also check
+  `TicksInterruptedError::error` (#1585).
 
 ### Changed
 
@@ -51,10 +58,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Error::Parse` on the `time` field when a tick's timestamp is absent or out of range, where
   they returned the tick dated 1970-01-01. A `between` request returns `TicksBetweenError` with
   the ticks fetched before that page, and no longer takes such a tick as reaching its start.
-
-- Historical trade, bid/ask, and midpoint requests return `Error::HistoricalTicks`
-  with the decoded rows when a page fails before its end marker. Both clients
-  retain the original request error.
 
 ## [6.2.0] - 2026-12-05
 

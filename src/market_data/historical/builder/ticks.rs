@@ -53,9 +53,13 @@ mod tests;
 /// - [`Error::Gap`] (async only) if the client fell behind and lost a frame of
 ///   the reply.
 ///
-/// If the request fails after receiving ticks, [`Error::HistoricalTicks`] carries the
-/// decoded rows and the underlying error. A failure before any rows arrive returns
-/// the underlying error directly.
+/// If the request fails after receiving ticks and before TWS marks the reply complete, the
+/// error above arrives wrapped in [`Error::TicksInterrupted`], with the ticks received. Code
+/// that matches on one of those variants should also check
+/// [`TicksInterruptedError::error`]. A failure before any ticks arrive returns the error
+/// directly. Only a reply TWS splits across frames can be interrupted that way, and none has
+/// been seen split (live 2026-12-26, paper, 1000-tick requests;
+/// `docs/wire-facts/market-data.md#historical-ticks-reply`).
 ///
 /// After `no_one_shot_timeout`, a terminal waits without a time limit. Any
 /// error before the reply is complete cancels the request at TWS.
@@ -756,9 +760,9 @@ pub enum PagingStop {
     LimitReached,
 }
 
-/// The decoded rows received from one interrupted historical tick request.
+/// The ticks an interrupted historical tick request received, by the kind requested. Carried
+/// by [`TicksInterruptedError`].
 #[derive(Debug, Clone)]
-#[non_exhaustive]
 pub enum HistoricalTickRows {
     /// Rows from a trades request.
     Trades(Vec<TickLast>),
@@ -768,14 +772,39 @@ pub enum HistoricalTickRows {
     Midpoint(Vec<TickMidpoint>),
 }
 
-/// A page that failed after yielding ticks. The rows may cover only part of the page.
+/// A historical tick request that failed after receiving ticks and before TWS marked the reply
+/// complete. Carried by [`Error::TicksInterrupted`].
+///
+/// The ticks may be only part of the reply.
+///
+/// # Examples
+///
+/// ```
+/// use ibapi::market_data::historical::{HistoricalTickRows, TickLast};
+/// use ibapi::Error;
+///
+/// /// The trades received, complete or not, and the error that cut them short.
+/// fn trades_received(result: Result<Vec<TickLast>, Error>) -> (Vec<TickLast>, Option<Error>) {
+///     match result {
+///         Ok(ticks) => (ticks, None),
+///         Err(Error::TicksInterrupted(partial)) => match partial.ticks {
+///             HistoricalTickRows::Trades(ticks) => (ticks, Some(partial.error)),
+///             _ => (Vec::new(), Some(partial.error)),
+///         },
+///         Err(e) => (Vec::new(), Some(e)),
+///     }
+/// }
+/// # let _ = trades_received;
+/// ```
 #[derive(Debug, Clone, thiserror::Error)]
-#[error("historical tick page ended after receiving rows: {error}")]
-pub struct HistoricalTicksError {
-    /// The underlying request failure.
+#[error("historical tick request failed after receiving ticks: {error}")]
+pub struct TicksInterruptedError {
+    /// Why the request failed.
     #[source]
     pub error: Error,
-    /// Rows from the last attempt that delivered any ticks, in wire order.
+    /// The ticks received, as TWS sent them (oldest first). After a connection reset and a
+    /// resend, these are from the last attempt that received any, which may be before the
+    /// attempt that produced `error`.
     pub ticks: HistoricalTickRows,
 }
 
@@ -784,8 +813,11 @@ pub struct HistoricalTicksError {
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{error} ({} ticks fetched before the failed request)", .ticks.len())]
 pub struct TicksBetweenError<T> {
-    /// Why the request failed. If the failed page already delivered rows, this is
-    /// [`Error::HistoricalTicks`], which carries those rows separately from `ticks`.
+    /// Why the request failed. If the failed page received ticks, this is
+    /// [`Error::TicksInterrupted`] with them. Those ticks are the page as TWS sent it, not
+    /// trimmed to the range or to whole seconds as `ticks` is, and they need not reach up to
+    /// [`from`](Self::from): a page arrives oldest first, so a cut-off page lacks its latest
+    /// ticks, the ones just before `from`.
     #[source]
     pub error: Error,
     /// The ticks in the range from the pages read before the failure, oldest first: complete

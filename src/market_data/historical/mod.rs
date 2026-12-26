@@ -36,7 +36,7 @@ mod builder;
 mod pacer;
 pub use builder::{
     date_spec, tick_anchor, HistoricalDataBuilder, HistoricalScheduleBuilder, HistoricalTickRows, HistoricalTicksBetweenBuilder,
-    HistoricalTicksBuilder, HistoricalTicksError, PagingStop, TicksBetween, TicksBetweenError,
+    HistoricalTicksBuilder, PagingStop, TicksBetween, TicksBetweenError, TicksInterruptedError,
 };
 pub use pacer::HistoricalPacer;
 
@@ -1151,7 +1151,7 @@ impl_wire_string_serde!(WhatToShow as "HistoricalWhatToShow" {
 
 /// Implemented by the three historical tick types: how one reply frame decodes
 /// into ticks.
-pub(crate) trait TickDecoder<T> {
+pub(crate) trait TickDecoder<T>: TickRows {
     /// The kind of tick this decoder reads, as the request names it. The
     /// request sends it, and [`TickFrame`] compares each frame's kind with it.
     const WHAT_TO_SHOW: WhatToShow;
@@ -1161,25 +1161,44 @@ pub(crate) trait TickDecoder<T> {
     /// single-type form of the `_ =>` backstop and is *not* redundant with
     /// [`TickFrame`]'s const. See `docs/rules/wire/proto-only-decoding.md`.
     fn decode(message: &ResponseMessage) -> Result<(Vec<T>, bool), Error>;
+}
 
-    fn partial_rows(ticks: Vec<T>) -> HistoricalTickRows;
+/// Which [`HistoricalTickRows`] variant a tick type's rows go in.
+pub(crate) trait TickRows: Sized {
+    fn into_rows(ticks: Vec<Self>) -> HistoricalTickRows;
+}
 
-    fn interrupted(error: Error, ticks: Vec<T>) -> Error {
-        if ticks.is_empty() {
-            error
-        } else {
-            let ticks = Self::partial_rows(ticks);
-            Error::HistoricalTicks(Box::new(HistoricalTicksError { error, ticks }))
-        }
+impl TickRows for TickBidAsk {
+    fn into_rows(ticks: Vec<Self>) -> HistoricalTickRows {
+        HistoricalTickRows::BidAsk(ticks)
+    }
+}
+
+impl TickRows for TickLast {
+    fn into_rows(ticks: Vec<Self>) -> HistoricalTickRows {
+        HistoricalTickRows::Trades(ticks)
+    }
+}
+
+impl TickRows for TickMidpoint {
+    fn into_rows(ticks: Vec<Self>) -> HistoricalTickRows {
+        HistoricalTickRows::Midpoint(ticks)
+    }
+}
+
+/// The error a tick request ends with: `error` alone if no rows arrived, else
+/// [`Error::TicksInterrupted`] carrying them.
+pub(crate) fn interrupted<T: TickRows>(error: Error, ticks: Vec<T>) -> Error {
+    if ticks.is_empty() {
+        error
+    } else {
+        let ticks = T::into_rows(ticks);
+        Error::TicksInterrupted(Box::new(TicksInterruptedError { error, ticks }))
     }
 }
 
 impl TickDecoder<TickBidAsk> for TickBidAsk {
     const WHAT_TO_SHOW: WhatToShow = WhatToShow::BidAsk;
-
-    fn partial_rows(ticks: Vec<TickBidAsk>) -> HistoricalTickRows {
-        HistoricalTickRows::BidAsk(ticks)
-    }
 
     fn decode(message: &ResponseMessage) -> Result<(Vec<TickBidAsk>, bool), Error> {
         common::decoders::decode_historical_ticks_bid_ask(message.expect_type(IncomingMessages::HistoricalTickBidAsk)?)
@@ -1189,10 +1208,6 @@ impl TickDecoder<TickBidAsk> for TickBidAsk {
 impl TickDecoder<TickLast> for TickLast {
     const WHAT_TO_SHOW: WhatToShow = WhatToShow::Trades;
 
-    fn partial_rows(ticks: Vec<TickLast>) -> HistoricalTickRows {
-        HistoricalTickRows::Trades(ticks)
-    }
-
     fn decode(message: &ResponseMessage) -> Result<(Vec<TickLast>, bool), Error> {
         common::decoders::decode_historical_ticks_last(message.expect_type(IncomingMessages::HistoricalTickLast)?)
     }
@@ -1200,10 +1215,6 @@ impl TickDecoder<TickLast> for TickLast {
 
 impl TickDecoder<TickMidpoint> for TickMidpoint {
     const WHAT_TO_SHOW: WhatToShow = WhatToShow::MidPoint;
-
-    fn partial_rows(ticks: Vec<TickMidpoint>) -> HistoricalTickRows {
-        HistoricalTickRows::Midpoint(ticks)
-    }
 
     fn decode(message: &ResponseMessage) -> Result<(Vec<TickMidpoint>, bool), Error> {
         common::decoders::decode_historical_ticks_mid_point(message.expect_type(IncomingMessages::HistoricalTick)?)
