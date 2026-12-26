@@ -319,7 +319,7 @@ mod sync_between_tests {
         request_message_count, TEST_REQ_ID_FIRST,
     };
     use crate::contracts::Contract;
-    use crate::market_data::historical::{PagingStop, TickLast, WhatToShow};
+    use crate::market_data::historical::{HistoricalTickRows, PagingStop, TickLast, WhatToShow};
     use crate::market_data::TradingHours;
     use crate::messages::{IncomingMessages, OutgoingMessages, ResponseMessage};
     use crate::server_versions;
@@ -499,6 +499,41 @@ mod sync_between_tests {
         assert_eq!(prices(&error.ticks), vec![7_100.25, 7_101.50]);
         assert_eq!(error.from, Some(datetime!(2026-11-13 14:28:35 UTC)));
         assert_tws_error_message(error.error, 162, "pacing violation");
+        assert_request_ends(&bus, &contract, &[datetime!(2026-11-13 14:30:00 UTC), datetime!(2026-11-13 14:28:35 UTC)]);
+    }
+
+    // A later page cut off before its end marker: the paging error keeps the earlier pages'
+    // ticks, and its cause carries the cut-off page's ticks, untrimmed
+    #[test]
+    fn between_cut_off_after_a_page_keeps_both_pages_ticks() {
+        let cut_off = proto_response(
+            IncomingMessages::HistoricalTickLast,
+            historical_ticks_last_response()
+                // 14:28:00, before the first page's earliest second
+                .tick(tick_last(1_794_580_080, 7_099.50, 1.0, "CME"))
+                .done(false)
+                .encode_proto(),
+        );
+        let (client, bus) = create_blocking_test_client_with_responses_per_request(vec![vec![page()], vec![cut_off]]);
+        let contract = Contract::stock("AAPL").build();
+
+        let error = client
+            .historical_ticks(&contract)
+            .between(START, END)
+            .trading_hours(TradingHours::Extended)
+            .last()
+            .expect_err("between succeeded");
+
+        assert_eq!(prices(&error.ticks), vec![7_100.25, 7_101.50]);
+        assert_eq!(error.from, Some(datetime!(2026-11-13 14:28:35 UTC)));
+        let Error::TicksInterrupted(partial) = error.error else {
+            panic!("expected the cut-off page's ticks, got {:?}", error.error);
+        };
+        assert!(matches!(partial.error, Error::UnexpectedEndOfStream), "{partial:?}");
+        let HistoricalTickRows::Trades(rows) = partial.ticks else {
+            panic!("expected trade ticks, got {:?}", partial.ticks);
+        };
+        assert_eq!(prices(&rows), vec![7_099.50]);
         assert_request_ends(&bus, &contract, &[datetime!(2026-11-13 14:30:00 UTC), datetime!(2026-11-13 14:28:35 UTC)]);
     }
 
@@ -763,7 +798,7 @@ mod async_between_tests {
         create_test_client_with_responses_per_request, proto_error_response, proto_response, request_message_count, TEST_REQ_ID_FIRST,
     };
     use crate::contracts::Contract;
-    use crate::market_data::historical::{PagingStop, TickMidpoint, WhatToShow};
+    use crate::market_data::historical::{HistoricalTickRows, PagingStop, TickMidpoint, WhatToShow};
     use crate::market_data::IgnoreSize;
     use crate::messages::{IncomingMessages, OutgoingMessages, ResponseMessage};
     use crate::stubs::MessageBusStub;
@@ -974,6 +1009,41 @@ mod async_between_tests {
         assert_eq!(prices(&error.ticks), vec![7_100.375, 7_100.625]);
         assert_eq!(error.from, Some(datetime!(2026-11-23 09:17:00 UTC)));
         assert_tws_error_message(error.error, 162, "pacing violation");
+        assert_request_ends(&bus, &contract, &[datetime!(2026-11-23 09:17:02 UTC), datetime!(2026-11-23 09:17:00 UTC)]);
+    }
+
+    // A later page cut off before its end marker: the paging error keeps the earlier pages'
+    // ticks, and its cause carries the cut-off page's ticks, untrimmed
+    #[tokio::test]
+    async fn between_cut_off_after_a_page_keeps_both_pages_ticks() {
+        let cut_off = proto_response(
+            IncomingMessages::HistoricalTick,
+            historical_ticks_response()
+                // 09:16:40, before the first page's earliest complete second
+                .tick(tick_midpoint(1_795_425_400, 7_099.875))
+                .done(false)
+                .encode_proto(),
+        );
+        let (client, bus) = create_test_client_with_responses_per_request(vec![vec![page()], vec![cut_off]]);
+        let contract = Contract::stock("AAPL").build();
+
+        let error = client
+            .historical_ticks(&contract)
+            .between(START, END)
+            .mid_point()
+            .await
+            .expect_err("between succeeded");
+
+        assert_eq!(prices(&error.ticks), vec![7_100.375, 7_100.625]);
+        assert_eq!(error.from, Some(datetime!(2026-11-23 09:17:00 UTC)));
+        let Error::TicksInterrupted(partial) = error.error else {
+            panic!("expected the cut-off page's ticks, got {:?}", error.error);
+        };
+        assert!(matches!(partial.error, Error::UnexpectedEndOfStream), "{partial:?}");
+        let HistoricalTickRows::Midpoint(rows) = partial.ticks else {
+            panic!("expected midpoint ticks, got {:?}", partial.ticks);
+        };
+        assert_eq!(prices(&rows), vec![7_099.875]);
         assert_request_ends(&bus, &contract, &[datetime!(2026-11-23 09:17:02 UTC), datetime!(2026-11-23 09:17:00 UTC)]);
     }
 

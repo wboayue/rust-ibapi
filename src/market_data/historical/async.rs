@@ -8,14 +8,15 @@ use crate::common::request_helpers::{self, empty_on_end_of_stream, OneShotKind};
 use crate::common::retry::retry_on_connection_reset;
 use crate::contracts::Contract;
 use crate::subscriptions::r#async::Subscription;
+use crate::transport::common::lock;
 use crate::{Client, Error};
 
 use super::common::bar_pages::{self, BarPages};
 use super::common::tick_pages::{PagedTick, TickPages, MAX_TICKS_PER_REQUEST};
 use super::common::{self, encoders};
 use super::{
-    BarRequest, BarSize, Duration, HeadTimestampRequest, HistogramEntry, HistogramRequest, HistoricalData, HistoricalDataFrame, OnSent, PagingStop,
-    Schedule, ScheduleRequest, TickDecoder, TickFrame, TicksBetween, TicksBetweenError, WhatToShow,
+    interrupted, BarRequest, BarSize, Duration, HeadTimestampRequest, HistogramEntry, HistogramRequest, HistoricalData, HistoricalDataFrame, OnSent,
+    PagingStop, Schedule, ScheduleRequest, TickDecoder, TickFrame, TicksBetween, TicksBetweenError, WhatToShow,
 };
 use crate::market_data::TradingHours;
 
@@ -296,7 +297,7 @@ pub(crate) async fn historical_data(
             // Dropping the subscription before it, on any error below or with
             // the future, sends TWS's cancel; after it, nothing is sent.
             let mut subscription = builder.send::<HistoricalDataFrame>(message).await?;
-            (crate::transport::common::lock(on_sent))(id);
+            (lock(on_sent))(id);
 
             let bars = request_helpers::next_frame(&mut subscription, deadline).await?.into_bars()?;
             // Only the window frame proves the download is complete, so a close
@@ -405,35 +406,54 @@ pub(crate) async fn historical_ticks<T: TickDecoder<T> + Send + 'static>(
 ) -> Result<Vec<T>, Error> {
     let deadline = request_helpers::one_shot_deadline(client, OneShotKind::Download);
 
-    retry_on_connection_reset(client, deadline, || async move {
-        request_helpers::check_deadline(deadline)?;
-        let builder = client.request();
-        let request = encoders::encode_request_historical_ticks(
-            builder.request_id(),
-            contract,
-            start,
-            end,
-            number_of_ticks,
-            T::WHAT_TO_SHOW,
-            trading_hours.use_rth(),
-            ignore_size,
-        )?;
+    let partial = std::sync::Mutex::new(Vec::new());
+    retry_on_connection_reset(client, deadline, || {
+        let partial = &partial;
+        async move {
+            request_helpers::check_deadline(deadline)?;
+            let builder = client.request();
+            let request = encoders::encode_request_historical_ticks(
+                builder.request_id(),
+                contract,
+                start,
+                end,
+                number_of_ticks,
+                T::WHAT_TO_SHOW,
+                trading_hours.use_rth(),
+                ignore_size,
+            )?;
 
-        // Dropping the subscription before the `done` frame, on any error
-        // below or with the future, sends TWS's cancel; after it, nothing is
-        // sent.
-        let mut subscription = builder.send::<TickFrame<T>>(request).await?;
+            // Dropping the subscription before the `done` frame, on any error
+            // below or with the future, sends TWS's cancel; after it, nothing is
+            // sent.
+            let mut subscription = builder.send::<TickFrame<T>>(request).await?;
 
-        let mut ticks = Vec::new();
-        loop {
-            let (batch, done) = request_helpers::next_frame(&mut subscription, deadline).await?.into_ticks()?;
-            ticks.extend(batch);
-            if done {
-                return Ok(ticks);
+            let mut ticks = Vec::new();
+            loop {
+                let (batch, done) = match request_helpers::next_frame(&mut subscription, deadline)
+                    .await
+                    .and_then(TickFrame::into_ticks)
+                {
+                    Ok(frame) => frame,
+                    Err(error) => {
+                        if !ticks.is_empty() {
+                            *lock(partial) = ticks;
+                        }
+                        return Err(error);
+                    }
+                };
+                ticks.extend(batch);
+                if done {
+                    return Ok(ticks);
+                }
             }
         }
     })
     .await
+    .map_err(|error| {
+        let ticks = std::mem::take(&mut *lock(&partial));
+        interrupted(error, ticks)
+    })
 }
 
 // Pages `historical_ticks` backward from `end`, back to `start` or until `limit` ticks; see

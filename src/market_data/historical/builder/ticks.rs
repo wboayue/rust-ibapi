@@ -53,6 +53,14 @@ mod tests;
 /// - [`Error::Gap`] (async only) if the client fell behind and lost a frame of
 ///   the reply.
 ///
+/// If the request fails after receiving ticks and before TWS marks the reply complete, the
+/// error above arrives wrapped in [`Error::TicksInterrupted`], with the ticks received. Code
+/// that matches on one of those variants should also check
+/// [`TicksInterruptedError::error`]. A failure before any ticks arrive returns the error
+/// directly. Only a reply TWS splits across frames can be interrupted that way, and none has
+/// been seen split (live 2026-12-26, paper, 1000-tick requests;
+/// `docs/wire-facts/market-data.md#historical-ticks-reply`).
+///
 /// After `no_one_shot_timeout`, a terminal waits without a time limit. Any
 /// error before the reply is complete cancels the request at TWS.
 #[must_use = "HistoricalTicksBuilder does nothing until you anchor it with .starting()/.ending() (or page with .between()/.latest()) and call a terminal"]
@@ -752,12 +760,64 @@ pub enum PagingStop {
     LimitReached,
 }
 
+/// The ticks an interrupted historical tick request received, by the kind requested. Carried
+/// by [`TicksInterruptedError`].
+#[derive(Debug, Clone)]
+pub enum HistoricalTickRows {
+    /// Rows from a trades request.
+    Trades(Vec<TickLast>),
+    /// Rows from a bid/ask request.
+    BidAsk(Vec<TickBidAsk>),
+    /// Rows from a midpoint request.
+    Midpoint(Vec<TickMidpoint>),
+}
+
+/// A historical tick request that failed after receiving ticks and before TWS marked the reply
+/// complete. Carried by [`Error::TicksInterrupted`].
+///
+/// The ticks may be only part of the reply.
+///
+/// # Examples
+///
+/// ```
+/// use ibapi::market_data::historical::{HistoricalTickRows, TickLast};
+/// use ibapi::Error;
+///
+/// /// The trades received, complete or not, and the error that cut them short.
+/// fn trades_received(result: Result<Vec<TickLast>, Error>) -> (Vec<TickLast>, Option<Error>) {
+///     match result {
+///         Ok(ticks) => (ticks, None),
+///         Err(Error::TicksInterrupted(partial)) => match partial.ticks {
+///             HistoricalTickRows::Trades(ticks) => (ticks, Some(partial.error)),
+///             _ => (Vec::new(), Some(partial.error)),
+///         },
+///         Err(e) => (Vec::new(), Some(e)),
+///     }
+/// }
+/// # let _ = trades_received;
+/// ```
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("historical tick request failed after receiving ticks: {error}")]
+pub struct TicksInterruptedError {
+    /// Why the request failed.
+    #[source]
+    pub error: Error,
+    /// The ticks received, as TWS sent them (oldest first). After a connection reset and a
+    /// resend, these are from the last attempt that received any, which may be before the
+    /// attempt that produced `error`.
+    pub ticks: HistoricalTickRows,
+}
+
 /// A failed request in a [`HistoricalTicksBetweenBuilder`] terminal, with the ticks fetched
 /// before it.
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{error} ({} ticks fetched before the failed request)", .ticks.len())]
 pub struct TicksBetweenError<T> {
-    /// Why the request failed.
+    /// Why the request failed. If the failed page received ticks, this is
+    /// [`Error::TicksInterrupted`] with them. Those ticks are the page as TWS sent it, not
+    /// trimmed to the range or to whole seconds as `ticks` is, and they need not reach up to
+    /// [`from`](Self::from): a page arrives oldest first, so a cut-off page lacks its latest
+    /// ticks, the ones just before `from`.
     #[source]
     pub error: Error,
     /// The ticks in the range from the pages read before the failure, oldest first: complete
