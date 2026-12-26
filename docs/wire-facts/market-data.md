@@ -969,7 +969,7 @@ server 223.*
 *Live 2026-11-15 weekend (Sunday 08:27 ET), 2026-11-16 RTH (09:58 ET) and 2026-11-16 after the
 close (17:58-18:05 ET), paper Gateway, server 226; the first two runs AAPL with `ending`
 2026-11-13 20:00 UTC, the third AAPL, SEB, ES, EUR.USD and BTC/PAXOS with `starting` or `ending`;
-#1317.*
+#1317. Frame count rechecked 2026-12-26 (Saturday 18:10 ET), paper Gateway, server 226; #1585.*
 
 - Every answered request (23) got one frame with `is_done` true. With `ending`: 10 trades asked
   → one `HistoricalTickLast` of 14 ticks; 1000 asked → 1004; 10 midpoints → one `HistoricalTick`
@@ -995,6 +995,10 @@ close (17:58-18:05 ET), paper Gateway, server 226; the first two runs AAPL with 
   → 10299 "Expected what to show is AGGTRADES".
 - The reply is finite and one frame here, which is why `historical_ticks` returns a `Vec`; the
   crate still reads frames until `is_done`, so a reply TWS split would be returned whole.
+- 30 more requests, each 1000 asked, on 2026-12-23 RTH data: AAPL, SPY, TSLA, NVDA and QQQ;
+  trades, midpoints and bid/asks; `starting` 14:30 UTC and `ending` 21:00 UTC. Each got one frame
+  of its type, with 1000 to 2443 ticks; the largest, QQQ bid/asks from the open, was one frame of
+  about 100 KB. No reply has been seen split across frames (53 requests over both probes).
 - Anchors (*live 2026-11-29 03:53Z (Saturday 22:53 ET), paper Gateway, server 226; #1374*),
   AAPL trades of 2026-11-25 (UTC, RTH), 1000 asked:
   - Neither a start nor an end → 10187 "Failed to request historical ticks:2 out of
@@ -1005,7 +1009,7 @@ close (17:58-18:05 ET), paper Gateway, server 226; the first two runs AAPL with 
   - So TWS ignores the end when a start is given, which is why `HistoricalTicksBuilder` takes
     exactly one anchor.
 - **Not probed:** whether the 1000 cap depends on the account or its market data subscriptions
-  (one paper account); a reply of more than one frame, which was not seen; non-US stocks; both
+  (one paper account); a reply of more than one frame, which was not seen; futures, forex or extended hours for the frame count; non-US stocks; both
   anchors with bid/ask or midpoint ticks.
 
 ### Snapshot end timing
