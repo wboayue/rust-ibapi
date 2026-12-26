@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use time::OffsetDateTime;
 
 use crate::contracts::Contract;
@@ -160,8 +162,10 @@ impl<'a, C> HistoricalTicksBuilder<'a, C> {
     ///   or reject one for pacing; resume from `from` as above.
     /// - Each request is resent after a connection reset. It fails with [`Error::Timeout`] when
     ///   TWS has not finished its answer within the client's one-shot bound
-    ///   (`ClientBuilder::one_shot_timeout`), and is then cancelled at TWS; after
-    ///   `no_one_shot_timeout`, it waits without a limit.
+    ///   (`ClientBuilder::one_shot_timeout`), and is then cancelled at TWS.
+    ///   `no_one_shot_timeout` removes the per-page bound.
+    /// - Use [`request_timeout`](HistoricalTicksBetweenBuilder::request_timeout) to bound
+    ///   the entire paged request and keep the ticks if the deadline expires.
     /// - [`limit`](HistoricalTicksBetweenBuilder::limit) keeps only the latest ticks;
     ///   [`latest`](Self::latest) pages with no start.
     /// - The range is complete: `between` takes no anchor or count.
@@ -236,6 +240,7 @@ async fn main() {
             end,
             limit: None,
             trading_hours: self.trading_hours,
+            request_timeout: None,
         }
     }
 
@@ -300,6 +305,7 @@ async fn main() {
             end,
             limit: Some(limit),
             trading_hours: self.trading_hours,
+            request_timeout: None,
         }
     }
 }
@@ -444,6 +450,7 @@ pub struct HistoricalTicksBetweenBuilder<'a, C> {
     end: OffsetDateTime,
     limit: Option<usize>,
     trading_hours: TradingHours,
+    request_timeout: Option<Duration>,
 }
 
 impl<C> HistoricalTicksBetweenBuilder<'_, C> {
@@ -528,6 +535,42 @@ async fn main() {
     )]
     pub fn limit(mut self, limit: usize) -> Self {
         self.limit = Some(limit);
+        self
+    }
+
+    /// Set a time budget for all pages and retries, starting when the request starts (on the
+    /// async client, when the terminal's future is first polled).
+    ///
+    /// Each page uses the earlier of this deadline and the client's one-shot deadline.
+    /// By default only the client's one-shot timeout applies. A duration beyond the clock's
+    /// range leaves the request-wide timeout unset.
+    ///
+    /// On expiry, [`TicksBetweenError::ticks`] and [`TicksBetweenError::from`] describe
+    /// the completed range. [`TicksBetweenError::error`] is [`Error::Timeout`] or,
+    /// if the interrupted page received ticks, [`Error::TicksInterrupted`] with those ticks
+    /// and [`Error::Timeout`] as its cause.
+    ///
+    /// The deadline is checked before each send and bounds each wait for a reply, not the send
+    /// itself: on either client, a send, including a wait at the client's rate limiter, can
+    /// delay the return past it.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use std::time::Duration;
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// let request = client
+    ///     .historical_ticks(&contract)
+    ///     .between(datetime!(2026-11-13 14:30 UTC), datetime!(2026-11-13 14:35 UTC))
+    ///     .request_timeout(Duration::from_secs(30));
+    /// # }
+    /// ```
+    pub fn request_timeout(mut self, timeout: Duration) -> Self {
+        self.request_timeout = Some(timeout);
         self
     }
 }
@@ -621,6 +664,7 @@ impl HistoricalTicksBetweenBuilder<'_, crate::client::sync::Client> {
             self.limit,
             self.trading_hours,
             ignore_size,
+            self.request_timeout,
         )
     }
 }
@@ -723,6 +767,7 @@ impl HistoricalTicksBetweenBuilder<'_, crate::client::r#async::Client> {
             self.limit,
             self.trading_hours,
             ignore_size,
+            self.request_timeout,
         )
         .await
     }
@@ -941,6 +986,7 @@ impl<A: TickAnchor> HistoricalTicksBuilder<'_, crate::client::sync::Client, A> {
             number_of_ticks,
             self.trading_hours,
             ignore_size,
+            None,
         )
     }
 }
@@ -1062,6 +1108,7 @@ impl<A: TickAnchor> HistoricalTicksBuilder<'_, crate::client::r#async::Client, A
             number_of_ticks,
             self.trading_hours,
             ignore_size,
+            None,
         )
         .await
     }

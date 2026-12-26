@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   TWS splits across frames can fail this way, and none has been seen split; code matching
   `Error::Timeout`, `Error::UnexpectedEndOfStream` or `Error::Notice` there should also check
   `TicksInterruptedError::error` (#1585).
+- `HistoricalTicksBetweenBuilder::request_timeout()` (sync and async) bounds every page and
+  retry of a `between` / `latest` paged tick request; on expiry `TicksBetweenError` keeps the
+  ticks already received and their resume boundary, `from` (#1590).
 
 ### Changed
 
