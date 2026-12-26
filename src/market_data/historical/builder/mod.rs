@@ -13,5 +13,5 @@ pub mod ticks;
 pub use data::HistoricalDataBuilder;
 pub use schedule::HistoricalScheduleBuilder;
 pub use ticks::{
-    HistoricalTickRows, HistoricalTicksBetweenBuilder, HistoricalTicksBuilder, HistoricalTicksError, PagingStop, TicksBetween, TicksBetweenError,
+    HistoricalTickRows, HistoricalTicksBetweenBuilder, HistoricalTicksBuilder, PagingStop, TicksBetween, TicksBetweenError, TicksInterruptedError,
 };
