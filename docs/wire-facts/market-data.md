@@ -1009,8 +1009,8 @@ close (17:58-18:05 ET), paper Gateway, server 226; the first two runs AAPL with 
   - So TWS ignores the end when a start is given, which is why `HistoricalTicksBuilder` takes
     exactly one anchor.
 - **Not probed:** whether the 1000 cap depends on the account or its market data subscriptions
-  (one paper account); a reply of more than one frame, which was not seen; futures, forex or extended hours for the frame count; non-US stocks; both
-  anchors with bid/ask or midpoint ticks.
+  (one paper account); a reply of more than one frame, which was not seen; futures, forex or
+  extended hours for the frame count; non-US stocks; both anchors with bid/ask or midpoint ticks.
 
 ### Snapshot end timing
 
