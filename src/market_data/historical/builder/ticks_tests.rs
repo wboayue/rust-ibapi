@@ -586,7 +586,6 @@ mod sync_between_tests {
         );
     }
 
-    // TWS can leave a historical request unanswered for hours with no error
     #[test]
     fn paged_request_timeout_at_zero_sends_nothing() {
         let (client, bus) = create_blocking_test_client_with_ordered_proto_responses(vec![page()]);
@@ -605,6 +604,53 @@ mod sync_between_tests {
         assert_eq!(request_message_count(&bus), 0);
     }
 
+    // The request deadline ends the paging partway, without a one-shot bound
+    #[test]
+    fn paged_request_timeout_keeps_complete_pages() {
+        let bus = std::sync::Arc::new(MessageBusStub::with_responses_per_request(vec![vec![page()], vec![]]).keeping_channels_open());
+        let client = crate::client::blocking::Client::stubbed(bus.clone(), server_versions::CANCEL_CONTRACT_DATA).without_one_shot_timeout();
+        let contract = Contract::stock("AAPL").build();
+
+        let error = client
+            .historical_ticks(&contract)
+            .between(START, END)
+            .trading_hours(TradingHours::Extended)
+            .request_timeout(std::time::Duration::from_millis(100))
+            .last()
+            .expect_err("the second page never finishes");
+
+        assert!(matches!(error.error, Error::Timeout), "{error:?}");
+        assert_eq!(prices(&error.ticks), vec![7_100.25, 7_101.50]);
+        assert_eq!(error.from, Some(datetime!(2026-11-13 14:28:35 UTC)));
+        assert_request_ends(&bus, &contract, &[datetime!(2026-11-13 14:30:00 UTC), datetime!(2026-11-13 14:28:35 UTC)]);
+    }
+
+    #[test]
+    fn paged_request_timeout_keeps_the_shorter_one_shot_bound() {
+        let bus = std::sync::Arc::new(MessageBusStub::with_responses_per_request(vec![vec![page()], vec![]]).keeping_channels_open());
+        let client = crate::client::blocking::Client::stubbed(bus.clone(), server_versions::CANCEL_CONTRACT_DATA)
+            .with_one_shot_timeout(std::time::Duration::from_millis(50));
+        let contract = Contract::stock("AAPL").build();
+        let started = std::time::Instant::now();
+
+        let error = client
+            .historical_ticks(&contract)
+            .between(START, END)
+            .trading_hours(TradingHours::Extended)
+            .request_timeout(std::time::Duration::from_secs(30))
+            .last()
+            .expect_err("the second page never finishes");
+
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "the one-shot bound should end the page"
+        );
+        assert!(matches!(error.error, Error::Timeout), "{error:?}");
+        assert_eq!(prices(&error.ticks), vec![7_100.25, 7_101.50]);
+        assert_eq!(error.from, Some(datetime!(2026-11-13 14:28:35 UTC)));
+    }
+
+    // TWS can leave a historical request unanswered for hours with no error
     #[test]
     fn between_times_out_an_unanswered_page_and_keeps_the_ticks_before_it() {
         let bus = std::sync::Arc::new(MessageBusStub::with_responses_per_request(vec![vec![page()], vec![]]).keeping_channels_open());
@@ -1112,6 +1158,25 @@ mod async_between_tests {
             2,
             "the page is sent again after the reset"
         );
+    }
+
+    #[tokio::test]
+    async fn paged_request_timeout_at_zero_sends_nothing() {
+        let (client, bus) = create_test_client_with_ordered_proto_responses(vec![page()]);
+        let contract = Contract::stock("AAPL").build();
+
+        let error = client
+            .historical_ticks(&contract)
+            .latest(1000, END)
+            .request_timeout(std::time::Duration::ZERO)
+            .mid_point()
+            .await
+            .expect_err("the request budget is already exhausted");
+
+        assert!(matches!(error.error, Error::Timeout), "{error:?}");
+        assert_eq!(error.ticks, []);
+        assert_eq!(error.from, None);
+        assert_eq!(request_message_count(&bus), 0);
     }
 
     #[tokio::test(start_paused = true)]

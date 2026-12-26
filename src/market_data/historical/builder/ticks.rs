@@ -538,7 +538,8 @@ async fn main() {
         self
     }
 
-    /// Set a time budget for all pages and retries, starting when the terminal runs.
+    /// Set a time budget for all pages and retries, starting when the request starts (on the
+    /// async client, when the terminal's future is first polled).
     ///
     /// Each page uses the earlier of this deadline and the client's one-shot deadline.
     /// By default only the client's one-shot timeout applies. A duration beyond the clock's
@@ -546,10 +547,12 @@ async fn main() {
     ///
     /// On expiry, [`TicksBetweenError::ticks`] and [`TicksBetweenError::from`] describe
     /// the completed range. [`TicksBetweenError::error`] is [`Error::Timeout`] or,
-    /// if the interrupted page yielded rows, [`Error::TicksInterrupted`] with those rows
+    /// if the interrupted page received ticks, [`Error::TicksInterrupted`] with those ticks
     /// and [`Error::Timeout`] as its cause.
     ///
-    /// On the blocking client, an in-progress send can delay return past the deadline.
+    /// The deadline is checked before each send and bounds each wait for a reply, not the send
+    /// itself: on either client, a send, including a wait at the client's rate limiter, can
+    /// delay the return past it.
     ///
     /// # Examples
     ///
@@ -656,7 +659,8 @@ impl HistoricalTicksBetweenBuilder<'_, crate::client::sync::Client> {
         crate::market_data::historical::sync::historical_ticks_between::<T>(
             self.client,
             self.contract,
-            (self.start, self.end),
+            self.start,
+            self.end,
             self.limit,
             self.trading_hours,
             ignore_size,
@@ -758,7 +762,8 @@ impl HistoricalTicksBetweenBuilder<'_, crate::client::r#async::Client> {
         crate::market_data::historical::r#async::historical_ticks_between::<T>(
             self.client,
             self.contract,
-            (self.start, self.end),
+            self.start,
+            self.end,
             self.limit,
             self.trading_hours,
             ignore_size,
@@ -972,10 +977,12 @@ impl<A: TickAnchor> HistoricalTicksBuilder<'_, crate::client::sync::Client, A> {
 
     fn fetch<T: TickDecoder<T>>(self, ignore_size: bool) -> Result<Vec<T>, Error> {
         let number_of_ticks = self.checked_count()?;
+        let (start, end) = self.anchor.bounds();
         crate::market_data::historical::sync::historical_ticks::<T>(
             self.client,
             self.contract,
-            self.anchor.bounds(),
+            start,
+            end,
             number_of_ticks,
             self.trading_hours,
             ignore_size,
@@ -1092,10 +1099,12 @@ impl<A: TickAnchor> HistoricalTicksBuilder<'_, crate::client::r#async::Client, A
 
     async fn fetch<T: TickDecoder<T> + Send + 'static>(self, ignore_size: bool) -> Result<Vec<T>, Error> {
         let number_of_ticks = self.checked_count()?;
+        let (start, end) = self.anchor.bounds();
         crate::market_data::historical::r#async::historical_ticks::<T>(
             self.client,
             self.contract,
-            self.anchor.bounds(),
+            start,
+            end,
             number_of_ticks,
             self.trading_hours,
             ignore_size,
