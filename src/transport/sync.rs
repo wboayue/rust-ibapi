@@ -1346,7 +1346,6 @@ impl Registration for Entry {
         };
         // An unbounded send fails only once the receiver is gone: the
         // subscription was dropped and its cleanup signal hasn't run yet.
-        self.lease.record_interruption(&item);
         if self.sender.send(item).is_err() {
             trace!("discarding item for dropped subscription {id:?}");
         } else {

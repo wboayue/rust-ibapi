@@ -379,7 +379,7 @@ mod farm_loss {
     }
 
     pub(super) fn queue_interruption(mut push: impl FnMut(Vec<u8>)) {
-        for frame in [hmds_broken(), update(1.25), update(1.75), ended(FIRST), hmds_ok()] {
+        for frame in [update(1.25), update(1.75), hmds_broken(), ended(FIRST), hmds_ok()] {
             push(frame);
         }
     }
@@ -421,10 +421,10 @@ mod farm_loss {
         assert_eq!(item, ResubscriptionItem::Item(SubscriptionItem::Gap(Gap::LiveUpdatesLost)));
     }
 
-    pub(super) fn assert_buffered_update(item: crate::subscriptions::ResubscriptionItem<super::HistoricalDataFrame>, close: f64) {
+    pub(super) fn assert_update(item: crate::subscriptions::ResubscriptionItem<super::HistoricalDataFrame>, close: f64) {
         use crate::subscriptions::{ResubscriptionItem, SubscriptionItem};
         let ResubscriptionItem::Item(SubscriptionItem::Data(super::HistoricalDataFrame::Update(bar))) = item else {
-            panic!("expected buffered update, got {item:?}");
+            panic!("expected update, got {item:?}");
         };
         assert_eq!(bar.close, close);
     }
@@ -696,7 +696,7 @@ async fn resubscribing_reopens_after_10182_once_tws_reports_recovery_async() {
 
 #[cfg(feature = "sync")]
 #[test]
-fn resubscribing_reports_queued_interruption_sync() {
+fn resubscribing_with_interruptions_yields_in_wire_order_sync() {
     use crate::client::sync::Client;
     use crate::connection::sync::Connection;
     use crate::market_data::historical::{BarSize, ToDuration};
@@ -738,9 +738,10 @@ fn resubscribing_reports_queued_interruption_sync() {
         }
     });
 
+    // Wire order: the updates TWS sent before the 10182 come first.
+    assert_update(received.recv_timeout(WAIT).unwrap().unwrap(), 1.25);
+    assert_update(received.recv_timeout(WAIT).unwrap().unwrap(), 1.75);
     assert_reported_interruption(received.recv_timeout(WAIT).unwrap().unwrap());
-    assert_buffered_update(received.recv_timeout(WAIT).unwrap().unwrap(), 1.25);
-    assert_buffered_update(received.recv_timeout(WAIT).unwrap().unwrap(), 1.75);
     assert_reopened_gap(received.recv_timeout(WAIT).unwrap().unwrap());
     assert_reopened_bars(received.recv_timeout(WAIT).unwrap().unwrap());
     consumer.join().unwrap();
@@ -748,7 +749,7 @@ fn resubscribing_reports_queued_interruption_sync() {
 
 #[cfg(feature = "async")]
 #[tokio::test]
-async fn resubscribing_reports_queued_interruption_async() {
+async fn resubscribing_with_interruptions_yields_in_wire_order_async() {
     use crate::client::r#async::Client;
     use crate::connection::r#async::AsyncConnection;
     use crate::market_data::historical::{BarSize, ToDuration};
@@ -788,9 +789,10 @@ async fn resubscribing_reports_queued_interruption_async() {
     }));
 
     tokio::time::timeout(Duration::from_secs(5), async {
+        // Wire order: the updates TWS sent before the 10182 come first.
+        assert_update(items.next().await.unwrap().unwrap(), 1.25);
+        assert_update(items.next().await.unwrap().unwrap(), 1.75);
         assert_reported_interruption(items.next().await.unwrap().unwrap());
-        assert_buffered_update(items.next().await.unwrap().unwrap(), 1.25);
-        assert_buffered_update(items.next().await.unwrap().unwrap(), 1.75);
         assert_reopened_gap(items.next().await.unwrap().unwrap());
         assert_reopened_bars(items.next().await.unwrap().unwrap());
     })
@@ -803,18 +805,18 @@ async fn resubscribing_reports_queued_interruption_async() {
 mod steps {
     use crate::common::test_utils::helpers::test_notice;
     use crate::subscriptions::farm_recovery::{FarmRecovery, Recovery};
-    use crate::subscriptions::resubscribe::{notices_ended, opened, waited, Reading, State, Step};
+    use crate::subscriptions::resubscribe::{notices_ended, opened, read, waited, State, Step};
     use crate::subscriptions::{Gap, ResubscriptionItem, SubscriptionItem};
     use crate::transport::link_state::LinkMachine;
     use crate::Error;
 
     type TestStep = Step<&'static str, u32>;
 
-    fn state(state: State<&'static str, u32>) -> String {
+    fn state(state: State<&'static str>) -> String {
         match state {
             State::Opening { gap } => format!("Opening {gap:?}"),
-            State::Reading(reading) if reading.watch.is_some() => format!("Reading {}, watching farms", reading.subscription),
-            State::Reading(reading) => format!("Reading {}", reading.subscription),
+            State::Reading(subscription, None) => format!("Reading {subscription}"),
+            State::Reading(subscription, Some(_)) => format!("Reading {subscription}, watching farms"),
             State::Waiting(_) => "Waiting".to_string(),
             State::Done => "Done".to_string(),
         }
@@ -849,22 +851,6 @@ mod steps {
 
     fn rejected() -> Error {
         Error::Notice(test_notice(200, "No security definition has been found for the request"))
-    }
-
-    fn read(
-        next: Option<Result<SubscriptionItem<u32>, Error>>,
-        subscription: &'static str,
-        watch: Option<FarmRecovery>,
-        snapshot_ended: bool,
-        session: u64,
-    ) -> TestStep {
-        let reading = Reading {
-            subscription,
-            watch,
-            interruption_reported: false,
-            buffered: None,
-        };
-        super::super::read(next, reading, snapshot_ended, session, |_| None)
     }
 
     struct Case {

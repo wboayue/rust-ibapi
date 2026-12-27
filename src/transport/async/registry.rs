@@ -116,7 +116,6 @@ impl Registration for Route {
             },
             None => item,
         };
-        self.lease.record_interruption(&item);
         let _ = self.sender.send(item);
     }
 
