@@ -10,12 +10,16 @@ use crate::subscriptions::farm_recovery::{FarmRecovery, Recovery};
 use crate::subscriptions::{Gap, StreamDecoder, SubscriptionItem};
 
 /// An item from `Client::resubscribing_with_interruptions`.
+///
+/// Only a TWS 10182 yields [`Interrupted`](Self::Interrupted). A lost
+/// connection yields no such event: the reopened request starts with
+/// [`Gap::Reconnected`], wrapped in [`Item`](Self::Item).
 #[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
 pub enum ResubscriptionItem<T> {
     /// Data, a notice, or a gap from the resubscribing stream.
     Item(SubscriptionItem<T>),
-    /// TWS ended a live historical bar request with notice 10182.
+    /// TWS ended a keep-up-to-date historical bar request with notice 10182.
+    /// It follows the items TWS sent before the notice.
     Interrupted {
         /// The notice sent by TWS for the ended request.
         notice: Notice,
@@ -192,7 +196,7 @@ fn notices_ended<S, T>(connected: Result<(), Error>) -> Step<S, T> {
 }
 
 #[cfg(feature = "sync")]
-pub use sync_impl::Resubscribing;
+pub use sync_impl::{Resubscribing, ResubscribingEvents};
 
 #[cfg(feature = "sync")]
 mod sync_impl {
@@ -219,6 +223,29 @@ mod sync_impl {
         }
     }
 
+    /// Blocking iterator returned by
+    /// [`Client::resubscribing_with_interruptions`](crate::client::blocking::Client::resubscribing_with_interruptions).
+    #[must_use = "iterators are lazy and do nothing unless consumed"]
+    pub struct ResubscribingEvents<'a, T: Resubscribable, F>(Resubscribing<'a, T, F>);
+
+    impl<'a, T: Resubscribable, F> ResubscribingEvents<'a, T, F> {
+        pub(crate) fn new(client: &'a Client, open: F) -> Self {
+            Self(Resubscribing::new(client, open))
+        }
+    }
+
+    impl<T, F> Iterator for ResubscribingEvents<'_, T, F>
+    where
+        T: Resubscribable,
+        F: FnMut() -> Result<Subscription<T>, Error>,
+    {
+        type Item = Result<ResubscriptionItem<T>, Error>;
+
+        fn next(&mut self) -> Option<Self::Item> {
+            self.0.next_event()
+        }
+    }
+
     impl<T, F> Iterator for Resubscribing<'_, T, F>
     where
         T: Resubscribable,
@@ -236,7 +263,7 @@ mod sync_impl {
         T: Resubscribable,
         F: FnMut() -> Result<Subscription<T>, Error>,
     {
-        pub(crate) fn next_event(&mut self) -> Option<Result<ResubscriptionItem<T>, Error>> {
+        fn next_event(&mut self) -> Option<Result<ResubscriptionItem<T>, Error>> {
             loop {
                 // Done unless the step puts a state back.
                 let step = match std::mem::replace(&mut self.state, State::Done) {

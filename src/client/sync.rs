@@ -590,16 +590,12 @@ impl Client {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn resubscribing_with_interruptions<T, F>(
-        &self,
-        open: F,
-    ) -> impl Iterator<Item = Result<crate::subscriptions::ResubscriptionItem<T>, Error>> + use<'_, T, F>
+    pub fn resubscribing_with_interruptions<T, F>(&self, open: F) -> crate::subscriptions::ResubscribingEvents<'_, T, F>
     where
         T: crate::subscriptions::Resubscribable,
         F: FnMut() -> Result<crate::subscriptions::sync::Subscription<T>, Error>,
     {
-        let mut items = self.resubscribing(open);
-        std::iter::from_fn(move || items.next_event())
+        crate::subscriptions::ResubscribingEvents::new(self, open)
     }
 
     /// Cleanly shuts down the message bus.

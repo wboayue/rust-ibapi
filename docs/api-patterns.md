@@ -552,12 +552,6 @@ match the items to see it. A `keep_up_to_date` bar request that TWS ends with 10
 the HMDS farm back; the wrapper yields `Gap::LiveUpdatesLost` before the reopened request's bars,
 which replace the earlier ones.
 
-Use `client.resubscribing_with_interruptions(open)` to receive the cause of the interruption
-in the same stream. It yields `ResubscriptionItem::Interrupted { notice, session }` after any
-earlier data and before reopening. `session` identifies the request's API socket on that
-client. Other items arrive as `ResubscriptionItem::Item`, including the gap before the reopened
-request's bars. The same method is available on both clients.
-
 ```rust
 for item in client.resubscribing(|| client.realtime_bars(&contract).subscribe()) {
     match item {
@@ -566,6 +560,24 @@ for item in client.resubscribing(|| client.realtime_bars(&contract).subscribe())
         Ok(SubscriptionItem::Notice(n)) => log::info!("{n}"),
         // Any other error, or the reconnect gave up
         Err(e) => return Err(e),
+    }
+}
+```
+
+Use `client.resubscribing_with_interruptions(open)` to receive the cause of the interruption
+in the same stream. It yields `ResubscriptionItem::Interrupted { notice, session }` after the
+items TWS sent before the 10182 and before reopening. `session` identifies the request's API
+socket on that client. Other items arrive as `ResubscriptionItem::Item`, including the gap
+before the reopened request's bars. The same method is available on both clients.
+
+```rust
+for event in client.resubscribing_with_interruptions(|| {
+    client.historical_data(&contract, BarSize::Min).duration(1.days()).subscribe_with_updates()
+}) {
+    match event? {
+        ResubscriptionItem::Interrupted { notice, session } => log::warn!("socket {session}: {notice}"),
+        ResubscriptionItem::Item(SubscriptionItem::Data(frame)) => process(frame),
+        ResubscriptionItem::Item(item) => log::info!("{item:?}"),
     }
 }
 ```
