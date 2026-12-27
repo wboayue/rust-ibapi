@@ -3,9 +3,7 @@ use crate::Error;
 use crate::WireTime;
 
 use crate::contracts::types::parse_last_trade_time;
-use crate::contracts::{
-    ContractDescription, ContractDetails, ContractDetailsWithLastTrade, Expiry, IneligibilityReason, MarketRule, OptionChain, SmartComponent,
-};
+use crate::contracts::{ContractDescription, ContractDetails, Expiry, IneligibilityReason, MarketRule, OptionChain, SmartComponent};
 use crate::proto;
 use crate::proto::decoders::{decode_contract, parse_decimal_or_zero, parse_optional, parse_optional_decimal, s, tag_values};
 
@@ -21,20 +19,20 @@ pub(crate) use crate::market_data::realtime::common::decode_tick_option_computat
 // arrival is rejected via `ResponseMessage::require_proto`, which raises
 // `Error::UnexpectedWireFormat` (docs/rules/wire/proto-only-decoding.md).
 
-pub(in crate::contracts) fn decode_contract_details(message: &ResponseMessage) -> Result<ContractDetailsWithLastTrade, Error> {
+pub(in crate::contracts) fn decode_contract_details(message: &ResponseMessage) -> Result<ContractDetails, Error> {
     decode_contract_data_split(message.proto()?, LastTradeDateSplit::NonBond)
 }
 
 /// TWS answers a bond query with `BondContractData` (msg 18): the same
 /// `ContractData` proto as other securities, with the bond handling of the
 /// last trade date.
-pub(in crate::contracts) fn decode_bond_contract_details(message: &ResponseMessage) -> Result<ContractDetailsWithLastTrade, Error> {
+pub(in crate::contracts) fn decode_bond_contract_details(message: &ResponseMessage) -> Result<ContractDetails, Error> {
     decode_contract_data_split(message.proto()?, LastTradeDateSplit::Bond)
 }
 
 /// Decodes `ContractData`, then splits tag 4 from the raw wire text: the
 /// typed contract field no longer holds the time and zone.
-fn decode_contract_data_split(p: proto::ContractData, split: LastTradeDateSplit) -> Result<ContractDetailsWithLastTrade, Error> {
+fn decode_contract_data_split(p: proto::ContractData, split: LastTradeDateSplit) -> Result<ContractDetails, Error> {
     let raw = p
         .contract
         .as_ref()
@@ -42,10 +40,8 @@ fn decode_contract_data_split(p: proto::ContractData, split: LastTradeDateSplit)
         .unwrap_or_default();
     let mut details = decode_contract_data_proto(p)?;
     split_last_trade_date(&mut details, &raw, split);
-    Ok(ContractDetailsWithLastTrade {
-        details,
-        last_trade: last_trade(&raw),
-    })
+    details.last_trade = last_trade(&raw);
+    Ok(details)
 }
 
 /// Tag 4 as a timestamp, when it holds one in a rendering [`WireTime`] reads: the zoned
@@ -316,8 +312,9 @@ pub(crate) fn decode_contract_and_details(
         event_contract_topic: s(&proto_details.event_contract1),
         event_contract_description: s(&proto_details.event_contract_description1),
         event_contract_question: s(&proto_details.event_contract_description2),
-        // defaults for fields not in protobuf
+        // set by `split_last_trade_date` and `last_trade` from tag 4's raw text
         last_trade_time: None,
+        last_trade: None,
     })
 }
 

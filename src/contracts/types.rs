@@ -1003,6 +1003,24 @@ pub(crate) fn deserialize_last_trade_time<'de, D: serde::Deserializer<'de>>(dese
     Ok(Option::<String>::deserialize(deserializer)?.as_deref().and_then(parse_last_trade_time))
 }
 
+/// `ContractDetails::last_trade` as the text TWS sent (`"20261218 08:30:00 US/Central"`,
+/// `"20261218-14:30:00"`), `null` when unset; [`WireTime::to_wire_text`] renders it and
+/// [`WireTime::parse`] reads it back.
+pub(crate) mod wire_time_text {
+    use crate::WireTime;
+
+    pub(crate) fn serialize<S: serde::Serializer>(value: &Option<WireTime>, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::Serialize;
+        value.as_ref().map(WireTime::to_wire_text).serialize(serializer)
+    }
+
+    /// `null`, a missing key and `""` are `None`.
+    pub(crate) fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<WireTime>, D::Error> {
+        use serde::Deserialize;
+        Ok(Option::<String>::deserialize(deserializer)?.as_deref().and_then(WireTime::parse))
+    }
+}
+
 /// A strike of `0.0` is the unset strike: TWS sends it on a contract with no strike, and the
 /// crate never sends it. The decoder, the serde deserializer, the encoder and the
 /// constructors all read `Contract::strike` through this.

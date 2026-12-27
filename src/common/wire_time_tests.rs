@@ -63,3 +63,25 @@ fn utc_reads_only_the_utc_variant() {
         assert_eq!(WireTime::parse(text).unwrap().utc(), expected, "{name}");
     }
 }
+
+#[test]
+fn to_wire_text_reads_back() {
+    let cases = [
+        ("utc", "20261218-14:30:00"),
+        ("zoned", "20261218 08:30:00 US/Central"),
+        ("zone with spaces", "20261111 02:17:28 GMT Standard Time"),
+        ("other", "yesterday"),
+    ];
+
+    for (name, text) in cases {
+        let time = WireTime::parse(text).unwrap();
+        assert_eq!(time.to_wire_text(), text, "{name}");
+        assert_eq!(WireTime::parse(&time.to_wire_text()), Some(time), "{name}");
+    }
+}
+
+#[test]
+fn to_wire_text_renders_utc_from_any_offset() {
+    let time = WireTime::Utc(datetime!(2026-12-18 09:30 -5));
+    assert_eq!(time.to_wire_text(), "20261218-14:30:00");
+}

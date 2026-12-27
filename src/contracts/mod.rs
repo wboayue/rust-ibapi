@@ -837,7 +837,7 @@ pub struct ContractDetails {
     /// option on a US stock or ETF it was New York time in every probe, whatever
     /// [`time_zone_id`](Self::time_zone_id) says. Under the gateway's "UTC format" or "operator
     /// timezone" setting the clock is UTC or the operator's zone instead;
-    /// [`ContractDetailsWithLastTrade::last_trade`] says which.
+    /// [`last_trade`](Self::last_trade) says which.
     #[serde(
         default,
         serialize_with = "types::hh_mm_ss::option::serialize",
@@ -845,6 +845,34 @@ pub struct ContractDetails {
     )]
     #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>, example = "08:30:00"))]
     pub last_trade_time: Option<time::Time>,
+    /// The last trade date and time as TWS rendered it, picked by the gateway setting "Send
+    /// instrument-specific attributes for dual-mode API client in". For ESZ6, whose
+    /// [`time_zone_id`](Self::time_zone_id) is `US/Central` under every setting:
+    ///
+    /// | Setting | Tag 4 | `last_trade` |
+    /// |---|---|---|
+    /// | Instrument timezone (default) | `20261218 08:30:00 US/Central` | [`WireTime::Zoned`] |
+    /// | Operator timezone | `20261218 09:30:00 America/New_York` | [`WireTime::Zoned`] |
+    /// | UTC format | `20261218-14:30:00` | [`WireTime::Utc`] |
+    ///
+    /// `None` when TWS sent the date alone, a contract month, or text in neither shape (a bond's
+    /// `HH:MM` time). [`last_trade_time`](Self::last_trade_time) keeps the wall clock alone, in
+    /// whichever of these zones it is.
+    ///
+    /// Serializes as that text (`"20261218 08:30:00 US/Central"`, `"20261218-14:30:00"`), `null`
+    /// when unset.
+    ///
+    /// TWS converts between the settings from its own label, so the CBOE mislabel described on
+    /// [`last_trade_date_time`](Self::last_trade_date_time) carries through: an AAPL
+    /// option on CBOE came back as `16:15:00 US/Central`, `22:15:00` UTC and
+    /// `17:15:00 America/New_York`, so none of the three is the instant trading stops. CBOE2 and
+    /// PSE, mislabeled the same way under the default setting, were not probed under the
+    /// other two.
+    /// *Live 2026-12-09, paper Gateway, server 226;
+    /// `docs/wire-facts/contracts.md#last-trade-time-and-the-gateway-date-setting`.*
+    #[serde(default, with = "types::wire_time_text")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>, example = "20261218 08:30:00 US/Central"))]
+    pub last_trade: Option<WireTime>,
     /// Stock type.
     pub stock_type: String,
     /// How the product settles on expiry: `"Cash"` or `"Physical Delivery"`. Empty for a stock
@@ -1088,9 +1116,8 @@ impl ContractDetails {
     ///
     /// **`time_zone_id` describes the default gateway setting only.** Under "UTC format" the
     /// wall clock is UTC (ESZ6: `14:30:00`, not `08:30:00`), and under "operator timezone" it is
-    /// the operator's zone, while `time_zone_id` stays `US/Central`. Fetch with
-    /// [`fetch_with_last_trade`](ContractDetailsBuilder::fetch_with_last_trade) to get the
-    /// rendering TWS sent in [`ContractDetailsWithLastTrade::last_trade`].
+    /// the operator's zone, while `time_zone_id` stays `US/Central`.
+    /// [`last_trade`](Self::last_trade) holds the rendering TWS sent.
     ///
     /// # Examples
     ///
@@ -1109,41 +1136,6 @@ impl ContractDetails {
         let date = self.contract.last_trade_date_or_contract_month.as_ref().and_then(Expiry::date)?;
         Some(time::Date::from(date).with_time(self.last_trade_time?))
     }
-}
-
-/// A contract-details row with the last-trade timestamp in the rendering TWS sent it in,
-/// from [`ContractDetailsBuilder::fetch_with_last_trade`].
-///
-/// [`ContractDetails`] keeps only the wall clock of that timestamp
-/// ([`last_trade_time`](ContractDetails::last_trade_time)), and which zone the clock is in
-/// depends on a gateway setting that [`time_zone_id`](ContractDetails::time_zone_id) does not
-/// follow. [`last_trade`](Self::last_trade) keeps the rest.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ContractDetailsWithLastTrade {
-    /// The contract details returned by the request.
-    pub details: ContractDetails,
-    /// The last trade date and time as TWS rendered it, picked by the gateway setting "Send
-    /// instrument-specific attributes for dual-mode API client in". For ESZ6, whose
-    /// [`time_zone_id`](ContractDetails::time_zone_id) is `US/Central` under every setting:
-    ///
-    /// | Setting | Tag 4 | `last_trade` |
-    /// |---|---|---|
-    /// | Instrument timezone (default) | `20261218 08:30:00 US/Central` | [`WireTime::Zoned`] |
-    /// | Operator timezone | `20261218 09:30:00 America/New_York` | [`WireTime::Zoned`] |
-    /// | UTC format | `20261218-14:30:00` | [`WireTime::Utc`] |
-    ///
-    /// `None` when TWS sent the date alone, a contract month, or text in neither shape (a bond's
-    /// `HH:MM` time).
-    ///
-    /// TWS converts between the settings from its own label, so the CBOE mislabel described on
-    /// [`last_trade_date_time`](ContractDetails::last_trade_date_time) carries through: an AAPL
-    /// option on CBOE came back as `16:15:00 US/Central`, `22:15:00` UTC and
-    /// `17:15:00 America/New_York`, so none of the three is the instant trading stops. CBOE2 and
-    /// PSE, mislabeled the same way under the default setting, were not probed under the
-    /// other two.
-    /// *Live 2026-12-09, paper Gateway, server 226;
-    /// `docs/wire-facts/contracts.md#last-trade-time-and-the-gateway-date-setting`.*
-    pub last_trade: Option<WireTime>,
 }
 
 /// Parses `trading_hours` / `liquid_hours` entries, skipping empty ones.

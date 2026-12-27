@@ -92,6 +92,30 @@ impl WireTime {
     }
 }
 
+impl WireTime {
+    /// The text [`parse`](Self::parse) reads back to this value: `yyyymmdd-HH:MM:SS` for
+    /// [`Utc`](Self::Utc), `yyyymmdd HH:MM:SS <zone>` for [`Zoned`](Self::Zoned), the text itself
+    /// for [`Other`](Self::Other). A `Utc` time renders without TWS's trailing `Z`, which `parse`
+    /// accepts either way.
+    pub(crate) fn to_wire_text(&self) -> String {
+        match self {
+            WireTime::Utc(instant) => {
+                let utc = instant.to_offset(time::UtcOffset::UTC);
+                PrimitiveDateTime::new(utc.date(), utc.time())
+                    .format(format_description!("[year][month][day]-[hour]:[minute]:[second]"))
+                    .expect("formatting a date and time cannot fail")
+            }
+            WireTime::Zoned { local, zone } => {
+                let local = local
+                    .format(format_description!("[year][month][day] [hour]:[minute]:[second]"))
+                    .expect("formatting a date and time cannot fail");
+                format!("{local} {zone}")
+            }
+            WireTime::Other(text) => text.clone(),
+        }
+    }
+}
+
 /// `yyyymmdd HH:MM:SS <zone>`, split at the first two spaces so a zone name with spaces stays
 /// whole.
 fn parse_zoned(text: &str) -> Option<WireTime> {
