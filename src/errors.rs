@@ -139,9 +139,8 @@ pub enum Error {
 
     /// A `Client::on_socket` request refused before anything was written because the API socket
     /// it was scoped to has been replaced: `expected` is the socket the handle was made with,
-    /// `current` the one
-    /// [`RestoredOutages::socket`](crate::notices::RestoredOutages::socket) reports now. It
-    /// certainly did not reach TWS. Unlike [`Error::Reconnecting`], waiting and resending on the
+    /// `current` the one [`RestoredOutages::socket`](crate::notices::RestoredOutages::socket)
+    /// reports now. It certainly did not reach TWS. Unlike [`Error::Reconnecting`], waiting and resending on the
     /// same handle fails again, so [`is_connection_lost`](Error::is_connection_lost) is `false`:
     /// restart the recovery on the current socket with a new `on_socket` handle.
     #[error("API socket {expected} was replaced by socket {current}")]

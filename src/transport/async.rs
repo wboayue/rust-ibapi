@@ -1312,11 +1312,10 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         let Ok(_gate) = self.session.try_read() else {
             return Err(self.ended_reason(Error::Reconnecting));
         };
-        // Before the session compare, so `ConnectionFailed` and `Shutdown` win over
-        // `Reconnecting`.
+        // Both before the session compare, so `ConnectionFailed` and `Shutdown` win over
+        // `Reconnecting`, and so does `SocketReplaced`: a reset moves both counters, and
+        // resending on the same `on_socket` handle cannot clear a replaced socket.
         self.ensure_connected()?;
-        // Before the session compare too: a reset moves both, and a replaced socket is
-        // `SocketReplaced`, which resending on the same `on_socket` handle cannot clear.
         if let Some(socket) = socket {
             socket.check(&self.connection.notice_broadcaster.link)?;
         }

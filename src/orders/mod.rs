@@ -46,8 +46,9 @@ mod order_type;
 
 /// Order and execution queries restricted to the API socket passed to `Client::on_socket`.
 ///
-/// Each request checks the socket at the write gate. If the socket has changed, the
-/// request returns [`Error::Reconnecting`](crate::Error::Reconnecting) before writing.
+/// Each request checks the socket at the write gate. If the socket has been replaced, the
+/// request returns [`Error::SocketReplaced`](crate::Error::SocketReplaced) before writing;
+/// while a reconnect is in progress, [`Error::Reconnecting`](crate::Error::Reconnecting).
 pub struct OrderRequests<'a, C> {
     client: &'a C,
     expected_socket: Option<u64>,

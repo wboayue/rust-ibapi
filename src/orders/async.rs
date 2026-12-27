@@ -25,7 +25,9 @@ impl Client {
     /// excludes a reconnect, and writes nothing if it fails. While a reconnect is in progress it
     /// returns [`Error::Reconnecting`]. Once the socket has been replaced it returns
     /// [`Error::SocketReplaced`], which never clears on this handle: read a new `socket` and
-    /// restart the recovery rather than resend.
+    /// restart the recovery rather than resend. A handle whose socket is already gone can still
+    /// get `Reconnecting` mid-reconnect; the resend after `wait_connected` then returns
+    /// `SocketReplaced`.
     ///
     /// # Examples
     ///
