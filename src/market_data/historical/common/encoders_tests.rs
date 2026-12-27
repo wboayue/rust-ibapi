@@ -26,6 +26,26 @@ fn encode_cancel_histogram_data_works() {
     assert_eq!(req.req_id, Some(3000));
 }
 
+/// The period is checked here, where the request is built, not by each client.
+#[test]
+fn encode_request_histogram_data_rejects_a_non_positive_period() {
+    let contract = Contract::stock("MSFT").build();
+    for period in [Duration::days(0), Duration::weeks(-1)] {
+        match encode_request_histogram_data(9000, &contract, period, true) {
+            Err(Error::Validation(inner)) => assert_eq!(
+                inner,
+                crate::builder::ValidationError::InvalidField {
+                    field: "Duration",
+                    value: period.to_string(),
+                    reason: "count must be positive".to_owned(),
+                },
+                "{period}"
+            ),
+            other => panic!("{period}: expected a validation error, got {other:?}"),
+        }
+    }
+}
+
 #[test]
 fn encode_cancel_head_timestamp_works() {
     let bytes = encode_cancel_head_timestamp(3000).unwrap();

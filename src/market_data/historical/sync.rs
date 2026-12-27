@@ -236,7 +236,6 @@ impl Client {
     /// }
     /// ```
     pub fn histogram_data(&self, contract: &Contract, period: Duration, trading_hours: TradingHours) -> Result<Vec<HistogramEntry>, Error> {
-        let period = period.check()?;
         request_helpers::blocking::one_shot_cancelling::<HistogramRequest>(self, |request_id| {
             encoders::encode_request_histogram_data(request_id, contract, period, trading_hours.use_rth())
         })
