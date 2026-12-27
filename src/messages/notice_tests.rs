@@ -853,7 +853,12 @@ fn is_hmds_no_data_reads_code_and_message() {
     const NO_DATA: &str = "Historical Market Data Service error message:HMDS query returned no data: AAPL@SMART Trades";
     let cases = [
         ("162 no data", 162, NO_DATA, true),
-        ("162 pacing", 162, "Historical Market Data Service error message:pacing violation", false),
+        (
+            "162 pacing",
+            162,
+            "Historical Market Data Service error message:Historical data request pacing violation",
+            false,
+        ),
         (
             "162 invalid step",
             162,
