@@ -60,6 +60,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   requests, as IB does: 30 such requests use the default budget of 60 in ten minutes. Previously
   it counted one, so a client sending only `BidAsk` requests was paced at twice the rate IB
   allows (#1598).
+- A historical bar request for more than 2000 S of 1-second bars returns `Error::Validation`
+  (`ValidationError::InvalidField`) without sending, from `fetch`, `subscribe` and
+  `subscribe_with_updates` (sync and async). Previously it was sent, and TWS refused it with
+  error 162 "invalid step: 1": for an `S` count over 2000 and for any `D`, `W`, `M` or `Y`
+  count. `between(..).fetch()` splits a longer range (#1599).
 
 ### Deprecated
 
