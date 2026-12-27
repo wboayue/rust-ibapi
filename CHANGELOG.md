@@ -55,6 +55,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pacing violation", TWS's refusal of a historical data request under its pacing rules. Error 162
   also carries the no-data reply and other rejections, and only the message distinguishes between
   them (#1614).
+- `historical_data(..).between(..).max_requests(n)` (sync and async) stops a split `fetch` of
+  1-second bars after `n` requests and returns `Ok` with the bars fetched. `HistoricalData::start`
+  is then later than the range's start, and `between(start, data.start)` fetches the rest. Each
+  request of a split counts toward IB's 60 in ten minutes, so the maximum bounds what one `fetch`
+  spends of it (#1615).
 
 ### Changed
 

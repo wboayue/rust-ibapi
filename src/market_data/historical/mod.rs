@@ -655,7 +655,9 @@ pub struct HistogramEntry {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HistoricalData {
     /// Start of the window. From [`between`](HistoricalDataBuilder::between)
-    /// and [`trim_to`](Self::trim_to), the range's start. From any other request, what TWS
+    /// and [`trim_to`](Self::trim_to), the range's start, or a later time when
+    /// [`max_requests`](HistoricalDataBuilder::max_requests) stopped a split `fetch`: the bars
+    /// are complete from there to `end`. From any other request, what TWS
     /// sends in `HistoricalDataEnd`, which depends on its build: the requested window's start
     /// on the TWS captured at server 223 (2026-11-30), the first bar's start time on TWS 10.54
     /// (live; not probed on other builds or the Gateway;
