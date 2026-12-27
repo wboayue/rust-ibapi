@@ -51,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Notice::is_hmds_no_data()` is public: `true` for error 162 with the text "HMDS query
   returned no data", a historical data request that matched no data. Error 162 also carries
   rejections such as a pacing violation, and only the message distinguishes between them (#1595).
+- `Notice::is_pacing_violation()`: `true` for error 162 with the text "Historical data request
+  pacing violation", TWS's refusal of a historical data request under its pacing rules. Error 162
+  also carries the no-data reply and other rejections, and only the message distinguishes between
+  them (#1614).
 
 ### Changed
 
