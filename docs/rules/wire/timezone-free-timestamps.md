@@ -50,10 +50,11 @@ copy them, and don't route a new field through them:
   and UTC text `HistoricalDataEnd` shapes captured on a live gateway (#808), and Unix seconds
   captured on [TWS 10.54](../../wire-facts/market-data.md#epoch-second-and-date-end-markers-on-tws-1054).
   The bare `YYYYMMDD` 10.54 sends for daily, weekly and monthly bars (#1620) goes through
-  `BarTimestamp::from_str` and becomes midnight UTC (`BarTimestamp::instant`), the instant the
-  crate already compares date bars at. That's a fixed convention for a day-only value, not a
-  zone resolved, so it doesn't extend this exception. An unknown shape fails loudly rather than
-  being guessed (#904).
+  `BarTimestamp::from_str` and becomes midnight UTC (`BarTimestamp::instant`) only because
+  `HistoricalData::start` / `end` are `OffsetDateTime`. It's the instant the crate already
+  compares date bars at, not a zone lookup, but it is lossy: a US/Eastern date begins at 04:00 or
+  05:00 UTC. Don't copy it to a field that can hold a `Date`. An unknown shape fails loudly
+  rather than being guessed (#904).
 - `parse_schedule_date_time`: historical schedule sessions, resolved in the schedule's own
   `time_zone`.
 

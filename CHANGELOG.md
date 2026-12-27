@@ -73,8 +73,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Historical downloads and subscriptions complete on TWS 10.54, which ends them with the first
-  and last bar's own timestamps in `HistoricalDataEnd`: Unix seconds for intraday bars (#1608),
+- Historical downloads complete, and subscriptions decode the end marker, on TWS 10.54, which
+  ends bar requests with the first and last bar's own timestamps in `HistoricalDataEnd`: Unix seconds for intraday bars (#1608),
   a bare `YYYYMMDD` for daily, weekly and monthly bars, read as midnight UTC, the instant date
   bars already compare at (#1620). Before, they failed there with `Error::Parse`. On 10.54,
   `HistoricalData::start` / `end` from a plain request are those bar times, not the requested

@@ -74,8 +74,8 @@ fn parse_yyyymmdd(text: &str) -> Result<Date, Error> {
 ///
 /// On the TWS captured at server 223 and the 10.50 Gateway, the "Send
 /// instrument-specific attributes ... in" setting selected the zoned or UTC text.
-/// On TWS 10.54 the request's `formatDate` selects the rendering: 1 gives the
-/// zoned text, 2 gives Unix seconds.
+/// On TWS 10.54, for intraday bars, the request's `formatDate` selects the
+/// rendering: 1 gives the zoned text, 2 gives Unix seconds.
 ///
 /// Anything else is rejected loudly rather than guessed at: a zone-less wall clock
 /// resolved in the wrong zone is a silently wrong instant. Candidate shapes seen on
@@ -94,7 +94,7 @@ fn parse_historical_data_end_timestamp(text: &str) -> Result<OffsetDateTime, Err
     let (Some(date), Some(time), Some(zone_name)) = (parts.next(), parts.next(), parts.next()) else {
         return Err(Error::invalid_value(
             text,
-            "expected Unix seconds, 'YYYYMMDD HH:MM:SS <zone>' or 'YYYYMMDD-HH:MM:SS'",
+            "expected Unix seconds, 'YYYYMMDD', 'YYYYMMDD HH:MM:SS <zone>' or 'YYYYMMDD-HH:MM:SS'",
         ));
     };
     // Wall clock before zone, so a malformed clock reports a parse error rather than
