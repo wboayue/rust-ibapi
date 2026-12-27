@@ -587,13 +587,16 @@ impl<C, D: DateSpec> HistoricalDataBuilder<'_, C, D> {
 }
 
 impl<'a, C, D: UpdatesSpec> HistoricalDataBuilder<'a, C, D> {
-    /// The keep-up-to-date request, its duration still to compute, and the send callback.
-    fn into_updates_request(self) -> (BarRequest<'a, impl FnOnce() -> Duration>, Box<OnSent<'a>>) {
+    /// The keep-up-to-date request, its duration still to compute, and the send callback; the
+    /// error for a fixed duration TWS refuses.
+    fn into_updates_request(self) -> Result<(BarRequest<'a, impl FnOnce() -> Duration>, Box<OnSent<'a>>), ValidationError> {
+        // Before pacing, so a request TWS would refuse takes no pacer slot.
+        self.dates.check_before_pacing(self.bar_size)?;
         // `bar_request` borrows `self`, so the request is built before `dates` moves out and
         // the duration is filled in afterwards.
         let request = self.bar_request(None, ());
         let dates = self.dates;
-        (request.map_duration(|()| move || dates.into_duration()), into_callback(self.on_sent))
+        Ok((request.map_duration(|()| move || dates.into_duration()), into_callback(self.on_sent)))
     }
 }
 
@@ -925,7 +928,7 @@ impl<D: UpdatesSpec> HistoricalDataBuilder<'_, crate::client::sync::Client, D> {
     /// ```
     pub fn subscribe_with_updates(self) -> Result<crate::subscriptions::sync::Subscription<HistoricalDataFrame>, Error> {
         let (client, request_id, buffer_limit) = (self.client, self.request_id, self.buffer_limit);
-        let (request, mut on_sent) = self.into_updates_request();
+        let (request, mut on_sent) = self.into_updates_request()?;
         crate::market_data::historical::sync::historical_data_updates(client, request, request_id, buffer_limit, &mut *on_sent)
     }
 }
@@ -1253,7 +1256,7 @@ impl<D: UpdatesSpec> HistoricalDataBuilder<'_, crate::client::r#async::Client, D
     /// ```
     pub async fn subscribe_with_updates(self) -> Result<crate::subscriptions::r#async::Subscription<HistoricalDataFrame>, Error> {
         let (client, request_id, buffer_limit) = (self.client, self.request_id, self.buffer_limit);
-        let (request, mut on_sent) = self.into_updates_request();
+        let (request, mut on_sent) = self.into_updates_request()?;
         crate::market_data::historical::r#async::historical_data_updates(client, request, request_id, buffer_limit, &mut *on_sent).await
     }
 }

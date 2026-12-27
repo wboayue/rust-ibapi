@@ -168,17 +168,30 @@ mod sealed {
     pub trait SealedUpdates {
         /// The request's duration. Called after pacing, just before the request is encoded.
         fn into_duration(self) -> Duration;
+
+        /// The duration checks that can run before pacing: all of them for a fixed duration,
+        /// none for one computed at send.
+        fn check_before_pacing(&self, bar_size: BarSize) -> Result<(), ValidationError>;
     }
 
     impl SealedUpdates for DurationOnly {
         fn into_duration(self) -> Duration {
             self.0
         }
+
+        fn check_before_pacing(&self, bar_size: BarSize) -> Result<(), ValidationError> {
+            self.0.check()?.check_span(bar_size)?;
+            Ok(())
+        }
     }
 
     impl<F: FnOnce() -> Duration> SealedUpdates for DurationAtSend<F> {
         fn into_duration(self) -> Duration {
             (self.0)()
+        }
+
+        fn check_before_pacing(&self, _bar_size: BarSize) -> Result<(), ValidationError> {
+            Ok(())
         }
     }
 

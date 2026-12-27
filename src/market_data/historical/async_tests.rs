@@ -1844,6 +1844,56 @@ async fn second_bars_over_2000_s_rejected_before_sending() {
     assert_eq!(request_message_count(&message_bus), 0);
 }
 
+/// A Duration TWS refuses is rejected before the request takes a pacer slot, on each terminal
+/// whose duration is known before pacing.
+#[tokio::test]
+async fn bad_duration_takes_no_pacer_slot() {
+    fn assert_rejected<T>(result: Result<T, Error>, expected: &crate::builder::ValidationError, label: &str) {
+        match result {
+            Err(Error::Validation(inner)) => assert_eq!(&inner, expected, "{label}"),
+            Err(other) => panic!("{label}: expected a validation error, got {other:?}"),
+            Ok(_) => panic!("{label}: accepted"),
+        }
+    }
+
+    let message_bus = Arc::new(MessageBusStub::default());
+    let pacer = crate::market_data::historical::HistoricalPacer::new(1, std::time::Duration::from_secs(600));
+    let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES).with_historical_pacer(pacer.clone());
+    let contract = Contract::stock("MSFT").build();
+
+    for (duration, reason) in [
+        (Duration::days(-1), "count must be positive"),
+        (
+            Duration::seconds(2001),
+            "TWS serves at most 2000 S of 1-second bars per request (error 162)",
+        ),
+    ] {
+        let expected = crate::builder::ValidationError::InvalidField {
+            field: "Duration",
+            value: duration.to_string(),
+            reason: reason.to_owned(),
+        };
+
+        let fetched = client.historical_data(&contract, BarSize::Sec).duration(duration).fetch().await;
+        assert_rejected(fetched, &expected, &format!("fetch {duration}"));
+        assert_eq!(pacer.reserved(std::time::Instant::now()), 0, "fetch {duration}");
+
+        let subscribed = client.historical_data(&contract, BarSize::Sec).duration(duration).subscribe().await;
+        assert_rejected(subscribed, &expected, &format!("subscribe {duration}"));
+        assert_eq!(pacer.reserved(std::time::Instant::now()), 0, "subscribe {duration}");
+
+        let updates = client
+            .historical_data(&contract, BarSize::Sec)
+            .duration(duration)
+            .subscribe_with_updates()
+            .await;
+        assert_rejected(updates, &expected, &format!("subscribe_with_updates {duration}"));
+        assert_eq!(pacer.reserved(std::time::Instant::now()), 0, "subscribe_with_updates {duration}");
+    }
+
+    assert_eq!(request_message_count(&message_bus), 0);
+}
+
 /// A zero or negative period is refused before sending: TWS answers it with 321.
 #[tokio::test]
 async fn histogram_data_rejects_a_non_positive_period() {
