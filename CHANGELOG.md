@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `HistoricalTicksBetweenBuilder::request_timeout()` (sync and async) bounds every page and
   retry of a `between` / `latest` paged tick request; on expiry `TicksBetweenError` keeps the
   ticks already received and their resume boundary, `from` (#1590).
+- `HistoricalDataBuilder::request_timeout()` after `between` (sync and async) bounds a whole
+  `fetch`: every request and resend of a split range, the 0.5 s spacing between them, and the
+  wait for a `HistoricalPacer` slot. On expiry `fetch` returns `Error::Timeout`, or
+  `Error::BarsBetween` with the bars already fetched once the first request has finished.
+  `subscribe` with one set fails with `Error::InvalidArgument` (#1611).
 
 ### Changed
 

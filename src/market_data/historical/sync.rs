@@ -248,14 +248,17 @@ pub(crate) fn historical_data(
     client: &Client,
     request: BarRequest,
     request_id: RequestId,
+    request_deadline: Option<Instant>,
     on_sent: &mut OnSent<'_>,
 ) -> Result<HistoricalData, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
-    // Before the deadline, so a wait for the pacer is not timed. A resend is counted without
-    // waiting: it is a new request to IB, but the deadline is already running.
-    pace(client, request.bar_size);
+    // Before the one-shot deadline, so a wait for the pacer is timed only by the request's. A
+    // resend is counted without waiting: it is a new request to IB, but the deadline is already
+    // running.
+    pace_within(client, request.bar_size, request_deadline)?;
     // One deadline for both reads and every resend.
-    let deadline = request_helpers::blocking::one_shot_deadline(client, OneShotKind::Download);
+    let page_deadline = request_helpers::blocking::one_shot_deadline(client, OneShotKind::Download);
+    let deadline = earliest(request_deadline, page_deadline);
     let mut first_id = Some(request_id);
 
     retry_on_connection_reset(client, deadline, || {
@@ -288,30 +291,35 @@ pub(crate) fn historical_data(
 }
 
 // Pages `historical_data` backward over a range one request cannot serve; see `BarPages` for the
-// rules. Each page is one `historical_data` call, so it takes its own one-shot deadline and is
-// resent after a connection reset. The first page goes out under `request_id`, the builder's;
-// later pages mint their own.
+// rules. Each page is one `historical_data` call, so it takes its own one-shot deadline, capped
+// by `request_deadline`, and is resent after a connection reset. The first page goes out under
+// `request_id`, the builder's; later pages mint their own.
 pub(crate) fn historical_data_between(
     client: &Client,
     request: BarRequest<'_>,
     request_id: RequestId,
     mut pages: BarPages,
+    request_deadline: Option<Instant>,
     on_sent: &mut OnSent<'_>,
 ) -> Result<HistoricalData, Error> {
     let mut first_id = Some(request_id);
-    let mut last_sent: Option<std::time::Instant> = None;
+    let mut last_sent: Option<Instant> = None;
     while let Some((end_date, duration)) = pages.next_request() {
         if let Some(sent) = last_sent {
-            std::thread::sleep(bar_pages::request_wait(sent.elapsed()));
+            let wait = bar_pages::request_wait(sent.elapsed());
+            if request_deadline.is_some_and(|deadline| Instant::now() + wait >= deadline) {
+                return Err(pages.fail(Error::Timeout));
+            }
+            std::thread::sleep(wait);
         }
-        last_sent = Some(std::time::Instant::now());
+        last_sent = Some(Instant::now());
         let request_id = first_id.take().unwrap_or_else(|| client.mint_request_id());
         let page = BarRequest {
             end_date: Some(end_date),
             duration,
             ..request
         };
-        pages = pages.with_response(historical_data(client, page, request_id, &mut *on_sent))?;
+        pages = pages.with_response(historical_data(client, page, request_id, request_deadline, &mut *on_sent))?;
     }
     pages.finish()
 }
@@ -320,6 +328,23 @@ pub(crate) fn historical_data_between(
 fn pace(client: &Client, bar_size: BarSize) {
     if let Some(pacer) = client.historical_pacer().filter(|_| bar_size.is_paced()) {
         pacer.acquire_blocking();
+    }
+}
+
+/// As [`pace`], but `Error::Timeout`, taking no slot and sending nothing, when the slot comes at
+/// or after `request_deadline`.
+fn pace_within(client: &Client, bar_size: BarSize, request_deadline: Option<Instant>) -> Result<(), Error> {
+    let Some(request_deadline) = request_deadline else {
+        pace(client, bar_size);
+        return Ok(());
+    };
+    let Some(pacer) = client.historical_pacer().filter(|_| bar_size.is_paced()) else {
+        return Ok(());
+    };
+    if pacer.acquire_within_blocking(request_deadline.saturating_duration_since(Instant::now())) {
+        Ok(())
+    } else {
+        Err(Error::Timeout)
     }
 }
 
