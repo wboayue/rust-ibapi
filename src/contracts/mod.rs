@@ -859,8 +859,8 @@ pub struct ContractDetails {
     /// `HH:MM` time). [`last_trade_time`](Self::last_trade_time) keeps the wall clock alone, in
     /// whichever of these zones it is.
     ///
-    /// Serializes as that text (`"20261218 08:30:00 US/Central"`, `"20261218-14:30:00"`), `null`
-    /// when unset.
+    /// Serializes as tag 4's text (`"20261218 08:30:00 US/Central"`, `"20261218-14:30:00"`),
+    /// `null` when unset; text in neither shape loads as `None`.
     ///
     /// TWS converts between the settings from its own label, so the CBOE mislabel described on
     /// [`last_trade_date_time`](Self::last_trade_date_time) carries through: an AAPL
@@ -870,7 +870,11 @@ pub struct ContractDetails {
     /// other two.
     /// *Live 2026-12-09, paper Gateway, server 226;
     /// `docs/wire-facts/contracts.md#last-trade-time-and-the-gateway-date-setting`.*
-    #[serde(default, with = "types::wire_time_text")]
+    #[serde(
+        default,
+        serialize_with = "crate::common::wire_time::option_text::serialize",
+        deserialize_with = "types::deserialize_last_trade"
+    )]
     #[cfg_attr(feature = "utoipa", schema(value_type = Option<String>, example = "20261218 08:30:00 US/Central"))]
     pub last_trade: Option<WireTime>,
     /// Stock type.

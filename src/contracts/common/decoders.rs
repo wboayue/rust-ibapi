@@ -46,9 +46,9 @@ fn decode_contract_data_split(p: proto::ContractData, split: LastTradeDateSplit)
 
 /// Tag 4 as a timestamp, when it holds one in a rendering [`WireTime`] reads: the zoned
 /// `yyyymmdd HH:MM:SS <zone>` or the UTC `yyyymmdd-HH:MM:SS`. A date alone, a contract month and
-/// a bond's `HH:MM` time are [`WireTime::Other`] there, and `None` here: the split already put
-/// their parts in [`ContractDetails`].
-fn last_trade(raw: &str) -> Option<WireTime> {
+/// a bond's `HH:MM` time are [`WireTime::Other`] to [`WireTime::parse`], and `None` here: the
+/// split already put their parts in [`ContractDetails`]. The serde form reads back through it too.
+pub(crate) fn last_trade(raw: &str) -> Option<WireTime> {
     WireTime::parse(raw).filter(|time| !matches!(time, WireTime::Other(_)))
 }
 
@@ -312,7 +312,7 @@ pub(crate) fn decode_contract_and_details(
         event_contract_topic: s(&proto_details.event_contract1),
         event_contract_description: s(&proto_details.event_contract_description1),
         event_contract_question: s(&proto_details.event_contract_description2),
-        // set by `split_last_trade_date` and `last_trade` from tag 4's raw text
+        // set by `decode_contract_data_split` from tag 4's raw text
         last_trade_time: None,
         last_trade: None,
     })

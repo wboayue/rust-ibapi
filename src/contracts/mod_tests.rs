@@ -701,6 +701,13 @@ fn last_trade_serializes_as_wire_text() {
     let mut json = serde_json::to_value(ContractDetails::default()).unwrap();
     json.as_object_mut().unwrap().remove("last_trade");
     assert_eq!(serde_json::from_value::<ContractDetails>(json.clone()).unwrap().last_trade, None);
-    json["last_trade"] = "".into();
-    assert_eq!(serde_json::from_value::<ContractDetails>(json).unwrap().last_trade, None);
+    // Text the decoder reads as no timestamp loads as `None` too.
+    for text in ["", "20261218", "16:00", "yesterday"] {
+        json["last_trade"] = text.into();
+        assert_eq!(
+            serde_json::from_value::<ContractDetails>(json.clone()).unwrap().last_trade,
+            None,
+            "{text:?}"
+        );
+    }
 }
