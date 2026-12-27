@@ -77,7 +77,7 @@ Positions, PnL and account updates by model. End-marker behavior for account str
   `RegT` form.
 - **Not probed:** other misspelled tags; whether TWS ever reports an unknown tag.
 
-### Account summary cancel takes effect only as a text frame
+### IB Gateway ignores the protobuf account summary cancel
 
 *Live 2026-12-27 21:40-21:50 UTC (Sunday, off-hours), paper IB Gateway, server 228, single
 account, sync, client ids 461 to 465; reported on server 226 in #1609.*

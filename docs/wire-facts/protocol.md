@@ -197,7 +197,7 @@ was not probed: [market data type and permission notices](market-data.md#market-
 - After `cancel().await` (the protobuf cancel, as in C#), a third account_summary request on
   the same connection still got 322 (max 2) 10s later. The protobuf cancel is ineffective; the
   text form frees the slot
-  ([accounts](accounts.md#account-summary-cancel-takes-effect-only-as-a-text-frame), #1609).
+  ([accounts](accounts.md#ib-gateway-ignores-the-protobuf-account-summary-cancel), #1609).
 
 ### Data-farm notices
 

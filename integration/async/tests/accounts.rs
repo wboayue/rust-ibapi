@@ -127,6 +127,7 @@ async fn account_summary_cancel_frees_its_slot() {
         loop {
             match tokio::time::timeout(tokio::time::Duration::from_secs(10), subscription.next()).await {
                 Ok(Some(Ok(SubscriptionItem::Data(AccountSummaryResult::End)))) => break,
+                Ok(Some(Ok(SubscriptionItem::Notice(notice)))) => panic!("read {read}: notice {notice:?}"),
                 Ok(Some(Ok(_))) => {}
                 other => panic!("read {read}: expected the end marker, got {other:?}"),
             }

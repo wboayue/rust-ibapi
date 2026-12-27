@@ -28,7 +28,7 @@ pub(in crate::accounts) fn encode_request_account_summary(request_id: i32, group
 /// Sent as a text frame, not protobuf: the 4-byte message id, then the version and the request id,
 /// each NUL-terminated. IB Gateway ignores the protobuf form, so each summary kept its slot and
 /// the third `account_summary` on a connection drew error 322; the text form frees it
-/// (`docs/wire-facts/accounts.md#account-summary-cancel-takes-effect-only-as-a-text-frame`).
+/// (`docs/wire-facts/accounts.md#ib-gateway-ignores-the-protobuf-account-summary-cancel`).
 pub(in crate::accounts) fn encode_cancel_account_summary(request_id: i32) -> Result<Vec<u8>, Error> {
     const VERSION: i32 = 1;
     let mut frame = (OutgoingMessages::CancelAccountSummary as i32).to_be_bytes().to_vec();

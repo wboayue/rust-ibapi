@@ -108,7 +108,7 @@ fn account_summary_specific_tag() {
 }
 
 /// A connection gets two account summaries at a time. IB Gateway ignored the protobuf cancel, so
-/// the third request drew 322 even after the first two were dropped (#1609).
+/// the third request drew 322 even after the first two were cancelled (#1609).
 #[test]
 #[serial(account)]
 fn account_summary_cancel_frees_its_slot() {
@@ -119,6 +119,7 @@ fn account_summary_cancel_frees_its_slot() {
         loop {
             match subscription.next_timeout(Duration::from_secs(10)) {
                 Some(Ok(SubscriptionItem::Data(AccountSummaryResult::End))) => break,
+                Some(Ok(SubscriptionItem::Notice(notice))) => panic!("read {read}: notice {notice:?}"),
                 Some(Ok(_)) => {}
                 other => panic!("read {read}: expected the end marker, got {other:?}"),
             }
