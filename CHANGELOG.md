@@ -79,6 +79,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `account_summary` cancels now take effect on IB Gateway. The cancel goes out as a text frame:
+  the Gateway ignored the protobuf form, so a summary kept its slot after `cancel()` or drop, and
+  the third `account_summary` on a connection failed with error 322 (#1609).
 - Historical downloads complete, and subscriptions decode the end marker, on TWS 10.54, which
   ends bar requests with the first and last bar's own timestamps in `HistoricalDataEnd`: Unix seconds for intraday bars (#1608),
   a bare `YYYYMMDD` for daily, weekly and monthly bars, read as midnight UTC, the instant date
