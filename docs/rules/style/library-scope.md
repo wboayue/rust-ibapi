@@ -13,7 +13,7 @@ triggers:
   - adding a public item, or reviewing a PR that adds one
 symbols: [Quote, account_summary_snapshots, resubscribing, between, Notice]
 related: [review-claims, restrict-after-callers, narrow-reexports, param-budget, user-docs-sync]
-precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1272", "#1385", "#1401", "#1408", "#1525", "#1538", "#1542"]
+precedents: ["#837", "#957", "#1127", "#1135", "#1262", "#1272", "#1385", "#1401", "#1408", "#1525", "#1538", "#1542", "#1595"]
 ---
 
 A public item belongs in `ibapi` when at least one holds:
@@ -116,3 +116,6 @@ leaves a deprecated shape behind.
   shared with connections it can't see. As `HistoricalPacer`, modeled on `RateLimiter` (#950):
   off unless installed, its numbers caller-set, clones shared across clients. It stays in under
   condition 1, since a caller cannot pace the requests inside one `between(..).fetch()`.
+- #1595 — `Notice::is_hmds_no_data` made public: in under condition 2. `between(..).fetch()`
+  already calls it to count an empty page, and it reads one message's code and text, with no
+  policy.

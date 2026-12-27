@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `completed_orders` and `executions` are written only on the API socket that
   `RestoredOutages::socket` named. After a reconnect they return `Error::Reconnecting`
   and write nothing, so order recovery can't reach TWS on a replacement socket (#1589).
+- `Notice::is_hmds_no_data()` is public: `true` for error 162 with the text "HMDS query
+  returned no data", a historical data request that matched no data. Error 162 also carries
+  rejections such as a pacing violation, and only the message distinguishes between them (#1595).
 
 ### Changed
 
