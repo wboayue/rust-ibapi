@@ -89,12 +89,7 @@ impl PartialOrd for BarTimestamp {
 
 impl Ord for BarTimestamp {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        match (self, other) {
-            (Self::Date(a), Self::Date(b)) => a.cmp(b),
-            (Self::DateTime(a), Self::DateTime(b)) => a.cmp(b),
-            (Self::Date(d), Self::DateTime(dt)) => d.midnight().assume_utc().cmp(dt),
-            (Self::DateTime(dt), Self::Date(d)) => dt.cmp(&d.midnight().assume_utc()),
-        }
+        self.instant().cmp(&other.instant())
     }
 }
 
@@ -136,6 +131,15 @@ impl BarTimestamp {
     /// Returns `true` for the [`DateTime`](Self::DateTime) variant.
     pub fn is_date_time(&self) -> bool {
         matches!(self, Self::DateTime(_))
+    }
+
+    /// The instant the crate places this timestamp at: a `DateTime` as is, a `Date` at
+    /// midnight UTC. Ordering, range trimming and paging all use it; no zone is resolved.
+    pub(crate) fn instant(self) -> OffsetDateTime {
+        match self {
+            Self::Date(day) => day.midnight().assume_utc(),
+            Self::DateTime(at) => at,
+        }
     }
 }
 
@@ -650,14 +654,18 @@ pub struct HistogramEntry {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HistoricalData {
-    /// Start of the window, as TWS sends it in `HistoricalDataEnd`: the requested window's
-    /// start on the TWS captured at server 223 (2026-11-30), the first bar's start time on
-    /// TWS 10.54 (live; not probed on other builds or the Gateway;
-    /// `docs/wire-facts/market-data.md#epoch-second-and-date-end-markers-on-tws-1054`).
+    /// Start of the window. From [`between`](HistoricalDataBuilder::between)
+    /// and [`trim_to`](Self::trim_to), the range's start. From any other request, what TWS
+    /// sends in `HistoricalDataEnd`, which depends on its build: the requested window's start
+    /// on the TWS captured at server 223 (2026-11-30), the first bar's start time on TWS 10.54
+    /// (live; not probed on other builds or the Gateway;
+    /// `docs/wire-facts/market-data.md#epoch-second-and-date-end-markers-on-tws-1054`). For
+    /// daily, weekly and monthly bars 10.54 sends a bare date, read as midnight UTC.
     pub start: OffsetDateTime,
-    /// End of the window, as TWS sends it in `HistoricalDataEnd`: the requested window's end
-    /// at server 223, the last bar's *start* time on TWS 10.54. On 10.54 the last bar therefore
-    /// starts at `end`, so [`trim_to`](Self::trim_to)`(data.start, data.end)` drops it.
+    /// End of the window. From `between` and `trim_to`, the range's end. From any other
+    /// request, what TWS sends: the requested window's end at server 223, the last bar's
+    /// *start* on TWS 10.54. There the last bar starts at `end`, so
+    /// `trim_to(data.start, data.end)` drops it.
     pub end: OffsetDateTime,
     /// Bar data returned by the request.
     pub bars: Vec<Bar>,

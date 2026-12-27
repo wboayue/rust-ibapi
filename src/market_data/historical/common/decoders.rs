@@ -63,6 +63,9 @@ fn parse_yyyymmdd(text: &str) -> Result<Date, Error> {
 /// and `end_date_str` (see docs/wire-facts/market-data.md).
 ///
 /// - Unix seconds, sent by TWS 10.54 for intraday bars with `formatDate=2`.
+/// - A bare `YYYYMMDD`, sent by TWS 10.54 for daily, weekly and monthly bars whatever
+///   `formatDate` is. It becomes midnight UTC of that date, the instant date bars
+///   already compare at ([`BarTimestamp::instant`]); no zone is resolved.
 /// - Instrument timezone (default): `YYYYMMDD HH:MM:SS <zone>`, a wall clock in the
 ///   named zone. The zone name may contain spaces (`China Standard Time`), so
 ///   everything after the time is the zone.
@@ -76,13 +79,13 @@ fn parse_yyyymmdd(text: &str) -> Result<Date, Error> {
 ///
 /// Anything else is rejected loudly rather than guessed at: a zone-less wall clock
 /// resolved in the wrong zone is a silently wrong instant. Candidate shapes seen on
-/// other messages or older APIs are tracked in #904. That includes the bare `YYYYMMDD`
-/// TWS 10.54 sends for daily, weekly and monthly bars: a date is not an instant, and read
-/// as Unix seconds it lands in August 1970.
+/// other messages or older APIs are tracked in #904.
 fn parse_historical_data_end_timestamp(text: &str) -> Result<OffsetDateTime, Error> {
     let text = text.trim();
-    if text.len() > "YYYYMMDD".len() && text.bytes().all(|b| b.is_ascii_digit()) {
-        return parse_unix_seconds_str(text);
+    // The marker repeats the bars' rendering (#1620), so it goes through the bars' parser.
+    // Shorter digit strings are neither a date nor a plausible epoch and stay errors.
+    if text.len() >= "YYYYMMDD".len() && text.bytes().all(|b| b.is_ascii_digit()) {
+        return Ok(text.parse::<BarTimestamp>()?.instant());
     }
     if let Some(utc) = parse_utc_rendering(text) {
         return Ok(utc);
