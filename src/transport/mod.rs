@@ -42,7 +42,7 @@ pub(crate) use crate::subscriptions::common::RoutedItem;
 
 /// A request route's unread-item cap (`buffer_limit`), opened with
 /// `send_request_capped`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct BufferBound {
     /// The most unread items the route queues.
     pub limit: usize,
@@ -301,6 +301,33 @@ pub(crate) fn refuse_while_tws_lost(request: OutgoingMessages, tws: link_state::
     Ok(())
 }
 
+/// A `Client::on_socket` request's write-gate check: the socket must still be
+/// `expected_socket`, then [`refuse_while_tws_lost`] applies. Both run under the
+/// gate, so the link state read is the expected socket's, not a replacement's.
+#[cfg(any(feature = "sync", feature = "async"))]
+#[derive(Clone, Copy)]
+pub(crate) struct SocketRequest {
+    expected_socket: u64,
+    message_type: OutgoingMessages,
+}
+
+#[cfg(any(feature = "sync", feature = "async"))]
+impl SocketRequest {
+    pub(crate) fn new(expected_socket: u64, message_type: OutgoingMessages) -> Self {
+        Self {
+            expected_socket,
+            message_type,
+        }
+    }
+
+    fn check(self, link: &link_state::LinkWatch) -> Result<(), Error> {
+        if self.expected_socket != link.restored_outages().socket {
+            return Err(Error::Reconnecting);
+        }
+        refuse_while_tws_lost(self.message_type, link.tws())
+    }
+}
+
 /// Requests written but not yet answered, per reply end marker, for the
 /// shared requests TWS answers one at a time with a full reply each
 /// (`ChannelMapping::reply_end`).
@@ -501,7 +528,18 @@ pub(crate) trait MessageBus: Send + Sync {
         self.send_request_capped(request_id, packet, None)
     }
 
-    fn send_shared_request(&self, message_id: OutgoingMessages, packet: &[u8]) -> Result<InternalSubscription, Error>;
+    fn send_executions_request(&self, request_id: RequestId, packet: &[u8], expected_socket: Option<u64>) -> Result<InternalSubscription, Error>;
+
+    fn send_shared_request(&self, message_id: OutgoingMessages, packet: &[u8]) -> Result<InternalSubscription, Error> {
+        self.send_shared_request_on_socket(message_id, packet, None)
+    }
+
+    fn send_shared_request_on_socket(
+        &self,
+        message_id: OutgoingMessages,
+        packet: &[u8],
+        expected_socket: Option<u64>,
+    ) -> Result<InternalSubscription, Error>;
 
     /// `send_shared_request` for `RequestAccountData`, refused with
     /// `Error::AccountUpdatesInUse` while another account is live.
@@ -547,6 +585,8 @@ pub(crate) trait MessageBus: Send + Sync {
     /// What the global notices and the transport have reported about TWS's
     /// link to IB and the data farms; see `Client::link_state`.
     fn link_state(&self) -> link_state::LinkState;
+    /// Completed link outages on the current socket; see `Client::restored_outages`.
+    fn restored_outages(&self) -> link_state::RestoredOutages;
 }
 
 // InternalSubscription - handles receiving messages for sync subscriptions
