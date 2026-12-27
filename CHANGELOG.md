@@ -38,9 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Client::restored_outages()` returns the socket generation and its completed TWS-to-IB
   link outage count in one snapshot. Sync and async callers can compare readings even if
   they miss the notices (#1587).
-- `Client::in_session(expected_session)` restricts open orders, all open orders,
-  completed orders, and execution queries to the selected socket on both clients.
-  A socket mismatch returns `Error::Reconnecting` before the request is written.
+- `Client::on_socket(socket)` returns a handle whose `open_orders`, `all_open_orders`,
+  `completed_orders` and `executions` are written only on the API socket that
+  `RestoredOutages::socket` named. After a reconnect they return `Error::Reconnecting`
+  and write nothing, so order recovery can't reach TWS on a replacement socket (#1589).
 
 ### Changed
 

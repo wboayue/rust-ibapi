@@ -4999,7 +4999,7 @@ async fn recovery_requests_refuse_replacement_socket() {
     let (stream, bus) = make_bus();
     let client = crate::Client::stubbed(bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
     let expected = client.restored_outages().socket;
-    let requests = client.in_session(expected);
+    let requests = client.on_socket(expected);
 
     reconnect_for_recovery(&stream, &bus).await;
     let before = stream.captured();
@@ -5016,7 +5016,7 @@ async fn recovery_requests_refuse_replacement_socket() {
         assert!(matches!(result, Err(Error::Reconnecting)), "{result:?}");
         assert!(result.is_err_and(|error| error.is_unsent()));
     }
-    let current = client.in_session(client.restored_outages().socket);
+    let current = client.on_socket(client.restored_outages().socket);
     assert!(matches!(current.open_orders().await, Err(Error::TwsLinkLost)));
     assert_eq!(before, stream.captured());
 }
@@ -5029,7 +5029,7 @@ async fn recovery_requests_match_plain_wire_bytes() {
     let plain = crate::Client::stubbed(plain_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
     let (scoped_stream, scoped_bus) = make_bus();
     let scoped = crate::Client::stubbed(scoped_bus, server_versions::PROTOBUF_REST_MESSAGES_3);
-    let scoped = scoped.in_session(scoped.restored_outages().socket);
+    let scoped = scoped.on_socket(scoped.restored_outages().socket);
     let filter = ExecutionFilter {
         client_id: Some(CLIENT_ID),
         ..ExecutionFilter::default()
@@ -5052,7 +5052,7 @@ async fn recovery_requests_match_plain_wire_bytes() {
 async fn recovery_execution_refuses_socket_replaced_while_throttled() {
     let (stream, bus) = make_bus();
     let client = crate::Client::stubbed(bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
-    let requests = client.in_session(client.restored_outages().socket);
+    let requests = client.on_socket(client.restored_outages().socket);
     bus.set_rate_limiter(crate::RateLimiter::per_second(1));
     bus.send_message(b"spends-the-burst".to_vec()).await.unwrap();
 

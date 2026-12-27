@@ -1139,7 +1139,7 @@ impl<S: Stream> TcpMessageBus<S> {
         message_type: OutgoingMessages,
         account: Option<&AccountId>,
         message: &[u8],
-        expected_session: Option<u64>,
+        expected_socket: Option<u64>,
     ) -> Result<InternalSubscription, Error> {
         // Read before the throttle, unlike `open_request`: the shared counts
         // are per session, so a reset during the wait refuses the request
@@ -1152,7 +1152,7 @@ impl<S: Stream> TcpMessageBus<S> {
         let (sender, receiver) = channel::unbounded();
         let lease = Lease::new();
         self.throttle(message);
-        let socket = expected_session.map(|session| super::SocketRequest::new(session, message_type));
+        let socket = expected_socket.map(|socket| super::SocketRequest::new(socket, message_type));
         if socket.is_none() {
             super::refuse_while_tws_lost(message_type, self.connection.notice_broadcaster.link.tws())?;
         }
@@ -1182,8 +1182,8 @@ impl<S: Stream> MessageBus for TcpMessageBus<S> {
         self.open_request(request_id, message, bound, None)
     }
 
-    fn send_executions_request(&self, request_id: RequestId, message: &[u8], expected_session: Option<u64>) -> Result<InternalSubscription, Error> {
-        let socket = expected_session.map(|session| super::SocketRequest::new(session, OutgoingMessages::RequestExecutions));
+    fn send_executions_request(&self, request_id: RequestId, message: &[u8], expected_socket: Option<u64>) -> Result<InternalSubscription, Error> {
+        let socket = expected_socket.map(|socket| super::SocketRequest::new(socket, OutgoingMessages::RequestExecutions));
         self.open_request(request_id, message, None, socket)
     }
 
@@ -1263,13 +1263,13 @@ impl<S: Stream> MessageBus for TcpMessageBus<S> {
             .build())
     }
 
-    fn send_shared_request_in_session(
+    fn send_shared_request_on_socket(
         &self,
         message_type: OutgoingMessages,
         message: &[u8],
-        expected_session: Option<u64>,
+        expected_socket: Option<u64>,
     ) -> Result<InternalSubscription, Error> {
-        self.send_shared(message_type, None, message, expected_session)
+        self.send_shared(message_type, None, message, expected_socket)
     }
 
     fn send_account_updates_request(&self, account: &AccountId, message: &[u8]) -> Result<InternalSubscription, Error> {

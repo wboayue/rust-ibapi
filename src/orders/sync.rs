@@ -21,9 +21,12 @@ use crate::{client::sync::Client, Error};
 impl Client {
     /// Restricts order and execution queries to a specific API socket.
     ///
-    /// Pass the `session` from [`Client::restored_outages`] on this client.
-    /// A socket replacement or a reconnect in progress results in
-    /// [`Error::Reconnecting`] before the request writes any bytes.
+    /// Pass [`RestoredOutages::socket`](crate::notices::RestoredOutages::socket) as read
+    /// from [`Client::restored_outages`] on this client, not [`LinkState::session`](crate::notices::LinkState::session),
+    /// which counts something else. Each request checks the socket under the same gate that
+    /// excludes a reconnect: if the socket has been replaced, or a reconnect is in progress, it
+    /// returns [`Error::Reconnecting`] and writes nothing. A replaced socket never matches
+    /// again, so read a new `socket` and restart the recovery rather than resend on this handle.
     ///
     /// # Examples
     ///
@@ -31,15 +34,15 @@ impl Client {
     /// use ibapi::client::blocking::Client;
     ///
     /// # fn reconcile(client: &Client) -> Result<(), ibapi::Error> {
-    /// let expected_session = client.restored_outages().socket;
-    /// let orders = client.in_session(expected_session).open_orders()?;
+    /// let expected_socket = client.restored_outages().socket;
+    /// let orders = client.on_socket(expected_socket).open_orders()?;
     /// # Ok(())
     /// # }
     /// ```
-    pub fn in_session(&self, expected_session: u64) -> OrderRequests<'_, Self> {
+    pub fn on_socket(&self, socket: u64) -> OrderRequests<'_, Self> {
         OrderRequests {
             client: self,
-            expected_session: Some(expected_session),
+            expected_socket: Some(socket),
         }
     }
 
@@ -1430,7 +1433,7 @@ impl Client {
     fn order_requests(&self) -> OrderRequests<'_, Self> {
         OrderRequests {
             client: self,
-            expected_session: None,
+            expected_socket: None,
         }
     }
 }
@@ -1459,7 +1462,7 @@ impl OrderRequests<'_, Client> {
         let subscription = self
             .client
             .message_bus
-            .send_executions_request(request_id, &request, self.expected_session)?;
+            .send_executions_request(request_id, &request, self.expected_socket)?;
 
         Ok(Subscription::new(
             Arc::clone(&self.client.message_bus),
@@ -1479,7 +1482,7 @@ impl OrderRequests<'_, Client> {
         let subscription = self
             .client
             .message_bus
-            .send_shared_request_in_session(message_type, &request, self.expected_session)?;
+            .send_shared_request_on_socket(message_type, &request, self.expected_socket)?;
         Ok(Subscription::new(
             Arc::clone(&self.client.message_bus),
             subscription,

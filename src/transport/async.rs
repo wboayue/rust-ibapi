@@ -220,20 +220,20 @@ pub trait AsyncMessageBus: Send + Sync {
         &self,
         request_id: RequestId,
         message: Vec<u8>,
-        expected_session: Option<u64>,
+        expected_socket: Option<u64>,
     ) -> Result<AsyncInternalSubscription, Error>;
 
     async fn send_order_request(&self, order_id: OrderId, message: Vec<u8>) -> Result<AsyncInternalSubscription, Error>;
 
     async fn send_shared_request(&self, message_type: OutgoingMessages, message: Vec<u8>) -> Result<AsyncInternalSubscription, Error> {
-        self.send_shared_request_in_session(message_type, message, None).await
+        self.send_shared_request_on_socket(message_type, message, None).await
     }
 
-    async fn send_shared_request_in_session(
+    async fn send_shared_request_on_socket(
         &self,
         message_type: OutgoingMessages,
         message: Vec<u8>,
-        expected_session: Option<u64>,
+        expected_socket: Option<u64>,
     ) -> Result<AsyncInternalSubscription, Error>;
 
     /// `send_shared_request` for `RequestAccountData`, refused with
@@ -1267,7 +1267,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         message_type: OutgoingMessages,
         account: Option<&AccountId>,
         message: Vec<u8>,
-        expected_session: Option<u64>,
+        expected_socket: Option<u64>,
     ) -> Result<AsyncInternalSubscription, Error> {
         // Read before the throttle, unlike `open_route`: the shared counts
         // are per session, so a reset during the wait refuses the request
@@ -1275,7 +1275,7 @@ impl<S: AsyncStream> AsyncTcpMessageBus<S> {
         let session = self.session_generation();
         self.ensure_connected()?;
         self.throttle(&message).await;
-        let socket = expected_session.map(|session| super::SocketRequest::new(session, message_type));
+        let socket = expected_socket.map(|socket| super::SocketRequest::new(socket, message_type));
         if socket.is_none() {
             super::refuse_while_tws_lost(message_type, self.connection.notice_broadcaster.link.tws())?;
         }
@@ -1346,9 +1346,9 @@ impl<S: AsyncStream> AsyncMessageBus for AsyncTcpMessageBus<S> {
         &self,
         request_id: RequestId,
         message: Vec<u8>,
-        expected_session: Option<u64>,
+        expected_socket: Option<u64>,
     ) -> Result<AsyncInternalSubscription, Error> {
-        let socket = expected_session.map(|session| super::SocketRequest::new(session, OutgoingMessages::RequestExecutions));
+        let socket = expected_socket.map(|socket| super::SocketRequest::new(socket, OutgoingMessages::RequestExecutions));
         self.open_route(&self.requests, request_id, RouteKey::Request, message, RouteOptions::Order(socket))
             .await
     }
@@ -1358,13 +1358,13 @@ impl<S: AsyncStream> AsyncMessageBus for AsyncTcpMessageBus<S> {
             .await
     }
 
-    async fn send_shared_request_in_session(
+    async fn send_shared_request_on_socket(
         &self,
         message_type: OutgoingMessages,
         message: Vec<u8>,
-        expected_session: Option<u64>,
+        expected_socket: Option<u64>,
     ) -> Result<AsyncInternalSubscription, Error> {
-        self.send_shared(message_type, None, message, expected_session).await
+        self.send_shared(message_type, None, message, expected_socket).await
     }
 
     async fn send_account_updates_request(&self, account: &AccountId, message: Vec<u8>) -> Result<AsyncInternalSubscription, Error> {

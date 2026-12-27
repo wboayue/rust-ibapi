@@ -144,6 +144,14 @@ impl Drop for MessageBusStub {
 }
 
 impl MessageBusStub {
+    /// The transports' `Client::on_socket` check: `Reconnecting` once the socket has moved on.
+    fn refuse_stale_socket(&self, expected_socket: Option<u64>) -> Result<(), Error> {
+        if expected_socket.is_some_and(|socket| socket != self.link.restored_outages().socket) {
+            return Err(Error::Reconnecting);
+        }
+        Ok(())
+    }
+
     fn record_buffer_limit(&self, bound: Option<crate::transport::BufferBound>) {
         if let Some(bound) = bound {
             self.buffer_limits.write().unwrap().push(bound.limit);
@@ -358,10 +366,8 @@ impl MessageBus for MessageBusStub {
         Ok(mock_request(self, MockRoute::Request(request_id), message))
     }
 
-    fn send_executions_request(&self, request_id: RequestId, message: &[u8], expected_session: Option<u64>) -> Result<InternalSubscription, Error> {
-        if expected_session.is_some_and(|session| session != MessageBus::restored_outages(self).socket) {
-            return Err(Error::Reconnecting);
-        }
+    fn send_executions_request(&self, request_id: RequestId, message: &[u8], expected_socket: Option<u64>) -> Result<InternalSubscription, Error> {
+        self.refuse_stale_socket(expected_socket)?;
         MessageBus::send_request_capped(self, request_id, message, None)
     }
 
@@ -426,15 +432,13 @@ impl MessageBus for MessageBusStub {
         Ok(subscription)
     }
 
-    fn send_shared_request_in_session(
+    fn send_shared_request_on_socket(
         &self,
         message_type: OutgoingMessages,
         message: &[u8],
-        expected_session: Option<u64>,
+        expected_socket: Option<u64>,
     ) -> Result<InternalSubscription, Error> {
-        if expected_session.is_some_and(|session| session != MessageBus::restored_outages(self).socket) {
-            return Err(Error::Reconnecting);
-        }
+        self.refuse_stale_socket(expected_socket)?;
         Ok(mock_request(self, MockRoute::Shared(message_type), message))
     }
 
@@ -545,11 +549,9 @@ impl AsyncMessageBus for MessageBusStub {
         &self,
         request_id: RequestId,
         message: Vec<u8>,
-        expected_session: Option<u64>,
+        expected_socket: Option<u64>,
     ) -> Result<AsyncInternalSubscription, Error> {
-        if expected_session.is_some_and(|session| session != AsyncMessageBus::restored_outages(self).socket) {
-            return Err(Error::Reconnecting);
-        }
+        self.refuse_stale_socket(expected_socket)?;
         self.executions_requests.write().unwrap().push(request_id);
         Ok(self.seeded_subscription(message))
     }
@@ -558,15 +560,13 @@ impl AsyncMessageBus for MessageBusStub {
         Ok(self.seeded_subscription(message))
     }
 
-    async fn send_shared_request_in_session(
+    async fn send_shared_request_on_socket(
         &self,
         _message_type: OutgoingMessages,
         message: Vec<u8>,
-        expected_session: Option<u64>,
+        expected_socket: Option<u64>,
     ) -> Result<AsyncInternalSubscription, Error> {
-        if expected_session.is_some_and(|session| session != AsyncMessageBus::restored_outages(self).socket) {
-            return Err(Error::Reconnecting);
-        }
+        self.refuse_stale_socket(expected_socket)?;
         Ok(self.seeded_subscription(message))
     }
 
