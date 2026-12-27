@@ -302,8 +302,9 @@ pub(crate) fn refuse_while_tws_lost(request: OutgoingMessages, tws: link_state::
 }
 
 /// A `Client::on_socket` request's write-gate check: the socket must still be
-/// `expected_socket`, then [`refuse_while_tws_lost`] applies. Both run under the
-/// gate, so the link state read is the expected socket's, not a replacement's.
+/// `expected_socket` ([`Error::SocketReplaced`] otherwise), then
+/// [`refuse_while_tws_lost`] applies. Both run under the gate, so the link state
+/// read is the expected socket's, not a replacement's.
 #[cfg(any(feature = "sync", feature = "async"))]
 #[derive(Clone, Copy)]
 pub(crate) struct SocketRequest {
@@ -321,8 +322,12 @@ impl SocketRequest {
     }
 
     fn check(self, link: &link_state::LinkWatch) -> Result<(), Error> {
-        if self.expected_socket != link.restored_outages().socket {
-            return Err(Error::Reconnecting);
+        let current = link.restored_outages().socket;
+        if self.expected_socket != current {
+            return Err(Error::SocketReplaced {
+                expected: self.expected_socket,
+                current,
+            });
         }
         refuse_while_tws_lost(self.message_type, link.tws())
     }

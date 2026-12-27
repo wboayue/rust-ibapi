@@ -24,9 +24,12 @@ impl Client {
     /// Pass [`RestoredOutages::socket`](crate::notices::RestoredOutages::socket) as read
     /// from [`Client::restored_outages`] on this client, not [`LinkState::session`](crate::notices::LinkState::session),
     /// which counts something else. Each request checks the socket under the same gate that
-    /// excludes a reconnect: if the socket has been replaced, or a reconnect is in progress, it
-    /// returns [`Error::Reconnecting`] and writes nothing. A replaced socket never matches
-    /// again, so read a new `socket` and restart the recovery rather than resend on this handle.
+    /// excludes a reconnect, and writes nothing if it fails. While a reconnect is in progress it
+    /// returns [`Error::Reconnecting`]. Once the socket has been replaced it returns
+    /// [`Error::SocketReplaced`], which never clears on this handle: read a new `socket` and
+    /// restart the recovery rather than resend. A handle whose socket is already gone can still
+    /// get `Reconnecting` mid-reconnect; the resend after `wait_connected` then returns
+    /// `SocketReplaced`.
     ///
     /// # Examples
     ///

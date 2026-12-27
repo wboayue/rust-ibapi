@@ -5010,13 +5010,12 @@ async fn recovery_requests_refuse_replacement_socket() {
         requests.executions(crate::orders::ExecutionFilter::default()).await.map(|_| ()),
     ];
 
-    assert_ne!(expected, client.restored_outages().socket);
+    let current = client.restored_outages().socket;
     assert_eq!(before, stream.captured(), "recovery request reached the replacement socket");
     for result in results {
-        assert!(matches!(result, Err(Error::Reconnecting)), "{result:?}");
-        assert!(result.is_err_and(|error| error.is_unsent()));
+        assert_socket_replaced(result, expected, current);
     }
-    let current = client.on_socket(client.restored_outages().socket);
+    let current = client.on_socket(current);
     assert!(matches!(current.open_orders().await, Err(Error::TwsLinkLost)));
     assert_eq!(before, stream.captured());
 }
@@ -5052,7 +5051,8 @@ async fn recovery_requests_match_plain_wire_bytes() {
 async fn recovery_execution_refuses_socket_replaced_while_throttled() {
     let (stream, bus) = make_bus();
     let client = crate::Client::stubbed(bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
-    let requests = client.on_socket(client.restored_outages().socket);
+    let expected = client.restored_outages().socket;
+    let requests = client.on_socket(expected);
     bus.set_rate_limiter(crate::RateLimiter::per_second(1));
     bus.send_message(b"spends-the-burst".to_vec()).await.unwrap();
 
@@ -5067,8 +5067,45 @@ async fn recovery_execution_refuses_socket_replaced_while_throttled() {
     let result = send.await.map(|_| ());
 
     assert_eq!(before, stream.captured(), "queued execution request reached the replacement socket");
-    assert!(matches!(result, Err(Error::Reconnecting)), "{result:?}");
-    assert!(result.is_err_and(|error| error.is_unsent()));
+    assert_socket_replaced(result, expected, client.restored_outages().socket);
+}
+
+/// A shared request reads its session before the throttle, so the reset behind the replaced
+/// socket also fails the session compare; the socket check runs first.
+#[tokio::test(start_paused = true)]
+async fn recovery_open_orders_refuses_socket_replaced_while_throttled() {
+    let (stream, bus) = make_bus();
+    let client = crate::Client::stubbed(bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+    let expected = client.restored_outages().socket;
+    let requests = client.on_socket(expected);
+    bus.set_rate_limiter(crate::RateLimiter::per_second(1));
+    bus.send_message(b"spends-the-burst".to_vec()).await.unwrap();
+
+    let mut send = std::pin::pin!(requests.open_orders());
+    tokio::select! {
+        biased;
+        result = &mut send => panic!("expected a send waiting on the rate limiter, got {:?}", result.map(|_| ())),
+        () = tokio::task::yield_now() => {}
+    }
+    reconnect_for_recovery(&stream, &bus).await;
+    let before = stream.captured();
+    let result = send.await.map(|_| ());
+
+    assert_eq!(before, stream.captured(), "queued open-orders request reached the replacement socket");
+    assert_socket_replaced(result, expected, client.restored_outages().socket);
+}
+
+/// An `on_socket` refusal on a replaced socket: unsent, and not a wait-and-resend error.
+fn assert_socket_replaced(result: Result<(), Error>, expected: u64, current: u64) {
+    assert_ne!(expected, current);
+    match result {
+        Err(error @ Error::SocketReplaced { expected: e, current: c }) => {
+            assert_eq!((e, c), (expected, current));
+            assert!(error.is_unsent());
+            assert!(!error.is_connection_lost(), "resending on the same handle cannot succeed");
+        }
+        other => panic!("expected SocketReplaced, got {other:?}"),
+    }
 }
 
 async fn reconnect_for_recovery(stream: &MemoryStream, bus: &Arc<AsyncTcpMessageBus<MemoryStream>>) {

@@ -630,14 +630,15 @@ impl<S: Stream> TcpMessageBus<S> {
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(TryLockError::WouldBlock) => return Err(self.ended_reason(Error::Reconnecting)),
         };
-        // Before the session compare, so `ConnectionFailed` and `Shutdown` win over
-        // `Reconnecting`.
+        // Both before the session compare, so `ConnectionFailed` and `Shutdown` win over
+        // `Reconnecting`, and so does `SocketReplaced`: a reset moves both counters, and
+        // resending on the same `on_socket` handle cannot clear a replaced socket.
         self.ensure_connected()?;
-        if session.is_some_and(|session| session != self.session_generation()) {
-            return Err(Error::Reconnecting);
-        }
         if let Some(socket) = socket {
             socket.check(&self.connection.notice_broadcaster.link)?;
+        }
+        if session.is_some_and(|session| session != self.session_generation()) {
+            return Err(Error::Reconnecting);
         }
         self.connection.write_message(message)
     }
