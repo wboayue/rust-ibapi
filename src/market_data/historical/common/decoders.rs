@@ -62,7 +62,7 @@ fn parse_yyyymmdd(text: &str) -> Result<Date, Error> {
 /// Parses the wire-verified renderings of `HistoricalDataEnd.start_date_str`
 /// and `end_date_str` (see docs/wire-facts/market-data.md).
 ///
-/// - Unix seconds, captured on TWS server 228 with `formatDate=2`.
+/// - Unix seconds, sent by TWS 10.54 for intraday bars with `formatDate=2`.
 /// - Instrument timezone (default): `YYYYMMDD HH:MM:SS <zone>`, a wall clock in the
 ///   named zone. The zone name may contain spaces (`China Standard Time`), so
 ///   everything after the time is the zone.
@@ -74,11 +74,12 @@ fn parse_yyyymmdd(text: &str) -> Result<Date, Error> {
 ///
 /// Anything else is rejected loudly rather than guessed at: a zone-less wall clock
 /// resolved in the wrong zone is a silently wrong instant. Candidate shapes seen on
-/// other messages or older APIs are tracked in #904.
+/// other messages or older APIs are tracked in #904. That includes the bare `YYYYMMDD`
+/// TWS 10.54 sends for daily, weekly and monthly bars: a date is not an instant, and read
+/// as Unix seconds it lands in August 1970.
 fn parse_historical_data_end_timestamp(text: &str) -> Result<OffsetDateTime, Error> {
     let text = text.trim();
-    let digits = text.strip_prefix('-').unwrap_or(text);
-    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+    if text.len() > "YYYYMMDD".len() && text.bytes().all(|b| b.is_ascii_digit()) {
         return parse_unix_seconds_str(text);
     }
     if let Some(utc) = parse_utc_rendering(text) {

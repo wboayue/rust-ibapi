@@ -28,7 +28,7 @@ shape below, with the gateway version and API date/time setting that produced it
 | --- | --- | --- |
 | `20260101 09:30:00 US/Eastern` | default "instrument timezone" setting; fixtures since 2.x; TWS 223 in [`HistoricalDataEnd` timestamps on TWS](wire-facts/market-data.md#historicaldataend-timestamps-on-tws) | wall clock in the named zone; the zone is everything after the time (`China Standard Time` works) |
 | `20260910-04:33:56` | IB Gateway 10.50, "Send instrument-specific attributes ... in: UTC format", raw capture in #808 | UTC |
-| `1797622800` | TWS 228, `formatDate=2`, [raw capture](wire-facts/market-data.md#epoch-second-end-markers-on-tws-1054) | Unix seconds |
+| `1797622800` | TWS 10.54, intraday bars, `formatDate=2`, [raw capture](wire-facts/market-data.md#epoch-second-and-date-end-markers-on-tws-1054) | Unix seconds |
 
 ### Candidates (rejected today: parse error)
 
@@ -40,6 +40,7 @@ Promote one only with a capture (`IBAPI_RAW_CAPTURE_DIR`), recording the gateway
 | `20260101  09:30:00 ...` (two spaces) | ib_insync e286b0b; old text `historicalDataEnd` | capture on protobuf transport; if seen, collapse whitespace rather than special-case |
 | `2026-01-01 09:30:00[.0]` | news `try_parse_time_as_utc` parses this on `NewsHeadline`; ib_async#230 | capture; if seen, share the parser with `src/news/common/decoders.rs` |
 | `2026-01-01 09:30:00 UTC` | dashed date + zone | capture |
+| `20261224` | TWS 10.54, daily, weekly and monthly bars, [raw capture](wire-facts/market-data.md#epoch-second-and-date-end-markers-on-tws-1054) | captured; needs a type change, since `HistoricalData::start` / `end` are `OffsetDateTime` and a date is not an instant |
 
 ### Consolidation, when triggered
 
