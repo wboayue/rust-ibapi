@@ -609,6 +609,15 @@ impl Client {
     /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice)
     /// (via [`futures::StreamExt::next`] on the [`Subscription`](crate::subscriptions::Subscription) stream).
     ///
+    /// Code 100 ("Max rate of messages per second has been exceeded") is delivered here
+    /// whatever id its frame carries, and
+    /// [`Notice::request_id`](crate::notices::Notice::request_id) is `None`. On the paper
+    /// Gateway the id was the wire type of the message that went over the rate (209 for
+    /// contract details, 259 for market data type requests), not a request or an order; the
+    /// client reads no code-100 id as one, and does not keep the message type. With the
+    /// gateway set to reject messages above the rate, TWS sends one for each breach and closes
+    /// the connection after the third (live: 2026-12-10, paper).
+    ///
     /// # Note on handshake-time notices
     ///
     /// Notices emitted during the connection handshake — the typical

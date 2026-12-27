@@ -71,6 +71,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `subscribe_with_updates` (sync and async). Previously it was sent, and TWS refused it with
   error 162 "invalid step: 1": for an `S` count over 2000 and for any `D`, `W`, `M` or `Y`
   count. `between(..).fetch()` splits a longer range (#1599).
+- Error 100 ("Max rate of messages per second has been exceeded") now arrives on
+  `Client::notice_stream()` (sync and async), with `Notice::request_id` `None`. Previously it
+  went to `order_update_stream()` and to the order whose id matched the frame's, ending that
+  order's subscription, or only to the log when neither was open. On the paper Gateway TWS put
+  the wire type of the over-rate message in the frame's id (209 for a contract details
+  request), not a request or order id (#1596).
 
 ### Deprecated
 

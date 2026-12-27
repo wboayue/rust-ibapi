@@ -113,6 +113,13 @@ pub(crate) const ORDER_PRESET_TIF_CODE: i32 = 10349;
 /// (`docs/wire-facts/orders.md#short-sales-locate-hold-and-not-available-for-short-sale`).
 pub(crate) const ORDER_HELD_FOR_LOCATE_CODE: i32 = 404;
 
+/// "Max rate of messages per second has been exceeded". TWS sends one per breach and closes the
+/// connection after the third; until then it answers the requests. The frame's id was the wire
+/// type of the message that went over (contract details and market data type requests), not a
+/// request or an order, and the client reads every code-100 id that way (live: 2026-12-10, paper;
+/// `docs/wire-facts/protocol.md#code-100-counts-message-rate-breaches-and-the-third-closes-the-connection`).
+pub(crate) const MESSAGE_RATE_EXCEEDED_CODE: i32 = 100;
+
 /// "No security definition has been found for the request".
 pub(crate) const NO_SECURITY_DEFINITION_CODE: i32 = 200;
 
