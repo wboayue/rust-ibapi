@@ -304,6 +304,11 @@ mod async_tests {
     }
 }
 
+/// The pacing refusal's text, as the paper Gateway sent it for historical bar requests
+/// (`docs/wire-facts/market-data.md#one-second-bar-requests-are-refused-under-three-pacing-rules`).
+/// Not probed for tick requests.
+const PACING_MESSAGE: &str = "Historical Market Data Service error message:Historical data request pacing violation";
+
 // A stub built with ordered responses serves the same page to every request. When the page's
 // earliest tick is after `start`, paging asks for the ticks before it; the repeated page then holds
 // nothing before that end, and paging stops as at an empty page.
@@ -481,11 +486,7 @@ mod sync_between_tests {
     fn between_failing_after_a_page_keeps_its_ticks() {
         let (client, bus) = create_blocking_test_client_with_responses_per_request(vec![
             vec![page()],
-            vec![proto_error_response(
-                TEST_REQ_ID_FIRST + 1,
-                162,
-                "Historical Market Data Service error message:pacing violation",
-            )],
+            vec![proto_error_response(TEST_REQ_ID_FIRST + 1, 162, super::PACING_MESSAGE)],
         ]);
         let contract = Contract::stock("AAPL").build();
 
@@ -498,7 +499,7 @@ mod sync_between_tests {
 
         assert_eq!(prices(&error.ticks), vec![7_100.25, 7_101.50]);
         assert_eq!(error.from, Some(datetime!(2026-11-13 14:28:35 UTC)));
-        assert_tws_error_message(error.error, 162, "pacing violation");
+        assert_tws_error_message(error.error, 162, super::PACING_MESSAGE);
         assert_request_ends(&bus, &contract, &[datetime!(2026-11-13 14:30:00 UTC), datetime!(2026-11-13 14:28:35 UTC)]);
     }
 
@@ -794,11 +795,7 @@ mod sync_between_tests {
     fn latest_failing_after_a_page_keeps_its_ticks() {
         let (client, bus) = create_blocking_test_client_with_responses_per_request(vec![
             vec![page()],
-            vec![proto_error_response(
-                TEST_REQ_ID_FIRST + 1,
-                162,
-                "Historical Market Data Service error message:pacing violation",
-            )],
+            vec![proto_error_response(TEST_REQ_ID_FIRST + 1, 162, super::PACING_MESSAGE)],
         ]);
         let contract = Contract::stock("AAPL").build();
 
@@ -811,7 +808,7 @@ mod sync_between_tests {
 
         assert_eq!(prices(&error.ticks), vec![7_100.25, 7_101.50]);
         assert_eq!(error.from, Some(datetime!(2026-11-13 14:28:35 UTC)));
-        assert_tws_error_message(error.error, 162, "pacing violation");
+        assert_tws_error_message(error.error, 162, super::PACING_MESSAGE);
         assert_request_ends(&bus, &contract, &[datetime!(2026-11-13 14:30:00 UTC), datetime!(2026-11-13 14:28:35 UTC)]);
     }
 
@@ -1055,11 +1052,7 @@ mod async_between_tests {
     async fn between_failing_after_a_page_keeps_its_ticks() {
         let (client, bus) = create_test_client_with_responses_per_request(vec![
             vec![page()],
-            vec![proto_error_response(
-                TEST_REQ_ID_FIRST + 1,
-                162,
-                "Historical Market Data Service error message:pacing violation",
-            )],
+            vec![proto_error_response(TEST_REQ_ID_FIRST + 1, 162, super::PACING_MESSAGE)],
         ]);
         let contract = Contract::stock("AAPL").build();
 
@@ -1072,7 +1065,7 @@ mod async_between_tests {
 
         assert_eq!(prices(&error.ticks), vec![7_100.375, 7_100.625]);
         assert_eq!(error.from, Some(datetime!(2026-11-23 09:17:00 UTC)));
-        assert_tws_error_message(error.error, 162, "pacing violation");
+        assert_tws_error_message(error.error, 162, super::PACING_MESSAGE);
         assert_request_ends(&bus, &contract, &[datetime!(2026-11-23 09:17:02 UTC), datetime!(2026-11-23 09:17:00 UTC)]);
     }
 
@@ -1405,11 +1398,7 @@ mod async_between_tests {
     async fn latest_failing_after_a_page_keeps_its_ticks() {
         let (client, bus) = create_test_client_with_responses_per_request(vec![
             vec![page()],
-            vec![proto_error_response(
-                TEST_REQ_ID_FIRST + 1,
-                162,
-                "Historical Market Data Service error message:pacing violation",
-            )],
+            vec![proto_error_response(TEST_REQ_ID_FIRST + 1, 162, super::PACING_MESSAGE)],
         ]);
         let contract = Contract::stock("AAPL").build();
 
@@ -1422,7 +1411,7 @@ mod async_between_tests {
 
         assert_eq!(prices(&error.ticks), vec![7_100.375, 7_100.625]);
         assert_eq!(error.from, Some(datetime!(2026-11-23 09:17:00 UTC)));
-        assert_tws_error_message(error.error, 162, "pacing violation");
+        assert_tws_error_message(error.error, 162, super::PACING_MESSAGE);
         assert_request_ends(&bus, &contract, &[datetime!(2026-11-23 09:17:02 UTC), datetime!(2026-11-23 09:17:00 UTC)]);
     }
 
