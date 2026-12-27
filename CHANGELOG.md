@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Client::resubscribing_with_interruptions` (sync and async) works like `resubscribing` and also
+  yields `ResubscriptionItem::Interrupted` when TWS ends a keep-up-to-date historical bar request
+  with 10182: the notice, after the items TWS sent before it, and the request's session (the
+  counter `LinkState::session` reports), before the request is reopened (#1592).
 - `Action::closing_action()`: the side that closes a position the action opened, `Sell` for
   `Buy` and `Buy` for `Sell`, `SellShort` or `SellLong` (#1586).
 - `Client::peek_next_order_id()` (sync and async) returns the ID the next `next_order_id()`
@@ -20,6 +24,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Under the gateway's "UTC format" or "operator timezone" setting,
   `ContractDetails::last_trade_time` is not in `time_zone_id`'s zone; `last_trade` says which
   zone it is (#1591).
+- `Error::TicksInterrupted` (`TicksInterruptedError`, `HistoricalTickRows`): `historical_ticks`
+  terminals (`last`, `mid_point`, `bid_ask`, sync and async) return it, carrying the decoded
+  ticks and the original error, when a reply fails after delivering ticks and before its end
+  marker. A failure before any ticks arrive returns the original error, as before. Only a reply
+  TWS splits across frames can fail this way, and none has been seen split; code matching
+  `Error::Timeout`, `Error::UnexpectedEndOfStream` or `Error::Notice` there should also check
+  `TicksInterruptedError::error` (#1585).
+- `HistoricalTicksBetweenBuilder::request_timeout()` (sync and async) bounds every page and
+  retry of a `between` / `latest` paged tick request; on expiry `TicksBetweenError` keeps the
+  ticks already received and their resume boundary, `from` (#1590).
+- `HistoricalDataBuilder::request_timeout()` after `between` (sync and async) bounds a whole
+  `fetch`: every request and resend of a split range, the 0.5 s spacing between them, and the
+  wait for a `HistoricalPacer` slot. On expiry `fetch` returns `Error::Timeout`, or
+  `Error::BarsBetween` with the bars already fetched once the first request has finished.
+  `subscribe` with one set fails with `Error::InvalidArgument` (#1611).
+- `Client::restored_outages()` returns the socket generation and its completed TWS-to-IB
+  link outage count in one snapshot. Sync and async callers can compare readings even if
+  they miss the notices (#1587).
+- `Client::on_socket(socket)` returns a handle whose `open_orders`, `all_open_orders`,
+  `completed_orders` and `executions` are written only on the API socket that
+  `RestoredOutages::socket` named. After a reconnect they return `Error::Reconnecting`
+  and write nothing, so order recovery can't reach TWS on a replacement socket (#1589).
 - `Notice::is_hmds_no_data()` is public: `true` for error 162 with the text "HMDS query
   returned no data", a historical data request that matched no data. Error 162 also carries
   rejections such as a pacing violation, and only the message distinguishes between them (#1595).
@@ -38,6 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Dropping or cancelling the last `account_updates` subscription for an account sends an
+  unsubscribe that names the account, as the reference client does. An IB Gateway managing
+  several accounts ignored the unnamed cancel: no 2100, and the account's frames kept arriving.
+  A single-account login was not affected (#1600, #1601, #1604).
 - A bracket or an attached adjustable stop on a `sell_short` or `sell_long` order built its child
   orders as sells (`SLONG` for a `sell_short` order, `SSHORT` for a `sell_long` one), so no child
   bought back what the parent sold. TWS may reject such a child; an account that accepts it would

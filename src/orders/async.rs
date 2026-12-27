@@ -17,6 +17,33 @@ use super::*;
 use crate::common::deadline::deadline_after;
 
 impl Client {
+    /// Restricts order and execution queries to a specific API socket.
+    ///
+    /// Pass [`RestoredOutages::socket`](crate::notices::RestoredOutages::socket) as read
+    /// from [`Client::restored_outages`] on this client, not [`LinkState::session`](crate::notices::LinkState::session),
+    /// which counts something else. Each request checks the socket under the same gate that
+    /// excludes a reconnect: if the socket has been replaced, or a reconnect is in progress, it
+    /// returns [`Error::Reconnecting`] and writes nothing. A replaced socket never matches
+    /// again, so read a new `socket` and restart the recovery rather than resend on this handle.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::Client;
+    ///
+    /// # async fn reconcile(client: &Client) -> Result<(), ibapi::Error> {
+    /// let expected_socket = client.restored_outages().socket;
+    /// let orders = client.on_socket(expected_socket).open_orders().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn on_socket(&self, socket: u64) -> OrderRequests<'_, Self> {
+        OrderRequests {
+            client: self,
+            expected_socket: Some(socket),
+        }
+    }
+
     /// Start building an order for the given contract
     ///
     /// This is the primary API for creating orders, providing a fluent interface
@@ -837,14 +864,7 @@ impl Client {
     /// }
     /// ```
     pub async fn completed_orders(&self, api_only: ApiOnly) -> Result<Subscription<crate::orders::CompletedOrder>, Error> {
-        let request = encoders::encode_completed_orders(api_only)?;
-
-        let internal_subscription = self.send_shared_request(OutgoingMessages::RequestCompletedOrders, request).await?;
-        Ok(Subscription::new_from_internal_simple(
-            internal_subscription,
-            self.message_bus.clone(),
-            self.decoder_context(),
-        ))
+        self.order_requests().completed_orders(api_only).await
     }
 
     /// Requests all open orders placed by this specific API client (identified by the API client id).
@@ -881,14 +901,7 @@ impl Client {
     /// }
     /// ```
     pub async fn open_orders(&self) -> Result<Subscription<Orders>, Error> {
-        let request = encoders::encode_open_orders()?;
-
-        let internal_subscription = self.send_shared_request(OutgoingMessages::RequestOpenOrders, request).await?;
-        Ok(Subscription::new_from_internal_simple(
-            internal_subscription,
-            self.message_bus.clone(),
-            self.decoder_context(),
-        ))
+        self.order_requests().open_orders().await
     }
 
     /// Requests all *current* open orders in associated accounts.
@@ -934,14 +947,7 @@ impl Client {
     /// }
     /// ```
     pub async fn all_open_orders(&self) -> Result<Subscription<Orders>, Error> {
-        let request = encoders::encode_all_open_orders()?;
-
-        let internal_subscription = self.send_shared_request(OutgoingMessages::RequestAllOpenOrders, request).await?;
-        Ok(Subscription::new_from_internal_simple(
-            internal_subscription,
-            self.message_bus.clone(),
-            self.decoder_context(),
-        ))
+        self.order_requests().all_open_orders().await
     }
 
     /// Requests status updates about future orders placed from TWS. Can only be used with client ID 0.
@@ -1033,16 +1039,7 @@ impl Client {
     /// }
     /// ```
     pub async fn executions(&self, filter: ExecutionFilter) -> Result<Subscription<Executions>, Error> {
-        let request_id = self.mint_request_id();
-        let request = encoders::encode_executions(request_id.raw(), &filter)?;
-        let internal_subscription = self.message_bus.send_executions_request(request_id, request).await?;
-        Ok(Subscription::new_from_internal(
-            internal_subscription,
-            self.message_bus.clone(),
-            Some(request_id.raw()),
-            None,
-            self.decoder_context(),
-        ))
+        self.order_requests().executions(filter).await
     }
 
     /// Streams one order's status updates.
@@ -1452,6 +1449,72 @@ impl Client {
     /// ```
     pub fn exercise_options<'a>(&'a self, contract: &'a Contract) -> ExerciseOptionsBuilder<'a, Self> {
         ExerciseOptionsBuilder::new(self, contract)
+    }
+
+    fn order_requests(&self) -> OrderRequests<'_, Self> {
+        OrderRequests {
+            client: self,
+            expected_socket: None,
+        }
+    }
+}
+
+impl OrderRequests<'_, Client> {
+    /// Requests completed orders with the selected API filter.
+    /// See [`Client::completed_orders`] for request and reply details.
+    pub async fn completed_orders(&self, api_only: ApiOnly) -> Result<Subscription<crate::orders::CompletedOrder>, Error> {
+        let request = encoders::encode_completed_orders(api_only)?;
+        self.shared(OutgoingMessages::RequestCompletedOrders, request).await
+    }
+
+    /// Requests open orders for this API client.
+    /// See [`Client::open_orders`] for request and reply details.
+    pub async fn open_orders(&self) -> Result<Subscription<Orders>, Error> {
+        let request = encoders::encode_open_orders()?;
+        self.shared(OutgoingMessages::RequestOpenOrders, request).await
+    }
+
+    /// Requests open orders across API clients.
+    /// See [`Client::all_open_orders`] for request and reply details.
+    pub async fn all_open_orders(&self) -> Result<Subscription<Orders>, Error> {
+        let request = encoders::encode_all_open_orders()?;
+        self.shared(OutgoingMessages::RequestAllOpenOrders, request).await
+    }
+
+    /// Requests executions matching the filter.
+    /// See [`Client::executions`] for request and reply details.
+    pub async fn executions(&self, filter: ExecutionFilter) -> Result<Subscription<Executions>, Error> {
+        let request_id = self.client.mint_request_id();
+        let request = encoders::encode_executions(request_id.raw(), &filter)?;
+        let internal_subscription = self
+            .client
+            .message_bus
+            .send_executions_request(request_id, request, self.expected_socket)
+            .await?;
+        Ok(Subscription::new_from_internal(
+            internal_subscription,
+            self.client.message_bus.clone(),
+            Some(request_id.raw()),
+            None,
+            self.client.decoder_context(),
+        ))
+    }
+
+    async fn shared<T: crate::subscriptions::StreamDecoder<T>>(
+        &self,
+        message_type: OutgoingMessages,
+        request: Vec<u8>,
+    ) -> Result<Subscription<T>, Error> {
+        let subscription = self
+            .client
+            .message_bus
+            .send_shared_request_on_socket(message_type, request, self.expected_socket)
+            .await?;
+        Ok(Subscription::new_from_internal_simple(
+            subscription,
+            self.client.message_bus.clone(),
+            self.client.decoder_context(),
+        ))
     }
 }
 

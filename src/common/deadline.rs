@@ -38,6 +38,11 @@ pub(crate) fn deadline_after<I: Clock>(timeout: Duration) -> Option<I> {
     I::now().plus(timeout)
 }
 
+/// The earlier of two optional deadlines; `None` only when both are.
+pub(crate) fn earliest<I: Ord>(a: Option<I>, b: Option<I>) -> Option<I> {
+    a.into_iter().chain(b).min()
+}
+
 #[cfg(test)]
 #[path = "deadline_tests.rs"]
 mod tests;

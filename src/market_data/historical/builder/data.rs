@@ -41,6 +41,7 @@ pub struct HistoricalDataBuilder<'a, C, D = Missing> {
     trading_hours: TradingHours,
     dates: D,
     buffer_limit: Option<usize>,
+    request_timeout: Option<std::time::Duration>,
     // In a `Mutex` only so the builder stays `Sync` for an `on_sent` that is not; never locked.
     on_sent: Mutex<Box<OnSent<'a>>>,
 }
@@ -56,6 +57,7 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
             trading_hours: TradingHours::Regular,
             dates: Missing,
             buffer_limit: None,
+            request_timeout: None,
             // A zero-sized closure: boxing it does not allocate.
             on_sent: Mutex::new(Box::new(|_| {})),
         }
@@ -205,6 +207,49 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
     /// ```
     pub fn between(self, start: OffsetDateTime, end: OffsetDateTime) -> HistoricalDataBuilder<'a, C, Between> {
         self.with_dates(Between { start, end })
+    }
+}
+
+impl<C> HistoricalDataBuilder<'_, C, Between> {
+    /// Set a time budget for the whole [`fetch`](HistoricalDataBuilder::fetch), every request
+    /// and resend of a split range included, starting when the request starts (on the async
+    /// client, when the future is first polled).
+    ///
+    /// Each request waits for its reply until the earlier of this deadline and the client's
+    /// one-shot bound. The deadline also bounds the 0.5 s spacing between the requests of a split
+    /// range and the wait for a [`HistoricalPacer`](crate::market_data::historical::HistoricalPacer)
+    /// slot: a request whose slot comes at or after it takes no slot and is not sent. By default only the one-shot bound
+    /// applies, per request. A duration beyond the clock's range leaves the budget unset.
+    ///
+    /// On expiry, `fetch` returns [`Error::Timeout`] if the first request had not finished, and
+    /// otherwise [`Error::BarsBetween`] with [`Error::Timeout`] as its cause and the bars fetched
+    /// before it: fetch `between(start, partial.fetched.start)` to finish the range. The send
+    /// itself, including a wait at the client's rate limiter, is not bounded and can delay the
+    /// return past the deadline.
+    ///
+    /// `subscribe` sends one request and has no budget: with one set, it fails with
+    /// [`Error::InvalidArgument`] and sends nothing.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::BarSize;
+    /// use std::time::Duration;
+    /// use time::macros::datetime;
+    ///
+    /// # fn example(client: &ibapi::Client) {
+    /// let contract = Contract::stock("AAPL").build();
+    /// // An hour of 1-second bars, two requests' worth, within 30 seconds in all.
+    /// let request = client
+    ///     .historical_data(&contract, BarSize::Sec)
+    ///     .between(datetime!(2026-12-23 15:00 UTC), datetime!(2026-12-23 16:00 UTC))
+    ///     .request_timeout(Duration::from_secs(30));
+    /// # }
+    /// ```
+    pub fn request_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.request_timeout = Some(timeout);
+        self
     }
 }
 
@@ -481,6 +526,7 @@ println!("received {} bars", data.bars.len());
             trading_hours: self.trading_hours,
             dates,
             buffer_limit: self.buffer_limit,
+            request_timeout: self.request_timeout,
             on_sent: self.on_sent,
         }
     }
@@ -521,6 +567,11 @@ impl<C, D: DateSpec> HistoricalDataBuilder<'_, C, D> {
     }
 
     fn resolve_for_subscribe(&self) -> Result<Resolved, Error> {
+        if self.request_timeout.is_some() {
+            return Err(Error::InvalidArgument(
+                "historical_data().subscribe(): request_timeout applies to .fetch() only".to_owned(),
+            ));
+        }
         let resolved = self.dates.resolve(self.contract, self.bar_size)?;
         if let (Some(_), Some((start, end))) = (self.bar_pages(&resolved), resolved.range) {
             return Err(ValidationError::InvalidRange {
@@ -574,7 +625,8 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     ///
     /// For a `between` range over 2000 seconds of one-second bars, this sends one request per
     /// 2000 seconds or less, starting at least 0.5 seconds apart, each with its own one-shot
-    /// timeout. An HMDS no-data reply (error 162,
+    /// timeout; [`request_timeout`](HistoricalDataBuilder::request_timeout) bounds them all.
+    /// An HMDS no-data reply (error 162,
     /// [`Notice::is_hmds_no_data`](crate::notices::Notice::is_hmds_no_data)) counts as an empty
     /// page; when every request draws one, the first is returned, as for a single request. IB
     /// documents a limit of 60 requests for bars of 30 seconds or less in any ten minutes, shared
@@ -667,10 +719,20 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
         let pages = self.bar_pages(&resolved);
         let request = self.bar_request(resolved.end_date, resolved.duration);
         let (client, request_id, mut on_sent) = (self.client, self.request_id, into_callback(self.on_sent));
+        let request_deadline = self
+            .request_timeout
+            .and_then(crate::common::deadline::deadline_after::<std::time::Instant>);
         if let Some(pages) = pages {
-            return crate::market_data::historical::sync::historical_data_between(client, request, request_id, pages, &mut *on_sent);
+            return crate::market_data::historical::sync::historical_data_between(
+                client,
+                request,
+                request_id,
+                pages,
+                request_deadline,
+                &mut *on_sent,
+            );
         }
-        let data = crate::market_data::historical::sync::historical_data(client, request, request_id, &mut *on_sent)?;
+        let data = crate::market_data::historical::sync::historical_data(client, request, request_id, request_deadline, &mut *on_sent)?;
         Ok(trim_to_range(data, resolved.range))
     }
 
@@ -719,8 +781,9 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::sync::Client, D> 
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
     /// [`Duration`] that is not positive; [`Error::InvalidArgument`] for
     /// [`ending`](HistoricalDataBuilder::ending) on a continuous future,
-    /// [`WhatToShow::AdjustedLast`] with an end date, [`WhatToShow::Schedule`], or a `buffer_limit`
-    /// outside `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT).
+    /// [`WhatToShow::AdjustedLast`] with an end date, [`WhatToShow::Schedule`], a `buffer_limit`
+    /// outside `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT), or a
+    /// [`request_timeout`](HistoricalDataBuilder::request_timeout).
     ///
     /// # Examples
     ///
@@ -877,7 +940,8 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     ///
     /// For a `between` range over 2000 seconds of one-second bars, this sends one request per
     /// 2000 seconds or less, starting at least 0.5 seconds apart, each with its own one-shot
-    /// timeout. An HMDS no-data reply (error 162,
+    /// timeout; [`request_timeout`](HistoricalDataBuilder::request_timeout) bounds them all.
+    /// An HMDS no-data reply (error 162,
     /// [`Notice::is_hmds_no_data`](crate::notices::Notice::is_hmds_no_data)) counts as an empty
     /// page; when every request draws one, the first is returned, as for a single request. IB
     /// documents a limit of 60 requests for bars of 30 seconds or less in any ten minutes, shared
@@ -974,10 +1038,21 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
         let pages = self.bar_pages(&resolved);
         let request = self.bar_request(resolved.end_date, resolved.duration);
         let (client, request_id, mut on_sent) = (self.client, self.request_id, into_callback(self.on_sent));
+        let request_deadline = self
+            .request_timeout
+            .and_then(crate::common::deadline::deadline_after::<tokio::time::Instant>);
         if let Some(pages) = pages {
-            return crate::market_data::historical::r#async::historical_data_between(client, request, request_id, pages, &mut *on_sent).await;
+            return crate::market_data::historical::r#async::historical_data_between(
+                client,
+                request,
+                request_id,
+                pages,
+                request_deadline,
+                &mut *on_sent,
+            )
+            .await;
         }
-        let data = crate::market_data::historical::r#async::historical_data(client, request, request_id, &mut *on_sent).await?;
+        let data = crate::market_data::historical::r#async::historical_data(client, request, request_id, request_deadline, &mut *on_sent).await?;
         Ok(trim_to_range(data, resolved.range))
     }
 
@@ -1026,8 +1101,9 @@ impl<'a, D: DateSpec> HistoricalDataBuilder<'a, crate::client::r#async::Client, 
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for a
     /// [`Duration`] that is not positive; [`Error::InvalidArgument`] for
     /// [`ending`](HistoricalDataBuilder::ending) on a continuous future,
-    /// [`WhatToShow::AdjustedLast`] with an end date, [`WhatToShow::Schedule`], or a `buffer_limit`
-    /// outside `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT).
+    /// [`WhatToShow::AdjustedLast`] with an end date, [`WhatToShow::Schedule`], a `buffer_limit`
+    /// outside `1..=`[`MAX_BUFFER_LIMIT`](crate::subscriptions::MAX_BUFFER_LIMIT), or a
+    /// [`request_timeout`](HistoricalDataBuilder::request_timeout).
     ///
     /// # Examples
     ///

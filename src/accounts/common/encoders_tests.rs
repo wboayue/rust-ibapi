@@ -120,8 +120,21 @@ fn encode_request_account_updates_works() {
 
 #[test]
 fn encode_cancel_account_updates_works() {
-    let bytes = super::encode_cancel_account_updates().unwrap();
+    let account = AccountId("DU123".to_string());
+    let bytes = super::encode_cancel_account_updates(Some(&account)).unwrap();
     assert_proto_msg_id(&bytes, OutgoingMessages::RequestAccountData);
+
+    use prost::Message;
+    let req = crate::proto::AccountDataRequest::decode(&bytes[4..]).unwrap();
+    assert_eq!(req.subscribe, Some(false));
+    assert_eq!(req.acct_code.as_deref(), Some("DU123"));
+}
+
+// Fallback only: `account_updates` always sets the context's account, but
+// `cancel_message` takes an optional context.
+#[test]
+fn encode_cancel_account_updates_without_account() {
+    let bytes = super::encode_cancel_account_updates(None).unwrap();
 
     use prost::Message;
     let req = crate::proto::AccountDataRequest::decode(&bytes[4..]).unwrap();
