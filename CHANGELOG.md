@@ -37,7 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Historical downloads and subscriptions of intraday bars decode the Unix-second timestamps
   TWS 10.54 sends in `HistoricalDataEnd`. Daily, weekly and monthly bars still fail there with
-  `Error::Parse`: TWS 10.54 sends a bare `YYYYMMDD`, which is not an instant (#1608).
+  `Error::Parse`: TWS 10.54 sends a bare `YYYYMMDD`, which is not an instant (#1608). On
+  10.54, `HistoricalData::start` / `end` are the first and last bar's start times, not the
+  requested window an earlier TWS sent at server 223.
 
 - Dropping or cancelling the last `account_updates` subscription for an account sends an
   unsubscribe that names the account, as the reference client does. An IB Gateway managing

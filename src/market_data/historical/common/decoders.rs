@@ -69,8 +69,10 @@ fn parse_yyyymmdd(text: &str) -> Result<Date, Error> {
 /// - UTC format: `YYYYMMDD-HH:MM:SS`, zone-less, the UTC shape documented since
 ///   TWS 10.17. Captured from a 10.50 gateway in #808.
 ///
-/// The gateway's "Send instrument-specific attributes ... in" setting selects
-/// the zoned or UTC text rendering.
+/// On the TWS captured at server 223 and the 10.50 Gateway, the "Send
+/// instrument-specific attributes ... in" setting selected the zoned or UTC text.
+/// On TWS 10.54 the request's `formatDate` selects the rendering: 1 gives the
+/// zoned text, 2 gives Unix seconds.
 ///
 /// Anything else is rejected loudly rather than guessed at: a zone-less wall clock
 /// resolved in the wrong zone is a silently wrong instant. Candidate shapes seen on

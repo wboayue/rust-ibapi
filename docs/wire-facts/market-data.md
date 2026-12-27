@@ -317,8 +317,8 @@ MES  daily  "20261125 06:50:06 US/Central"  "20261130 06:50:06 US/Central"
 
 #### Epoch-second and date end markers on TWS 10.54
 
-*Live 2026-12-18 19:56 UTC, US RTH, paper TWS, server 228, raw protobuf capture (messages 217
-and 308). AAPL SMART and MES March 2027 CME, TRADES, 1-minute bars, 300 S ending
+*Live 2026-12-18 19:56 UTC, US RTH, paper TWS 10.54, server 228, raw protobuf capture
+(messages 217 and 308). AAPL SMART and MES March 2027 CME, TRADES, 1-minute bars, 300 S ending
 20261218 19:45:00 UTC, `keepUpToDate=false`.*
 
 | Contract | formatDate | useRTH | First bar date | start_date_str | end_date_str |
