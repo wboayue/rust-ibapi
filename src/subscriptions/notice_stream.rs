@@ -5,7 +5,7 @@
 //! handles the *unrouted* notices — connectivity codes (1100/1101/1102),
 //! farm-status (2104/2105/2106/2107/2108), and any error/warning that lacks a
 //! request owner. Code 100 (message rate exceeded) arrives here whatever id
-//! its frame carries, since that id is a message type. Each call to
+//! its frame carries, since live that id was a message type. Each call to
 //! `Client::notice_stream` returns a fresh, independent notice stream; late
 //! subscribers do not see prior notices.
 //!

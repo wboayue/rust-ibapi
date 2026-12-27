@@ -5648,29 +5648,32 @@ fn pending_orders_notice_reaches_named_orders() -> Result<(), Error> {
     Ok(())
 }
 
-/// Code 100 with id 209 (live: the wire type of a contract details request)
-/// reaches the notice stream only: not order 209, not the order-update
-/// stream, and it fails no one-shot.
+/// Code 100 reaches the notice stream only: not order 209, not the
+/// order-update stream, and it fails no one-shot. Id 209 is the live case (the
+/// wire type of a contract details request); a request-less non-informational
+/// frame would otherwise fail the pending one-shots.
 #[test]
 fn message_rate_notice_reaches_the_notice_stream_only() -> Result<(), Error> {
     use crate::messages::MESSAGE_RATE_EXCEEDED_CODE;
     const MESSAGE_RATE_MSG: &str = "Max rate of messages per second has been exceeded:max=50 rec=109 (1)";
 
-    let (stream, bus) = make_bus();
-    let notice_stream = bus.notice_subscribe();
-    let updates = bus.create_order_update_subscription()?;
-    let one_shot = bus.send_shared_request(OutgoingMessages::RequestIds, &[])?;
-    let order_209 = bus.send_order_request(OrderId::from(209), &[])?;
+    for frame_id in [209, crate::transport::routing::UNSPECIFIED_REQUEST_ID] {
+        let (stream, bus) = make_bus();
+        let notice_stream = bus.notice_subscribe();
+        let updates = bus.create_order_update_subscription()?;
+        let one_shot = bus.send_shared_request(OutgoingMessages::RequestIds, &[])?;
+        let order_209 = bus.send_order_request(OrderId::from(209), &[])?;
 
-    stream.push_inbound(error_frame(209, MESSAGE_RATE_EXCEEDED_CODE, MESSAGE_RATE_MSG));
-    bus.dispatch()?;
+        stream.push_inbound(error_frame(frame_id, MESSAGE_RATE_EXCEEDED_CODE, MESSAGE_RATE_MSG));
+        bus.dispatch()?;
 
-    let notice = notice_stream.next_timeout(TICK).expect("notice stream missed code 100").expect_notice();
-    assert_eq!((notice.code, notice.request_id), (MESSAGE_RATE_EXCEEDED_CODE, None));
-    assert_eq!(notice.message, MESSAGE_RATE_MSG);
-    assert!(order_209.try_next_routed().is_none(), "order 209 got the frame");
-    assert!(updates.try_next_routed().is_none(), "order-update stream got the frame");
-    assert!(one_shot.try_next_routed().is_none(), "code 100 must not fail a one-shot shared request");
+        let notice = notice_stream.next_timeout(TICK).expect("notice stream missed code 100").expect_notice();
+        assert_eq!((notice.code, notice.request_id), (MESSAGE_RATE_EXCEEDED_CODE, None), "id {frame_id}");
+        assert_eq!(notice.message, MESSAGE_RATE_MSG, "id {frame_id}");
+        assert!(order_209.try_next_routed().is_none(), "id {frame_id}: order 209 got the frame");
+        assert!(updates.try_next_routed().is_none(), "id {frame_id}: order-update stream got the frame");
+        assert!(one_shot.try_next_routed().is_none(), "id {frame_id}: code 100 must not fail a one-shot");
+    }
     Ok(())
 }
 

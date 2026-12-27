@@ -361,19 +361,29 @@ fn order_update_notice_gating() {
 }
 
 /// Code 100 carries the wire type of the over-rate message as its id (live:
-/// 209 and 259). Whatever the id, it is a notice for the notice stream, with
-/// no id, and no order-update copy.
+/// 209 and 259), so it decodes as request-less; any other code keeps its id.
+#[test]
+fn decode_error_envelope_clears_message_rate_id() {
+    use crate::messages::MESSAGE_RATE_EXCEEDED_CODE;
+
+    let decode = |code| decode_error_envelope(&error_envelope(Some(209), Some(code), "").encode_to_vec()).unwrap();
+    assert_eq!(decode(MESSAGE_RATE_EXCEEDED_CODE).request_id, UNSPECIFIED_REQUEST_ID);
+    assert_eq!(decode(201).request_id, 209);
+}
+
+/// Whatever id a code-100 frame carries, it is a notice for the notice stream,
+/// with no id, and no order-update copy.
 #[test]
 fn classify_error_message_rate_is_notice_only() {
     use crate::messages::MESSAGE_RATE_EXCEEDED_CODE;
 
     for request_id in [209, 259, RequestId::nth(3).raw(), UNSPECIFIED_REQUEST_ID] {
-        let payload = DecodedError {
-            request_id,
-            error_code: MESSAGE_RATE_EXCEEDED_CODE,
-            error_message: "Max rate of messages per second has been exceeded:max=50 rec=109 (1)".into(),
-            ..Default::default()
-        };
+        let envelope = error_envelope(
+            Some(request_id),
+            Some(MESSAGE_RATE_EXCEEDED_CODE),
+            "Max rate of messages per second has been exceeded:max=50 rec=109 (1)",
+        );
+        let payload = decode_error_envelope(&envelope.encode_to_vec()).unwrap();
         assert!(order_update_notice(&payload).is_none(), "id {request_id}");
         match classify_error(payload) {
             ErrorDisposition::NoticeOnly(notice) => {

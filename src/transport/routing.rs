@@ -55,11 +55,22 @@ impl Default for DecodedError {
 /// missing id → `UNSPECIFIED_REQUEST_ID`, missing error_code → 0,
 /// missing `error_msg` → empty, missing or empty `advanced_order_reject_json` →
 /// `None`, missing error_time → `None`.
+///
+/// A [`MESSAGE_RATE_EXCEEDED_CODE`] frame's id was, live, the wire type of the message
+/// that went over the rate (209 for a contract details request), not a request
+/// or an order, so it decodes as `UNSPECIFIED_REQUEST_ID`. Every consumer of
+/// the decoded frame - routing, the order-update copy, `Notice::request_id`,
+/// handshake notices - then reads it as request-less.
 pub(crate) fn decode_error_envelope(raw_bytes: &[u8]) -> Option<DecodedError> {
     let envelope: crate::proto::ErrorMessage = prost::Message::decode(raw_bytes).ok()?;
+    let error_code = envelope.error_code.unwrap_or(0);
+    let request_id = match envelope.id {
+        Some(id) if error_code != MESSAGE_RATE_EXCEEDED_CODE => id,
+        _ => UNSPECIFIED_REQUEST_ID,
+    };
     Some(DecodedError {
-        request_id: envelope.id.unwrap_or(UNSPECIFIED_REQUEST_ID),
-        error_code: envelope.error_code.unwrap_or(0),
+        request_id,
+        error_code,
         error_message: envelope.error_msg.unwrap_or_default(),
         error_time: envelope.error_time,
         advanced_order_reject_json: envelope.advanced_order_reject_json.filter(|json| !json.is_empty()),
@@ -241,12 +252,8 @@ pub(crate) use crate::client::ids::UNSPECIFIED_REQUEST_ID;
 /// by the id's range alone ([`WireId::classify`]), so whether a request
 /// happens to be registered under the number cannot change the answer.
 /// A request-less 1104 that names orders is copied by its own disposition
-/// ([`ErrorDisposition::NoticeAndOrders`]). A [`MESSAGE_RATE_EXCEEDED_CODE`]
-/// frame is never order-bound: its id is a message type.
+/// ([`ErrorDisposition::NoticeAndOrders`]).
 pub(crate) fn order_update_notice(payload: &DecodedError) -> Option<Notice> {
-    if payload.error_code == MESSAGE_RATE_EXCEEDED_CODE {
-        return None;
-    }
     matches!(WireId::classify(payload.request_id), Some(WireId::Order(_))).then(|| Notice::from(payload.clone()))
 }
 
@@ -293,19 +300,18 @@ pub(crate) enum ErrorDisposition {
 /// Extracts the common policy so that `sync::route_error_message` and
 /// `async::route_error_message` are thin runtime-specific delivery shells.
 pub(crate) fn classify_error(payload: DecodedError) -> ErrorDisposition {
+    // Code 100 is about the connection, and its id was cleared on decode
+    // (`decode_error_envelope`). It fails no one-shot: TWS goes on answering
+    // the requests until the third frame closes the connection.
+    if payload.error_code == MESSAGE_RATE_EXCEEDED_CODE {
+        return ErrorDisposition::NoticeOnly(Notice::from(payload));
+    }
+
     // Informational frames (the same rule as `Notice::is_informational`) are
     // delivered as a `Notice`: they neither terminate the subscription nor,
     // when request-less, fail the pending one-shots. Code 0 - a code-less
     // frame, or the fallback for an undecodable one - is informational.
     let is_informational = is_informational_code(payload.error_code, &payload.error_message);
-
-    // The id of this frame is the wire type of the message that went over the
-    // rate (209 for a contract details request), which falls in the order
-    // range. It is about the connection: no request or order gets it, and it
-    // fails no one-shot, since TWS still answers the requests.
-    if payload.error_code == MESSAGE_RATE_EXCEEDED_CODE {
-        return ErrorDisposition::NoticeOnly(Notice::from(payload));
-    }
 
     match WireId::classify(payload.request_id) {
         None => {

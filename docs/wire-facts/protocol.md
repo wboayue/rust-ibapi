@@ -643,7 +643,9 @@ close), paper Gateway, server 226, async client, one new connection and client i
   frame to `notice_stream()` only, with `Notice::request_id` `None`.
 - **Not probed:** whether the count falls back after more than five minutes; a steady rate
   between 50 and 60 per second; which type the id reports when messages of several types go
-  over together; orders; a live account; TWS rather than Gateway.
+  over together; orders, including whether a code 100 can name a real order id while orders
+  go over the rate (the client would no longer deliver it to that order); a live account; TWS
+  rather than Gateway.
 
 ### `config` string fields
 

@@ -47,7 +47,8 @@ separate request-id and order-id fields (`ExecutionData`) converts each with
 `RequestId::from_raw` / `OrderId::from` — different fields, not one ambiguous number. No "try
 requests, then orders" fallback, no ownership check on the error path. One error frame's id is
 neither: code 100 (message rate exceeded) carries the wire type of the over-rate message (209,
-259), so `classify_error` sends it to the notice stream before the id is classified
+259), so `decode_error_envelope` clears it to the unspecified id on decode and `classify_error`
+sends the frame to the notice stream without failing one-shots
 ([wire facts](../../wire-facts/protocol.md#code-100-counts-message-rate-breaches-and-the-third-closes-the-connection)).
 
 **Tests** → derive request ids from `RequestId::nth(n)` (floor + `n`) and put `.raw()` of the
@@ -95,4 +96,4 @@ only on user demand. The general form, for every id newtype, is [id parameters](
 - #1596 — a counter-example to "an inbound id's range names its domain": a probe found the id on a
   code-100 frame is the over-rate message's wire type (209, 259). It routed as order 209: it was
   copied to the order-update stream, and it would have ended order 209's subscription had one
-  been open. Code 100 now goes to the notice stream before the id is classified.
+  been open. Code 100's id is now cleared on decode, and the frame goes to the notice stream only.
