@@ -137,6 +137,21 @@ pub enum Error {
     #[error("reconnecting")]
     Reconnecting,
 
+    /// A `Client::on_socket` request refused before anything was written because the API socket
+    /// it was scoped to has been replaced: `expected` is the socket the handle was made with,
+    /// `current` the one
+    /// [`RestoredOutages::socket`](crate::notices::RestoredOutages::socket) reports now. It
+    /// certainly did not reach TWS. Unlike [`Error::Reconnecting`], waiting and resending on the
+    /// same handle fails again, so [`is_connection_lost`](Error::is_connection_lost) is `false`:
+    /// restart the recovery on the current socket with a new `on_socket` handle.
+    #[error("API socket {expected} was replaced by socket {current}")]
+    SocketReplaced {
+        /// The socket the request was scoped to.
+        expected: u64,
+        /// The socket current when the request was refused.
+        current: u64,
+    },
+
     /// A request was refused before it was written because TWS reports its link to IB lost
     /// ([`TwsLink::Lost`](crate::notices::TwsLink::Lost)). Only `open_orders` and
     /// `all_open_orders` are refused: TWS holds a listing sent during the outage and answered
@@ -552,6 +567,7 @@ impl Error {
     /// | [`AlreadySubscribed`](Error::AlreadySubscribed) | a second order update stream (not an order call), which writes nothing |
     /// | [`AccountUpdatesInUse`](Error::AccountUpdatesInUse) | the account-updates slot check (not an order call), before the request is written |
     /// | [`Reconnecting`](Error::Reconnecting) | the send gate, when the request's session has ended |
+    /// | [`SocketReplaced`](Error::SocketReplaced) | the send gate, when an `on_socket` request's socket has been replaced |
     /// | [`TwsLinkLost`](Error::TwsLinkLost) | an open-orders request while TWS reports its link to IB is lost |
     ///
     /// `false` for every other variant, since none of them guarantees that nothing was written.
@@ -606,6 +622,7 @@ impl Error {
             | Error::AlreadySubscribed
             | Error::AccountUpdatesInUse { .. }
             | Error::Reconnecting
+            | Error::SocketReplaced { .. }
             | Error::TwsLinkLost => true,
             Error::Io(_)
             | Error::Parse { .. }
@@ -679,6 +696,10 @@ impl Clone for Error {
             Error::UnsupportedTimeZone(s) => Error::UnsupportedTimeZone(s.clone()),
             Error::ConnectionReset => Error::ConnectionReset,
             Error::Reconnecting => Error::Reconnecting,
+            Error::SocketReplaced { expected, current } => Error::SocketReplaced {
+                expected: *expected,
+                current: *current,
+            },
             Error::TwsLinkLost => Error::TwsLinkLost,
             Error::Cancelled => Error::Cancelled,
             Error::Shutdown => Error::Shutdown,

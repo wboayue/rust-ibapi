@@ -44,8 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   they miss the notices (#1587).
 - `Client::on_socket(socket)` returns a handle whose `open_orders`, `all_open_orders`,
   `completed_orders` and `executions` are written only on the API socket that
-  `RestoredOutages::socket` named. After a reconnect they return `Error::Reconnecting`
-  and write nothing, so order recovery can't reach TWS on a replacement socket (#1589).
+  `RestoredOutages::socket` named. After a reconnect they return the new
+  `Error::SocketReplaced { expected, current }` and write nothing, so order recovery can't
+  reach TWS on a replacement socket (#1589). Unlike `Error::Reconnecting`,
+  `is_connection_lost()` is `false` for it: resending on the same handle fails again (#1613).
 - `Notice::is_hmds_no_data()` is public: `true` for error 162 with the text "HMDS query
   returned no data", a historical data request that matched no data. Error 162 also carries
   rejections such as a pacing violation, and only the message distinguishes between them (#1595).

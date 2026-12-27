@@ -633,11 +633,13 @@ impl<S: Stream> TcpMessageBus<S> {
         // Before the session compare, so `ConnectionFailed` and `Shutdown` win over
         // `Reconnecting`.
         self.ensure_connected()?;
-        if session.is_some_and(|session| session != self.session_generation()) {
-            return Err(Error::Reconnecting);
-        }
+        // Before the session compare too: a reset moves both, and a replaced socket is
+        // `SocketReplaced`, which resending on the same `on_socket` handle cannot clear.
         if let Some(socket) = socket {
             socket.check(&self.connection.notice_broadcaster.link)?;
+        }
+        if session.is_some_and(|session| session != self.session_generation()) {
+            return Err(Error::Reconnecting);
         }
         self.connection.write_message(message)
     }
