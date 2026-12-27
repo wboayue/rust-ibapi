@@ -11,8 +11,7 @@ use crate::transport::common::lock;
 /// IB documents a limit of 60 such requests in any ten minutes, counted across every connection
 /// to the account, and a pacing violation (error 162) for more. On a paper Gateway (server 226)
 /// 1-second bars were refused that way: 60 requests served, the next refused, with the count
-/// shared across client ids and, it appears, kept per group of instruments (live:
-/// 2026-12-11;
+/// shared across client ids and, it appears, kept per group of instruments (live: 2026-12-11;
 /// `docs/wire-facts/market-data.md#one-second-bar-requests-are-refused-under-three-pacing-rules`).
 /// On paper TWS (server 223), going over that rate at 30-second bars slowed replies, some past
 /// 20 s, and drew no error 162
@@ -23,7 +22,10 @@ use crate::transport::common::lock;
 /// The library paces nothing unless a pacer is installed with `ClientBuilder::historical_pacer`.
 /// With one installed, a request over the budget waits for a slot and is never rejected: the
 /// sync client blocks the sending thread, and the async client awaits without blocking the
-/// runtime. The wait comes before the request's one-shot timeout starts.
+/// runtime. The wait comes before the request's one-shot timeout starts. A bar
+/// `between(..).fetch()` with a `request_timeout` does not wait past it: when the next slot
+/// comes at or after the deadline, the request takes no slot, is not sent, and the fetch fails
+/// with `Error::Timeout`.
 ///
 /// # What is counted
 ///
@@ -36,7 +38,8 @@ use crate::transport::common::lock;
 /// IB's other pacing rules are not enforced: no six requests for one contract and
 /// `whatToShow` within two seconds (`between(..).fetch()` spaces its own requests 0.5 s
 /// apart, so at most four fall in two seconds), and no request identical to one sent within 15
-/// seconds. The paper Gateway refused 1-second requests under both.
+/// seconds. The paper Gateway refused 1-second requests under both, though it served an identical
+/// request repeated after 5 s.
 ///
 /// # The limit
 ///
@@ -47,9 +50,9 @@ use crate::transport::common::lock;
 /// # Sharing
 ///
 /// IB documents one budget for every client on the account, and the paper Gateway shared its
-/// count across client ids. Clones of a pacer share one
-/// budget, so pass clones to every client connected to the account. Sync and async clients can share one. Requests from other applications
-/// are not seen; leave room for them with a smaller `requests`.
+/// count across client ids. Clones of a pacer share one budget, so pass clones to every client
+/// connected to the account. Sync and async clients can share one. Requests from other
+/// applications are not seen; leave room for them with a smaller `requests`.
 ///
 /// An async request that is cancelled while waiting (dropped by a timeout, say) still uses its
 /// slot.
@@ -134,6 +137,14 @@ impl HistoricalPacer {
         self.state().reserve(now)
     }
 
+    /// Reserve a slot at `now` if one comes before `budget` runs out; returns how long to wait
+    /// before sending, or `None`, reserving nothing, when the next slot is at or after it. A
+    /// slot exactly at the deadline would be refused by the request's own deadline check after
+    /// the wait, wasting it.
+    pub(crate) fn reserve_within(&self, now: Instant, budget: Duration) -> Option<Duration> {
+        self.state().reserve_within(now, budget)
+    }
+
     /// Count a send at `now` that did not wait for a slot: a resend after a connection reset.
     pub(crate) fn record(&self, now: Instant) {
         self.state().record(now);
@@ -148,6 +159,19 @@ impl HistoricalPacer {
         }
     }
 
+    /// As [`acquire_blocking`](Self::acquire_blocking), when a slot comes within `budget`;
+    /// otherwise returns `false` at once, reserving nothing.
+    #[cfg(feature = "sync")]
+    pub(crate) fn acquire_within_blocking(&self, budget: Duration) -> bool {
+        let Some(wait) = self.reserve_within(Instant::now(), budget) else {
+            return false;
+        };
+        if !wait.is_zero() {
+            std::thread::sleep(wait);
+        }
+        true
+    }
+
     /// Wait, without blocking the runtime, until a slot is free.
     #[cfg(feature = "async")]
     pub(crate) async fn acquire(&self) {
@@ -155,6 +179,19 @@ impl HistoricalPacer {
         if !wait.is_zero() {
             tokio::time::sleep(wait).await;
         }
+    }
+
+    /// As [`acquire`](Self::acquire), when a slot comes within `budget`; otherwise returns
+    /// `false` at once, reserving nothing.
+    #[cfg(feature = "async")]
+    pub(crate) async fn acquire_within(&self, budget: Duration) -> bool {
+        let Some(wait) = self.reserve_within(Instant::now(), budget) else {
+            return false;
+        };
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
+        }
+        true
     }
 
     /// How many slots are reserved in the window ending at `now`, including later ones.
@@ -188,17 +225,31 @@ struct SlidingLog {
 
 impl SlidingLog {
     fn reserve(&mut self, now: Instant) -> Duration {
+        let send_at = self.next_slot(now);
+        self.insert(send_at);
+        send_at - now
+    }
+
+    fn reserve_within(&mut self, now: Instant, budget: Duration) -> Option<Duration> {
+        let send_at = self.next_slot(now);
+        if send_at - now >= budget {
+            return None;
+        }
+        self.insert(send_at);
+        Some(send_at - now)
+    }
+
+    /// When the next send may go, at or after `now`.
+    fn next_slot(&mut self, now: Instant) -> Instant {
         self.expire(now);
         let requests = self.requests as usize;
-        let send_at = if self.sends.len() < requests {
+        if self.sends.len() < requests {
             now
         } else {
             // Once the send `requests` from the latest is a window old, at most `requests - 1`
             // remain inside it. Later than now, since `expire` dropped every send a window old.
             self.sends[self.sends.len() - requests] + self.window
-        };
-        self.insert(send_at);
-        send_at - now
+        }
     }
 
     /// Count a send at `now` that did not wait for a slot.

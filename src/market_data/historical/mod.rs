@@ -35,8 +35,8 @@ pub(crate) mod common;
 mod builder;
 mod pacer;
 pub use builder::{
-    date_spec, tick_anchor, HistoricalDataBuilder, HistoricalScheduleBuilder, HistoricalTicksBetweenBuilder, HistoricalTicksBuilder, PagingStop,
-    TicksBetween, TicksBetweenError,
+    date_spec, tick_anchor, HistoricalDataBuilder, HistoricalScheduleBuilder, HistoricalTickRows, HistoricalTicksBetweenBuilder,
+    HistoricalTicksBuilder, PagingStop, TicksBetween, TicksBetweenError, TicksInterruptedError,
 };
 pub use pacer::HistoricalPacer;
 
@@ -1151,7 +1151,7 @@ impl_wire_string_serde!(WhatToShow as "HistoricalWhatToShow" {
 
 /// Implemented by the three historical tick types: how one reply frame decodes
 /// into ticks.
-pub(crate) trait TickDecoder<T> {
+pub(crate) trait TickDecoder<T>: TickRows {
     /// The kind of tick this decoder reads, as the request names it. The
     /// request sends it, and [`TickFrame`] compares each frame's kind with it.
     const WHAT_TO_SHOW: WhatToShow;
@@ -1161,6 +1161,40 @@ pub(crate) trait TickDecoder<T> {
     /// single-type form of the `_ =>` backstop and is *not* redundant with
     /// [`TickFrame`]'s const. See `docs/rules/wire/proto-only-decoding.md`.
     fn decode(message: &ResponseMessage) -> Result<(Vec<T>, bool), Error>;
+}
+
+/// Which [`HistoricalTickRows`] variant a tick type's rows go in.
+pub(crate) trait TickRows: Sized {
+    fn into_rows(ticks: Vec<Self>) -> HistoricalTickRows;
+}
+
+impl TickRows for TickBidAsk {
+    fn into_rows(ticks: Vec<Self>) -> HistoricalTickRows {
+        HistoricalTickRows::BidAsk(ticks)
+    }
+}
+
+impl TickRows for TickLast {
+    fn into_rows(ticks: Vec<Self>) -> HistoricalTickRows {
+        HistoricalTickRows::Trades(ticks)
+    }
+}
+
+impl TickRows for TickMidpoint {
+    fn into_rows(ticks: Vec<Self>) -> HistoricalTickRows {
+        HistoricalTickRows::Midpoint(ticks)
+    }
+}
+
+/// The error a tick request ends with: `error` alone if no rows arrived, else
+/// [`Error::TicksInterrupted`] carrying them.
+pub(crate) fn interrupted<T: TickRows>(error: Error, ticks: Vec<T>) -> Error {
+    if ticks.is_empty() {
+        error
+    } else {
+        let ticks = T::into_rows(ticks);
+        Error::TicksInterrupted(Box::new(TicksInterruptedError { error, ticks }))
+    }
 }
 
 impl TickDecoder<TickBidAsk> for TickBidAsk {

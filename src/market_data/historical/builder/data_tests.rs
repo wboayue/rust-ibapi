@@ -172,6 +172,24 @@ fn assert_split_failure(result: Result<HistoricalData, Error>, code: i32, messag
     assert_eq!(dates, expected_dates.iter().copied().map(BarTimestamp::from).collect::<Vec<_>>());
 }
 
+/// A split fetch whose request budget ran out after the first request: `BarsBetween` with that
+/// request's bars and `Timeout` as its cause.
+fn assert_timed_out_after_first_request(result: Result<HistoricalData, Error>) {
+    let Err(Error::BarsBetween(partial)) = result else {
+        panic!("expected BarsBetween, got: {result:?}");
+    };
+    assert!(matches!(partial.error, Error::Timeout), "{:?}", partial.error);
+    assert_eq!((partial.fetched.start, partial.fetched.end), (SPLIT_REQUESTS[1].0, SPLIT_END));
+    let dates: Vec<_> = partial.fetched.bars.iter().map(|bar| bar.date).collect();
+    assert_eq!(dates, SPLIT_BARS[4..].iter().copied().map(BarTimestamp::from).collect::<Vec<_>>());
+}
+
+/// The first split request answered, the second never.
+fn first_request_answered_bus() -> std::sync::Arc<MessageBusStub> {
+    let first = split_replies().remove(0);
+    std::sync::Arc::new(MessageBusStub::with_responses_per_request(vec![first, vec![]]).keeping_channels_open())
+}
+
 fn assert_notice_error(error: Error, request_id: i32, code: i32, message: &str) {
     let Error::Notice(notice) = error else {
         panic!("expected notice error, got: {error:?}");
@@ -886,6 +904,150 @@ mod sync_tests {
 
         drop(subscription);
         assert_eq!(cancels(&bus), 1, "10299 is not a rejection; drop still cancels");
+    }
+
+    #[test]
+    fn request_timeout_keeps_the_bars_before_an_unanswered_request() {
+        let bus = super::first_request_answered_bus();
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA).without_one_shot_timeout();
+        let contract = Contract::stock("AAPL").build();
+
+        let result = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_END)
+            .request_timeout(StdDuration::from_millis(800))
+            .fetch();
+
+        super::assert_timed_out_after_first_request(result);
+        // The timed-out second request is cancelled at TWS
+        let messages = bus.request_messages();
+        assert_eq!(count_proto_msgs(&messages, OutgoingMessages::RequestHistoricalData), 2);
+        assert_eq!(count_proto_msgs(&messages, OutgoingMessages::CancelHistoricalData), 1);
+    }
+
+    // The 0.5 s between split requests counts against the budget
+    #[test]
+    fn request_timeout_does_not_space_requests_past_it() {
+        let bus = super::split_bus(super::split_replies());
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
+        let contract = Contract::stock("AAPL").build();
+
+        let result = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_END)
+            .request_timeout(StdDuration::from_millis(450))
+            .fetch();
+
+        super::assert_timed_out_after_first_request(result);
+        super::assert_split_requests(&bus, &contract, 1);
+    }
+
+    #[test]
+    fn request_timeout_keeps_the_shorter_one_shot_bound() {
+        let bus = super::first_request_answered_bus();
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA).with_one_shot_timeout(StdDuration::from_millis(50));
+        let contract = Contract::stock("AAPL").build();
+        let started = std::time::Instant::now();
+
+        let result = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_END)
+            .request_timeout(StdDuration::from_secs(30))
+            .fetch();
+
+        assert!(started.elapsed() < StdDuration::from_secs(10), "took {:?}", started.elapsed());
+        super::assert_timed_out_after_first_request(result);
+    }
+
+    #[test]
+    fn request_timeout_at_zero_sends_nothing() {
+        let bus = super::split_bus(super::split_replies());
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
+        let contract = Contract::stock("AAPL").build();
+
+        let result = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_END)
+            .request_timeout(StdDuration::ZERO)
+            .fetch();
+
+        assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+        assert_eq!(request_message_count(&bus), 0);
+    }
+
+    #[test]
+    fn request_timeout_does_not_wait_for_a_pacer_slot_past_it() {
+        let pacer = HistoricalPacer::new(1, StdDuration::from_secs(600));
+        pacer.reserve(std::time::Instant::now());
+        let bus = super::split_bus(super::split_replies());
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA).with_historical_pacer(pacer.clone());
+        let contract = Contract::stock("AAPL").build();
+        let started = std::time::Instant::now();
+
+        let result = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_END)
+            .request_timeout(StdDuration::from_secs(5))
+            .fetch();
+
+        assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+        assert!(started.elapsed() < StdDuration::from_secs(5), "took {:?}", started.elapsed());
+        assert_eq!(request_message_count(&bus), 0);
+        assert_eq!(pacer.reserved(std::time::Instant::now()), 1, "the refused request took no slot");
+    }
+
+    #[test]
+    fn request_timeout_at_zero_takes_no_pacer_slot() {
+        let pacer = HistoricalPacer::new(1, StdDuration::from_secs(600));
+        let (client, bus) = client_with_data_pair();
+        let client = client.with_historical_pacer(pacer.clone());
+        let contract = Contract::stock("AAPL").build();
+
+        let result = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_START + time::Duration::minutes(30))
+            .request_timeout(StdDuration::ZERO)
+            .fetch();
+
+        assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+        assert_eq!(request_message_count(&bus), 0);
+        assert_eq!(pacer.reserved(std::time::Instant::now()), 0);
+    }
+
+    #[test]
+    fn request_timeout_waits_for_a_pacer_slot_within_it() {
+        let window = StdDuration::from_millis(200);
+        let pacer = HistoricalPacer::new(1, window);
+        pacer.reserve(std::time::Instant::now());
+        let (client, bus) = client_with_data_pair();
+        let client = client.with_historical_pacer(pacer);
+        let contract = Contract::stock("AAPL").build();
+        let started = std::time::Instant::now();
+
+        client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_START + time::Duration::minutes(30))
+            .request_timeout(StdDuration::from_secs(5))
+            .fetch()
+            .expect("the slot comes within the budget");
+
+        assert!(started.elapsed() >= window - StdDuration::from_millis(20), "took {:?}", started.elapsed());
+        assert_eq!(request_message_count(&bus), 1);
+    }
+
+    #[test]
+    fn request_timeout_is_rejected_by_subscribe() {
+        let (client, bus) = client_with_data_pair();
+        let contract = Contract::stock("AAPL").build();
+
+        let result = client
+            .historical_data(&contract, BarSize::Hour)
+            .between(datetime!(2026-04-08 0:00 UTC), datetime!(2026-04-15 0:00 UTC))
+            .request_timeout(StdDuration::from_secs(5))
+            .subscribe();
+
+        assert!(matches!(result, Err(Error::InvalidArgument(_))), "subscribe has no budget");
+        assert_eq!(request_message_count(&bus), 0);
     }
 
     #[test]
@@ -1719,6 +1881,162 @@ mod async_tests {
 
         subscription.cancel().await;
         assert_eq!(cancels(&bus), 1, "10299 is not a rejection; cancel still writes one");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn request_timeout_keeps_the_bars_before_an_unanswered_request() {
+        let bus = super::first_request_answered_bus();
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA).without_one_shot_timeout();
+        let contract = Contract::stock("AAPL").build();
+
+        let request = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_END)
+            .request_timeout(StdDuration::from_millis(800))
+            .fetch();
+        let result = tokio::time::timeout(StdDuration::from_secs(5), request)
+            .await
+            .expect("the budget should end the fetch before the guard");
+        // Drop spawns the cancel; give it the chance to run.
+        tokio::task::yield_now().await;
+
+        super::assert_timed_out_after_first_request(result);
+        // The timed-out second request is cancelled at TWS
+        let messages = bus.request_messages();
+        assert_eq!(count_proto_msgs(&messages, OutgoingMessages::RequestHistoricalData), 2);
+        assert_eq!(count_proto_msgs(&messages, OutgoingMessages::CancelHistoricalData), 1);
+    }
+
+    // The 0.5 s between split requests counts against the budget
+    #[tokio::test(start_paused = true)]
+    async fn request_timeout_does_not_space_requests_past_it() {
+        let bus = super::split_bus(super::split_replies());
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
+        let contract = Contract::stock("AAPL").build();
+
+        let result = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_END)
+            .request_timeout(StdDuration::from_millis(450))
+            .fetch()
+            .await;
+
+        super::assert_timed_out_after_first_request(result);
+        super::assert_split_requests(&bus, &contract, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn request_timeout_keeps_the_shorter_one_shot_bound() {
+        let bus = super::first_request_answered_bus();
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA).with_one_shot_timeout(StdDuration::from_secs(2));
+        let contract = Contract::stock("AAPL").build();
+
+        let request = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_END)
+            .request_timeout(StdDuration::from_secs(30))
+            .fetch();
+        let result = tokio::time::timeout(StdDuration::from_secs(5), request)
+            .await
+            .expect("the one-shot bound should end the request before the guard");
+
+        super::assert_timed_out_after_first_request(result);
+    }
+
+    #[tokio::test]
+    async fn request_timeout_at_zero_sends_nothing() {
+        let bus = super::split_bus(super::split_replies());
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA);
+        let contract = Contract::stock("AAPL").build();
+
+        let result = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_END)
+            .request_timeout(StdDuration::ZERO)
+            .fetch()
+            .await;
+
+        assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+        assert_eq!(request_message_count(&bus), 0);
+    }
+
+    #[tokio::test]
+    async fn request_timeout_does_not_wait_for_a_pacer_slot_past_it() {
+        let pacer = HistoricalPacer::new(1, StdDuration::from_secs(600));
+        pacer.reserve(std::time::Instant::now());
+        let bus = super::split_bus(super::split_replies());
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_HISTORICAL_DATA).with_historical_pacer(pacer.clone());
+        let contract = Contract::stock("AAPL").build();
+
+        let request = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_END)
+            .request_timeout(StdDuration::from_secs(5))
+            .fetch();
+        let result = tokio::time::timeout(StdDuration::from_secs(5), request)
+            .await
+            .expect("the fetch should not wait for the pacer");
+
+        assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+        assert_eq!(request_message_count(&bus), 0);
+        assert_eq!(pacer.reserved(std::time::Instant::now()), 1, "the refused request took no slot");
+    }
+
+    #[tokio::test]
+    async fn request_timeout_at_zero_takes_no_pacer_slot() {
+        let pacer = HistoricalPacer::new(1, StdDuration::from_secs(600));
+        let (client, bus) = client_with_data_pair();
+        let client = client.with_historical_pacer(pacer.clone());
+        let contract = Contract::stock("AAPL").build();
+
+        let result = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_START + time::Duration::minutes(30))
+            .request_timeout(StdDuration::ZERO)
+            .fetch()
+            .await;
+
+        assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+        assert_eq!(request_message_count(&bus), 0);
+        assert_eq!(pacer.reserved(std::time::Instant::now()), 0);
+    }
+
+    #[tokio::test]
+    async fn request_timeout_waits_for_a_pacer_slot_within_it() {
+        let window = StdDuration::from_millis(200);
+        let pacer = HistoricalPacer::new(1, window);
+        pacer.reserve(std::time::Instant::now());
+        let (client, bus) = client_with_data_pair();
+        let client = client.with_historical_pacer(pacer);
+        let contract = Contract::stock("AAPL").build();
+        let started = std::time::Instant::now();
+
+        client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_START + time::Duration::minutes(30))
+            .request_timeout(StdDuration::from_secs(5))
+            .fetch()
+            .await
+            .expect("the slot comes within the budget");
+
+        assert!(started.elapsed() >= window - StdDuration::from_millis(20), "took {:?}", started.elapsed());
+        assert_eq!(request_message_count(&bus), 1);
+    }
+
+    #[tokio::test]
+    async fn request_timeout_is_rejected_by_subscribe() {
+        let (client, bus) = client_with_data_pair();
+        let contract = Contract::stock("AAPL").build();
+
+        let result = client
+            .historical_data(&contract, BarSize::Hour)
+            .between(datetime!(2026-04-08 0:00 UTC), datetime!(2026-04-15 0:00 UTC))
+            .request_timeout(StdDuration::from_secs(5))
+            .subscribe()
+            .await;
+
+        assert!(matches!(result, Err(Error::InvalidArgument(_))), "subscribe has no budget");
+        assert_eq!(request_message_count(&bus), 0);
     }
 
     #[tokio::test]

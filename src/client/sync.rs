@@ -403,6 +403,34 @@ impl Client {
         self.message_bus.link_state()
     }
 
+    /// Returns the socket generation and completed TWS-to-IB link outages
+    /// together, under the same lock that applies notices.
+    ///
+    /// The count advances when 1101 or 1102 follows a loss reported by
+    /// 1100 or 2110 on that socket. Repeated loss notices during one outage
+    /// count once. The transport clears the pending loss and count when
+    /// it reports a socket drop or opens another socket.
+    ///
+    /// Compare readings from the same client to detect a completed outage
+    /// even if you missed its notices. A different generation marks a socket
+    /// change. A higher count within one generation marks a completed outage.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # fn check(client: &ibapi::client::blocking::Client, previous: ibapi::notices::RestoredOutages) {
+    /// let current = client.restored_outages();
+    /// if current.socket != previous.socket {
+    ///     println!("API socket changed. Completed outages on the new socket: {}", current.count);
+    /// } else if current.count > previous.count {
+    ///     println!("{} link outages ended since the last check", current.count - previous.count);
+    /// }
+    /// # }
+    /// ```
+    pub fn restored_outages(&self) -> crate::notices::RestoredOutages {
+        self.message_bus.restored_outages()
+    }
+
     /// Blocks until the client is connected to TWS/IB Gateway again, so a
     /// stream loop can resubscribe after [`Error::is_connection_lost`].
     ///
@@ -529,6 +557,45 @@ impl Client {
         F: FnMut() -> Result<crate::subscriptions::sync::Subscription<T>, Error>,
     {
         crate::subscriptions::Resubscribing::new(self, open)
+    }
+
+    /// Resubscribes like [`Self::resubscribing`] and also yields interruption notices.
+    ///
+    /// For keep-up-to-date historical bars, a TWS 10182 notice arrives as
+    /// [`ResubscriptionItem::Interrupted`](crate::subscriptions::ResubscriptionItem::Interrupted)
+    /// after the request's earlier items and before recovery can reopen it. The event
+    /// includes the socket generation of the request that ended. The reopened request
+    /// still starts with a gap, wrapped like other items in
+    /// [`ResubscriptionItem::Item`](crate::subscriptions::ResubscriptionItem::Item).
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use ibapi::client::blocking::Client;
+    /// use ibapi::contracts::Contract;
+    /// use ibapi::market_data::historical::{BarSize, ToDuration};
+    /// use ibapi::subscriptions::ResubscriptionItem;
+    ///
+    /// # fn run(client: &Client) -> Result<(), ibapi::Error> {
+    /// let contract = Contract::stock("AAPL").build();
+    /// let events = client.resubscribing_with_interruptions(|| {
+    ///     client.historical_data(&contract, BarSize::Min).duration(1.days()).subscribe_with_updates()
+    /// });
+    /// for event in events {
+    ///     match event? {
+    ///         ResubscriptionItem::Interrupted { notice, session } => eprintln!("socket {session}: {notice}"),
+    ///         item => println!("{item:?}"),
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn resubscribing_with_interruptions<T, F>(&self, open: F) -> crate::subscriptions::ResubscribingEvents<'_, T, F>
+    where
+        T: crate::subscriptions::Resubscribable,
+        F: FnMut() -> Result<crate::subscriptions::sync::Subscription<T>, Error>,
+    {
+        crate::subscriptions::ResubscribingEvents::new(self, open)
     }
 
     /// Cleanly shuts down the message bus.

@@ -559,7 +559,7 @@ forex closed from 22:00Z, crypto open), paper Gateway, server 226, client pacer 
 451 to 453. Requests are 1-second bars over 1800 S or 2000 S with an end time, without
 `keepUpToDate`, unless stated. The Gateway API setting that rejects messages above the allowed
 message rate was on until about 22:45Z and off after. The ES and AAPL count: 2026-12-14
-18:17-18:18Z (Monday, US regular hours), same Gateway, client id 451.*
+18:17-18:18Z (Monday, US regular hours), same Gateway, client id 451; #1597.*
 
 Each refusal below is 162 `Historical Market Data Service error message:Historical data request
 pacing violation`, answered in 60 to 250 ms. The text is the same for all three rules.
@@ -620,14 +620,15 @@ pacing violation`, answered in 60 to 250 ms. The text is the same for all three 
   slower than any spacing refused here.
 - **Not probed:** a live account; TWS (the
   [30-second probe](#thirty-second-historical-bar-requests-slow-down-under-sustained-load) on
-  paper TWS drew no refusal); 30-second bars on the Gateway; regular trading hours; which instruments
+  paper TWS drew no refusal); 30-second bars on the Gateway; regular trading hours beyond the ES
+  and AAPL count; which instruments
   share a count; the exact window of the 60 and of the burst rule; how long after a request
   an identical one is served again.
 
 ### A `BID_ASK` bar request counts twice toward the 60
 
 *Live 2026-12-12 00:55-00:56Z (Friday evening US, LSE closed), paper Gateway, server 226; one
-run.*
+run; #1597.*
 
 - VOD on LSE, 1-second `BID_ASK` bars over 2000 S, 40 requests with distinct end times about
   750 ms apart, with no VOD request in the three hours before: the first 30 returned 2000 bars
@@ -643,7 +644,7 @@ run.*
 
 *Live 2026-12-12 00:44-00:52Z (Friday, US after-hours session), paper Gateway, server 226. AAPL
 on SMART, extended hours, on an account without live data for it. Other instruments and the
-regular session: 2026-12-14 18:00-18:07Z (Monday, US regular hours), same Gateway.*
+regular session: 2026-12-14 18:00-18:07Z (Monday, US regular hours), same Gateway; #1597.*
 
 - A request ending now for 2000 S of 1-second `TRADES` bars, sent 00:46:22Z, returned 1101
   bars, 00:13:02Z to 00:31:22Z: the bars stop 900 s before the send time, and the reply does
@@ -1098,7 +1099,7 @@ server 223.*
 *Live 2026-11-15 weekend (Sunday 08:27 ET), 2026-11-16 RTH (09:58 ET) and 2026-11-16 after the
 close (17:58-18:05 ET), paper Gateway, server 226; the first two runs AAPL with `ending`
 2026-11-13 20:00 UTC, the third AAPL, SEB, ES, EUR.USD and BTC/PAXOS with `starting` or `ending`;
-#1317.*
+#1317. Frame count rechecked 2026-12-26 (Saturday 18:10 ET), paper Gateway, server 226; #1585.*
 
 - Every answered request (23) got one frame with `is_done` true. With `ending`: 10 trades asked
   → one `HistoricalTickLast` of 14 ticks; 1000 asked → 1004; 10 midpoints → one `HistoricalTick`
@@ -1124,6 +1125,10 @@ close (17:58-18:05 ET), paper Gateway, server 226; the first two runs AAPL with 
   → 10299 "Expected what to show is AGGTRADES".
 - The reply is finite and one frame here, which is why `historical_ticks` returns a `Vec`; the
   crate still reads frames until `is_done`, so a reply TWS split would be returned whole.
+- 30 more requests, each 1000 asked, on 2026-12-23 RTH data: AAPL, SPY, TSLA, NVDA and QQQ;
+  trades, midpoints and bid/asks; `starting` 14:30 UTC and `ending` 21:00 UTC. Each got one frame
+  of its type, with 1000 to 2443 ticks; the largest, QQQ bid/asks from the open, was one frame of
+  about 100 KB. No reply has been seen split across frames (53 requests over both probes).
 - Anchors (*live 2026-11-29 03:53Z (Saturday 22:53 ET), paper Gateway, server 226; #1374*),
   AAPL trades of 2026-11-25 (UTC, RTH), 1000 asked:
   - Neither a start nor an end → 10187 "Failed to request historical ticks:2 out of
@@ -1134,8 +1139,8 @@ close (17:58-18:05 ET), paper Gateway, server 226; the first two runs AAPL with 
   - So TWS ignores the end when a start is given, which is why `HistoricalTicksBuilder` takes
     exactly one anchor.
 - **Not probed:** whether the 1000 cap depends on the account or its market data subscriptions
-  (one paper account); a reply of more than one frame, which was not seen; non-US stocks; both
-  anchors with bid/ask or midpoint ticks.
+  (one paper account); a reply of more than one frame, which was not seen; futures, forex or
+  extended hours for the frame count; non-US stocks; both anchors with bid/ask or midpoint ticks.
 
 ### Snapshot end timing
 
