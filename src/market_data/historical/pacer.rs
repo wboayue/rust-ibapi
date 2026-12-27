@@ -18,7 +18,9 @@ use crate::transport::common::lock;
 /// The library paces nothing unless a pacer is installed with `ClientBuilder::historical_pacer`.
 /// With one installed, a request over the budget waits for a slot and is never rejected: the
 /// sync client blocks the sending thread, and the async client awaits without blocking the
-/// runtime. The wait comes before the request's one-shot timeout starts.
+/// runtime. The wait comes before the request's one-shot timeout starts. A `fetch` with a
+/// `request_timeout` does not wait past it: when the next slot comes later, the request is not
+/// sent and the fetch fails with `Error::Timeout`.
 ///
 /// # What is counted
 ///
@@ -128,26 +130,48 @@ impl HistoricalPacer {
         self.state().reserve(now)
     }
 
+    /// Reserve a slot at `now` if one comes within `budget`; returns how long to wait before
+    /// sending, or `None`, reserving nothing, when the next slot is later.
+    pub(crate) fn reserve_within(&self, now: Instant, budget: Duration) -> Option<Duration> {
+        self.state().reserve_within(now, budget)
+    }
+
     /// Count a send at `now` that did not wait for a slot: a resend after a connection reset.
     pub(crate) fn record(&self, now: Instant) {
         self.state().record(now);
     }
 
-    /// Block the calling thread until a slot is free.
+    /// Block the calling thread until a slot is free. With a `budget`, returns `false` at once,
+    /// reserving nothing, when no slot comes within it.
     #[cfg(feature = "sync")]
-    pub(crate) fn acquire_blocking(&self) {
-        let wait = self.reserve(Instant::now());
+    pub(crate) fn acquire_blocking(&self, budget: Option<Duration>) -> bool {
+        let Some(wait) = self.wait_for_slot(budget) else {
+            return false;
+        };
         if !wait.is_zero() {
             std::thread::sleep(wait);
         }
+        true
     }
 
-    /// Wait, without blocking the runtime, until a slot is free.
+    /// Wait, without blocking the runtime, until a slot is free. With a `budget`, returns
+    /// `false` at once, reserving nothing, when no slot comes within it.
     #[cfg(feature = "async")]
-    pub(crate) async fn acquire(&self) {
-        let wait = self.reserve(Instant::now());
+    pub(crate) async fn acquire(&self, budget: Option<Duration>) -> bool {
+        let Some(wait) = self.wait_for_slot(budget) else {
+            return false;
+        };
         if !wait.is_zero() {
             tokio::time::sleep(wait).await;
+        }
+        true
+    }
+
+    fn wait_for_slot(&self, budget: Option<Duration>) -> Option<Duration> {
+        let now = Instant::now();
+        match budget {
+            Some(budget) => self.reserve_within(now, budget),
+            None => Some(self.reserve(now)),
         }
     }
 
@@ -182,17 +206,31 @@ struct SlidingLog {
 
 impl SlidingLog {
     fn reserve(&mut self, now: Instant) -> Duration {
+        let send_at = self.next_slot(now);
+        self.insert(send_at);
+        send_at - now
+    }
+
+    fn reserve_within(&mut self, now: Instant, budget: Duration) -> Option<Duration> {
+        let send_at = self.next_slot(now);
+        if send_at - now > budget {
+            return None;
+        }
+        self.insert(send_at);
+        Some(send_at - now)
+    }
+
+    /// When the next send may go, at or after `now`.
+    fn next_slot(&mut self, now: Instant) -> Instant {
         self.expire(now);
         let requests = self.requests as usize;
-        let send_at = if self.sends.len() < requests {
+        if self.sends.len() < requests {
             now
         } else {
             // Once the send `requests` from the latest is a window old, at most `requests - 1`
             // remain inside it. Later than now, since `expire` dropped every send a window old.
             self.sends[self.sends.len() - requests] + self.window
-        };
-        self.insert(send_at);
-        send_at - now
+        }
     }
 
     /// Count a send at `now` that did not wait for a slot.
