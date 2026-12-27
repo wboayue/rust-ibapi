@@ -71,7 +71,7 @@ impl BarPages {
     }
 
     /// The end date and duration of the next request, or `None` once the requests reach `start`
-    /// or number the caller's maximum.
+    /// or reach the caller's maximum.
     pub(crate) fn next_request(&self) -> Option<(OffsetDateTime, Duration)> {
         if self.max_requests.is_some_and(|max| self.requests >= max) {
             return None;
@@ -107,12 +107,12 @@ impl BarPages {
         self.requests += 1;
         let before = BarTimestamp::from(request_end);
         let bars: Vec<Bar> = bars.into_iter().filter(|bar| bar.date < before).collect();
-        let next_end = match bars.iter().map(|bar| bar.date).min() {
-            Some(BarTimestamp::DateTime(earliest)) => earliest,
-            Some(BarTimestamp::Date(earliest)) => earliest.midnight().assume_utc(),
-            None => request_end,
-        }
-        .min(request_end - self.limit);
+        let next_end = bars
+            .iter()
+            .map(|bar| bar.date)
+            .min()
+            .map_or(request_end, BarTimestamp::instant)
+            .min(request_end - self.limit);
         let covered_start = request_end - self.start <= self.limit || next_end <= self.start;
         self.request_end = (!covered_start).then_some(next_end);
         self.pages.push(bars);

@@ -1103,6 +1103,32 @@ async fn fetch_daily(responses: Vec<crate::messages::ResponseMessage>) -> (Resul
     (result, bus)
 }
 
+/// TWS 10.54 ends daily, weekly and monthly bars with the first and last bar's bare date
+/// (#1620). The download completes, with the bounds at midnight UTC.
+#[tokio::test]
+async fn historical_data_date_end_marker() {
+    let (result, _bus) = fetch_daily(vec![
+        proto_response(
+            IncomingMessages::HistoricalData,
+            historical_data_response()
+                .bars(vec![historical_data_daily_bar("20261125"), historical_data_daily_bar("20261224")])
+                .encode_proto(),
+        ),
+        proto_response(
+            IncomingMessages::HistoricalDataEnd,
+            historical_data_end_response()
+                .start_date_str("20261125")
+                .end_date_str("20261224")
+                .encode_proto(),
+        ),
+    ])
+    .await;
+    let data = result.expect("a date end marker completes the download");
+    assert_eq!(data.bars.len(), 2);
+    assert_eq!(data.start, datetime!(2026-11-25 00:00:00 UTC));
+    assert_eq!(data.end, datetime!(2026-12-24 00:00:00 UTC));
+}
+
 /// A decoded batch alone cannot prove a finite request completed.
 #[tokio::test]
 async fn historical_data_requires_end_after_a_batch() {

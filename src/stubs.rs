@@ -144,12 +144,13 @@ impl Drop for MessageBusStub {
 }
 
 impl MessageBusStub {
-    /// The transports' `Client::on_socket` check: `Reconnecting` once the socket has moved on.
+    /// The transports' `Client::on_socket` check: `SocketReplaced` once the socket has moved on.
     fn refuse_stale_socket(&self, expected_socket: Option<u64>) -> Result<(), Error> {
-        if expected_socket.is_some_and(|socket| socket != self.link.restored_outages().socket) {
-            return Err(Error::Reconnecting);
+        let current = self.link.restored_outages().socket;
+        match expected_socket {
+            Some(expected) if expected != current => Err(Error::SocketReplaced { expected, current }),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     fn record_buffer_limit(&self, bound: Option<crate::transport::BufferBound>) {

@@ -96,7 +96,9 @@ const SPLIT_BARS: [OffsetDateTime; 6] = [
     datetime!(2026-11-23 16:29:59 UTC),
 ];
 const NO_DATA_MESSAGE: &str = "Historical Market Data Service error message:HMDS query returned no data: AAPL@SMART Trades";
-const PACING_MESSAGE: &str = "Historical Market Data Service error message:pacing violation";
+/// The pacing refusal's text, as the paper Gateway sent it
+/// (`docs/wire-facts/market-data.md#one-second-bar-requests-are-refused-under-three-pacing-rules`).
+const PACING_MESSAGE: &str = "Historical Market Data Service error message:Historical data request pacing violation";
 const OTHER_SPLIT_ERRORS: [(i32, &str); 4] = [
     (162, PACING_MESSAGE),
     (162, "Historical Market Data Service error message:API historical data query cancelled"),
@@ -170,6 +172,16 @@ fn assert_split_failure(result: Result<HistoricalData, Error>, code: i32, messag
     assert_eq!((partial.fetched.start, partial.fetched.end), (SPLIT_REQUESTS[1].0, SPLIT_END));
     let dates: Vec<_> = partial.fetched.bars.iter().map(|bar| bar.date).collect();
     assert_eq!(dates, expected_dates.iter().copied().map(BarTimestamp::from).collect::<Vec<_>>());
+}
+
+/// A split fetch whose second request drew the pacing refusal: `BarsBetween` with no bars, and a
+/// cause that `Notice::is_pacing_violation` recognizes.
+fn assert_pacing_split_failure(result: Result<HistoricalData, Error>) {
+    assert!(
+        matches!(&result, Err(Error::BarsBetween(partial)) if matches!(&partial.error, Error::Notice(notice) if notice.is_pacing_violation())),
+        "expected a pacing violation, got: {result:?}"
+    );
+    assert_split_failure(result, 162, PACING_MESSAGE, &[]);
 }
 
 /// A split fetch whose request budget ran out after the first request: `BarsBetween` with that
@@ -575,7 +587,7 @@ mod sync_tests {
             .between(super::SPLIT_START, super::SPLIT_END)
             .fetch();
 
-        super::assert_split_failure(result, 162, super::PACING_MESSAGE, &[]);
+        super::assert_pacing_split_failure(result);
         super::assert_split_requests(&bus, &contract, 2);
     }
 
@@ -1606,7 +1618,7 @@ mod async_tests {
             .fetch()
             .await;
 
-        super::assert_split_failure(result, 162, super::PACING_MESSAGE, &[]);
+        super::assert_pacing_split_failure(result);
         super::assert_split_requests(&bus, &contract, 2);
     }
 

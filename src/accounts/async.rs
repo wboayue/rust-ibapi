@@ -185,6 +185,11 @@ impl Client {
     /// periodically, when a push can resend rows whose values did not change. Dropping the subscription cancels
     /// the request.
     ///
+    /// A connection holds two account summaries at a time; a third draws error 322 until one is
+    /// cancelled (live: 2026-12-27, IB Gateway server 228). A drop sends the cancel from a spawned
+    /// task, so a request made right after a drop can reach TWS first; call
+    /// [`cancel`](Subscription::cancel)`().await` before the next request.
+    ///
     /// # Arguments
     /// * `group` - Set to "All" to return account summary data for all accounts, or set to a specific Advisor Account Group name.
     /// * `tags`  - List of the desired tags.

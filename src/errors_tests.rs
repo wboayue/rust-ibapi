@@ -39,6 +39,7 @@ fn error_display() {
         (Error::ConnectionFailed, "connection failed"),
         (Error::ConnectionReset, "connection reset"),
         (Error::Reconnecting, "reconnecting"),
+        (Error::SocketReplaced { expected: 1, current: 3 }, "API socket 1 was replaced by socket 3"),
         (Error::TwsLinkLost, "TWS lost its link to IB"),
         (Error::Cancelled, "canceled"),
         (Error::Shutdown, "client shut down"),
@@ -270,6 +271,7 @@ fn clone_preserves_payloaded_variants() {
         },
         Error::InvalidArgument("a".into()),
         Error::Validation(ValidationError::InvalidQuantity(0.0)),
+        Error::SocketReplaced { expected: 1, current: 3 },
         Error::UnsupportedTimeZone("US/Foo".into()),
         Error::unexpected_response(&response),
         Error::unexpected_wire_format(&response),
@@ -426,6 +428,8 @@ fn is_connection_lost_false_for_non_connection() {
         Error::Cancelled,
         // TWS's link to IB is down, not the socket to TWS: no reconnect follows.
         Error::TwsLinkLost,
+        // The handle's socket is gone for good: waiting and resending cannot succeed.
+        Error::SocketReplaced { expected: 1, current: 3 },
         tws_error_notice(200, "No security found"),
         Error::Io(io::Error::new(io::ErrorKind::NotFound, "missing")),
         Error::InvalidArgument("boom".to_string()),
@@ -476,6 +480,7 @@ fn is_unsent_only_for_errors_raised_before_a_write() {
         (Error::UnsupportedTimeZone("US/Foo".into()), false),
         (Error::ConnectionReset, false),
         (Error::Reconnecting, true),
+        (Error::SocketReplaced { expected: 1, current: 3 }, true),
         (Error::TwsLinkLost, true),
         (Error::Cancelled, false),
         (Error::Shutdown, false),

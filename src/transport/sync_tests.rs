@@ -4884,7 +4884,6 @@ fn order_status_stream_skips_earlier_non_rejection_errors() -> Result<(), Error>
     let cases = [
         (10148, "cannot be cancelled, state: Filled."),
         (161, "Cancel attempted when order is not in a cancellable state."),
-        (100, "Max rate of messages per second has been exceeded."),
         (10363, "Non-ASCII symbol in field PlaceOrderRequest.order.extOperator"),
     ];
     for (code, message) in cases {
@@ -5649,6 +5648,35 @@ fn pending_orders_notice_reaches_named_orders() -> Result<(), Error> {
     Ok(())
 }
 
+/// Code 100 reaches the notice stream only: not order 209, not the
+/// order-update stream, and it fails no one-shot. Id 209 is the live case (the
+/// wire type of a contract details request); a request-less non-informational
+/// frame would otherwise fail the pending one-shots.
+#[test]
+fn message_rate_notice_reaches_the_notice_stream_only() -> Result<(), Error> {
+    use crate::messages::MESSAGE_RATE_EXCEEDED_CODE;
+    const MESSAGE_RATE_MSG: &str = "Max rate of messages per second has been exceeded:max=50 rec=109 (1)";
+
+    for frame_id in [209, crate::transport::routing::UNSPECIFIED_REQUEST_ID] {
+        let (stream, bus) = make_bus();
+        let notice_stream = bus.notice_subscribe();
+        let updates = bus.create_order_update_subscription()?;
+        let one_shot = bus.send_shared_request(OutgoingMessages::RequestIds, &[])?;
+        let order_209 = bus.send_order_request(OrderId::from(209), &[])?;
+
+        stream.push_inbound(error_frame(frame_id, MESSAGE_RATE_EXCEEDED_CODE, MESSAGE_RATE_MSG));
+        bus.dispatch()?;
+
+        let notice = notice_stream.next_timeout(TICK).expect("notice stream missed code 100").expect_notice();
+        assert_eq!((notice.code, notice.request_id), (MESSAGE_RATE_EXCEEDED_CODE, None), "id {frame_id}");
+        assert_eq!(notice.message, MESSAGE_RATE_MSG, "id {frame_id}");
+        assert!(order_209.try_next_routed().is_none(), "id {frame_id}: order 209 got the frame");
+        assert!(updates.try_next_routed().is_none(), "id {frame_id}: order-update stream got the frame");
+        assert!(one_shot.try_next_routed().is_none(), "id {frame_id}: code 100 must not fail a one-shot");
+    }
+    Ok(())
+}
+
 /// A 1104 whose text names no readable id reaches the notice stream only.
 #[test]
 fn unreadable_pending_orders_notice_is_notice_only() -> Result<(), Error> {
@@ -6141,13 +6169,12 @@ fn recovery_requests_refuse_replacement_socket() {
         requests.executions(crate::orders::ExecutionFilter::default()).map(|_| ()),
     ];
 
-    assert_ne!(expected, client.restored_outages().socket);
+    let current = client.restored_outages().socket;
     assert_eq!(before, stream.captured(), "recovery request reached the replacement socket");
     for result in results {
-        assert!(matches!(result, Err(Error::Reconnecting)), "{result:?}");
-        assert!(result.is_err_and(|error| error.is_unsent()));
+        assert_socket_replaced(result, expected, current);
     }
-    let current = client.on_socket(client.restored_outages().socket);
+    let current = client.on_socket(current);
     assert!(matches!(current.open_orders(), Err(Error::TwsLinkLost)));
     assert_eq!(before, stream.captured());
 }
@@ -6185,7 +6212,8 @@ fn recovery_execution_refuses_socket_replaced_while_throttled() {
     let limiter = crate::RateLimiter::per_second(1);
     let (stream, bus) = rate_limited_bus(&limiter);
     let client = Client::stubbed(bus.clone(), crate::server_versions::PROTOBUF_REST_MESSAGES_3);
-    let requests = client.on_socket(client.restored_outages().socket);
+    let expected = client.restored_outages().socket;
+    let requests = client.on_socket(expected);
     bus.send_message(b"spends-the-burst").unwrap();
     let burst_spent = limiter.reserved_until();
 
@@ -6201,8 +6229,47 @@ fn recovery_execution_refuses_socket_replaced_while_throttled() {
     });
 
     assert_eq!(before, stream.captured(), "queued execution request reached the replacement socket");
-    assert!(matches!(result, Err(Error::Reconnecting)), "{result:?}");
-    assert!(result.is_err_and(|error| error.is_unsent()));
+    assert_socket_replaced(result, expected, client.restored_outages().socket);
+}
+
+/// A shared request reads its session before the throttle, so the reset behind the replaced
+/// socket also fails the session compare; the socket check runs first.
+#[test]
+fn recovery_open_orders_refuses_socket_replaced_while_throttled() {
+    let limiter = crate::RateLimiter::per_second(1);
+    let (stream, bus) = rate_limited_bus(&limiter);
+    let client = Client::stubbed(bus.clone(), crate::server_versions::PROTOBUF_REST_MESSAGES_3);
+    let expected = client.restored_outages().socket;
+    let requests = client.on_socket(expected);
+    bus.send_message(b"spends-the-burst").unwrap();
+    let burst_spent = limiter.reserved_until();
+
+    let (before, result) = std::thread::scope(|scope| {
+        let send = scope.spawn(|| requests.open_orders().map(|_| ()));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while limiter.reserved_until() == burst_spent {
+            assert!(Instant::now() < deadline, "the send never reached the limiter");
+            std::thread::yield_now();
+        }
+        reconnect_for_recovery(&stream, &bus);
+        (stream.captured(), send.join().unwrap())
+    });
+
+    assert_eq!(before, stream.captured(), "queued open-orders request reached the replacement socket");
+    assert_socket_replaced(result, expected, client.restored_outages().socket);
+}
+
+/// An `on_socket` refusal on a replaced socket: unsent, and not a wait-and-resend error.
+fn assert_socket_replaced(result: Result<(), Error>, expected: u64, current: u64) {
+    assert_ne!(expected, current);
+    match result {
+        Err(error @ Error::SocketReplaced { expected: e, current: c }) => {
+            assert_eq!((e, c), (expected, current));
+            assert!(error.is_unsent());
+            assert!(!error.is_connection_lost(), "resending on the same handle cannot succeed");
+        }
+        other => panic!("expected SocketReplaced, got {other:?}"),
+    }
 }
 
 fn reconnect_for_recovery(stream: &MemoryStream, bus: &TcpMessageBus<MemoryStream>) {

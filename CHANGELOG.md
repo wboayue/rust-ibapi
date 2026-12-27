@@ -44,11 +44,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   they miss the notices (#1587).
 - `Client::on_socket(socket)` returns a handle whose `open_orders`, `all_open_orders`,
   `completed_orders` and `executions` are written only on the API socket that
-  `RestoredOutages::socket` named. After a reconnect they return `Error::Reconnecting`
-  and write nothing, so order recovery can't reach TWS on a replacement socket (#1589).
+  `RestoredOutages::socket` named. After a reconnect they return the new
+  `Error::SocketReplaced { expected, current }` and write nothing, so order recovery can't
+  reach TWS on a replacement socket (#1589). Unlike `Error::Reconnecting`,
+  `is_connection_lost()` is `false` for it: resending on the same handle fails again (#1613).
 - `Notice::is_hmds_no_data()` is public: `true` for error 162 with the text "HMDS query
   returned no data", a historical data request that matched no data. Error 162 also carries
   rejections such as a pacing violation, and only the message distinguishes between them (#1595).
+- `Notice::is_pacing_violation()`: `true` for error 162 with the text "Historical data request
+  pacing violation", TWS's refusal of a historical data request under its pacing rules. Error 162
+  also carries the no-data reply and other rejections, and only the message distinguishes between
+  them (#1614).
 - `historical_data(..).between(..).max_requests(n)` (sync and async) stops a split `fetch` of
   1-second bars after `n` requests and returns `Ok` with the bars fetched. `HistoricalData::start`
   is then later than the range's start, and `between(start, data.start)` fetches the rest. Each
@@ -70,6 +76,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `subscribe_with_updates` (sync and async). Previously it was sent, and TWS refused it with
   error 162 "invalid step: 1": for an `S` count over 2000 and for any `D`, `W`, `M` or `Y`
   count. `between(..).fetch()` splits a longer range (#1599).
+- Error 100 ("Max rate of messages per second has been exceeded") now arrives on
+  `Client::notice_stream()` (sync and async), with `Notice::request_id` `None`. Previously it
+  went to `order_update_stream()` and to the order whose id matched the frame's, ending that
+  order's subscription, or only to the log when neither was open. On the paper Gateway TWS put
+  the wire type of the over-rate message in the frame's id (209 for a contract details
+  request), not a request or order id (#1596).
 
 ### Deprecated
 
@@ -77,6 +89,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   closes a short or long sale. Use `Action::closing_action()` (#1586).
 
 ### Fixed
+
+- `account_summary` cancels now take effect on IB Gateway. The cancel goes out as a text frame:
+  the Gateway ignored the protobuf form, so a summary kept its slot after `cancel()` or drop, and
+  the third `account_summary` on a connection failed with error 322 (#1609).
+- Historical downloads complete, and subscriptions decode the end marker, on TWS 10.54, which
+  ends bar requests with the first and last bar's own timestamps in `HistoricalDataEnd`: Unix seconds for intraday bars (#1608),
+  a bare `YYYYMMDD` for daily, weekly and monthly bars, read as midnight UTC, the instant date
+  bars already compare at (#1620). Before, they failed there with `Error::Parse`. On 10.54,
+  `HistoricalData::start` / `end` from a plain request are those bar times, not the requested
+  window an earlier TWS sent at server 223; from `between` they are still the range.
 
 - Dropping or cancelling the last `account_updates` subscription for an account sends an
   unsubscribe that names the account, as the reference client does. An IB Gateway managing

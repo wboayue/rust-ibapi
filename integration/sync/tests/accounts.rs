@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use ibapi::accounts::AccountId;
+use ibapi::accounts::AccountSummaryResult;
 use ibapi::accounts::LedgerOnly;
 use ibapi::client::blocking::Client;
 use ibapi::contracts::Contract;
@@ -104,6 +105,27 @@ fn account_summary_specific_tag() {
 
     let item = subscription.next_timeout(Duration::from_secs(10));
     assert!(item.is_some(), "expected NetLiquidation value");
+}
+
+/// A connection gets two account summaries at a time. IB Gateway ignored the protobuf cancel, so
+/// the third request drew 322 even after the first two were cancelled (#1609).
+#[test]
+#[serial(account)]
+fn account_summary_cancel_frees_its_slot() {
+    let (client, _account, _client_id) = connect_and_get_account();
+
+    for read in 1..=3 {
+        let subscription = client.account_summary("All", &["NetLiquidation"]).expect("account_summary failed");
+        loop {
+            match subscription.next_timeout(Duration::from_secs(10)) {
+                Some(Ok(SubscriptionItem::Data(AccountSummaryResult::End))) => break,
+                Some(Ok(SubscriptionItem::Notice(notice))) => panic!("read {read}: notice {notice:?}"),
+                Some(Ok(_)) => {}
+                other => panic!("read {read}: expected the end marker, got {other:?}"),
+            }
+        }
+        subscription.cancel();
+    }
 }
 
 #[test]

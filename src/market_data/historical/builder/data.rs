@@ -176,8 +176,8 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
     /// 12 requests when each full page covers exactly 2000 seconds of wall-clock time. IB's pacing
     /// rules allow 60 such requests in any ten minutes, so a longer range can end in a pacing
     /// violation; see `fetch`. [`max_requests`](HistoricalDataBuilder::max_requests) stops the
-    /// split after a number of requests. `subscribe` sends a single request and rejects a range that needs
-    /// splitting. Other bar sizes are never split. TWS still applies its
+    /// split after a number of requests. `subscribe` sends a single request and rejects a range
+    /// that needs splitting. Other bar sizes are never split. TWS still applies its
     /// bar-size step limit (error 162), and a large request is slow: a month of 1-minute ES
     /// bars took over a minute (live: 2026-11-22).
     ///

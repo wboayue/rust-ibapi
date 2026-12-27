@@ -324,6 +324,48 @@ MES  daily  "20261125 06:50:06 US/Central"  "20261130 06:50:06 US/Central"
   daily bar's is `yyyymmdd` (`"20261120"`).
 - **Not probed:** the other API date and time settings; the Gateway.
 
+#### Epoch-second and date end markers on TWS 10.54
+
+*Live 2026-12-18 19:56 UTC, US RTH, paper TWS 10.54, server 228, raw protobuf capture
+(messages 217 and 308). AAPL SMART and MES March 2027 CME, TRADES, 1-minute bars, 300 S ending
+20261218 19:45:00 UTC, `keepUpToDate=false`.*
+
+| Contract | formatDate | useRTH | First bar date | start_date_str | end_date_str |
+| --- | --- | --- | --- | --- | --- |
+| AAPL | 2 | true | `1797622800` | `1797622800` | `1797622800` |
+| MES | 2 | true | `1797622800` | `1797622800` | `1797623040` |
+| AAPL | 2 | false | `1797622800` | `1797622800` | `1797622800` |
+| AAPL | 1 | true | `20261218 14:40:00 US/Eastern` | `20261218 14:40:00 US/Eastern` | `20261218 14:40:00 US/Eastern` |
+| MES | 1 | true | `20261218 13:40:00 US/Central` | `20261218 13:40:00 US/Central` | `20261218 13:44:00 US/Central` |
+
+- On this TWS, the request's `formatDate` selects the rendering for the bar rows and
+  `HistoricalDataEnd` for intraday bars. The library requests 2, so it gets Unix seconds.
+- MES returned five bars. The end marker's bounds are the first and last bar start times
+  (19:40 and 19:44 UTC), while the requested end is 19:45 UTC. AAPL returned one bar in this capture.
+- Keep-up-to-date requests returned no bar data in this run.
+
+*Live 2026-12-27 06:43 UTC (Sunday, markets closed), paper TWS 10.54.1, raw protobuf capture
+(messages 217 and 308). TRADES, `useRTH=true`, no end time, `keepUpToDate=false`. The client
+capped the handshake at 228, 226 and 223 in turn; the server answered with that version.*
+
+| Contract | Bar size | Duration | formatDate | Server | First / last bar date | start_date_str / end_date_str |
+| --- | --- | --- | --- | --- | --- | --- |
+| AAPL | 1 day | 1 M | 2 | 228, 226, 223 | `20261125` / `20261224` | `20261125` / `20261224` |
+| AAPL | 1 day | 1 M | 1 | 228 | `20261125` / `20261224` | `20261125` / `20261224` |
+| AAPL | 1 week | 3 M | 2 | 228, 226, 223 | `20261002` / `20261224` | `20261002` / `20261224` |
+| AAPL | 1 month | 1 Y | 2 | 228, 226, 223 | `20251231` / `20261224` | `20251231` / `20261224` |
+| AAPL | 1 hour | 2 D | 2 | 228, 226, 223 | `1798036200` / `1798131600` | `1798036200` / `1798131600` |
+| AAPL | 1 hour | 2 D | 1 | 228 | `20261223 09:30:00 US/Eastern` / `20261224 12:00:00 US/Eastern` | same as the bars |
+| MES | 1 day | 1 M | 2 | 228 | `20261125` / `20261224` | `20261125` / `20261224` |
+| MES | 1 hour | 2 D | 2 | 228 | `1798036200` / `1798135200` | `1798036200` / `1798135200` |
+
+- The end marker repeats the first and last bar's dates, in the bars' rendering: a bare
+  `YYYYMMDD` for daily, weekly and monthly bars, whatever `formatDate` is. AAPL daily bars with
+  `useRTH=false`, over 10 D, and with a fixed end (20261218 21:00:00 UTC) did the same.
+- The rendering does not follow the negotiated server version: this TWS sent the same markers at
+  223, 226 and 228. TWS at 223 on 2026-11-30 (above) sent the zoned request window instead.
+- **Not probed:** other TWS date and time settings; a 10.54 Gateway.
+
 ### Keep-up-to-date bar updates
 
 *Live 2026-11-24 Tue 09:15-09:35 UTC (FX, crypto and Xetra open; US equities overnight), paper,

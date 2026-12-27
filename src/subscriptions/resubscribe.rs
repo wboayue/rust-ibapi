@@ -23,8 +23,10 @@ pub enum ResubscriptionItem<T> {
     Interrupted {
         /// The notice sent by TWS for the ended request.
         notice: Notice,
-        /// The ended request's socket generation on this client, using the
-        /// same counter as [`LinkState::session`](crate::notices::LinkState::session).
+        /// The ended request's transport session on this client: the counter
+        /// [`LinkState::session`](crate::notices::LinkState::session) reports. It is not
+        /// [`RestoredOutages::socket`](crate::notices::RestoredOutages::socket), the value
+        /// `Client::on_socket` takes.
         session: u64,
     },
 }

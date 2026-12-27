@@ -1,5 +1,6 @@
 use futures::StreamExt;
 use ibapi::accounts::AccountId;
+use ibapi::accounts::AccountSummaryResult;
 use ibapi::accounts::LedgerOnly;
 use ibapi::contracts::Contract;
 use ibapi::orders::{Action, Order, OrderStatusKind, OrderType, PlaceOrder};
@@ -112,6 +113,27 @@ async fn account_summary_specific_tag() {
     let item = tokio::time::timeout(tokio::time::Duration::from_secs(10), subscription.next()).await;
     assert!(item.is_ok(), "account_summary timed out");
     assert!(item.unwrap().is_some(), "expected NetLiquidation value");
+}
+
+/// A connection gets two account summaries at a time. IB Gateway ignored the protobuf cancel, so
+/// the third request drew 322 even after the first two were cancelled (#1609).
+#[tokio::test]
+#[serial(account)]
+async fn account_summary_cancel_frees_its_slot() {
+    let (client, _account, _client_id) = connect_and_get_account().await;
+
+    for read in 1..=3 {
+        let mut subscription = client.account_summary("All", &["NetLiquidation"]).await.expect("account_summary failed");
+        loop {
+            match tokio::time::timeout(tokio::time::Duration::from_secs(10), subscription.next()).await {
+                Ok(Some(Ok(SubscriptionItem::Data(AccountSummaryResult::End)))) => break,
+                Ok(Some(Ok(SubscriptionItem::Notice(notice)))) => panic!("read {read}: notice {notice:?}"),
+                Ok(Some(Ok(_))) => {}
+                other => panic!("read {read}: expected the end marker, got {other:?}"),
+            }
+        }
+        subscription.cancel().await;
+    }
 }
 
 #[tokio::test]

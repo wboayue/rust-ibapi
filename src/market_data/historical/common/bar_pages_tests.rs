@@ -89,8 +89,6 @@ fn last_request_asks_for_at_least_thirty_seconds() {
     assert_eq!(pages.next_request(), Some((datetime!(2026-11-23 15:00:10 UTC), Duration::seconds(30))));
 }
 
-/// What `finish` returns after each sequence of replies to a 2-request range: the first no-data
-/// notice only when no request returned bars, as a single request over the range would.
 // A range of three requests under a maximum: the requests stop at the maximum, and the result
 // starts where the next request would have ended.
 #[test]
@@ -166,6 +164,8 @@ fn max_requests_with_only_no_data_pages_returns_an_empty_result() {
     assert!(data.bars.is_empty());
 }
 
+/// What `finish` returns after each sequence of replies to a 2-request range: the first no-data
+/// notice only when no request returned bars, as a single request over the range would.
 #[test]
 fn finish_returns_no_data_only_when_every_request_drew_it() {
     let (start, end) = (datetime!(2026-11-23 15:00 UTC), datetime!(2026-11-23 15:40 UTC));

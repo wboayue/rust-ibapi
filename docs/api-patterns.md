@@ -566,16 +566,18 @@ for item in client.resubscribing(|| client.realtime_bars(&contract).subscribe())
 
 Use `client.resubscribing_with_interruptions(open)` to receive the cause of the interruption
 in the same stream. It yields `ResubscriptionItem::Interrupted { notice, session }` after the
-items TWS sent before the 10182 and before reopening. `session` identifies the request's API
-socket on that client. Other items arrive as `ResubscriptionItem::Item`, including the gap
-before the reopened request's bars. The same method is available on both clients.
+items TWS sent before the 10182 and before reopening. `session` is the request's transport
+session on that client, the counter `LinkState::session` reports; it is not the
+`RestoredOutages::socket` that `Client::on_socket` takes. Other items arrive as
+`ResubscriptionItem::Item`, including the gap before the reopened request's bars. The same
+method is available on both clients.
 
 ```rust
 for event in client.resubscribing_with_interruptions(|| {
     client.historical_data(&contract, BarSize::Min).duration(1.days()).subscribe_with_updates()
 }) {
     match event? {
-        ResubscriptionItem::Interrupted { notice, session } => log::warn!("socket {session}: {notice}"),
+        ResubscriptionItem::Interrupted { notice, session } => log::warn!("session {session}: {notice}"),
         ResubscriptionItem::Item(SubscriptionItem::Data(frame)) => process(frame),
         ResubscriptionItem::Item(item) => log::info!("{item:?}"),
     }
