@@ -667,3 +667,47 @@ fn last_trade_time_serializes_as_text() {
     let details = serde_json::from_value::<ContractDetails>(json).unwrap();
     assert_eq!(details.last_trade_time, None, "missing key");
 }
+
+#[test]
+fn last_trade_serializes_as_wire_text() {
+    use crate::WireTime;
+    use time::macros::datetime;
+
+    let cases = [
+        (
+            Some(WireTime::Zoned {
+                local: datetime!(2026-12-18 08:30),
+                zone: "US/Central".to_string(),
+            }),
+            serde_json::json!("20261218 08:30:00 US/Central"),
+        ),
+        (
+            Some(WireTime::Utc(datetime!(2026-12-18 14:30 UTC))),
+            serde_json::json!("20261218-14:30:00"),
+        ),
+        (None, serde_json::Value::Null),
+    ];
+    for (last_trade, text) in cases {
+        let details = ContractDetails {
+            last_trade,
+            ..Default::default()
+        };
+        let json = serde_json::to_value(&details).unwrap();
+        assert_eq!(json["last_trade"], text);
+        assert_eq!(serde_json::from_value::<ContractDetails>(json).unwrap(), details, "{text}");
+    }
+
+    // 6.x JSON has no `last_trade` key.
+    let mut json = serde_json::to_value(ContractDetails::default()).unwrap();
+    json.as_object_mut().unwrap().remove("last_trade");
+    assert_eq!(serde_json::from_value::<ContractDetails>(json.clone()).unwrap().last_trade, None);
+    // Text the decoder reads as no timestamp loads as `None` too.
+    for text in ["", "20261218", "16:00", "yesterday"] {
+        json["last_trade"] = text.into();
+        assert_eq!(
+            serde_json::from_value::<ContractDetails>(json.clone()).unwrap().last_trade,
+            None,
+            "{text:?}"
+        );
+    }
+}

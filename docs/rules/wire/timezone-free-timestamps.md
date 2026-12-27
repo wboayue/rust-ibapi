@@ -11,7 +11,7 @@ triggers:
   - formatting an OffsetDateTime for an outbound request
 symbols: [find_timezone, resolve_local, parse_utc_rendering, WireTime, parse_connection_time, parse_historical_data_end_timestamp, parse_schedule_date_time, try_parse_time_as_utc, BarTimestamp, ToField, OffsetDateTime, formatDate]
 related: [enum-typing, proto-only-decoding]
-precedents: ["#808", "#904", "#1148", "#1467", "#1453", "#1280", "#1571", "#1573", "#1608", "#1620"]
+precedents: ["#808", "#904", "#1148", "#1467", "#1453", "#1280", "#1571", "#1573", "#1608", "#1620", "#1627"]
 ---
 
 Don't add code whose result depends on knowing a time zone: no zone-name lookup, no
@@ -107,3 +107,6 @@ loudly, and zoned text passed through is still the caller's call.
   equity options it labels the time with the wrong zone
   (`docs/wire-facts/contracts.md#last-trade-time-and-the-expiry-session`). Text that is not
   `HH:MM:SS` or `HH:MM` decodes to `None` rather than failing the response.
+- #1627 (7.0) — `ContractDetails::last_trade: Option<WireTime>` folded in from the 6.x
+  `ContractDetailsWithLastTrade` wrapper. The zone stays the name TWS sent and is never resolved,
+  and serde writes the wire text back rather than an instant.

@@ -37,6 +37,7 @@ A row counts serde when the serialized form changes, not when the type derives `
 | Change | Class | Audit |
 |---|---|---|
 | [`ContractDetails::last_trade_time` is `Option<time::Time>`](#contractdetailslast_trade_time-is-optiontimetime) | compile + serde | serde: unset is `null` where it was `""`; `utoipa` schema: the field is nullable |
+| [`ContractDetails::last_trade` replaces `ContractDetailsWithLastTrade`](#contractdetailslast_trade-replaces-contractdetailswithlasttrade) | compile + serde | serde: a new `last_trade` key, text or `null`; `utoipa` schema: a new nullable field |
 
 **[Time zones](#time-zones)**
 
@@ -204,6 +205,35 @@ The compiler flags every use of the field as text, every struct literal and ever
 It does not catch the serialized form. A set time serializes as `"08:30:00"`, as in 6.x; an
 unset one as `null`, where it was `""`, and in the `utoipa` schema the field is nullable and no
 longer required. JSON written by 6.x still loads: `""` reads back as `None`.
+
+### `ContractDetails::last_trade` replaces `ContractDetailsWithLastTrade`
+
+6.x returned the last trade timestamp as TWS rendered it, zone or UTC included, only from
+`fetch_with_last_trade()` and `subscribe_with_last_trade()`, wrapped with the row in
+`ContractDetailsWithLastTrade { details, last_trade }`. In 7.0 it is a field of
+`ContractDetails`, filled by `fetch()` and `subscribe()`, and the wrapper and both methods are
+gone.
+
+```rust,ignore
+// 6.x
+let rows = client.contract_details(&contract).fetch_with_last_trade()?;
+let symbol = &rows[0].details.contract.local_symbol;
+let last_trade = &rows[0].last_trade;
+
+// 7.0
+let rows = client.contract_details(&contract).fetch()?;
+let symbol = &rows[0].contract.local_symbol;
+let last_trade = &rows[0].last_trade; // Option<WireTime>
+```
+
+`last_trade_time` stays: it holds the wall clock alone, and is set for a bond's `HH:MM` time,
+where `last_trade` is `None`.
+
+The compiler flags every call to the removed methods, every use of the wrapper and every
+`ContractDetails` struct literal. It does not catch the serialized form: `ContractDetails` gains
+a `last_trade` key holding the text TWS sent (`"20261218 08:30:00 US/Central"`,
+`"20261218-14:30:00"`) or `null`, and a nullable field in the `utoipa` schema. JSON written by
+6.x, without the key, loads with `last_trade` `None`.
 
 ## Time zones
 

@@ -664,36 +664,36 @@ fn utc_last_trade_rows() -> Vec<crate::messages::ResponseMessage> {
 }
 
 #[tokio::test]
-async fn contract_details_fetch_with_last_trade_keeps_utc_rendering() {
+async fn contract_details_fetch_keeps_utc_last_trade_rendering() {
     let (client, message_bus) = stream_client(utc_last_trade_rows(), server_versions::CANCEL_CONTRACT_DATA);
     let contract = Contract::futures("EUR").on_exchange("CME").any_month().build();
 
-    let rows = client.contract_details(&contract).fetch_with_last_trade().await.unwrap();
+    let rows = client.contract_details(&contract).fetch().await.unwrap();
     let [row] = rows.as_slice() else {
         panic!("expected exactly one contract-details row, got {rows:?}");
     };
 
-    assert_eq!(row.details.contract.contract_id, 932);
-    assert_eq!(row.details.last_trade_time, Some(time::macros::time!(15:16)));
-    assert_eq!(row.details.time_zone_id, "US/Central");
+    assert_eq!(row.contract.contract_id, 932);
+    assert_eq!(row.last_trade_time, Some(time::macros::time!(15:16)));
+    assert_eq!(row.time_zone_id, "US/Central");
     assert_eq!(row.last_trade, Some(crate::WireTime::Utc(time::macros::datetime!(2026-12-14 15:16 UTC))));
     assert_eq!(request_message_count(&message_bus), 1);
 }
 
 #[tokio::test]
-async fn contract_details_subscribe_with_last_trade_keeps_utc_rendering() {
+async fn contract_details_subscribe_keeps_utc_last_trade_rendering() {
     let (client, message_bus) = stream_client(utc_last_trade_rows(), server_versions::CANCEL_CONTRACT_DATA);
     let contract = Contract::futures("EUR").on_exchange("CME").any_month().build();
 
-    let mut subscription = client.contract_details(&contract).subscribe_with_last_trade().await.unwrap();
+    let mut subscription = client.contract_details(&contract).subscribe().await.unwrap();
     let Some(Ok(SubscriptionItem::Data(row))) = subscription.next().await else {
         panic!("expected a contract-details row");
     };
     assert!(subscription.next().await.is_none());
 
-    assert_eq!(row.details.contract.contract_id, 932);
-    assert_eq!(row.details.last_trade_time, Some(time::macros::time!(15:16)));
-    assert_eq!(row.details.time_zone_id, "US/Central");
+    assert_eq!(row.contract.contract_id, 932);
+    assert_eq!(row.last_trade_time, Some(time::macros::time!(15:16)));
+    assert_eq!(row.time_zone_id, "US/Central");
     assert_eq!(row.last_trade, Some(crate::WireTime::Utc(time::macros::datetime!(2026-12-14 15:16 UTC))));
     assert_eq!(request_message_count(&message_bus), 1);
 }

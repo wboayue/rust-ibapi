@@ -92,6 +92,53 @@ impl WireTime {
     }
 }
 
+impl WireTime {
+    /// The text [`parse`](Self::parse) reads back to this value: `yyyymmdd-HH:MM:SS` for
+    /// [`Utc`](Self::Utc), `yyyymmdd HH:MM:SS <zone>` for [`Zoned`](Self::Zoned), the text itself
+    /// for [`Other`](Self::Other). A `Utc` time renders without TWS's trailing `Z`, which `parse`
+    /// accepts either way.
+    pub(crate) fn to_wire_text(&self) -> String {
+        match self {
+            WireTime::Utc(instant) => {
+                let utc = instant.to_offset(time::UtcOffset::UTC);
+                PrimitiveDateTime::new(utc.date(), utc.time())
+                    .format(format_description!("[year][month][day]-[hour]:[minute]:[second]"))
+                    .expect("formatting a date and time cannot fail")
+            }
+            WireTime::Zoned { local, zone } => {
+                let local = local
+                    .format(format_description!("[year][month][day] [hour]:[minute]:[second]"))
+                    .expect("formatting a date and time cannot fail");
+                format!("{local} {zone}")
+            }
+            WireTime::Other(text) => text.clone(),
+        }
+    }
+}
+
+/// An `Option<WireTime>` field as text, `null` when unset: [`WireTime::to_wire_text`] writes it,
+/// and `read` (the field's own parser) reads it back, so the field holds on load what its decoder
+/// would. A `Utc` time is written without a trailing `Z`, and sub-second precision is dropped;
+/// neither is in the renderings TWS sends.
+pub(crate) mod option_text {
+    use super::WireTime;
+
+    pub(crate) fn serialize<S: serde::Serializer>(value: &Option<WireTime>, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::Serialize;
+        value.as_ref().map(WireTime::to_wire_text).serialize(serializer)
+    }
+
+    /// `null`, a missing key (with `#[serde(default)]`) and text `read` returns `None` for are
+    /// `None`.
+    pub(crate) fn deserialize<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+        read: fn(&str) -> Option<WireTime>,
+    ) -> Result<Option<WireTime>, D::Error> {
+        use serde::Deserialize;
+        Ok(Option::<String>::deserialize(deserializer)?.as_deref().and_then(read))
+    }
+}
+
 /// `yyyymmdd HH:MM:SS <zone>`, split at the first two spaces so a zone name with spaces stays
 /// whole.
 fn parse_zoned(text: &str) -> Option<WireTime> {

@@ -234,9 +234,8 @@ fn decode_bond_contract_details_splits_last_trade_date() {
         ("", "", None, "US/Eastern"),
     ];
     for (raw, maturity, time, zone) in cases {
-        let row = decode_bond_contract_details(&bond_frame(raw)).expect("bond frame decodes");
-        assert_eq!(row.last_trade, None, "last_trade for {raw:?}");
-        let details = row.details;
+        let details = decode_bond_contract_details(&bond_frame(raw)).expect("bond frame decodes");
+        assert_eq!(details.last_trade, None, "last_trade for {raw:?}");
         assert_eq!(details.maturity, maturity, "maturity for {raw:?}");
         assert_eq!(details.last_trade_time, time, "time for {raw:?}");
         assert_eq!(details.time_zone_id, zone, "zone for {raw:?}");
@@ -263,7 +262,7 @@ fn decode_contract_details_reads_last_trade_date() {
             .last_trade_date("20261218")
             .encode_proto(),
     );
-    let details = decode_contract_details(&frame).unwrap().details;
+    let details = decode_contract_details(&frame).unwrap();
     assert_eq!(details.contract.last_trade_date, Some(time::macros::date!(2026 - 12 - 18)));
 }
 
@@ -329,9 +328,8 @@ fn decode_contract_details_splits_last_trade_date() {
                 .time_zone_id("US/Eastern")
                 .encode_proto(),
         );
-        let row = decode_contract_details(&frame).unwrap();
-        assert_eq!(row.last_trade, last_trade, "last_trade for {raw:?}");
-        let details = row.details;
+        let details = decode_contract_details(&frame).unwrap();
+        assert_eq!(details.last_trade, last_trade, "last_trade for {raw:?}");
         assert_eq!(
             details.contract.last_trade_date_or_contract_month,
             Expiry::from_wire(date),
@@ -430,7 +428,7 @@ fn decode_bond_contract_details_live_shape() {
     };
     let frame = ResponseMessage::from_protobuf(IncomingMessages::BondContractData as i32, proto_msg.encode_to_vec());
 
-    let details = decode_bond_contract_details(&frame).unwrap().details;
+    let details = decode_bond_contract_details(&frame).unwrap();
     assert_eq!(details.contract.contract_id, 15960430);
     assert_eq!(details.contract.security_type, Some(crate::contracts::SecurityType::Bond));
     assert_eq!(details.contract.trading_class, "US-T");

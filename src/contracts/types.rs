@@ -1003,6 +1003,12 @@ pub(crate) fn deserialize_last_trade_time<'de, D: serde::Deserializer<'de>>(dese
     Ok(Option::<String>::deserialize(deserializer)?.as_deref().and_then(parse_last_trade_time))
 }
 
+/// `ContractDetails::last_trade` deserializer: the text the field serializes as, read as the
+/// decoder reads tag 4, so a date alone or other text loads as `None`, as does `""`.
+pub(crate) fn deserialize_last_trade<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<crate::WireTime>, D::Error> {
+    crate::common::wire_time::option_text::deserialize(deserializer, super::common::decoders::last_trade)
+}
+
 /// A strike of `0.0` is the unset strike: TWS sends it on a contract with no strike, and the
 /// crate never sends it. The decoder, the serde deserializer, the encoder and the
 /// constructors all read `Contract::strike` through this.
