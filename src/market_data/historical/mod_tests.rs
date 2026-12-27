@@ -485,7 +485,7 @@ fn duration_check_rejects_zero_and_negative() {
 }
 
 #[test]
-fn duration_check_for_rejects_second_bars_over_2000_s() {
+fn duration_check_span_rejects_second_bars_over_2000_s() {
     let rejected = [
         Duration::seconds(2001),
         Duration::seconds(86_400),
@@ -500,7 +500,7 @@ fn duration_check_for_rejects_second_bars_over_2000_s() {
             value: duration.to_string(),
             reason: "TWS serves at most 2000 S of 1-second bars per request (error 162)".to_owned(),
         };
-        assert_eq!(duration.check_for(BarSize::Sec), Err(expected), "{duration}");
+        assert_eq!(duration.check_span(BarSize::Sec), Err(expected), "{duration}");
     }
     let accepted = [
         (Duration::seconds(30), BarSize::Sec),
@@ -511,7 +511,7 @@ fn duration_check_for_rejects_second_bars_over_2000_s() {
         (Duration::YEAR, BarSize::Day),
     ];
     for (duration, bar_size) in accepted {
-        assert_eq!(duration.check_for(bar_size), Ok(duration), "{duration} of {bar_size} bars");
+        assert_eq!(duration.check_span(bar_size), Ok(duration), "{duration} of {bar_size} bars");
     }
 }
 

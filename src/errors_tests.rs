@@ -370,6 +370,21 @@ fn bars_between_is_connection_lost_when_its_failed_request_is() {
     assert!(!bars_between(Error::Shutdown).is_connection_lost());
 }
 
+fn ticks_interrupted(error: Error) -> Error {
+    use crate::market_data::historical::HistoricalTickRows;
+    Error::TicksInterrupted(Box::new(TicksInterruptedError {
+        error,
+        ticks: HistoricalTickRows::Trades(Vec::new()),
+    }))
+}
+
+#[test]
+fn ticks_interrupted_is_connection_lost_when_its_failed_request_is() {
+    assert!(ticks_interrupted(Error::ConnectionReset).is_connection_lost());
+    assert!(ticks_interrupted(Error::Reconnecting).is_connection_lost());
+    assert!(!ticks_interrupted(Error::Shutdown).is_connection_lost());
+}
+
 #[test]
 fn error_is_non_exhaustive() {
     fn assert_non_exhaustive<T: StdError>() {}
@@ -481,6 +496,8 @@ fn is_unsent_only_for_errors_raised_before_a_write() {
         (protobuf_decode_error(), false),
         (partially_sent(Error::ConnectionReset), false),
         (bars_between(Error::InvalidArgument("second page".into())), false),
+        // Ticks arrived, so the request was written, even when the cause alone reads as unsent
+        (ticks_interrupted(Error::Reconnecting), false),
     ];
 
     for (error, unsent) in cases {

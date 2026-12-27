@@ -105,12 +105,17 @@ pub(in crate::accounts) fn encode_request_account_updates(subscribe: bool, accou
     ))
 }
 
-pub(in crate::accounts) fn encode_cancel_account_updates() -> Result<Vec<u8>, Error> {
+/// The unsubscribe names the account, as the reference client's
+/// `reqAccountUpdates(false, acctCode)` does. An IB Gateway managing several
+/// accounts ignores it without the account; a single-account login does not
+/// (docs/wire-facts/accounts.md).
+pub(in crate::accounts) fn encode_cancel_account_updates(account: Option<&AccountId>) -> Result<Vec<u8>, Error> {
     use crate::messages::encode_protobuf_message;
+    use crate::proto::encoders::some_str;
     use prost::Message;
     let request = crate::proto::AccountDataRequest {
         subscribe: Some(false),
-        acct_code: None,
+        acct_code: account.and_then(|account| some_str(account)),
     };
     Ok(encode_protobuf_message(
         OutgoingMessages::RequestAccountData as i32,

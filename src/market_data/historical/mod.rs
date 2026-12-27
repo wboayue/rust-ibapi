@@ -35,8 +35,8 @@ pub(crate) mod common;
 mod builder;
 mod pacer;
 pub use builder::{
-    date_spec, tick_anchor, HistoricalDataBuilder, HistoricalScheduleBuilder, HistoricalTicksBetweenBuilder, HistoricalTicksBuilder, PagingStop,
-    TicksBetween, TicksBetweenError,
+    date_spec, tick_anchor, HistoricalDataBuilder, HistoricalScheduleBuilder, HistoricalTickRows, HistoricalTicksBetweenBuilder,
+    HistoricalTicksBuilder, PagingStop, TicksBetween, TicksBetweenError, TicksInterruptedError,
 };
 pub use pacer::HistoricalPacer;
 
@@ -536,7 +536,7 @@ impl Duration {
     /// 1-second bars, which TWS answers with error 162 "invalid step: 1" for an `S` count over
     /// 2000 and for any count of `D`, `W`, `M` or `Y`
     /// (`docs/wire-facts/market-data.md#one-second-bars-reach-back-at-most-2000-s`).
-    pub(crate) fn check_for(self, bar_size: BarSize) -> Result<Self, ValidationError> {
+    pub(crate) fn check_span(self, bar_size: BarSize) -> Result<Self, ValidationError> {
         let Some(limit) = builder::date_spec::max_request_span(bar_size) else {
             return Ok(self);
         };
@@ -820,6 +820,18 @@ impl BarRequest<'_> {
 }
 
 impl<'a, D> BarRequest<'a, D> {
+    /// The slots this request takes from a [`HistoricalPacer`]: none for bars over 30 seconds,
+    /// two for [`WhatToShow::BidAsk`], which IB counts twice
+    /// (`docs/wire-facts/market-data.md#a-bid_ask-bar-request-counts-twice-toward-the-60`),
+    /// otherwise one.
+    pub(crate) fn pacer_slots(&self) -> u32 {
+        match (self.bar_size.is_paced(), self.what_to_show) {
+            (false, _) => 0,
+            (true, WhatToShow::BidAsk) => 2,
+            (true, _) => 1,
+        }
+    }
+
     /// The same request with its duration mapped through `f`.
     pub(crate) fn map_duration<E>(self, f: impl FnOnce(D) -> E) -> BarRequest<'a, E> {
         BarRequest {
@@ -1169,7 +1181,7 @@ impl_wire_string_serde!(WhatToShow as "HistoricalWhatToShow" {
 
 /// Implemented by the three historical tick types: how one reply frame decodes
 /// into ticks.
-pub(crate) trait TickDecoder<T> {
+pub(crate) trait TickDecoder<T>: TickRows {
     /// The kind of tick this decoder reads, as the request names it. The
     /// request sends it, and [`TickFrame`] compares each frame's kind with it.
     const WHAT_TO_SHOW: WhatToShow;
@@ -1179,6 +1191,40 @@ pub(crate) trait TickDecoder<T> {
     /// single-type form of the `_ =>` backstop and is *not* redundant with
     /// [`TickFrame`]'s const. See `docs/rules/wire/proto-only-decoding.md`.
     fn decode(message: &ResponseMessage) -> Result<(Vec<T>, bool), Error>;
+}
+
+/// Which [`HistoricalTickRows`] variant a tick type's rows go in.
+pub(crate) trait TickRows: Sized {
+    fn into_rows(ticks: Vec<Self>) -> HistoricalTickRows;
+}
+
+impl TickRows for TickBidAsk {
+    fn into_rows(ticks: Vec<Self>) -> HistoricalTickRows {
+        HistoricalTickRows::BidAsk(ticks)
+    }
+}
+
+impl TickRows for TickLast {
+    fn into_rows(ticks: Vec<Self>) -> HistoricalTickRows {
+        HistoricalTickRows::Trades(ticks)
+    }
+}
+
+impl TickRows for TickMidpoint {
+    fn into_rows(ticks: Vec<Self>) -> HistoricalTickRows {
+        HistoricalTickRows::Midpoint(ticks)
+    }
+}
+
+/// The error a tick request ends with: `error` alone if no rows arrived, else
+/// [`Error::TicksInterrupted`] carrying them.
+pub(crate) fn interrupted<T: TickRows>(error: Error, ticks: Vec<T>) -> Error {
+    if ticks.is_empty() {
+        error
+    } else {
+        let ticks = T::into_rows(ticks);
+        Error::TicksInterrupted(Box::new(TicksInterruptedError { error, ticks }))
+    }
 }
 
 impl TickDecoder<TickBidAsk> for TickBidAsk {
