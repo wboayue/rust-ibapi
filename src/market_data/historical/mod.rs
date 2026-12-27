@@ -821,6 +821,13 @@ pub(crate) struct BarRequest<'a, D = Duration> {
 }
 
 impl BarRequest<'_> {
+    /// The duration checks [`encode`](Self::encode) makes, for a caller that must make them
+    /// before it takes a pacer slot.
+    pub(crate) fn check_duration(&self) -> Result<(), ValidationError> {
+        self.duration.check()?.check_span(self.bar_size)?;
+        Ok(())
+    }
+
     /// The request message. With `keep_up_to_date`, TWS streams updates after
     /// the initial bars.
     pub(crate) fn encode(&self, request_id: i32, keep_up_to_date: bool) -> Result<Vec<u8>, Error> {

@@ -251,6 +251,8 @@ pub(crate) fn historical_data(
     on_sent: &mut OnSent<'_>,
 ) -> Result<HistoricalData, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
+    // Before pacing, so a request TWS would refuse takes no pacer slot.
+    request.check_duration()?;
     // Before the one-shot deadline, so a wait for the pacer is timed only by the request's. A
     // resend is counted without waiting: it is a new request to IB, but the deadline is already
     // running.
@@ -384,6 +386,8 @@ pub(crate) fn historical_data_subscription(
     on_sent: &mut OnSent<'_>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
+    // Before pacing, so a request TWS would refuse takes no pacer slot.
+    request.check_duration()?;
     pace(client, request.pacer_slots());
     let message = request.encode(request_id.raw(), false)?;
     let subscription = client.request_with_id(request_id).send_capped(message, buffer_limit)?;

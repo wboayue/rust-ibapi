@@ -116,6 +116,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Error::Parse` on the `time` field when a tick's timestamp is absent or out of range, where
   they returned the tick dated 1970-01-01. A `between` request returns `TicksBetweenError` with
   the ticks fetched before that page, and no longer takes such a tick as reaching its start.
+- A historical bar request with a `Duration` the crate rejects before sending (zero or negative, or
+  over 2000 S of 1-second bars) first waited for a `HistoricalPacer` slot and used it, delaying
+  later requests. `fetch`, `subscribe` and `subscribe_with_updates` now reject it before taking
+  a slot. A duration from `duration_at_send` is computed after pacing and is still checked then
+  (#1619).
 
 ## [6.2.0] - 2026-12-05
 
