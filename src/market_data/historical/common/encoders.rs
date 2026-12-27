@@ -43,8 +43,8 @@ pub(crate) fn encode_request_historical_data(
     use crate::messages::encode_protobuf_message;
     use crate::proto::encoders::{some_bool, some_str};
     use prost::Message;
-    // Every Duration reaches TWS through here, so this is the one place its sign and its span
-    // for the bar size are checked.
+    // Every bar and schedule request is encoded here, so each gets the sign check and, for
+    // 1-second bars, the span check.
     duration.check()?.check_span(bar_size)?;
     let end_str = end_date.to_field();
     let request = crate::proto::HistoricalDataRequest {
@@ -117,6 +117,7 @@ pub(crate) fn encode_cancel_historical_ticks(request_id: i32) -> Result<Vec<u8>,
 pub(crate) fn encode_request_histogram_data(request_id: i32, contract: &Contract, period: Duration, use_rth: bool) -> Result<Vec<u8>, Error> {
     use crate::messages::encode_protobuf_message;
     use prost::Message;
+    let period = period.check()?;
     let request = crate::proto::HistogramDataRequest {
         req_id: Some(request_id),
         contract: Some(crate::proto::encoders::encode_contract(contract)),
