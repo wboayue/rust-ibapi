@@ -1482,10 +1482,10 @@ async fn restored_outages_survive_without_a_notice_subscriber() {
     .await;
     let after_outage = client.restored_outages();
 
-    let initial = RestoredOutages { session: 0, count: 0 };
+    let initial = RestoredOutages { socket: 0, count: 0 };
     assert_eq!(before, initial);
     assert_eq!(after_lone_restore, initial);
-    assert_eq!(after_outage, RestoredOutages { session: 0, count: 1 });
+    assert_eq!(after_outage, RestoredOutages { socket: 0, count: 1 });
 }
 
 /// While TWS reports its link lost, a listing is refused before it is written
@@ -4991,5 +4991,5 @@ async fn link_state_follows_a_reconnect_and_its_handshake() {
         }]
     );
     assert_eq!((after.session, bus.session_generation()), (1, 1));
-    assert_eq!(bus.restored_outages(), RestoredOutages { session: 2, count: 0 });
+    assert_eq!(bus.restored_outages(), RestoredOutages { socket: 2, count: 0 });
 }

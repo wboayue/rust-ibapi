@@ -1982,8 +1982,8 @@ fn restored_outages_survive_without_a_notice_subscriber() -> Result<(), Error> {
     bus.dispatch()?;
     let after = client.restored_outages();
 
-    assert_eq!(before, RestoredOutages { session: 0, count: 0 });
-    assert_eq!(after, RestoredOutages { session: 0, count: 1 });
+    assert_eq!(before, RestoredOutages { socket: 0, count: 0 });
+    assert_eq!(after, RestoredOutages { socket: 0, count: 1 });
     Ok(())
 }
 
@@ -6121,6 +6121,6 @@ fn link_state_follows_a_reconnect_and_its_handshake() -> Result<(), Error> {
         }]
     );
     assert_eq!((after.session, bus.session_generation()), (1, 1));
-    assert_eq!(bus.restored_outages(), RestoredOutages { session: 2, count: 0 });
+    assert_eq!(bus.restored_outages(), RestoredOutages { socket: 2, count: 0 });
     Ok(())
 }
