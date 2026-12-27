@@ -729,11 +729,68 @@ impl From<&ResponseMessage> for Notice {
 }
 
 impl Notice {
-    /// Whether this is HMDS error 162 saying a historical query matched no data, rather than a
-    /// rejection such as a pacing violation or "invalid step". Only the message tells them apart.
-    pub(crate) fn is_hmds_no_data(&self) -> bool {
+    /// Returns `true` if this is error 162 with the text "HMDS query returned no data": a
+    /// historical data request that matched no data.
+    ///
+    /// Error 162 also carries rejections, such as a pacing violation or "invalid step", and only
+    /// the message distinguishes between them. `false` for a 162 means some other 162 text, not
+    /// that the request has data.
+    ///
+    /// A request returns this notice as [`Error::Notice`](crate::Error::Notice). A
+    /// `between(..).fetch()` that splits its range counts it as an empty page instead, unless
+    /// every request draws one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::notices::Notice;
+    ///
+    /// let notice = Notice {
+    ///     request_id: Some(7),
+    ///     code: 162,
+    ///     message: "Historical Market Data Service error message:HMDS query returned no data: ESZ7@CME Trades".into(),
+    ///     error_time: None,
+    ///     advanced_order_reject_json: None,
+    /// };
+    /// assert!(notice.is_hmds_no_data());
+    /// ```
+    pub fn is_hmds_no_data(&self) -> bool {
         const NO_DATA_PREFIX: &str = "Historical Market Data Service error message:HMDS query returned no data: ";
         self.code == HMDS_ERROR_CODE && self.message.starts_with(NO_DATA_PREFIX)
+    }
+
+    /// Returns `true` if this is error 162 with the text "Historical data request pacing
+    /// violation": TWS refused a historical data request under its pacing rules.
+    ///
+    /// TWS sends the same text for each pacing rule that drew a refusal: a request identical to a
+    /// recent one, more than 60 requests for 1-second bars in ten minutes, and a burst of requests
+    /// for one contract and `whatToShow`
+    /// (`docs/wire-facts/market-data.md#one-second-bar-requests-are-refused-under-three-pacing-rules`).
+    /// Error 162 also carries other rejections and the no-data reply, and only the message
+    /// distinguishes between them. `false` for a 162 means some other 162 text, not that TWS
+    /// served the request.
+    ///
+    /// A request returns this notice as [`Error::Notice`](crate::Error::Notice); a split
+    /// `between(..).fetch()` returns it inside
+    /// [`Error::BarsBetween`](crate::Error::BarsBetween) when a request after the first draws it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use ibapi::notices::Notice;
+    ///
+    /// let notice = Notice {
+    ///     request_id: Some(7),
+    ///     code: 162,
+    ///     message: "Historical Market Data Service error message:Historical data request pacing violation".into(),
+    ///     error_time: None,
+    ///     advanced_order_reject_json: None,
+    /// };
+    /// assert!(notice.is_pacing_violation());
+    /// ```
+    pub fn is_pacing_violation(&self) -> bool {
+        const PACING_VIOLATION: &str = "Historical Market Data Service error message:Historical data request pacing violation";
+        self.code == HMDS_ERROR_CODE && self.message == PACING_VIOLATION
     }
 
     /// A request-less notice with no wire timestamp and no

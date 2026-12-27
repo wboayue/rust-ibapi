@@ -640,7 +640,34 @@ impl RequestEncoder for AccountSummaryRequestBuilder {
     }
 }
 
-single_req_id_request_builder!(CancelAccountSummaryBuilder, CancelAccountSummary, OutgoingMessages::CancelAccountSummary);
+/// `CancelAccountSummary` goes out as a text frame, not protobuf (#1609).
+#[derive(Clone, Copy, Debug)]
+pub struct CancelAccountSummaryBuilder {
+    pub request_id: i32,
+}
+
+impl Default for CancelAccountSummaryBuilder {
+    fn default() -> Self {
+        Self {
+            request_id: crate::common::test_utils::helpers::constants::TEST_TICKER_ID,
+        }
+    }
+}
+
+impl CancelAccountSummaryBuilder {
+    pub fn request_id(mut self, v: i32) -> Self {
+        self.request_id = v;
+        self
+    }
+
+    /// The frame body: message id 63 as 4 big-endian bytes, then version `1` and the request id,
+    /// each NUL-terminated.
+    pub fn encode_request(&self) -> Vec<u8> {
+        let mut frame = vec![0, 0, 0, 63];
+        frame.extend_from_slice(format!("1\0{}\0", self.request_id).as_bytes());
+        frame
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct AccountUpdatesRequestBuilder {

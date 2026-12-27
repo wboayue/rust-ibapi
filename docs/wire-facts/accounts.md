@@ -105,6 +105,26 @@ models.*
   `RegT` form.
 - **Not probed:** other misspelled tags; whether TWS ever reports an unknown tag.
 
+### IB Gateway ignores the protobuf account summary cancel
+
+*Live 2026-12-27 21:40-21:50 UTC (Sunday, off-hours), paper IB Gateway, server 228, single
+account, sync, client ids 461 to 465; reported on server 226 in #1609.*
+
+- Each variant ran on a fresh connection: five `account_summary` reads in a row (group `All`,
+  tags `AvailableFunds,$LEDGER:ALL`), each read to its `AccountSummaryEnd` (76 rows), then the
+  cancel, then 0.5 s.
+- No cancel: reads 1 and 2 served, reads 3 to 5 got 322 "Error processing request.-'Q' : cause -
+  Maximum number of account summary requests exceeded; desubscribe to previous request first".
+- The protobuf cancel, as the C# client sends it at this server version (message 63 + 200,
+  `CancelAccountSummary { reqId }`, sent explicitly after each read): the same as no cancel.
+  The Gateway ignores it.
+- The text cancel (4-byte message id 63, then `1` and the request id, each NUL-terminated):
+  all five reads served. ibapi sends this form since #1609.
+- The reporter's control on server 226: the protobuf cancel of `account_updates_multi`, the same
+  shape, does take effect, so the fault is in this one message.
+- **Not probed:** TWS, RTH, whether the protobuf cancel stops the summary's later pushes (only the
+  slot was observed).
+
 ### A positions request during an internet outage gets 2151, then nothing
 
 *Live 2026-11-25 around 12:00 UTC (US pre-market), 2026-11-26 around 12:00 UTC (US

@@ -3,7 +3,7 @@ use crate::common::test_utils::helpers::*;
 use crate::messages::OutgoingMessages;
 use crate::testdata::builders::accounts::{
     account_download_end, account_summary, account_summary_end, account_update_multi, account_update_multi_end, account_update_time, account_value,
-    portfolio_value,
+    cancel_account_summary, portfolio_value,
 };
 use crate::testdata::builders::ResponseProtoEncoder;
 // Test data
@@ -51,7 +51,7 @@ mod account_summary_tests {
         let bytes = AccountSummaryResult::cancel_message(TEST_SERVER_VERSION, Some(TEST_REQUEST_ID), None)
             .unwrap()
             .expect("type has a cancel");
-        assert_proto_msg_id(&bytes, OutgoingMessages::CancelAccountSummary);
+        assert_eq!(bytes, cancel_account_summary().request_id(TEST_REQUEST_ID).encode_request());
     }
 
     #[test]

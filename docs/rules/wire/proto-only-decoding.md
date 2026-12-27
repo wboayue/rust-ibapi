@@ -10,13 +10,16 @@ triggers:
   - adding a decode arm for a new message type
 symbols: [require_proto, ResponseMessage::proto, StreamDecoder, TickDecoder, TickFrame, Error::UnexpectedTickKind, RESPONSE_MESSAGE_IDS, END_MESSAGES, expect_type, Error::UnexpectedResponse, Error::UnexpectedWireFormat]
 related: [proto-aware-accessors, enum-typing, fixture-builders, one-shot-narrowing]
-precedents: ["#508", "#731", "#732", "#733", "#734", "#735", "#738", "#739", "#740", "#1324", "#1287"]
+precedents: ["#508", "#731", "#732", "#733", "#734", "#735", "#738", "#739", "#740", "#1324", "#1287", "#1609"]
 ---
 
 Every domain decoder reads its payload with `message.proto()`, which takes the bytes from
 `require_proto()` and decodes them through `DecodeProto::decode_proto` (prost's error becomes
 `Error::ProtobufDecode`). No text branch, no format dispatch. The outbound side matches: every
-request encodes to proto, so never add a text encoding path.
+request encodes to proto, so never add a text encoding path. The one exception is
+`CancelAccountSummary`, which IB Gateway ignores as protobuf; it goes out as a text frame
+([wire fact](../../wire-facts/accounts.md#ib-gateway-ignores-the-protobuf-account-summary-cancel)).
+Don't move it back to proto without a probe showing the Gateway honors it.
 
 ```rust
 pub(in crate::news) fn decode_news_bulletin(message: &ResponseMessage) -> Result<NewsBulletin, Error> {

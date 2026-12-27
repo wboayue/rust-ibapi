@@ -875,44 +875,52 @@ fn historical_data_end_of_stream_is_not_retried() {
     );
 }
 
-/// A resend is a new request to IB, so it takes a pacer slot, but without waiting: a one-slot
-/// pacer would otherwise hold it for the whole window.
+/// A resend is a new request to IB, so it takes its pacer slots (two for `BidAsk`), but without
+/// waiting: a pacer with no slot left would otherwise hold it for the whole window.
 #[test]
-fn historical_data_resend_takes_a_pacer_slot_without_waiting() {
-    let message_bus = Arc::new(
-        MessageBusStub::with_ordered_responses(vec![
-            proto_response(
-                IncomingMessages::HistoricalData,
-                historical_data_response()
-                    .bar(historical_data_bar(1_678_886_400).ohlc(185.50, 186.00, 185.25, 185.75))
-                    .encode_proto(),
-            ),
-            proto_response(IncomingMessages::HistoricalDataEnd, historical_data_end_response().encode_proto()),
-        ])
-        .with_connection_resets(1),
-    );
-    let pacer = crate::market_data::historical::HistoricalPacer::new(1, std::time::Duration::from_secs(600));
-    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3).with_historical_pacer(pacer.clone());
-    let (finished, result) = std::sync::mpsc::channel();
-    let bus = Arc::clone(&message_bus);
-    let worker = std::thread::spawn(move || {
-        let mut sent = Vec::new();
-        let data = client
-            .historical_data(&Contract::stock("MSFT").build(), BarSize::Sec5)
-            .duration(Duration::seconds(1800))
-            .on_sent(|id| sent.push((id, historical_requests_and_cancels(&bus).0)))
-            .fetch();
-        let _ = finished.send((data, sent));
-    });
-    let (data, sent) = result
-        .recv_timeout(std::time::Duration::from_secs(5))
-        .expect("resend did not finish within the failure deadline");
-    worker.join().unwrap();
-    data.expect("the reset must be retried, not surfaced");
+fn historical_data_resend_takes_its_pacer_slots_without_waiting() {
+    // (whatToShow, the pacer's requests, slots reserved after the send and the resend)
+    for (what_to_show, requests, reserved) in [(WhatToShow::Trades, 1, 2), (WhatToShow::BidAsk, 2, 4)] {
+        let message_bus = Arc::new(
+            MessageBusStub::with_ordered_responses(vec![
+                proto_response(
+                    IncomingMessages::HistoricalData,
+                    historical_data_response()
+                        .bar(historical_data_bar(1_678_886_400).ohlc(185.50, 186.00, 185.25, 185.75))
+                        .encode_proto(),
+                ),
+                proto_response(IncomingMessages::HistoricalDataEnd, historical_data_end_response().encode_proto()),
+            ])
+            .with_connection_resets(1),
+        );
+        let pacer = crate::market_data::historical::HistoricalPacer::new(requests, std::time::Duration::from_secs(600));
+        let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3).with_historical_pacer(pacer.clone());
+        let (finished, result) = std::sync::mpsc::channel();
+        let bus = Arc::clone(&message_bus);
+        let worker = std::thread::spawn(move || {
+            let mut sent = Vec::new();
+            let data = client
+                .historical_data(&Contract::stock("MSFT").build(), BarSize::Sec5)
+                .what_to_show(what_to_show)
+                .duration(Duration::seconds(1800))
+                .on_sent(|id| sent.push((id, historical_requests_and_cancels(&bus).0)))
+                .fetch();
+            let _ = finished.send((data, sent));
+        });
+        let (data, sent) = result
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("resend did not finish within the failure deadline");
+        worker.join().unwrap();
+        data.expect("the reset must be retried, not surfaced");
 
-    assert_eq!(historical_requests_and_cancels(&message_bus).0, 2, "the retry must re-send the request");
-    assert_eq!(pacer.reserved(std::time::Instant::now()), 2, "the resend takes a slot");
-    assert_eq!(sent, [(TEST_REQ_ID_FIRST, 1), (TEST_REQ_ID_FIRST + 1, 2)]);
+        assert_eq!(historical_requests_and_cancels(&message_bus).0, 2, "the retry must re-send the request");
+        assert_eq!(
+            pacer.reserved(std::time::Instant::now()),
+            reserved,
+            "{what_to_show:?}: the resend takes its slots"
+        );
+        assert_eq!(sent, [(TEST_REQ_ID_FIRST, 1), (TEST_REQ_ID_FIRST + 1, 2)]);
+    }
 }
 
 #[test]
@@ -1046,6 +1054,31 @@ fn fetch_daily(responses: Vec<crate::messages::ResponseMessage>) -> (Result<Hist
         .duration(Duration::seconds(86_400))
         .fetch();
     (result, bus)
+}
+
+/// TWS 10.54 ends daily, weekly and monthly bars with the first and last bar's bare date
+/// (#1620). The download completes, with the bounds at midnight UTC.
+#[test]
+fn historical_data_date_end_marker() {
+    let (result, _bus) = fetch_daily(vec![
+        proto_response(
+            IncomingMessages::HistoricalData,
+            historical_data_response()
+                .bars(vec![historical_data_daily_bar("20261125"), historical_data_daily_bar("20261224")])
+                .encode_proto(),
+        ),
+        proto_response(
+            IncomingMessages::HistoricalDataEnd,
+            historical_data_end_response()
+                .start_date_str("20261125")
+                .end_date_str("20261224")
+                .encode_proto(),
+        ),
+    ]);
+    let data = result.expect("a date end marker completes the download");
+    assert_eq!(data.bars.len(), 2);
+    assert_eq!(data.start, datetime!(2026-11-25 00:00:00 UTC));
+    assert_eq!(data.end, datetime!(2026-12-24 00:00:00 UTC));
 }
 
 /// A decoded batch alone cannot prove a finite request completed.
@@ -1380,10 +1413,92 @@ fn historical_ticks_empty_reply() {
 /// and the request is cancelled at TWS.
 #[test]
 fn historical_ticks_closed_before_done_is_an_error() {
-    for responses in [vec![], vec![last_frame(1.0, false)]] {
-        let (result, bus) = fetch_last(responses);
-        assert!(matches!(result, Err(Error::UnexpectedEndOfStream)), "{result:?}");
-        assert_eq!(tick_requests_and_cancels(&bus), (1, 1));
+    let (result, bus) = fetch_last(vec![]);
+    assert!(matches!(result, Err(Error::UnexpectedEndOfStream)), "{result:?}");
+    assert_eq!(tick_requests_and_cancels(&bus), (1, 1));
+
+    let (result, bus) = fetch_last(vec![last_frame(1.0, false)]);
+    assert!(matches!(result, Err(Error::TicksInterrupted(partial)) if matches!(partial.error, Error::UnexpectedEndOfStream)));
+    assert_eq!(tick_requests_and_cancels(&bus), (1, 1));
+}
+
+#[test]
+fn interrupted_one_shot_tick_page_keeps_its_error_and_rows() {
+    #[derive(Debug, Clone, Copy)]
+    enum Kind {
+        Trades,
+        BidAsk,
+        Midpoint,
+    }
+
+    let frames = [
+        (Kind::Trades, last_frame(11.63, false)),
+        (
+            Kind::BidAsk,
+            proto_response(
+                IncomingMessages::HistoricalTickBidAsk,
+                historical_ticks_bid_ask_response()
+                    .tick(tick_bid_ask(1_681_133_400, 11.64, 11.84, 2.0, 3.0))
+                    .done(false)
+                    .encode_proto(),
+            ),
+        ),
+        (
+            Kind::Midpoint,
+            proto_response(
+                IncomingMessages::HistoricalTick,
+                historical_ticks_response()
+                    .tick(tick_midpoint(1_681_133_400, 91.36))
+                    .done(false)
+                    .encode_proto(),
+            ),
+        ),
+    ];
+
+    let errors: Vec<_> = {
+        let mut errors = Vec::new();
+        for (kind, frame) in frames {
+            let bus = Arc::new(MessageBusStub::with_ordered_responses(vec![frame]));
+            let client = Client::stubbed(bus, server_versions::CANCEL_CONTRACT_DATA);
+            let contract = Contract::stock("MSFT").build();
+            let request = client.historical_ticks(&contract).ending(datetime!(2023-04-11 00:00 UTC)).count(10);
+            let error = match kind {
+                Kind::Trades => request.last().unwrap_err(),
+                Kind::BidAsk => request.bid_ask(IgnoreSize::No).unwrap_err(),
+                Kind::Midpoint => request.mid_point().unwrap_err(),
+            };
+            errors.push((kind, error));
+        }
+        errors
+    };
+
+    use crate::market_data::historical::HistoricalTickRows;
+
+    for (kind, error) in errors {
+        let Error::TicksInterrupted(partial) = error else {
+            panic!("{kind:?}: expected partial rows, got {error:?}");
+        };
+        assert!(matches!(partial.error, Error::UnexpectedEndOfStream), "{kind:?}: {partial:?}");
+        let expected_time = time::OffsetDateTime::from_unix_timestamp(1_681_133_400).unwrap();
+        match (kind, partial.ticks) {
+            (Kind::Trades, HistoricalTickRows::Trades(rows)) => {
+                assert_eq!(prices(&rows), [11.63]);
+                assert_eq!(rows[0].time, expected_time);
+            }
+            (Kind::BidAsk, HistoricalTickRows::BidAsk(rows)) => {
+                let [tick] = rows.as_slice() else {
+                    panic!("expected one bid/ask tick, got {rows:?}")
+                };
+                assert_eq!((tick.time, tick.price_bid, tick.price_ask), (expected_time, 11.64, 11.84));
+            }
+            (Kind::Midpoint, HistoricalTickRows::Midpoint(rows)) => {
+                let [tick] = rows.as_slice() else {
+                    panic!("expected one midpoint tick, got {rows:?}")
+                };
+                assert_eq!((tick.time, tick.price), (expected_time, 91.36));
+            }
+            (kind, rows) => panic!("{kind:?}: rows of another kind {rows:?}"),
+        }
     }
 }
 
@@ -1391,7 +1506,14 @@ fn historical_ticks_closed_before_done_is_an_error() {
 #[test]
 fn historical_ticks_writes_no_cancel_below_its_server_version() {
     let (result, bus) = fetch_last_at(server_versions::CANCEL_CONTRACT_DATA - 1, vec![last_frame(1.0, false)]);
-    assert!(matches!(result, Err(Error::UnexpectedEndOfStream)), "{result:?}");
+    let Error::TicksInterrupted(partial) = result.unwrap_err() else {
+        panic!("expected an error carrying the received ticks");
+    };
+    assert!(matches!(partial.error, Error::UnexpectedEndOfStream), "{partial:?}");
+    let crate::market_data::historical::HistoricalTickRows::Trades(ticks) = partial.ticks else {
+        panic!("expected trade ticks");
+    };
+    assert_eq!(prices(&ticks), [1.0]);
     assert_eq!(tick_requests_and_cancels(&bus), (1, 0));
 }
 
@@ -1458,6 +1580,44 @@ fn historical_ticks_retries_a_connection_reset() {
     assert_eq!(tick_requests_and_cancels(&bus).0, 2, "the retry must re-send the request");
 }
 
+#[test]
+fn historical_tick_rows_follow_the_attempt_that_produced_them() {
+    use crate::market_data::historical::HistoricalTickRows;
+    use crate::subscriptions::common::RoutedItem;
+
+    for (retry_done, expected) in [(Some(true), 2.25), (Some(false), 2.25), (None, 1.25)] {
+        let retry = retry_done.map(|done| last_frame(2.25, done)).into_iter().collect();
+        let bus = Arc::new(MessageBusStub::with_items_then_responses(
+            vec![RoutedItem::Response(last_frame(1.25, false)), RoutedItem::Error(Error::ConnectionReset)],
+            vec![retry],
+        ));
+        let client = Client::stubbed(bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3);
+
+        let result = client
+            .historical_ticks(&Contract::stock("MSFT").build())
+            .ending(datetime!(2023-04-01 16:00 UTC))
+            .count(10)
+            .last();
+
+        let rows = if retry_done == Some(true) {
+            result.expect("retry finished")
+        } else {
+            let error = result.expect_err("retry stopped before its end frame");
+            let Error::TicksInterrupted(partial) = error else {
+                panic!("expected interrupted trade rows, got {error:?}");
+            };
+            assert!(matches!(partial.error, Error::UnexpectedEndOfStream), "{partial:?}");
+            let HistoricalTickRows::Trades(rows) = partial.ticks else {
+                panic!("expected interrupted trade rows, got {:?}", partial.ticks);
+            };
+            rows
+        };
+        assert_eq!(prices(&rows), [expected], "retry done = {retry_done:?}");
+        let messages = bus.request_messages.read().unwrap();
+        assert_eq!(count_proto_msgs(&messages, OutgoingMessages::RequestHistoricalTicks), 2);
+    }
+}
+
 /// A TRADES request for a contract without trades (EUR.USD, XAUUSD, an index
 /// CFD) is answered with one midpoint frame, `done` set, and nothing more on a
 /// channel that stays open. The call ends with `UnexpectedTickKind` rather than
@@ -1510,7 +1670,14 @@ fn historical_ticks_one_shot_timeout_cancels_between_frames() {
         .count(10)
         .last();
 
-    assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+    let Error::TicksInterrupted(partial) = result.unwrap_err() else {
+        panic!("expected an error carrying the received ticks");
+    };
+    assert!(matches!(partial.error, Error::Timeout), "{partial:?}");
+    let crate::market_data::historical::HistoricalTickRows::Trades(ticks) = partial.ticks else {
+        panic!("expected trade ticks");
+    };
+    assert_eq!(prices(&ticks), [1.0]);
     assert_eq!(tick_requests_and_cancels(&bus), (1, 1));
 }
 
@@ -1567,6 +1734,47 @@ fn non_positive_duration_rejected_before_sending() {
 
     let schedule = client.historical_schedule(&contract, 0.days()).fetch();
     assert!(schedule.as_ref().is_err_and(is_duration_error), "schedule: {schedule:?}");
+
+    assert_eq!(request_message_count(&message_bus), 0);
+}
+
+/// TWS answers more than 2000 S of 1-second bars with 162 "invalid step: 1" on every terminal.
+// One call per terminal, not a table: each terminal is on a different builder type.
+#[test]
+fn second_bars_over_2000_s_rejected_before_sending() {
+    let message_bus = Arc::new(MessageBusStub::default());
+    let client = Client::stubbed(message_bus.clone(), server_versions::SIZE_RULES);
+    let contract = Contract::stock("MSFT").build();
+    let expected = |duration: Duration| crate::builder::ValidationError::InvalidField {
+        field: "Duration",
+        value: duration.to_string(),
+        reason: "TWS serves at most 2000 S of 1-second bars per request (error 162)".to_owned(),
+    };
+    let is = |e: &Error, duration: Duration| matches!(e, Error::Validation(inner) if *inner == expected(duration));
+
+    let over = Duration::seconds(2001);
+    let fetched = client.historical_data(&contract, BarSize::Sec).duration(over).fetch();
+    assert!(fetched.as_ref().is_err_and(|e| is(e, over)), "fetch: {fetched:?}");
+
+    let ending = client
+        .historical_data(&contract, BarSize::Sec)
+        .duration(Duration::DAY)
+        .ending(datetime!(2026-12-11 21:00 UTC))
+        .fetch();
+    assert!(ending.as_ref().is_err_and(|e| is(e, Duration::DAY)), "fetch ending: {ending:?}");
+
+    // `Subscription` has no `Debug`, so these messages can't print the result.
+    let subscribed = client.historical_data(&contract, BarSize::Sec).duration(over).subscribe();
+    assert!(subscribed.as_ref().is_err_and(|e| is(e, over)), "subscribe");
+
+    let updates = client.historical_data(&contract, BarSize::Sec).duration(over).subscribe_with_updates();
+    assert!(updates.as_ref().is_err_and(|e| is(e, over)), "subscribe_with_updates");
+
+    let at_send = client
+        .historical_data(&contract, BarSize::Sec)
+        .duration_at_send(|| Duration::seconds(3600))
+        .subscribe_with_updates();
+    assert!(at_send.as_ref().is_err_and(|e| is(e, Duration::seconds(3600))), "duration_at_send");
 
     assert_eq!(request_message_count(&message_bus), 0);
 }

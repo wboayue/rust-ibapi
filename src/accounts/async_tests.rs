@@ -142,7 +142,7 @@ async fn account_summary_works() {
             .group("All")
             .tags([AccountSummaryTags::ACCOUNT_TYPE]),
     );
-    assert_request(&message_bus, 1, &cancel_account_summary().request_id(TEST_REQ_ID_FIRST));
+    assert_request_bytes(&message_bus, 1, &cancel_account_summary().request_id(TEST_REQ_ID_FIRST).encode_request());
 }
 
 #[tokio::test]
@@ -930,7 +930,7 @@ async fn client_account_summary_snapshots_sends_request_and_yields_snapshot_at_e
             .group("All")
             .tags([AccountSummaryTags::NET_LIQUIDATION]),
     );
-    assert_request(&message_bus, 1, &cancel_account_summary().request_id(TEST_REQ_ID_FIRST));
+    assert_request_bytes(&message_bus, 1, &cancel_account_summary().request_id(TEST_REQ_ID_FIRST).encode_request());
 }
 
 #[tokio::test]
@@ -955,7 +955,7 @@ async fn account_summary_snapshots_cancel_sends_cancel_and_ends() {
     assert!(matches!(snapshots.next().await, Some(Err(Error::Cancelled))));
     assert!(snapshots.next().await.is_none());
     assert_eq!(request_message_count(&message_bus), 2);
-    assert_request(&message_bus, 1, &cancel_account_summary().request_id(TEST_REQ_ID_FIRST));
+    assert_request_bytes(&message_bus, 1, &cancel_account_summary().request_id(TEST_REQ_ID_FIRST).encode_request());
 }
 
 /// A positions request answered only by a request-less 2151 (#1323): the

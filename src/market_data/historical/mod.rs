@@ -35,8 +35,8 @@ pub(crate) mod common;
 mod builder;
 mod pacer;
 pub use builder::{
-    date_spec, tick_anchor, HistoricalDataBuilder, HistoricalScheduleBuilder, HistoricalTicksBetweenBuilder, HistoricalTicksBuilder, PagingStop,
-    TicksBetween, TicksBetweenError,
+    date_spec, tick_anchor, HistoricalDataBuilder, HistoricalScheduleBuilder, HistoricalTickRows, HistoricalTicksBetweenBuilder,
+    HistoricalTicksBuilder, PagingStop, TicksBetween, TicksBetweenError, TicksInterruptedError,
 };
 pub use pacer::HistoricalPacer;
 
@@ -89,12 +89,7 @@ impl PartialOrd for BarTimestamp {
 
 impl Ord for BarTimestamp {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        match (self, other) {
-            (Self::Date(a), Self::Date(b)) => a.cmp(b),
-            (Self::DateTime(a), Self::DateTime(b)) => a.cmp(b),
-            (Self::Date(d), Self::DateTime(dt)) => d.midnight().assume_utc().cmp(dt),
-            (Self::DateTime(dt), Self::Date(d)) => dt.cmp(&d.midnight().assume_utc()),
-        }
+        self.instant().cmp(&other.instant())
     }
 }
 
@@ -136,6 +131,15 @@ impl BarTimestamp {
     /// Returns `true` for the [`DateTime`](Self::DateTime) variant.
     pub fn is_date_time(&self) -> bool {
         matches!(self, Self::DateTime(_))
+    }
+
+    /// The instant the crate places this timestamp at: a `DateTime` as is, a `Date` at
+    /// midnight UTC. Ordering, range trimming and paging all use it; no zone is resolved.
+    pub(crate) fn instant(self) -> OffsetDateTime {
+        match self {
+            Self::Date(day) => day.midnight().assume_utc(),
+            Self::DateTime(at) => at,
+        }
     }
 }
 
@@ -531,6 +535,24 @@ impl Duration {
             Err(invalid_input("Duration", &self.to_string(), "count must be positive"))
         }
     }
+
+    /// `self`, or the error for a duration TWS refuses for `bar_size`: more than 2000 S of
+    /// 1-second bars, which TWS answers with error 162 "invalid step: 1" for an `S` count over
+    /// 2000 and for any count of `D`, `W`, `M` or `Y`
+    /// (`docs/wire-facts/market-data.md#one-second-bars-reach-back-at-most-2000-s`).
+    pub(crate) fn check_span(self, bar_size: BarSize) -> Result<Self, ValidationError> {
+        let Some(limit) = builder::date_spec::max_request_span(bar_size) else {
+            return Ok(self);
+        };
+        if self.unit == 'S' && i64::from(self.value) <= limit.whole_seconds() {
+            return Ok(self);
+        }
+        Err(invalid_input(
+            "Duration",
+            &self.to_string(),
+            "TWS serves at most 2000 S of 1-second bars per request (error 162)",
+        ))
+    }
 }
 
 impl Display for Duration {
@@ -632,9 +654,18 @@ pub struct HistogramEntry {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HistoricalData {
-    /// Start timestamp of the requested window.
+    /// Start of the window. From [`between`](HistoricalDataBuilder::between)
+    /// and [`trim_to`](Self::trim_to), the range's start. From any other request, what TWS
+    /// sends in `HistoricalDataEnd`, which depends on its build: the requested window's start
+    /// on the TWS captured at server 223 (2026-11-30), the first bar's start time on TWS 10.54
+    /// (live; not probed on other builds or the Gateway;
+    /// `docs/wire-facts/market-data.md#epoch-second-and-date-end-markers-on-tws-1054`). For
+    /// daily, weekly and monthly bars 10.54 sends a bare date, read as midnight UTC.
     pub start: OffsetDateTime,
-    /// End timestamp of the requested window.
+    /// End of the window. From `between` and `trim_to`, the range's end. From any other
+    /// request, what TWS sends: the requested window's end at server 223, the last bar's
+    /// *start* on TWS 10.54. There the last bar starts at `end`, so
+    /// `trim_to(data.start, data.end)` drops it.
     pub end: OffsetDateTime,
     /// Bar data returned by the request.
     pub bars: Vec<Bar>,
@@ -764,11 +795,14 @@ pub enum HistoricalDataFrame {
     /// not, with the same timestamp until a new bar begins, and never marks a
     /// bar as final; [`BarCompletion`] turns the updates into completed bars.
     Update(Bar),
-    /// The window TWS served. Follows `Bars`.
+    /// The window TWS served. Follows `Bars`. What the bounds mean depends on the TWS
+    /// build; see [`HistoricalData::start`] and [`HistoricalData::end`].
     End {
-        /// Start of the window.
+        /// Start of the window: the requested start at server 223, the first bar's start on
+        /// TWS 10.54.
         start: OffsetDateTime,
-        /// End of the window.
+        /// End of the window: the requested end at server 223, the last bar's start on
+        /// TWS 10.54.
         end: OffsetDateTime,
     },
 }
@@ -802,6 +836,18 @@ impl BarRequest<'_> {
 }
 
 impl<'a, D> BarRequest<'a, D> {
+    /// The slots this request takes from a [`HistoricalPacer`]: none for bars over 30 seconds,
+    /// two for [`WhatToShow::BidAsk`], which IB counts twice
+    /// (`docs/wire-facts/market-data.md#a-bid_ask-bar-request-counts-twice-toward-the-60`),
+    /// otherwise one.
+    pub(crate) fn pacer_slots(&self) -> u32 {
+        match (self.bar_size.is_paced(), self.what_to_show) {
+            (false, _) => 0,
+            (true, WhatToShow::BidAsk) => 2,
+            (true, _) => 1,
+        }
+    }
+
     /// The same request with its duration mapped through `f`.
     pub(crate) fn map_duration<E>(self, f: impl FnOnce(D) -> E) -> BarRequest<'a, E> {
         BarRequest {
@@ -1151,7 +1197,7 @@ impl_wire_string_serde!(WhatToShow as "HistoricalWhatToShow" {
 
 /// Implemented by the three historical tick types: how one reply frame decodes
 /// into ticks.
-pub(crate) trait TickDecoder<T> {
+pub(crate) trait TickDecoder<T>: TickRows {
     /// The kind of tick this decoder reads, as the request names it. The
     /// request sends it, and [`TickFrame`] compares each frame's kind with it.
     const WHAT_TO_SHOW: WhatToShow;
@@ -1161,6 +1207,40 @@ pub(crate) trait TickDecoder<T> {
     /// single-type form of the `_ =>` backstop and is *not* redundant with
     /// [`TickFrame`]'s const. See `docs/rules/wire/proto-only-decoding.md`.
     fn decode(message: &ResponseMessage) -> Result<(Vec<T>, bool), Error>;
+}
+
+/// Which [`HistoricalTickRows`] variant a tick type's rows go in.
+pub(crate) trait TickRows: Sized {
+    fn into_rows(ticks: Vec<Self>) -> HistoricalTickRows;
+}
+
+impl TickRows for TickBidAsk {
+    fn into_rows(ticks: Vec<Self>) -> HistoricalTickRows {
+        HistoricalTickRows::BidAsk(ticks)
+    }
+}
+
+impl TickRows for TickLast {
+    fn into_rows(ticks: Vec<Self>) -> HistoricalTickRows {
+        HistoricalTickRows::Trades(ticks)
+    }
+}
+
+impl TickRows for TickMidpoint {
+    fn into_rows(ticks: Vec<Self>) -> HistoricalTickRows {
+        HistoricalTickRows::Midpoint(ticks)
+    }
+}
+
+/// The error a tick request ends with: `error` alone if no rows arrived, else
+/// [`Error::TicksInterrupted`] carrying them.
+pub(crate) fn interrupted<T: TickRows>(error: Error, ticks: Vec<T>) -> Error {
+    if ticks.is_empty() {
+        error
+    } else {
+        let ticks = T::into_rows(ticks);
+        Error::TicksInterrupted(Box::new(TicksInterruptedError { error, ticks }))
+    }
 }
 
 impl TickDecoder<TickBidAsk> for TickBidAsk {

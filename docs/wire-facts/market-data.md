@@ -256,7 +256,9 @@ hours), paper TWS, server 223; raw capture; #1285.*
 ### One-second bars reach back at most 2000 S
 
 *Live 2026-11-23 21:21-21:32Z (after the US close; the ES runs during the 21:15-21:30Z CME halt
-and after it), paper TWS, server 223. TRADES, regular hours.*
+and after it), paper TWS, server 223. TRADES, regular hours. The Gateway bullet: live
+2026-12-11 23:13Z and 2026-12-12 02:49Z (Friday, after the US and forex closes), paper Gateway,
+server 226; #1599.*
 
 - AAPL, ending 2026-11-23 21:00 UTC: 1-second bars over 1800 S return 1800 bars and over 2000 S
   2000 bars (20:26:40 to 20:59:59 UTC). 2001, 2100, 2200, 2300, 2399, 2400 and 3600 S each draw
@@ -275,8 +277,15 @@ and after it), paper TWS, server 223. TRADES, regular hours.*
   bar size), not on bars returned. ESZ6 returns fewer bars than steps (1192 over 1800 S), so
   its 2400 S request would hold about 1600 bars, yet it failed. Nor is it a bar cap shared by
   every bar size: 5760 five-second bars passed.
+- The Gateway agrees, with and without `keepUpToDate`. EUR.USD `MIDPOINT` with `keepUpToDate`:
+  1800 S and 2000 S returned bars; 2001 S, 3600 S, 28800 S, 86399 S, 1 D and 2 D each drew the
+  same 162 in about 60 ms, twice each. Without it: 2000 S returned bars, 2001 S, 3600 S and 1 D
+  drew the 162. AAPL `TRADES` with `keepUpToDate` at 3600 S, 86399 S and 1 D drew it too. In
+  the second run 1 D, 1 W, 1 M and 1 Y each drew it for EUR.USD `MIDPOINT` and AAPL `TRADES`,
+  with and without `keepUpToDate` (16 of 16). So every unit but `S` is refused at 1-second bars
+  at a count of 1, and the crate rejects such a request before sending.
 - **Not probed:** 5-second bars above 28800 S; other bar sizes' limits; ES in the
-  22:00-23:00Z closure; the Gateway.
+  22:00-23:00Z closure.
 
 ### Weekly and monthly bars are dated at the end of the period
 
@@ -314,6 +323,48 @@ MES  daily  "20261125 06:50:06 US/Central"  "20261130 06:50:06 US/Central"
 - The bars of the same requests: an intraday bar's date is epoch seconds (`"1795798800"`) and a
   daily bar's is `yyyymmdd` (`"20261120"`).
 - **Not probed:** the other API date and time settings; the Gateway.
+
+#### Epoch-second and date end markers on TWS 10.54
+
+*Live 2026-12-18 19:56 UTC, US RTH, paper TWS 10.54, server 228, raw protobuf capture
+(messages 217 and 308). AAPL SMART and MES March 2027 CME, TRADES, 1-minute bars, 300 S ending
+20261218 19:45:00 UTC, `keepUpToDate=false`.*
+
+| Contract | formatDate | useRTH | First bar date | start_date_str | end_date_str |
+| --- | --- | --- | --- | --- | --- |
+| AAPL | 2 | true | `1797622800` | `1797622800` | `1797622800` |
+| MES | 2 | true | `1797622800` | `1797622800` | `1797623040` |
+| AAPL | 2 | false | `1797622800` | `1797622800` | `1797622800` |
+| AAPL | 1 | true | `20261218 14:40:00 US/Eastern` | `20261218 14:40:00 US/Eastern` | `20261218 14:40:00 US/Eastern` |
+| MES | 1 | true | `20261218 13:40:00 US/Central` | `20261218 13:40:00 US/Central` | `20261218 13:44:00 US/Central` |
+
+- On this TWS, the request's `formatDate` selects the rendering for the bar rows and
+  `HistoricalDataEnd` for intraday bars. The library requests 2, so it gets Unix seconds.
+- MES returned five bars. The end marker's bounds are the first and last bar start times
+  (19:40 and 19:44 UTC), while the requested end is 19:45 UTC. AAPL returned one bar in this capture.
+- Keep-up-to-date requests returned no bar data in this run.
+
+*Live 2026-12-27 06:43 UTC (Sunday, markets closed), paper TWS 10.54.1, raw protobuf capture
+(messages 217 and 308). TRADES, `useRTH=true`, no end time, `keepUpToDate=false`. The client
+capped the handshake at 228, 226 and 223 in turn; the server answered with that version.*
+
+| Contract | Bar size | Duration | formatDate | Server | First / last bar date | start_date_str / end_date_str |
+| --- | --- | --- | --- | --- | --- | --- |
+| AAPL | 1 day | 1 M | 2 | 228, 226, 223 | `20261125` / `20261224` | `20261125` / `20261224` |
+| AAPL | 1 day | 1 M | 1 | 228 | `20261125` / `20261224` | `20261125` / `20261224` |
+| AAPL | 1 week | 3 M | 2 | 228, 226, 223 | `20261002` / `20261224` | `20261002` / `20261224` |
+| AAPL | 1 month | 1 Y | 2 | 228, 226, 223 | `20251231` / `20261224` | `20251231` / `20261224` |
+| AAPL | 1 hour | 2 D | 2 | 228, 226, 223 | `1798036200` / `1798131600` | `1798036200` / `1798131600` |
+| AAPL | 1 hour | 2 D | 1 | 228 | `20261223 09:30:00 US/Eastern` / `20261224 12:00:00 US/Eastern` | same as the bars |
+| MES | 1 day | 1 M | 2 | 228 | `20261125` / `20261224` | `20261125` / `20261224` |
+| MES | 1 hour | 2 D | 2 | 228 | `1798036200` / `1798135200` | `1798036200` / `1798135200` |
+
+- The end marker repeats the first and last bar's dates, in the bars' rendering: a bare
+  `YYYYMMDD` for daily, weekly and monthly bars, whatever `formatDate` is. AAPL daily bars with
+  `useRTH=false`, over 10 D, and with a fixed end (20261218 21:00:00 UTC) did the same.
+- The rendering does not follow the negotiated server version: this TWS sent the same markers at
+  223, 226 and 228. TWS at 223 on 2026-11-30 (above) sent the zoned request window instead.
+- **Not probed:** other TWS date and time settings; a 10.54 Gateway.
 
 ### Keep-up-to-date bar updates
 
@@ -551,6 +602,136 @@ TRADES, 2000 S.*
   that overlap a recent one are refused where they repeat a request, not up front.
 - **Not probed:** how long after the first request a repeat is served again; whether a repeat
   with a different `whatToShow` or bar size counts as identical.
+
+### One-second bar requests are refused under three pacing rules
+
+*Live 2026-12-11 21:27Z to 2026-12-12 01:06Z (Friday, from after the US close into the weekend;
+forex closed from 22:00Z, crypto open), paper Gateway, server 226, client pacer off, client ids
+451 to 453. Requests are 1-second bars over 1800 S or 2000 S with an end time, without
+`keepUpToDate`, unless stated. The Gateway API setting that rejects messages above the allowed
+message rate was on until about 22:45Z and off after. The ES and AAPL count: 2026-12-14
+18:17-18:18Z (Monday, US regular hours), same Gateway, client id 451; #1597.*
+
+Each refusal below is 162 `Historical Market Data Service error message:Historical data request
+pacing violation`, answered in 60 to 250 ms. The text is the same for all three rules.
+
+- **Identical request.** A request repeated 0.3 s after it was served drew the refusal every
+  time (AAPL `TRADES` and EUR.USD `MIDPOINT`, also at 60 S; three repeats each, in both states
+  of the setting). The same repeat at 5, 10, 15 and 30 seconds and 1 minute (AAPL, three
+  requests per size) was served each time.
+- **60 in ten minutes.** Six runs served 60 requests with distinct end times and refused the
+  next: EUR.USD twice (once in each state of the setting), VOD on LSE, and AAPL three times.
+  The refusals went on until about ten minutes after the first counted request (EUR.USD:
+  first counted 21:27:04Z, refused at 21:36:47Z, served at 21:37:27Z). One EUR.USD request
+  was served 4 s before a strict 600 s sliding window would allow, so the window's exact form
+  is not settled.
+- The 60 is not per contract and not one count for the login. With EUR.USD refused, GBP.USD
+  was refused (6 of 6) while AAPL, MSFT and VOD were served; with AAPL and ESZ6 refused, VOD
+  was served. One count per group of instruments fits: forex pairs, US stocks together with
+  ES futures, LSE stocks.
+- ES futures and US stocks shared a count: after ten minutes with no 1-second request on
+  either, 40 ESZ6 `TRADES` requests were served, then 20 AAPL, and the next 42 AAPL and 3
+  ESZ6 were refused (40 + 20 = 60). One earlier run does not fit: 13 requests (3 US stock, 10
+  ES) followed within ten minutes by 53 US stock requests drew no refusal.
+- The 60 is shared across client ids. After 60 EUR.USD requests were served to client ids 451
+  (57) and 453 (3), the next on 451 was refused, and so were 3 of 3 on 453.
+- Requests with `keepUpToDate` count. 62 EUR.USD `MIDPOINT` opens with distinct durations,
+  each dropped after its first item: the first 53 were served and the last 9 refused, after 7
+  other 1-second requests served in the same ten minutes (7 + 53 = 60).
+- The no-data reply counts as a served request, under both rules. 162 `HMDS query returned no
+  data: ESU6@CME Trades` (an expired future): an identical repeat 0.3 s later drew the pacing
+  refusal on each of 3 repeats, and 60 distinct requests at 2 a second drew 24 no-data replies
+  and then 36 pacing refusals, at a point where the count stood at 32 served and 4 no-data
+  (32 + 28 = 60). With `keepUpToDate`: 33 no-data replies, then 27 AAPL requests served and
+  the 28th refused.
+- Other refusals do not count: 60 each of 321 (a future with no expiry), 200 (unknown symbol),
+  10372 and 162 `No market data permissions for IBIS STK` were sent, and after them exactly 60
+  requests were served before the first pacing refusal. Requests refused for pacing are not
+  counted either. Nor are requests for larger bars: 21 requests at 5 seconds and larger fell
+  inside a ten minutes whose count came to exactly 60 without them.
+- Larger bars drew no refusal. 62 EUR.USD `MIDPOINT` requests at each of 5, 10 and 15-second
+  bars, 186 in seven minutes, and 70 AAPL `TRADES` requests at 5 seconds in under three
+  minutes, were all served. Many were delayed instead, in a cycle of about 25 requests.
+- **Burst.** 70 EUR.USD `MIDPOINT` requests with distinct end times, each sent when the one
+  before was answered, 7.8 s in all: served in runs of 5 with 4 or 5 refusals between runs,
+  38 served and 32 refused. Sent at a fixed period, 12 requests each: every 200, 250 and 300
+  ms the sixth was refused (and one more later); every 350 ms all 12 were served. AAPL
+  `TRADES` at about 364 ms per request had its sixth refused 1.88 s after the first, and in
+  another run a sixth at 1.99 s was served. BTC `AGGTRADES` at 440 and 480 ms per request: 30
+  of 30 served. This fits IB's documented rule, no six requests within two seconds, for the
+  AAPL runs; EUR.USD was served a sixth at 1.75 s.
+- The burst count is per contract and `whatToShow`, shared across client ids. Two client ids
+  in parallel, 10 requests each with no gap: AAPL `TRADES` with MSFT `TRADES`, 20 of 20
+  served; AAPL `TRADES` with AAPL `MIDPOINT`, 19 of 20; AAPL `TRADES` on both, 14 of 20 (3
+  refused on each). One run of each.
+- Burst refusals did not count toward the 60: the 38 served in the 70-request run counted as
+  38.
+- Settles, for this Gateway: the 60 in ten minutes is enforced with a refusal at 1-second
+  bars, and it is not per connection. `between(..).fetch()` starts its requests 0.5 s apart,
+  slower than any spacing refused here.
+- **Not probed:** a live account; TWS (the
+  [30-second probe](#thirty-second-historical-bar-requests-slow-down-under-sustained-load) on
+  paper TWS drew no refusal); 30-second bars on the Gateway; regular trading hours beyond the ES
+  and AAPL count; which instruments
+  share a count; the exact window of the 60 and of the burst rule; how long after a request
+  an identical one is served again.
+
+### A `BID_ASK` bar request counts twice toward the 60
+
+*Live 2026-12-12 00:55-00:56Z (Friday evening US, LSE closed), paper Gateway, server 226; one
+run; #1597.*
+
+- VOD on LSE, 1-second `BID_ASK` bars over 2000 S, 40 requests with distinct end times about
+  750 ms apart, with no VOD request in the three hours before: the first 30 returned 2000 bars
+  each, and the last 10 drew the
+  [pacing refusal](#one-second-bar-requests-are-refused-under-three-pacing-rules). Three
+  `MIDPOINT` requests 2 s apart straight after were refused too. A `TRADES` run on VOD
+  earlier that evening was served 60.
+- Agrees with IB's documentation that a `BID_ASK` request counts as two.
+- **Not probed:** another contract or bar size; `BID_ASK` with `keepUpToDate`; whether a
+  `BID_ASK` request counts twice toward the burst rule.
+
+### Delayed one-second bars stop 900 s (US stocks) or about 600 s (ES futures) before the request
+
+*Live 2026-12-12 00:44-00:52Z (Friday, US after-hours session), paper Gateway, server 226. AAPL
+on SMART, extended hours, on an account without live data for it. Other instruments and the
+regular session: 2026-12-14 18:00-18:07Z (Monday, US regular hours), same Gateway; #1597.*
+
+- A request ending now for 2000 S of 1-second `TRADES` bars, sent 00:46:22Z, returned 1101
+  bars, 00:13:02Z to 00:31:22Z: the bars stop 900 s before the send time, and the reply does
+  not reach further back to make up the count (2000 - 900 + 1). `MIDPOINT` the same. The
+  window reported with the bars is the full 2000 s to now.
+- The cut is at the send time less 900 s whatever the end time: requests sent 00:46:26Z to
+  00:46:35Z with ends 00:41:22Z and 00:36:22Z returned 1405 and 1707 bars, each stopping at
+  the send time less 900 s; ends 00:31:22Z and earlier returned 2000 bars.
+- A window wholly inside the 900 s draws the no-data reply: 600 S ending now returned 162
+  `Historical Market Data Service error message:HMDS query returned no data: AAPL@SMART
+  Trades` in 126 ms. 900 S returned 1 bar, 905 S 6 bars and 960 S 61. With `keepUpToDate`,
+  300 S drew the same 162.
+- With `keepUpToDate`, 2000 S: notice 2188 ("Up-to-the-second historical data requires
+  additional subscription for the API."), then 1101 bars, then the end frame for the full
+  2000 s. No update arrived in 40 s (`TRADES` and `MIDPOINT`), nor in 150 s on a 1200 S
+  `TRADES` request. At 5-second bars the same: 3600 S returned 538 bars, the last starting
+  918 s before the send, and no update in 60 s.
+- EUR.USD and crypto (BTC, ETH) on the same account were not held: their bars reached the
+  second before the request.
+- Settles that a caller polling the latest seconds of a delayed instrument gets the no-data
+  162, not an empty reply. An expired contract's no-data reply
+  [counts toward the 60](#one-second-bar-requests-are-refused-under-three-pacing-rules);
+  whether this form counts was not measured.
+- In the regular session the hold was the same 900 s on MSFT, SPY, IBM and BRT (2000 S ending
+  now returned 1101 bars each), and 600 S ending now drew the no-data 162 on MSFT and SPY.
+- ES futures (ESZ6 and ESH7, `TRADES`, extended hours) were held for less: in 11 requests sent
+  18:00:40Z to 18:06:35Z the last bar started 606 to 629 s before the send, always at second
+  29 or 59 (sent 18:01:11Z to 18:01:27Z: 17:50:59Z each time). That fits a cut at the send
+  time less 600 s, taken down to a half minute. 600 S ending now drew the no-data 162; 610 S
+  returned 6 bars.
+- No update arrived in the regular session either. Each `keepUpToDate` request drew 2188, the
+  bars up to the hold and the end frame, then nothing: AAPL `TRADES` in 90 s, AAPL `MIDPOINT`
+  and AAPL at 5-second bars in 45 s each, BRT in 60 s, ESZ6 and ESH7 in 45 s each.
+- **Not probed:** whether the no-data reply of this form counts toward the 60; delayed
+  instruments other than US stocks and ES; whether `keepUpToDate` sends updates for a thinly
+  traded instrument with live data (each such instrument tried was delayed).
 
 ### Thirty-second historical bar requests slow down under sustained load
 
@@ -969,7 +1150,7 @@ server 223.*
 *Live 2026-11-15 weekend (Sunday 08:27 ET), 2026-11-16 RTH (09:58 ET) and 2026-11-16 after the
 close (17:58-18:05 ET), paper Gateway, server 226; the first two runs AAPL with `ending`
 2026-11-13 20:00 UTC, the third AAPL, SEB, ES, EUR.USD and BTC/PAXOS with `starting` or `ending`;
-#1317.*
+#1317. Frame count rechecked 2026-12-26 (Saturday 18:10 ET), paper Gateway, server 226; #1585.*
 
 - Every answered request (23) got one frame with `is_done` true. With `ending`: 10 trades asked
   → one `HistoricalTickLast` of 14 ticks; 1000 asked → 1004; 10 midpoints → one `HistoricalTick`
@@ -995,6 +1176,10 @@ close (17:58-18:05 ET), paper Gateway, server 226; the first two runs AAPL with 
   → 10299 "Expected what to show is AGGTRADES".
 - The reply is finite and one frame here, which is why `historical_ticks` returns a `Vec`; the
   crate still reads frames until `is_done`, so a reply TWS split would be returned whole.
+- 30 more requests, each 1000 asked, on 2026-12-23 RTH data: AAPL, SPY, TSLA, NVDA and QQQ;
+  trades, midpoints and bid/asks; `starting` 14:30 UTC and `ending` 21:00 UTC. Each got one frame
+  of its type, with 1000 to 2443 ticks; the largest, QQQ bid/asks from the open, was one frame of
+  about 100 KB. No reply has been seen split across frames (53 requests over both probes).
 - Anchors (*live 2026-11-29 03:53Z (Saturday 22:53 ET), paper Gateway, server 226; #1374*),
   AAPL trades of 2026-11-25 (UTC, RTH), 1000 asked:
   - Neither a start nor an end → 10187 "Failed to request historical ticks:2 out of
@@ -1005,8 +1190,8 @@ close (17:58-18:05 ET), paper Gateway, server 226; the first two runs AAPL with 
   - So TWS ignores the end when a start is given, which is why `HistoricalTicksBuilder` takes
     exactly one anchor.
 - **Not probed:** whether the 1000 cap depends on the account or its market data subscriptions
-  (one paper account); a reply of more than one frame, which was not seen; non-US stocks; both
-  anchors with bid/ask or midpoint ticks.
+  (one paper account); a reply of more than one frame, which was not seen; futures, forex or
+  extended hours for the frame count; non-US stocks; both anchors with bid/ask or midpoint ticks.
 
 ### Snapshot end timing
 

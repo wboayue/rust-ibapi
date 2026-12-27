@@ -1,21 +1,24 @@
 use std::ops::ControlFlow;
 
 use time::OffsetDateTime;
+use tokio::time::Instant;
 
 use crate::client::ids::RequestId;
 use crate::client::ClientRequestBuilders;
+use crate::common::deadline::{deadline_after, earliest};
 use crate::common::request_helpers::{self, empty_on_end_of_stream, OneShotKind};
 use crate::common::retry::retry_on_connection_reset;
 use crate::contracts::Contract;
 use crate::subscriptions::r#async::Subscription;
+use crate::transport::common::lock;
 use crate::{Client, Error};
 
 use super::common::bar_pages::{self, BarPages};
 use super::common::tick_pages::{PagedTick, TickPages, MAX_TICKS_PER_REQUEST};
 use super::common::{self, encoders};
 use super::{
-    BarRequest, BarSize, Duration, HeadTimestampRequest, HistogramEntry, HistogramRequest, HistoricalData, HistoricalDataFrame, OnSent, PagingStop,
-    Schedule, ScheduleRequest, TickDecoder, TickFrame, TicksBetween, TicksBetweenError, WhatToShow,
+    interrupted, BarRequest, BarSize, Duration, HeadTimestampRequest, HistogramEntry, HistogramRequest, HistoricalData, HistoricalDataFrame, OnSent,
+    PagingStop, Schedule, ScheduleRequest, TickDecoder, TickFrame, TicksBetween, TicksBetweenError, WhatToShow,
 };
 use crate::market_data::TradingHours;
 
@@ -263,14 +266,17 @@ pub(crate) async fn historical_data(
     client: &Client,
     request: BarRequest<'_>,
     request_id: RequestId,
+    request_deadline: Option<Instant>,
     on_sent: &mut OnSent<'_>,
 ) -> Result<HistoricalData, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
-    // Before the deadline, so a wait for the pacer is not timed. A resend is counted without
-    // waiting: it is a new request to IB, but the deadline is already running.
-    pace(client, request.bar_size).await;
+    // Before the one-shot deadline, so a wait for the pacer is timed only by the request's. A
+    // resend is counted without waiting: it is a new request to IB, but the deadline is already
+    // running.
+    pace_within(client, request.pacer_slots(), request_deadline).await?;
     // One deadline for both reads and every resend.
-    let deadline = request_helpers::one_shot_deadline(client, OneShotKind::Download);
+    let page_deadline = request_helpers::one_shot_deadline(client, OneShotKind::Download);
+    let deadline = earliest(request_deadline, page_deadline);
     let mut first_id = Some(request_id);
     // Each attempt's future reaches the callback; the lock is held only for the call.
     let on_sent = std::sync::Mutex::new(on_sent);
@@ -284,7 +290,7 @@ pub(crate) async fn historical_data(
             let builder = match first_id {
                 Some(id) => client.request_with_id(id),
                 None => {
-                    count_resend(client, request.bar_size);
+                    count_resend(client, request.pacer_slots());
                     client.request()
                 }
             };
@@ -296,7 +302,7 @@ pub(crate) async fn historical_data(
             // Dropping the subscription before it, on any error below or with
             // the future, sends TWS's cancel; after it, nothing is sent.
             let mut subscription = builder.send::<HistoricalDataFrame>(message).await?;
-            (crate::transport::common::lock(on_sent))(id);
+            (lock(on_sent))(id);
 
             let bars = request_helpers::next_frame(&mut subscription, deadline).await?.into_bars()?;
             // Only the window frame proves the download is complete, so a close
@@ -310,45 +316,70 @@ pub(crate) async fn historical_data(
 }
 
 // Pages `historical_data` backward over a range one request cannot serve; see `BarPages` for the
-// rules. Each page is one `historical_data` call, so it takes its own one-shot deadline and is
-// resent after a connection reset. The first page goes out under `request_id`, the builder's;
-// later pages mint their own.
+// rules. Each page is one `historical_data` call, so it takes its own one-shot deadline, capped
+// by `request_deadline`, and is resent after a connection reset. The first page goes out under
+// `request_id`, the builder's; later pages mint their own.
 pub(crate) async fn historical_data_between(
     client: &Client,
     request: BarRequest<'_>,
     request_id: RequestId,
     mut pages: BarPages,
+    request_deadline: Option<Instant>,
     on_sent: &mut OnSent<'_>,
 ) -> Result<HistoricalData, Error> {
     let mut first_id = Some(request_id);
-    let mut last_sent: Option<tokio::time::Instant> = None;
+    let mut last_sent: Option<Instant> = None;
     while let Some((end_date, duration)) = pages.next_request() {
         if let Some(sent) = last_sent {
-            tokio::time::sleep(bar_pages::request_wait(sent.elapsed())).await;
+            let wait = bar_pages::request_wait(sent.elapsed());
+            if request_deadline.is_some_and(|deadline| Instant::now() + wait >= deadline) {
+                return Err(pages.fail(Error::Timeout));
+            }
+            tokio::time::sleep(wait).await;
         }
-        last_sent = Some(tokio::time::Instant::now());
+        last_sent = Some(Instant::now());
         let request_id = first_id.take().unwrap_or_else(|| client.mint_request_id());
         let page = BarRequest {
             end_date: Some(end_date),
             duration,
             ..request
         };
-        pages = pages.with_response(historical_data(client, page, request_id, &mut *on_sent).await)?;
+        pages = pages.with_response(historical_data(client, page, request_id, request_deadline, &mut *on_sent).await)?;
     }
     pages.finish()
 }
 
-/// Waits for a slot when the client's pacer counts this bar size.
-async fn pace(client: &Client, bar_size: BarSize) {
-    if let Some(pacer) = client.historical_pacer().filter(|_| bar_size.is_paced()) {
-        pacer.acquire().await;
+/// Waits for the request's `slots` when the client has a pacer and the request is counted.
+async fn pace(client: &Client, slots: u32) {
+    if let Some(pacer) = client.historical_pacer().filter(|_| slots > 0) {
+        pacer.acquire(slots).await;
     }
 }
 
-/// Records a resend without waiting for a slot when the pacer counts this bar size.
-fn count_resend(client: &Client, bar_size: BarSize) {
-    if let Some(pacer) = client.historical_pacer().filter(|_| bar_size.is_paced()) {
-        pacer.record(std::time::Instant::now());
+/// As [`pace`], but `Error::Timeout`, taking no slot and sending nothing, when the slots come
+/// at or after `request_deadline`.
+async fn pace_within(client: &Client, slots: u32, request_deadline: Option<Instant>) -> Result<(), Error> {
+    let Some(request_deadline) = request_deadline else {
+        pace(client, slots).await;
+        return Ok(());
+    };
+    let Some(pacer) = client.historical_pacer().filter(|_| slots > 0) else {
+        return Ok(());
+    };
+    if pacer
+        .acquire_within(slots, request_deadline.saturating_duration_since(Instant::now()))
+        .await
+    {
+        Ok(())
+    } else {
+        Err(Error::Timeout)
+    }
+}
+
+/// Records a resend's `slots` without waiting for them when the request is counted.
+fn count_resend(client: &Client, slots: u32) {
+    if let Some(pacer) = client.historical_pacer().filter(|_| slots > 0) {
+        pacer.record(std::time::Instant::now(), slots);
     }
 }
 
@@ -362,7 +393,7 @@ pub(crate) async fn historical_data_updates(
     on_sent: &mut OnSent<'_>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
     common::validate_historical_data_updates(request.end_date, request.what_to_show)?;
-    pace(client, request.bar_size).await;
+    pace(client, request.pacer_slots()).await;
     let message = request.resolve_duration().encode(request_id.raw(), true)?;
     let context = client.decoder_context().with_keep_up_to_date(true);
     let subscription = client
@@ -383,7 +414,7 @@ pub(crate) async fn historical_data_subscription(
     on_sent: &mut OnSent<'_>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
-    pace(client, request.bar_size).await;
+    pace(client, request.pacer_slots()).await;
     let message = request.encode(request_id.raw(), false)?;
     let subscription = client.request_with_id(request_id).send_capped(message, buffer_limit).await?;
     on_sent(request_id.raw());
@@ -394,6 +425,7 @@ pub(crate) async fn historical_data_subscription(
 // public API is already a builder, so flat args here are the deliberate
 // seam between the typed builder and the wire encoder. Internal, so the param
 // budget doesn't apply.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn historical_ticks<T: TickDecoder<T> + Send + 'static>(
     client: &Client,
     contract: &Contract,
@@ -402,44 +434,67 @@ pub(crate) async fn historical_ticks<T: TickDecoder<T> + Send + 'static>(
     number_of_ticks: i32,
     trading_hours: TradingHours,
     ignore_size: bool,
+    request_deadline: Option<Instant>,
 ) -> Result<Vec<T>, Error> {
-    let deadline = request_helpers::one_shot_deadline(client, OneShotKind::Download);
+    let page_deadline = request_helpers::one_shot_deadline(client, OneShotKind::Download);
+    let deadline = earliest(request_deadline, page_deadline);
 
-    retry_on_connection_reset(client, deadline, || async move {
-        request_helpers::check_deadline(deadline)?;
-        let builder = client.request();
-        let request = encoders::encode_request_historical_ticks(
-            builder.request_id(),
-            contract,
-            start,
-            end,
-            number_of_ticks,
-            T::WHAT_TO_SHOW,
-            trading_hours.use_rth(),
-            ignore_size,
-        )?;
+    let partial = std::sync::Mutex::new(Vec::new());
+    retry_on_connection_reset(client, deadline, || {
+        let partial = &partial;
+        async move {
+            request_helpers::check_deadline(deadline)?;
+            let builder = client.request();
+            let request = encoders::encode_request_historical_ticks(
+                builder.request_id(),
+                contract,
+                start,
+                end,
+                number_of_ticks,
+                T::WHAT_TO_SHOW,
+                trading_hours.use_rth(),
+                ignore_size,
+            )?;
 
-        // Dropping the subscription before the `done` frame, on any error
-        // below or with the future, sends TWS's cancel; after it, nothing is
-        // sent.
-        let mut subscription = builder.send::<TickFrame<T>>(request).await?;
+            // Dropping the subscription before the `done` frame, on any error
+            // below or with the future, sends TWS's cancel; after it, nothing is
+            // sent.
+            // The send itself is not bounded, as on the blocking client: a timeout that
+            // lands mid-write would break the socket and reconnect the whole client.
+            let mut subscription = builder.send::<TickFrame<T>>(request).await?;
 
-        let mut ticks = Vec::new();
-        loop {
-            let (batch, done) = request_helpers::next_frame(&mut subscription, deadline).await?.into_ticks()?;
-            ticks.extend(batch);
-            if done {
-                return Ok(ticks);
+            let mut ticks = Vec::new();
+            loop {
+                let (batch, done) = match request_helpers::next_frame(&mut subscription, deadline)
+                    .await
+                    .and_then(TickFrame::into_ticks)
+                {
+                    Ok(frame) => frame,
+                    Err(error) => {
+                        if !ticks.is_empty() {
+                            *lock(partial) = ticks;
+                        }
+                        return Err(error);
+                    }
+                };
+                ticks.extend(batch);
+                if done {
+                    return Ok(ticks);
+                }
             }
         }
     })
     .await
+    .map_err(|error| {
+        let ticks = std::mem::take(&mut *lock(&partial));
+        interrupted(error, ticks)
+    })
 }
 
 // Pages `historical_ticks` backward from `end`, back to `start` or until `limit` ticks; see
-// `TickPages` for the rules. Each page is one `historical_ticks` call, so it takes its own
-// one-shot bound deadline and is resent after a connection reset. Same builder-to-encoder
-// seam as `historical_ticks`.
+// `TickPages` for the rules. Each page and its retries share a one-shot deadline capped
+// by the deadline for the whole request.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn historical_ticks_between<T: TickDecoder<T> + PagedTick + Send + 'static>(
     client: &Client,
     contract: &Contract,
@@ -448,7 +503,9 @@ pub(crate) async fn historical_ticks_between<T: TickDecoder<T> + PagedTick + Sen
     limit: Option<usize>,
     trading_hours: TradingHours,
     ignore_size: bool,
+    request_timeout: Option<std::time::Duration>,
 ) -> Result<TicksBetween<T>, TicksBetweenError<T>> {
+    let request_deadline = request_timeout.and_then(deadline_after);
     let mut pages = TickPages::new(start, end, limit)?;
 
     loop {
@@ -464,6 +521,7 @@ pub(crate) async fn historical_ticks_between<T: TickDecoder<T> + PagedTick + Sen
             MAX_TICKS_PER_REQUEST,
             trading_hours,
             ignore_size,
+            request_deadline,
         )
         .await;
         match page {
