@@ -650,9 +650,14 @@ pub struct HistogramEntry {
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HistoricalData {
-    /// Start timestamp of the requested window.
+    /// Start of the window, as TWS sends it in `HistoricalDataEnd`: the requested window's
+    /// start on the TWS captured at server 223 (2026-11-30), the first bar's start time on
+    /// TWS 10.54 (live; not probed on other builds or the Gateway;
+    /// `docs/wire-facts/market-data.md#epoch-second-and-date-end-markers-on-tws-1054`).
     pub start: OffsetDateTime,
-    /// End timestamp of the requested window.
+    /// End of the window, as TWS sends it in `HistoricalDataEnd`: the requested window's end
+    /// at server 223, the last bar's *start* time on TWS 10.54. On 10.54 the last bar therefore
+    /// starts at `end`, so [`trim_to`](Self::trim_to)`(data.start, data.end)` drops it.
     pub end: OffsetDateTime,
     /// Bar data returned by the request.
     pub bars: Vec<Bar>,
@@ -782,11 +787,14 @@ pub enum HistoricalDataFrame {
     /// not, with the same timestamp until a new bar begins, and never marks a
     /// bar as final; [`BarCompletion`] turns the updates into completed bars.
     Update(Bar),
-    /// The window TWS served. Follows `Bars`.
+    /// The window TWS served. Follows `Bars`. What the bounds mean depends on the TWS
+    /// build; see [`HistoricalData::start`] and [`HistoricalData::end`].
     End {
-        /// Start of the window.
+        /// Start of the window: the requested start at server 223, the first bar's start on
+        /// TWS 10.54.
         start: OffsetDateTime,
-        /// End of the window.
+        /// End of the window: the requested end at server 223, the last bar's start on
+        /// TWS 10.54.
         end: OffsetDateTime,
     },
 }

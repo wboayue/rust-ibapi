@@ -11,7 +11,7 @@ triggers:
   - formatting an OffsetDateTime for an outbound request
 symbols: [find_timezone, resolve_local, parse_utc_rendering, WireTime, parse_connection_time, parse_historical_data_end_timestamp, parse_schedule_date_time, try_parse_time_as_utc, ToField, OffsetDateTime, formatDate]
 related: [enum-typing, proto-only-decoding]
-precedents: ["#808", "#904", "#1148", "#1467", "#1453", "#1280", "#1573"]
+precedents: ["#808", "#904", "#1148", "#1467", "#1453", "#1280", "#1573", "#1608"]
 ---
 
 Don't add code whose result depends on knowing a time zone: no zone-name lookup, no
@@ -46,9 +46,10 @@ copy them, and don't route a new field through them:
 
 - `connection::common::parse_connection_time`: the handshake's `YYYYMMDD HH:MM:SS <zone>`,
   which also sets `Client::time_zone()`.
-- `parse_historical_data_end_timestamp` (`market_data/historical/common/decoders.rs`): the two
-  `HistoricalDataEnd` shapes captured on a live gateway (#808). An unknown shape fails loudly
-  rather than being guessed (#904).
+- `parse_historical_data_end_timestamp` (`market_data/historical/common/decoders.rs`): the zoned
+  and UTC text `HistoricalDataEnd` shapes captured on a live gateway (#808), and Unix seconds
+  captured on [TWS 10.54](../../wire-facts/market-data.md#epoch-second-and-date-end-markers-on-tws-1054).
+  An unknown shape fails loudly rather than being guessed (#904).
 - `parse_schedule_date_time`: historical schedule sessions, resolved in the schedule's own
   `time_zone`.
 
