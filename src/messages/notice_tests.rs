@@ -860,9 +860,40 @@ fn is_hmds_no_data_reads_code_and_message() {
             "Historical Market Data Service error message:invalid step: 1",
             false,
         ),
+        (
+            "162 no trade series",
+            162,
+            "Historical Market Data Service error message:No historical market data for EUR/CASH@FXSUBPIP Last 3600",
+            false,
+        ),
         ("other code, no-data text", 200, NO_DATA, false),
     ];
     for (case, code, message, expected) in cases {
         assert_eq!(Notice::synthesized(code, message.to_owned()).is_hmds_no_data(), expected, "{case}");
+    }
+}
+
+#[test]
+fn is_pacing_violation_reads_code_and_message() {
+    const PACING: &str = "Historical Market Data Service error message:Historical data request pacing violation";
+    let cases = [
+        ("162 pacing", 162, PACING, true),
+        (
+            "162 no data",
+            162,
+            "Historical Market Data Service error message:HMDS query returned no data: AAPL@SMART Trades",
+            false,
+        ),
+        (
+            "162 invalid step",
+            162,
+            "Historical Market Data Service error message:invalid step: 1",
+            false,
+        ),
+        ("162 no text", 162, "", false),
+        ("other code, pacing text", 200, PACING, false),
+    ];
+    for (case, code, message, expected) in cases {
+        assert_eq!(Notice::synthesized(code, message.to_owned()).is_pacing_violation(), expected, "{case}");
     }
 }
