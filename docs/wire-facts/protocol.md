@@ -194,10 +194,10 @@ was not probed: [market data type and permission notices](market-data.md#market-
   - One earlier 30s run showed 1 End, so not fully deterministic.
 - account_summary pushes: 111 rows within one second; pushes are ≥40s apart. Pushes include
   unchanged values.
-- **Open:** after `cancel().await` (cancel frame on the wire with the same id, as in C#), a
-  third account_summary request on the same connection still got 322 (max 2) 10s later. A fresh
-  connection per request works. Unknown whether TWS keeps the slot or the cancel is
-  ineffective.
+- After `cancel().await` (the protobuf cancel, as in C#), a third account_summary request on
+  the same connection still got 322 (max 2) 10s later. The protobuf cancel is ineffective; the
+  text form frees the slot
+  ([accounts](accounts.md#account-summary-cancel-takes-effect-only-as-a-text-frame), #1609).
 
 ### Data-farm notices
 

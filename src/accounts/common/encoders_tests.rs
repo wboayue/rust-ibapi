@@ -38,6 +38,7 @@ fn encode_request_account_summary_works() {
 #[test]
 fn encode_cancel_account_summary_works() {
     let bytes = super::encode_cancel_account_summary(3000).unwrap();
+    assert_eq!(bytes, b"\0\0\0\x3f1\x003000\0");
     assert_eq!(bytes, cancel_account_summary().request_id(3000).encode_request());
 }
 

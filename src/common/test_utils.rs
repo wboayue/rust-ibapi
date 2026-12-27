@@ -106,6 +106,18 @@ pub mod helpers {
         assert_request_proto(message_bus, index, B::MSG_ID, &expected.to_proto());
     }
 
+    /// Asserts that the nth request is exactly `expected`, for requests not sent as protobuf.
+    pub fn assert_request_bytes(message_bus: &MessageBusStub, index: usize, expected: &[u8]) {
+        let request_messages = message_bus.request_messages.read().unwrap();
+        assert!(
+            request_messages.len() > index,
+            "Expected at least {} request messages, got {}",
+            index + 1,
+            request_messages.len()
+        );
+        assert_eq!(request_messages[index], expected, "request {index} mismatch");
+    }
+
     /// Build a text-format `ResponseMessage` for use with
     /// [`MessageBusStub::with_ordered_responses`]. Accepts pipe-delimited or
     /// raw NUL-delimited literals.

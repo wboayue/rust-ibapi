@@ -179,6 +179,9 @@ impl Client {
     /// periodically, when a push can resend rows whose values did not change. Dropping the subscription cancels
     /// the request.
     ///
+    /// A connection holds two account summaries at a time; a third draws error 322 until one is
+    /// cancelled or dropped (live: 2026-12-27, IB Gateway server 228).
+    ///
     /// # Arguments
     /// * `group` - Set to "All" to return account summary data for all accounts, or set to a specific Advisor Account Group name that has already been created in TWS Global Configuration.
     /// * `tags`  - List of the desired tags.
