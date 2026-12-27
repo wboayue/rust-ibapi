@@ -978,45 +978,53 @@ async fn historical_data_end_of_stream_is_not_retried() {
     assert_eq!(request_message_count(&message_bus), 1, "a closed stream must not be retried");
 }
 
-/// A resend is a new request to IB, so it takes a pacer slot, but without waiting: a one-slot
-/// pacer would otherwise hold it for the whole window.
+/// A resend is a new request to IB, so it takes its pacer slots (two for `BidAsk`), but without
+/// waiting: a pacer with no slot left would otherwise hold it for the whole window.
 #[tokio::test(start_paused = true)]
-async fn historical_data_resend_takes_a_pacer_slot_without_waiting() {
-    let message_bus = Arc::new(
-        MessageBusStub::with_ordered_responses(vec![
-            proto_response(
-                IncomingMessages::HistoricalData,
-                historical_data_response()
-                    .bar(historical_data_bar(1_678_886_400).ohlc(185.50, 186.00, 185.25, 185.75))
-                    .encode_proto(),
-            ),
-            proto_response(IncomingMessages::HistoricalDataEnd, historical_data_end_response().encode_proto()),
-        ])
-        .with_connection_resets(1),
-    );
-    let pacer = crate::market_data::historical::HistoricalPacer::new(1, std::time::Duration::from_secs(600));
-    let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3).with_historical_pacer(pacer.clone());
-    let sent = std::sync::Mutex::new(Vec::new());
-    let contract = test_contract();
+async fn historical_data_resend_takes_its_pacer_slots_without_waiting() {
+    // (whatToShow, the pacer's requests, slots reserved after the send and the resend)
+    for (what_to_show, requests, reserved) in [(WhatToShow::Trades, 1, 2), (WhatToShow::BidAsk, 2, 4)] {
+        let message_bus = Arc::new(
+            MessageBusStub::with_ordered_responses(vec![
+                proto_response(
+                    IncomingMessages::HistoricalData,
+                    historical_data_response()
+                        .bar(historical_data_bar(1_678_886_400).ohlc(185.50, 186.00, 185.25, 185.75))
+                        .encode_proto(),
+                ),
+                proto_response(IncomingMessages::HistoricalDataEnd, historical_data_end_response().encode_proto()),
+            ])
+            .with_connection_resets(1),
+        );
+        let pacer = crate::market_data::historical::HistoricalPacer::new(requests, std::time::Duration::from_secs(600));
+        let client = Client::stubbed(message_bus.clone(), server_versions::PROTOBUF_REST_MESSAGES_3).with_historical_pacer(pacer.clone());
+        let sent = std::sync::Mutex::new(Vec::new());
+        let contract = test_contract();
 
-    let mut fetch = std::pin::pin!(client
-        .historical_data(&contract, BarSize::Sec5)
-        .duration(Duration::seconds(1800))
-        .on_sent(|id| {
-            let count = count_proto_msgs(&message_bus.request_messages(), OutgoingMessages::RequestHistoricalData);
-            sent.lock().unwrap().push((id, count));
-        })
-        .fetch());
-    let now = tokio::time::Instant::now();
-    let std::task::Poll::Ready(result) = futures::poll!(&mut fetch) else {
-        panic!("resend waited with the stub connection and reply already ready");
-    };
-    result.expect("the reset must be retried, not surfaced");
+        let mut fetch = std::pin::pin!(client
+            .historical_data(&contract, BarSize::Sec5)
+            .what_to_show(what_to_show)
+            .duration(Duration::seconds(1800))
+            .on_sent(|id| {
+                let count = count_proto_msgs(&message_bus.request_messages(), OutgoingMessages::RequestHistoricalData);
+                sent.lock().unwrap().push((id, count));
+            })
+            .fetch());
+        let now = tokio::time::Instant::now();
+        let std::task::Poll::Ready(result) = futures::poll!(&mut fetch) else {
+            panic!("resend waited with the stub connection and reply already ready");
+        };
+        result.expect("the reset must be retried, not surfaced");
 
-    assert_eq!(tokio::time::Instant::now(), now);
-    assert_eq!(request_message_count(&message_bus), 2, "the retry must re-send the request");
-    assert_eq!(pacer.reserved(std::time::Instant::now()), 2, "the resend takes a slot");
-    assert_eq!(*sent.lock().unwrap(), [(TEST_REQ_ID_FIRST, 1), (TEST_REQ_ID_FIRST + 1, 2)]);
+        assert_eq!(tokio::time::Instant::now(), now);
+        assert_eq!(request_message_count(&message_bus), 2, "the retry must re-send the request");
+        assert_eq!(
+            pacer.reserved(std::time::Instant::now()),
+            reserved,
+            "{what_to_show:?}: the resend takes its slots"
+        );
+        assert_eq!(*sent.lock().unwrap(), [(TEST_REQ_ID_FIRST, 1), (TEST_REQ_ID_FIRST + 1, 2)]);
+    }
 }
 
 #[tokio::test]

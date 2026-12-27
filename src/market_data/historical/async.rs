@@ -273,7 +273,7 @@ pub(crate) async fn historical_data(
     // Before the one-shot deadline, so a wait for the pacer is timed only by the request's. A
     // resend is counted without waiting: it is a new request to IB, but the deadline is already
     // running.
-    pace_within(client, request.bar_size, request_deadline).await?;
+    pace_within(client, request.pacer_slots(), request_deadline).await?;
     // One deadline for both reads and every resend.
     let page_deadline = request_helpers::one_shot_deadline(client, OneShotKind::Download);
     let deadline = earliest(request_deadline, page_deadline);
@@ -290,7 +290,7 @@ pub(crate) async fn historical_data(
             let builder = match first_id {
                 Some(id) => client.request_with_id(id),
                 None => {
-                    count_resend(client, request.bar_size);
+                    count_resend(client, request.pacer_slots());
                     client.request()
                 }
             };
@@ -349,34 +349,37 @@ pub(crate) async fn historical_data_between(
     pages.finish()
 }
 
-/// Waits for a slot when the client's pacer counts this bar size.
-async fn pace(client: &Client, bar_size: BarSize) {
-    if let Some(pacer) = client.historical_pacer().filter(|_| bar_size.is_paced()) {
-        pacer.acquire().await;
+/// Waits for the request's `slots` when the client has a pacer and the request is counted.
+async fn pace(client: &Client, slots: u32) {
+    if let Some(pacer) = client.historical_pacer().filter(|_| slots > 0) {
+        pacer.acquire(slots).await;
     }
 }
 
-/// As [`pace`], but `Error::Timeout`, taking no slot and sending nothing, when the slot comes at
-/// or after `request_deadline`.
-async fn pace_within(client: &Client, bar_size: BarSize, request_deadline: Option<Instant>) -> Result<(), Error> {
+/// As [`pace`], but `Error::Timeout`, taking no slot and sending nothing, when the slots come
+/// at or after `request_deadline`.
+async fn pace_within(client: &Client, slots: u32, request_deadline: Option<Instant>) -> Result<(), Error> {
     let Some(request_deadline) = request_deadline else {
-        pace(client, bar_size).await;
+        pace(client, slots).await;
         return Ok(());
     };
-    let Some(pacer) = client.historical_pacer().filter(|_| bar_size.is_paced()) else {
+    let Some(pacer) = client.historical_pacer().filter(|_| slots > 0) else {
         return Ok(());
     };
-    if pacer.acquire_within(request_deadline.saturating_duration_since(Instant::now())).await {
+    if pacer
+        .acquire_within(slots, request_deadline.saturating_duration_since(Instant::now()))
+        .await
+    {
         Ok(())
     } else {
         Err(Error::Timeout)
     }
 }
 
-/// Records a resend without waiting for a slot when the pacer counts this bar size.
-fn count_resend(client: &Client, bar_size: BarSize) {
-    if let Some(pacer) = client.historical_pacer().filter(|_| bar_size.is_paced()) {
-        pacer.record(std::time::Instant::now());
+/// Records a resend's `slots` without waiting for them when the request is counted.
+fn count_resend(client: &Client, slots: u32) {
+    if let Some(pacer) = client.historical_pacer().filter(|_| slots > 0) {
+        pacer.record(std::time::Instant::now(), slots);
     }
 }
 
@@ -390,7 +393,7 @@ pub(crate) async fn historical_data_updates(
     on_sent: &mut OnSent<'_>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
     common::validate_historical_data_updates(request.end_date, request.what_to_show)?;
-    pace(client, request.bar_size).await;
+    pace(client, request.pacer_slots()).await;
     let message = request.resolve_duration().encode(request_id.raw(), true)?;
     let context = client.decoder_context().with_keep_up_to_date(true);
     let subscription = client
@@ -411,7 +414,7 @@ pub(crate) async fn historical_data_subscription(
     on_sent: &mut OnSent<'_>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
-    pace(client, request.bar_size).await;
+    pace(client, request.pacer_slots()).await;
     let message = request.encode(request_id.raw(), false)?;
     let subscription = client.request_with_id(request_id).send_capped(message, buffer_limit).await?;
     on_sent(request_id.raw());
