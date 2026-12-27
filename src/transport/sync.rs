@@ -23,7 +23,7 @@ use crate::connection::sync::Connection;
 
 use super::account_snapshot::AccountSnapshot;
 use super::common::{lock, log_orphan, report_unroutable_frame, validate_frame_length, write_lock, Lease, LeaseRef, LiveExecutions};
-use super::link_state::{LinkState, LinkWatch};
+use super::link_state::{LinkState, LinkWatch, RestoredOutages};
 use super::order_taps::{NewTap, OrderTaps};
 use super::rate_limiter::RateLimiter;
 use super::raw_capture::RawFrameTap;
@@ -1281,6 +1281,10 @@ impl<S: Stream> MessageBus for TcpMessageBus<S> {
 
     fn link_state(&self) -> LinkState {
         self.connection.notice_broadcaster.link.state()
+    }
+
+    fn restored_outages(&self) -> RestoredOutages {
+        self.connection.notice_broadcaster.link.restored_outages()
     }
 }
 

@@ -35,6 +35,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wait for a `HistoricalPacer` slot. On expiry `fetch` returns `Error::Timeout`, or
   `Error::BarsBetween` with the bars already fetched once the first request has finished.
   `subscribe` with one set fails with `Error::InvalidArgument` (#1611).
+- `Client::restored_outages()` returns the socket generation and its completed TWS-to-IB
+  link outage count in one snapshot. Sync and async callers can compare readings even if
+  they miss the notices (#1587).
 
 ### Changed
 
