@@ -255,7 +255,7 @@ pub(crate) fn historical_data(
     // Before the one-shot deadline, so a wait for the pacer is timed only by the request's. A
     // resend is counted without waiting: it is a new request to IB, but the deadline is already
     // running.
-    pace(client, request.bar_size, request_deadline)?;
+    pace_within(client, request.bar_size, request_deadline)?;
     // One deadline for both reads and every resend.
     let page_deadline = request_helpers::blocking::one_shot_deadline(client, OneShotKind::Download);
     let deadline = earliest(request_deadline, page_deadline);
@@ -312,7 +312,7 @@ pub(crate) fn historical_data_between(
             }
             std::thread::sleep(wait);
         }
-        last_sent = Some(std::time::Instant::now());
+        last_sent = Some(Instant::now());
         let request_id = first_id.take().unwrap_or_else(|| client.mint_request_id());
         let page = BarRequest {
             end_date: Some(end_date),
@@ -324,14 +324,24 @@ pub(crate) fn historical_data_between(
     pages.finish()
 }
 
-/// Waits for a slot when the client's pacer counts this bar size; `Error::Timeout`, sending
-/// nothing, when the slot comes after `request_deadline`.
-fn pace(client: &Client, bar_size: BarSize, request_deadline: Option<Instant>) -> Result<(), Error> {
+/// Waits for a slot when the client's pacer counts this bar size.
+fn pace(client: &Client, bar_size: BarSize) {
+    if let Some(pacer) = client.historical_pacer().filter(|_| bar_size.is_paced()) {
+        pacer.acquire_blocking();
+    }
+}
+
+/// As [`pace`], but `Error::Timeout`, taking no slot and sending nothing, when the slot comes at
+/// or after `request_deadline`.
+fn pace_within(client: &Client, bar_size: BarSize, request_deadline: Option<Instant>) -> Result<(), Error> {
+    let Some(request_deadline) = request_deadline else {
+        pace(client, bar_size);
+        return Ok(());
+    };
     let Some(pacer) = client.historical_pacer().filter(|_| bar_size.is_paced()) else {
         return Ok(());
     };
-    let budget = request_deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
-    if pacer.acquire_blocking(budget) {
+    if pacer.acquire_within_blocking(request_deadline.saturating_duration_since(Instant::now())) {
         Ok(())
     } else {
         Err(Error::Timeout)
@@ -355,7 +365,7 @@ pub(crate) fn historical_data_updates(
     on_sent: &mut OnSent<'_>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
     common::validate_historical_data_updates(request.end_date, request.what_to_show)?;
-    pace(client, request.bar_size, None)?;
+    pace(client, request.bar_size);
     let message = request.resolve_duration().encode(request_id.raw(), true)?;
     let context = client.decoder_context().with_keep_up_to_date(true);
     let subscription = client
@@ -375,7 +385,7 @@ pub(crate) fn historical_data_subscription(
     on_sent: &mut OnSent<'_>,
 ) -> Result<Subscription<HistoricalDataFrame>, Error> {
     common::validate_historical_data(request.end_date, request.what_to_show)?;
-    pace(client, request.bar_size, None)?;
+    pace(client, request.bar_size);
     let message = request.encode(request_id.raw(), false)?;
     let subscription = client.request_with_id(request_id).send_capped(message, buffer_limit)?;
     on_sent(request_id.raw());

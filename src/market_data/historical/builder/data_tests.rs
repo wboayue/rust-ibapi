@@ -935,7 +935,7 @@ mod sync_tests {
         let result = client
             .historical_data(&contract, BarSize::Sec)
             .between(super::SPLIT_START, super::SPLIT_END)
-            .request_timeout(StdDuration::from_millis(300))
+            .request_timeout(StdDuration::from_millis(450))
             .fetch();
 
         super::assert_timed_out_after_first_request(result);
@@ -994,6 +994,45 @@ mod sync_tests {
         assert!(started.elapsed() < StdDuration::from_secs(5), "took {:?}", started.elapsed());
         assert_eq!(request_message_count(&bus), 0);
         assert_eq!(pacer.reserved(std::time::Instant::now()), 1, "the refused request took no slot");
+    }
+
+    #[test]
+    fn request_timeout_at_zero_takes_no_pacer_slot() {
+        let pacer = HistoricalPacer::new(1, StdDuration::from_secs(600));
+        let (client, bus) = client_with_data_pair();
+        let client = client.with_historical_pacer(pacer.clone());
+        let contract = Contract::stock("AAPL").build();
+
+        let result = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_START + time::Duration::minutes(30))
+            .request_timeout(StdDuration::ZERO)
+            .fetch();
+
+        assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+        assert_eq!(request_message_count(&bus), 0);
+        assert_eq!(pacer.reserved(std::time::Instant::now()), 0);
+    }
+
+    #[test]
+    fn request_timeout_waits_for_a_pacer_slot_within_it() {
+        let window = StdDuration::from_millis(200);
+        let pacer = HistoricalPacer::new(1, window);
+        pacer.reserve(std::time::Instant::now());
+        let (client, bus) = client_with_data_pair();
+        let client = client.with_historical_pacer(pacer);
+        let contract = Contract::stock("AAPL").build();
+        let started = std::time::Instant::now();
+
+        client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_START + time::Duration::minutes(30))
+            .request_timeout(StdDuration::from_secs(5))
+            .fetch()
+            .expect("the slot comes within the budget");
+
+        assert!(started.elapsed() >= window - StdDuration::from_millis(20), "took {:?}", started.elapsed());
+        assert_eq!(request_message_count(&bus), 1);
     }
 
     #[test]
@@ -1878,7 +1917,7 @@ mod async_tests {
         let result = client
             .historical_data(&contract, BarSize::Sec)
             .between(super::SPLIT_START, super::SPLIT_END)
-            .request_timeout(StdDuration::from_millis(300))
+            .request_timeout(StdDuration::from_millis(450))
             .fetch()
             .await;
 
@@ -1941,6 +1980,47 @@ mod async_tests {
         assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
         assert_eq!(request_message_count(&bus), 0);
         assert_eq!(pacer.reserved(std::time::Instant::now()), 1, "the refused request took no slot");
+    }
+
+    #[tokio::test]
+    async fn request_timeout_at_zero_takes_no_pacer_slot() {
+        let pacer = HistoricalPacer::new(1, StdDuration::from_secs(600));
+        let (client, bus) = client_with_data_pair();
+        let client = client.with_historical_pacer(pacer.clone());
+        let contract = Contract::stock("AAPL").build();
+
+        let result = client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_START + time::Duration::minutes(30))
+            .request_timeout(StdDuration::ZERO)
+            .fetch()
+            .await;
+
+        assert!(matches!(result, Err(Error::Timeout)), "{result:?}");
+        assert_eq!(request_message_count(&bus), 0);
+        assert_eq!(pacer.reserved(std::time::Instant::now()), 0);
+    }
+
+    #[tokio::test]
+    async fn request_timeout_waits_for_a_pacer_slot_within_it() {
+        let window = StdDuration::from_millis(200);
+        let pacer = HistoricalPacer::new(1, window);
+        pacer.reserve(std::time::Instant::now());
+        let (client, bus) = client_with_data_pair();
+        let client = client.with_historical_pacer(pacer);
+        let contract = Contract::stock("AAPL").build();
+        let started = std::time::Instant::now();
+
+        client
+            .historical_data(&contract, BarSize::Sec)
+            .between(super::SPLIT_START, super::SPLIT_START + time::Duration::minutes(30))
+            .request_timeout(StdDuration::from_secs(5))
+            .fetch()
+            .await
+            .expect("the slot comes within the budget");
+
+        assert!(started.elapsed() >= window - StdDuration::from_millis(20), "took {:?}", started.elapsed());
+        assert_eq!(request_message_count(&bus), 1);
     }
 
     #[tokio::test]
