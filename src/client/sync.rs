@@ -420,7 +420,7 @@ impl Client {
     /// ```
     /// # fn check(client: &ibapi::client::blocking::Client, previous: ibapi::notices::RestoredOutages) {
     /// let current = client.restored_outages();
-    /// if current.session != previous.session {
+    /// if current.socket != previous.socket {
     ///     println!("API socket changed. Completed outages on the new socket: {}", current.count);
     /// } else if current.count > previous.count {
     ///     println!("{} link outages ended since the last check", current.count - previous.count);

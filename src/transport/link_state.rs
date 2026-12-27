@@ -117,7 +117,7 @@ pub struct RestoredOutages {
     /// The socket generation. It changes when the transport opens a socket or
     /// reports a socket drop, including when a failed handshake is retried.
     /// [`LinkState::session`] instead counts transport resets that end requests.
-    pub session: u64,
+    pub socket: u64,
     /// Outages that ended with a restore notice on this socket. It resets to
     /// zero on a reported socket drop and on each socket open.
     pub count: u64,
@@ -163,7 +163,7 @@ impl LinkMachine {
                 data_losses: 0,
                 session: 0,
             },
-            restored_outages: RestoredOutages { session: 0, count: 0 },
+            restored_outages: RestoredOutages { socket: 0, count: 0 },
         }
     }
 
@@ -188,7 +188,7 @@ impl LinkMachine {
     fn begin(&mut self, now: Instant) {
         self.state.tws = TwsLink::Unknown { since: now };
         self.state.farms.clear();
-        self.restored_outages.session += 1;
+        self.restored_outages.socket += 1;
         self.restored_outages.count = 0;
     }
 

@@ -359,7 +359,7 @@ impl MessageBus for MessageBusStub {
     }
 
     fn send_executions_request(&self, request_id: RequestId, message: &[u8], expected_session: Option<u64>) -> Result<InternalSubscription, Error> {
-        if expected_session.is_some_and(|session| session != MessageBus::restored_outages(self).session) {
+        if expected_session.is_some_and(|session| session != MessageBus::restored_outages(self).socket) {
             return Err(Error::Reconnecting);
         }
         MessageBus::send_request_capped(self, request_id, message, None)
@@ -432,7 +432,7 @@ impl MessageBus for MessageBusStub {
         message: &[u8],
         expected_session: Option<u64>,
     ) -> Result<InternalSubscription, Error> {
-        if expected_session.is_some_and(|session| session != MessageBus::restored_outages(self).session) {
+        if expected_session.is_some_and(|session| session != MessageBus::restored_outages(self).socket) {
             return Err(Error::Reconnecting);
         }
         Ok(mock_request(self, MockRoute::Shared(message_type), message))
@@ -547,7 +547,7 @@ impl AsyncMessageBus for MessageBusStub {
         message: Vec<u8>,
         expected_session: Option<u64>,
     ) -> Result<AsyncInternalSubscription, Error> {
-        if expected_session.is_some_and(|session| session != AsyncMessageBus::restored_outages(self).session) {
+        if expected_session.is_some_and(|session| session != AsyncMessageBus::restored_outages(self).socket) {
             return Err(Error::Reconnecting);
         }
         self.executions_requests.write().unwrap().push(request_id);
@@ -564,7 +564,7 @@ impl AsyncMessageBus for MessageBusStub {
         message: Vec<u8>,
         expected_session: Option<u64>,
     ) -> Result<AsyncInternalSubscription, Error> {
-        if expected_session.is_some_and(|session| session != AsyncMessageBus::restored_outages(self).session) {
+        if expected_session.is_some_and(|session| session != AsyncMessageBus::restored_outages(self).socket) {
             return Err(Error::Reconnecting);
         }
         Ok(self.seeded_subscription(message))

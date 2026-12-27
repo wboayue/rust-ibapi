@@ -91,3 +91,22 @@ fn default_is_ibs_documented_limit() {
     assert!(waits[..60].iter().all(Duration::is_zero));
     assert_eq!(waits[60], Duration::from_secs(600));
 }
+
+#[test]
+fn reserve_within_refuses_a_slot_past_its_budget_and_reserves_nothing() {
+    let pacer = HistoricalPacer::new(1, WINDOW);
+    let start = Instant::now();
+    // A slot at the deadline is refused: the request's own deadline check would refuse the send
+    assert_eq!(pacer.reserve_within(start, Duration::ZERO), None);
+    assert_eq!(pacer.reserve_within(start, Duration::from_secs(1)), Some(Duration::ZERO));
+
+    // The next slot is a window away
+    let cases = [("before the slot", WINDOW - Duration::from_secs(1)), ("at the slot", WINDOW)];
+    for (label, budget) in cases {
+        assert_eq!(pacer.reserve_within(start, budget), None, "{label}");
+    }
+    assert_eq!(pacer.reserved(start), 1, "a refused reservation records nothing");
+
+    assert_eq!(pacer.reserve_within(start, WINDOW + Duration::from_secs(1)), Some(WINDOW));
+    assert_eq!(pacer.reserved(start), 2);
+}

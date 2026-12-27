@@ -318,7 +318,7 @@ impl SocketRequest {
     }
 
     fn check(self, link: &link_state::LinkWatch) -> Result<(), Error> {
-        if self.expected_session != link.restored_outages().session {
+        if self.expected_session != link.restored_outages().socket {
             return Err(Error::Reconnecting);
         }
         refuse_while_tws_lost(self.message_type, link.tws())
@@ -582,6 +582,7 @@ pub(crate) trait MessageBus: Send + Sync {
     /// What the global notices and the transport have reported about TWS's
     /// link to IB and the data farms; see `Client::link_state`.
     fn link_state(&self) -> link_state::LinkState;
+    /// Completed link outages on the current socket; see `Client::restored_outages`.
     fn restored_outages(&self) -> link_state::RestoredOutages;
 }
 

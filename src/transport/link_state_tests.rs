@@ -295,7 +295,7 @@ fn link_machine(link: L, then: Instant) -> LinkMachine {
     machine.state.epoch = 3;
     machine.state.data_losses = 1;
     machine.state.session = 2;
-    machine.restored_outages = RestoredOutages { session: 4, count: 2 };
+    machine.restored_outages = RestoredOutages { socket: 4, count: 2 };
     machine
 }
 
@@ -358,7 +358,7 @@ fn every_link_input_is_one_row() {
             expected.state.data_losses += data_losses;
             expected.state.session += session;
             if t.reset_outages {
-                expected.restored_outages = RestoredOutages { session: 5, count: 0 };
+                expected.restored_outages = RestoredOutages { socket: 5, count: 0 };
             }
             expected.restored_outages.count += restored_outages;
             let gaps: Vec<String> = if t.gap {
@@ -385,19 +385,19 @@ fn restore_on_new_socket_requires_a_loss_on_that_socket() {
     machine.step(LinkEvent::Notice(&lost), now);
     machine.step(LinkEvent::Notice(&restored), now);
     machine.step(LinkEvent::Notice(&lost), now);
-    assert_eq!(machine.restored_outages, RestoredOutages { session: 0, count: 1 });
+    assert_eq!(machine.restored_outages, RestoredOutages { socket: 0, count: 1 });
 
     machine.step(LinkEvent::TransportLost { session: 1 }, now);
-    assert_eq!(machine.restored_outages, RestoredOutages { session: 1, count: 0 });
+    assert_eq!(machine.restored_outages, RestoredOutages { socket: 1, count: 0 });
 
     machine.step(LinkEvent::TransportUp, now);
     machine.step(LinkEvent::Notice(&restored), now);
-    assert_eq!(machine.restored_outages, RestoredOutages { session: 2, count: 0 });
+    assert_eq!(machine.restored_outages, RestoredOutages { socket: 2, count: 0 });
 
     machine.step(LinkEvent::TransportUp, now);
     machine.step(LinkEvent::Notice(&broken), now);
     machine.step(LinkEvent::Notice(&restored), now);
-    assert_eq!(machine.restored_outages, RestoredOutages { session: 3, count: 1 });
+    assert_eq!(machine.restored_outages, RestoredOutages { socket: 3, count: 1 });
     assert_eq!(machine.state.session, 1);
 }
 
@@ -421,7 +421,7 @@ fn restored_outages_distinguish_which_socket_saw_the_loss() {
         watch.observe(&restored);
         let after = watch.restored_outages();
 
-        assert_eq!(before, RestoredOutages { session: 1, count: 0 });
+        assert_eq!(before, RestoredOutages { socket: 1, count: 0 });
         (watch.state(), after)
     });
     assert_eq!(old_state, new_state);
@@ -429,8 +429,8 @@ fn restored_outages_distinguish_which_socket_saw_the_loss() {
         (new_state.tws, new_state.epoch, new_state.data_losses, new_state.session),
         (TwsLink::Up, 2, 0, 1)
     );
-    assert_eq!(old_outages, RestoredOutages { session: 3, count: 0 });
-    assert_eq!(new_outages, RestoredOutages { session: 3, count: 1 });
+    assert_eq!(old_outages, RestoredOutages { socket: 3, count: 0 });
+    assert_eq!(new_outages, RestoredOutages { socket: 3, count: 1 });
 }
 
 // ---------------------------------------------------------------- farm table
@@ -772,7 +772,7 @@ fn link_outcome(then: Then) -> String {
         }
     }
     if then.reset_outages {
-        parts.push("`RestoredOutages::session` + 1".to_string());
+        parts.push("`RestoredOutages::socket` + 1".to_string());
         parts.push("`RestoredOutages::count` reset".to_string());
     }
     if then.gap {

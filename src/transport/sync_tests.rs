@@ -1982,8 +1982,8 @@ fn restored_outages_survive_without_a_notice_subscriber() -> Result<(), Error> {
     bus.dispatch()?;
     let after = client.restored_outages();
 
-    assert_eq!(before, RestoredOutages { session: 0, count: 0 });
-    assert_eq!(after, RestoredOutages { session: 0, count: 1 });
+    assert_eq!(before, RestoredOutages { socket: 0, count: 0 });
+    assert_eq!(after, RestoredOutages { socket: 0, count: 1 });
     Ok(())
 }
 
@@ -6121,7 +6121,7 @@ fn link_state_follows_a_reconnect_and_its_handshake() -> Result<(), Error> {
         }]
     );
     assert_eq!((after.session, bus.session_generation()), (1, 1));
-    assert_eq!(bus.restored_outages(), RestoredOutages { session: 2, count: 0 });
+    assert_eq!(bus.restored_outages(), RestoredOutages { socket: 2, count: 0 });
     Ok(())
 }
 
@@ -6129,7 +6129,7 @@ fn link_state_follows_a_reconnect_and_its_handshake() -> Result<(), Error> {
 fn recovery_requests_refuse_replacement_socket() {
     let (stream, bus) = make_bus();
     let client = Client::stubbed(bus.clone(), crate::server_versions::PROTOBUF_REST_MESSAGES_3);
-    let expected = client.restored_outages().session;
+    let expected = client.restored_outages().socket;
     let requests = client.in_session(expected);
 
     reconnect_for_recovery(&stream, &bus);
@@ -6141,13 +6141,13 @@ fn recovery_requests_refuse_replacement_socket() {
         requests.executions(crate::orders::ExecutionFilter::default()).map(|_| ()),
     ];
 
-    assert_ne!(expected, client.restored_outages().session);
+    assert_ne!(expected, client.restored_outages().socket);
     assert_eq!(before, stream.captured(), "recovery request reached the replacement socket");
     for result in results {
         assert!(matches!(result, Err(Error::Reconnecting)), "{result:?}");
         assert!(result.is_err_and(|error| error.is_unsent()));
     }
-    let current = client.in_session(client.restored_outages().session);
+    let current = client.in_session(client.restored_outages().socket);
     assert!(matches!(current.open_orders(), Err(Error::TwsLinkLost)));
     assert_eq!(before, stream.captured());
 }
@@ -6161,7 +6161,7 @@ fn recovery_requests_match_plain_wire_bytes() {
     let plain = Client::stubbed(plain_bus, PROTOBUF_REST_MESSAGES_3);
     let (scoped_stream, scoped_bus) = make_bus();
     let scoped = Client::stubbed(scoped_bus, PROTOBUF_REST_MESSAGES_3);
-    let scoped = scoped.in_session(scoped.restored_outages().session);
+    let scoped = scoped.in_session(scoped.restored_outages().socket);
     let filter = ExecutionFilter {
         client_id: Some(CLIENT_ID),
         ..ExecutionFilter::default()
@@ -6185,7 +6185,7 @@ fn recovery_execution_refuses_socket_replaced_while_throttled() {
     let limiter = crate::RateLimiter::per_second(1);
     let (stream, bus) = rate_limited_bus(&limiter);
     let client = Client::stubbed(bus.clone(), crate::server_versions::PROTOBUF_REST_MESSAGES_3);
-    let requests = client.in_session(client.restored_outages().session);
+    let requests = client.in_session(client.restored_outages().socket);
     bus.send_message(b"spends-the-burst").unwrap();
     let burst_spent = limiter.reserved_until();
 

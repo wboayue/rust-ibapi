@@ -282,6 +282,7 @@ pub trait AsyncMessageBus: Send + Sync {
     /// What the global notices and the transport have reported about TWS's
     /// link to IB and the data farms; see `Client::link_state`.
     fn link_state(&self) -> LinkState;
+    /// Completed link outages on the current socket; see `Client::restored_outages`.
     fn restored_outages(&self) -> RestoredOutages;
 
     /// The runtime the bus was built on. `Drop` impls spawn their async

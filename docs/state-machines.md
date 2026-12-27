@@ -116,7 +116,7 @@ recovers, connects or goes idle. It sends nothing while the link is up, so a hea
 `Unknown`. The client applies each notice before the notice stream delivers it.
 
 [`Client::restored_outages()`](https://docs.rs/ibapi/latest/ibapi/client/struct.Client.html#method.restored_outages)
-reads `RestoredOutages::session` and `count` under one lock. The count advances when a
+reads `RestoredOutages::socket` and `count` under one lock. The count advances when a
 1101 or 1102 follows a loss reported by 1100 or 2110 on the same API socket. Repeated 1100s
 during a loss count as one outage. A lone restore notice still advances `epoch`.
 
@@ -171,10 +171,10 @@ and `Up` goes to `Lost` with a spec gap.
 | any | 1300 | nothing changes | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)<br>ASSUMED: [a 1300 during an outage or a TWS restart](block-issues.md#a-1300-during-an-outage-or-a-tws-restart) |
 | any | any other notice | nothing changes | LIBRARY: the machine reads 1100, 1101, 1102, 2110 and the farm codes only |
 | any | a farm notice | the farm table applies | LIBRARY: a farm notice changes only its farm's status; see the farm table |
-| Up, Unknown | connection lost | `tws` Unknown since now; every farm forgotten; `session` + 1; `RestoredOutages::session` + 1; `RestoredOutages::count` reset | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect) |
-| Lost | connection lost | `tws` Unknown since now; every farm forgotten; `session` + 1; `RestoredOutages::session` + 1; `RestoredOutages::count` reset | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)<br>ASSUMED: [an outage that drops the API socket](block-issues.md#an-outage-that-drops-the-api-socket) |
-| Unknown | socket opened | `tws` Unknown since now; every farm forgotten; `RestoredOutages::session` + 1; `RestoredOutages::count` reset | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect) |
-| Up, Lost | socket opened | `tws` Unknown since now; every farm forgotten; `RestoredOutages::session` + 1; `RestoredOutages::count` reset | LIBRARY: a connect or reconnect attempt failed in its handshake after TWS sent notices, and the next attempt opens a socket |
+| Up, Unknown | connection lost | `tws` Unknown since now; every farm forgotten; `session` + 1; `RestoredOutages::socket` + 1; `RestoredOutages::count` reset | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect) |
+| Lost | connection lost | `tws` Unknown since now; every farm forgotten; `session` + 1; `RestoredOutages::socket` + 1; `RestoredOutages::count` reset | [Internet cut: restore notices and which streams resume](wire-facts/protocol.md#internet-cut-restore-notices-and-which-streams-resume)<br>ASSUMED: [an outage that drops the API socket](block-issues.md#an-outage-that-drops-the-api-socket) |
+| Unknown | socket opened | `tws` Unknown since now; every farm forgotten; `RestoredOutages::socket` + 1; `RestoredOutages::count` reset | [TWS restart and reconnect](wire-facts/protocol.md#tws-restart-and-reconnect) |
+| Up, Lost | socket opened | `tws` Unknown since now; every farm forgotten; `RestoredOutages::socket` + 1; `RestoredOutages::count` reset | LIBRARY: a connect or reconnect attempt failed in its handshake after TWS sent notices, and the next attempt opens a socket |
 
 The farm table's columns: the kind of the farm the notice names, its last status this session,
 and the status the notice reports. Which statuses a kind can have comes from its notice codes. A

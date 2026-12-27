@@ -31,7 +31,7 @@ impl Client {
     /// use ibapi::client::blocking::Client;
     ///
     /// # fn reconcile(client: &Client) -> Result<(), ibapi::Error> {
-    /// let expected_session = client.restored_outages().session;
+    /// let expected_session = client.restored_outages().socket;
     /// let orders = client.in_session(expected_session).open_orders()?;
     /// # Ok(())
     /// # }
