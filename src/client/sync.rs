@@ -564,7 +564,8 @@ impl Client {
     /// For keep-up-to-date historical bars, a TWS 10182 notice arrives as
     /// [`ResubscriptionItem::Interrupted`](crate::subscriptions::ResubscriptionItem::Interrupted)
     /// after the request's earlier items and before recovery can reopen it. The event
-    /// includes the socket generation of the request that ended. The reopened request
+    /// includes the ended request's transport session, the counter
+    /// [`LinkState::session`](crate::notices::LinkState::session) reports. The reopened request
     /// still starts with a gap, wrapped like other items in
     /// [`ResubscriptionItem::Item`](crate::subscriptions::ResubscriptionItem::Item).
     ///
@@ -583,7 +584,7 @@ impl Client {
     /// });
     /// for event in events {
     ///     match event? {
-    ///         ResubscriptionItem::Interrupted { notice, session } => eprintln!("socket {session}: {notice}"),
+    ///         ResubscriptionItem::Interrupted { notice, session } => eprintln!("session {session}: {notice}"),
     ///         item => println!("{item:?}"),
     ///     }
     /// }
