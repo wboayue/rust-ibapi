@@ -217,10 +217,13 @@ fn decode_historical_data_end_proto_works() {
 
 #[test]
 fn decode_historical_data_end_accepted_renderings() {
-    // The text renderings, selected by the gateway's timezone setting:
-    // instrument timezone (wall clock + zone, zone may contain spaces) and the UTC
-    // format captured from a 10.50 gateway in #808.
+    // Every captured rendering: instrument timezone (wall clock + zone, zone may
+    // contain spaces) and the UTC format from a 10.50 gateway (#808); Unix seconds
+    // and a bare date (as midnight UTC) from TWS 10.54 (#1620).
     let cases = [
+        ("1797622800", datetime!(2026-12-18 19:40:00 UTC)),
+        ("20261224", datetime!(2026-12-24 00:00:00 UTC)),
+        (" 20261224 ", datetime!(2026-12-24 00:00:00 UTC)),
         ("20260101 09:30:00 US/Eastern", datetime!(2026-01-01 14:30:00 UTC)),
         ("20260101 09:30:00 China Standard Time", datetime!(2026-01-01 01:30:00 UTC)),
         ("20260101 09:30:00 UTC", datetime!(2026-01-01 09:30:00 UTC)),
@@ -265,7 +268,8 @@ fn decode_historical_data_end_rejected_renderings() {
         ("", ""),
         ("999999999999999999999999", "999999999999999999999999"),
         ("9223372036854775807", "9223372036854775807"),
-        ("20261218", "20261218"),
+        ("1234567", "1234567"),
+        ("20261318", "20261318"),
         ("20260101 09:30:00", "20260101 09:30:00"),
         ("20260101  09:30:00 US/Eastern", ""),
         ("2026-01-01 09:30:00", "2026-01-01 09:30:00"),

@@ -63,6 +63,9 @@ fn parse_yyyymmdd(text: &str) -> Result<Date, Error> {
 /// and `end_date_str` (see docs/wire-facts/market-data.md).
 ///
 /// - Unix seconds, sent by TWS 10.54 for intraday bars with `formatDate=2`.
+/// - A bare `YYYYMMDD`, sent by TWS 10.54 for daily, weekly and monthly bars whatever
+///   `formatDate` is. It becomes midnight UTC of that date, the instant date bars
+///   already compare at ([`BarTimestamp::instant`]); no zone is resolved.
 /// - Instrument timezone (default): `YYYYMMDD HH:MM:SS <zone>`, a wall clock in the
 ///   named zone. The zone name may contain spaces (`China Standard Time`), so
 ///   everything after the time is the zone.
@@ -71,18 +74,18 @@ fn parse_yyyymmdd(text: &str) -> Result<Date, Error> {
 ///
 /// On the TWS captured at server 223 and the 10.50 Gateway, the "Send
 /// instrument-specific attributes ... in" setting selected the zoned or UTC text.
-/// On TWS 10.54 the request's `formatDate` selects the rendering: 1 gives the
-/// zoned text, 2 gives Unix seconds.
+/// On TWS 10.54, for intraday bars, the request's `formatDate` selects the
+/// rendering: 1 gives the zoned text, 2 gives Unix seconds.
 ///
 /// Anything else is rejected loudly rather than guessed at: a zone-less wall clock
 /// resolved in the wrong zone is a silently wrong instant. Candidate shapes seen on
-/// other messages or older APIs are tracked in #904. That includes the bare `YYYYMMDD`
-/// TWS 10.54 sends for daily, weekly and monthly bars: a date is not an instant, and read
-/// as Unix seconds it lands in August 1970.
+/// other messages or older APIs are tracked in #904.
 fn parse_historical_data_end_timestamp(text: &str) -> Result<OffsetDateTime, Error> {
     let text = text.trim();
-    if text.len() > "YYYYMMDD".len() && text.bytes().all(|b| b.is_ascii_digit()) {
-        return parse_unix_seconds_str(text);
+    // The marker repeats the bars' rendering (#1620), so it goes through the bars' parser.
+    // Shorter digit strings are neither a date nor a plausible epoch and stay errors.
+    if text.len() >= "YYYYMMDD".len() && text.bytes().all(|b| b.is_ascii_digit()) {
+        return Ok(text.parse::<BarTimestamp>()?.instant());
     }
     if let Some(utc) = parse_utc_rendering(text) {
         return Ok(utc);
@@ -91,7 +94,7 @@ fn parse_historical_data_end_timestamp(text: &str) -> Result<OffsetDateTime, Err
     let (Some(date), Some(time), Some(zone_name)) = (parts.next(), parts.next(), parts.next()) else {
         return Err(Error::invalid_value(
             text,
-            "expected Unix seconds, 'YYYYMMDD HH:MM:SS <zone>' or 'YYYYMMDD-HH:MM:SS'",
+            "expected Unix seconds, 'YYYYMMDD', 'YYYYMMDD HH:MM:SS <zone>' or 'YYYYMMDD-HH:MM:SS'",
         ));
     };
     // Wall clock before zone, so a malformed clock reports a parse error rather than

@@ -9,9 +9,9 @@ triggers:
   - reaching for find_timezone, resolve_local, time_tz, or a zone name lookup
   - assuming the gateway's, TWS login's, or host's time zone
   - formatting an OffsetDateTime for an outbound request
-symbols: [find_timezone, resolve_local, parse_utc_rendering, WireTime, parse_connection_time, parse_historical_data_end_timestamp, parse_schedule_date_time, try_parse_time_as_utc, ToField, OffsetDateTime, formatDate]
+symbols: [find_timezone, resolve_local, parse_utc_rendering, WireTime, parse_connection_time, parse_historical_data_end_timestamp, parse_schedule_date_time, try_parse_time_as_utc, BarTimestamp, ToField, OffsetDateTime, formatDate]
 related: [enum-typing, proto-only-decoding]
-precedents: ["#808", "#904", "#1148", "#1467", "#1453", "#1280", "#1573", "#1608"]
+precedents: ["#808", "#904", "#1148", "#1467", "#1453", "#1280", "#1573", "#1608", "#1620"]
 ---
 
 Don't add code whose result depends on knowing a time zone: no zone-name lookup, no
@@ -49,7 +49,12 @@ copy them, and don't route a new field through them:
 - `parse_historical_data_end_timestamp` (`market_data/historical/common/decoders.rs`): the zoned
   and UTC text `HistoricalDataEnd` shapes captured on a live gateway (#808), and Unix seconds
   captured on [TWS 10.54](../../wire-facts/market-data.md#epoch-second-and-date-end-markers-on-tws-1054).
-  An unknown shape fails loudly rather than being guessed (#904).
+  The bare `YYYYMMDD` 10.54 sends for daily, weekly and monthly bars (#1620) goes through
+  `BarTimestamp::from_str` and becomes midnight UTC (`BarTimestamp::instant`) only because
+  `HistoricalData::start` / `end` are `OffsetDateTime`. It's the instant the crate already
+  compares date bars at, not a zone lookup, but it is lossy: a US/Eastern date begins at 04:00 or
+  05:00 UTC. Don't copy it to a field that can hold a `Date`. An unknown shape fails loudly
+  rather than being guessed (#904).
 - `parse_schedule_date_time`: historical schedule sessions, resolved in the schedule's own
   `time_zone`.
 
