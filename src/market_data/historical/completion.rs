@@ -344,13 +344,19 @@ impl BarCompletion {
     /// Drops the forming bar and returns it, or `None` when no bar is forming. The bars completed
     /// so far stay completed, so a resubscription's batch does not hand them out again.
     ///
-    /// For the start of an outage: notice 2105 (HMDS farm broken) or 10182 on
-    /// [`notice_stream`](crate::Client::notice_stream), or a lost link in
-    /// [`link_state`](crate::Client::link_state). The forming bar then holds only the updates
-    /// before it, and [`expire`](Self::expire) would complete it with those values; after a
-    /// reset, the reopened request's batch sends the bar again with its full values. Not needed
-    /// at a [`Gap`](crate::subscriptions::Gap) itself, which arrives after the outage, just
-    /// before that batch.
+    /// For the start of an outage: notice 2105 (HMDS farm broken) on
+    /// [`notice_stream`](crate::Client::notice_stream), a 10182 on the request, or a lost link
+    /// in [`link_state`](crate::Client::link_state). The 10182 carries the request's id, so it
+    /// is not on `notice_stream`: the subscription yields it as
+    /// [`Error::Notice`](crate::Error::Notice), and `Client::resubscribing_with_interruptions`
+    /// as [`ResubscriptionItem::Interrupted`](crate::subscriptions::ResubscriptionItem::Interrupted).
+    /// `Client::resubscribing` yields neither: reset on the 2105.
+    ///
+    /// The forming bar then holds only the updates before the outage, and
+    /// [`expire`](Self::expire) would complete it with those values; after a reset, the
+    /// reopened request's batch sends the bar again with its full values. Not needed at a
+    /// [`Gap`](crate::subscriptions::Gap) itself, which arrives after the outage, just before
+    /// that batch.
     ///
     /// # Examples
     ///
