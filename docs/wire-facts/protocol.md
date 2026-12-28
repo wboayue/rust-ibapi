@@ -62,8 +62,11 @@ the cancel; types whose code is verified here now skip it, so the reply no longe
   types (420 at 16:42 UTC). Market data, tick-by-tick and keep-up-to-date requests on these
   contracts drew 10089, 354, 162 or 321, never 420.
 - `subscribe_with_updates` skips the cancel after 200 and 321 only. After 162 it still sends
-  one: 162 also carries a pacing violation, whose form was not probed. Realtime bars skip it
-  after 420 only for the two probed texts above, for the same reason.
+  one: 162 also carries a pacing violation. Keep-up-to-date requests have since drawn that
+  refusal
+  ([market-data.md](market-data.md#one-second-bar-requests-are-refused-under-three-pacing-rules)),
+  but what TWS answers to a cancel after it was not recorded. Realtime bars skip it after 420
+  only for the two probed texts above: other 420 texts were not probed.
 - The reply has no recipient; the transport logs `no recipient for error` at INFO. It does not
   reach `notice_stream()`. Cost: one wasted write and one log line.
 - A cancel that draws no reply proves nothing either way, so those types keep cancelling.

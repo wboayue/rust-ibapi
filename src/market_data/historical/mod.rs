@@ -945,7 +945,9 @@ impl StreamDecoder<HistoricalDataFrame> for HistoricalDataFrame {
     /// ("Source price not supported with live updates"): no frame followed
     /// either for 65 s, and TWS answered the cancel with 366. 162 still
     /// cancels: four of its texts behaved the same, but a pacing violation,
-    /// also a 162, could not be provoked to check.
+    /// also a 162, was not checked. Keep-up-to-date requests have since drawn
+    /// it (`docs/wire-facts/market-data.md#one-second-bar-requests-are-refused-under-three-pacing-rules`);
+    /// what TWS answers to a cancel after it was not recorded.
     fn rejection_ends_request(notice: &Notice, context: &DecoderContext) -> bool {
         !context.keep_up_to_date || matches!(notice.code, NO_SECURITY_DEFINITION_CODE | REQUEST_VALIDATION_CODE)
     }
