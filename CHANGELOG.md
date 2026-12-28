@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.3.0] - 2026-12-27
+
 ### Added
 
 - `Client::resubscribing_with_interruptions` (sync and async) works like `resubscribing` and also
@@ -120,7 +122,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `historical_ticks` terminals (`last`, `mid_point`, `bid_ask`, sync and async) fail with
   `Error::Parse` on the `time` field when a tick's timestamp is absent or out of range, where
   they returned the tick dated 1970-01-01. A `between` request returns `TicksBetweenError` with
-  the ticks fetched before that page, and no longer takes such a tick as reaching its start.
+  the ticks fetched before that page, and no longer takes such a tick as reaching its start (#1583).
 - A historical bar request with a `Duration` the crate rejects before sending (zero or negative, or
   over 2000 S of 1-second bars) first waited for a `HistoricalPacer` slot and used it, delaying
   later requests. `fetch`, `subscribe` and `subscribe_with_updates` now reject it before taking
@@ -939,7 +941,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Versions up to and including [3.0.1] predate this changelog; see the
 [GitHub Releases page](https://github.com/wboayue/rust-ibapi/releases) for their notes.
 
-[Unreleased]: https://github.com/wboayue/rust-ibapi/compare/v6.2.0...HEAD
+[Unreleased]: https://github.com/wboayue/rust-ibapi/compare/v6.3.0...HEAD
+[6.3.0]: https://github.com/wboayue/rust-ibapi/compare/v6.2.0...v6.3.0
 [6.2.0]: https://github.com/wboayue/rust-ibapi/compare/v6.1.0...v6.2.0
 [6.1.0]: https://github.com/wboayue/rust-ibapi/compare/v6.0.0...v6.1.0
 [6.0.0]: https://github.com/wboayue/rust-ibapi/compare/v5.6.0...v6.0.0
