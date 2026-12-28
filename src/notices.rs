@@ -2,8 +2,9 @@
 //! request's data.
 //!
 //! - [`Notice`] is one notice frame. [`Notice::category`] classifies it as a
-//!   [`NoticeCategory`]; [`Notice::connectivity_status`], [`Notice::data_farm`]
-//!   and [`Notice::cancel_reply`] read the typed facts some codes carry.
+//!   [`NoticeCategory`]; [`Notice::connectivity_status`], [`Notice::data_farm`],
+//!   [`Notice::cancel_reply`], [`Notice::pending_order_ids`] and
+//!   [`Notice::message_rate_breach_count`] read the typed facts some codes carry.
 //! - A notice tied to a request arrives on that request's subscription as
 //!   [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice),
 //!   or as [`Error::Notice`](crate::Error::Notice) from a one-shot call.
@@ -47,8 +48,8 @@
 
 pub use crate::messages::{
     CancelReply, ConnectivityStatus, DataFarm, DataFarmKind, Notice, NoticeCategory, DATA_ADVISORY_CODES, LIVE_UPDATES_DISCONNECTED_CODE,
-    ORDER_CANCELLED_CODE, ORDER_CHANGE_REJECTION_CODES, ORDER_CREATION_PENDING_CODE, ORDER_MESSAGE_CODE, ORDER_REJECTION_CODES,
-    ORDER_REJECTION_CODE_RANGE, POSITIONS_UNAVAILABLE_CODE, REQUEST_ERROR_CODES, SYSTEM_MESSAGE_CODES, WARNING_CODE_RANGE,
+    MESSAGE_RATE_EXCEEDED_CODE, ORDER_CANCELLED_CODE, ORDER_CHANGE_REJECTION_CODES, ORDER_CREATION_PENDING_CODE, ORDER_MESSAGE_CODE,
+    ORDER_REJECTION_CODES, ORDER_REJECTION_CODE_RANGE, POSITIONS_UNAVAILABLE_CODE, REQUEST_ERROR_CODES, SYSTEM_MESSAGE_CODES, WARNING_CODE_RANGE,
 };
 pub use crate::subscriptions::notice_stream::{DroppedFrame, NoticeEvent};
 pub use crate::transport::link_state::{LinkState, RestoredOutages, TwsLink};
