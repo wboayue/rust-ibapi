@@ -15,6 +15,7 @@ use super::common::{lock, Lease, LeaseRef};
 use crate::client::ids::{OrderId, WireId};
 use crate::messages::{IncomingMessages, Notice, ResponseMessage};
 use crate::orders::common::decode_order_status;
+use crate::orders::OrderStatusKind;
 use crate::subscriptions::Gap;
 use crate::transport::RoutedItem;
 use crate::Error;
@@ -422,8 +423,16 @@ impl<S: TapSender> OrderTaps<S> {
 
 /// Whether an `OrderStatus` frame reports how its order ended, so no later
 /// status can change it. One that does not decode is treated as working.
+///
+/// An `ApiCancelled` with perm id 0 is not final here: TWS had not
+/// acknowledged the order, and it can still work it afterwards (live
+/// 2026-12-28, #1631), so keeping it across a reconnect would let
+/// `wait_for_fill` return `Ended` for a working order. Dropping it makes
+/// the wait look the order up instead. The public `outcome()` rule is
+/// unchanged.
 fn is_final(message: &ResponseMessage) -> bool {
-    decode_order_status(message).is_ok_and(|status| status.outcome().is_some())
+    decode_order_status(message)
+        .is_ok_and(|status| status.outcome().is_some() && !(status.status == OrderStatusKind::ApiCancelled && status.perm_id == 0))
 }
 
 #[cfg(test)]

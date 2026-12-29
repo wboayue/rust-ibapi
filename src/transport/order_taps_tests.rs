@@ -349,6 +349,7 @@ fn reset_keeps_only_latest_that_cannot_change() {
         ("submitted", Submitted, false),
         ("filled", Filled, true),
         ("cancelled", Cancelled, true),
+        ("api-cancelled", ApiCancelled, true),
         ("inactive", Inactive, true),
     ];
     for (name, status, kept) in cases {
@@ -360,6 +361,22 @@ fn reset_keeps_only_latest_that_cannot_change() {
         assert_eq!(status_stream(&taps, 7).0.try_recv().is_ok(), kept, "{name}");
         assert_eq!(taps.recent_len(), usize::from(kept), "{name}: recent follows the latest");
     }
+}
+
+/// An `ApiCancelled` with perm id 0 does not prove the order is dead
+/// (#1631): TWS can still work it, so a reset must not keep it as the
+/// order's final status.
+#[test]
+fn reset_drops_api_cancelled_without_perm_id() {
+    let taps = taps();
+    taps.publish_status(&order_status_response(
+        order_status().order_id(7).status(OrderStatusKind::ApiCancelled).perm_id(0),
+    ));
+
+    taps.reset();
+
+    assert!(status_stream(&taps, 7).0.try_recv().is_err());
+    assert_eq!(taps.recent_len(), 0);
 }
 
 #[test]
