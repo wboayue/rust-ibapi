@@ -14,6 +14,7 @@
 use std::time::Duration;
 
 use ibapi::contracts::Contract;
+use ibapi::notices::NoticeCategory;
 use ibapi::orders::{order_builder, Action};
 use ibapi::subscriptions::SubscriptionItem;
 use ibapi::Error;
@@ -96,6 +97,7 @@ fn outside_rth_order_subscription_smoke() {
     let subscription = client.place_order(order_id, &contract, &order).expect("place_order failed");
 
     let mut saw_notice = false;
+    let mut rejected = false;
     for item in subscription.timeout_iter(TICK_BUDGET).take(10) {
         match item {
             Ok(SubscriptionItem::Gap(gap)) => panic!("unexpected gap: {gap}"),
@@ -107,9 +109,20 @@ fn outside_rth_order_subscription_smoke() {
             Ok(SubscriptionItem::Data(_)) => {}
             Err(e) => {
                 println!("order subscription error: {e}");
+                rejected = true;
                 break;
             }
         }
+    }
+
+    // A held order is on no list and outlives the connection, so cancel it here.
+    drop(subscription);
+    if !rejected {
+        let cancel = client.cancel_order(order_id).expect("cancel_order failed");
+        let cancelled = cancel.timeout_iter(TICK_BUDGET).any(
+            |item| matches!(item.expect("cancel refused"), SubscriptionItem::Notice(notice) if notice.category() == NoticeCategory::Cancellation),
+        );
+        assert!(cancelled, "no 202 for held order {order_id}");
     }
 
     if !saw_notice {

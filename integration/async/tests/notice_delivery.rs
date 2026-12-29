@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use ibapi::contracts::Contract;
+use ibapi::notices::NoticeCategory;
 use ibapi::orders::{order_builder, Action};
 use ibapi::subscriptions::SubscriptionItem;
 use ibapi_integration_async::connect;
@@ -71,6 +72,7 @@ async fn outside_rth_order_subscription_smoke() {
     let mut subscription = client.place_order(order_id, &contract, &order).await.expect("place_order failed");
 
     let mut saw_notice = false;
+    let mut rejected = false;
     for _ in 0..10 {
         let Ok(Some(item)) = tokio::time::timeout(TICK_BUDGET, subscription.next()).await else {
             break;
@@ -85,9 +87,23 @@ async fn outside_rth_order_subscription_smoke() {
             Ok(SubscriptionItem::Data(_)) => {}
             Err(e) => {
                 println!("order subscription error: {e}");
+                rejected = true;
                 break;
             }
         }
+    }
+
+    // A held order is on no list and outlives the connection, so cancel it here.
+    drop(subscription);
+    if !rejected {
+        let mut cancel = client.cancel_order(order_id).await.expect("cancel_order failed");
+        let mut cancelled = false;
+        while let Some(item) = tokio::time::timeout(TICK_BUDGET, cancel.next()).await.expect("cancel did not end") {
+            if let SubscriptionItem::Notice(notice) = item.expect("cancel refused") {
+                cancelled |= notice.category() == NoticeCategory::Cancellation;
+            }
+        }
+        assert!(cancelled, "no 202 for held order {order_id}");
     }
 
     if !saw_notice {

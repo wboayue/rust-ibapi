@@ -418,3 +418,57 @@ fn historical_data_stream_buffer_limit_reader_keeps_up() {
     }
     assert!(saw_bars, "expected initial bars before End");
 }
+
+// A daily bar whose session contains the end time holds the whole session,
+// where no hourly bar starts at or after the end
+// (docs/wire-facts/market-data.md#a-daily-or-weekly-bar-holds-its-whole-session-past-the-requests-end).
+// The async and sync copies use different symbols, so they never send TWS the
+// same request.
+#[test]
+#[serial(historical)]
+fn historical_data_daily_bar_holds_the_session_past_its_end() {
+    let client_id = ClientId::get();
+    let client = connect(&client_id);
+    let contract = Contract::stock("SPY").build();
+    let week_ago = OffsetDateTime::now_utc() - time::Duration::days(7);
+
+    // The last session up to a week ago: completed, and never a holiday.
+    let recent = client
+        .historical_data(&contract, BarSize::Day)
+        .ending(week_ago)
+        .duration(Duration::days(1))
+        .fetch()
+        .expect("daily fetch failed");
+    let BarTimestamp::Date(day) = recent.bars.last().expect("a daily bar").date else {
+        panic!("a daily bar carries a date: {:?}", recent.bars);
+    };
+    // 16:00 UTC is inside the US session in summer and winter; 23:00 is after it.
+    let inside = day.with_hms(16, 0, 0).expect("valid time").assume_utc();
+    let after = day.with_hms(23, 0, 0).expect("valid time").assume_utc();
+
+    let cut = client
+        .historical_data(&contract, BarSize::Day)
+        .ending(inside)
+        .duration(Duration::days(1))
+        .fetch()
+        .expect("daily fetch ending inside the session failed");
+    let whole = client
+        .historical_data(&contract, BarSize::Day)
+        .ending(after)
+        .duration(Duration::days(1))
+        .fetch()
+        .expect("daily fetch ending after the session failed");
+    let hours = client
+        .historical_data(&contract, BarSize::Hour)
+        .ending(inside)
+        .duration(Duration::days(1))
+        .fetch()
+        .expect("hourly fetch failed");
+
+    let bar = cut.bars.last().expect("a daily bar");
+    assert_eq!(bar.date, BarTimestamp::Date(day));
+    assert_eq!(Some(bar), whole.bars.last());
+    // Hourly bars run up to the end: the last one starts an hour before it.
+    let last = hours.bars.last().expect("an hourly bar");
+    assert_eq!(last.date, BarTimestamp::DateTime(inside - time::Duration::hours(1)));
+}
