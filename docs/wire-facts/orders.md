@@ -2145,9 +2145,8 @@ subscription (which ended on it) and `order_update_stream`, and came with no sta
   and 161 followed the Cancelled status and 202 in the same millisecond. Earlier entries record
   161 for a global cancel of a PendingCancel order, where the order did not change; see
   [`ext_operator`](#ext_operator-and-manual_order_indicator-on-orders-and-cancels).
-- A filled or cancelled order drew 10148, never 161, on the connection that had seen it. From a
-  new connection, TWS server 223 drew 10148 too, while server 228 draws 10147 for a filled order
-  and for a cancelled one that had been working; see
+- A filled or cancelled order drew 10148, never 161, when the cancel came within seconds of its
+  end. On server 228 the same order draws 10147 later, on the same connection or a new one; see
   [Cancel from a new connection of an order finished on an earlier one](#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one).
 - A contributor reports 10147 on paper Gateway (server 226, 2026-11-15) for an order cancelled or
   filled on an earlier connection. For a filled order that did not reproduce: Gateway 226 drew
@@ -2160,8 +2159,8 @@ subscription (which ended on it) and `order_update_stream`, and came with no sta
   [Held orders: listings, cancel sequence, other clients, release](#held-orders-listings-cancel-sequence-other-clients-release).
 - A partly filled order (F, 2026-11-30 14:31) drew `Cancelled` and 202; see [Refused
   modifies](#refused-modifies-leave-the-order-working). Filled orders cancelled from a new
-  connection drew 10148 on TWS server 223; see the 12:42 entry of [Cancel from a new
-  connection](#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one). A cancel sent while a fill is in flight drew `PendingCancel` and the fill, or 10148
+  connection seconds after the fill drew 10148 on TWS server 223; see the 12:42 entry of [Cancel
+  from a new connection](#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one). A cancel sent while a fill is in flight drew `PendingCancel` and the fill, or 10148
   ([A fill overtakes a cancel](#a-fill-overtakes-a-cancel)).
 
 ### Cancel from a new connection of an order finished on an earlier one
@@ -2176,10 +2175,10 @@ reconnect with the same client id after 3 s, cancel again.*
   15:55:34.290 code=10148 req=1 "OrderId 1 that needs to be cancelled cannot be cancelled, state: Cancelled."
   ```
 
-- So on server 223, 10147 meant TWS did not know the order for this client id, and the paper
-  Gateway report of 10147 for an order finished on an earlier connection (see
-  [Cancel refusals](#cancel-refusals)) did not show on TWS. Server 228 differs (below).
-- **Not probed:** a longer gap or a TWS restart between the connections; IB Gateway.
+- The paper Gateway report of 10147 for an order finished on an earlier connection (see
+  [Cancel refusals](#cancel-refusals)) did not show here, 3 s after the disconnect. On server 228
+  a longer gap draws 10147 (below).
+- **Not probed:** a longer gap on server 223; a TWS restart between the connections; IB Gateway.
 
 *Live 2026-11-30 12:42-12:43 UTC (Monday; CME and FX open), paper TWS, server 223; MES BUY 1 MKT
 (id 1), SELL 1 MKT (id 2) and a far resting limit (id 3, cancelled), then EUR.USD BUY and SELL
@@ -2197,9 +2196,8 @@ disconnected, reconnected with the same client id after 3 s, then cancelled and 
   client owned, drew 10147 and the order went on working; its owner's cancel drew `Cancelled` and
   202.
 - 161 on a filled order was not produced (0 of 12 cancels of filled orders).
-- Settles for server 223 that 10148 names a finished order of this client id (filled or
-  cancelled), also across connections, and that 10147 means TWS has no such order for the client
-  id.
+- Settles that 10148 names a finished order of this client id (filled or cancelled), also across
+  connections. It does not settle how long: every cancel here came within seconds of the end.
 
 *Live 2026-12-29 07:35-09:08 UTC (Tuesday; FX open, before US regular hours), paper TWS 10.54,
 server 228; AAPL BUY 1 LMT 1.00 working and then cancelled, EUR.USD BUY and SELL 20,000 MKT, and
@@ -2213,17 +2211,39 @@ client id.*
   09:06:42.368 code=10147 req=8 "OrderId 8 that needs to be cancelled is not found."
   ```
 
-- On the connection that placed them, a second cancel 4 s after the first drew 10148 "state:
-  Cancelled" (2 of 2), and a cancel 20 s after a fill 10148 "state: Filled".
 - A held order discarded by its cancel drew 10148 "state: Cancelled" from a new connection (21 of
   21).
 - `reqCompletedOrders` listed 6 of the 7 orders that drew 10147, with order id, client id, perm id
   and `Cancelled` or `Filled`; it was not requested after the seventh finished. Requesting it, or
   the open listings, before the cancel changed nothing.
-- **Not probed:** a second cancel long after the first on one connection; a TWS restart between
-  the connections; a partly filled order; IB Gateway.
+- **Not probed:** a TWS restart between the connections; a partly filled order; IB Gateway.
 - Settles for server 228 that 10147 does not mean the order never existed: read the completed
   orders first.
+
+*Live 2026-12-29 11:22-12:35 UTC (Tuesday; FX open, before US regular hours), paper TWS 10.54,
+server 228; 64 AAPL BUY 1 LMT 1.00 working and then cancelled, 8 EUR.USD BUY 20,000 MKT filled;
+each cancelled again once, after a set delay, on the connection that placed it.*
+
+| Delay after `Cancelled` | 10148 "state: Cancelled" | 10147 |
+| ----------------------- | ------------------------ | ----- |
+| 1 to 8 s                | 36                       | 0     |
+| 10 s                    | 3                        | 1     |
+| 15 s                    | 0                        | 20    |
+| 30 s                    | 0                        | 4     |
+
+- After a fill, 10148 "state: Filled" came at 5 s (5 of 5) and 15 s (1), and 10147 at 60 s (1) and
+  180 s (1). Other runs that day drew 10148 at 20 s (3 of 3).
+- A new connection with the same client id drew the same answers: 10148 at 3 s after a `Cancelled`
+  and at 6 s after a fill, 10147 at 56 s after a `Cancelled` and at 48 to 59 s after a fill (3 of
+  3). So the time since the order finished decides, not the connection.
+- A server time request, an open orders request, another order's cancel, or another order's
+  placement before the second cancel changed neither answer (at 2 s and 15 s after a `Cancelled`,
+  at 5 s after a fill).
+- The runs on server 223 above sent their cancels within seconds, so they do not show whether that
+  version differs.
+- **Not probed:** where between 8 s and 15 s the answer changes, and between 20 s and 48 s for a
+  fill; how long a discarded held order draws 10148 (still at 19 s); other order types and
+  contracts.
 
 ### TWS-side cancels: IOC and GTD expiry
 

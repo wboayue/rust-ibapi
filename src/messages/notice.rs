@@ -484,8 +484,8 @@ pub enum NoticeCategory {
     /// TWS refused a cancel or modify of an order id, and the request changed nothing
     /// ([`ORDER_CHANGE_REJECTION_CODES`]). The order keeps the state it had: still
     /// working (105, 10067, 10241, 10242), finished (104, 10148), or unknown to TWS
-    /// (10147: never created, or finished on an earlier connection, as on paper
-    /// TWS server 228). Its statuses, `open_orders`, or `completed_orders` tell
+    /// (10147: never created, or finished some time before, as on paper TWS
+    /// server 228). Its statuses, `open_orders`, or `completed_orders` tell
     /// which.
     ///
     /// 10242 arrives with request id 0, so it is reported against order id 0, not the
@@ -660,10 +660,11 @@ pub enum CancelReply {
     /// run, a held order that another client id placed; another client id's
     /// working order is not probed.
     ///
-    /// The order may have existed. From a new connection, a filled order or a
-    /// cancelled one that had been working drew 10147 on TWS server 228 and
-    /// 10148 on server 223; a contributor saw 10147 on paper Gateway. Read the
-    /// order lists before treating the order as never created. A listed order
+    /// The order may have existed. On TWS server 228 a finished order drew
+    /// 10148 for some seconds and then 10147, from 15 s after a `Cancelled` and
+    /// 48 s after a fill, on the same connection or a new one; a contributor saw
+    /// 10147 on paper Gateway. Read the order lists before treating the order
+    /// as never created. A listed order
     /// was created; an unlisted one may still be a held order (`transmit`
     /// false), which no list shows (`orders.md#cancel-refusals`,
     /// `orders.md#orders-tws-names-in-1104`,
@@ -671,11 +672,12 @@ pub enum CancelReply {
     NotFound,
     /// 10148 "OrderId 1 that needs to be cancelled cannot be cancelled, state:
     /// Filled.": the order is in a state TWS cancels nothing in, and keeps it.
-    /// `state` is the state the text names: `Filled` or `Cancelled` for a
-    /// finished order, also from a new connection on TWS, and `PendingCancel`
-    /// for an order with a cancel in flight, which a second cancel 1 ms after
-    /// the first drew, or with an earlier cancel TWS left unanswered, which can
-    /// later go back to working (`orders.md#cancel-refusals`,
+    /// `state` is the state the text names: `Filled` or `Cancelled` for an
+    /// order that finished seconds before, also from a new connection on TWS
+    /// (later it can draw 10147), and `PendingCancel` for an order with a
+    /// cancel in flight, which a second cancel 1 ms after the first drew, or
+    /// with an earlier cancel TWS left unanswered, which can later go back to
+    /// working (`orders.md#cancel-refusals`,
     /// `orders.md#161-after-a-discard-and-a-cancel-while-one-is-in-flight`,
     /// `orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels`).
     /// `None` when the text names no state.
