@@ -314,14 +314,15 @@ ending now, regular hours; wire dates read from a recording.*
 - AAPL 1-day bars ending 17:30, 20:30 and 22:00 UTC returned the same last bar, dated
   `20261215`: O 332.49, H 333.38, L 327.63, C 327.68, V 22566069. 17:30 UTC is 12:30 ET,
   mid-session.
-- The 1-hour bars ending 17:30 UTC stopped at the 17:00 bar, C 329.09. So TWS cuts hourly bars at
-  the end, and not daily bars.
+- The last 1-hour bar of the request ending 17:30 UTC was the 17:00 bar, C 329.09. Whether that
+  bar excludes trades after 17:30 was not compared with a full 17:00 bar.
 - The 1-week bar ending mid-Tuesday held all of Tuesday (C 327.68), as did the one ending after
   the close.
 - `useRTH=false` did the same, and so did EUR.USD with ends of 12:30 and 21:30 UTC.
 - So a daily or weekly request whose end is inside a session returns prices from after that end.
   A caller that cuts history at an instant drops that bar, or builds it from intraday bars.
-- **Not probed:** an end inside a session still in progress; monthly bars; futures; IB Gateway.
+- **Not probed:** an end inside a session still in progress; monthly bars; futures; IB Gateway. The
+  date TWS gave the partial weekly bar was not recorded.
 
 ### `HistoricalDataEnd` timestamps on TWS
 
@@ -1120,7 +1121,7 @@ FX pairs on IDEALPRO, and BTC and ETH on PAXOS; one client at a time.*
   the two was cancelled, and streamed after both were.
 - `reqMktData` still streamed after the refusals.
 - **Not probed:** whether other clients of the same TWS count toward the five; whether more market
-  data lines raise it; IB Gateway; live accounts.
+  data lines raise it; the reply to a cancel of the refused request; IB Gateway; live accounts.
 
 ### Tick-by-tick sizes and `IgnoreSize`
 
@@ -1235,9 +1236,10 @@ start of 16:54:46 UTC.*
 - BTC and ETH, 1000 ticks asked: no frame and no error in 120 s each.
 - A later BTC request for 10 ticks drew nothing in 45 s. The same request for AAPL, sent first on
   that connection, answered with 13 ticks in 0.3 s.
-- Gateway 226 answered BTC/PAXOS trade ticks with 10299 (see
-  [Historical ticks reply](#historical-ticks-reply)). `historical_ticks` ends a request with no
-  reply with `Error::Timeout`, at the one-shot bound.
+- Earlier runs drew 10299 for BTC/PAXOS trade ticks: paper TWS 223 and Gateway 226 (see
+  [10299 `whatToShow` substitution](#10299-whattoshow-substitution)). Why this run drew none is
+  unknown. `historical_ticks` ends a request with no reply with `Error::Timeout`, at the one-shot
+  bound.
 - **Not probed:** `AGGTRADES`, bid/ask or midpoint ticks for crypto; a wait over 120 s; other
   venues.
 
@@ -1264,8 +1266,9 @@ start of 16:54:46 UTC.*
 #677.*
 
 Each request under each market data type set with `switch_market_data_type`, read for 10-15 s;
-"nothing" means no tick or bar for that time. A cancel sent afterwards shows whether TWS still
-held the request (300: it did not).
+"nothing" means no tick or bar for that time. A cancel sent afterwards drew 300 where TWS no
+longer knew the request id. A 300 does not prove the ticks stopped: on crypto they went on after one
+([Ticks can go on after 10090 and 354](#ticks-can-go-on-after-10090-and-354)).
 
 | Request | Type 1 live / 2 frozen | Type 3 delayed / 4 delayed frozen |
 | --- | --- | --- |
@@ -1317,8 +1320,9 @@ held the request (300: it did not).
 - AAPL also drew 2187 "Generic tick data is not available when using delayed market data
   fallback."
 - The tick-by-tick requests for the same contracts were refused: 354 for MES, 10189 for AAPL.
-- The server 223 run above, with type 1, got 10089 and nothing for AAPL. So a caller reads the
-  `marketDataType` before it takes a price as real-time.
+- The server 223 run above, with type 1 sent, got 10089 and nothing for AAPL; which difference
+  matters was not isolated. Delayed data can therefore arrive unasked: check
+  `TickTypes::MarketDataType` before treating a price as real-time.
 - **Not probed:** which account or TWS setting elects the delayed data; IB Gateway.
 
 ### Ticks can go on after 10090 and 354
@@ -1334,7 +1338,8 @@ subscriptions.*
 - The cancel drew 300 "Can't find EId with tickerId", and ticks still arrived after it. When the
   probe used the id again, BTC ticks of the refused requests arrived beside the ETH ones, for
   minutes, until the disconnect.
-- A market data subscription ends on 354, so the caller does not see these ticks.
+- A market data subscription ends on 354 and sends no cancel, so the caller does not see these
+  ticks. The probe's cancel did not stop them either; they ended at the disconnect.
 - On Gateway 226, VOD's 354 after 10090 ended the request ([Snapshot end
   timing](#snapshot-end-timing)), so not every 354 behaves this way.
 - **Not probed:** whether such a request holds a market data line; other venues and security types;
@@ -1488,7 +1493,8 @@ instead of TRADES" on crypto, "Expected what to show is TRADES ..." on others. W
   79 ms, and `between(..).last()` a `TicksBetweenError` carrying it, with no ticks, after
   147 ms. `mid_point()` on the same contract drew 10187 "Failed to request historical ticks:No
   market data permissions for PAXOS CRYPTO": this account has crypto bars but not crypto
-  midpoint ticks.
+  midpoint ticks. On paper TWS 228 the BTC and ETH `TRADES` requests drew no 10299 and no reply
+  ([above](#historical-trade-ticks-for-paxos-crypto-drew-no-reply-on-tws)).
 - Without 10299: crypto `AGGTRADES` bars come with no notice; crypto `AGGTRADES` with
   `keepUpToDate` draws 321 and nothing else, so `TRADES` is the only way to stream crypto bars.
 - `head_timestamp` with crypto `TRADES` or `AGGTRADES` answers with no 10299 (2019-03-13 for
