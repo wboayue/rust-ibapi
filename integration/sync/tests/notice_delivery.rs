@@ -112,6 +112,13 @@ fn outside_rth_order_subscription_smoke() {
         }
     }
 
+    // A held order is on no list and outlives the connection, so cancel it here.
+    drop(subscription);
+    let cancel = client.cancel_order(order_id).expect("cancel_order failed");
+    for item in cancel.timeout_iter(TICK_BUDGET) {
+        item.expect("cancel refused");
+    }
+
     if !saw_notice {
         eprintln!(
             "outside-RTH order did not surface a SubscriptionItem::Notice within timeout — \

@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use ibapi::client::blocking::{Client, Subscription};
 use ibapi::contracts::Contract;
-use ibapi::notices::NoticeCategory;
+use ibapi::notices::{CancelReply, NoticeCategory};
 use ibapi::orders::{
     Action, ApiOnly, BracketOrderIds, CancelOrder, ExecutionFilter, Order, OrderOutcome, OrderStatusKind, OrderType, OrderUpdate, Orders, PlaceOrder,
 };
@@ -553,4 +553,79 @@ fn wait_for_fill_reports_es_market_fill() {
         }
         other => panic!("market order should fill: {other:?}"),
     }
+}
+
+// A held order (`transmit` false) gets no frame and no list row, outlives its
+// connection, and its cancel discards it (live: 2026-11-28, server 223, and
+// 2026-12-29, server 228). A listing sent within 100 ms of the placement can
+// draw a status-only `ApiPending`, so the first listing waits. The assertions
+// follow the cancels, so a failed one leaves no order held.
+#[test]
+#[serial(orders)]
+fn held_order_survives_reconnect_and_cancel_discards_it() {
+    let client_id = ClientId::get();
+    let client = ibapi_integration_sync::connect(&client_id);
+    let contract = Contract::stock("AAPL").build();
+    let order_id = client.next_order_id();
+    let mut order = limit_order(Action::Buy, 1.0, 1.0);
+    order.transmit = false;
+
+    let placed = client.place_order(order_id, &contract, &order).expect("place_order failed");
+    let frame = placed.next_timeout(Duration::from_secs(3));
+    let listed = open_order_ids(&client);
+    drop(placed);
+    client.disconnect();
+    // The gap the reconnect was observed with.
+    std::thread::sleep(Duration::from_secs(3));
+
+    let client = ibapi_integration_sync::connect(&client_id);
+    let listed_again = open_order_ids(&client);
+    let first = cancel_replies(&client, order_id);
+    // The listing also reads past the 161 that follows the 202.
+    let listed_after = open_order_ids(&client);
+    let second = cancel_replies(&client, order_id);
+
+    assert!(frame.is_none(), "a held order got a frame: {frame:?}");
+    for ids in [listed, listed_again, listed_after] {
+        assert!(!ids.contains(&order_id), "held order {order_id} is listed: {ids:?}");
+    }
+    match first.as_slice() {
+        [Ok(SubscriptionItem::Data(CancelOrder::OrderStatus(status))), Ok(SubscriptionItem::Notice(notice))] => {
+            assert_eq!(status.order_id, order_id);
+            assert_eq!(status.status, OrderStatusKind::Cancelled);
+            assert_ne!(status.perm_id, 0);
+            assert_eq!(notice.cancel_reply(), Some(CancelReply::Cancelled { discarded: true }), "{notice}");
+        }
+        other => panic!("expected Cancelled then 202: {other:?}"),
+    }
+    match second.as_slice() {
+        [Err(Error::Notice(notice))] => assert_eq!(
+            notice.cancel_reply(),
+            Some(CancelReply::InState {
+                state: Some(OrderStatusKind::Cancelled)
+            }),
+            "{notice}"
+        ),
+        other => panic!("expected 10148 state Cancelled: {other:?}"),
+    }
+}
+
+/// The order ids `open_orders` names, in open-order rows or statuses.
+fn open_order_ids(client: &Client) -> Vec<i32> {
+    let subscription = client.open_orders().expect("open_orders failed");
+    let mut ids = Vec::new();
+    for item in &subscription {
+        match item.expect("open_orders item") {
+            SubscriptionItem::Data(Orders::OpenOrder(data)) => ids.push(data.order.order_id),
+            SubscriptionItem::Data(Orders::OrderStatus(status)) => ids.push(status.order_id),
+            _ => {}
+        }
+    }
+    ids
+}
+
+/// Everything a cancel's subscription yields until it ends.
+fn cancel_replies(client: &Client, order_id: i32) -> Vec<Result<SubscriptionItem<CancelOrder>, Error>> {
+    let subscription = client.cancel_order(order_id).expect("cancel_order failed");
+    subscription.timeout_iter(Duration::from_secs(10)).collect()
 }

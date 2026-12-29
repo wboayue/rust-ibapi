@@ -90,6 +90,13 @@ async fn outside_rth_order_subscription_smoke() {
         }
     }
 
+    // A held order is on no list and outlives the connection, so cancel it here.
+    drop(subscription);
+    let mut cancel = client.cancel_order(order_id).await.expect("cancel_order failed");
+    while let Some(item) = tokio::time::timeout(TICK_BUDGET, cancel.next()).await.expect("cancel did not end") {
+        item.expect("cancel refused");
+    }
+
     if !saw_notice {
         eprintln!(
             "outside-RTH order did not surface a SubscriptionItem::Notice within timeout — \
