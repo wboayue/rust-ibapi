@@ -583,6 +583,36 @@ band](#order-rejections-outside-the-200-399-band). Client 915 placed the order a
   not 10147. A BAG refused with 321 (ratio 0, or a leg with conid 0) drew 10147.
 - **Not probed:** an answer after more than 905 s; more than one such order.
 
+### TWS can work an order after its cancel drew `ApiCancelled`
+
+*Live 2026-12-28 09:31-11:57 UTC (Monday; FX open), paper TWS, server 228; two orders, EUR.USD BUY
+20000 LMT 0.85475 DAY, sent as raw protobuf `placeOrder` by client 948 without this library. Raw
+captures.*
+
+- TWS held the new orders: order 1 got no `orderStatus` or `openOrder` frame for the 8 s before its
+  cancel. The cause was not observed.
+- Each cancel drew `ApiCancelled` (filled 0, remaining 20000, perm id 0) within 1 ms, and no 202.
+- Both orders worked later. More than 2 hours after the cancels, both were listed `Submitted` with
+  perm ids, and a second cancel of each drew `Cancelled` and 202:
+
+  ```text
+  09:31:10.896 placeOrder 1
+  09:31:18.908 cancelOrder 1
+  09:31:18.909 orderStatus ApiCancelled filled=0 remaining=20000 permId=0
+  09:47:03.722 placeOrder 2
+  09:47:11.731 cancelOrder 2
+  09:47:11.732 orderStatus ApiCancelled filled=0 remaining=20000 permId=0
+  11:56:18.375 open orders: 1 Submitted perm=962733799, 2 Submitted perm=962733802
+  11:57:44.554 orderStatus 1 Cancelled perm=962733799, then 202
+  11:57:44.648 orderStatus 2 Cancelled perm=962733802, then 202
+  ```
+
+- So `ApiCancelled` with perm id 0 ends the cancel request, but does not prove that TWS will never
+  work the order. To confirm, read the open orders again later, and cancel an order that shows up.
+- **Not probed:** what made TWS hold the orders, and when they started to work; whether the same
+  can follow the `ApiCancelled` of a fast cancel while TWS acknowledges orders; IB Gateway; live
+  accounts.
+
 ### 202 follows its own connection's `Cancelled`
 
 *Live 2026-11-30 12:48 UTC (Monday; US stocks pre-market), paper TWS, server 223; clients 905 and
@@ -1157,6 +1187,13 @@ with `override_natural_action`.*
 - An order placed after the cut and before the 1100 (55, 60, 71000009) was never created, also
   after the 1102: no status after ApiPending, no error, absent from every open-orders reply (25
   in the 20-minute run), and a cancel at the end drew 10147. 5 of 5 runs.
+- EUR.USD orders placed at that point were created instead (*live 2026-12-04 to 2026-12-29, paper
+  TWS, server 223 and 228; Wi-Fi cuts of 2, 6 and 20 minutes; EUR.USD BUY 20000 LMT GTC away from
+  the market, FX open*). In 23 of 23 cuts, TWS answered `PendingSubmit` with a perm id to an order
+  sent within 1 s of the cut, did not name it in a 1104, and reported it `Submitted` before the
+  1102. So an order placed before the 1100 can be lost or worked. These runs differ from the AAPL
+  runs in instrument, market hours, time in force, date and server, and which of those decides is
+  not known.
 - An order placed 1.0 s after the 1100 (57, 62) was named in the second 1104, then rejected
   with 200 on its order id, 1.0 s and 21.0 s after it was placed (2026-11-26, US holiday).
 - 2026-11-28 (weekend, 5-minute cut): orders placed 1 s and 30 s after the 1100 (71000010,
@@ -1177,20 +1214,40 @@ with `override_natural_action`.*
   22:39:08.137 [updates/client] notice code=10147 req=71000009 "OrderId 71000009 that needs to be cancelled is not found."
   ```
 
+- In the EUR.USD cuts above, 20 orders placed after the 1100 were each named in a 1104. TWS created
+  15 at the restore. The other 5 got no open-order frame in the 1.8 to 3.9 minutes between the 1102
+  and the probe's cancel, so an outage that ends in 1102 can leave a named order uncreated. In the
+  three of those with a frame capture, `reqOpenOrders` answered a status-only `ApiPending` (perm id
+  0) after the 1102, and the cancel drew `ApiCancelled` (the 2026-12-29 run, server 228):
+
+  ```text
+  06:14:23.169 placeOrder 931000047
+  06:14:23.172 code=1104 "Pending to create 1 orders: 931000047"
+  06:15:50.393 code=1102
+  06:15:50.398 orderStatus 931000047 ApiPending permId=0   (8 rows, the last at 06:19:10.991)
+  06:19:41.060 cancelOrder 931000047
+  06:19:41.161 orderStatus 931000047 ApiCancelled permId=0
+  ```
+
+- A cancel sent while the link was lost, for an order named in 1104, drew `ApiCancelled` (perm id
+  0) within 0.3 s. After the 1102 no list held the order, and a second cancel drew 10147. 4 of 4
+  orders (*live 2026-12-29 05:18-05:23 UTC, paper TWS, server 228; EUR.USD*).
+- A refusal can still arrive while the link is lost: an unknown `algo_strategy` drew 439 on the
+  order's id in 5 of 5 sends (same run).
 - The ids follow `": "` and are separated by `", "`, in English message text; the frame carries
   them nowhere else.
 - `Notice::pending_order_ids` reads the ids from that text. The client delivers the 1104 to
   each named order's `place_order` subscription and status streams and once to
   `order_update_stream`, as a notice that ends none of them; `wait_for_fill` returns
   `OrderOutcome::PendingCreation`. It fails no in-flight request (#1322).
-- The 10147 is the probe's own cancel at the end, not part of the loss. Nothing else arrives
-  for a never-created order, so a caller learns of it only from the 1104. A named order can
-  still be created at the restore (2026-11-28), so a 1104 alone does not say the order will never
-  exist.
+- The 10147 is the probe's own cancel at the end, not part of the loss. TWS pushes nothing else
+  for a never-created order, so a caller learns of it from the 1104, or from a status-only
+  `ApiPending` in a later list. A named order can still be created at the restore, so a 1104
+  alone does not say the order will never exist.
 - Held orders (`transmit` false) during a cut: [Held orders: listings, cancel sequence, other
   clients, release](#held-orders-listings-cancel-sequence-other-clients-release).
-- **Not probed:** a 1104 without a 1100; an outage that ends in 1101; which of the two outcomes
-  an order named after the 1100 gets, and why; TWS set to another language; IB Gateway; live
+- **Not probed:** a 1104 without a 1100; an outage that ends in 1101; which outcome an order
+  named after the 1100 gets, and why; TWS set to another language; IB Gateway; live
   accounts; several API clients during one outage, i.e. whether a client's 1104 lists only its
   own orders (order ids are per client id, so another client's id would reach a same-numbered
   local order).
@@ -1736,6 +1793,11 @@ change arrived for any of them.
 | `cash_qty` 100 added | 10241 "Order Quantity is expressed in monetary terms. Modification is not supported via API. ..." |
 | TRAIL `trail_stop_price` changed, trailing amount kept | 10067 "Stop price must be changed together with the trailing amount for a trailing order" |
 
+- A working cash-quantity order also refuses a new price or time in force with 10241 (*live
+  2026-12-28 13:28 UTC, paper TWS, server 228; EUR.USD BUY LMT DAY, `cash_qty` 12000,
+  Submitted*). A changed limit price and DAY -> GTC each drew it, both with `total_quantity` unset
+  and with the 13485.29 TWS had echoed. The order stayed Submitted with its earlier price and time
+  in force.
 - A modify sent with the id of a cancelled order (AAPL BUY 1 LMT 1.00, cancelled 5 s earlier) drew
   104 "Cannot modify a filled order." with no status; the order stayed Cancelled and
   `open_orders` stayed empty.
@@ -2345,8 +2407,8 @@ client id and a second one. The TWS run of [Held orders survive a reconnect](#he
 
 - A held order gets no status or `openOrder` frame, and is absent from the open, all-open and
   completed order listings.
-- Its cancel draws OrderStatus Cancelled, then 202, then 161, all in the same millisecond. The 161
-  ends the `cancel_order` subscription:
+- Its cancel draws OrderStatus Cancelled, then 202, then 161, all in the same millisecond. The
+  `cancel_order` subscription ends on the 202, so the 161 does not reach it:
 
   ```text
   15:54:35.974 status Cancelled filled=0 remaining=1 perm=1567012359
@@ -2460,6 +2522,12 @@ paper TWS, server 223, 2026-11-23 off-hours (#1272).*
 - Order id 0 drew 10149 "Invalid order id: 0" 76 ms after `placeOrder`, with no OpenOrder or
   OrderStatus. `submit_order` had returned `Ok(())`. A cancel of id 0 drew 10147 (not found), so
   TWS created no order. `reqIds` afterwards returned 5, the same as without the id-0 send.
+- A refused middle child does not stop the chain (*live 2026-12-28 21:46 UTC, paper TWS, server
+  228; EUR.USD BUY 20000 LMT held, then a held child STP with an unknown `algo_strategy`, then a
+  child LMT with `transmit` true*). The STP drew 439 and was not created. The LMT released the
+  rest: the parent went `Submitted` and the LMT child `PreSubmitted` with `why_held` "child", so
+  the parent worked without its stop. `bracket_order` sends the stop-loss last, so there a refused
+  take-profit leaves this shape.
 - **Not probed:** id 0 on TWS; a child sent before its parent; a repeated id where the earlier
   order was already transmitted (a modify of a working order, see
   [Order ids are per client id](#order-ids-are-per-client-id)). Negative ids: see

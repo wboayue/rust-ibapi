@@ -171,6 +171,11 @@ impl Client {
     /// - on 10147 or 10148 (refusals) or 161 (inconclusive), as an
     ///   [`Error::Notice`].
     ///
+    /// `ApiCancelled` with perm id 0 does not prove that TWS will never work the
+    /// order: an order TWS was holding back worked hours after that reply (live:
+    /// 2026-12-28). Read the open orders again later, and cancel an order that
+    /// shows up.
+    ///
     /// Any other TWS error on the order ID is taken to answer another request
     /// on it, such as a modify refused (201, 388) just before this cancel was
     /// sent: it arrives as a [`SubscriptionItem::Notice`] and the subscription
@@ -560,8 +565,9 @@ impl Client {
     /// Nor is the order unsent
     /// ([`Error::is_unsent`]): it was written. After connectivity returns (1101 or 1102),
     /// look the order up in `open_orders`, `completed_orders` and `executions` before
-    /// re-sending it. In the paper probes, an order placed before the 1100 never appeared
-    /// in them, and cancelling it drew 10147 (live: 2026-11-26).
+    /// re-sending it. In paper probes, an order placed before the 1100 was never created
+    /// in some runs and worked at the restore in others, and some named orders were never
+    /// created (live: 2026-11-26 to 2026-12-29).
     ///
     /// # Refused modifies
     ///

@@ -73,7 +73,9 @@ updates too: a Cancelled status ends the order, a 161 alone is inconclusive, and
 cancel can reach another cancel's subscription. Some cancels get no notice at all, and a status is
 the answer: `Filled` when a fill overtook the cancel, `ApiCancelled` for an order TWS never
 acknowledged, `Inactive` for one TWS rejected while the cancel was pending
-([A fill overtakes a cancel](wire-facts/orders.md#a-fill-overtakes-a-cancel)). The
+([A fill overtakes a cancel](wire-facts/orders.md#a-fill-overtakes-a-cancel)). An `ApiCancelled`
+status with perm id 0 does not prove that TWS will never work the order
+([TWS can work an order after its cancel drew `ApiCancelled`](wire-facts/orders.md#tws-can-work-an-order-after-its-cancel-drew-apicancelled)). The
 [`cancel_order`](https://docs.rs/ibapi/latest/ibapi/client/struct.Client.html#method.cancel_order)
 subscription ends on such a status, so a 10148 "state: Filled" that follows a fill is not yielded
 on it; after a `Cancelled` status the subscription ends on the 202 that follows. On IB

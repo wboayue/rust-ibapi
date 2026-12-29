@@ -1021,7 +1021,8 @@ pub enum OrderStatusKind {
     #[default]
     Submitted,
     /// API client requested cancellation after submission but before
-    /// acknowledgment, producing this transitional state.
+    /// acknowledgment, producing this transitional state. With perm id 0 it
+    /// does not prove that TWS will never work the order (live: 2026-12-28).
     ApiCancelled,
     /// Destination has confirmed the order is fully cancelled. Terminal.
     /// May also occur if IB or the destination unexpectedly rejects the
@@ -2240,7 +2241,8 @@ pub enum OrderOutcome {
     /// The order ended without filling completely:
     /// [`Cancelled`](OrderStatusKind::Cancelled),
     /// [`ApiCancelled`](OrderStatusKind::ApiCancelled) or
-    /// [`Inactive`](OrderStatusKind::Inactive).
+    /// [`Inactive`](OrderStatusKind::Inactive). An `ApiCancelled` order with
+    /// perm id 0 can still be worked by TWS later (live: 2026-12-28).
     Ended(OrderStatus),
     /// The wait timed out with the order still working. Carries the last
     /// status seen, if any. The order is left alone; cancel it yourself if
@@ -2255,8 +2257,8 @@ pub enum OrderOutcome {
     Rejected(crate::notices::Notice),
     /// TWS lost its connection to IB (notice 1100) and named the order in a
     /// 1104, "Pending to create N orders: …": it has neither created nor
-    /// refused it. In paper probes, an order placed before the 1100 was never
-    /// created, even after connectivity returned (live: 2026-11-26). Once
+    /// refused it. In paper probes, TWS later created a named order, rejected
+    /// it, or never created it (live: 2026-11-26 to 2026-12-29). Once
     /// connectivity returns (1101 or 1102), look the order up in open orders,
     /// completed orders and executions before re-sending it. The order is left
     /// alone; cancel it by id if you no longer want it.
