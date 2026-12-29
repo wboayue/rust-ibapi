@@ -136,6 +136,11 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
     /// for one the request fails with [`Error::InvalidArgument`] and nothing is sent; use
     /// `duration` alone or [`between`](Self::between) instead.
     ///
+    /// A daily or weekly bar includes the whole of the session that contains `end_date`, so it
+    /// can hold prices from after `end_date`. No hourly bar starting after `end_date` came
+    /// (live: 2026-12-28, paper TWS, a past session;
+    /// `docs/wire-facts/market-data.md#a-daily-or-weekly-bar-holds-its-whole-session-past-the-requests-end`).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -180,6 +185,9 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
     /// that needs splitting. Other bar sizes are never split. TWS still applies its
     /// bar-size step limit (error 162), and a large request is slow: a month of 1-minute ES
     /// bars took over a minute (live: 2026-11-22).
+    ///
+    /// A daily or weekly bar whose period contains `end` can hold prices from after `end`, and
+    /// the trim keeps it when its date is before `end`; see [`ending`](Self::ending).
     ///
     /// The range is complete: `between` takes no `duration` or `ending`.
     ///
@@ -335,7 +343,8 @@ impl<'a, C> HistoricalDataBuilder<'a, C, EndingOnly> {
 impl<'a, C> HistoricalDataBuilder<'a, C, DurationOnly> {
     /// Anchor the query at a specific end date instead of now, with the same
     /// continuous-future restriction as [`ending`](HistoricalDataBuilder::ending)
-    /// before `duration`.
+    /// before `duration`. As there, a daily or weekly bar can hold prices from after
+    /// `end_date`.
     ///
     /// # Examples
     ///

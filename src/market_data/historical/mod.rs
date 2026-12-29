@@ -738,6 +738,9 @@ impl HistoricalData {
     ///   partial period was not probed, so whether its bar survives is unknown (live:
     ///   2026-11-23, a trading day after the US close; a holiday on a period's last weekday was
     ///   not probed; `docs/wire-facts/market-data.md#weekly-and-monthly-bars-are-dated-at-the-end-of-the-period`).
+    ///   An `end` after midnight UTC keeps the bar dated that day, and a daily bar holds its
+    ///   whole session, prices after `end` included (live: 2026-12-28, paper TWS;
+    ///   `docs/wire-facts/market-data.md#a-daily-or-weekly-bar-holds-its-whole-session-past-the-requests-end`).
     ///
     /// # Examples
     ///

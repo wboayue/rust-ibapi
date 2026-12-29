@@ -306,6 +306,24 @@ ending now, regular hours; wire dates read from a recording.*
 - **Not probed:** daily bars in this run; a holiday on a period's last weekday, so the last
   trading day is not separated from the last weekday; other instruments; the Gateway.
 
+### A daily or weekly bar holds its whole session, past the request's end
+
+*Live 2026-12-28 17:14 UTC (Monday), paper TWS, server 228; AAPL `TRADES` and EUR.USD
+`MIDPOINT`, with end times on Tuesday 2026-12-15, 13 days before the requests.*
+
+- AAPL 1-day bars ending 17:30, 20:30 and 22:00 UTC returned the same last bar, dated
+  `20261215`: O 332.49, H 333.38, L 327.63, C 327.68, V 22566069. 17:30 UTC is 12:30 ET,
+  mid-session.
+- The last 1-hour bar of the request ending 17:30 UTC was the 17:00 bar, C 329.09. Whether that
+  bar excludes trades after 17:30 was not compared with a full 17:00 bar.
+- The 1-week bar ending mid-Tuesday held all of Tuesday (C 327.68), as did the one ending after
+  the close.
+- `useRTH=false` did the same, and so did EUR.USD with ends of 12:30 and 21:30 UTC.
+- So a daily or weekly request whose end is inside a session returns prices from after that end.
+  A caller that cuts history at an instant drops that bar, or builds it from intraday bars.
+- **Not probed:** an end inside a session still in progress; monthly bars; futures; IB Gateway. The
+  date TWS gave the partial weekly bar was not recorded.
+
 ### `HistoricalDataEnd` timestamps on TWS
 
 *Live 2026-11-30 12:49 UTC (Monday), paper TWS, server 223, default "instrument timezone" setting;
@@ -1088,6 +1106,23 @@ server 223.*
 - **Not probed:** real-time data on an account with option data permission; `OpenInterest` (22),
   which never arrived; a stock's aggregate values.
 
+### Tick-by-tick requests are limited to five instruments
+
+*Live 2026-12-28 (Monday; FX and crypto open) 13:28 and 17:08-17:13 UTC, paper TWS, server 228;
+FX pairs on IDEALPRO, and BTC and ETH on PAXOS; one client at a time.*
+
+- Requests on five instruments streamed. A request on a sixth drew 10190 "Max number of
+  tick-by-tick requests has been reached." under its own request id, about 0.1 s after it, and no
+  ticks.
+- The limit counts instruments, not requests: a second tick type on a held instrument streamed, so
+  seven requests ran at once.
+- A cancel freed a slot only when it left an instrument with no tick-by-tick request. With
+  `BidAsk` and `MidPoint` running on EUR.USD, the sixth instrument still drew 10190 after one of
+  the two was cancelled, and streamed after both were.
+- `reqMktData` still streamed after the refusals.
+- **Not probed:** whether other clients of the same TWS count toward the five; whether more market
+  data lines raise it; the reply to a cancel of the refused request; IB Gateway; live accounts.
+
 ### Tick-by-tick sizes and `IgnoreSize`
 
 *Live 2026-11-16 03:33Z (Sunday evening ET), paper Gateway, server 226, BTC/PAXOS; #1244.*
@@ -1193,6 +1228,21 @@ close (17:58-18:05 ET), paper Gateway, server 226; the first two runs AAPL with 
   (one paper account); a reply of more than one frame, which was not seen; futures, forex or
   extended hours for the frame count; non-US stocks; both anchors with bid/ask or midpoint ticks.
 
+### Historical trade ticks for PAXOS crypto drew no reply on TWS
+
+*Live 2026-12-28 17:02-17:16 UTC, paper TWS, server 228; BTC and ETH on PAXOS, `TRADES`, with a
+start of 16:54:46 UTC.*
+
+- BTC and ETH, 1000 ticks asked: no frame and no error in 120 s each.
+- A later BTC request for 10 ticks drew nothing in 45 s. The same request for AAPL, sent first on
+  that connection, answered with 13 ticks in 0.3 s.
+- Earlier runs drew 10299 for BTC/PAXOS trade ticks: paper TWS 223 and Gateway 226 (see
+  [10299 `whatToShow` substitution](#10299-whattoshow-substitution)). Why this run drew none is
+  unknown. `historical_ticks` ends a request with no reply with `Error::Timeout`, at the one-shot
+  bound.
+- **Not probed:** `AGGTRADES`, bid/ask or midpoint ticks for crypto; a wait over 120 s; other
+  venues.
+
 ### Snapshot end timing
 
 *Live 2026-12-02 16:37-16:55 ET (US after-hours), paper IB Gateway, server 226; #1452.*
@@ -1216,8 +1266,9 @@ close (17:58-18:05 ET), paper Gateway, server 226; the first two runs AAPL with 
 #677.*
 
 Each request under each market data type set with `switch_market_data_type`, read for 10-15 s;
-"nothing" means no tick or bar for that time. A cancel sent afterwards shows whether TWS still
-held the request (300: it did not).
+"nothing" means no tick or bar for that time. A cancel sent afterwards drew 300 where TWS no
+longer knew the request id. A 300 does not prove the ticks stopped: on crypto they went on after one
+([Ticks can go on after 10090 and 354](#ticks-can-go-on-after-10090-and-354)).
 
 | Request | Type 1 live / 2 frozen | Type 3 delayed / 4 delayed frozen |
 | --- | --- | --- |
@@ -1257,6 +1308,42 @@ held the request (300: it did not).
   minutes apart.
 - **Not probed:** 10091; RTH; 10089 on a US stock under real-time US equity permission (none
   drew it in the re-check); options; depth on other contracts.
+
+### Delayed data without a `reqMarketDataType`
+
+*Live 2026-12-28 13:34-13:35 and 17:06 UTC (Monday), paper TWS, server 228; AAPL and MES,
+`reqMktData` with generic ticks 233,375, on a connection that sent no `reqMarketDataType`.*
+
+- TWS sent 2186 "Warning: Requested real-time market data requires additional subscription for
+  API. You elected to receive delayed market data instead. ...", then `marketDataType` 3, then
+  delayed ticks (66, 67, 68 among them).
+- AAPL also drew 2187 "Generic tick data is not available when using delayed market data
+  fallback."
+- The tick-by-tick requests for the same contracts were refused: 354 for MES, 10189 for AAPL.
+- The server 223 run above, with type 1 sent, got 10089 and nothing for AAPL; which difference
+  matters was not isolated. Delayed data can therefore arrive unasked: check
+  `TickTypes::MarketDataType` before treating a price as real-time.
+- **Not probed:** which account or TWS setting elects the delayed data; IB Gateway.
+
+### Ticks can go on after 10090 and 354
+
+*Live 2026-12-28 16:51-16:54 UTC (Monday), paper TWS, server 228; `reqMktData` with generic ticks
+233,375 for BTC and ETH on ZEROHASH, ZEROHASHE and OSL, on an account without those
+subscriptions.*
+
+- The request drew 10090 "Part of requested market data is not subscribed. Subscription-independent
+  ticks are still active.", then 354, both on its id.
+- Last price (4), last size (5), volume (8) and last timestamp (45) ticks went on arriving under
+  that id.
+- The cancel drew 300 "Can't find EId with tickerId", and ticks still arrived after it. When the
+  probe used the id again, BTC ticks of the refused requests arrived beside the ETH ones, for
+  minutes, until the disconnect.
+- A market data subscription ends on 354 and sends no cancel, so the caller does not see these
+  ticks. The probe's cancel did not stop them either; they ended at the disconnect.
+- On Gateway 226, VOD's 354 after 10090 ended the request ([Snapshot end
+  timing](#snapshot-end-timing)), so not every 354 behaves this way.
+- **Not probed:** whether such a request holds a market data line; other venues and security types;
+  IB Gateway.
 
 ### Real-time 5-second bars after an internet cut
 
@@ -1406,7 +1493,8 @@ instead of TRADES" on crypto, "Expected what to show is TRADES ..." on others. W
   79 ms, and `between(..).last()` a `TicksBetweenError` carrying it, with no ticks, after
   147 ms. `mid_point()` on the same contract drew 10187 "Failed to request historical ticks:No
   market data permissions for PAXOS CRYPTO": this account has crypto bars but not crypto
-  midpoint ticks.
+  midpoint ticks. On paper TWS 228 the BTC and ETH `TRADES` requests drew no 10299 and no reply
+  ([above](#historical-trade-ticks-for-paxos-crypto-drew-no-reply-on-tws)).
 - Without 10299: crypto `AGGTRADES` bars come with no notice; crypto `AGGTRADES` with
   `keepUpToDate` draws 321 and nothing else, so `TRADES` is the only way to stream crypto bars.
 - `head_timestamp` with crypto `TRADES` or `AGGTRADES` answers with no 10299 (2019-03-13 for

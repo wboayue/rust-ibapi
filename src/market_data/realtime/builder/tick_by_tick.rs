@@ -22,6 +22,14 @@ mod tests;
 ///
 /// Defaults: `numberOfTicks` 0, no historical ticks requested (see [`.history(n)`](Self::history)).
 ///
+/// # Limits
+///
+/// Plan for at most five instruments with tick-by-tick data at a time. On paper TWS 228 the
+/// stream of a sixth ended with [`Error::Notice`] code 10190 "Max number of tick-by-tick requests
+/// has been reached.", while a second tick type on one of the five was served. Whether the limit
+/// differs by account, or counts other clients, was not probed (live: 2026-12-28, paper;
+/// `docs/wire-facts/market-data.md#tick-by-tick-requests-are-limited-to-five-instruments`).
+///
 /// [`Subscription`]: crate::subscriptions::Subscription
 #[must_use = "TickByTickBuilder does nothing until you call .last(), .all_last(), .bid_ask(...), or .mid_point()"]
 pub struct TickByTickBuilder<'a, C> {

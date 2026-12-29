@@ -182,6 +182,10 @@ impl<'a> MarketDataBuilder<'a, crate::client::sync::Client> {
     /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice) and reads on;
     /// a [`snapshot`](Self::snapshot) still ends on it with `Err(Error::Notice)`.
     ///
+    /// TWS can send delayed data even if no market data type was set: check for
+    /// [`TickTypes::MarketDataType`] before treating a price as real-time (live: 2026-12-28,
+    /// paper TWS; `docs/wire-facts/market-data.md#delayed-data-without-a-reqmarketdatatype`).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -270,6 +274,10 @@ impl<'a> MarketDataBuilder<'a, crate::client::r#async::Client> {
     /// Gateway 226). A stream yields the 10197 as a
     /// [`SubscriptionItem::Notice`](crate::subscriptions::SubscriptionItem::Notice) and reads on;
     /// a [`snapshot`](Self::snapshot) still ends on it with `Err(Error::Notice)`.
+    ///
+    /// TWS can send delayed data even if no market data type was set: check for
+    /// [`TickTypes::MarketDataType`] before treating a price as real-time (live: 2026-12-28,
+    /// paper TWS; `docs/wire-facts/market-data.md#delayed-data-without-a-reqmarketdatatype`).
     ///
     /// # Examples
     ///

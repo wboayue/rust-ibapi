@@ -52,6 +52,10 @@ the cancel; types whose code is verified here now skip it, so the reply no longe
 
 - 354, 10168 and 10189 came from a CME future and a US stock without real-time permission. The
   same ES market data request drew 10168 in one run and 354 in the next, minutes apart.
+- A 300 does not prove the ticks stopped: on paper TWS 228, crypto on ZEROHASH, ZEROHASHE and OSL
+  kept sending ticks after 10090, 354 and a cancel that drew 300
+  ([market-data.md](market-data.md#ticks-can-go-on-after-10090-and-354)). The cancel the client
+  skips after 354 would not have stopped them.
 - 420 on realtime bars (*live 2026-11-24 17:47-17:48 UTC, US market open, paper TWS, server
   223, market data types real-time and delayed*): IBM `TRADES` ("Invalid Real-time Query:No
   market data permissions for NYSE STK ..."), ESZ6 `TRADES` ("... for CME FUT") and EUR.USD
