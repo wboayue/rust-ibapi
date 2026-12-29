@@ -22,6 +22,10 @@ mod tests;
 ///
 /// Defaults: `numberOfTicks` 0, no historical ticks requested (see [`.history(n)`](Self::history)).
 ///
+/// TWS streams tick-by-tick data for at most five instruments at once. A request for another
+/// fails with error 10190, while a second tick type on one of the five is served (live:
+/// 2026-12-28).
+///
 /// [`Subscription`]: crate::subscriptions::Subscription
 #[must_use = "TickByTickBuilder does nothing until you call .last(), .all_last(), .bid_ask(...), or .mid_point()"]
 pub struct TickByTickBuilder<'a, C> {

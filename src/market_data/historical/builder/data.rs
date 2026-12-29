@@ -136,6 +136,9 @@ impl<'a, C> HistoricalDataBuilder<'a, C> {
     /// for one the request fails with [`Error::InvalidArgument`] and nothing is sent; use
     /// `duration` alone or [`between`](Self::between) instead.
     ///
+    /// A daily or weekly bar whose session contains `end_date` holds the whole session, with
+    /// prices from after `end_date`. Hourly bars stop at `end_date` (live: 2026-12-28).
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -335,7 +338,8 @@ impl<'a, C> HistoricalDataBuilder<'a, C, EndingOnly> {
 impl<'a, C> HistoricalDataBuilder<'a, C, DurationOnly> {
     /// Anchor the query at a specific end date instead of now, with the same
     /// continuous-future restriction as [`ending`](HistoricalDataBuilder::ending)
-    /// before `duration`.
+    /// before `duration`. As there, a daily or weekly bar can hold prices from after
+    /// `end_date`.
     ///
     /// # Examples
     ///
