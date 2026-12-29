@@ -78,9 +78,10 @@ status with perm id 0 does not prove that TWS will never work the order
 ([TWS can work an order after its cancel drew `ApiCancelled`](wire-facts/orders.md#tws-can-work-an-order-after-its-cancel-drew-apicancelled)). The
 [`cancel_order`](https://docs.rs/ibapi/latest/ibapi/client/struct.Client.html#method.cancel_order)
 subscription ends on such a status, so a 10148 "state: Filled" that follows a fill is not yielded
-on it; after a `Cancelled` status the subscription ends on the 202 that follows. On IB
-Gateway, read the order lists before treating a 10147
-as an order never created; a held order is in no list, so an unlisted order may still be held.
+on it; after a `Cancelled` status the subscription ends on the 202 that follows. Read the order
+lists before treating a 10147 as an order never created: a finished order cancelled from a new
+connection drew it on TWS server 228, and a contributor reports the same on IB Gateway. A held
+order is in no list, so an unlisted order may still be held.
 
 This is a classifier, not a machine, so the table has no states: each row is a notice's code and
 text, and the reply `cancel_reply` returns for it (table in `notice_tests.rs`). The rows are
@@ -92,7 +93,7 @@ a cited wire fact.
 | --- | --- | --- | --- | --- |
 | 202 | Order Canceled - reason:Order was discarded. | yes | `Cancelled { discarded: true }` | [Held orders: listings, cancel sequence, other clients, release](wire-facts/orders.md#held-orders-listings-cancel-sequence-other-clients-release)<br>[`transmit` absent means held](wire-facts/orders.md#transmit-absent-means-held)<br>[Orders TWS discards (461 and 10311)](wire-facts/orders.md#orders-tws-discards-461-and-10311) |
 | 202 | Order Canceled - reason: | yes | `Cancelled { discarded: false }` | [161 after a discard, and a cancel while one is in flight](wire-facts/orders.md#161-after-a-discard-and-a-cancel-while-one-is-in-flight) |
-| 10147 | OrderId 52 that needs to be cancelled is not found. | yes | `NotFound` | [Cancel refusals](wire-facts/orders.md#cancel-refusals)<br>[Orders TWS names in 1104](wire-facts/orders.md#orders-tws-names-in-1104)<br>ASSUMED: [cancel from a new connection an order filled on an earlier one (TWS and Gateway), and on Gateway one cancelled on an earlier one](block-issues.md#cancel-from-a-new-connection-an-order-filled-on-an-earlier-one-tws-and-gateway-and-on-gateway-one-cancelled-on-an-earlier-one) |
+| 10147 | OrderId 52 that needs to be cancelled is not found. | yes | `NotFound` | [Cancel refusals](wire-facts/orders.md#cancel-refusals)<br>[Orders TWS names in 1104](wire-facts/orders.md#orders-tws-names-in-1104)<br>[Cancel from a new connection of an order finished on an earlier one](wire-facts/orders.md#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one)<br>ASSUMED: [cancel from a new connection an order filled on an earlier one (TWS and Gateway), and on Gateway one cancelled on an earlier one](block-issues.md#cancel-from-a-new-connection-an-order-filled-on-an-earlier-one-tws-and-gateway-and-on-gateway-one-cancelled-on-an-earlier-one) |
 | 10147 | OrderId 3 that needs to be cancelled is not found. | yes | `NotFound` | [Held orders: listings, cancel sequence, other clients, release](wire-facts/orders.md#held-orders-listings-cancel-sequence-other-clients-release) |
 | 10148 | OrderId 1 that needs to be cancelled cannot be cancelled, state: Filled. | yes | `InState { state: Some(Filled) }` | [Cancel refusals](wire-facts/orders.md#cancel-refusals) |
 | 10148 | OrderId 1 that needs to be cancelled cannot be cancelled, state: Cancelled. | yes | `InState { state: Some(Cancelled) }` | [Held orders: listings, cancel sequence, other clients, release](wire-facts/orders.md#held-orders-listings-cancel-sequence-other-clients-release)<br>[Cancel from a new connection of an order finished on an earlier one](wire-facts/orders.md#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one) |

@@ -154,6 +154,10 @@ pub struct Order {
     /// [`parent_id`](Self::parent_id) does, and so does re-sending it under the same id with
     /// `transmit` true (live: 2026-11-25 and 2026-11-30, server 223;
     /// `docs/wire-facts/orders.md#held-orders-listings-cancel-sequence-other-clients-release`).
+    ///
+    /// An open-orders listing sent within about 100 ms of the placement can draw
+    /// one status for a held order, `ApiPending` with perm id 0, and no
+    /// `openOrder` (live: 2026-12-29, server 228).
     pub transmit: bool,
     /// If set to true, the order is de-activated (inactive). Since TWS 10.48, `reqOpenOrders`
     /// returns de-activated orders; this flag distinguishes them from active orders.

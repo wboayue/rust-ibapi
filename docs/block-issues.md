@@ -137,10 +137,12 @@ here. When a probe runs, record the wire fact, point the rows at its heading, an
   connection drew 10148 "state: Filled", and another client id drew 10147 for a working and for
   a filled order
   ([cancel from a new connection](wire-facts/orders.md#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one)).
+  On server 228 (2026-12-29) a filled order, and a cancelled one that had been working, drew 10147
+  from a new connection.
 - **Still open, IB Gateway only:** fill 20,000 EUR.USD, flatten it, reconnect with the same
   client id, and cancel the filled order: 10148 "state: Filled" or 10147? Also cancel a cancelled
-  order from a new connection (on TWS that drew 10148), and a working order from another client
-  id (on TWS 10147, as for a held order).
+  order from a new connection (on TWS 10148 at server 223, 10147 at 228), and a working order from
+  another client id (on TWS 10147, as for a held order).
 - **When:** needs FX open and an IB Gateway.
 
 ### A broken HMDS farm that goes inactive (2107) instead of OK

@@ -571,7 +571,12 @@ fn cancel_reply_rows() -> Vec<CancelReplyRow> {
             "OrderId 52 that needs to be cancelled is not found.",
             true,
             Some(CancelReply::NotFound),
-            &[CANCEL_REFUSALS, "orders.md#orders-tws-names-in-1104", NOT_FOUND_FOR_FINISHED],
+            &[
+                CANCEL_REFUSALS,
+                "orders.md#orders-tws-names-in-1104",
+                NEW_CONNECTION,
+                NOT_FOUND_FOR_FINISHED,
+            ],
         ),
         (
             10147,
