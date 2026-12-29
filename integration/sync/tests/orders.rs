@@ -556,10 +556,12 @@ fn wait_for_fill_reports_es_market_fill() {
 }
 
 // A held order (`transmit` false) gets no frame and no list row, outlives its
-// connection, and its cancel discards it (live: 2026-11-28, server 223, and
-// 2026-12-29, server 228). A listing sent within 100 ms of the placement can
-// draw a status-only `ApiPending`, so the first listing waits. The assertions
-// follow the cancels, so a failed one leaves no order held.
+// connection, and its cancel discards it
+// (docs/wire-facts/orders.md#held-orders-listings-cancel-sequence-other-clients-release).
+// A listing sent within 100 ms of the placement can draw a status-only
+// `ApiPending`, so the first listing waits. The frame and listing assertions
+// follow the cancels, so a wrong answer leaves no order held. A failed listing
+// or reconnect before the first cancel still does.
 #[test]
 #[serial(orders)]
 fn held_order_survives_reconnect_and_cancel_discards_it() {
@@ -612,20 +614,24 @@ fn held_order_survives_reconnect_and_cancel_discards_it() {
 
 /// The order ids `open_orders` names, in open-order rows or statuses.
 fn open_order_ids(client: &Client) -> Vec<i32> {
-    let subscription = client.open_orders().expect("open_orders failed");
-    let mut ids = Vec::new();
-    for item in &subscription {
-        match item.expect("open_orders item") {
-            SubscriptionItem::Data(Orders::OpenOrder(data)) => ids.push(data.order.order_id),
-            SubscriptionItem::Data(Orders::OrderStatus(status)) => ids.push(status.order_id),
-            _ => {}
-        }
-    }
-    ids
+    client
+        .open_orders()
+        .expect("open_orders failed")
+        .collect_to_end_within(Duration::from_secs(10))
+        .expect("open_orders did not end")
+        .into_iter()
+        .map(|row| match row {
+            Orders::OpenOrder(data) => data.order.order_id,
+            Orders::OrderStatus(status) => status.order_id,
+        })
+        .collect()
 }
 
 /// Everything a cancel's subscription yields until it ends.
 fn cancel_replies(client: &Client, order_id: i32) -> Vec<Result<SubscriptionItem<CancelOrder>, Error>> {
     let subscription = client.cancel_order(order_id).expect("cancel_order failed");
-    subscription.timeout_iter(Duration::from_secs(10)).collect()
+    let started = Instant::now();
+    let items = subscription.timeout_iter(Duration::from_secs(10)).collect();
+    assert!(started.elapsed() < Duration::from_secs(10), "cancel did not end");
+    items
 }

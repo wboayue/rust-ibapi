@@ -472,8 +472,10 @@ async fn historical_data_stream_buffer_limit_reader_keeps_up() {
 }
 
 // A daily bar whose session contains the end time holds the whole session,
-// where hourly bars stop at the end (live: 2026-12-28). The async and sync
-// copies use different symbols, so they never send TWS the same request.
+// where no hourly bar starts at or after the end
+// (docs/wire-facts/market-data.md#a-daily-or-weekly-bar-holds-its-whole-session-past-the-requests-end).
+// The async and sync copies use different symbols, so they never send TWS the
+// same request.
 #[tokio::test]
 #[serial(historical)]
 async fn historical_data_daily_bar_holds_the_session_past_its_end() {
@@ -522,8 +524,7 @@ async fn historical_data_daily_bar_holds_the_session_past_its_end() {
     let bar = cut.bars.last().expect("a daily bar");
     assert_eq!(bar.date, BarTimestamp::Date(day));
     assert_eq!(Some(bar), whole.bars.last());
-    assert!(!hours.bars.is_empty(), "expected hourly bars");
-    for hour in &hours.bars {
-        assert!(matches!(hour.date, BarTimestamp::DateTime(start) if start < inside), "{:?}", hour.date);
-    }
+    // Hourly bars run up to the end: the last one starts an hour before it.
+    let last = hours.bars.last().expect("an hourly bar");
+    assert_eq!(last.date, BarTimestamp::DateTime(inside - time::Duration::hours(1)));
 }
