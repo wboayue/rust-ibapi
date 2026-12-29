@@ -1093,6 +1093,9 @@ impl OrderStatusKind {
 
     /// Order has reached a final state: `Filled`, `Cancelled`, `ApiCancelled`,
     /// `Inactive`.
+    ///
+    /// `ApiCancelled` counts as final here, but with perm id 0 it does not prove
+    /// that TWS will never work the order; see [`ApiCancelled`](Self::ApiCancelled).
     pub fn is_terminal(&self) -> bool {
         matches!(self, Self::Filled | Self::Cancelled | Self::ApiCancelled | Self::Inactive)
     }

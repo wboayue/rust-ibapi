@@ -614,9 +614,10 @@ impl Client {
     ///   [`Error::Notice`].
     ///
     /// `ApiCancelled` with perm id 0 does not prove that TWS will never work the
-    /// order: an order TWS was holding back worked hours after that reply (live:
-    /// 2026-12-28). Read the open orders again later, and cancel an order that
-    /// shows up.
+    /// order: two orders TWS had not acknowledged were listed `Submitted` more
+    /// than two hours after that reply (live: 2026-12-28, server 228;
+    /// `docs/wire-facts/orders.md#tws-can-work-an-order-after-its-cancel-drew-apicancelled`).
+    /// Read the open orders again later, and cancel an order that shows up.
     ///
     /// Any other TWS error on the order ID is taken to answer another request
     /// on it, such as a modify refused (201, 388) just before this cancel was

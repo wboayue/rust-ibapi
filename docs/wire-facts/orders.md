@@ -560,7 +560,11 @@ a battery of new orders, each watched for 5 s of the update stream unless noted.
   appeared only in a list reply and only for an order TWS had not acknowledged; the outage case
   is in [Orders TWS names in 1104](#orders-tws-names-in-1104).
 - Tried without result: a 201 "riskless combination" for the same BAG (AAPL, SPY, MES).
-- **Not probed:** whether TWS answers such an order later (the 905 s run below saw no answer).
+- **Not probed:** whether TWS answers such an order later (the 905 s run below saw no answer). On
+  server 228, two unacknowledged EUR.USD orders worked after their cancels; see [TWS can work an order after its cancel drew
+  `ApiCancelled`](#tws-can-work-an-order-after-its-cancel-drew-apicancelled).
+  There a held order (`transmit` false) can also draw `ApiPending` in a list reply; see [Held
+  orders](#held-orders-listings-cancel-sequence-other-clients-release).
 
 *Live 2026-11-30 14:05-14:21 UTC (Monday; CME open, US stocks pre-market), paper TWS, server 223; one
 AAPL BAG (the same leg bought and sold, ratio 1, BUY 1 LMT 1.00, id 8) held 905 s, and the BAG
@@ -589,8 +593,9 @@ band](#order-rejections-outside-the-200-399-band). Client 915 placed the order a
 20000 LMT 0.85475 DAY, sent as raw protobuf `placeOrder` by client 948 without this library. Raw
 captures.*
 
-- TWS held the new orders: order 1 got no `orderStatus` or `openOrder` frame for the 8 s before its
-  cancel. The cause was not observed.
+- TWS did not acknowledge the new orders: order 1 got no `orderStatus` or `openOrder` frame for the
+  8 s before its cancel, and both cancels drew perm id 0. The cause was not observed. The cancel
+  replies differ from those of a held order (`transmit` false), which draws `Cancelled`, 202 and 161.
 - Each cancel drew `ApiCancelled` (filled 0, remaining 20000, perm id 0) within 1 ms, and no 202.
 - Both orders worked later. More than 2 hours after the cancels, both were listed `Submitted` with
   perm ids, and a second cancel of each drew `Cancelled` and 202:
@@ -609,8 +614,8 @@ captures.*
 
 - So `ApiCancelled` with perm id 0 ends the cancel request, but does not prove that TWS will never
   work the order. To confirm, read the open orders again later, and cancel an order that shows up.
-- **Not probed:** what made TWS hold the orders, and when they started to work; whether the same
-  can follow the `ApiCancelled` of a fast cancel while TWS acknowledges orders; IB Gateway; live
+- **Not probed:** why TWS did not acknowledge the orders, and when they started to work; whether
+  the same can follow the `ApiCancelled` of a fast cancel while TWS acknowledges orders; IB Gateway; live
   accounts.
 
 ### 202 follows its own connection's `Cancelled`
@@ -2166,7 +2171,8 @@ subscription (which ended on it) and `order_update_stream`, and came with no sta
 ### Cancel from a new connection of an order finished on an earlier one
 
 *Live 2026-11-28 weekend, paper TWS, server 223; AAPL BUY 1 LMT 1.00 cancelled, disconnect,
-reconnect with the same client id after 3 s, cancel again.*
+reconnect with the same client id after 3 s, cancel again. On server 228 the time since the order
+finished decides the answer, not the connection; the 2026-12-29 11:22 run below has the timing.*
 
 - The cancel on the first connection drew OrderStatus Cancelled and 202. The cancel from the new
   connection drew 10148, not 10147, and ended the `cancel_order` subscription:
@@ -2241,8 +2247,8 @@ each cancelled again once, after a set delay, on the connection that placed it.*
   at 5 s after a fill).
 - The runs on server 223 above sent their cancels within seconds, so they do not show whether that
   version differs.
-- **Not probed:** where between 8 s and 15 s the answer changes, and between 20 s and 48 s for a
-  fill; how long a discarded held order draws 10148 (still at 19 s); other order types and
+- **Not probed:** what decides the answer between 8 s and 15 s (mixed at 10 s), and where between
+  20 s and 48 s it changes for a fill; how long a discarded held order draws 10148 (still at 19 s); other order types and
   contracts.
 
 ### TWS-side cancels: IOC and GTD expiry
@@ -2277,7 +2283,9 @@ one trial             O S PreSubmitted, ExecutionData, O S Filled (x2), no reply
 
 - A fill beat a cancel in two ways: `PendingCancel`, fill, `Filled` and no 202; or `PreSubmitted`,
   fill, `Filled` and 10148. A cancel that reached TWS before it acknowledged the order drew
-  `ApiCancelled` and no order ever existed.
+  `ApiCancelled`, and the run recorded no order for it. That status alone does not prove that none
+  will work; see [TWS can work an order after its cancel drew
+  `ApiCancelled`](#tws-can-work-an-order-after-its-cancel-drew-apicancelled).
 - Rejected orders (AAPL 10,000,000, cancel at 0, 20 and 60 ms): `S ApiCancelled` alone (+2, +25 and
   +63 ms), with no `PreSubmitted`, `Inactive` or 201, and the order absent from the completed
   list. At 120 ms: `O S PendingCancel` +164, `O S Inactive` +167, 201 +210, `O S Inactive` +210,
@@ -2597,8 +2605,9 @@ paper TWS, server 223, 2026-11-23 off-hours (#1272).*
   228; EUR.USD BUY 20000 LMT held, then a held child STP with an unknown `algo_strategy`, then a
   child LMT with `transmit` true*). The STP drew 439 and was not created. The LMT released the
   rest: the parent went `Submitted` and the LMT child `PreSubmitted` with `why_held` "child", so
-  the parent worked without its stop. `bracket_order` sends the stop-loss last, so there a refused
-  take-profit leaves this shape.
+  the parent worked without its stop. `bracket_order` sends the take-profit
+  before the stop-loss, and only the stop-loss transmits, so by the same rule a refused take-profit
+  should leave the parent working with its stop and no take-profit (not probed).
 - **Not probed:** id 0 on TWS; a child sent before its parent; a repeated id where the earlier
   order was already transmitted (a modify of a working order, see
   [Order ids are per client id](#order-ids-are-per-client-id)). Negative ids: see

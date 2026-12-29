@@ -79,9 +79,9 @@ status with perm id 0 does not prove that TWS will never work the order
 [`cancel_order`](https://docs.rs/ibapi/latest/ibapi/client/struct.Client.html#method.cancel_order)
 subscription ends on such a status, so a 10148 "state: Filled" that follows a fill is not yielded
 on it; after a `Cancelled` status the subscription ends on the 202 that follows. Read the order
-lists before treating a 10147 as an order never created: TWS server 228 answered it for an order
-that had finished 15 s or more before (a fill, 48 s), on the same connection or a new one, and a
-contributor reports it for a finished order on IB Gateway. A held order is in no list, so an
+lists before treating a 10147 as an order never created: TWS server 228 answered it for
+finished orders too (1 of 4 at 10 s after the `Cancelled` and all from 15 s; for fills, from 48 s),
+on the same connection or a new one, and a contributor reports it for a finished order on IB Gateway. A held order is in no list, so an
 unlisted order may still be held.
 
 This is a classifier, not a machine, so the table has no states: each row is a notice's code and
