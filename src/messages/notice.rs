@@ -484,8 +484,9 @@ pub enum NoticeCategory {
     /// TWS refused a cancel or modify of an order id, and the request changed nothing
     /// ([`ORDER_CHANGE_REJECTION_CODES`]). The order keeps the state it had: still
     /// working (105, 10067, 10241, 10242), finished (104, 10148), or unknown to TWS
-    /// (10147: never created, or on paper Gateway 226 finished on an earlier
-    /// connection). Its statuses, or `open_orders`, tell which.
+    /// (10147: never created, or finished some time before, as on paper TWS
+    /// server 228). Its statuses, `open_orders`, or `completed_orders` tell
+    /// which.
     ///
     /// 10242 arrives with request id 0, so it is reported against order id 0, not the
     /// modified order, whose `place_order` subscription gets no reply
@@ -655,24 +656,28 @@ pub enum CancelReply {
     /// 10147 "OrderId 52 that needs to be cancelled is not found.": TWS does
     /// not know the order for this client id. On TWS it answered ids never
     /// sent, orders rejected at entry (110, 10244), orders TWS never created
-    /// during an outage, a held order that a TWS restart lost, and, in one
-    /// run, a held order that another client id placed; another client id's
-    /// working order is not probed. A cancelled order
-    /// cancelled again from a new connection drew 10148 on TWS, not 10147; a
-    /// contributor saw 10147 for that on paper Gateway, and the filled case is
-    /// not probed (`orders.md#cancel-refusals`, `orders.md#orders-tws-names-in-1104`,
+    /// during an outage, a held order that a TWS restart lost, and an
+    /// order another client id placed: held, filled, or still working, in which
+    /// case it went on working.
+    ///
+    /// The order may have existed. On TWS server 228 a finished order drew
+    /// 10148 at first and 10147 later: the answer changed between 8 s and 15 s
+    /// after a `Cancelled`, and between 20 s and 48 s after a fill, on the same
+    /// connection or a new one. A contributor saw 10147 on paper Gateway. Read
+    /// the order lists before treating the order as never created. A listed
+    /// order was created; an unlisted one may still be a held order (`transmit`
+    /// false), which no list shows (`orders.md#cancel-refusals`,
+    /// `orders.md#orders-tws-names-in-1104`,
     /// `orders.md#cancel-from-a-new-connection-of-an-order-finished-on-an-earlier-one`).
-    /// On Gateway, read the order lists before treating the order as never
-    /// created. A listed order was created; an unlisted one may still be a held
-    /// order (`transmit` false), which no list shows.
     NotFound,
     /// 10148 "OrderId 1 that needs to be cancelled cannot be cancelled, state:
     /// Filled.": the order is in a state TWS cancels nothing in, and keeps it.
-    /// `state` is the state the text names: `Filled` or `Cancelled` for a
-    /// finished order, also from a new connection on TWS, and `PendingCancel`
-    /// for an order with a cancel in flight, which a second cancel 1 ms after
-    /// the first drew, or with an earlier cancel TWS left unanswered, which can
-    /// later go back to working (`orders.md#cancel-refusals`,
+    /// `state` is the state the text names: `Filled` or `Cancelled` for an
+    /// order that finished seconds before, also from a new connection on TWS
+    /// (later it can draw 10147), and `PendingCancel` for an order with a
+    /// cancel in flight, which a second cancel 1 ms after the first drew, or
+    /// with an earlier cancel TWS left unanswered, which can later go back to
+    /// working (`orders.md#cancel-refusals`,
     /// `orders.md#161-after-a-discard-and-a-cancel-while-one-is-in-flight`,
     /// `orders.md#ext_operator-and-manual_order_indicator-on-orders-and-cancels`).
     /// `None` when the text names no state.
@@ -1007,10 +1012,9 @@ impl Notice {
     /// Returns `None` for another notice, an empty list, or an invalid entry.
     ///
     /// TWS sends 1104 with request id -1 alongside a 1100 (connectivity lost), and again as
-    /// the list grows. In paper-account probes, named orders placed before 1100 received
-    /// no further status, were absent from open orders, and returned 10147 on cancellation.
-    /// An order placed just after the 1100 was later rejected with 200 on its own id
-    /// (`docs/wire-facts/orders.md#orders-tws-names-in-1104`).
+    /// the list grows. In paper probes, TWS later created a named order, rejected it
+    /// (200 on its own id), or never created it (live: 2026-11-26 to 2026-12-29;
+    /// `docs/wire-facts/orders.md#orders-tws-names-in-1104`).
     ///
     /// After connectivity returns, reconcile each named order with open orders, completed
     /// orders, executions, and order status updates before deciding whether it is safe to retry.
