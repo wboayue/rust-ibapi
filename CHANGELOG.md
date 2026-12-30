@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Dropping or cancelling a tick-by-tick subscription that TWS refused with 354 (market data not
-  subscribed) no longer sends a cancel, which TWS answered with error 300.
+  subscribed) no longer sends a cancel, which TWS answered with error 300 (#1638).
 - Dropping or cancelling a tick-by-tick subscription that TWS refused with 10190 (max number of
   tick-by-tick requests reached) no longer sends a cancel, which TWS answered with error 300 (#1637).
 
