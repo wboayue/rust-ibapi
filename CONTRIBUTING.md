@@ -227,8 +227,7 @@ See [Code Style Guidelines](docs/code-style.md) for more details.
    cargo build -p ibapi-integration-async --tests
    ```
 2. **Update documentation** if needed, and add a `CHANGELOG.md` entry under `## [Unreleased]`
-   for a change users would notice. CI fails without one when library code changed; if the
-   change is internal only, say so in the PR and a maintainer adds the `no-changelog` label
+   for a change users would notice
 3. **Add tests** for new functionality; new `pub` functions need one
    ([coverage floor](docs/rules/testing/coverage-floor.md))
 

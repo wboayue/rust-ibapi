@@ -36,7 +36,7 @@ git diff --name-only origin/main...HEAD
 | `src/proto/`, decoders, encoders, `subscriptions/`, any public signature | [integration crate builds](../../../docs/rules/workflow/integration-crate-builds.md) (no CI job builds them) |
 | `AGENTS.md`, `docs/rules/`, `docs/wire-facts/`, `.claude/skills/` | `just rules-check` |
 | A new `pub` / `pub(crate)` fn | test + [coverage floor](../../../docs/rules/testing/coverage-floor.md); `pub fn` also needs a [doc example](../../../docs/rules/docs/public-api-examples.md) |
-| Behavior a user would notice | [changelog entry](../../../docs/rules/docs/changelog-entry.md) under `## [Unreleased]`, same PR; internal-only work that fails `just changelog-check` takes the `no-changelog` label |
+| Behavior a user would notice | [changelog entry](../../../docs/rules/docs/changelog-entry.md) under `## [Unreleased]`, same PR |
 | Removed or renamed public item | [user docs sync](../../../docs/rules/docs/user-docs-sync.md); `grep -rn <old name> README.md docs/ examples/` |
 | Deleted or renamed any symbol | `grep -rn <symbol> docs/rules/ docs/wire-facts/ .claude/skills/` |
 | A breaking change | stop and ask; it never lands on `main` (6.x). If the owner approves it, the PR targets `release/7.x`. Once 7.0 is opened, its migration-guide section: unnumbered, at the end of its area, with a classed Contents row, cited by anchor link ([user docs sync](../../../docs/rules/docs/user-docs-sync.md)) |
