@@ -757,6 +757,14 @@ fn market_data_rejected_with_10168_skips_cancel() {
 }
 
 #[test]
+fn tick_by_tick_rejected_with_354_skips_cancel() {
+    let (message_bus, client) = rejecting_client(354);
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.tick_by_tick(&contract).bid_ask(IgnoreSize::No).expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 354);
+}
+
+#[test]
 fn tick_by_tick_rejected_with_10189_skips_cancel() {
     let (message_bus, client) = rejecting_client(10189);
     let contract = Contract::stock("AAPL").build();
