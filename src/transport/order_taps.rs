@@ -15,6 +15,7 @@ use super::common::{lock, Lease, LeaseRef};
 use crate::client::ids::{OrderId, WireId};
 use crate::messages::{IncomingMessages, Notice, ResponseMessage};
 use crate::orders::common::decode_order_status;
+use crate::orders::OrderStatusKind;
 use crate::subscriptions::Gap;
 use crate::transport::RoutedItem;
 use crate::Error;
@@ -382,7 +383,8 @@ impl<S: TapSender> OrderTaps<S> {
 
     /// End every status stream with [`Error::ConnectionReset`]. The
     /// order-update stream survives a reconnect, and so do latest statuses
-    /// that cannot change (an order that ended, or a rejection). TWS does not
+    /// that cannot change (an order that ended, or a rejection; see
+    /// [`is_final`] for the one ended status it drops). TWS does not
     /// replay what happened while disconnected, so any other status or 1104
     /// may be stale and is dropped: a stream opened later starts empty, and
     /// `wait_for_fill` looks the order up (#1031).
@@ -422,8 +424,19 @@ impl<S: TapSender> OrderTaps<S> {
 
 /// Whether an `OrderStatus` frame reports how its order ended, so no later
 /// status can change it. One that does not decode is treated as working.
+///
+/// An `ApiCancelled` with perm id 0 is not final here, though the public
+/// `outcome()` counts it as ended: TWS had not acknowledged the order, and it
+/// can still work it afterwards (live 2026-12-28, #1631). So `reset` drops it,
+/// and `publish_pending` lets a 1104 replace it. After a reset `wait_for_fill`
+/// looks the order up instead of returning `Ended` for one that may be
+/// working; the cost is that an order that is dead, and in neither reply,
+/// waits out its timeout.
 fn is_final(message: &ResponseMessage) -> bool {
-    decode_order_status(message).is_ok_and(|status| status.outcome().is_some())
+    decode_order_status(message).is_ok_and(|status| {
+        let unacknowledged_cancel = status.status == OrderStatusKind::ApiCancelled && status.perm_id == 0;
+        status.outcome().is_some() && !unacknowledged_cancel
+    })
 }
 
 #[cfg(test)]

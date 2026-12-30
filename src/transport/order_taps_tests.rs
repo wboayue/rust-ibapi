@@ -340,20 +340,23 @@ fn reconnected_sends_the_gap_to_the_update_stream_only() {
 }
 
 /// TWS does not replay what happened while disconnected, so only statuses
-/// no later frame can change survive a reset (#1031).
+/// no later frame can change survive a reset (#1031). An `ApiCancelled` with
+/// perm id 0 is not one of them: TWS can still work the order (#1631).
 #[test]
 fn reset_keeps_only_latest_that_cannot_change() {
     use OrderStatusKind::*;
     let cases = [
-        ("pre-submitted", PreSubmitted, false),
-        ("submitted", Submitted, false),
-        ("filled", Filled, true),
-        ("cancelled", Cancelled, true),
-        ("inactive", Inactive, true),
+        ("pre-submitted", PreSubmitted, 5, false),
+        ("submitted", Submitted, 5, false),
+        ("filled", Filled, 5, true),
+        ("cancelled", Cancelled, 5, true),
+        ("api-cancelled, acknowledged", ApiCancelled, 5, true),
+        ("api-cancelled, perm id 0", ApiCancelled, 0, false),
+        ("inactive", Inactive, 5, true),
     ];
-    for (name, status, kept) in cases {
+    for (name, status, perm_id, kept) in cases {
         let taps = taps();
-        publish(&taps, 7, status);
+        taps.publish_status(&order_status_response(order_status().order_id(7).status(status).perm_id(perm_id)));
 
         taps.reset();
 
@@ -473,6 +476,20 @@ fn pending_does_not_replace_a_final_latest() {
 
     assert!(matches!(status_stream(&taps, 7).0.try_recv(), Ok(RoutedItem::Response(_))));
     assert_eq!(next_rejection(&status_stream(&taps, 8).0).code, 110);
+}
+
+/// TWS can still work an order whose `ApiCancelled` carried perm id 0 (#1631),
+/// so a 1104 naming it replaces that status.
+#[test]
+fn pending_replaces_api_cancelled_without_perm_id() {
+    let taps = taps();
+    taps.publish_status(&order_status_response(
+        order_status().order_id(7).status(OrderStatusKind::ApiCancelled).perm_id(0),
+    ));
+
+    pending(&taps, 7);
+
+    assert!(matches!(status_stream(&taps, 7).0.try_recv(), Ok(RoutedItem::Notice(_))));
 }
 
 /// A reconnect drops a 1104: what TWS did with the order meanwhile is unknown.
