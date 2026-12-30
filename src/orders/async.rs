@@ -1060,7 +1060,8 @@ impl Client {
     /// yields each new [`OrderStatus`] as TWS sends it. A reconnect keeps only
     /// statuses of orders that ended: TWS does not replay what happened while
     /// disconnected, so a working order's stream starts empty until its next
-    /// status. If TWS refuses the
+    /// status. So does the stream of an order whose latest status was an
+    /// `ApiCancelled` with perm id 0: TWS can still work it. If TWS refuses the
     /// order before any status with an order rejection
     /// ([`Notice::is_order_rejection`](crate::notices::Notice::is_order_rejection), e.g.
     /// 110, a price off the minimum tick), the stream yields that error as

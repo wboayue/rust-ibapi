@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- After a reconnect, `wait_for_fill` no longer returns `Ended` from an `ApiCancelled` status with
+  perm id 0 seen before it, since TWS can still work such an order. It looks the order up instead,
+  and one TWS lists nowhere waits out the timeout. `order_status_stream` no longer starts with that
+  status after a reconnect, and a 1104 naming the order now replaces it (#1636).
 - Dropping or cancelling a tick-by-tick subscription that TWS refused with 354 (market data not
   subscribed) no longer sends a cancel, which TWS answered with error 300 (#1638).
 - Dropping or cancelling a tick-by-tick subscription that TWS refused with 10190 (max number of
