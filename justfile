@@ -14,6 +14,10 @@ cover:
 rules-check:
     ./tools/check-rules-graph.sh
 
+# Fail if committed library changes since BASE have no CHANGELOG entry
+changelog-check BASE="origin/main":
+    ./tools/check-changelog.sh {{BASE}}
+
 # Tags repo with specified version
 tag VERSION:
     echo "Tagging repo with version {{VERSION}}"

@@ -27,6 +27,11 @@ The main CI workflow that runs on every push and pull request to the main branch
 - Validates the `docs/rules/` knowledge graph via `./tools/check-rules-graph.sh`
 - Runs `cargo audit` for a security advisory scan (failures are tolerated)
 
+### changelog.yml
+Runs on pull requests to `main` and `release/7.x`:
+- Fails when library code changed and `CHANGELOG.md` gained no lines (`./tools/check-changelog.sh`)
+- Skipped when the PR has the `no-changelog` label; adding or removing the label re-runs it
+
 ### coverage.yml
 Runs after successful CI workflow completion:
 - Generates code coverage for both `sync` and `async` features
