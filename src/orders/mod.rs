@@ -246,7 +246,8 @@ pub struct Order {
     /// *Live 2026-12-02, paper Gateway, server 226.*
     pub good_after_time: String,
     /// The date and time until the order will be active.
-    /// You must enter GTD as the time in force to use this string.
+    /// Set this string only with GTD. DAY and GTC what-if orders with a date were rejected
+    /// with error 321 (*live: 2026-12-30, paper Gateway, server 228*).
     /// [`OrderBuilder::good_till_date`] writes it in UTC as `yyyymmdd hh:mm:ss UTC` and
     /// [`OrderBuilder::good_till_day`] as a bare `yyyymmdd`. TWS also accepts
     /// `yyyymmdd-hh:mm:ss` (UTC) and `yyyymmdd hh:mm:ss <zone>` with a TWS zone name such as

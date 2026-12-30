@@ -383,13 +383,15 @@ fn good_till_date_without_a_date_fails_validation() {
     let client = MockClient;
     let contract = create_test_contract();
 
-    let err = OrderBuilder::new(&client, &contract)
-        .buy(100)
-        .limit(50.0)
-        .time_in_force(TimeInForce::GoodTillDate)
-        .build()
-        .unwrap_err();
-    assert_missing_input(err, "GoodTillDate");
+    for tif in [TimeInForce::GoodTillDate, TimeInForce::Unknown("GTD".into())] {
+        let err = OrderBuilder::new(&client, &contract)
+            .buy(100)
+            .limit(50.0)
+            .time_in_force(tif)
+            .build()
+            .unwrap_err();
+        assert_missing_input(err, "GoodTillDate");
+    }
 }
 
 #[test]
@@ -468,14 +470,18 @@ fn a_later_time_in_force_drops_the_good_till_date() {
         assert_eq!(order.tif, TimeInForce::GoodTillDate, "{dated_name}");
         assert_eq!(order.good_till_date, sent, "{dated_name}");
 
-        // The check is on the time in force at build(): GTD set again after another one sends the date.
-        let order = set_date(Order::builder().buy(100).limit(50.0))
-            .day_order()
-            .time_in_force(TimeInForce::GoodTillDate)
-            .build()
-            .unwrap();
-        assert_eq!(order.tif, TimeInForce::GoodTillDate, "{dated_name}");
-        assert_eq!(order.good_till_date, sent, "{dated_name}");
+        for tif in [TimeInForce::GoodTillDate, TimeInForce::Unknown("GTD".into())] {
+            let order = set_date(Order::builder().buy(100).limit(50.0))
+                .day_order()
+                .time_in_force(tif.clone())
+                .build()
+                .unwrap();
+            assert_eq!(order.tif, tif, "{dated_name}");
+            assert_eq!(order.good_till_date, sent, "{dated_name}");
+            let encoded = encode_order(&order);
+            assert_eq!(encoded.tif.as_deref(), Some("GTD"), "{dated_name}: {tif:?}");
+            assert_eq!(encoded.good_till_date.as_deref(), Some(sent), "{dated_name}: {tif:?}");
+        }
     }
 }
 

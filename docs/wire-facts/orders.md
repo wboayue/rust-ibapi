@@ -1514,6 +1514,22 @@ one order per form, cancelled after 5 s. Times named 2026-12-03 19:00 UTC (14:00
   operator zone); `send_instrument_timezone` set to `operator` or `utc`; whether the 2174 repeats
   on a new connection; times in the past; futures.
 
+### `good_till_date` with DAY, GTC, and GTD
+
+*Live 2026-12-30 17:58–17:59 ET (off-hours), paper Gateway, server 228; #1641.
+AAPL SMART BUY 1 LMT, full-order what-if, `duration` unset.*
+
+| Time in force | Without `good_till_date` | With `20270106 20:00:00 UTC` |
+|---|---|---|
+| DAY | `OpenOrder` with margin | 321: “GoodTilDate field is only valid with time-in-force of GTD” |
+| GTC | `OpenOrder` with margin | 321: same message |
+| GTD | 391: “End Time: The date, time, or time-zone entered is invalid.” | `OpenOrder` with margin; date echoed as `20270106 15:00:00 US/Eastern` |
+
+- For these requests, removing the date from DAY or GTC changes a rejection into an accepted
+  what-if. The gateway does not silently ignore the extra date.
+- **Not probed:** transmitted orders, other time-in-force values, GTD with `duration` set,
+  other instruments, or other server versions.
+
 ### `clearing_intent` is ignored on a paper order
 
 *Live 2026-12-02 09:56 ET (US RTH), paper Gateway, server 226; #1453. AAPL `SMART` BUY 1 LMT $1,
