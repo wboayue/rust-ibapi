@@ -249,6 +249,9 @@ cargo build --examples --no-default-features --features sync
 cargo build --examples --all-features
 ```
 
+If a downstream user would notice the change, add its `CHANGELOG.md` bullet too
+([changelog entry](docs/rules/docs/changelog-entry.md)); no gate checks for it.
+
 Situational — run when the change touches the matching surface:
 
 ```bash

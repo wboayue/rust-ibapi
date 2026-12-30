@@ -8,8 +8,8 @@ triggers:
   - finished a change and wondering what to run
   - CI failed on rustdoc, an example build, or one feature leg only
 symbols: [cargo-fmt, cargo-clippy, RUSTDOCFLAGS, just-test, just-rules-check]
-related: [feature-matrix, integration-crate-builds, coverage-floor, pinned-toolchain]
-precedents: ["#724", "#725"]
+related: [feature-matrix, integration-crate-builds, coverage-floor, pinned-toolchain, changelog-entry]
+precedents: ["#724", "#725", "#1636"]
 ---
 
 Before opening a PR, run every gate — formatter, then clippy, rustdoc, and examples in all three
@@ -32,6 +32,9 @@ cargo build --examples
 cargo build --examples --no-default-features --features sync
 cargo build --examples --all-features
 ```
+
+No gate checks the changelog. If a downstream user would notice the change, add
+[its entry](../docs/changelog-entry.md) in the same PR.
 
 Add `just rules-check` when the change touches a file it scans (listed in the header of
 `tools/check-rules-graph.sh`), and the
@@ -59,3 +62,5 @@ push-wait-red-fix cycle.
 - #724, #725 — the clippy list in `CLAUDE.md`, `just test`, and `ci.yml` all had the
   additive-features bug (the "sync" config was sync **plus** async); all now spell out one leg
   per configuration.
+- #1636 — reported most of these gates, and had no changelog entry for a change in what
+  `wait_for_fill` returns; this node did not mention one. Review caught it.
