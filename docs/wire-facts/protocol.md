@@ -38,7 +38,7 @@ the cancel; types whose code is verified here now skip it, so the reply no longe
 | --- | --- | --- |
 | market_data (stream and snapshot) | 200, 354, 10089, 10168 | 300 |
 | realtime_bars | 200, 354, 420, 10089 | 300 |
-| tick_by_tick | 200, 10089, 10189 | 300 |
+| tick_by_tick | 200, 10089, 10189, 10190 | 300 |
 | market_depth | 200, 354, 10089 | 310 |
 | market_depth | 10092 (no depth for the security type and exchange) | none |
 | historical_data (subscribe / fetch) | 200, 162, 10314 | 366 "No historical data query found" |
@@ -52,6 +52,8 @@ the cancel; types whose code is verified here now skip it, so the reply no longe
 
 - 354, 10168 and 10189 came from a CME future and a US stock without real-time permission. The
   same ES market data request drew 10168 in one run and 354 in the next, minutes apart.
+- 10190 came from a tick-by-tick request on a sixth instrument (*live 2026-12-29, paper TWS 10.54,
+  server 228, 2 of 2*; [market-data.md](market-data.md#tick-by-tick-requests-are-limited-to-five-instruments)).
 - A 300 does not prove the ticks stopped: on paper TWS 228, crypto on ZEROHASH, ZEROHASHE and OSL
   kept sending ticks after 10090, 354 and a cancel that drew 300
   ([market-data.md](market-data.md#ticks-can-go-on-after-10090-and-354)). The cancel the client

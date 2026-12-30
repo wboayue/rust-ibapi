@@ -154,6 +154,10 @@ pub(crate) const MARKET_DATA_SUBSCRIPTION_REQUIRED_CODE: i32 = 10089;
 /// "Failed to request tick-by-tick data" (e.g. no market data permission).
 pub(crate) const TICK_BY_TICK_FAILED_CODE: i32 = 10189;
 
+/// "Max number of tick-by-tick requests has been reached.": a request on a sixth instrument
+/// (`docs/wire-facts/market-data.md#tick-by-tick-requests-are-limited-to-five-instruments`).
+pub(crate) const TICK_BY_TICK_LIMIT_CODE: i32 = 10190;
+
 /// "Expected what to show is AGGTRADES, please use that instead of TRADES" (or the reverse
 /// for non-crypto). On a historical bar request TWS goes on with the `whatToShow` it names
 /// and sends that series (`docs/wire-facts/market-data.md#10299-whattoshow-substitution`).
