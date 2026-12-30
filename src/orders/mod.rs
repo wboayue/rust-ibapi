@@ -1009,6 +1009,11 @@ impl_wire_enum!(Action {
 pub enum OrderStatusKind {
     /// Order has not yet been sent to the IB server, e.g. while waiting for a
     /// security definition lookup. Uncommon in practice.
+    ///
+    /// Also an order TWS holds for one of its order precautions. Error 354 or 383 then ends
+    /// the `place_order` subscription, but TWS still lists the order as open: cancel it if
+    /// you don't want it (live: 2026-12-29, paper TWS;
+    /// `docs/wire-facts/orders.md#orders-held-for-a-precaution-apipending-with-354-or-383`).
     ApiPending,
     /// Order has been transmitted to the destination but no acknowledgment has
     /// been received yet.
@@ -2518,6 +2523,11 @@ pub struct ExecutionFilter {
     /// Filter executions from the last N days (0 = today only). At most 7, per IB's
     /// `ExecutionFilter.proto`: above 7, TWS returned no executions at all, not even those
     /// inside the window (live: 2026-11-16, paper, 8, 14 and 30).
+    ///
+    /// With 1 to 7, TWS can return only today's executions and never send the end marker (live:
+    /// 2026-12-29, paper TWS), so bound the read, e.g. with `Subscription::collect_to_end_within`.
+    /// It discards the rows it read when it times out; rows that came without an end marker may
+    /// lack earlier days (`docs/wire-facts/orders.md#executions-last_n_days-and-specific_dates`).
     pub last_n_days: i32,
     /// Filter executions to these dates, e.g. `vec![date!(2026 - 01 - 30)]`. A date is the
     /// execution's day in UTC or in the operator's time zone (live tests did not distinguish

@@ -303,7 +303,7 @@ ending now, regular hours; wire dates read from a recording.*
   from 20:30:00 to 20:59:59; [above](#one-second-bars-reach-back-at-most-2000-s)). Weekly and
   monthly bars are stamped with the end of the period instead; `HistoricalData::trim_to`
   documents both rules (#1267).
-- A week that a past end cuts short on its Tuesday is dated that Tuesday ([measured
+- A week cut short by a past end is dated the day of that end (probed with a Tuesday end, [measured
   2026-12-29](#a-daily-or-weekly-bar-holds-its-whole-session-past-the-requests-end)).
 - **Not probed:** daily bars in this run; a holiday on a period's last weekday, so the last
   trading day is not separated from the last weekday; other instruments; the Gateway.
@@ -328,7 +328,7 @@ ending now, regular hours; wire dates read from a recording.*
 2026-12-18.*
 
 - An hourly bar is cut at the request's end. The 17:00 bar of a request ending 17:30 UTC differed
-  from the 17:00 bar of requests ending 20:30 and 22:00 UTC, and equalled the 17:00 30-minute bar of
+  from the 17:00 bar of requests ending 20:30 and 22:00 UTC, and equaled the 17:00 30-minute bar of
   a request ending 17:30:
 
   | 17:00 bar           | Ending 17:30 UTC     | Ending 20:30 or 22:00 UTC |
@@ -338,8 +338,8 @@ ending now, regular hours; wire dates read from a recording.*
   | EUR.USD high, close | 1.076865, 1.07649    | 1.077655, 1.077645        |
 
 - The 1-week bar of a request ending Tuesday, at 17:30 or 22:00 UTC, was dated `20261215` with the
-  same values (AAPL C 327.68). Ending Friday 22:00 UTC, it was dated `20261218`. So a week that a
-  past end cuts short is dated that Tuesday, not its Friday.
+  same values (AAPL C 327.68). Ending Friday 22:00 UTC, it was dated `20261218`. So a week
+  cut short by a past end is dated the day of that end, not its Friday (probed with a Tuesday end).
 - **Not probed:** an end inside a session still in progress; monthly bars; an end on a day the market
   is closed; futures; IB Gateway.
 

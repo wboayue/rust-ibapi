@@ -599,8 +599,9 @@ captures.*
   8 s before its cancel, and both cancels drew perm id 0. The cancel replies differ from those of a
   held order (`transmit` false), which draws `Cancelled`, 202 and 161.
 - A likely cause, not proven, is a TWS window. At 09:27:23, before both orders, a MES buy limit from
-  another client opened one within 0.1 s, with no error. TWS held that order and every later API
-  order until someone answered the window 2 h 27 min later.
+  another client opened one within 0.1 s, with no error. That order and later API orders stayed
+  blocked until someone answered the window 2 h 27 min later; that these two were among them is
+  inferred.
 - Each cancel drew `ApiCancelled` (filled 0, remaining 20000, perm id 0) within 1 ms, and no 202.
 - Both orders worked later. More than 2 hours after the cancels, both were listed `Submitted` with
   perm ids, and a second cancel of each drew `Cancelled` and 202:
@@ -619,7 +620,7 @@ captures.*
 
 - So `ApiCancelled` with perm id 0 ends the cancel request, but does not prove that TWS will never
   work the order. To confirm, read the open orders again later, and cancel an order that shows up.
-- **Not probed:** whether the window held these two orders, its text, why TWS opened it, and when
+- **Not probed:** whether the window blocked these two orders, its text, why TWS opened it, and when
   they started to work; whether the same can follow the `ApiCancelled` of a fast cancel while TWS
   acknowledges orders; IB Gateway; live accounts.
 
@@ -866,12 +867,15 @@ with `IBAPI_RECORDING_DIR`.*
 executions that day.*
 
 - `last_n_days` 0 returned the 316 and the end marker in about 10 ms.
-- Each of `last_n_days` 1 to 7 returned the same 316, none of an earlier day, and no end marker
-  within 30 s. A request with `last_n_days` 0 sent right after was answered as usual.
+- Each of `last_n_days` 1 to 7 returned the same 316 and no end marker within 30 s. For 2 to 7,
+  which reach back past today, no execution of an earlier day came. A request with `last_n_days` 0
+  sent right after was answered as usual.
 - `last_n_days` 2 with a `time` one day back drew 322 "Error processing request.", alone and two at
   once.
 - That morning, in an earlier TWS session, a 7-day request ended and held executions of 2026-12-28.
-- So a caller that asks for earlier days needs its own time limit on the reply.
+- So a caller that sets `last_n_days` needs a time limit on the reply, and rows that came without
+  an end marker may lack earlier days. `Subscription::collect_to_end_within` sets the limit; on
+  `Error::Timeout` it discards the rows it read.
 - **Not probed:** the cause; whether a TWS restart brings the earlier days back; `specific_dates`;
   IB Gateway.
 
@@ -2558,7 +2562,7 @@ AAPL BUY 1 LMT 1.00 with `transmit` false; raw frames.*
 - **Not probed:** server 223 with a listing sent at once; delays between 100 and 150 ms; why 2 of
   9 drew nothing.
 
-### Orders held for a precaution: `ApiPending`, not sent, discarded by a cancel
+### Orders held for a precaution: `ApiPending` with 354 or 383
 
 *Live 2026-12-29 13:44 and 15:45 UTC (Tuesday), paper TWS 10.54, server 228; "Bypass Order
 Precautions for API Orders" off; AAPL BUY 2 LMT 1.00 over a stock size limit of 1, and MES BUY 1 LMT
@@ -2567,15 +2571,17 @@ Precautions for API Orders" off; AAPL BUY 2 LMT 1.00 over a stock size limit of 
 - Each order drew status `ApiPending` with perm id 0, then an error under its order id: 383 "...
   size exceeds the Size Limit of 1." for AAPL, and 354 "You are trying to submit an order without
   having market data for this instrument." for MES.
-- TWS did not send either order. The open orders request listed each as `ApiPending`. For MES no
-  window opened.
-- The cancel drew `Cancelled` with a perm id, then 202 "Order was discarded" and 161. TWS did not
-  send the MES order in the next 3 minutes, and a second cancel then drew 10148 "state: Cancelled".
-- So these differ from the orders that [worked after
-  `ApiCancelled`](#tws-can-work-an-order-after-its-cancel-drew-apicancelled): their cancel discards
-  them.
-- **Not probed:** other precautions; a TWS restart while such an order is held; IB Gateway; live
-  accounts.
+- Neither order was seen to go past `ApiPending` before its cancel: the open orders request listed
+  each with that status. For MES no window opened.
+- The cancel drew `Cancelled` with a perm id, then 202 "Order was discarded" and 161, as for a held
+  order (`transmit` false). The MES order did not work in the next 3 minutes, and a second cancel
+  then drew 10148 "state: Cancelled".
+- These replies differ from those of the orders that [worked after
+  `ApiCancelled`](#tws-can-work-an-order-after-its-cancel-drew-apicancelled), whose cancels drew
+  perm id 0 and no 202.
+- **Not probed:** whether either order can appear later than that (the orders that worked after
+  `ApiCancelled` were found more than 2 hours after their cancels); the AAPL order after its cancel;
+  other precautions; a TWS restart while such an order is held; IB Gateway; live accounts.
 
 ### Short sales: locate hold and `not available for short sale`
 

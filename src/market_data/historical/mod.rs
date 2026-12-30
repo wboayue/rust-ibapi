@@ -731,15 +731,16 @@ impl HistoricalData {
     ///   midnight UTC of their date, so a `start` after midnight UTC drops the bar dated that
     ///   day. A daily bar is dated its day. A weekly or monthly bar is dated at the end of its
     ///   period: a complete week on its Friday, a complete month on its last weekday, and the
-    ///   period in progress on the last trading day so far. A week that a past `end` cuts short
-    ///   on its Tuesday is dated that Tuesday. So the weekly or monthly bar holding `start` is
-    ///   kept unless `start` falls after midnight UTC on its date, and it can include trading
+    ///   period in progress on the last trading day so far. A week cut short by a past `end` is
+    ///   dated the day of that `end` (probed with a Tuesday end). So the weekly or monthly
+    ///   bar holding `start` is kept unless `start` falls after midnight UTC on its date, and it can include trading
     ///   before `start`: it covers its period from the request's window start, which the duration
     ///   places before `start` (live: 2026-11-23 and 2026-12-29, paper TWS; a month cut short by
     ///   a past `end` and a holiday on a period's last weekday were not probed;
     ///   `docs/wire-facts/market-data.md#weekly-and-monthly-bars-are-dated-at-the-end-of-the-period`).
-    ///   An `end` after midnight UTC keeps the bar dated that day, and a daily bar holds its
-    ///   whole session, prices after `end` included (live: 2026-12-28, paper TWS;
+    ///   An `end` after midnight UTC keeps the bar dated that day, and a daily bar, or a week cut
+    ///   short by `end`, holds that day's whole session, prices after `end` included
+    ///   (live: 2026-12-28, paper TWS;
     ///   `docs/wire-facts/market-data.md#a-daily-or-weekly-bar-holds-its-whole-session-past-the-requests-end`).
     ///
     /// # Examples
