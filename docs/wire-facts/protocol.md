@@ -54,9 +54,10 @@ the cancel; types whose code is verified here now skip it, so the reply no longe
   same ES market data request drew 10168 in one run and 354 in the next, minutes apart.
 - 354 on tick-by-tick (*live 2026-12-30 05:56 UTC, off-hours in New York, paper Gateway, server
   228*): RY, SAP, VOD, BHP and 7203, each with `Last`, `AllLast`, `BidAsk` and `MidPoint`, on a
-  connection that sent no market data type and on one set to delayed. All 40 requests drew 354,
-  and all 40 cancels, each sent right after its refusal, drew 300. No tick came in the 1 s after the cancel. Not
-  probed: regular US hours; TWS; live accounts.
+  connection that sent no market data type and on one set to delayed. Each of the
+  40 requests drew 354, and each cancel, sent right after its refusal, drew 300. No tick came in the
+  1 s after the cancel, but of these markets only Tokyo (7203) was in session. The other tick types
+  were asked for only where `BidAsk` drew 354. Not probed: regular US hours; TWS; live accounts.
 - 10190 came from a tick-by-tick request on a sixth instrument (*live 2026-12-29, paper TWS 10.54,
   server 228, 2 of 2*; [market-data.md](market-data.md#tick-by-tick-requests-are-limited-to-five-instruments)).
 - A 300 does not prove the ticks stopped: on paper TWS 228, crypto on ZEROHASH, ZEROHASHE and OSL
