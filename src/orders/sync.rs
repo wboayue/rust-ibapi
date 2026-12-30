@@ -1040,7 +1040,8 @@ impl Client {
     /// 3. [`Self::executions`] with a default [`ExecutionFilter`]: fills and
     ///    their commissions. The default covers the current day only; set
     ///    `last_n_days` when the gap may span midnight, as the daily gateway
-    ///    reset does.
+    ///    reset does. TWS may then never send the end marker, so bound the read
+    ///    (see [`ExecutionFilter::last_n_days`]).
     ///
     /// `completed_orders` and `executions` cover every client's orders, while
     /// this stream reports only this client's. Keep the entries whose `order.client_id` /

@@ -811,7 +811,7 @@ async fn assert_rejection_ends_without_cancel<T: StreamDecoder<T> + Send + std::
     }
     assert!(subscription.next().await.is_none(), "stream ends after the rejection");
     subscription.cancel().await;
-    assert_eq!(message_bus.request_messages().len(), 1, "TWS ended the request: no cancel");
+    assert_eq!(message_bus.request_messages().len(), 1, "{code}: TWS ended the request: no cancel");
 }
 
 fn rejecting_client(code: i32) -> (Arc<MessageBusStub>, Client) {
@@ -837,11 +837,13 @@ async fn market_data_rejected_with_10168_skips_cancel() {
 }
 
 #[tokio::test]
-async fn tick_by_tick_rejected_with_10189_skips_cancel() {
-    let (message_bus, client) = rejecting_client(10189);
-    let contract = Contract::stock("AAPL").build();
-    let subscription = client.tick_by_tick(&contract).bid_ask(IgnoreSize::No).await.expect("subscribe failed");
-    assert_rejection_ends_without_cancel(&message_bus, subscription, 10189).await;
+async fn tick_by_tick_refusals_skip_cancel() {
+    for code in [354, 10189, 10190] {
+        let (message_bus, client) = rejecting_client(code);
+        let contract = Contract::stock("AAPL").build();
+        let subscription = client.tick_by_tick(&contract).bid_ask(IgnoreSize::No).await.expect("subscribe failed");
+        assert_rejection_ends_without_cancel(&message_bus, subscription, code).await;
+    }
 }
 
 #[tokio::test]

@@ -131,8 +131,8 @@ pub(crate) const HMDS_ERROR_CODE: i32 = 162;
 /// "Error validating request" (e.g. an invalid account code).
 pub(crate) const REQUEST_VALIDATION_CODE: i32 = 321;
 
-/// "Requested market data is not subscribed": a market data, realtime bars
-/// or market depth request without the exchange's data permission.
+/// "Requested market data is not subscribed": a market data, tick-by-tick,
+/// realtime bars or market depth request without the exchange's data permission.
 pub(crate) const MARKET_DATA_NOT_SUBSCRIBED_CODE: i32 = 354;
 
 /// "Invalid Real-time Query": a realtime bars request without the exchange's
@@ -153,6 +153,10 @@ pub(crate) const MARKET_DATA_SUBSCRIPTION_REQUIRED_CODE: i32 = 10089;
 
 /// "Failed to request tick-by-tick data" (e.g. no market data permission).
 pub(crate) const TICK_BY_TICK_FAILED_CODE: i32 = 10189;
+
+/// "Max number of tick-by-tick requests has been reached.": a request on a sixth instrument
+/// (`docs/wire-facts/market-data.md#tick-by-tick-requests-are-limited-to-five-instruments`).
+pub(crate) const TICK_BY_TICK_LIMIT_CODE: i32 = 10190;
 
 /// "Expected what to show is AGGTRADES, please use that instead of TRADES" (or the reverse
 /// for non-crypto). On a historical bar request TWS goes on with the `whatToShow` it names
@@ -293,8 +297,10 @@ pub const DATA_ADVISORY_CODES: &[i32] = &[MARKET_DEPTH_RESET_CODE, 2188, 10090, 
 /// than an order failed (market data, depth, historical data, scanner, session
 /// setup). Classified [`NoticeCategory::RequestError`], ahead of the band.
 ///
-/// Only codes that never answer an order are listed. Codes that answer both
-/// orders and other requests stay [`NoticeCategory::OrderRejection`], so
+/// Only codes that never answer an order are listed, except 354, which also
+/// answers an order TWS holds for a precaution (live: 2026-12-29, paper TWS;
+/// `docs/wire-facts/orders.md#orders-held-for-a-precaution-apipending-with-354-or-383`).
+/// Codes that answer both orders and other requests stay [`NoticeCategory::OrderRejection`], so
 /// [`Notice::is_order_rejection`] keeps matching them on order streams: 200 (no
 /// security definition) and 320-323 (server error reading, validating or
 /// processing a request; 320 answers an invalid attached order, #842).
