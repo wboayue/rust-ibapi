@@ -1327,6 +1327,14 @@ longer knew the request id. A 300 does not prove the ticks stopped: on crypto th
   on 10089 and wrote no cancel for it (recorded requests: cancels only for the three that
   streamed). With type real-time (1), RY drew 10089 once and 10168 in the three runs after it,
   minutes apart.
+- Tick-by-tick refusals (*live 2026-12-30 05:56 UTC, off-hours in New York, paper Gateway, server
+  228; one connection per type*): RY, SAP, VOD, BHP and 7203 drew 354 with no type sent and with
+  delayed (3), and 10189 with real-time (1), where the TWS 223 run above drew 354 for VOD under
+  every type. So a missing permission can draw 354 or 10189 for the same contract, besides the
+  10089 above. The real-time run asked for `BidAsk` only. A cancel after 354 drew 300
+  ([protocol.md](protocol.md#cancel-after-a-request-bound-terminal-error)). In the same runs MES and
+  ES streamed, and AAPL drew nothing in 4 s under each type. ESTX50 (`EUREX`) drew 10189 with
+  real-time, and nothing in 4 s otherwise. The cancels of the silent requests drew no reply.
 - **Not probed:** 10091; RTH; 10089 on a US stock under real-time US equity permission (none
   drew it in the re-check); options; depth on other contracts.
 

@@ -61,13 +61,17 @@ fn history_replay<T: TickDecoder<T>>(message: &ResponseMessage) -> Option<Result
     (tick_kind(message.message_type()) == Some(T::WHAT_TO_SHOW)).then(|| T::decode(message).map(|(ticks, _done)| ticks))
 }
 
-/// [`StreamDecoder::rejection_ends_request`] for every tick-by-tick type. Live: after 200, 10089,
-/// 10189 or 10190 TWS answers the cancel with 300 (no such request)
+/// [`StreamDecoder::rejection_ends_request`] for every tick-by-tick type. Live: after 200, 354,
+/// 10089, 10189 or 10190 TWS answers the cancel with 300 (no such request)
 /// (`docs/wire-facts/protocol.md#cancel-after-a-request-bound-terminal-error`).
 fn tick_by_tick_rejection_ends_request(notice: &Notice) -> bool {
     matches!(
         notice.code,
-        NO_SECURITY_DEFINITION_CODE | MARKET_DATA_SUBSCRIPTION_REQUIRED_CODE | TICK_BY_TICK_FAILED_CODE | TICK_BY_TICK_LIMIT_CODE
+        NO_SECURITY_DEFINITION_CODE
+            | MARKET_DATA_NOT_SUBSCRIBED_CODE
+            | MARKET_DATA_SUBSCRIPTION_REQUIRED_CODE
+            | TICK_BY_TICK_FAILED_CODE
+            | TICK_BY_TICK_LIMIT_CODE
     )
 }
 

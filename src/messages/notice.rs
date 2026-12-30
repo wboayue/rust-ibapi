@@ -131,8 +131,8 @@ pub(crate) const HMDS_ERROR_CODE: i32 = 162;
 /// "Error validating request" (e.g. an invalid account code).
 pub(crate) const REQUEST_VALIDATION_CODE: i32 = 321;
 
-/// "Requested market data is not subscribed": a market data, realtime bars
-/// or market depth request without the exchange's data permission.
+/// "Requested market data is not subscribed": a market data, tick-by-tick,
+/// realtime bars or market depth request without the exchange's data permission.
 pub(crate) const MARKET_DATA_NOT_SUBSCRIBED_CODE: i32 = 354;
 
 /// "Invalid Real-time Query": a realtime bars request without the exchange's
