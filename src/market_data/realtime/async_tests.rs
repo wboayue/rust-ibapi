@@ -845,6 +845,14 @@ async fn tick_by_tick_rejected_with_10189_skips_cancel() {
 }
 
 #[tokio::test]
+async fn tick_by_tick_rejected_with_10190_skips_cancel() {
+    let (message_bus, client) = rejecting_client(10190);
+    let contract = Contract::stock("AAPL").build();
+    let subscription = client.tick_by_tick(&contract).bid_ask(IgnoreSize::No).await.expect("subscribe failed");
+    assert_rejection_ends_without_cancel(&message_bus, subscription, 10190).await;
+}
+
+#[tokio::test]
 async fn realtime_bars_rejected_with_354_skips_cancel() {
     let (message_bus, client) = rejecting_client(354);
     let contract = Contract::stock("AAPL").build();

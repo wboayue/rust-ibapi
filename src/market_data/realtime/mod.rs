@@ -22,7 +22,7 @@ use crate::market_data::historical::{tick_kind, TickDecoder};
 use crate::messages::{
     IncomingMessages, Notice, ResponseMessage, COMPETING_LIVE_SESSION_CODE, MARKET_DATA_DELAYED_NOT_ENABLED_CODE, MARKET_DATA_NOT_SUBSCRIBED_CODE,
     MARKET_DATA_SUBSCRIPTION_REQUIRED_CODE, MARKET_DEPTH_RESET_CODE, NO_SECURITY_DEFINITION_CODE, REALTIME_QUERY_INVALID_CODE,
-    TICK_BY_TICK_FAILED_CODE,
+    TICK_BY_TICK_FAILED_CODE, TICK_BY_TICK_LIMIT_CODE,
 };
 use crate::subscriptions::{DecoderContext, StreamDecoder};
 use crate::Error;
@@ -61,6 +61,16 @@ fn history_replay<T: TickDecoder<T>>(message: &ResponseMessage) -> Option<Result
     (tick_kind(message.message_type()) == Some(T::WHAT_TO_SHOW)).then(|| T::decode(message).map(|(ticks, _done)| ticks))
 }
 
+/// [`StreamDecoder::rejection_ends_request`] for every tick-by-tick type. Live: after 200, 10089,
+/// 10189 or 10190 TWS answers the cancel with 300 (no such request)
+/// (`docs/wire-facts/protocol.md#cancel-after-a-request-bound-terminal-error`).
+fn tick_by_tick_rejection_ends_request(notice: &Notice) -> bool {
+    matches!(
+        notice.code,
+        NO_SECURITY_DEFINITION_CODE | MARKET_DATA_SUBSCRIPTION_REQUIRED_CODE | TICK_BY_TICK_FAILED_CODE | TICK_BY_TICK_LIMIT_CODE
+    )
+}
+
 impl StreamDecoder<TickBidAsk> for TickBidAsk {
     /// `HistoricalTickBidAsk` carries the history replay (see [`history_replay`]).
     const RESPONSE_MESSAGE_IDS: &[IncomingMessages] = &[IncomingMessages::TickByTick, IncomingMessages::HistoricalTickBidAsk];
@@ -81,12 +91,8 @@ impl StreamDecoder<TickBidAsk> for TickBidAsk {
         common::encoders::encode_cancel_tick_by_tick(request_id).map(Some)
     }
 
-    /// Live: after 200, 10089 or 10189 TWS answers the cancel with 300 (no such request).
     fn rejection_ends_request(notice: &Notice, _context: &DecoderContext) -> bool {
-        matches!(
-            notice.code,
-            NO_SECURITY_DEFINITION_CODE | MARKET_DATA_SUBSCRIPTION_REQUIRED_CODE | TICK_BY_TICK_FAILED_CODE
-        )
+        tick_by_tick_rejection_ends_request(notice)
     }
 }
 
@@ -110,12 +116,8 @@ impl StreamDecoder<TickMidpoint> for TickMidpoint {
         common::encoders::encode_cancel_tick_by_tick(request_id).map(Some)
     }
 
-    /// Live: after 200, 10089 or 10189 TWS answers the cancel with 300 (no such request).
     fn rejection_ends_request(notice: &Notice, _context: &DecoderContext) -> bool {
-        matches!(
-            notice.code,
-            NO_SECURITY_DEFINITION_CODE | MARKET_DATA_SUBSCRIPTION_REQUIRED_CODE | TICK_BY_TICK_FAILED_CODE
-        )
+        tick_by_tick_rejection_ends_request(notice)
     }
 }
 
@@ -213,12 +215,8 @@ impl StreamDecoder<TickLast> for TickLast {
         common::encoders::encode_cancel_tick_by_tick(request_id).map(Some)
     }
 
-    /// Live: after 200, 10089 or 10189 TWS answers the cancel with 300 (no such request).
     fn rejection_ends_request(notice: &Notice, _context: &DecoderContext) -> bool {
-        matches!(
-            notice.code,
-            NO_SECURITY_DEFINITION_CODE | MARKET_DATA_SUBSCRIPTION_REQUIRED_CODE | TICK_BY_TICK_FAILED_CODE
-        )
+        tick_by_tick_rejection_ends_request(notice)
     }
 }
 
