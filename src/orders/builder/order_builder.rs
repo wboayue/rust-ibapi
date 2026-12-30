@@ -1081,6 +1081,9 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// accepts that form and echoes the same instant as zoned text (see
     /// [`Order::good_till_date`](crate::orders::Order::good_till_date)). For a date with no
     /// time, use [`good_till_day`](Self::good_till_day).
+    /// [`build`](Self::build) includes the expiry only when the final time in force has wire
+    /// code `GTD`. Changing the time in force leaves the date stored in the builder, so you
+    /// can use it again by switching back to `GoodTillDate`.
     ///
     /// # Examples
     ///
@@ -1106,6 +1109,7 @@ impl<T, S, O> OrderBuilder<T, S, O> {
     /// `yyyymmdd`. TWS accepts a date alone for GTD only and echoes it unchanged
     /// (live: 2026-12-02, paper; see [`Order::good_till_date`](crate::orders::Order::good_till_date)).
     /// TWS chooses the day's end and its zone; not probed.
+    /// This date follows the same time-in-force rules as [`good_till_date`](Self::good_till_date).
     ///
     /// # Examples
     ///
@@ -2502,7 +2506,7 @@ impl<T> OrderBuilder<T, Action, OrderType> {
     /// [`order_type`](OrderBuilder::order_type) whose price or parameter no earlier setter
     /// wrote, a [`price_cap`](OrderBuilder::price_cap) on a type other than midprice or relative,
     /// a [`delta_neutral`](OrderBuilder::delta_neutral) hedge on a type other than volatility,
-    /// or `time_in_force(TimeInForce::GoodTillDate)` without a date.
+    /// or a final time-in-force wire code of `GTD` without a date.
     ///
     /// [`Error::Validation`](crate::Error::Validation) with
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for an
@@ -2622,12 +2626,13 @@ impl<T> OrderBuilder<T, Action, OrderType> {
             }
         }
 
-        // Validate time in force specific requirements
-        if self.fields.time_in_force == TimeInForce::GoodTillDate && self.fields.good_till_date.is_none() {
-            return Err(crate::Error::InvalidArgument(
-                "TimeInForce::GoodTillDate needs a date: use .good_till_date(date_time) or .good_till_day(date)".into(),
-            ));
-        }
+        let good_till_date = if self.fields.time_in_force.as_str() == TimeInForce::GoodTillDate.as_str() {
+            self.fields.good_till_date.ok_or_else(|| {
+                crate::Error::InvalidArgument("TimeInForce::GoodTillDate needs a date: use .good_till_date(date_time) or .good_till_day(date)".into())
+            })?
+        } else {
+            String::new()
+        };
 
         // Build the order
         let mut order = Order {
@@ -2639,6 +2644,7 @@ impl<T> OrderBuilder<T, Action, OrderType> {
             trailing_percent,
             trail_stop_price,
             limit_price_offset,
+            good_till_date,
             ..Default::default()
         };
 
@@ -2666,10 +2672,6 @@ impl<T> OrderBuilder<T, Action, OrderType> {
 
         if let Some(time) = self.fields.good_after_time {
             order.good_after_time = time;
-        }
-
-        if let Some(date_time) = self.fields.good_till_date {
-            order.good_till_date = date_time;
         }
 
         if let Some(strategy) = self.fields.algo_strategy {
