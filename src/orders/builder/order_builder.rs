@@ -2506,7 +2506,7 @@ impl<T> OrderBuilder<T, Action, OrderType> {
     /// [`order_type`](OrderBuilder::order_type) whose price or parameter no earlier setter
     /// wrote, a [`price_cap`](OrderBuilder::price_cap) on a type other than midprice or relative,
     /// a [`delta_neutral`](OrderBuilder::delta_neutral) hedge on a type other than volatility,
-    /// or `time_in_force(TimeInForce::GoodTillDate)` without a date.
+    /// or a final time-in-force wire code of `GTD` without a date.
     ///
     /// [`Error::Validation`](crate::Error::Validation) with
     /// [`ValidationError::InvalidField`](crate::builder::ValidationError::InvalidField) for an

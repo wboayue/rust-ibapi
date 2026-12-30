@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Switching away from GTD after setting a date on `OrderBuilder` now omits the date from the
   built order. This fixes error 321 observed for DAY and GTC what-if orders with a leftover
-  date. Switch back to GTD before building to reuse the date (#1641).
+  date. The [6.0 migration guide's setter chain](docs/migration-6.0.md#orderbuilder-drops-build_order-good_till_time-and-its-public-new-quantity-and-price-are-crate-private)
+  keeps the later time in force but omits the date unless the final wire code is `GTD` (#1641).
 
 ## [6.3.1] - 2026-12-29
 
