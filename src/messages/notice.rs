@@ -293,8 +293,10 @@ pub const DATA_ADVISORY_CODES: &[i32] = &[MARKET_DEPTH_RESET_CODE, 2188, 10090, 
 /// than an order failed (market data, depth, historical data, scanner, session
 /// setup). Classified [`NoticeCategory::RequestError`], ahead of the band.
 ///
-/// Only codes that never answer an order are listed. Codes that answer both
-/// orders and other requests stay [`NoticeCategory::OrderRejection`], so
+/// Only codes that never answer an order are listed, except 354, which also
+/// answers an order TWS holds for a precaution (live: 2026-12-29, paper TWS;
+/// `docs/wire-facts/orders.md#orders-held-for-a-precaution-apipending-with-354-or-383`).
+/// Codes that answer both orders and other requests stay [`NoticeCategory::OrderRejection`], so
 /// [`Notice::is_order_rejection`] keeps matching them on order streams: 200 (no
 /// security definition) and 320-323 (server error reading, validating or
 /// processing a request; 320 answers an invalid attached order, #842).

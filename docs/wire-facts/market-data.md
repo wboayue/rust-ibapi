@@ -303,6 +303,8 @@ ending now, regular hours; wire dates read from a recording.*
   from 20:30:00 to 20:59:59; [above](#one-second-bars-reach-back-at-most-2000-s)). Weekly and
   monthly bars are stamped with the end of the period instead; `HistoricalData::trim_to`
   documents both rules (#1267).
+- A week cut short by a past end is dated the day of that end (probed with a Tuesday end, [measured
+  2026-12-29](#a-daily-or-weekly-bar-holds-its-whole-session-past-the-requests-end)).
 - **Not probed:** daily bars in this run; a holiday on a period's last weekday, so the last
   trading day is not separated from the last weekday; other instruments; the Gateway.
 
@@ -314,15 +316,32 @@ ending now, regular hours; wire dates read from a recording.*
 - AAPL 1-day bars ending 17:30, 20:30 and 22:00 UTC returned the same last bar, dated
   `20261215`: O 332.49, H 333.38, L 327.63, C 327.68, V 22566069. 17:30 UTC is 12:30 ET,
   mid-session.
-- The last 1-hour bar of the request ending 17:30 UTC was the 17:00 bar, C 329.09. Whether that
-  bar excludes trades after 17:30 was not compared with a full 17:00 bar.
+- The last 1-hour bar of the request ending 17:30 UTC was the 17:00 bar, C 329.09 (compared below).
 - The 1-week bar ending mid-Tuesday held all of Tuesday (C 327.68), as did the one ending after
   the close.
 - `useRTH=false` did the same, and so did EUR.USD with ends of 12:30 and 21:30 UTC.
 - So a daily or weekly request whose end is inside a session returns prices from after that end.
   A caller that cuts history at an instant drops that bar, or builds it from intraday bars.
-- **Not probed:** an end inside a session still in progress; monthly bars; futures; IB Gateway. The
-  date TWS gave the partial weekly bar was not recorded.
+
+*Live 2026-12-29 19:16 and 19:17 UTC (Tuesday), paper TWS 10.54, server 228; AAPL `TRADES`
+(regular hours) and EUR.USD `MIDPOINT` (all hours), with end times on Tuesday 2026-12-15 and Friday
+2026-12-18.*
+
+- An hourly bar is cut at the request's end. The 17:00 bar of a request ending 17:30 UTC differed
+  from the 17:00 bar of requests ending 20:30 and 22:00 UTC, and equaled the 17:00 30-minute bar of
+  a request ending 17:30:
+
+  | 17:00 bar           | Ending 17:30 UTC     | Ending 20:30 or 22:00 UTC |
+  | ------------------- | -------------------- | ------------------------- |
+  | AAPL low, close     | 329.01, 329.09       | 328.6, 329.06             |
+  | AAPL volume, count  | 848766, 9551         | 1929153, 21004            |
+  | EUR.USD high, close | 1.076865, 1.07649    | 1.077655, 1.077645        |
+
+- The 1-week bar of a request ending Tuesday, at 17:30 or 22:00 UTC, was dated `20261215` with the
+  same values (AAPL C 327.68). Ending Friday 22:00 UTC, it was dated `20261218`. So a week
+  cut short by a past end is dated the day of that end, not its Friday (probed with a Tuesday end).
+- **Not probed:** an end inside a session still in progress; monthly bars; an end on a day the market
+  is closed; futures; IB Gateway.
 
 ### `HistoricalDataEnd` timestamps on TWS
 
@@ -1120,8 +1139,10 @@ FX pairs on IDEALPRO, and BTC and ETH on PAXOS; one client at a time.*
   `BidAsk` and `MidPoint` running on EUR.USD, the sixth instrument still drew 10190 after one of
   the two was cancelled, and streamed after both were.
 - `reqMktData` still streamed after the refusals.
+- A cancel of the refused request drew 300 "Can't find EId with tickerId:<id>" under its id, and the
+  other five went on (2026-12-29 19:16 and 19:17 UTC, 2 of 2, five FX pairs streaming, TWS 10.54).
 - **Not probed:** whether other clients of the same TWS count toward the five; whether more market
-  data lines raise it; the reply to a cancel of the refused request; IB Gateway; live accounts.
+  data lines raise it; IB Gateway; live accounts.
 
 ### Tick-by-tick sizes and `IgnoreSize`
 

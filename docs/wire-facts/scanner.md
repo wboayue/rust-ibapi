@@ -78,7 +78,7 @@ Scanner subscriptions and their data rows. Format: [README](README.md).
   `ScannerData` frame of each scan, 60 rows over 6 scans:
   - stock scans (`STK`, `MOST_ACTIVE` with `STK.US.MAJOR` and with no location code;
     `TOP_PERC_GAIN` with `STK.US.MAJOR`) and an ETF scan (`ETF.EQ.US`, `ETF.EQ.US.MAJOR`,
-    `MOST_ACTIVE`), 40 rows: `rank`, `contract` and `market_name`. `market_name` equalled the
+    `MOST_ACTIVE`), 40 rows: `rank`, `contract` and `market_name`. `market_name` equaled the
     contract's `trading_class` in all 40 (`NMS`, `SCM`, `SOXL`, `SPY`, ...).
   - a bond scan (`BOND`, `BOND.US`, `NEAR_MATURITY_DATE`), 10 rows, and an index scan
     (`IND.US`, `IND.US`, `TOP_PERC_GAIN`), 10 rows: `rank` and `contract` only. The index rows'
