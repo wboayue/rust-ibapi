@@ -237,12 +237,13 @@ mod sync_tests {
     }
 
     #[test]
-    fn market_data_builder_streaming_after_regulatory_snapshot() {
+    fn market_data_builder_streaming_clears_both_snapshot_flags() {
         let (client, bus) = create_blocking_test_client();
         let contract = Contract::stock("AAPL").build();
 
         let _subscription = client
             .market_data(&contract)
+            .snapshot()
             .regulatory_snapshot()
             .streaming()
             .subscribe()
@@ -385,12 +386,13 @@ mod async_tests {
     }
 
     #[tokio::test]
-    async fn market_data_builder_streaming_after_regulatory_snapshot_async() {
+    async fn market_data_builder_streaming_clears_both_snapshot_flags_async() {
         let (client, bus) = create_test_client();
         let contract = Contract::stock("AAPL").build();
 
         let _subscription = client
             .market_data(&contract)
+            .snapshot()
             .regulatory_snapshot()
             .streaming()
             .subscribe()
