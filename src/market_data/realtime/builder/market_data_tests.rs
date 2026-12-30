@@ -237,6 +237,31 @@ mod sync_tests {
     }
 
     #[test]
+    fn market_data_builder_streaming_clears_both_snapshot_flags() {
+        let (client, bus) = create_blocking_test_client();
+        let contract = Contract::stock("AAPL").build();
+
+        let _subscription = client
+            .market_data(&contract)
+            .snapshot()
+            .regulatory_snapshot()
+            .streaming()
+            .subscribe()
+            .expect("Failed to create subscription");
+
+        assert_eq!(request_message_count(&bus), 1, "Should send one request message");
+        assert_request(
+            &bus,
+            0,
+            &market_data_request()
+                .request_id(TEST_REQ_ID_FIRST)
+                .contract(&contract)
+                .snapshot(false)
+                .regulatory_snapshot(false),
+        );
+    }
+
+    #[test]
     fn market_data_builder_full_configuration() {
         let (client, bus) = create_blocking_test_client_with_version(server_versions::REQ_SMART_COMPONENTS);
         let contract = Contract::stock("AAPL").build();
@@ -358,6 +383,32 @@ mod async_tests {
 
         assert_eq!(request_message_count(&bus), 1, "Should send one request message");
         assert_request_msg_id(&bus, 0, OutgoingMessages::RequestMarketData);
+    }
+
+    #[tokio::test]
+    async fn market_data_builder_streaming_clears_both_snapshot_flags_async() {
+        let (client, bus) = create_test_client();
+        let contract = Contract::stock("AAPL").build();
+
+        let _subscription = client
+            .market_data(&contract)
+            .snapshot()
+            .regulatory_snapshot()
+            .streaming()
+            .subscribe()
+            .await
+            .expect("Failed to create subscription");
+
+        assert_eq!(request_message_count(&bus), 1, "Should send one request message");
+        assert_request(
+            &bus,
+            0,
+            &market_data_request()
+                .request_id(TEST_REQ_ID_FIRST)
+                .contract(&contract)
+                .snapshot(false)
+                .regulatory_snapshot(false),
+        );
     }
 
     #[tokio::test]

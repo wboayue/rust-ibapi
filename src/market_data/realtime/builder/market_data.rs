@@ -149,7 +149,9 @@ impl<'a, C> MarketDataBuilder<'a, C> {
     /// Enable real-time streaming data (default)
     ///
     /// This is the default behavior - data will stream continuously
-    /// until the subscription is cancelled.
+    /// until the subscription is cancelled. Clears both
+    /// [`snapshot`](Self::snapshot) and
+    /// [`regulatory_snapshot`](Self::regulatory_snapshot).
     ///
     /// # Examples
     ///
@@ -164,6 +166,7 @@ impl<'a, C> MarketDataBuilder<'a, C> {
     /// ```
     pub fn streaming(mut self) -> Self {
         self.snapshot = false;
+        self.regulatory_snapshot = false;
         self
     }
 }
