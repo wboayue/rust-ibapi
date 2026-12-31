@@ -46,6 +46,12 @@ pub enum StreamedBar {
 /// [`expire`](BarCompletion::expire) completes it once the local clock is past its end plus a
 /// grace the caller chooses.
 ///
+/// The bar that was open when the request was sent can miss its start: TWS builds it from what
+/// follows the request, so its open, high and low can differ from a later historical request.
+/// This was seen in 11 of 14 one-minute bars joined 8 seconds after they began, and in 4 of 28
+/// joined later (live: 2026-12-31). The close was right each time. Request that bar again for its
+/// exact values. A reopened request has the same first bar.
+///
 /// Bars of an hour or longer can be cut short by the session (a US stock's first hourly bar
 /// runs 09:30 to 10:00), so start plus bar size can fall after the real end. That only completes
 /// such a bar later, on the next bar's first update, never early; bars over an hour were not

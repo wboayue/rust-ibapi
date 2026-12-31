@@ -422,6 +422,13 @@ server 223; #1293.*
   complete bar (30-second at 6 s into the bar), and the first update is for the next bar. Once,
   with 5-second bars, the bar between the batch and the first update was never sent: the batch
   ended at 09:16:25, the first update was for 09:16:35.
+- **A request sent while a bar is open can lose the start of that bar** (*2026-12-31 07:43-08:00
+  UTC, paper TWS 10.54, server 228; EUR.USD MIDPOINT, 1-minute bars*). TWS builds the bar from what
+  follows the request. In 14 requests sent 8 s into a bar, the batch left that bar out every time,
+  and the last update differed from the later historical reply in open, high or low in 11 of
+  them. At 23 s and 38 s the batch held the forming bar, no update took back its high or low, and
+  4 of 28 bars still missed a high or low from the seconds around the request. The close was right
+  in all 42, and all 14 bars that a request saw from their start matched on all four.
 - No update carried an earlier bar than the one before it (700+ updates).
 - MIDPOINT updates send `volume`, `WAP` and `barCount` as `-1`, like the batch. TRADES updates
   send real values, but a bar's first update can report `barCount` 0 with volume 305.
